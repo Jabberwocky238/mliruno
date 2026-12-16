@@ -514,7 +514,8 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             if let Some(&v) = found.get(k) {
                 return v;
             }
-            self.rw.add_arg(entry, Gpr::x(R31).into());
+            let h_ty = self.rw.ssa().interners().legacy_ty(&mlircontext::Type::from(Gpr::x(R31)));
+            self.rw.add_arg(entry, h_ty);
         }
     }
 
@@ -529,7 +530,8 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        self.rw.add_arg(entry, r.into())
+        let h_ty = self.rw.ssa().interners().legacy_ty(&mlircontext::Type::from(r));
+        self.rw.add_arg(entry, h_ty)
     }
 
     // ---- 整数 ----

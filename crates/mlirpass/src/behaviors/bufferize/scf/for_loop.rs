@@ -181,7 +181,8 @@ impl<'a> Bufferize<'a> for scf::For {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            b.rw().set_arg_type(v, ty);
+            let h1 = b.ssa().interners().legacy_ty(&ty);
+            b.rw().set_arg_type(v, h1);
             let result_ty = b.rw().ssa().interners().legacy_ty(&tensor);
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: result_ty, ..Default::default() }, at);
             at = At::After(t);

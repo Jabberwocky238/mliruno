@@ -643,7 +643,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let region = self.ssa.op(func).region(0);
         self.region = region;
         self.entry = self.ssa.region_mut(region).add_block();
-        let args: Vec<ValueId> = tys.iter().enumerate().map(|(i, t)| self.ssa.block_mut(self.entry).insert_arg(i, t.clone(), None)).collect();
+        let args: Vec<ValueId> = tys.iter().enumerate().map(|(i, t)| { let h_ty = self.ssa.interners().legacy_ty(&t); self.ssa.block_mut(self.entry).insert_arg(i, h_ty, None) }).collect();
         for bb in self.mir.basic_blocks.indices() {
             let _ = bb;
             let blk = self.ssa.region_mut(region).add_block();
@@ -2110,7 +2110,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     self.cur = ok;
                     let zero = self.int_const(&i32_, 0);
                     self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: join, dest_operands: vec![zero], ..Default::default() }.state());
-                    let r = self.ssa.block_mut(join).insert_arg(0, i32_.clone(), None);
+                    let h_ty = self.ssa.interners().legacy_ty(&i32_);
+                    let r = self.ssa.block_mut(join).insert_arg(0, h_ty, None);
                     self.cur = join;
                     r
                 }
@@ -3611,7 +3612,8 @@ or rax, rdx"), ty: None },
         self.cur = body;
         let done = self.split();
         self.cur = start;
-        let i = self.ssa.block_mut(head).insert_arg(0, isz.clone(), None);
+        let h_ty = self.ssa.interners().legacy_ty(&isz);
+        let i = self.ssa.block_mut(head).insert_arg(0, h_ty, None);
         self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: head, dest_operands: vec![zero], ..Default::default() }.state());
         self.cur = head;
         let c = self.icmp(ICmpPredicate::Ult, i, end);

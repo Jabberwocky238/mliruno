@@ -529,7 +529,8 @@ struct Func<'s, 'a, 'i, I: Isa> {
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable, exp: Exp) -> Self {
         let regs = isa.regs(false);
-        let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
+        let h_ty = ssa.interners().legacy_ty(&phys(isa, &regs, RegClass::Int, regs.sp));
+        let sp1 = ssa.forward(h_ty);
         Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, exp }
     }
 
@@ -571,7 +572,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.tail_ok = no_stack_args && frame == 0;
         // 帧对象、栈上传进来的实参经帧指针访问（先用占位值，序言里定义）
         let fp = self.ssa().value(sp_in).has_uses().then(|| {
-            let fp = self.cx.ssa.forward(phys(self.isa, &regs, RegClass::Int, regs.fp));
+            let h_ty = self.cx.ssa.interners().legacy_ty(&phys(self.isa, &regs, RegClass::Int, regs.fp));
+            let fp = self.cx.ssa.forward(h_ty);
             self.cx.ssa.value_mut(sp_in).replace_all_uses(fp);
             fp
         });
@@ -1745,7 +1747,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 for v in chain {
                     let ty = self.isa.assign(self.ssa().value(v).ty(), u);
-                    self.cx.ssa.value_mut(v).set_ty(ty);
+                    let h_ty = self.cx.ssa.interners().legacy_ty(&ty);
+                    self.cx.ssa.value_mut(v).set_ty(h_ty);
                 }
             }
         }
@@ -1776,7 +1779,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             return v;
         }
         let ty = phys(self.isa, regs, class, n);
-        self.cx.ssa.block_mut(entry).add_arg(ty, None)
+        let h_ty = self.cx.ssa.interners().legacy_ty(&ty);
+        self.cx.ssa.block_mut(entry).add_arg(h_ty, None)
     }
 
     /// 新的 8 字节槽
@@ -2183,7 +2187,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             if ps.len() > 1 {
                                 // 元组：各单元都记上
                                 let t = self.isa.assign(self.ssa().value(r).ty(), n);
-                                self.cx.ssa.value_mut(r).set_ty(t);
+                                let h_ty = self.cx.ssa.interners().legacy_ty(&t);
+                                self.cx.ssa.value_mut(r).set_ty(h_ty);
                                 for (j, &u) in ps.iter().enumerate() {
                                     note(u, &mut saved);
                                     st.at.insert(u, Held { vregs: vec![vr], value: Some(r), part: Some(Part { index: j as u8, whole: true }) });
@@ -2208,12 +2213,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             match unit {
                                 Some(u) if u != n => {
                                     let t = self.isa.assign(self.ssa().value(r).ty(), u);
-                                    self.cx.ssa.value_mut(r).set_ty(t);
+                                    let h_ty = self.cx.ssa.interners().legacy_ty(&t);
+                                    self.cx.ssa.value_mut(r).set_ty(h_ty);
                                     after.push((r, l, vr));
                                 }
                                 _ => {
                                     let t = self.isa.assign(self.ssa().value(r).ty(), n);
-                                    self.cx.ssa.value_mut(r).set_ty(t);
+                                    let h_ty = self.cx.ssa.interners().legacy_ty(&t);
+                                    self.cx.ssa.value_mut(r).set_ty(h_ty);
                                     st.at.insert(l, Held { vregs: vec![vr], value: Some(r), part: None });
                                 }
                             }
@@ -2358,7 +2365,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let Some((class, _)) = self.isa.reg_of(self.ssa().value(r).ty()) else { continue };
             if let Some(z) = regs.class(class).and_then(|k| k.sink) {
                 let t = self.isa.assign(self.ssa().value(r).ty(), z);
-                self.cx.ssa.value_mut(r).set_ty(t);
+                let h_ty = self.cx.ssa.interners().legacy_ty(&t);
+                self.cx.ssa.value_mut(r).set_ty(h_ty);
             }
         }
     }

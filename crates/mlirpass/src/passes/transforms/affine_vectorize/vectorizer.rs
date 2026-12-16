@@ -228,7 +228,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let results = self.ssa().op(n).results().to_vec();
         for r in results {
             let ty = self.vec_type(self.ssa().value(r).ty());
-            self.rw.set_result_type(n, r, ty);
+            let h_ty = self.rw.ssa().interners().legacy_ty(&ty);
+            self.rw.set_result_type(n, r, h_ty);
         }
         self.register_op(o, n);
         Some(n)
@@ -428,8 +429,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         });
         let r = self.ssa().op(n).region(0);
         let body = self.rw.add_block(r);
-        let iv = self.rw.add_arg(body, Type::Index);
-        let args: Vec<ValueId> = types.iter().map(|t| self.rw.add_arg(body, t.clone())).collect();
+        let iv = self.rw.add_arg(body, mlircontext::Ty::INDEX);
+        let args: Vec<ValueId> = types.iter().map(|t| { let h_ty = self.rw.ssa().interners().legacy_ty(&t); self.rw.add_arg(body, h_ty) }).collect();
         self.register_op(o, n);
         let old_body = self.an().body(o);
         let old_args = self.ssa().block(old_body).args().to_vec();

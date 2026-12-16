@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{AffineMap, Attribute, Dim, IntoStatic, Op, OpId, Type, ValueId};
+use mlircontext::{AffineMap, Attribute, Dim, IntoStatic, Op, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{self, shard};
 use mlircontext::BlockId;
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
@@ -272,7 +272,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 把 `op` 的第 `i` 个结果的类型改成 `ty`（只给本模块的通用做法用）
-    fn set_result_type(&mut self, op: OpId, i: usize, ty: Type<'a>) {
+    fn set_result_type(&mut self, op: OpId, i: usize, ty: Ty) {
         let v = self.ssa.op(op).result(i);
         self.ssa.value_mut(v).set_ty(ty);
     }
@@ -297,7 +297,8 @@ pub fn trivially_shardable(p: &mut Partitioner<'_, '_>, op: OpId, result_shardin
     for (i, s) in result_shardings.iter().enumerate().take(n) {
         let ty = p.ssa().value(p.ssa().op(op).result(i)).ty().clone();
         let new = p.shard_type(&ty, s);
-        p.set_result_type(c, i, new);
+        let h_ty = p.ssa().interners().legacy_ty(&new);
+        p.set_result_type(c, i, h_ty);
     }
     p.ssa().op(c).results().to_vec()
 }

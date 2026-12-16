@@ -1265,7 +1265,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 break;
             }
         }
-        let ph = ssa.forward(Type::NoneType);
+        let h_ty = ssa.interners().legacy_ty(&Type::NoneType);
+        let ph = ssa.forward(h_ty);
         self.scopes.last_mut().expect("a scope").forward.push((name, index, ph));
         Ok(ph)
     }
@@ -1285,7 +1286,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 占位值还没有类型时，取使用处读到的类型
     pub fn typed(&mut self, ssa: &mut SsaCfg<'a>, v: ValueId, ty: Type<'a>) {
         if matches!(ssa.value(v).def(), Def::Forward) {
-            ssa.value_mut(v).set_ty(ty);
+            let h_ty = ssa.interners().legacy_ty(&ty);
+            ssa.value_mut(v).set_ty(h_ty);
         }
     }
 
@@ -1470,7 +1472,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if !args.is_empty() {
             let b = ssa.region_mut(r).add_block();
             for (name, ty, loc) in args {
-                let v = ssa.block_mut(b).add_arg(ty, loc);
+                let h_ty = ssa.interners().legacy_ty(&ty);
+                let v = ssa.block_mut(b).add_arg(h_ty, loc);
                 self.define(ssa, name, &[v])?;
             }
             self.ops_into(ctx, ssa, b)?;
@@ -1539,7 +1542,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     self.expect(":")?;
                     let ty = self.ty()?;
                     let loc = self.opt_loc()?;
-                    let v = ssa.block_mut(b).add_arg(ty, loc);
+                    let h_ty = ssa.interners().legacy_ty(&ty);
+                    let v = ssa.block_mut(b).add_arg(h_ty, loc);
                     self.define(ssa, name, &[v])?;
                     if !self.eat(",") {
                         break;

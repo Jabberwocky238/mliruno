@@ -124,7 +124,8 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         let Some(init_block) = b.ssa.op(o).parent_block() else { continue };
         let Some(next) = b.ssa.op(o).next() else { continue };
         let loop_block = b.ssa.op_mut(o).split_block();
-        let old = b.ssa.block_mut(loop_block).add_arg(ty.clone(), None);
+        let h_ty = b.ssa.interners().legacy_ty(&ty);
+        let old = b.ssa.block_mut(loop_block).add_arg(h_ty, None);
         let end_block = b.ssa.op_mut(next).split_block();
         let t = b.ssa.interners().legacy_ty(&ty);
         // 前半块：读旧值，跳进循环

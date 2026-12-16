@@ -170,7 +170,7 @@ impl<'c> Lowering<'c> {
         );
         let body = Self::body(ssa, f);
         let entry = ssa.region_mut(body).add_block();
-        let args: Vec<ValueId> = input_types.iter().map(|t| ssa.block_mut(entry).add_arg(t.clone(), None)).collect();
+        let args: Vec<ValueId> = input_types.iter().map(|t| { let h_ty = ssa.interners().legacy_ty(&t); ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
         let (nd, no) = (e.dependencies.len(), e.body_operands.len());
         let mut b = self.build(ssa);
         for &a in &args[..nd] {

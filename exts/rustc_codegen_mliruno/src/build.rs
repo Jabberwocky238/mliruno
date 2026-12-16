@@ -76,7 +76,8 @@ impl<'a> Built<'a> {
     /// `block` 末尾加一个类型为 `ty` 的块参数
     pub(crate) fn arg(&mut self, block: BlockId, ty: Type<'a>) -> ValueId {
         let n = self.ssa.block(block).args().len();
-        self.ssa.block_mut(block).insert_arg(n, ty, None)
+        let h_ty = self.ssa.interners().legacy_ty(&ty);
+        self.ssa.block_mut(block).insert_arg(n, h_ty, None)
     }
 
     /// `op` 的第 `i` 个 region 里新加一个块

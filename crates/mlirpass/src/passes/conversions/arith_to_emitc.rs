@@ -217,7 +217,7 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     let e = rw.create(&emitc::ExpressionOp { defs: vec![l, r, excess, poison], result: result_ty, ..Default::default() }, op);
     let region = rw.ssa().op(e).regions()[0];
     let b = rw.add_block(region);
-    let args: Vec<ValueId> = [arith_ty.clone(), rhs_ty, Type::I1, arith_ty.clone()].into_iter().map(|t| rw.add_arg(b, t)).collect();
+    let args: Vec<ValueId> = [arith_ty.clone(), rhs_ty, Type::I1, arith_ty.clone()].into_iter().map(|t| { let h_ty = rw.ssa().interners().legacy_ty(&t); rw.add_arg(b, h_ty) }).collect();
     let n = make(rw, args[0], args[1], arith_ty.clone(), At::End(b));
     let res = value(rw, n);
     let result_ty = rw.ssa().interners().legacy_ty(&arith_ty);

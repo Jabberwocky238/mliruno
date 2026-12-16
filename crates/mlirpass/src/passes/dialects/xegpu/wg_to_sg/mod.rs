@@ -171,7 +171,7 @@ impl Cx<'_, '_, '_> {
                 Some((t, n)) => (t.clone(), *n),
                 None => (self.rw.ssa().value(a).ty().owned(), 1),
             };
-            let new: Vec<ValueId> = (0..n).map(|_| self.rw.add_arg(b, t.clone())).collect();
+            let new: Vec<ValueId> = (0..n).map(|_| { let h_ty = self.rw.ssa().interners().legacy_ty(&t); self.rw.add_arg(b, h_ty) }).collect();
             self.st.set(a, new);
         }
         self.st.old_args.push((b, skip, old.len()));

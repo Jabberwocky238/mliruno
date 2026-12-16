@@ -129,7 +129,7 @@ impl SparseAssembler {
         let w = b.op(&wrapper, At::Start(top));
         let body = b.ssa.op(w).region(0);
         let blk = b.ssa.region_mut(body).add_block();
-        let args: Vec<ValueId> = inputs.iter().map(|t| b.ssa.block_mut(blk).add_arg(t.clone(), None)).collect();
+        let args: Vec<ValueId> = inputs.iter().map(|t| { let h_ty = b.ssa.interners().legacy_ty(&t); b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
         // 进来：各数组拼回稀疏张量
         let mut k = 0;
         let mut call_args = Vec::new();

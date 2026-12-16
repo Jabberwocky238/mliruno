@@ -1090,7 +1090,8 @@ impl Inline {
                 let loc = ssa.value(*r).loc().cloned();
                 match fields {
                     None => {
-                        let a = ssa.block_mut(post).insert_arg(k, ty, loc);
+                        let h_ty = ssa.interners().legacy_ty(&ty);
+                        let a = ssa.block_mut(post).insert_arg(k, h_ty, loc);
                         ssa.value_mut(*r).replace_all_uses(a);
                         k += 1;
                     }
@@ -1098,7 +1099,8 @@ impl Inline {
                         let args: Vec<ValueId> = fields
                             .iter()
                             .map(|f| {
-                                let a = ssa.block_mut(post).insert_arg(k, f.clone(), loc.clone());
+                                let h_ty = ssa.interners().legacy_ty(&f);
+                                let a = ssa.block_mut(post).insert_arg(k, h_ty, loc.clone());
                                 k += 1;
                                 a
                             })

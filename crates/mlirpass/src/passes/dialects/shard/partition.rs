@@ -245,7 +245,8 @@ impl Pass for ShardPartition {
             }
             let nb = ssa.region_mut(f.body).add_block();
             for (&a, ty) in args.iter().zip(tys) {
-                let na = ssa.block_mut(nb).add_arg(ty, None);
+                let h_ty = ssa.interners().legacy_ty(&ty);
+                let na = ssa.block_mut(nb).add_arg(h_ty, None);
                 map.map_value(a, na);
             }
             let ops: Vec<OpId> = ssa.block(b).ops().collect();

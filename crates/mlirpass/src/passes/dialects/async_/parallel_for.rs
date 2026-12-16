@@ -172,7 +172,7 @@ impl<'c> Rewrite<'c, '_> {
         let o = self.b(ssa).op(&scf::For { lower_bound, upper_bound, step, ..Default::default() }, at);
         let r = ssa.op(o).regions()[0];
         let body = ssa.region_mut(r).add_block();
-        let iv = ssa.block_mut(body).add_arg(Type::Index, None);
+        let iv = ssa.block_mut(body).add_arg(mlircontext::Ty::INDEX, None);
         (body, iv)
     }
 
@@ -198,7 +198,7 @@ impl<'c> Rewrite<'c, '_> {
         );
         let r: RegionId = ssa.op(f).regions()[0];
         let entry = ssa.region_mut(r).add_block();
-        let args = inputs.into_iter().map(|t| ssa.block_mut(entry).add_arg(t, None)).collect();
+        let args = inputs.into_iter().map(|t| { let h_ty = ssa.interners().legacy_ty(&t); ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
         (name, entry, args)
     }
 
@@ -307,9 +307,9 @@ impl<'c> Rewrite<'c, '_> {
         let w = self.b(ssa).op(&scf::While { inits: alloc::vec![start, end], results: alloc::vec![Ty::INDEX, Ty::INDEX], ..Default::default() }, at);
         let rs = ssa.op(w).regions().to_vec();
         let before = ssa.region_mut(rs[0]).add_block();
-        let (s0, e0) = (ssa.block_mut(before).add_arg(Type::Index, None), ssa.block_mut(before).add_arg(Type::Index, None));
+        let (s0, e0) = (ssa.block_mut(before).add_arg(mlircontext::Ty::INDEX, None), ssa.block_mut(before).add_arg(mlircontext::Ty::INDEX, None));
         let after = ssa.region_mut(rs[1]).add_block();
-        let (s1, e1) = (ssa.block_mut(after).add_arg(Type::Index, None), ssa.block_mut(after).add_arg(Type::Index, None));
+        let (s1, e1) = (ssa.block_mut(after).add_arg(mlircontext::Ty::INDEX, None), ssa.block_mut(after).add_arg(mlircontext::Ty::INDEX, None));
         let bt = At::End(before);
         let d0 = self.sub(ssa, e0, s0, bt);
         let go = self.cmp(ssa, arith::CmpIPredicate::sgt, d0, c1, bt);

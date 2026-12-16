@@ -199,7 +199,7 @@ impl Lower<'_, '_, '_> {
         let l = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, ..Default::default() }, at);
         let region = self.rw.ssa().op(l).region(0);
         let b = self.rw.add_block(region);
-        let iv = self.rw.add_arg(b, Type::Index);
+        let iv = self.rw.add_arg(b, mlircontext::Ty::INDEX);
         let y = self.rw.create_at(&scf::YieldOp::default(), At::End(b));
         (iv, At::Before(y))
     }
@@ -221,7 +221,7 @@ impl Lower<'_, '_, '_> {
             let l = self.rw.create_at(&f, at);
             let region = self.rw.ssa().op(l).region(0);
             let b = self.rw.add_block(region);
-            ivs.push(self.rw.add_arg(b, Type::Index));
+            ivs.push(self.rw.add_arg(b, mlircontext::Ty::INDEX));
             let y = self.rw.create_at(&affine::YieldOp::default(), At::End(b));
             at = At::Before(y);
         }
@@ -241,7 +241,7 @@ impl Lower<'_, '_, '_> {
         let region = self.rw.ssa().op(p).region(0);
         let b = self.rw.add_block(region);
         for _ in 0..n {
-            ivs.push(self.rw.add_arg(b, Type::Index));
+            ivs.push(self.rw.add_arg(b, mlircontext::Ty::INDEX));
         }
         let r = self.rw.create_at(&scf::ReduceOp::default(), At::End(b));
         self.parallel_nest(&ubs[n..], &iters[n..], zero, one, At::Before(r), ivs)

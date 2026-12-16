@@ -200,7 +200,7 @@ fn legalize(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, f: OpId
     let mut old_args = Vec::new();
     for (i, &a) in args.iter().enumerate().rev() {
         let Some(s) = Split::of(ssa.value(a).ty()) else { continue };
-        let tiles: Vec<ValueId> = (0..s.count()).map(|k| ssa.block_mut(entry).insert_arg(i + 1 + k, s.tile.clone(), None)).collect();
+        let tiles: Vec<ValueId> = (0..s.count()).map(|k| { let h_ty = ssa.interners().legacy_ty(&s.tile); ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None) }).collect();
         map.insert(a, tiles);
         old_args.push(i);
     }
@@ -421,7 +421,7 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
     let step = at.index(1);
     let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, ..Default::default() }, o);
     let body = at.rw.add_block(at.rw.ssa().op(lp).region(0));
-    let i = at.rw.add_arg(body, Type::Index);
+    let i = at.rw.add_arg(body, mlircontext::Ty::INDEX);
     let y = at.rw.create_at(&scf::YieldOp::default(), At::End(body));
     let mask = w.mask.first().copied();
     let slice_mask_ty = Type::vector(&[s.m], &[true], Type::I1);
@@ -734,8 +734,9 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         let col_h = at.rw.ssa().interners().legacy_ty(&col_ty);
         let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_h], ..Default::default() }, op);
         let body = at.rw.add_block(at.rw.ssa().op(lp).region(0));
-        let iv = at.rw.add_arg(body, Type::Index);
-        let acc = at.rw.add_arg(body, col_ty.clone());
+        let iv = at.rw.add_arg(body, mlircontext::Ty::INDEX);
+        let h_ty = at.rw.ssa().interners().legacy_ty(&col_ty);
+        let acc = at.rw.add_arg(body, h_ty);
         let y = at.rw.create_at(&scf::YieldOp::default(), At::End(body));
         let mut inner = At2 { rw: at.rw, before: y, vscale: None };
         let i0 = inner.add(iv, r.indices[0]);

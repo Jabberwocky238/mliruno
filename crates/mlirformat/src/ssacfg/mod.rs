@@ -213,7 +213,7 @@ impl<'a> SsaCfg<'a> {
         op.set_group_sizes(Part::Regions, new.regions.iter().copied());
         // 结果类型各驻留一次，值表与 op 共用同一个句柄
         let types: SmallVec<[Ty; 1]> = new.results.iter().map(|t| t.intern(&self.interners)).collect();
-        let results: Ids<ValueId> = types.iter().enumerate().map(|(i, &ty)| self.new_value_ty(ty, Def::Result(id, i as u32), None)).collect();
+        let results: Ids<ValueId> = types.iter().enumerate().map(|(i, &ty)| self.new_value(ty, Def::Result(id, i as u32), None)).collect();
         *op.result_types_mut() = types;
         let operands = new.operands;
         for (i, v) in operands.iter().enumerate() {
@@ -252,20 +252,8 @@ impl<'a> SsaCfg<'a> {
         id
     }
 
-    /// 驻留值的类型（S3a 过渡，见 `Interners::legacy_ty`）
     #[inline]
-    fn intern_ty(&self, ty: &Type<'a>) -> Ty {
-        self.interners.legacy_ty(ty)
-    }
-
-    #[inline]
-    fn new_value(&mut self, ty: Type<'a>, def: Def, loc: Option<Str<'a>>) -> ValueId {
-        let ty = self.intern_ty(&ty);
-        self.new_value_ty(ty, def, loc)
-    }
-
-    #[inline]
-    fn new_value_ty(&mut self, ty: Ty, def: Def, loc: Option<Str<'a>>) -> ValueId {
+    fn new_value(&mut self, ty: Ty, def: Def, loc: Option<Str<'a>>) -> ValueId {
         let v = ValueId::at(self.seg, self.values.next(self.seg));
         self.values.put(v, ValueData { ty, def, uses: Ids::new(), loc });
         v
@@ -390,7 +378,7 @@ impl<'a> SsaCfg<'a> {
 
     /// A placeholder value of type `ty`, to use before its definition is read
     #[inline]
-    pub fn forward(&mut self, ty: Type<'a>) -> ValueId {
+    pub fn forward(&mut self, ty: Ty) -> ValueId {
         self.new_value(ty, Def::Forward, None)
     }
 
@@ -574,7 +562,8 @@ impl<'a> SsaCfg<'a> {
                 map.map_block(b, nb);
                 for v in self.block(b).args().to_vec() {
                     let (ty, loc) = (self.value(v).ty().clone(), self.value(v).loc().cloned());
-                    let nv = self.block_mut(nb).add_arg(ty, loc);
+                    let h_ty = self.interners().legacy_ty(&ty);
+                    let nv = self.block_mut(nb).add_arg(h_ty, loc);
                     map.map_value(v, nv);
                 }
             }

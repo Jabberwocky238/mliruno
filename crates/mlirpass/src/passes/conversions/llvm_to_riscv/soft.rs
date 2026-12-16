@@ -54,7 +54,8 @@ pub(super) fn retype(ssa: &mut SsaCfg<'_>, f: OpId, fpu: Fpu) {
     }
     for v in values {
         if let Some(t) = soft_type(ssa.value(v).ty(), fpu) {
-            ssa.value_mut(v).set_ty(t);
+            let h_ty = ssa.interners().legacy_ty(&t);
+            ssa.value_mut(v).set_ty(h_ty);
         }
     }
 }

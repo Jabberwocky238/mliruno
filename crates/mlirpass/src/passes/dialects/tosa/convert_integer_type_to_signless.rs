@@ -72,7 +72,8 @@ impl Pass for TosaConvertIntegerTypeToSignless {
             }
             for v in values {
                 if let Some(ty) = signless(ssa.value(v).ty()) {
-                    ssa.value_mut(v).set_ty(ty);
+                    let h_ty = ssa.interners().legacy_ty(&ty);
+                    ssa.value_mut(v).set_ty(h_ty);
                 }
             }
         }

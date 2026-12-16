@@ -29,7 +29,8 @@ impl GenerateBody {
         let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: result_ty, ..Default::default() }, before);
         let r = b.ssa().op(map).region(0);
         let blk: BlockId = b.rw().add_block(r);
-        b.rw().add_arg(blk, elem);
+        let h_ty = b.rw().ssa().interners().legacy_ty(&elem);
+        b.rw().add_arg(blk, h_ty);
         match body {
             Some(src) => {
                 let mut indices = Vec::with_capacity(rank);

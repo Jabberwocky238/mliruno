@@ -153,7 +153,7 @@ impl<'a> B<'_, '_, 'a> {
 
     fn block(&mut self, r: mlircontext::RegionId, args: &[Type<'static>]) -> (BlockId, Vec<ValueId>) {
         let b = self.rw.add_block(r);
-        let vs = args.iter().map(|t| self.rw.add_arg(b, t.clone())).collect();
+        let vs = args.iter().map(|t| { let h_ty = self.rw.ssa().interners().legacy_ty(&t); self.rw.add_arg(b, h_ty) }).collect();
         (b, vs)
     }
 

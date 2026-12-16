@@ -104,7 +104,7 @@ fn parallel(rw: &mut Rewriter<'_, '_>, lb: Vec<ValueId>, ub: Vec<ValueId>, step:
     let o = rw.create_at(&scf::ParallelOp { lower_bound: lb, upper_bound: ub, step, ..Default::default() }, at);
     let r = rw.ssa().op(o).regions()[0];
     let b = rw.add_block(r);
-    let ivs = (0..n).map(|_| rw.add_arg(b, Type::Index)).collect();
+    let ivs = (0..n).map(|_| rw.add_arg(b, mlircontext::Ty::INDEX)).collect();
     (o, b, ivs)
 }
 
@@ -161,7 +161,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
     let old_ivs = rw.ssa().block(body).args().to_vec();
     let (inner_b, inner_ivs) = if no_min_max && need_check {
         let b = rw.add_block(inner_r);
-        let ivs: Vec<ValueId> = (0..n).map(|_| rw.add_arg(b, Type::Index)).collect();
+        let ivs: Vec<ValueId> = (0..n).map(|_| rw.add_arg(b, mlircontext::Ty::INDEX)).collect();
         let term = rw.create_at(&scf::ReduceOp::default(), At::End(b));
         let at = At::Before(term);
         let mut inbound = value(rw, &arith::Constant { value: Attribute::Bool(true), result: Ty::I1, ..Default::default() }, at);

@@ -172,7 +172,8 @@ impl<'c> Conv<'c> {
         );
         let r = ssa.op(f).regions()[0];
         let entry = ssa.region_mut(r).add_block();
-        let h = ssa.block_mut(entry).add_arg(ptr(), None);
+        let h_ty = ssa.interners().legacy_ty(&ptr());
+        let h = ssa.block_mut(entry).add_arg(h_ty, None);
         let mut b = self.b(ssa);
         b.op(&llvm::CoroResumeOp { handle: h, ..Default::default() }, At::End(entry));
         b.op(&llvm::ReturnOp::default(), At::End(entry));
@@ -409,14 +410,16 @@ impl<'c> Conv<'c> {
         for o in ssa.op(self.module).preorder().collect::<Vec<_>>() {
             for v in ssa.op(o).results().to_vec() {
                 if let Some(t) = convert_async(ssa.value(v).ty()) {
-                    ssa.value_mut(v).set_ty(t);
+                    let h_ty = ssa.interners().legacy_ty(&t);
+                    ssa.value_mut(v).set_ty(h_ty);
                 }
             }
             for r in ssa.op(o).regions().to_vec() {
                 for b in ssa.region(r).blocks().to_vec() {
                     for a in ssa.block(b).args().to_vec() {
                         if let Some(t) = convert_async(ssa.value(a).ty()) {
-                            ssa.value_mut(a).set_ty(t);
+                            let h_ty = ssa.interners().legacy_ty(&t);
+                            ssa.value_mut(a).set_ty(h_ty);
                         }
                     }
                 }

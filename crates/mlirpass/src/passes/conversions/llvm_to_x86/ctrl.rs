@@ -572,10 +572,12 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                         ArgLoc::Stack(_) => unreachable!("寄存器"),
                     };
                     let x = if p == 0 {
-                        b.ssa.value_mut(a).set_ty(phys_ty);
+                        let h_ty = b.ssa.interners().legacy_ty(&phys_ty);
+                        b.ssa.value_mut(a).set_ty(h_ty);
                         a
                     } else {
-                        b.ssa.block_mut(entry).add_arg(phys_ty, None)
+                        let h_ty = b.ssa.interners().legacy_ty(&phys_ty);
+                        b.ssa.block_mut(entry).add_arg(h_ty, None)
                     };
                     let v = if c.xmm() {
                         b.value(&x86::MovapsRr { src1: x, dst: VV, ..Default::default() }, pos())
@@ -593,7 +595,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     if p == 0 {
                         gone.push(i);
                     }
-                    let sp = *sp.get_or_insert_with(|| b.ssa.block_mut(entry).add_arg(phys(RSP).into(), None));
+                    let sp = *sp.get_or_insert_with(|| { let h_ty = b.ssa.interners().legacy_ty(&mlircontext::Type::from(phys(RSP))); b.ssa.block_mut(entry).add_arg(h_ty, None) });
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
                         Class::X(1 | 8) => b.value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),

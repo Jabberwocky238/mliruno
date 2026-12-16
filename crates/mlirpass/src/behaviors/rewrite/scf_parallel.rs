@@ -138,7 +138,7 @@ impl<'a> Rule<'a> for MergeNestedParallelLoops {
         let nr = rw.ssa().op(new_op).region(0);
         let nb = rw.add_block(nr);
         let index = mlircontext::Type::Index.into_static();
-        let ivs: Vec<ValueId> = (0..outer_args.len() + inner_args.len()).map(|_| rw.add_arg(nb, index.clone())).collect();
+        let ivs: Vec<ValueId> = (0..outer_args.len() + inner_args.len()).map(|_| { let h_ty = rw.ssa().interners().legacy_ty(&index); rw.add_arg(nb, h_ty) }).collect();
         let mut map = Mapping::default();
         for (&a, &v) in outer_args.iter().chain(&inner_args).zip(&ivs) {
             map.map_value(a, v);

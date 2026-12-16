@@ -114,7 +114,7 @@ impl Pass for LegalizeForExport {
                         }
                         let dummy = rw.add_block(r);
                         let types: Vec<_> = rw.ssa().block(s).args().iter().map(|&a| rw.ssa().value(a).ty().owned()).collect();
-                        let args: Vec<_> = types.into_iter().map(|t| rw.add_arg(dummy, t)).collect();
+                        let args: Vec<_> = types.into_iter().map(|t| { let h_ty = rw.ssa().interners().legacy_ty(&t); rw.add_arg(dummy, h_ty) }).collect();
                         rw.create_at(&llvm::BrOp { dest: s, dest_operands: args, ..Default::default() }, At::End(dummy));
                         plan.push((t, i, dummy));
                     }

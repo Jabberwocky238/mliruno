@@ -418,7 +418,7 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         let region = rw.ssa().op(new).region(0);
         let block = rw.add_block(region);
         for _ in 0..new_res.len() {
-            rw.add_arg(block, Type::Index);
+            rw.add_arg(block, mlircontext::Ty::INDEX);
         }
         rw.create_at(&tensor::YieldOp { value: pad_value, ..Default::default() }, At::End(block));
         let new_result = rw.ssa().op(new).result(0);
@@ -530,19 +530,22 @@ impl<'a> Rule<'a> for MoveInitOperandsToInput {
         let mut map = Mapping::new();
         for &a in &args[..n_in] {
             let t = rw.ty_of(a);
-            let x = rw.add_arg(nb, t);
+            let h_ty = rw.ssa().interners().legacy_ty(&t);
+            let x = rw.add_arg(nb, h_ty);
             map.map_value(a, x);
         }
         for &i in &candidates {
             let a = args[n_in + i];
             let t = rw.ty_of(a);
-            let x = rw.add_arg(nb, t);
+            let h_ty = rw.ssa().interners().legacy_ty(&t);
+            let x = rw.add_arg(nb, h_ty);
             map.map_value(a, x);
         }
         for i in 0..g.outputs.len() {
             let a = args[n_in + i];
             let t = rw.ty_of(a);
-            let x = rw.add_arg(nb, t);
+            let h_ty = rw.ssa().interners().legacy_ty(&t);
+            let x = rw.add_arg(nb, h_ty);
             if !candidates.contains(&i) {
                 map.map_value(a, x);
             }

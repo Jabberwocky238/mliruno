@@ -176,7 +176,7 @@ impl Lowering<'_, '_, '_> {
             let l = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, ..Default::default() }, at);
             let region = self.rw.ssa().op(l).regions()[0];
             let b = self.rw.add_block(region);
-            ivs.push(self.rw.add_arg(b, Type::Index));
+            ivs.push(self.rw.add_arg(b, mlircontext::Ty::INDEX));
             let y = self.rw.create_at(&scf::YieldOp::default(), At::End(b));
             innermost_yield = Some(y);
             at = At::Before(y);

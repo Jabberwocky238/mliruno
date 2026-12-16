@@ -532,7 +532,8 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
         .collect();
     for (a, us) in uses {
         let ty = rw.ssa().value(a).ty().clone();
-        let n = rw.add_arg(dest, ty);
+        let h_ty = rw.ssa().interners().legacy_ty(&ty);
+        let n = rw.add_arg(dest, h_ty);
         for (o, i) in us {
             rw.set_operand(o, i, n);
         }
@@ -1495,7 +1496,8 @@ fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> 
             .collect();
         for (a, us) in uses {
             let ty = rw.ssa().value(a).ty().clone();
-            let n = rw.add_arg(d, ty);
+            let h_ty = rw.ssa().interners().legacy_ty(&ty);
+            let n = rw.add_arg(d, h_ty);
             for (o, i) in us {
                 rw.set_operand(o, i, n);
             }

@@ -489,7 +489,7 @@ impl Mem2Reg {
         let rp = &plan.regions[&r];
         let cfg = &cfgs.0[&r];
         let n = cfg.blocks.len();
-        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| ssa.block_mut(cfg.blocks[i]).add_arg(plan.elem.clone(), None))).collect();
+        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| { let h_ty = ssa.interners().legacy_ty(&plan.elem); ssa.block_mut(cfg.blocks[i]).add_arg(h_ty, None) })).collect();
         let children = &cfg.children;
         // 只走"有关"的块（编译速度：原来每个槽都沿整棵支配树走一遍、逐块看终结符，代价是槽数 × 块数——rust-analyzer 的
         // symbols::prefill 8 万 op 上 mem2reg 要 491 s）：槽的使用者 / 分配 / 区域 op 所在的块、加参数的块、给加参数的块传参的

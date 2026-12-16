@@ -79,7 +79,8 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                 }
                 let buffer = b.buffer_type(v)?;
                 let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-                b.rw().set_arg_type(v, buffer);
+                let h1 = b.ssa().interners().legacy_ty(&buffer);
+                b.rw().set_arg_type(v, h1);
                 if uses.is_empty() {
                     continue;
                 }

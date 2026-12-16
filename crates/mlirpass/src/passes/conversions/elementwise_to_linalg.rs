@@ -127,17 +127,20 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let mut map = Mapping::new();
     for &v in &operands {
         let t = mlircontext::IntoStatic::into_static(rw.ssa().value(v).ty().clone());
-        let a = rw.add_arg(b, elem(&t));
+        let h_ty = rw.ssa().interners().legacy_ty(&elem(&t));
+        let a = rw.add_arg(b, h_ty);
         map.map_value(v, a);
     }
     for &v in &outputs {
         let t = mlircontext::IntoStatic::into_static(rw.ssa().value(v).ty().clone());
-        rw.add_arg(b, elem(&t));
+        let h_ty = rw.ssa().interners().legacy_ty(&elem(&t));
+        rw.add_arg(b, h_ty);
     }
     let s = rw.clone(o, &mut map, At::End(b));
     let sres = rw.ssa().op(s).results().to_vec();
     for (&v, t) in sres.iter().zip(&res_tys) {
-        rw.set_result_type(s, v, elem(t));
+        let h_ty = rw.ssa().interners().legacy_ty(&elem(t));
+        rw.set_result_type(s, v, h_ty);
     }
     rw.create_at(&linalg::Yield { values: sres, ..Default::default() }, At::End(b));
     let gres = rw.ssa().op(g).results().to_vec();

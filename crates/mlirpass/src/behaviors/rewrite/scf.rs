@@ -551,7 +551,7 @@ impl<'a> Rule<'a> for MultiBlockExecuteInliner {
             rw.erase(y);
         }
         rw.inline_region_before(r.region, post);
-        let args: Vec<ValueId> = result_types(rw.ssa(), op).into_iter().map(|ty| rw.add_arg(post, ty)).collect();
+        let args: Vec<ValueId> = result_types(rw.ssa(), op).into_iter().map(|ty| { let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(post, h_ty) }).collect();
         rw.replace(op, &args);
         true
     }
@@ -691,10 +691,10 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
             .map(|&v| rw.ssa().value(v).ty().clone())
             .collect::<Vec<_>>()
             .into_iter()
-            .map(|ty| rw.add_arg(new_before, ty))
+            .map(|ty| { let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(new_before, h_ty) })
             .collect();
         let new_after = rw.add_block(na);
-        let after_new_args: Vec<ValueId> = types.into_iter().map(|ty| rw.add_arg(new_after, ty)).collect();
+        let after_new_args: Vec<ValueId> = types.into_iter().map(|ty| { let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(new_after, h_ty) }).collect();
         let mut new_results = alloc::vec![ValueId::default(); mapping.len()];
         let mut new_after_args = alloc::vec![ValueId::default(); mapping.len()];
         for (i, &j) in mapping.iter().enumerate() {
@@ -763,7 +763,7 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
         rw.inline_region(r.before, nb);
         rw.inline_region(r.after, na);
         let after_block = block(rw.ssa(), na).expect("after 块");
-        let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| rw.add_arg(after_block, ty)).collect();
+        let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| { let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(after_block, h_ty) }).collect();
         let mut args = rw.ssa().op(term).operand_group(1).to_vec();
         args.extend_from_slice(&extra);
         rw.set_operand_group(term, 1, &args);
@@ -818,10 +818,10 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let nr = rw.ssa().op(new_op).region(0);
             let nb = rw.add_block(nr);
             let iv_ty = rw.ssa().value(r.lower_bound).ty().clone();
-            let mut args = alloc::vec![rw.add_arg(nb, iv_ty)];
+            let mut args = alloc::vec![{ let h_ty = rw.ssa().interners().legacy_ty(&iv_ty); rw.add_arg(nb, h_ty) }];
             for &v in &n.init_args {
                 let ty = rw.ssa().value(v).ty().clone();
-                args.push(rw.add_arg(nb, ty));
+                args.push({ let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(nb, h_ty) });
             }
             // 块开头把新迭代参数 cast 回旧类型，旧循环体并进来
             let iter_arg = args[1 + k];

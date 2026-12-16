@@ -317,7 +317,8 @@ pub(super) fn copy_prop(
                 continue;
             }
             let ty = ssa.value(dst).ty().clone();
-            ssa.value_mut(src).set_ty(ty);
+            let h_ty = ssa.interners().legacy_ty(&ty);
+            ssa.value_mut(src).set_ty(h_ty);
             ssa.value_mut(dst).replace_all_uses(src);
             ssa.op_mut(c).erase();
         }

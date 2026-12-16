@@ -318,7 +318,8 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
     }
     let arg = |rw: &mut Rewriter<'_, '_>, map: &mut Mapping, old: ValueId| {
         let ty = rw.ssa().value(old).ty().clone();
-        let new = rw.add_arg(block, ty);
+        let h_ty = rw.ssa().interners().legacy_ty(&ty);
+        let new = rw.add_arg(block, h_ty);
         map.map_value(old, new);
     };
     for k in 0..i {
@@ -622,13 +623,13 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         for p in 0..nin {
             let Some(i) = ins_pos.iter().position(|q| *q == Some(p)) else { return false };
             let ty = rw.ssa().value(ge.args[i]).ty().clone();
-            in_args.push(rw.add_arg(block, ty));
+            in_args.push({ let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(block, h_ty) });
         }
         let mut out_args: Vec<ValueId> = Vec::new();
         for p in 0..nout {
             let Some(k) = outs_pos.iter().position(|q| *q == Some(p)) else { return false };
             let ty = rw.ssa().value(ge.args[n + k]).ty().clone();
-            out_args.push(rw.add_arg(block, ty));
+            out_args.push({ let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(block, h_ty) });
         }
         // 原块参数 → 新块参数（丢掉的参数已没有使用，随便给自己）
         let mut repl: Vec<ValueId> = ge.args.clone();

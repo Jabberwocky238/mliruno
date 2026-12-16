@@ -536,7 +536,8 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
             rw.set_operand(c, i, v);
         }
         let cr = rw.ssa().op(c).result(0);
-        rw.set_result_type(c, cr, res_row.clone());
+        let h_ty = rw.ssa().interners().legacy_ty(&res_row);
+        rw.set_result_type(c, cr, h_ty);
         let h_res = rw.ssa().interners().legacy_ty(&res_array);
         desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: h_res, ..Default::default() });
     }
@@ -1120,7 +1121,8 @@ impl<'s, 'a> Build<'s, 'a> {
             mlirformat::Def::Arg(b, _) => b,
             _ => return,
         };
-        self.ssa.value_mut(a).set_ty(to);
+        let h_ty = self.ssa.interners().legacy_ty(&to);
+        self.ssa.value_mut(a).set_ty(h_ty);
         if !self.ssa.value(a).has_uses() {
             return;
         }
@@ -1134,7 +1136,8 @@ impl<'s, 'a> Build<'s, 'a> {
         let cont = self.ssa.op_mut(op).split_block();
         for r in self.ssa.op(op).results().to_vec() {
             let ty = self.ssa.value(r).ty().clone();
-            let a = self.ssa.block_mut(cont).add_arg(ty, None);
+            let h_ty = self.ssa.interners().legacy_ty(&ty);
+            let a = self.ssa.block_mut(cont).add_arg(h_ty, None);
             self.ssa.value_mut(r).replace_all_uses(a);
         }
         cont

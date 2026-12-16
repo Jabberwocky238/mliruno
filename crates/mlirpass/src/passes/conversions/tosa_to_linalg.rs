@@ -223,7 +223,7 @@ fn generic<'a>(
     let new = rw.create(&g, before);
     let region = rw.ssa().op(new).region(0);
     let block = rw.add_block(region);
-    let block_args: Vec<ValueId> = args.iter().map(|t| rw.add_arg(block, t.clone())).collect();
+    let block_args: Vec<ValueId> = args.iter().map(|t| { let h_ty = rw.ssa().interners().legacy_ty(&t); rw.add_arg(block, h_ty) }).collect();
     let y = rw.create_at(&linalg::Yield { values: Vec::new(), ..Default::default() }, At::End(block));
     let v = body(&mut Body { rw, at: y }, &block_args)?;
     rw.update(y, &linalg::Yield { values: vec![v], ..Default::default() });

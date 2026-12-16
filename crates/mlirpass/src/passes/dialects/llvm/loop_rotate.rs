@@ -387,7 +387,8 @@ fn carry_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let v0 = b.value(&llvm::LoadOp { addr: a0, ..l1.clone() }, at);
         let carried = ssa.op(o2).result(0);
         let arg_ty = ssa.interners().legacy_type(l1.res).clone();
-        let arg = ssa.block_mut(hb).add_arg(arg_ty, None);
+        let h_ty = ssa.interners().legacy_ty(&arg_ty);
+        let arg = ssa.block_mut(hb).add_arg(h_ty, None);
         // 前置块的 br、回边的 cond_br 各多送一个
         if let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() {
             br.dest_operands.push(v0);
@@ -703,7 +704,8 @@ fn ptr_iv(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         };
         let p0 = b.value(&llvm::GEPOp { dynamic_indices: alloc::vec![idx0], no_wrap_flags: None, ..t.clone() }, at);
         let pty = mlircontext::IntoStatic::into_static(ssa.value(p0).ty().clone());
-        let p = ssa.block_mut(hb).add_arg(pty, None);
+        let h_ty = ssa.interners().legacy_ty(&pty);
+        let p = ssa.block_mut(hb).add_arg(h_ty, None);
         // 前置块：br 多送 p₀
         let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         br.dest_operands.push(p0);
@@ -1219,7 +1221,8 @@ impl LoopRotate {
                     continue;
                 }
                 let ty = ssa.value(v).ty().clone();
-                let a = ssa.block_mut(if w == Via::Body { body } else { exit }).add_arg(ty, None);
+                let h_ty = ssa.interners().legacy_ty(&ty);
+                let a = ssa.block_mut(if w == Via::Body { body } else { exit }).add_arg(h_ty, None);
                 extra.push((w, v));
                 for u in uses {
                     ssa.op_mut(u.op).set_operand(u.index as usize, a);

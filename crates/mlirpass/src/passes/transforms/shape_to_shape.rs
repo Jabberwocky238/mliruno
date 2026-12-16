@@ -49,9 +49,11 @@ impl Pass for ShapeToShapeLowering {
             let reduce = b.op(&shape::ReduceOp { shape: n.shape, init_vals: alloc::vec![init], result, ..Default::default() }, At::Before(op));
             let region = ssa.op(reduce).regions()[0];
             let body = ssa.region_mut(region).add_block();
-            ssa.block_mut(body).add_arg(Type::Index, None);
-            let dim = ssa.block_mut(body).add_arg(extent, None);
-            let acc = ssa.block_mut(body).add_arg(ty.clone(), None);
+            ssa.block_mut(body).add_arg(mlircontext::Ty::INDEX, None);
+            let h_ty = ssa.interners().legacy_ty(&extent);
+            let dim = ssa.block_mut(body).add_arg(h_ty, None);
+            let h_ty = ssa.interners().legacy_ty(&ty);
+            let acc = ssa.block_mut(body).add_arg(h_ty, None);
             let mut b = Build::new(ssa, cx.dialects());
             let result = b.ssa.interners().legacy_ty(&ty);
             let product = b.value(&shape::MulOp { lhs: dim, rhs: acc, result, ..Default::default() }, At::End(body));

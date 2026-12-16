@@ -131,12 +131,12 @@ impl<'a> Rule<'a> for PushBack {
                 let results_ty: Vec<Ty> = vec![Ty::INDEX];
                 let w = rw.create_at(&scf::While { inits: vec![capacity], results: results_ty, ..Default::default() }, then_at);
                 let before = rw.add_block(rw.ssa().op(w).region(0));
-                let arg = rw.add_arg(before, Type::Index);
+                let arg = rw.add_arg(before, mlircontext::Ty::INDEX);
                 let cap = value_at(rw, &arith::MulI { lhs: arg, rhs: c2, result: Ty::INDEX, ..Default::default() }, At::End(before));
                 let c = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: cap, result: Ty::I1, ..Default::default() }, At::End(before));
                 rw.create_at(&scf::ConditionOp { condition: c, args: vec![cap], ..Default::default() }, At::End(before));
                 let after = rw.add_block(rw.ssa().op(w).region(1));
-                let a = rw.add_arg(after, Type::Index);
+                let a = rw.add_arg(after, mlircontext::Ty::INDEX);
                 rw.create_at(&scf::YieldOp { results: vec![a], ..Default::default() }, At::End(after));
                 rw.ssa().op(w).result(0)
             };

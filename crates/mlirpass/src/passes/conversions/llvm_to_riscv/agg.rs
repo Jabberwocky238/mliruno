@@ -78,7 +78,8 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
         let h_res = b.ssa.interners().legacy_ty(&ty);
         let mut cur = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
-            let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, lt.ir()?, None);
+            let h_ty = b.ssa.interners().legacy_ty(&lt.ir()?);
+            let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None);
             cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::Before(first));
         }
         b.ssa.value_mut(a).replace_uses_if(cur, |_| true);

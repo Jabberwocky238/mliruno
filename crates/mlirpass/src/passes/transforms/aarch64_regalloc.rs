@@ -1215,7 +1215,8 @@ impl Isa for Aarch64 {
         if cx.ssa.op_mut(op).update(&s).is_err() {
             return false;
         }
-        cx.ssa.value_mut(r).set_ty(Gpr::w(31).into());
+        let h_ty = cx.ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::w(31)));
+        cx.ssa.value_mut(r).set_ty(h_ty);
         let ext = cx.ssa.op(d).result(0);
         if !cx.ssa.value(ext).has_uses() {
             cx.ssa.op_mut(d).erase();

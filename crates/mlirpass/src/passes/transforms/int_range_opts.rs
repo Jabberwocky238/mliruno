@@ -331,7 +331,8 @@ impl IntRangeNarrowing {
             }
             let new = rw.clone(o, &mut map, at);
             for r in rw.ssa().op(new).results().to_vec() {
-                rw.set_result_type(new, r, target.clone());
+                let h_ty = rw.ssa().interners().legacy_ty(&target);
+                rw.set_result_type(new, r, h_ty);
             }
             let mut outs = Vec::new();
             for (n, &old) in rw.ssa().op(new).results().to_vec().into_iter().zip(&results) {

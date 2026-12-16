@@ -187,7 +187,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         self.ssa().value(v).ty().clone().into_static()
     }
 
-    fn add_arg(&mut self, b: BlockId, ty: Type<'static>) -> ValueId {
+    fn add_arg(&mut self, b: BlockId, ty: Ty) -> ValueId {
         self.b.ssa.block_mut(b).add_arg(ty, None)
     }
 
@@ -252,18 +252,20 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             map.push((e, self.ssa().block(block).args().len()));
             for a in self.args(e) {
                 let t = self.ty(a);
-                self.add_arg(block, t);
+                let h_ty = self.ssa().interners().legacy_ty(&t);
+                self.add_arg(block, h_ty);
             }
         }
         let discriminator = if map.len() > 1 {
             let s = self.switch_value(0);
             let t = self.ty(s);
-            Some(self.add_arg(block, t))
+            Some({ let h_ty = self.ssa().interners().legacy_ty(&t); self.add_arg(block, h_ty) })
         } else {
             None
         };
         for t in extra {
-            self.add_arg(block, t.clone());
+            let h_ty = self.ssa().interners().legacy_ty(&t);
+            self.add_arg(block, h_ty);
         }
         Mux { block, entries: map, discriminator }
     }
@@ -346,7 +348,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                 self.b.ssa.block_mut(b).move_to(self.region, n);
                 for &v in &operands {
                     let t = self.ty(v);
-                    self.add_arg(b, t);
+                    let h_ty = self.ssa().interners().legacy_ty(&t);
+                    self.add_arg(b, h_ty);
                 }
                 self.exits.push((ret, b));
                 b
@@ -511,7 +514,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             self.b.ssa.block_mut(parent).move_to(r, hi);
             for a in self.args(header) {
                 let t = self.ty(a);
-                self.add_arg(parent, t);
+                let h_ty = self.ssa().interners().legacy_ty(&t);
+                self.add_arg(parent, h_ty);
             }
             let inits = self.args(parent);
             let types: Vec<Type<'static>> = inits.iter().map(|&v| self.ty(v)).collect();
@@ -529,7 +533,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             let t = self.b.value(&arith::TruncI { input: cond, out: Ty::I1, ..Default::default() }, At::End(latch));
             self.b.op(&scf::ConditionOp { condition: t, args: iter_values, ..Default::default() }, At::End(latch));
             let ab = self.b.ssa.region_mut(after).add_block();
-            let aargs: Vec<ValueId> = types.iter().map(|t| self.add_arg(ab, t.clone())).collect();
+            let aargs: Vec<ValueId> = types.iter().map(|t| { let h_ty = self.ssa().interners().legacy_ty(&t); self.add_arg(ab, h_ty) }).collect();
             self.b.op(&scf::YieldOp { results: aargs, ..Default::default() }, At::End(ab));
             out.push(header);
 
@@ -591,7 +595,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let block_of = |ssa: &SsaCfg<'_>, op: OpId| ssa.op(op).parent_block();
         for &arg in &header_ops.clone() {
             let t = self.ty(arg);
-            let ea = self.add_arg(exit, t);
+            let h_ty = self.ssa().interners().legacy_ty(&t);
+            let ea = self.add_arg(exit, h_ty);
             let mut ops = self.edge_ops(ee);
             ops.push(arg);
             self.set_edge_ops(ee, ops);
@@ -635,12 +640,14 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                         Some(a) => a,
                         None => {
                             let t = self.ty(v);
-                            let a = self.add_arg(exit, t.clone());
-                            self.add_arg(header, t.clone());
+                            let h_ty = self.ssa().interners().legacy_ty(&t);
+                            let a = self.add_arg(exit, h_ty);
+                            let h_ty = self.ssa().interners().legacy_ty(&t);
+                            self.add_arg(header, h_ty);
                             let mut argument = v;
                             let vblock = self.ssa().value(v).block();
                             if vblock != Some(latch) && self.preds(latch).iter().any(|p| !dom.dominates(lb, p.from)) {
-                                argument = self.add_arg(latch, t.clone());
+                                argument = { let h_ty = self.ssa().interners().legacy_ty(&t); self.add_arg(latch, h_ty) };
                                 for p in self.preds(latch) {
                                     let x = if dom.dominates(lb, p.from) { v } else { self.undef(t.clone()) };
                                     let mut ops = self.edge_ops(p);
@@ -839,7 +846,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                         let s = self.b.ssa.create_block();
                         let vs: Vec<ValueId> = self.args(cont).into_iter().map(|a| {
                             let t = self.ty(a);
-                            self.add_arg(s, t)
+                            let h_ty = self.ssa().interners().legacy_ty(&t);
+                            self.add_arg(s, h_ty)
                         }).collect();
                         self.set_succ(p, s);
                         empties.push((s, vs));

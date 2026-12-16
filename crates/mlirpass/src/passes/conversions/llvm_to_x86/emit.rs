@@ -240,7 +240,8 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        self.rw.add_arg(entry, r.into())
+        let h_ty = self.rw.ssa().interners().legacy_ty(&mlircontext::Type::from(r));
+        self.rw.add_arg(entry, h_ty)
     }
 
     /// 进入函数时的 `rsp`（返回地址在 `[rsp]`）

@@ -181,7 +181,7 @@ fn yield_first(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, new: OpId) {
     let mut args = Vec::new();
     for v in operands {
         let ty = ssa.value(v).ty().element_type().clone();
-        args.push(ssa.block_mut(b).add_arg(ty, None));
+        args.push({ let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(b).add_arg(h_ty, None) });
     }
     cx.dialects().create_op(ssa, &linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
 }
@@ -470,7 +470,8 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
             // 外部标量成了第 i 个输入：函数体补对应的块参数并改用它
             let block = ssa.region(ssa.op(new).region(0)).blocks()[0];
             let ty = ssa.value(operands[i]).ty().clone();
-            let arg = ssa.block_mut(block).insert_arg(i, ty, None);
+            let h_ty = ssa.interners().legacy_ty(&ty);
+            let arg = ssa.block_mut(block).insert_arg(i, h_ty, None);
             ssa.op_mut(payload).set_operand(i, arg);
         }
         new

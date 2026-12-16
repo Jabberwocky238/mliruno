@@ -548,7 +548,7 @@ fn vectorize_phis<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
     let ety: Vec<Type<'static>> = groups.iter().map(|&g| mlircontext::IntoStatic::into_static(ssa.value(hargs[g]).ty().clone())).collect();
     let vts: Vec<Type<'static>> = ety.iter().map(|t| vector_ty(t, vf as u64)).collect();
     // h 的向量块参数
-    let vargs: Vec<ValueId> = vts.iter().map(|vt| ssa.block_mut(h).add_arg(vt.clone(), None)).collect();
+    let vargs: Vec<ValueId> = vts.iter().map(|vt| { let h_ty = ssa.interners().legacy_ty(&vt); ssa.block_mut(h).add_arg(h_ty, None) }).collect();
     let mut done = vec![None; tree.nodes.len()];
     for (k, n) in tree.nodes.iter().enumerate() {
         if let Node::Phi(g) = n {
@@ -738,7 +738,8 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
     let vt = b.ty(v);
     let args: Vec<ValueId> = b.ssa.block(dest).args()[i..i + vf].to_vec();
     let ety = b.ty(args[0]);
-    let nv = b.ssa.block_mut(dest).add_arg(vt.clone(), None);
+    let h_ty = b.ssa.interners().legacy_ty(&vt);
+    let nv = b.ssa.block_mut(dest).add_arg(h_ty, None);
     let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
     let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
     // 每道的 extractelement 放在用到它的块里、第一个用处前（不放块首：matmul4 的 m 只在循环后的出口块里逐道用，放块首就每圈都取）

@@ -42,7 +42,8 @@ impl Flow {
         if let Some(&v) = self.current.get(&unit) {
             return v;
         }
-        let v = ssa.block_mut(self.block).add_arg(ty, None);
+        let h_ty = ssa.interners().legacy_ty(&ty);
+        let v = ssa.block_mut(self.block).add_arg(h_ty, None);
         self.ins.entry(self.block).or_default().push((unit, v));
         self.current.insert(unit, v);
         v
@@ -144,7 +145,8 @@ impl Flow {
                         continue;
                     }
                     let ty = ssa.value(arg).ty().clone();
-                    let v = ssa.block_mut(p).add_arg(ty, None);
+                    let h_ty = ssa.interners().legacy_ty(&ty);
+                    let v = ssa.block_mut(p).add_arg(h_ty, None);
                     self.ins.entry(p).or_default().push((unit, v));
                     self.outs.entry(p).or_default().insert(unit, v);
                     changed = true;

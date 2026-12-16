@@ -126,7 +126,7 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, 
     let at = ssa.block(hb).index();
     let nb = ssa.region_mut(r).insert_block(at);
     let tys: Vec<_> = ssa.block(hb).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
-    let args: Vec<_> = tys.into_iter().map(|ty| ssa.block_mut(nb).add_arg(ty, None)).collect();
+    let args: Vec<_> = tys.into_iter().map(|ty| { let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(nb).add_arg(h_ty, None) }).collect();
     Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: hb, dest_operands: args, ..Default::default() }, At::End(nb));
     ssa.op_mut(t).set_successor(slots[0], nb);
     true

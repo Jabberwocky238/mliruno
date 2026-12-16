@@ -258,7 +258,8 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        self.rw.add_arg(entry, ty)
+        let h_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        self.rw.add_arg(entry, h_ty)
     }
 
     /// x0

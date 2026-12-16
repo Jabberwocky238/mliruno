@@ -247,10 +247,14 @@ impl<'a> Lower<'_, '_, 'a> {
         let r = self.rw.ssa().op(g).regions()[0];
         let b = self.rw.add_block(r);
         let in_elem = in_ty.shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Type::NoneType);
-        let a_in = self.rw.add_arg(b, in_elem);
-        let a_s = self.rw.add_arg(b, q.expressed.clone());
-        let a_z = self.rw.add_arg(b, q.storage());
-        self.rw.add_arg(b, elem);
+        let h_ty = self.rw.ssa().interners().legacy_ty(&in_elem);
+        let a_in = self.rw.add_arg(b, h_ty);
+        let h_ty = self.rw.ssa().interners().legacy_ty(&q.expressed);
+        let a_s = self.rw.add_arg(b, h_ty);
+        let h_ty = self.rw.ssa().interners().legacy_ty(&q.storage());
+        let a_z = self.rw.add_arg(b, h_ty);
+        let h_ty = self.rw.ssa().interners().legacy_ty(&elem);
+        self.rw.add_arg(b, h_ty);
         let saved = self.at;
         self.at = At::End(b);
         let res = self.convert(q, a_in, &[], a_s, a_z);

@@ -519,7 +519,8 @@ impl Updater<'_> {
         }
         let ub = self.cfg.blocks[u];
         let ty = ssa.value(self.x).ty().clone();
-        let a = ssa.block_mut(ub).add_arg(ty, None);
+        let h_ty = ssa.interners().legacy_ty(&ty);
+        let a = ssa.block_mut(ub).add_arg(h_ty, None);
         self.memo.insert(u, a);
         for q in preds {
             let v = self.value_out(ssa, q, depth);

@@ -202,7 +202,8 @@ fn linearize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, behaviors: &Behaviors, casts:
     for r in results {
         let ty = ssa.value(r).ty().owned();
         if linearizable(&ty) {
-            ssa.value_mut(r).set_ty(flat(&ty));
+            let h_ty = ssa.interners().legacy_ty(&flat(&ty));
+            ssa.value_mut(r).set_ty(h_ty);
             changed.push((r, ty));
         }
     }

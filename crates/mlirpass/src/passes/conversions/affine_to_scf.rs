@@ -478,8 +478,10 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
         for (i, (&k, ty)) in kinds.iter().zip(&tys).enumerate() {
             let rr = b.ssa.op(red).region(i);
             let blk = b.ssa.region_mut(rr).add_block();
-            let lhs = b.ssa.block_mut(blk).add_arg(ty.clone(), None);
-            let rhs = b.ssa.block_mut(blk).add_arg(ty.clone(), None);
+            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            let lhs = b.ssa.block_mut(blk).add_arg(h_ty, None);
+            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            let rhs = b.ssa.block_mut(blk).add_arg(h_ty, None);
             let v = reduction(b, k, lhs, rhs, ty, At::End(blk));
             b.op(&scf::ReduceReturnOp { result: v, ..Default::default() }, At::End(blk));
         }

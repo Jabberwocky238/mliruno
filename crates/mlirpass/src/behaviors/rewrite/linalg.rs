@@ -208,8 +208,10 @@ fn yield_input_body(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, init: V
     let ein = rw.ssa().value(input).ty().element_type().clone().into_static();
     let eout = rw.ssa().value(init).ty().element_type().clone().into_static();
     let b = rw.add_block(r);
-    let x = rw.add_arg(b, ein);
-    rw.add_arg(b, eout);
+    let h_ty = rw.ssa().interners().legacy_ty(&ein);
+    let x = rw.add_arg(b, h_ty);
+    let h_ty = rw.ssa().interners().legacy_ty(&eout);
+    rw.add_arg(b, h_ty);
     rw.create_at(&linalg::Yield { values: vec![x], ..Default::default() }, At::End(b));
 }
 
@@ -529,7 +531,8 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId], results: &
     let rs = rw.ssa().op(n).results().to_vec();
     for (r, t) in rs.into_iter().zip(results) {
         if rw.ssa().value(r).ty() != t {
-            rw.set_result_type(n, r, t.clone());
+            let h_ty = rw.ssa().interners().legacy_ty(&t);
+            rw.set_result_type(n, r, h_ty);
         }
     }
     n

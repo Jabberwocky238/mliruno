@@ -398,7 +398,8 @@ pub(super) fn elementwise(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
             rw.set_operand(c, i, p);
         }
         let r = rw.ssa().op(c).result(0);
-        rw.set_result_type(c, r, t.clone());
+        let h_ty = rw.ssa().interners().legacy_ty(&t);
+        rw.set_result_type(c, r, h_ty);
         let ls: Vec<(usize, Attribute<'static>)> = st.result_layouts.iter().filter(|(o, _, _)| *o == op).filter_map(|(_, i, l)| Some((*i, l.drop_inst_data()?.attr()))).collect();
         for (i, a) in ls {
             st.attrs.push((c, i, a));

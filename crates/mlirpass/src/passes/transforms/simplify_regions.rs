@@ -612,7 +612,8 @@ impl Cluster {
                     if c == 0 {
                         let ty = ssa.value(v).ty().clone();
                         let loc = ssa.value(v).loc().cloned();
-                        let a = ssa.block_mut(leader).add_arg(ty, loc);
+                        let h_ty = ssa.interners().legacy_ty(&ty);
+                        let a = ssa.block_mut(leader).add_arg(h_ty, loc);
                         ssa.op_mut(block_ops[i]).set_operand(k, a);
                     }
                 }

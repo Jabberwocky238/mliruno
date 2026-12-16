@@ -240,7 +240,7 @@ impl Emu<'_, '_, '_> {
                     && c != t
                 {
                     self.orig.insert(a, t);
-                    self.rw.set_arg_type(a, c);
+                    self.rw.set_arg_type(a, self.rw.ssa().interners().legacy_ty(&c));
                 }
             }
         }

@@ -124,8 +124,8 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         let new_op = create_forall(rw, &p.lb, &p.ub, &p.step, outputs.clone(), r.mapping.clone(), op);
         let nr = rw.ssa().op(new_op).region(0);
         let nb = rw.add_block(nr);
-        let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, Type::Index)).collect();
-        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
+        let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, mlircontext::Ty::INDEX)).collect();
+        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| { let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(nb, h_ty) }).collect();
         let mut cast_args = iter_args.clone();
         for (i, dst) in &casts {
             let c = rw.create_at(

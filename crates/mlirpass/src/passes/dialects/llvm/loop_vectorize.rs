@@ -1110,11 +1110,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let ty = ssa.value(a).ty().clone();
             let ty = mlircontext::IntoStatic::into_static(ty);
             let n = match self.roles[i] {
-                Role::Iv(_) | Role::Ord(..) => vec![ssa.block_mut(body).add_arg(ty, None)],
+                Role::Iv(_) | Role::Ord(..) => vec![{ let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(body).add_arg(h_ty, None) }],
                 Role::Red(..) => {
                     let w = lane_of(ssa, a).map_or(64, |(w, _)| w);
                     let vt = vector_ty(&ty, self.sub_lanes(w));
-                    (0..ic * self.sub(w)).map(|_| ssa.block_mut(body).add_arg(vt.clone(), None)).collect()
+                    (0..ic * self.sub(w)).map(|_| { let h_ty = ssa.interners().legacy_ty(&vt); ssa.block_mut(body).add_arg(h_ty, None) }).collect()
                 }
             };
             vargs.push(n);

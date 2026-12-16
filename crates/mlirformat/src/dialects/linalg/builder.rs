@@ -66,7 +66,7 @@ impl RegionBuilder {
             .iter()
             .map(|t| {
                 let e = element(t);
-                (ssa.block_mut(block).add_arg(e.clone(), None), e)
+                ({ let h_ty = ssa.interners().legacy_ty(&e); ssa.block_mut(block).add_arg(h_ty, None) }, e)
             })
             .collect();
         RegionBuilder { region, block, args }

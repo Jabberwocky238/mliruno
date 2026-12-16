@@ -1338,7 +1338,8 @@ fn alloca_scope(d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::AllocaScopeOp) ->
         let c = b.ssa.region_mut(region).insert_block(k);
         for &r in &results {
             let ty = b.ty(r);
-            b.ssa.block_mut(c).add_arg(ty, None);
+            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            b.ssa.block_mut(c).add_arg(h_ty, None);
         }
         b.op(&llvm::BrOp { dest: remaining, ..Default::default() }, At::End(c));
         c
@@ -1393,7 +1394,8 @@ impl MemRefToLlvm {
         }
         let init_block = d.b.ssa.op(o).parent_block().expect("op 在块里");
         let loop_block = d.b.ssa.op_mut(o).split_block();
-        let loop_arg = d.b.ssa.block_mut(loop_block).add_arg(cmp_ty.clone(), None);
+        let h_ty = d.b.ssa.interners().legacy_ty(&cmp_ty);
+        let loop_arg = d.b.ssa.block_mut(loop_block).add_arg(h_ty, None);
         let next = d.b.ssa.op(o).next().expect("块以终结 op 结尾");
         let end_block = d.b.ssa.op_mut(next).split_block();
         // 前半块：读旧值，跳进循环
@@ -1549,8 +1551,10 @@ impl MemRefToLlvm {
         let k = d.b.index_of(rest);
         let cond = d.b.ssa.region_mut(region).insert_block(k);
         let body = d.b.ssa.region_mut(region).insert_block(k + 1);
-        let i = d.b.ssa.block_mut(cond).add_arg(t.index(), None);
-        let stride = d.b.ssa.block_mut(cond).add_arg(t.index(), None);
+        let h_ty = d.b.ssa.interners().legacy_ty(&t.index());
+        let i = d.b.ssa.block_mut(cond).add_arg(h_ty, None);
+        let h_ty = d.b.ssa.interners().legacy_ty(&t.index());
+        let stride = d.b.ssa.block_mut(cond).add_arg(h_ty, None);
         d.b.op(&llvm::BrOp { dest: cond, dest_operands: alloc::vec![start, one], ..Default::default() }, At::End(init));
         d.at = At::End(cond);
         let zero = d.int(0);

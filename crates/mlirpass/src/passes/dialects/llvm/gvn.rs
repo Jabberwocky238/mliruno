@@ -303,7 +303,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     continue;
                 }
                 let ty = ssa.interners().legacy_type(l.res).clone();
-                let arg = ssa.block_mut(hb).add_arg(ty.clone(), None);
+                let h_ty = ssa.interners().legacy_ty(&ty);
+                let arg = ssa.block_mut(hb).add_arg(h_ty, None);
                 for (pb, term, src) in plan {
                     let val = match src {
                         Src::Have(x) => x,
@@ -459,7 +460,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 reloads.push((b, ssa.op(copy).result(0)));
             }
         }
-        let args: Vec<(usize, ValueId)> = phis.iter().map(|&j| (j, ssa.block_mut(blocks[j]).add_arg(ty.clone(), None))).collect();
+        let args: Vec<(usize, ValueId)> = phis.iter().map(|&j| (j, { let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(blocks[j]).add_arg(h_ty, None) })).collect();
         let arg_of = |j: usize| args.iter().find(|(x, _)| *x == j).map(|&(_, a)| a);
         for &j in &phis {
             for &q in &preds[j] {
@@ -633,7 +634,8 @@ const JOIN_UP: usize = 32;
                     continue;
                 }
                 let arg_ty = ssa.interners().legacy_type(l.res).clone();
-                let arg = ssa.block_mut(hb).add_arg(arg_ty, None);
+                let h_ty = ssa.interners().legacy_ty(&arg_ty);
+                let arg = ssa.block_mut(hb).add_arg(h_ty, None);
                 for (pb, term, v) in plan {
                     let val = match v {
                         Some(v) => v,

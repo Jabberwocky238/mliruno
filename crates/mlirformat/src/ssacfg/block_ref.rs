@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Str, Ty, ValueId};
 
 use super::at::At;
 use super::block_ops::BlockOps;
@@ -104,14 +104,14 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
 
     /// A new argument of `b`, its last
     #[inline]
-    pub fn add_arg(&mut self, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
+    pub fn add_arg(&mut self, ty: Ty, loc: Option<Str<'a>>) -> ValueId {
         let b = self.id;
         let i = self.ssa.block(b).args().len();
         self.ssa.block_mut(b).insert_arg(i, ty, loc)
     }
 
     /// A new argument of `b`, its `i`th
-    pub fn insert_arg(&mut self, i: usize, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
+    pub fn insert_arg(&mut self, i: usize, ty: Ty, loc: Option<Str<'a>>) -> ValueId {
         let b = self.id;
         let v = self.ssa.new_value(ty, Def::Arg(b, i as u32), loc);
         self.ssa.block_data_mut(b).args.insert(i, v);
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!((b.len(), b.args().len(), b.index()), (2, 1, 0));
         assert_eq!(b.parent_op(), Some(f));
         assert_eq!(b.ops().count(), 2);
-        let ty = ssa.value(ssa.block(entry).args()[0]).ty().clone();
+        let ty = ssa.value(ssa.block(entry).args()[0]).ty_id();
         let v = ssa.block_mut(entry).add_arg(ty, None);
         assert_eq!(ssa.block(entry).args().len(), 2);
         ssa.block_mut(entry).erase_arg(1);

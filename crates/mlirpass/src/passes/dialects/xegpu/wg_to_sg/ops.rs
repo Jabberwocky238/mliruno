@@ -361,7 +361,8 @@ fn elementwise(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             c.rw.set_operand(k, j, l[i]);
         }
         let kr = c.rw.ssa().op(k).result(0);
-        c.rw.set_result_type(k, kr, nt.clone());
+        let h_ty = c.rw.ssa().interners().legacy_ty(&nt);
+        c.rw.set_result_type(k, kr, h_ty);
         c.st.strip.push(k);
         ps.push(kr);
     }

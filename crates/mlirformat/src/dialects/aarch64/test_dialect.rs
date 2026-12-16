@@ -117,7 +117,8 @@ fn register_allocation() {
     let mut ssa = SsaCfg::new(&ctx);
     let r = ssa.create_region();
     let top = ssa.region_mut(r).add_block();
-    let x1 = ssa.block_mut(top).add_arg(Gpr::x(1).into(), None);
+    let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::x(1)));
+    let x1 = ssa.block_mut(top).add_arg(h_ty, None);
     let add = ssa.create(
         "aarch64.add_imm",
         AddImm {
@@ -132,7 +133,8 @@ fn register_allocation() {
     assert!(ds.print_mc(&ctx, &ssa, r, 0).is_err());
 
     let result = ssa.op(add).result(0);
-    ssa.value_mut(result).set_ty(Gpr::x(0).into()); // op 的属性不动
+    let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::x(0)));
+    ssa.value_mut(result).set_ty(h_ty); // op 的属性不动
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), [0x20, 0x40, 0x00, 0x91]);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "add x0, x1, #16\n");
 }

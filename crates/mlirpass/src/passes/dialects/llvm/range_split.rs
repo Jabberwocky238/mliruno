@@ -212,7 +212,8 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
         map.map_block(blk, nb);
         for v in ssa.block(blk).args().to_vec() {
             let t = ssa.value(v).ty().clone();
-            let nv = ssa.block_mut(nb).add_arg(t, None);
+            let h_ty = ssa.interners().legacy_ty(&t);
+            let nv = ssa.block_mut(nb).add_arg(h_ty, None);
             map.map_value(v, nv);
         }
     }

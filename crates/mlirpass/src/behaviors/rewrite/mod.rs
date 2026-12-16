@@ -52,7 +52,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{BlockId, Context, NamedAttr, Op, OpId, OperationState, RegionId, Type, ValueId};
+use mlircontext::{BlockId, Context, NamedAttr, Op, OperationState, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -360,7 +360,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             for a in self.ssa.block(b).args().to_vec() {
                 if map.value(a) == a {
                     let ty = self.ssa.value(a).ty().clone();
-                    let na = self.ssa.block_mut(nb).add_arg(ty, None);
+                    let h_ty = self.ssa.interners().legacy_ty(&ty);
+                    let na = self.ssa.block_mut(nb).add_arg(h_ty, None);
                     map.map_value(a, na);
                 }
             }
@@ -374,7 +375,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 给块 `b` 末尾加一个类型为 `ty` 的参数
-    pub fn add_arg(&mut self, b: BlockId, ty: Type<'a>) -> ValueId {
+    pub fn add_arg(&mut self, b: BlockId, ty: Ty) -> ValueId {
         self.ssa.block_mut(b).add_arg(ty, None)
     }
 
@@ -394,7 +395,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 把 `op` 的结果 `v` 的类型原地改成 `ty`
-    pub(crate) fn set_result_type(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
+    pub(crate) fn set_result_type(&mut self, op: OpId, v: ValueId, ty: Ty) {
         self.ssa.value_mut(v).set_ty(ty);
         self.log.push(Change::Modified(op));
     }
@@ -408,7 +409,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 把块参数 `v` 的类型原地改成 `ty`
-    pub(crate) fn set_arg_type(&mut self, v: ValueId, ty: Type<'a>) {
+    pub(crate) fn set_arg_type(&mut self, v: ValueId, ty: Ty) {
         self.ssa.value_mut(v).set_ty(ty);
         if let Some(op) = self.ssa.value(v).block().and_then(|b| self.ssa.block(b).parent_op()) {
             self.log.push(Change::Modified(op));

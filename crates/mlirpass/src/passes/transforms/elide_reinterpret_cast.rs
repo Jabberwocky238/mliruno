@@ -183,7 +183,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
             let f = rw.create_at(&scf::For { lower_bound: lb, upper_bound: uppers[k], step, ..Default::default() }, here);
             let r = rw.ssa().op(f).region(0);
             let b = rw.add_block(r);
-            let iv = rw.add_arg(b, Type::Index);
+            let iv = rw.add_arg(b, mlircontext::Ty::INDEX);
             let y = rw.create_at(&scf::YieldOp::default(), At::End(b));
             here = At::Before(y);
             load_idx[dim] = iv;

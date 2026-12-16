@@ -268,8 +268,8 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let o = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: init.clone(), results: results_ty, ..Default::default() }, self.at);
         let r = self.rw.ssa().op(o).regions()[0];
         let b = self.rw.add_block(r);
-        let iv = self.rw.add_arg(b, Type::Index);
-        let args = init.iter().map(|_| self.rw.add_arg(b, Type::I1)).collect();
+        let iv = self.rw.add_arg(b, mlircontext::Ty::INDEX);
+        let args = init.iter().map(|_| self.rw.add_arg(b, mlircontext::Ty::I1)).collect();
         (o, b, iv, args)
     }
 
@@ -286,7 +286,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         );
         let fr = rw.ssa().op(f).regions()[0];
         let entry = rw.add_block(fr);
-        let args: Vec<ValueId> = inputs.into_iter().map(|t| rw.add_arg(entry, t)).collect();
+        let args: Vec<ValueId> = inputs.into_iter().map(|t| { let h_ty = rw.ssa().interners().legacy_ty(&t); rw.add_arg(entry, h_ty) }).collect();
         let (to_dealloc, to_retain, conds, dealloc_out, retain_out) = (args[0], args[1], args[2], args[3], args[4]);
         let mut l = Lowering { rw, at: At::End(entry) };
         let c0 = l.index(0);

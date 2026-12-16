@@ -82,7 +82,8 @@ impl Gen<'_, '_, '_> {
         self.rw.update(be, &cf::Br { dest: cont, dest_operands: ve, ..Default::default() });
         vt.iter().map(|&v| {
             let t = self.rw.ssa().value(v).ty().owned();
-            self.rw.add_arg(cont, t)
+            let h_ty = self.rw.ssa().interners().legacy_ty(&t);
+            self.rw.add_arg(cont, h_ty)
         }).collect()
     }
 
@@ -120,7 +121,8 @@ impl Gen<'_, '_, '_> {
             self.rw.erase(t);
         }
         let ty = self.rw.ssa().value(a).ty().owned();
-        self.rw.add_arg(split, ty)
+        let h_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        self.rw.add_arg(split, h_ty)
     }
 
     fn shuffle(&mut self, v: ValueId, offset: ValueId, width: ValueId, at: OpId) -> (ValueId, ValueId) {
@@ -174,7 +176,8 @@ impl Gen<'_, '_, '_> {
 fn workgroup_buffer(rw: &mut Rewriter<'_, '_>, func: OpId, ty: Type<'static>) -> Option<ValueId> {
     let f = rw.ssa().op(func).get::<gpu::Func>()?;
     let entry = *rw.ssa().region(f.body).blocks().first()?;
-    let v = rw.add_arg(entry, ty);
+    let h_ty = rw.ssa().interners().legacy_ty(&ty);
+    let v = rw.add_arg(entry, h_ty);
     let n = f.workgroup_attributions.as_ref().and_then(|a| a.as_i64()).map_or(0, i128::from) + 1;
     rw.update(func, &gpu::Func { workgroup_attributions: Some(Attribute::integer(n, Type::int(64))), ..f });
     Some(v)

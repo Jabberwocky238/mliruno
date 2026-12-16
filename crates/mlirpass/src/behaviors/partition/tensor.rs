@@ -43,7 +43,8 @@ fn creator(p: &mut Partitioner<'_, '_>, op: OpId, res: &Type<'_>, dynamic: &[Val
     let (old, new) = (res.dims().unwrap_or_default(), new_ty.dims().unwrap_or_default());
     if !new.contains(&Dim::DYNAMIC) {
         let c = p.clone_mapped(op);
-        p.set_result_type(c, 0, new_ty);
+        let h_ty = p.ssa().interners().legacy_ty(&new_ty);
+        p.set_result_type(c, 0, h_ty);
         return Ok(p.ssa().op(c).results().to_vec());
     }
     let grid_name = s.grid().map(String::from).ok_or_else(|| String::from("a sharding with a grid is required"))?;

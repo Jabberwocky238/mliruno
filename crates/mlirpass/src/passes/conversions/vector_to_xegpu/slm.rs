@@ -27,7 +27,8 @@ pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) 
     for a in allocas {
         let v = ssa.op(a).result(0);
         let Some(t) = in_slm(ssa.value(v).ty()) else { continue };
-        ssa.value_mut(v).set_ty(t);
+        let h_ty = ssa.interners().legacy_ty(&t);
+        ssa.value_mut(v).set_ty(h_ty);
         work.push(v);
     }
     // 沿着产出 memref 的无副作用使用者传播
@@ -44,7 +45,8 @@ pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) 
                     continue;
                 }
                 let Some(t) = in_slm(&ty) else { continue };
-                ssa.value_mut(r).set_ty(t);
+                let h_ty = ssa.interners().legacy_ty(&t);
+                ssa.value_mut(r).set_ty(h_ty);
                 work.push(r);
             }
         }

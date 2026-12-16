@@ -212,7 +212,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
     // 新入口：接函数参数，跳到原入口（成了循环头）
     let arg_tys: Vec<Type<'_>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
     let new_entry = ssa.region_mut(body).insert_block(0);
-    let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| ssa.block_mut(new_entry).add_arg(t, None)).collect();
+    let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| { let h_ty = ssa.interners().legacy_ty(&t); ssa.block_mut(new_entry).add_arg(h_ty, None) }).collect();
     let acc = match (kind, &ret_ty) {
         (Some(k), Some(ty)) => {
             let w = ty.scalar_int_width().unwrap_or(64);
@@ -221,7 +221,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
             let h1 = ssa.interners().legacy_ty(&ty);
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: h1, ..Default::default() }, At::End(new_entry));
             init.push(c);
-            Some((k, ssa.block_mut(entry).add_arg(ty.clone(), None), ty.clone()))
+            Some((k, { let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(entry).add_arg(h_ty, None) }, ty.clone()))
         }
         _ => None,
     };

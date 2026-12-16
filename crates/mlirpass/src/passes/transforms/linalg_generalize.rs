@@ -173,7 +173,8 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
         let operands: Vec<ValueId> = ssa.op(new).operands().to_vec();
         for &v in &operands[ssa.block(entry).args().len().min(operands.len())..] {
             let ty = ssa.value(v).ty().element_type().clone();
-            ssa.block_mut(entry).add_arg(ty, None);
+            let h_ty = ssa.interners().legacy_ty(&ty);
+            ssa.block_mut(entry).add_arg(h_ty, None);
         }
     }
     let (old, made) = (ssa.op(op).results().to_vec(), ssa.op(new).results().to_vec());

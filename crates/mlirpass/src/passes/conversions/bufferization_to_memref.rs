@@ -121,8 +121,8 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     let results_ty: Vec<Ty> = vec![Ty::INDEX];
     let f = rw.create_at(&scf::For { lower_bound: zero, upper_bound: rank, step: one, init_args: vec![one], results: results_ty, ..Default::default() }, at);
     let body = rw.add_block(rw.ssa().op(f).region(0));
-    let i = rw.add_arg(body, Type::Index);
-    let acc = rw.add_arg(body, Type::Index);
+    let i = rw.add_arg(body, mlircontext::Ty::INDEX);
+    let acc = rw.add_arg(body, mlircontext::Ty::INDEX);
     let end = At::End(body);
     let d = rw.create_at(&memref::DimOp { source: x.input, index: i, result: Ty::INDEX, ..Default::default() }, end);
     let d = rw.ssa().op(d).result(0);

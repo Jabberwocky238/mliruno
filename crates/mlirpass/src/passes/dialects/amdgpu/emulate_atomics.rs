@@ -104,11 +104,13 @@ fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
     );
     let current = b.ssa.op(op).parent_block().expect("op 在块里");
     let after = b.ssa.op_mut(op).split_block();
-    let done = b.ssa.block_mut(after).add_arg(ty.clone(), None);
+    let h_ty = b.ssa.interners().legacy_ty(&ty);
+    let done = b.ssa.block_mut(after).add_arg(h_ty, None);
     let region = b.ssa.block(after).parent().expect("块在 region 里");
     let k = b.index_of(after);
     let lp = b.ssa.region_mut(region).insert_block(k);
-    let prev = b.ssa.block_mut(lp).add_arg(ty.clone(), None);
+    let h_ty = b.ssa.interners().legacy_ty(&ty);
+    let prev = b.ssa.block_mut(lp).add_arg(h_ty, None);
     b.op(&cf::Br { dest: lp, dest_operands: alloc::vec![load], ..Default::default() }, At::End(current));
     let operated = match kind {
         Kind::AddF => b.value(&arith::AddF { lhs: p.data, rhs: prev, result: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::End(lp)),

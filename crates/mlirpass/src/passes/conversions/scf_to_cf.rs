@@ -185,7 +185,8 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &scf::If) {
         let c = b.ssa.region_mut(region).insert_block(k);
         for &r in &results {
             let ty = b.ty(r);
-            b.ssa.block_mut(c).add_arg(ty, None);
+            let h_ty = b.ssa.interners().legacy_ty(&ty);
+            b.ssa.block_mut(c).add_arg(h_ty, None);
         }
         br(b, remaining, Vec::new(), At::End(c));
         c
@@ -318,8 +319,8 @@ fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<
         );
         let r = b.ssa.op(f).region(0);
         let blk = b.ssa.region_mut(r).add_block();
-        ivs.push(b.ssa.block_mut(blk).add_arg(Type::Index, None));
-        let iters: Vec<ValueId> = tys.into_iter().map(|t| b.ssa.block_mut(blk).add_arg(t, None)).collect();
+        ivs.push(b.ssa.block_mut(blk).add_arg(mlircontext::Ty::INDEX, None));
+        let iters: Vec<ValueId> = tys.into_iter().map(|t| { let h_ty = b.ssa.interners().legacy_ty(&t); b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
         let results = b.ssa.op(f).results().to_vec();
         match outer {
             None => loop_results = results,

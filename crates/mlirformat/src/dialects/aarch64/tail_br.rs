@@ -121,7 +121,8 @@ mod tests {
     fn encoding() {
         let ctx = Context::new();
         let mut ssa = SsaCfg::new(&ctx);
-        let rn = ssa.forward(Gpr::x(16).into());
+        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::x(16)));
+        let rn = ssa.forward(h_ty);
         let mut out = McOut::new();
         TailBr { rn, ..TailBr::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), 0xD61F_0200u32.to_le_bytes());

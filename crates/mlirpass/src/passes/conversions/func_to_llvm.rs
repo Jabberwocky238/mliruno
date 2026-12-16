@@ -441,7 +441,8 @@ impl FuncToLlvm {
                 match by_val_ref(f, i) {
                     // 改成指针，值等签名转换完了再读出来
                     Some(pointee) if !is_llvm_ptr(&to) => {
-                        b.ssa.value_mut(*a).set_ty(t.ptr());
+                        let h_ty = b.ssa.interners().legacy_ty(&t.ptr());
+                        b.ssa.value_mut(*a).set_ty(h_ty);
                         by_ref.push((*a, old, t.convert(pointee)));
                     }
                     _ => b.retype_arg(*a, to),
@@ -450,7 +451,7 @@ impl FuncToLlvm {
             }
             let mut fields = Vec::new();
             self.expand_input(pass, &old, bare, &mut fields)?;
-            let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| b.ssa.block_mut(entry).insert_arg(i + 1 + k, ty.clone(), None)).collect();
+            let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| { let h_ty = b.ssa.interners().legacy_ty(&ty); b.ssa.block_mut(entry).insert_arg(i + 1 + k, h_ty, None) }).collect();
             // 同 MLIR：没人用的参数不拼描述符（参数物化只在有使用者时留下）
             if !b.ssa.value(*a).has_uses() {
                 b.ssa.block_mut(entry).erase_arg(i);
@@ -640,7 +641,7 @@ impl FuncToLlvm {
             // 同 MLIR `wrapForExternalCallers`：读出描述符、拆开，调原函数，结构体结果写回第一个参数
             let r = b.ssa.op(w).region(0);
             let blk = b.ssa.region_mut(r).add_block();
-            let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(ty.clone(), None)).collect();
+            let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| { let h_ty = b.ssa.interners().legacy_ty(&ty); b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
             let at = At::End(blk);
             let off = usize::from(struct_result.is_some());
             let mut args = Vec::new();
@@ -679,7 +680,7 @@ impl FuncToLlvm {
         // 同 MLIR `wrapExternalFunction`：原函数改成 private 并补上函数体，描述符存到栈上调外部的包装函数
         let r = b.ssa.op(n).region(0);
         let blk = b.ssa.region_mut(r).add_block();
-        let nargs: Vec<ValueId> = inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(ty.clone(), None)).collect();
+        let nargs: Vec<ValueId> = inputs.iter().map(|ty| { let h_ty = b.ssa.interners().legacy_ty(&ty); b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
         let at = At::End(blk);
         let mut args = Vec::new();
         if let Some(st) = &struct_result {

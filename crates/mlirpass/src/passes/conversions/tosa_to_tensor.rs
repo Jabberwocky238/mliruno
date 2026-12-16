@@ -403,7 +403,7 @@ impl<'a> Rule<'a> for Pad {
         let region = rw.ssa().op(new).region(0);
         let block = rw.add_block(region);
         for _ in 0..rank {
-            rw.add_arg(block, Type::Index);
+            rw.add_arg(block, mlircontext::Ty::INDEX);
         }
         rw.create_at(&tensor::YieldOp { value: pad_value, ..Default::default() }, At::End(block));
         let result = rw.ssa().op(new).result(0);

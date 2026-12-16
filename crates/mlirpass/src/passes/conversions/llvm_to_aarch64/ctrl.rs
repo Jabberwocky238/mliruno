@@ -705,8 +705,10 @@ impl<'a, A: Abi> Rule<'a> for Invoke<A> {
             e.rw.set_operand_group(call, 3, &ua);
             if let (Some(lp), Some(pad)) = (lp, pad) {
                 let g: mlircontext::Type<'static> = XV.into();
-                let pa = e.rw.add_arg(r.unwind_dest, g.clone());
-                let sa = e.rw.add_arg(r.unwind_dest, g);
+                let h_ty = e.rw.ssa().interners().legacy_ty(&g);
+                let pa = e.rw.add_arg(r.unwind_dest, h_ty);
+                let h_ty = e.rw.ssa().interners().legacy_ty(&g);
+                let sa = e.rw.add_arg(r.unwind_dest, h_ty);
                 landing_pad(e.rw, lp, &pad, pa, sa, self.1);
             }
         } else if let (Some(lp), Some(pad)) = (lp, pad) {

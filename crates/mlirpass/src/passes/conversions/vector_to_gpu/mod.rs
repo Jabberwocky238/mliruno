@@ -165,7 +165,8 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     let Some(&body) = rw.ssa().region(b).blocks().first() else { return false };
     for &v in &extra {
         let t = rw.ty_of(v);
-        rw.add_arg(body, t);
+        let h_ty = rw.ssa().interners().legacy_ty(&t);
+        rw.add_arg(body, h_ty);
     }
     let (olds, news) = (rw.ssa().op(op).results().to_vec(), rw.ssa().op(n).results().to_vec());
     for (i, &r) in olds.iter().enumerate() {

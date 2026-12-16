@@ -472,7 +472,7 @@ impl Dealloc<'_, '_, '_> {
             if !self.is_memref_value(a) {
                 continue;
             }
-            let ind = if entry_of_func { self.boolean(false, begin) } else { self.rw.add_arg(b, Type::I1) };
+            let ind = if entry_of_func { self.boolean(false, begin) } else { self.rw.add_arg(b, mlircontext::Ty::I1) };
             self.update(a, Ownership::Unique(ind), None);
             self.add_dealloc(a, Some(b));
         }

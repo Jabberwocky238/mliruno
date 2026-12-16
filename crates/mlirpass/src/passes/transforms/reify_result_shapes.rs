@@ -43,7 +43,8 @@ impl Pass for ReifyResultShapes {
             let new_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { extras: s.extras.clone(), ..*t }));
             let n = rw.clone(o, &mut Mapping::default(), At::Before(o));
             let nr = rw.ssa().op(n).result(0);
-            rw.set_result_type(n, nr, new_ty);
+            let h_ty = rw.ssa().interners().legacy_ty(&new_ty);
+            rw.set_result_type(n, nr, h_ty);
             let dest_ty = rw.ssa().interners().legacy_ty(&old);
             let c = rw.create_value(&tensor::CastOp { source: nr, dest: dest_ty, ..Default::default() }, o);
             rw.replace(o, &[c]);
