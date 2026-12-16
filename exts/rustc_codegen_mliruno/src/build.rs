@@ -55,10 +55,20 @@ impl<'a> Built<'a> {
         self.ssa.region_mut(r).add_block()
     }
 
+    /// 建 op 用的上下文（函数各自的 SsaCfg 也从它建，见 fnbuild）
+    pub(crate) fn ctx(&self) -> &Context {
+        &self.ctx
+    }
+
     /// 顶层各 op 的 custom 文本（不带别名定义，可直接拼进 `module { .. }` 里）
     pub(crate) fn print(&self, exec: &dyn Exec) -> String {
+        self.print_other(&self.ssa, exec)
+    }
+
+    /// 同 [`print`](Self::print)，打印另一个同上下文建的 SsaCfg（fnbuild 建好的函数）
+    pub(crate) fn print_other(&self, ssa: &SsaCfg<'_>, exec: &dyn Exec) -> String {
         let flags = PrintFlags { local_scope: true, ..PrintFlags::default() };
-        let mut out = self.dialects.print_with(&self.ctx, &self.ssa, &flags, exec);
+        let mut out = self.dialects.print_with(&self.ctx, ssa, &flags, exec);
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }

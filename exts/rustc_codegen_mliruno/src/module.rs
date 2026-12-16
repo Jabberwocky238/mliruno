@@ -16,10 +16,20 @@ use mliruno::moremath::ThreadMulti;
 use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{AddressOfOp, CallOp, ConstantOp, LLVMFuncOp, ReturnOp, SExtOp, TruncOp};
 
+use mliruno::format::SsaCfg;
+use rustc_data_structures::marker::IntoDynSyncSend;
+
 use crate::build::{self, Built};
+use crate::fnbuild;
 use crate::cx::Cx;
 use crate::function::{FnCx, Unsupported};
 use crate::globals::Unit;
+
+/// 一个函数翻译出来的样子：R39 过渡期，新路径直接建好的 op，或文本路径的文本
+enum Body<'s> {
+    Ops(IntoDynSyncSend<SsaCfg<'s>>),
+    Text(String),
+}
 
 /// 翻译一个 CGU；有不支持的构造时报错并返回 `None`（错误已交给 rustc 的诊断）。
 ///
@@ -30,16 +40,26 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &Th
     let cx = Cx { tcx };
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
+    // R39：先试按函数直接建 op（fnbuild），有没覆盖的构造再整个函数走文本翻译；两个开关建 CGU 时读一次
+    let indnoalias = std::env::var_os("MLIRUNO_EXP_INDNOALIAS").is_some();
+    let stats = std::env::var_os("MLIRUNO_R39_STATS").is_some();
+    let fns = Built::new();
+    let fns_ = IntoDynSyncSend(&fns);
     let translated: Vec<_> = par_map(&items, |(item, data)| {
         let MonoItem::Fn(instance) = *item else { return None };
         if tcx.codegen_instance_attrs(instance.def).flags.contains(CodegenFnAttrFlags::NAKED) {
             return None;
         }
         let sym = tcx.symbol_name(instance).name.to_string();
+        let internal = data.linkage == Linkage::Internal;
+        if let Ok(ssa) = fnbuild::translate(cx, fns_.ctx(), instance, &sym, internal, indnoalias) {
+            return Some((sym, Ok((Body::Ops(IntoDynSyncSend(ssa)), Unit::local(cx)))));
+        }
         let mut local = Unit::local(cx);
-        let text = FnCx::new(cx, instance, &mut local, unwind).translate(&sym, data.linkage == Linkage::Internal);
-        Some((sym, text.map(|t| (t, local))))
+        let text = FnCx::new(cx, instance, &mut local, unwind).translate(&sym, internal);
+        Some((sym, text.map(|t| (Body::Text(t), local))))
     });
+    let (mut built_fns, mut all_fns) = (0usize, 0usize);
     let mut funcs = String::new();
     let mut unit = Unit::new(cx, name.as_str());
     let mut ok = true;
@@ -50,7 +70,15 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &Th
                     tcx.dcx().span_err(tcx.def_span(instance.def_id()), "mliruno: 还不支持 naked 函数");
                     ok = false;
                 }
-                Some((sym, Ok((text, local)))) => {
+                Some((sym, Ok((body, local)))) => {
+                    all_fns += 1;
+                    let text = match body {
+                        Body::Text(t) => t,
+                        Body::Ops(ssa) => {
+                            built_fns += 1;
+                            fns.print_other(&ssa.0, exec)
+                        }
+                    };
                     funcs.push_str(&unit.absorb(local, &text));
                     unit.defined.insert(sym);
                 }
@@ -70,6 +98,9 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &Th
                 ok = false;
             }
         }
+    }
+    if stats {
+        eprintln!("MLIRUNO_R39\t{}\t{built_fns}\t{all_fns}", name.as_str());
     }
     if !ok {
         return None;

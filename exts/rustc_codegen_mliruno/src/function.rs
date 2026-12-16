@@ -92,7 +92,7 @@ pub(crate) struct FnCx<'a, 'tcx> {
 
 /// 冷的 MIR 块（同 cg_ssa 的 `find_cold_blocks`）：以调用 `#[cold]` 函数（含 `core::hint::cold_path` / `intrinsics::cold_path`，
 /// likely / unlikely 由它写成）或 `unreachable` 结束的块，以及后继都冷（至少一个）的块；按后序从后往前推
-fn cold_blocks<'tcx>(tcx: ty::TyCtxt<'tcx>, mir: &'tcx Body<'tcx>) -> Vec<bool> {
+pub(crate) fn cold_blocks<'tcx>(tcx: ty::TyCtxt<'tcx>, mir: &'tcx Body<'tcx>) -> Vec<bool> {
     let mut cold = vec![false; mir.basic_blocks.len()];
     for (bb, data) in mir::traversal::postorder(mir) {
         let t = &data.terminator;
@@ -119,6 +119,12 @@ fn cold_blocks<'tcx>(tcx: ty::TyCtxt<'tcx>, mir: &'tcx Body<'tcx>) -> Vec<bool> 
         }
     }
     cold
+}
+
+/// 函数类型 `fty` 的调用约定不是 Rust 内部的（`extern "C"` 等）
+pub(crate) fn foreign_abi<'tcx>(cx: Cx<'tcx>, fty: Ty<'tcx>) -> bool {
+    use rustc_abi::ExternAbi;
+    matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && !matches!(fty.fn_sig(cx.tcx).abi(), ExternAbi::Rust | ExternAbi::RustCall | ExternAbi::RustCold)
 }
 
 /// 两个去向冷热不同时的 `weights([真去向, 假去向])`（同 cg_llvm 的 llvm.expect，LLVM 降成 2000 : 1；
@@ -521,8 +527,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     /// 函数类型 `fty` 的调用约定不是 Rust 内部的（`extern "C"` 等）
     fn foreign_abi(&self, fty: Ty<'tcx>) -> bool {
-        use rustc_abi::ExternAbi;
-        matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && !matches!(fty.fn_sig(self.cx.tcx).abi(), ExternAbi::Rust | ExternAbi::RustCall | ExternAbi::RustCold)
+        foreign_abi(self.cx, fty)
     }
 
     /// 本函数是外部调用约定
