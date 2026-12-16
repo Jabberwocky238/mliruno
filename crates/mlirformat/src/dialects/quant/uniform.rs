@@ -55,7 +55,12 @@ impl UniformQuantized {
         let params = params.trim();
         let (expressed, params) = if let Some((ex, blocks)) = rest.split_once(":{") {
             let blocks = blocks.strip_suffix('}')?;
-            let blocks = blocks.split(',').map(|b| b.split_once(':').and_then(|(d, s)| Some((d.trim().parse().ok()?, s.trim().parse().ok()?)))).collect::<Option<Vec<_>>>()?;
+            // 块列表可以为空（`{}`）：上游照样读入，再由 verify 报秩不对
+            let blocks = if blocks.trim().is_empty() {
+                Vec::new()
+            } else {
+                blocks.split(',').map(|b| b.split_once(':').and_then(|(d, s)| Some((d.trim().parse().ok()?, s.trim().parse().ok()?)))).collect::<Option<Vec<_>>>()?
+            };
             let mut shape = Vec::new();
             let mut leaves = Vec::new();
             nested(params, 0, &mut shape, &mut leaves)?;
