@@ -462,6 +462,10 @@ struct Exp {
     /// （[`Func::regs_live_in_flow`]），不按值名回溯：分配后同一寄存器在不同路径上是不同名字的值，按名字回溯会把出循环之后才定义的值
     /// 算成活进出口块（ryu format64 的两个写数字环：回边与出口两边是同样的两条拷贝，却因此留着回边块 + 跳转）
     reg_live: bool,
+    /// `MLIRUNO_EXP_LEAFNOFP`：不调用的函数（叶函数）用到帧对象 / 栈上实参时不建帧指针：序言之后把经帧指针的访存与地址
+    /// （`[x29, #-k]`）改成相对序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29（同 LLVM 叶函数；libm log1p 的
+    /// force_eval 每次调用多 str x29 / add x29 / ldr x29 三条）。函数体里不改 sp（不支持动态 alloca），所以 sp 相对偏移不变
+    leaf_nofp: bool,
     /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
     /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
     rebase_out: bool,
@@ -485,6 +489,7 @@ impl Exp {
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
+            leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
@@ -611,8 +616,23 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 调用时 sp 须 16 字节对齐；进入时已压了 `pushed` 字节（不调用、也没有帧内容时不动 sp）
         let pushed = self.isa.entry_pushed();
         let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
-        let fp_slot = fp.map(|_| self.new_slot());
-        let n = if pushed != 0 && self.used + frame == 0 && !calls { 0 } else { (self.used + frame + pushed + 15) / 16 * 16 - pushed };
+        let frame_size = |used| if pushed != 0 && used + frame == 0 && !calls { 0 } else { (used + frame + pushed + 15) / 16 * 16 - pushed };
+        // 叶函数不建帧指针（试验开关 LEAFNOFP）：经帧指针的每个用处都能改成相对序言之后的 sp 才行
+        let mut fp_uses: Vec<OpId> = match fp {
+            Some(fp) if self.exp.leaf_nofp && !calls => self.ssa().value(fp).uses().iter().map(|u| u.op).collect(),
+            _ => Vec::new(),
+        };
+        fp_uses.dedup();
+        let sp1_at = self.sp1;
+        let drop_fp = match fp {
+            Some(fp) if self.exp.leaf_nofp && !calls => {
+                let n0 = frame_size(self.used);
+                fp_uses.iter().all(|&u| self.isa.rebase(&mut self.cx, u, fp, sp1_at, n0, false))
+            }
+            _ => false,
+        };
+        let fp_slot = if drop_fp { None } else { fp.map(|_| self.new_slot()) };
+        let n = frame_size(self.used);
         let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
             self.cx.ssa.value_mut(self.sp1).define(sp_in);
@@ -650,6 +670,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             at.extend(fp_slot.map(|slot| (RegClass::Int, regs.fp, slot - cfa)));
             at.extend(regs.lr.zip(self.ra_slot).map(|(lr, slot)| (RegClass::Int, lr, slot - cfa)));
             self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
+        }
+        if drop_fp && let Some(fp) = fp {
+            let sp1 = self.sp1;
+            for &u in &fp_uses {
+                let done = self.isa.rebase(&mut self.cx, u, fp, sp1, n, true);
+                debug_assert!(done, "前面查过能改");
+            }
+            self.cx.ssa.value_mut(fp).define(sp1);
         }
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
