@@ -58,10 +58,7 @@ impl Pass for AddComdats {
             .block(top)
             .ops()
             .filter(|&o| {
-                ssa.op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.linkage.as_ref().is_some_and(|l| {
-                    let t = l.to_string();
-                    t.ends_with("<linkonce>") || t.ends_with("<linkonce_odr>")
-                }))
+                ssa.op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.linkage.as_ref().and_then(|l| l.case_of("llvm.linkage")).is_some_and(|w| matches!(w, "linkonce" | "linkonce_odr")))
             })
             .collect();
         if funcs.is_empty() {
