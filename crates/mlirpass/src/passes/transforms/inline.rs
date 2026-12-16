@@ -1272,6 +1272,15 @@ fn i64_attr(v: u64) -> Attribute<'static> {
 /// 别名分析 op（上游 `AliasAnalysisOpInterface`）的（alias_scopes, noalias_scopes）与访问的指针
 fn alias_info(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Option<Attribute<'static>>, Option<Attribute<'static>>, Vec<ValueId>)> {
     let op = ssa.op(o);
+    // 最常见的读 / 写：按名字认、直接借两个别名域属性、按位置取地址（读的操作数只有地址，写是 [值, 地址]），不 get 出整个结构体
+    // （读写的属性多，内联的每个 op 都要查：统筹采样 regex_lite release 的 inline 里 alias_scopes 累计 23%、LoadOp::from_op 6.8%）
+    let is_load = op.is::<llvm::LoadOp>();
+    if is_load || op.is::<llvm::StoreOp>() {
+        let d = op.data();
+        let scope = |name: &str| d.prop(name).or_else(|| d.attr(name)).and_then(|a| a.value.clone()).map(mlircontext::IntoStatic::into_static);
+        let addr = *op.operands().get(if is_load { 0 } else { 1 })?;
+        return Some((scope("alias_scopes"), scope("noalias_scopes"), alloc::vec![addr]));
+    }
     if let Some(x) = op.get::<llvm::LoadOp>() {
         return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
     }
