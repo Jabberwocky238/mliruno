@@ -236,7 +236,7 @@ impl CodegenBackend for MlirunoBackend {
                     // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
                     let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
                     let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-                    put(units.len(), Some(job(units.len(), name, ModuleKind::Allocator, allocator::module_text(tcx, &methods))));
+                    put(units.len(), Some(job(units.len(), name, ModuleKind::Allocator, allocator::module_text(tcx, &methods, &exec))));
                 }
             }
             for h in handles {

@@ -6,13 +6,27 @@ use rustc_ast::expand::allocator::{AllocatorMethod, AllocatorTy, NO_ALLOC_SHIM_I
 use rustc_middle::ty::TyCtxt;
 use rustc_symbol_mangling::mangle_internal_symbol;
 
-use crate::globals::{func_decl, func_head, symbol_ref};
+use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
+use mliruno::format::Exec;
+use mliruno::format::dialects::llvm::{CallOp, LLVMFuncOp, ReturnOp};
 
-/// 垫片模块的 llvm 方言文本
-pub(crate) fn module_text(tcx: TyCtxt<'_>, methods: &[AllocatorMethod]) -> String {
-    let usize = format!("i{}", tcx.data_layout.pointer_size().bits());
-    let ptr = "!llvm.ptr".to_string();
-    let mut text = String::from("module {\n");
+use crate::build::{self, Built};
+use crate::globals::symbol_ref;
+
+/// `llvm.func`：符号、形参与返回类型（`void` 为 `None`）；外部链接
+fn func(sym: &str, params: &[Type<'static>], ret: Option<&Type<'static>>) -> LLVMFuncOp {
+    LLVMFuncOp {
+        sym_name: Attribute::Str { lit: Str::from(sym.to_string()), ty: None },
+        function_type: Attribute::Type(build::func_type(params, ret)),
+        ..Default::default()
+    }
+}
+
+/// 垫片模块的 llvm 方言文本（各 op 用 #[mlir::op] 结构体建、打印；R39 过渡期仍以文本交给后面）
+pub(crate) fn module_text(tcx: TyCtxt<'_>, methods: &[AllocatorMethod], exec: &dyn Exec) -> String {
+    let usize = Type::int(tcx.data_layout.pointer_size().bits() as u32);
+    let ptr = build::ptr();
+    let mut b = Built::new();
     for m in methods {
         let mut params = Vec::new();
         for input in m.inputs {
@@ -27,31 +41,31 @@ pub(crate) fn module_text(tcx: TyCtxt<'_>, methods: &[AllocatorMethod]) -> Strin
             }
         }
         let ret = match m.output {
-            AllocatorTy::ResultPtr => Some(ptr.as_str()),
+            AllocatorTy::ResultPtr => Some(ptr.clone()),
             AllocatorTy::Unit | AllocatorTy::Never => None,
             AllocatorTy::Layout | AllocatorTy::Usize | AllocatorTy::Ptr => panic!("分配器方法的结果类型不对"),
         };
         let from = mangle_internal_symbol(tcx, &global_fn_name(m.name));
         let to = mangle_internal_symbol(tcx, &default_fn_name(m.name));
-        let args: Vec<String> = (0..params.len()).map(|i| format!("%arg{i}")).collect();
-        let decl_args: Vec<String> = args.iter().zip(&params).map(|(a, t)| format!("{a}: {t}")).collect();
-        let call = format!(
-            "\"llvm.call\"({}) <{{callee = {}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: {}, 0>}}> : ({}) -> {}",
-            args.join(", "),
-            symbol_ref(&to),
-            args.len(),
-            params.join(", "),
-            ret.unwrap_or("()")
-        );
-        let body = match ret {
-            Some(t) => format!("  %r = {call}\n  llvm.return %r : {t}\n"),
-            None => format!("  {call}\n  llvm.return\n"),
+        // __rust_xxx(args) { return __rdl_xxx(args) }
+        let f = b.top(LLVMFuncOp::NAME, func(&from, &params, ret.as_ref()).state());
+        let e = b.add_block(f, 0);
+        let args: Vec<ValueId> = params.iter().map(|t| b.arg(e, t.clone())).collect();
+        let call = CallOp {
+            callee_operands: args,
+            callee: Some(Attribute::SymbolRef(vec![Str::from(symbol_ref(&to)[1..].to_string())])),
+            op_bundle_sizes: build::dense_array(32, &[]),
+            result: ret.clone().into_iter().collect(),
+            ..Default::default()
         };
-        text.push_str(&format!("{} ({{\n^entry({}):\n{body}}}) : () -> ()\n", func_head(&from, &params, ret, false, None), decl_args.join(", ")));
-        text.push_str(&func_decl(&to, &params, ret));
+        let r = b.push(e, CallOp::NAME, call.state());
+        b.push(e, ReturnOp::NAME, ReturnOp { arg: r.into_iter().collect(), ..Default::default() }.state());
+        // 声明 __rdl_xxx
+        b.top(LLVMFuncOp::NAME, func(&to, &params, ret.as_ref()).state());
     }
     let unstable = mangle_internal_symbol(tcx, NO_ALLOC_SHIM_IS_UNSTABLE);
-    text.push_str(&format!("{} ({{\n^entry:\n  llvm.return\n}}) : () -> ()\n", func_head(&unstable, &[], None, false, None)));
-    text.push_str("}\n");
-    text
+    let f = b.top(LLVMFuncOp::NAME, func(&unstable, &[], None).state());
+    let e = b.add_block(f, 0);
+    b.push(e, ReturnOp::NAME, ReturnOp::default().state());
+    format!("module {{\n{}}}\n", b.print(exec))
 }
