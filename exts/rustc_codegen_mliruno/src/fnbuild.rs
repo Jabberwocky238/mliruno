@@ -468,10 +468,17 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let fl = self.layout(self.mono(fty));
                 let unsized_tail = !fl.is_sized();
                 let dyn_align = unsized_tail && !matches!(fl.ty.kind(), ty::Slice(_) | ty::Str) && !matches!(l.ty.kind(), ty::Adt(d, _) if d.repr().packed());
-                if dyn_align && pv.addr.is_some() && pv.meta.is_some() {
-                    return Err(Uncovered);
-                }
-                let addr = pv.addr.map(|a| self.gep_in(self.cur, a, off));
+                let addr = match (pv.addr, pv.meta) {
+                    // 尾里有 trait 对象：偏移按运行时对齐向上取整（同 function.rs）
+                    (Some(a), Some(meta)) if dyn_align => {
+                        let isz = self.cx.isize_ty();
+                        let (_, align) = self.size_and_align_of_dst(fl, meta)?;
+                        let k = self.int_const(&isz, i128::from(off));
+                        let aligned = self.align_up(k, align);
+                        Some(self.gep_dyn(a, aligned, 1, GEP_INBOUNDS))
+                    }
+                    (a, _) => a.map(|a| self.gep_in(self.cur, a, off)),
+                };
                 Pv { addr, meta: if unsized_tail { pv.meta } else { None } }
             }
             E::Index(i) => {
@@ -2280,12 +2287,80 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 return Ok(true);
             }
-            n if n.starts_with("atomic_") || n.starts_with("simd_") || n == "size_of_val" || n == "align_of_val" => return Err(Uncovered),
+            "size_of_val" | "align_of_val" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let l = self.layout(pointee);
+                if l.is_sized() {
+                    let v = if name == "size_of_val" { l.size.bytes() } else { l.align.bytes() };
+                    self.int_const(&isz, i128::from(v))
+                } else {
+                    let V::Pair(_, meta) = self.operand(&args[0].node)? else { return Err(Uncovered) };
+                    let (sz, al) = self.size_and_align_of_dst(l, meta)?;
+                    if name == "size_of_val" { sz } else { al }
+                }
+            }
+            n if n.starts_with("atomic_") || n.starts_with("simd_") => return Err(Uncovered),
             _ => return Ok(false),
         };
         let (daddr, dl) = self.place(dest)?;
         self.store(V::Imm(v), daddr, dl)?;
         Ok(true)
+    }
+
+    /// (x + a - 1) & -a（同 function.rs 里的写法：one、a-1、加、zero、取负、与，依次）
+    fn align_up(&mut self, x: ValueId, a: ValueId) -> ValueId {
+        let isz = self.cx.isize_ty();
+        let one = self.int_const(&isz, 1);
+        let am1 = self.bin(Bin::Sub, a, one, isz.clone());
+        let up = self.bin(Bin::Add, x, am1, isz.clone());
+        let zero = self.int_const(&isz, 0);
+        let neg = self.bin(Bin::Sub, zero, a, isz.clone());
+        self.bin(Bin::And, up, neg, isz)
+    }
+
+    /// 同 function.rs 的 `size_and_align_of_dst`：不定长类型（元数据 `meta`）的（大小，对齐）
+    fn size_and_align_of_dst(&mut self, l: TyAndLayout<'tcx>, meta: ValueId) -> C<(ValueId, ValueId)> {
+        let isz = self.cx.isize_ty();
+        match l.ty.kind() {
+            ty::Slice(_) | ty::Str => {
+                let elem = match l.ty.kind() {
+                    ty::Slice(e) => self.layout(*e),
+                    _ => self.layout(self.cx.tcx.types.u8),
+                };
+                let k = self.int_const(&isz, i128::from(elem.size.bytes()));
+                let s = if elem.size.bytes() == 1 { meta } else { self.bin(Bin::Mul, meta, k, isz.clone()) };
+                Ok((s, self.int_const(&isz, i128::from(elem.align.bytes()))))
+            }
+            ty::Dynamic(..) => {
+                let psize = self.cx.tcx.data_layout.pointer_size().bytes();
+                let sa = self.gep_in(self.cur, meta, psize);
+                let s = self.val(LoadOp::NAME, LoadOp { addr: sa, res: isz.clone(), ..Default::default() }.state());
+                let aa = self.gep_in(self.cur, meta, 2 * psize);
+                let a = self.val(LoadOp::NAME, LoadOp { addr: aa, res: isz, ..Default::default() }.state());
+                Ok((s, a))
+            }
+            ty::Adt(..) | ty::Tuple(..) => {
+                let n = l.fields.count();
+                if n == 0 {
+                    return Err(Uncovered);
+                }
+                let last = l.field(&self.cx, n - 1);
+                let offset = l.fields.offset(n - 1).bytes();
+                let (ts, ta) = self.size_and_align_of_dst(last, meta)?;
+                let off = self.int_const(&isz, i128::from(offset));
+                let s = self.bin(Bin::Add, off, ts, isz.clone());
+                let a = if matches!(l.ty.kind(), ty::Adt(d, _) if d.repr().packed()) {
+                    self.int_const(&isz, i128::from(l.align.bytes()))
+                } else {
+                    let pa = self.int_const(&isz, i128::from(l.align.bytes()));
+                    let gt = self.icmp(ICmpPredicate::Ugt, ta, pa);
+                    self.select(gt, ta, pa, isz.clone())
+                };
+                let s = self.align_up(s, a);
+                Ok((s, a))
+            }
+            _ => Err(Uncovered),
+        }
     }
 
     /// memcmp(a, b, n) → i32（同 function.rs 里 raw_eq / compare_bytes 的调用：不展开成 invoke）
