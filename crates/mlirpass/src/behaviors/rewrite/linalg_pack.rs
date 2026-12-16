@@ -10,6 +10,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use mlirformat::ConstQuery;
 use mlircontext::{Attribute, Const, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
@@ -70,15 +71,6 @@ fn same_tiling(rw: &Rewriter<'_, '_>, pos_a: &Attribute<'_>, perm_a: Option<&Att
         return false;
     }
     tiles_a.len() == tiles_b.len() && tiles_a.into_iter().zip(tiles_b).all(|(a, b)| same_tile(rw, a, b))
-}
-
-/// `v` 由 splat 常量给出时的元素
-fn splat_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
-    let d = rw.ssa().value(v).defining_op()?;
-    let c = rw.ssa().op(d).get::<arith::Constant>()?;
-    let k = Const::try_from(&c.value).ok()?;
-    let first = *k.values.first()?;
-    k.values.iter().all(|x| *x == first).then_some(first)
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, s: Scalar, t: &Type<'static>) -> bool {
@@ -273,7 +265,7 @@ impl<'a> Rule<'a> for PackSplat {
         if !is_tensor(&t) || !is_static(&t) {
             return false;
         }
-        let Some(s) = splat_of(rw, r.source) else { return false };
+        let Some(s) = rw.ssa().const_splat(r.source) else { return false };
         if let Some(&pad) = r.padding_value.first() {
             let c = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), pad);
             if c.and_then(|k| k.values.first().copied()) != Some(s) {
@@ -412,7 +404,7 @@ impl<'a> Rule<'a> for UnPackSplat {
         if !is_tensor(&t) || !is_static(&t) {
             return false;
         }
-        let Some(s) = splat_of(rw, r.source) else { return false };
+        let Some(s) = rw.ssa().const_splat(r.source) else { return false };
         constant(rw, op, s, &t)
     }
 }

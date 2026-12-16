@@ -1,6 +1,6 @@
 //! 常量 op 的值（MLIR `ConstantLike`）：常量类 op 的结构体实现；[`ConstQuery`] 只经它取值（pass 层与方言层共用这一份）
 
-use mlircontext::{ApInt, Attribute, Op, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Op, Scalar, Type, ValueId};
 
 use crate::dialects::{arith, index, llvm, x86};
 use crate::SsaCfg;
@@ -23,6 +23,9 @@ pub trait ConstQuery {
 
     /// 整数类型（1..=64 位，不含 `index`）标量常量的值，低位零扩展成 `u64`（llvm 层 pass 常用的形式）
     fn const_u64(&self, v: ValueId) -> Option<u64>;
+
+    /// 常量的元素全都相同（splat；标量常量也算）时那个元素（MLIR `getScalarConstantAttrFromDenseSplat`）
+    fn const_splat(&self, v: ValueId) -> Option<Scalar>;
 }
 
 impl ConstQuery for SsaCfg<'_> {
@@ -53,6 +56,12 @@ impl ConstQuery for SsaCfg<'_> {
             return None;
         }
         Some(self.const_int(v)?.bits() as u64)
+    }
+
+    fn const_splat(&self, v: ValueId) -> Option<Scalar> {
+        let k = Const::try_from(&self.const_attr(v)?).ok()?;
+        let first = *k.values.first()?;
+        k.values.iter().all(|x| *x == first).then_some(first)
     }
 
     fn const_index(&self, v: ValueId) -> Option<i64> {

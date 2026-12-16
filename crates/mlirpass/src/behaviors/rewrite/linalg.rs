@@ -19,6 +19,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use mlirformat::ConstQuery;
 use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Str, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
@@ -201,15 +202,6 @@ fn is_tensor(t: &Type<'_>) -> bool {
     matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)
 }
 
-/// `v` 由常量 op 给出、且是 splat（上游 `getScalarConstantAttrFromDenseSplat`）：那个元素
-fn splat_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
-    let d = rw.ssa().value(v).defining_op()?;
-    let c = rw.ssa().op(d).get::<arith::Constant>()?;
-    let k = Const::try_from(&c.value).ok()?;
-    let first = *k.values.first()?;
-    k.values.iter().all(|x| *x == first).then_some(first)
-}
-
 /// 张量结果换成 splat 常量
 fn splat_constant(rw: &mut Rewriter<'_, '_>, op: OpId, s: Scalar, ty: &Type<'static>) -> bool {
     rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty.clone(), ..Default::default() })
@@ -262,7 +254,7 @@ impl<'a> Rule<'a> for FoldTransposeSplatConstant {
 
     fn rewrite(&self, r: &linalg::Transpose, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [ty] = &r.result[..] else { return false };
-        let Some(s) = splat_of(rw, r.input) else { return false };
+        let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
         splat_constant(rw, op, s, &ty)
     }
@@ -358,7 +350,7 @@ impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
         if ty.shape().is_none_or(|s| s.iter().any(|d| !matches!(d, Dim::Static(_)))) {
             return false;
         }
-        let Some(s) = splat_of(rw, r.input) else { return false };
+        let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
         splat_constant(rw, op, s, &ty)
     }
