@@ -139,7 +139,7 @@ impl Part {
             masks: o.lhs_mask.zip(o.rhs_mask),
             acc: o.acc,
             sub: is_sub(&o.kind),
-            result: o.result,
+            result: ssa.interners().legacy_type(o.result).clone(),
         })
     }
 
@@ -194,12 +194,12 @@ impl<'a> Rule<'a> for Fuse2Way {
         };
         let (acc, result) = (op1.acc, op2.result.clone());
         let n = match (op2.lhs.0, op2.sub) {
-            (Ext::F, false) => rw.create(&arm::SmeFmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::SI, false) => rw.create(&arm::SmeSmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::UI, false) => rw.create(&arm::SmeUmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::F, true) => rw.create(&arm::SmeFmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::SI, true) => rw.create(&arm::SmeSmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            (Ext::UI, true) => rw.create(&arm::SmeUmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
+            (Ext::F, false) => rw.create(&arm::SmeFmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::SI, false) => rw.create(&arm::SmeSmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::UI, false) => rw.create(&arm::SmeUmopa2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::F, true) => rw.create(&arm::SmeFmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::SI, true) => rw.create(&arm::SmeSmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            (Ext::UI, true) => rw.create(&arm::SmeUmops2wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
         };
         let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
@@ -243,14 +243,14 @@ impl<'a> Rule<'a> for Fuse4Way {
         };
         let (acc, result) = (op1.acc, op4.result.clone());
         let n = match (ext, op4.sub) {
-            ((Ext::SI, Ext::SI), false) => rw.create(&arm::SmeSmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::UI), false) => rw.create(&arm::SmeUmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::SI, Ext::UI), false) => rw.create(&arm::SmeSumopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::SI), false) => rw.create(&arm::SmeUsmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::SI, Ext::SI), true) => rw.create(&arm::SmeSmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::UI), true) => rw.create(&arm::SmeUmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::SI, Ext::UI), true) => rw.create(&arm::SmeSumops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
-            ((Ext::UI, Ext::SI), true) => rw.create(&arm::SmeUsmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result, ..Default::default() }, op),
+            ((Ext::SI, Ext::SI), false) => rw.create(&arm::SmeSmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::UI), false) => rw.create(&arm::SmeUmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::UI), false) => rw.create(&arm::SmeSumopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::SI), false) => rw.create(&arm::SmeUsmopa4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::SI), true) => rw.create(&arm::SmeSmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::UI), true) => rw.create(&arm::SmeUmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::SI, Ext::UI), true) => rw.create(&arm::SmeSumops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
+            ((Ext::UI, Ext::SI), true) => rw.create(&arm::SmeUsmops4wayOp { lhs, rhs, lhs_mask, rhs_mask, acc, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op),
             _ => return false,
         };
         let v = rw.ssa().op(n).result(0);
