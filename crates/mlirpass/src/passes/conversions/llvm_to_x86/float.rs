@@ -138,7 +138,14 @@ impl<'s, 'a, W: IntForm> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId {
-        if !signed && w == 64 { self.u64_to_fp(fw, a) } else { self.cvt_from(fw, a) }
+        match (signed, w) {
+            (false, 64) => self.u64_to_fp(fw, a),
+            (true, 32) => {
+                let a = self.sext(a, 32);
+                self.cvt_from(fw, a)
+            }
+            _ => self.cvt_from(fw, a),
+        }
     }
 
     /// 无符号 `i64`：≥ 2^63 的减去 2^63 再转、补回最高位（同 LLVM）；比较紧挨着 `cmov`（异或改标志）

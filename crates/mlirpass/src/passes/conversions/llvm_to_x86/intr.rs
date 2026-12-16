@@ -11,7 +11,7 @@ use mlirformat::dialects::x86;
 
 use crate::behaviors::Isel as _;
 use super::super::Cast;
-use super::emit::{CC_E, Class, Emit, VV, XV};
+use super::emit::{CC_E, Class, Emit, VV};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 64 位的前导零个数（源为 0 时 64）

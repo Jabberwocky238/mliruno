@@ -13,10 +13,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
-use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, Symbol, VecWidth, Vreg};
+use mlirformat::dialects::x86::{self, Addr, Disp, EncVariant, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
-use crate::behaviors::{Dest, Isel, Ret, SignExt, Test};
+use crate::behaviors::{AnyExt, Dest, Isel, Ret, Test};
 use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -287,7 +287,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
 }
 
 impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
-    type HighBits = SignExt;
+    type HighBits = AnyExt;
 
     /// 32 位形式（[`Word`]）：同一处的发射器（重借用）
     type W32<'e>
@@ -529,18 +529,27 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 低 `w` 位符号扩展到 64 位
     fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
-        if w >= 64 {
-            return a;
+        match w {
+            64.. => a,
+            8 => self.v(&x86::MovsxRr64 { src1: a, enc: EncVariant(2), dst: XV, ..Default::default() }),
+            16 => self.v(&x86::MovsxRr64 { src1: a, enc: EncVariant(1), dst: XV, ..Default::default() }),
+            32 => self.v(&x86::MovsxdRr { src1: a, dst: XV, ..Default::default() }),
+            _ => {
+                let s = (64 - w) as u8;
+                let l = self.shl(a, s);
+                self.ashr(l, s)
+            }
         }
-        let s = (64 - w) as u8;
-        let l = self.shl(a, s);
-        self.ashr(l, s)
     }
 
     /// 低 `w` 位零扩展到 64 位
     fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
+        let d = Gpr { size: Size::D, num: None };
         match w {
             64.. => a,
+            8 => self.v(&x86::MovzxRr32 { src1: a, enc: EncVariant(2), dst: d, ..Default::default() }),
+            16 => self.v(&x86::MovzxRr32 { src1: a, enc: EncVariant(1), dst: d, ..Default::default() }),
+            32 => self.v(&x86::MovRr { src: a, rd: d, ..Default::default() }),
             1..=31 => self.and_imm(a, (1u64 << w) - 1),
             _ => {
                 let s = (64 - w) as u8;
@@ -699,8 +708,12 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         (p, at(off.into()))
     }
 
-    fn load(&mut self, k: Class, a: &(ValueId, x86::Addr), _sext: bool) -> ValueId {
-        super::mem::mem_load(&mut self.full(), k, a.clone())
+    fn load_sext_only(&self, op: OpId) -> bool {
+        super::mem::only_sext(self.rw, op)
+    }
+
+    fn load(&mut self, k: Class, a: &(ValueId, x86::Addr), sext: bool) -> ValueId {
+        super::mem::mem_load(&mut self.full(), k, a.clone(), sext)
     }
 
     fn store(&mut self, k: Class, a: &(ValueId, x86::Addr), v: ValueId) {
@@ -721,7 +734,7 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(&mut self.full(), Ok(name), args, None, &rets)
+        emit_call(&mut self.full(), Ok(name), args, &[], None, &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -757,6 +770,10 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// `lea [acc + v·s]`（s = 1 / 2 / 4 / 8），否则乘了再加
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
         let x = self.get(v)?;
+        let x = match Self::width_of(self.rw.ssa().value(v).ty()) {
+            Some(w) if w < 64 => self.sext(x, w),
+            _ => x,
+        };
         Some(match scale {
             1 | 2 | 4 | 8 => self.add_scaled(acc, x, scale as u8),
             s => {
