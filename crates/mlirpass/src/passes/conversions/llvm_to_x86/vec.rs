@@ -1306,7 +1306,9 @@ fn unpack_lo(e: &mut Emit<'_, '_, '_>, lane: u32, a: ValueId, b: ValueId) -> Opt
 
 /// 各道从 `from` 位逐级加宽到 `to` 位（同 LLVM 的 SSE2 展开）：零扩展与 0 交错；符号扩展与 `pcmpgt(0, x)` 的符号掩码交错
 fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32, signed: bool) -> Option<ValueId> {
-    let zero = e.v(&x86::PxorRr { src1: v, src2: v, dst: VV, ..Default::default() });
+    // 零向量不用 `pxor v, v`：pxor 是两地址、绑定 v，v 之后还要用就得先 `movaps` 拷一份再清零（kern::ops::bounds 每级加宽一对）；
+    // const128(0) 不读 v，`mov r, 0` 可重做
+    let zero = const128(e, 0);
     let (mut x, mut l) = (v, from);
     while l < to {
         let hi = if signed {
