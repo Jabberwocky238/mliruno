@@ -1919,7 +1919,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - W1 禁止使用锁（用户 12-15，可用原子量）：`migration_check.py` W1 数 Mutex / RwLock / Condvar，基线 3，全在 exts/rustc_codegen_mliruno/src/lib.rs:38/164/165（CGU 消费线程取任务 / 收结果）→ 73，改成原子量（例如原子下标分派 + 按序号写回的结果槽），归 0。
 - unoalloc 清理（用户 12-15 允许）：unoalloc 是 regalloc2 的 fork，允许大规模删除其中没用的功能、fuzzing / checker / serialize、上游残留的抽象；产物逐字节不变或量出更快。→ 6e0c4d。
   - 12-15 本轮完成：九刀累计约 −3420 行（末两刀 543f31c72 支配树只在 debug 校验里算、f3438b5fb 删空 std feature），unoalloc 零警告，产物不变。保留不删：Stack / Any 约束、Limit、Reuse、固定寄存器（通用分配库应有的能力，fastalloc 内部也生成 Stack 约束，删了与"动态寄存器数 / 长度 / 类型"通用化相反）；trace! / trace-log（调试用、默认关）；ion / fastalloc 主体（mlirpass 全会走到）。
-- mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
+- mlirtarget（M–P 节）：完成 M28（73，6eca5af12 节名 / 符号名哈希表；6d81fc77d COMDAT 节组签名改按名查）、M29 + RODATAALIGN 建时读一次（73，c649f9b53）。M30 fixup 直转 r_type、O32 EM_* 收到架构、O33 去 dyn、P35 收 pub 字段、P36 module.rs 改名 → 73（12-15 晚派）；P34 Cargo description 随手改。
 - E15 余项：选指令中途调用的 next_block（select/ctrl.rs、llvm_to_riscv/ctrl.rs）和 conversions/mod.rs index_of 要 O(1) 只能由 mlirformat 的 region 自己维护块序号（选指令一直在拆块 / 插块，外建的表会过期）；不是瓶颈（6 万 op 的函数整个 convert-llvm-to-aarch64 约 1 s），mlirformat 暂无主人，待派。
 
 - Q37 完成（1f，394e3d45c，48 个文件 85 处：get::<T>().is_some() → is::<T>()、op(..).get::<T>().is_none() → !is::<T>()；is_some_and 的 90 处用到了结构体，不动）。Q38 并入 T45 S6（计划里本就是"用已有 kind、U8a 改 kind 区间"），不单独做；设计点：is::<T>() 取 T 的编号——统筹倾向宏生成编译期常量 ID（方言名 + op 名的 64 位哈希，注册时校验不撞），不依赖 Dialects 实例，S6 时与 6e0c4d 定。
