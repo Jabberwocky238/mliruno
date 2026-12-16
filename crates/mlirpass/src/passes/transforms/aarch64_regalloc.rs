@@ -2,7 +2,7 @@
 //! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 aarch64 的寄存器表、op 角色与发射：
 //!
 //! - 通用寄存器：调用者保存的 `x0`–`x13`、`x15`–`x17`、`x30`（返回地址）先用，被调用者保存的 `x19`–`x28`
-//!   （不作帧指针时还有 `x29`）；保留不分配：`x14`（大偏移地址）、`x18`（平台寄存器；Linux 上可经 [`Aarch64RegAlloc::use_x18`] 分配）、作帧指针时的 `x29`、编号 31（sp / 零寄存器）。
+//!   （不作帧指针时还有 `x29`）；保留不分配：`x18`（平台寄存器；Linux 上可经 [`Aarch64RegAlloc::use_x18`] 分配）、作帧指针时的 `x29`、编号 31（sp / 零寄存器）。
 //! - 浮点寄存器：调用者保存的 `v0`–`v7`、`v16`–`v31` 先用，被调用者保存的 `v8`–`v15`（只保存低 64 位，正合 `d`）。
 //! - 编号 31：入口块里第一个 `!aarch64.x<31>` 参数是进入时的 sp，其余是零寄存器（选指令保证这个次序），都不参与分配。
 //! - 拷贝是 `add rd, rn, #0`（也能读写 sp）与 `fmov`；`movk` / `bfm` 的结果复用第 0 个 operand；
@@ -1240,7 +1240,7 @@ impl Isa for Aarch64 {
         }
         RegFile {
             classes: vec![
-                ClassRegs { class: RegClass::Int, caller: (0..=13).chain([15, 16, 17]).chain(self.x18.then_some(18)).chain([30]).collect(), callee, sink: None, ty: Gpr::x(0).into() },
+                ClassRegs { class: RegClass::Int, caller: (0..=17).chain(self.x18.then_some(18)).chain([30]).collect(), callee, sink: None, ty: Gpr::x(0).into() },
                 ClassRegs { class: RegClass::Float, caller: (0..=7).chain(16..=31).collect(), callee: (8..=15).collect(), sink: None, ty: Fpr::new(FpSize::D, 0).into() },
             ],
             sp: 31,
@@ -1255,6 +1255,11 @@ impl Isa for Aarch64 {
 
     /// 有 128 位值（`q` / 向量）跨调用活着时不用 v8–v15：AAPCS64 只保证它们的低 64 位跨调用保存，被调者也只需存低 64 位，
     /// 当作调用者保存会弄坏调用方的 d8–d15，当作被调者保存又放不住跨调用的向量
+    /// x14 是大偏移现算地址的临时寄存器：平时照常分配，栈帧大到偏移放不进缩放的 12 位（4 字节访问 4095 × 4）时不用它重分
+    fn addr_scratch(&self) -> Option<(RegClass, u8, i64)> {
+        Some((RegClass::Int, ADDR, 4095 * 4))
+    }
+
     fn regs_in(&self, ssa: &SsaCfg<'_>, region: RegionId, with_fp: bool) -> RegFile {
         let mut regs = self.regs(with_fp);
         let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(t).is_ok();

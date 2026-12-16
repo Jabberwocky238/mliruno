@@ -71,6 +71,7 @@ impl<'s, 'a> Cx<'s, 'a> {
 }
 
 /// 一类寄存器
+#[derive(Clone)]
 pub(super) struct ClassRegs {
     pub(super) class: RegClass,
     /// 可分配的调用者保存的寄存器（先用；调用会破坏它们）
@@ -84,6 +85,7 @@ pub(super) struct ClassRegs {
 }
 
 /// 目标的寄存器表。不在 `caller` / `callee` 里的寄存器不参与分配，它们的值原样留着
+#[derive(Clone)]
 pub(super) struct RegFile {
     pub(super) classes: Vec<ClassRegs>,
     /// 栈指针、帧指针、返回地址寄存器（都在 `RegClass::Int`；x86 的返回地址在栈上，没有返回地址寄存器）
@@ -95,6 +97,16 @@ pub(super) struct RegFile {
 impl RegFile {
     fn class(&self, c: RegClass) -> Option<&ClassRegs> {
         self.classes.iter().find(|k| k.class == c)
+    }
+
+    /// 去掉寄存器 `c` / `n`（不参与分配）的寄存器表
+    fn without(&self, c: RegClass, n: u8) -> RegFile {
+        let mut r = self.clone();
+        for k in r.classes.iter_mut().filter(|k| k.class == c) {
+            k.caller.retain(|&x| x != n);
+            k.callee.retain(|&x| x != n);
+        }
+        r
     }
 
     /// 寄存器 `c` / `n` 参与分配
@@ -192,6 +204,11 @@ pub(super) trait Isa {
     /// 函数 `region` 用的寄存器表（缺省同 [`Isa::regs`]；aarch64 在有向量值时不用只保存低半的 v8–v15）
     fn regs_in(&self, _ssa: &SsaCfg<'_>, _region: RegionId, with_fp: bool) -> RegFile {
         self.regs(with_fp)
+    }
+    /// 大偏移现算地址用的临时寄存器（类、编号）与栈上偏移的上限（字节）：分配器先把它当普通寄存器用，分配后栈帧可能超过
+    /// 上限时不用它重分一次（同 LLVM 不固定预留，只在大栈帧里借；[`Job::allocate`]）。缺省没有
+    fn addr_scratch(&self) -> Option<(RegClass, u8, i64)> {
+        None
     }
     /// op 角色表
     fn roles(&self) -> &Roles;
@@ -378,12 +395,21 @@ struct Job {
     prog: Prog,
     env: MachineEnv,
     opts: RegallocOptions,
+    /// 不用大偏移临时寄存器的机器描述与栈上偏移上限（[`Isa::addr_scratch`]）
+    retry: Option<(MachineEnv, i64)>,
 }
 
 impl Job {
-    /// 跑分配器（纯计算，只读本函数的 [`Prog`]）
+    /// 跑分配器（纯计算，只读本函数的 [`Prog`]）。栈帧上界（已知栈帧 + 溢出槽 × 8 + 保存寄存器与对齐的余量）超过大偏移临时
+    /// 寄存器的偏移上限时，不用它重分一次：大偏移的读写要它现算地址
     fn allocate(&self) -> Result<Output, String> {
-        unoalloc::run(&self.prog, &self.env, &self.opts).map_err(|e| format!("unoalloc：{e:?}"))
+        let out = unoalloc::run(&self.prog, &self.env, &self.opts).map_err(|e| format!("unoalloc：{e:?}"))?;
+        if let Some((env, limit)) = &self.retry
+            && self.frame + 8 * out.num_spillslots as i64 + 512 > *limit
+        {
+            return unoalloc::run(&self.prog, env, &self.opts).map_err(|e| format!("unoalloc：{e:?}"));
+        }
+        Ok(out)
     }
 }
 
@@ -585,8 +611,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>(&self.isa.tuples());
+        let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit));
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
-        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
+        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts, retry }))
     }
 
     /// 收尾：按分配结果 `out` 改写、建帧
