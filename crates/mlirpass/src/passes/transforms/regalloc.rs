@@ -343,8 +343,8 @@ pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, i
     for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs) {
         if stats && let Ok(o) = &out {
             let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name.to_string()).unwrap_or_default();
-            let [m, ov, c, cx] = o.coalesce;
-            std::eprintln!("coalesce\t{name}\tmerged={m}\toverlap={ov}\tconstraint={c}\tcomplexity={cx}");
+            let [m, ov, c, cx, ov_from, ov_to] = o.coalesce;
+            std::eprintln!("coalesce\t{name}\tmerged={m}\toverlap={ov}\tconstraint={c}\tcomplexity={cx}\toverlap_in_from={ov_from}\toverlap_in_to={ov_to}");
         }
         Func::resume(ssa, dialects, isa, &branches, parked).finish(job, out?)?;
         retype(ssa, f)?;

@@ -360,6 +360,17 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             );
             let why = self.merge_bundles_why(from_bundle, to_bundle);
             self.ctx.output.coalesce[why] += 1;
+            if why == OVERLAP {
+                // 诊断：两个 vreg 自己的区间在哪个块里重叠（实参所在块 / 块参数所在块）
+                let BlockparamOut { from_block, to_block, .. } = self.blockparam_outs[i];
+                let span = |b: crate::Block| CodeRange { from: self.cfginfo.block_entry[b.index()], to: self.cfginfo.block_exit[b.index()].next() };
+                let meet = |r: CodeRange| {
+                    self.vregs[from_vreg].ranges.iter().any(|a| a.range.overlaps(&r) && self.vregs[to_vreg].ranges.iter().any(|b| b.range.overlaps(&r) && a.range.overlaps(&b.range)))
+                };
+                let (in_from, in_to) = (meet(span(from_block)), meet(span(to_block)));
+                self.ctx.output.coalesce[4] += u32::from(in_from);
+                self.ctx.output.coalesce[5] += u32::from(in_to);
+            }
         }
 
         trace!("done merging bundles");
