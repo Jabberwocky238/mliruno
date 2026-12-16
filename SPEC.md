@@ -2006,7 +2006,9 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 起点（12-15，HEAD 54d6db89c）：U1 27、U2 214、U3 13/49/29/66、U4 99、U5 4、U6 314/340、U7 148、U8 1/54；V1 77、V2 87、V3 40、V4 4、V5 2、V6 53、V7 5、V8 12、V9 5；W1 3。
 
 - **T43 常量存数值**（43）：未开始；E16 第二批收完即开始第 0 步。
-- **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容 A / B 待用户定；S0（interner.rs / interned.rs）已写、待 check 提交。
+- **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容 A / B 待用户定。
+  - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
+  - 进行中：S1（SsaCfg 持 Arc<Interner>，先列调用点）。
 - **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
 - **R39 rustc 前端直接建 SsaCfg**（1f）：分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
@@ -2014,5 +2016,6 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - **T44 dense_values 解析失败静默变 0 / 丢元素**（43）：未开始，随 Q37。
 - **E16 统一支配树**（43 牵头）：第一批 414148647（cse / verifier / block_dominance / mem2reg，产物不变：唯一差异经逐步导出确认来自 rustc 前端 ZST 修复 e68b9978b）；第二批（loops / simplify_cfg / lift_cf_to_scf / block_freq）实测中；gvn → 1f；73 的部分 c328c314c。V9 → 0。
 - **unoalloc 清理**（6e0c4d）：本轮完成，见 12.23（九刀约 −3420 行，零警告）。
+- **块频率 / 溢出代价**（73 接手，6e0c4d 半成品在 ~/.cache/mliruno-share/blockfreq/）：先比 LOOPSPLIT 关 / 开，再 BLOCKFREQ；目标 regex search 环不变末指针、json BTreeMap::insert 跨 memcmp 的键长回寄存器。
 - **W1 禁止锁**（73）：完成：lib.rs CGU 分派改原子量（73，b243cf9d1，W1 3 → 0；多线程编译正确性待 cur8 crate 测试确认）。
 - **S41（73 部分）**：完成：remat_constants 的 REMATNCD / REMATHOIST 改建 pass 时读一次（73，d0143dbb5，V6 53 → 51）。
