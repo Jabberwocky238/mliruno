@@ -52,8 +52,6 @@ pub struct GlobalValueNumbering<P = P64> {
     phitr: bool,
     /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
     selprop: bool,
-    /// 试验开关 MLIRUNO_EXP_STORESINK：存下沉（见 [`Func::sink_store`]）
-    storesink: bool,
     /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
     alias: AliasExp,
 }
@@ -61,7 +59,7 @@ pub struct GlobalValueNumbering<P = P64> {
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), storesink: on("MLIRUNO_EXP_STORESINK"), alias: AliasExp::read() }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
     }
 }
 
@@ -202,8 +200,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             budget -= 1;
         }
 
-        // 4. 存下沉（试验开关 MLIRUNO_EXP_STORESINK）
-        if self.gvn.storesink {
+        // 4. 存下沉（原试验开关 MLIRUNO_EXP_STORESINK，统筹第十四轮与 EARLYESC 一起转默认：regex −3%）
+        {
             let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).map(|o| ssa.op(o).result(0)).collect();
             for a in allocas {
                 self.sink_store(ssa, &succs, &preds, &tree, a);
@@ -211,7 +209,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
     }
 
-    /// 存下沉（试验开关 MLIRUNO_EXP_STORESINK）：`alloca` `a` 除生存期标记外只有一个写 S（地址就是 `a`，非易变、非原子），
+    /// 存下沉：`alloca` `a` 除生存期标记外只有一个写 S（地址就是 `a`，非易变、非原子），
     /// 其余用处都是把地址 `a` 存走（捕获点 C）——没有读，槽里的值只有经捕获出去的指针才看得到。把 S 挪到每个 C 前面（照抄 S 补一个写），
     /// 删掉 S。regex epsilon_closure：EARLYESC 把读都转发掉以后，sid 等槽每圈仍存一次，捕获只在拼 panic 参数的冷块。
     /// 要求（每个 C）：S 支配 C（同块时 S 在前）；从 S 往后、不再进 S 所在块、走得到 C 的路上（[`on`]）既不重新定义写入的值（C 处的
@@ -1156,7 +1154,7 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
-    /// 存下沉（STORESINK）：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
+    /// 存下沉：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
     #[test]
     fn sink_store_to_capture() {
         let src = r#"llvm.func @g(!llvm.ptr)
@@ -1187,7 +1185,7 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        let gvn = GlobalValueNumbering::<crate::alias::P64> { storesink: true, ..Default::default() };
+        let gvn = GlobalValueNumbering::<crate::alias::P64>::new();
         PassManager::new().add(gvn).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         let lines: Vec<&str> = got.lines().collect();

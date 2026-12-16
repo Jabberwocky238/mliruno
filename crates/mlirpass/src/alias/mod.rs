@@ -122,13 +122,13 @@ pub(crate) struct FuncAlias<P = P64> {
     /// 试验开关 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（见 [`Base::Loaded`]、[`Base::Fresh`]），建 pass 时读（[`AliasExp`]）
     loadptr: bool,
     fresh: bool,
-    /// MLIRUNO_EXP_EARLYESC：逃逸了的 `alloca` 的捕获点（见 [`FuncAlias::captured_at`]），开关关着时为空
+    /// 逃逸了的 `alloca` 的捕获点（见 [`FuncAlias::captured_at`]；原试验开关 MLIRUNO_EXP_EARLYESC，统筹第十四轮与 STORESINK 一起转默认）
     caps: Vec<Captures>,
     /// 建表时函数体的块（捕获点、查询点按所在的函数体块算；不在里面的块当作已捕获）
     body: IdSet<BlockId>,
 }
 
-/// 逃逸了的 `alloca` 的捕获点（MLIRUNO_EXP_EARLYESC）
+/// 逃逸了的 `alloca` 的捕获点
 struct Captures {
     alloca: ValueId,
     /// 捕获它的 op（见 [`captures`]；在嵌套 region 里时取函数体块里的祖先）与所在的函数体块
@@ -142,14 +142,13 @@ struct Captures {
 pub(crate) struct AliasExp {
     loadptr: bool,
     fresh: bool,
-    earlyesc: bool,
 }
 
 impl AliasExp {
-    /// 读环境变量 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE / MLIRUNO_EXP_EARLYESC（建 pass 时调一次）
+    /// 读环境变量 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（建 pass 时调一次）
     pub(crate) fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
-        Self { loadptr: on("MLIRUNO_EXP_LOADPTR"), fresh: on("MLIRUNO_EXP_FRESHBASE"), earlyesc: on("MLIRUNO_EXP_EARLYESC") }
+        Self { loadptr: on("MLIRUNO_EXP_LOADPTR"), fresh: on("MLIRUNO_EXP_FRESHBASE") }
     }
 }
 
@@ -161,7 +160,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
         let mut deref = Vec::new();
-        let AliasExp { loadptr, fresh, earlyesc } = exp;
+        let AliasExp { loadptr, fresh } = exp;
         // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
@@ -195,7 +194,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         }
         let mut body = IdSet::default();
         let mut caps = Vec::new();
-        if earlyesc && !escaped.is_empty() {
+        if !escaped.is_empty() {
             body = ssa.region(r).blocks().iter().copied().collect();
             for &a in &escaped {
                 if let Some(c) = captures(ssa, &body, a) {
@@ -216,13 +215,13 @@ impl<P: PtrWidth> FuncAlias<P> {
         c.after.contains(&b) || c.ops.iter().any(|&(cb, o)| cb == b && (o == at || ssa.op(o).is_before(at)))
     }
 
-    /// 记了捕获点（MLIRUNO_EXP_EARLYESC 开着、有逃逸了的 `alloca`）：调用方据此决定要不要先算位置再问 [`Self::uncaptured_write`]
+    /// 记了捕获点（有逃逸了的 `alloca`）：调用方据此决定要不要先算位置再问 [`Self::uncaptured_write`]
     pub(crate) fn early_escape(&self) -> bool {
         !self.caps.is_empty()
     }
 
     /// 位置 `l` 指向的对象都是到 op `at` 时还没被捕获的 `alloca`（没逃逸的也算）：`at` 经不由它们派生的指针、或访存不明时
-    /// 都碰不到 `l`（MLIRUNO_EXP_EARLYESC；关着时为假）
+    /// 都碰不到 `l`（没记捕获点时为假）
     fn uncaptured_at(&self, ssa: &SsaCfg<'_>, l: &MemLoc, at: OpId) -> bool {
         !self.caps.is_empty()
             && l.objects().iter().all(|b| match b {
@@ -232,7 +231,7 @@ impl<P: PtrWidth> FuncAlias<P> {
     }
 
     /// op `at` 的写 `w`（位置 `lw`，没给就现算）改不到位置 `l`：`l` 的对象都是到 `at` 时还没被捕获的 `alloca`，且 `w` 的地址
-    /// 不由它们派生（MLIRUNO_EXP_EARLYESC；关着时为假）
+    /// 不由它们派生（没记捕获点时为假）
     pub(crate) fn uncaptured_write(&self, ssa: &SsaCfg<'_>, w: &Access, lw: Option<&MemLoc>, at: OpId, l: &MemLoc) -> bool {
         if !self.uncaptured_at(ssa, l, at) {
             return false;
