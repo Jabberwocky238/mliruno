@@ -20,5 +20,5 @@ pub struct DPPUpdateOp {
     #[name = "boundCtrl"]
     #[attr(int = "i1")]
     pub bound_ctrl: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

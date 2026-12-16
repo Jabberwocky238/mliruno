@@ -9,5 +9,5 @@ pub struct Fdot2F16F16Op {
     pub a: ValueId,
     pub b: ValueId,
     pub c: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

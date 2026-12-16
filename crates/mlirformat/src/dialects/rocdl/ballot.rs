@@ -9,5 +9,5 @@ use super::*;
 pub struct BallotOp {
     #[dtype(is = i1)]
     pub pred: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

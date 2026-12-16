@@ -14,5 +14,5 @@ pub struct RawBufferAtomicFMaxOp {
     #[dtype(is = i32)]
     pub soffset: ValueId,
     pub aux: CachePolicy,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

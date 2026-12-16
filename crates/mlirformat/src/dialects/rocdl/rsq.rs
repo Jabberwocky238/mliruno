@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ROCDLRsqOp {
     pub arg: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

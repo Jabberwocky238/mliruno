@@ -9,5 +9,5 @@ pub struct WmmaF3216x16x16Bf16Op {
     pub a: ValueId,
     pub b: ValueId,
     pub c: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

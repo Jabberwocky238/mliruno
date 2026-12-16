@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct ReadfirstlaneOp {
     pub src: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -8,5 +8,5 @@ use super::*;
 pub struct DsSwizzleOp {
     pub src: ValueId,
     pub offset: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

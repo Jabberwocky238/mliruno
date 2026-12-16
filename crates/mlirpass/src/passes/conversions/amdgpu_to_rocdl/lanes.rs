@@ -4,7 +4,7 @@ use crate::consts::IrBuild;
 use mlirformat::At;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type};
+use mlircontext::{Attribute, OpId, Ty, Type};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
 use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, int, make};
@@ -28,7 +28,7 @@ impl<'a> Rule<'a> for Swizzle {
         // 第 15 位为 0：位模式 swizzle
         let mask = r.and_mask.as_i64().unwrap_or(0) | (r.or_mask.as_i64().unwrap_or(0) << 5) | (r.xor_mask.as_i64().unwrap_or(0) << 10);
         let m = rw.llvm_const_bits(32, (mask) as u64, At::Before(op));
-        let out: Vec<_> = parts.into_iter().map(|v| make(rw, op, &rocdl::DsSwizzleOp { src: v, offset: m, res: I32, ..Default::default() })).collect();
+        let out: Vec<_> = parts.into_iter().map(|v| make(rw, op, &rocdl::DsSwizzleOp { src: v, offset: m, res: Ty::I32, ..Default::default() })).collect();
         let st = rw.ty_of(src);
         let v = compose(rw, op, &out, &st);
         Cast::replace(rw, op, &[v]);
@@ -55,9 +55,9 @@ impl<'a> Rule<'a> for Permlane {
             let vt = rw.ty_of(v);
             let pair = llvm_struct(&[vt.clone(), vt.clone()]);
             let res = if row == 16 {
-                make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: pair, ..Default::default() })
+                make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: rw.ssa().interners().legacy_ty(&pair), ..Default::default() })
             } else {
-                make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: pair, ..Default::default() })
+                make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: rw.ssa().interners().legacy_ty(&pair), ..Default::default() })
             };
             let h_res = rw.ssa().interners().legacy_ty(&vt);
             let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[0]), res: h_res, ..Default::default() });
@@ -94,9 +94,9 @@ impl<'a> Rule<'a> for PermlaneVar {
             .into_iter()
             .map(|v| {
                 if cross {
-                    make(rw, op, &rocdl::PermlaneX16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: I32, ..Default::default() })
+                    make(rw, op, &rocdl::PermlaneX16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: Ty::I32, ..Default::default() })
                 } else {
-                    make(rw, op, &rocdl::Permlane16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: I32, ..Default::default() })
+                    make(rw, op, &rocdl::Permlane16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: Ty::I32, ..Default::default() })
                 }
             })
             .collect();
@@ -173,7 +173,7 @@ impl<'a> Rule<'a> for Dpp {
         };
         let row_mask = r.row_mask.as_ref().map_or(0xf, |a| a.as_i64().unwrap_or(0));
         let bank_mask = r.bank_mask.as_ref().map_or(0xf, |a| a.as_i64().unwrap_or(0));
-        let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: llvm_ty, ..Default::default() };
+        let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() };
         let mut res = make(rw, op, &upd);
         if w < 32 {
             let h_res = rw.ssa().interners().legacy_ty(&src_int);

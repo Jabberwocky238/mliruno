@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ROCDLTanhOp {
     pub arg: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

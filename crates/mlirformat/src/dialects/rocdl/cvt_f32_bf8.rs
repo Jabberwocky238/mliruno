@@ -13,5 +13,5 @@ pub struct CvtF32Bf8Op {
     #[name = "byteSel"]
     #[attr(int = "i32")]
     pub byte_sel: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

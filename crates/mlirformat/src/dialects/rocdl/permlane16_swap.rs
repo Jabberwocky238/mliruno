@@ -14,5 +14,5 @@ pub struct Permlane16SwapOp {
     #[attr(int = "i1")]
     pub bound_control: Attribute<'static>,
     #[dtype(stripped = "!llvm.struct")]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

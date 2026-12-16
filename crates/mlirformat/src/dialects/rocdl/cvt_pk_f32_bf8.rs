@@ -12,5 +12,5 @@ pub struct CvtPkF32Bf8Op {
     #[name = "wordSel"]
     #[attr(int = "i1")]
     pub word_sel: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

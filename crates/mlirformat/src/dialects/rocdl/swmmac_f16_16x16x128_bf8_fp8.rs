@@ -16,5 +16,5 @@ pub struct SwmmacF1616x16x128Bf8Fp8Op {
     #[name = "reuseB"]
     #[attr(default = "false")]
     pub reuse_b: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

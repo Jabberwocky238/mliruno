@@ -15,5 +15,5 @@ pub struct PermlaneX16Op {
     #[name = "boundControl"]
     #[attr(int = "i1")]
     pub bound_control: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

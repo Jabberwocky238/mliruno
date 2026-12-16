@@ -14,5 +14,5 @@ pub struct CvtPkScalePk8Bf16Bf8Op {
     #[name = "scaleSel"]
     #[attr(int = "i32")]
     pub scale_sel: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

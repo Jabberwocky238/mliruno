@@ -15,5 +15,5 @@ pub struct MfmaF644x4x4f64Op {
     pub abid: Attribute<'static>,
     #[attr(dialect = "rocdl<mfma_neg_modifier")]
     pub blgp: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -146,7 +146,7 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
         }
     }
     let flags = LlvmConst::new(rw, op).int(&I32, i64::from(flags as i32));
-    make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: t.ptr_in(space), ..Default::default() })
+    make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: rw.ssa().interners().legacy_ty(&t.ptr_in(space)), ..Default::default() })
 }
 
 /// `amdgpu.fat_raw_buffer_cast` → `rocdl.make.buffer.rsrc`（地址空间 7）装回 memref 描述符
@@ -392,16 +392,16 @@ where
 
         let (offset, res) = (voffset, val_ty.clone());
         let v = match T::KIND {
-            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res, ..Default::default() })),
+            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
             Kind::Store => {
                 rw.create(&rocdl::RawPtrBufferStoreOp { vdata: args[0], rsrc, offset, soffset, ..Default::default() }, op);
                 None
             }
-            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
-            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
-            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
-            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res, ..Default::default() })),
-            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res, ..Default::default() })),
+            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })),
         };
         match v {
             Some(v) => {

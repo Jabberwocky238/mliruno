@@ -15,5 +15,5 @@ pub struct MfmaI3232x32x4i8Op {
     pub abid: Attribute<'static>,
     #[attr(dialect = "rocdl<mfma_perm_b")]
     pub blgp: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

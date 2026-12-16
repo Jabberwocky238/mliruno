@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct GetNamedBarrierStateOp {
     pub ptr: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

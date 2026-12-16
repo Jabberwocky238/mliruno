@@ -11,5 +11,5 @@ pub struct Fdot2F32Bf16Op {
     pub c: ValueId,
     #[attr(default = "false")]
     pub clamp: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

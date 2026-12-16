@@ -13,5 +13,5 @@ pub struct CvtScaleF32SrPk16Fp6F32Op {
     pub seed: ValueId,
     #[dtype(is = f32)]
     pub scale: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -10,5 +10,5 @@ pub struct FMed3Op {
     pub src0: ValueId,
     pub src1: ValueId,
     pub src2: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

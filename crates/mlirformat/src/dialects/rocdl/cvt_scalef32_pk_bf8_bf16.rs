@@ -17,5 +17,5 @@ pub struct CvtScaleF32PkBf8Bf16Op {
     #[name = "dstLoHiSel"]
     #[attr(int = "i1")]
     pub dst_lo_hi_sel: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -11,5 +11,5 @@ pub struct WmmaF1616x16x16F16Op {
     pub c: ValueId,
     #[attr(default = "false")]
     pub opsel: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

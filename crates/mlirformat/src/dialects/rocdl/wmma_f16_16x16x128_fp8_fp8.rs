@@ -18,5 +18,5 @@ pub struct WmmaF1616x16x128Fp8Fp8Op {
     #[name = "reuseB"]
     #[attr(default = "false")]
     pub reuse_b: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

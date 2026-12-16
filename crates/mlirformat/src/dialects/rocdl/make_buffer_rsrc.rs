@@ -16,5 +16,5 @@ pub struct MakeBufferRsrcOp {
     #[dtype(is = i32)]
     pub flags: ValueId,
     #[dtype(stripped = "!llvm.ptr")]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

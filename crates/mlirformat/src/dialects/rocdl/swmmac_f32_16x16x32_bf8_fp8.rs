@@ -10,5 +10,5 @@ pub struct SwmmacF3216x16x32Bf8Fp8Op {
     pub b: ValueId,
     pub c: ValueId,
     pub index: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

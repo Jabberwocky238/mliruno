@@ -14,5 +14,5 @@ pub struct CvtScaleF32F32Bf8Op {
     #[name = "srcSelIndex"]
     #[attr(int = "i32")]
     pub src_sel_index: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

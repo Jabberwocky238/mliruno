@@ -14,5 +14,5 @@ pub struct SmfmacI3216x16x128I8Op {
     pub cbsz: Attribute<'static>,
     #[attr(int = "i32")]
     pub abid: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

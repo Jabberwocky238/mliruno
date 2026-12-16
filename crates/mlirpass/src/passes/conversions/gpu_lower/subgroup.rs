@@ -10,7 +10,7 @@ use mlirformat::At;
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
+use mlircontext::{Attribute, FloatKind, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::OverflowFlags;
@@ -36,11 +36,11 @@ impl<'a> Rule<'a> for SubgroupId {
     fn rewrite(&self, r: &gpu::SubgroupIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let v = if self.1.major >= 12 {
             let range = r.upper_bound.as_ref().and_then(|a| a.as_i64()).and_then(|n| i64::try_from(n).ok()).map(|n| super::index::range(32, 0, n));
-            Cast::make(rw, op, &rocdl::WaveIdOp { range, res: I32, ..Default::default() })
+            Cast::make(rw, op, &rocdl::WaveIdOp { range, res: Ty::I32, ..Default::default() })
         } else {
-            let tx = Cast::make(rw, op, &rocdl::ThreadIdXOp { range: id_range(rw, op, false, 0, &None), res: I32, ..Default::default() });
-            let ty = Cast::make(rw, op, &rocdl::ThreadIdYOp { range: id_range(rw, op, false, 1, &None), res: I32, ..Default::default() });
-            let tz = Cast::make(rw, op, &rocdl::ThreadIdZOp { range: id_range(rw, op, false, 2, &None), res: I32, ..Default::default() });
+            let tx = Cast::make(rw, op, &rocdl::ThreadIdXOp { range: id_range(rw, op, false, 0, &None), res: Ty::I32, ..Default::default() });
+            let ty = Cast::make(rw, op, &rocdl::ThreadIdYOp { range: id_range(rw, op, false, 1, &None), res: Ty::I32, ..Default::default() });
+            let tz = Cast::make(rw, op, &rocdl::ThreadIdZOp { range: id_range(rw, op, false, 2, &None), res: Ty::I32, ..Default::default() });
             let flags = OverflowFlags::NSW.union(OverflowFlags::NUW);
             let dim = |rw: &mut Rewriter<'_, 'a>, d| {
                 let v = ockl_dim(rw, op, LOCAL_SIZE, d, None, true);
@@ -57,7 +57,7 @@ impl<'a> Rule<'a> for SubgroupId {
             let c = Cast::make(rw, op, &llvm::MulOp { lhs: dx, rhs: b, overflow_flags: flags, res: h_res, ..Default::default() });
             let h_res = rw.ssa().interners().legacy_ty(&I32);
             let lin = Cast::make(rw, op, &llvm::AddOp { lhs: tx, rhs: c, overflow_flags: flags, res: h_res, ..Default::default() });
-            let size = Cast::make(rw, op, &rocdl::WavefrontSizeOp { res: I32, ..Default::default() });
+            let size = Cast::make(rw, op, &rocdl::WavefrontSizeOp { res: Ty::I32, ..Default::default() });
             let h_res = rw.ssa().interners().legacy_ty(&I32);
             Cast::make(rw, op, &llvm::UDivOp { lhs: lin, rhs: size, res: h_res, ..Default::default() })
         };
@@ -231,8 +231,8 @@ impl<'a> Rule<'a> for Broadcast {
         let read = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
             let t = rw.ssa().value(v).ty().owned();
             match lane {
-                Some(l) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: v, src1: l, res: t, ..Default::default() }),
-                None => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src: v, res: t, ..Default::default() }),
+                Some(l) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: v, src1: l, res: rw.ssa().interners().legacy_ty(&t), ..Default::default() }),
+                None => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src: v, res: rw.ssa().interners().legacy_ty(&t), ..Default::default() }),
             }
         };
         if readlane_ok(&ty) {
@@ -260,8 +260,7 @@ impl<'a> Rule<'a> for Ballot {
         if !matches!(rw.ssa().interners().legacy_type(r.result), Type::Integer { width: 32 | 64, .. }) {
             return false;
         }
-        let res = rw.ssa().interners().legacy_type(r.result).clone();
-        let v = Cast::make(rw, op, &rocdl::BallotOp { pred: r.predicate, res, ..Default::default() });
+        let v = Cast::make(rw, op, &rocdl::BallotOp { pred: r.predicate, res: r.result, ..Default::default() });
         Cast::replace(rw, op, &[v]);
         true
     }
@@ -317,7 +316,7 @@ impl<'a> Rule<'a> for Shuffle {
         let v = if n == 32 {
             let h_res = rw.ssa().interners().legacy_ty(&I32);
             let x = if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { r.value } else { Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() }) };
-            let s = Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: x, res: I32, ..Default::default() });
+            let s = Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: x, res: Ty::I32, ..Default::default() });
             if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { s } else { Cast::make(rw, op, &llvm::BitcastOp { arg: s, res: ty, ..Default::default() }) }
         } else {
             let v2 = mlirformat::Cursor::fixed_type("vector<2xi32>");
@@ -329,7 +328,7 @@ impl<'a> Rule<'a> for Shuffle {
                 let idx = rw.llvm_const_bits(32, (i) as u64, At::Before(op));
                 let h_res = rw.ssa().interners().legacy_ty(&I32);
                 let e = Cast::make(rw, op, &llvm::ExtractElementOp { vector: x, position: idx, res: h_res, ..Default::default() });
-                parts.push(Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: e, res: I32, ..Default::default() }));
+                parts.push(Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: e, res: Ty::I32, ..Default::default() }));
             }
             for (i, p) in parts.into_iter().enumerate() {
                 let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));

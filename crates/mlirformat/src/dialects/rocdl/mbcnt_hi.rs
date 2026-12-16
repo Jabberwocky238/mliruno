@@ -10,5 +10,5 @@ pub struct MbcntHiOp {
     pub in1: ValueId,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

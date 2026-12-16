@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, NamedAttr, OpId, Signedness, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, NamedAttr, OpId, Signedness, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, llvm, rocdl};
 use mlirformat::{At, SsaCfg};
 
@@ -109,9 +109,9 @@ impl<'a> Rule<'a> for ThreadId {
     fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let range = id_range(rw, op, false, dim(&r.dimension), &r.upper_bound);
         let v = match dim(&r.dimension) {
-            0 => Cast::make(rw, op, &rocdl::ThreadIdXOp { range, res: I32, ..Default::default() }),
-            1 => Cast::make(rw, op, &rocdl::ThreadIdYOp { range, res: I32, ..Default::default() }),
-            _ => Cast::make(rw, op, &rocdl::ThreadIdZOp { range, res: I32, ..Default::default() }),
+            0 => Cast::make(rw, op, &rocdl::ThreadIdXOp { range, res: Ty::I32, ..Default::default() }),
+            1 => Cast::make(rw, op, &rocdl::ThreadIdYOp { range, res: Ty::I32, ..Default::default() }),
+            _ => Cast::make(rw, op, &rocdl::ThreadIdZOp { range, res: Ty::I32, ..Default::default() }),
         };
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
@@ -127,9 +127,9 @@ impl<'a> Rule<'a> for BlockId {
     fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let range = id_range(rw, op, true, dim(&r.dimension), &r.upper_bound);
         let v = match dim(&r.dimension) {
-            0 => Cast::make(rw, op, &rocdl::BlockIdXOp { range, res: I32, ..Default::default() }),
-            1 => Cast::make(rw, op, &rocdl::BlockIdYOp { range, res: I32, ..Default::default() }),
-            _ => Cast::make(rw, op, &rocdl::BlockIdZOp { range, res: I32, ..Default::default() }),
+            0 => Cast::make(rw, op, &rocdl::BlockIdXOp { range, res: Ty::I32, ..Default::default() }),
+            1 => Cast::make(rw, op, &rocdl::BlockIdYOp { range, res: Ty::I32, ..Default::default() }),
+            _ => Cast::make(rw, op, &rocdl::BlockIdZOp { range, res: Ty::I32, ..Default::default() }),
         };
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
@@ -190,8 +190,8 @@ pub(super) fn lane_id(rw: &mut Rewriter<'_, '_>, op: OpId) -> ValueId {
     let zero = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), I32), res: I32, ..Default::default() });
     let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((-1i64).into(), I32), res: I32, ..Default::default() });
     let attrs = |hi: i64| res_attrs(vec![NamedAttr { name: Str::from("llvm.noundef"), value: None }, NamedAttr { name: Str::from("llvm.range"), value: Some(range(32, 0, hi)) }]);
-    let lo = Cast::make(rw, op, &rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(attrs(32)), res: I32, ..Default::default() });
-    Cast::make(rw, op, &rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(attrs(64)), res: I32, ..Default::default() })
+    let lo = Cast::make(rw, op, &rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(attrs(32)), res: Ty::I32, ..Default::default() });
+    Cast::make(rw, op, &rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(attrs(64)), res: Ty::I32, ..Default::default() })
 }
 
 struct LaneId(LlvmTypes);
@@ -215,7 +215,7 @@ impl<'a> Rule<'a> for SubgroupSize {
     fn rewrite(&self, r: &gpu::SubgroupSizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let lo = if self.1.major < 10 { 64 } else { 32 };
         let range = upper_bound(&r.upper_bound).map(|n| range(32, lo, n + 1));
-        let v = Cast::make(rw, op, &rocdl::WavefrontSizeOp { range, res: I32, ..Default::default() });
+        let v = Cast::make(rw, op, &rocdl::WavefrontSizeOp { range, res: Ty::I32, ..Default::default() });
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
         true

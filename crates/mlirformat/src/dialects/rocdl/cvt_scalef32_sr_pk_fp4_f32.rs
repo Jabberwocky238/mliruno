@@ -19,5 +19,5 @@ pub struct CvtScaleF32SrPkFp4F32Op {
     #[name = "dstSelIndex"]
     #[attr(int = "i32")]
     pub dst_sel_index: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -11,5 +11,5 @@ pub struct Sdot2Op {
     pub c: ValueId,
     #[attr(default = "false")]
     pub clamp: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

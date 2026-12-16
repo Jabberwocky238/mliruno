@@ -23,5 +23,5 @@ pub struct MfmaScaleF3216x16x128F8f6f4Op {
     pub opsel_b: Attribute<'static>,
     #[name = "scaleB"]
     pub scale_b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

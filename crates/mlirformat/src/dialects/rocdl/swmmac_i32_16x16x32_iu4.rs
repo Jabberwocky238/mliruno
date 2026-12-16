@@ -18,5 +18,5 @@ pub struct SwmmacI3216x16x32Iu4Op {
     pub index: ValueId,
     #[attr(default = "false")]
     pub clamp: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

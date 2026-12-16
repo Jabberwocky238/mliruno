@@ -8,5 +8,5 @@ use super::*;
 pub struct BarrierSignalIsfirstOp {
     #[attr(int = "i32")]
     pub id: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

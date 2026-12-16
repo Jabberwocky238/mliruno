@@ -112,10 +112,10 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
         let res = self.0.convert(rw.ssa().interners().legacy_type(r.res));
         let idx = r.index.as_i64().unwrap_or(0);
         let v = match (rw.ssa().interners().legacy_type(r.res).shaped().is_some(), bf8) {
-            (true, true) => make(rw, op, &rocdl::CvtPkF32Bf8Op { src, word_sel: i1(idx != 0), res, ..Default::default() }),
-            (true, false) => make(rw, op, &rocdl::CvtPkF32Fp8Op { src, word_sel: i1(idx != 0), res, ..Default::default() }),
-            (false, true) => make(rw, op, &rocdl::CvtF32Bf8Op { src_a: src, byte_sel: i32_attr(idx), res, ..Default::default() }),
-            (false, false) => make(rw, op, &rocdl::CvtF32Fp8Op { src_a: src, byte_sel: i32_attr(idx), res, ..Default::default() }),
+            (true, true) => make(rw, op, &rocdl::CvtPkF32Bf8Op { src, word_sel: i1(idx != 0), res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (true, false) => make(rw, op, &rocdl::CvtPkF32Fp8Op { src, word_sel: i1(idx != 0), res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (false, true) => make(rw, op, &rocdl::CvtF32Bf8Op { src_a: src, byte_sel: i32_attr(idx), res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (false, false) => make(rw, op, &rocdl::CvtF32Fp8Op { src_a: src, byte_sel: i32_attr(idx), res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
         };
         Cast::replace(rw, op, &[v]);
         true
@@ -148,9 +148,9 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         let old = existing(rw, &self.0, op, r.existing, &I32, false);
         let sel = i1(r.word_index.as_i64().unwrap_or(0) != 0);
         let v = if bf8 {
-            make(rw, op, &rocdl::CvtPkBf8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: I32, ..Default::default() })
+            make(rw, op, &rocdl::CvtPkBf8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() })
         } else {
-            make(rw, op, &rocdl::CvtPkFp8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: I32, ..Default::default() })
+            make(rw, op, &rocdl::CvtPkFp8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() })
         };
         let res = rw.ssa().interners().legacy_type(r.res).clone();
         finish(rw, &self.0, op, v, &res)
@@ -177,9 +177,9 @@ impl<'a> Rule<'a> for PackedStochRoundFp8 {
         let old = existing(rw, &self.0, op, r.existing, &I32, false);
         let sel = i32_attr(r.store_index.as_i64().unwrap_or(0));
         let v = if bf8 {
-            make(rw, op, &rocdl::CvtSrBf8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: I32, ..Default::default() })
+            make(rw, op, &rocdl::CvtSrBf8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() })
         } else {
-            make(rw, op, &rocdl::CvtSrFp8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: I32, ..Default::default() })
+            make(rw, op, &rocdl::CvtSrFp8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() })
         };
         let res = rw.ssa().interners().legacy_type(r.res).clone();
         finish(rw, &self.0, op, v, &res)
@@ -230,15 +230,15 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         let idx = r.index.as_i64().unwrap_or(0);
         let (b, i) = (i1(idx != 0), i32_attr(idx));
         let v = match (k, w) {
-            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
-            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp4Op { src, scale, src_sel_index: i, res, ..Default::default() }),
-            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp4Op { src, scale, src_sel_index: i, res, ..Default::default() }),
-            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp4Op { src, scale, src_sel_index: i, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Bf8Op { src, scale, src_lo_hi_sel: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Bf8Op { src, scale, src_lo_hi_sel: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Bf8Op { src, scale, src_lo_hi_sel: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp8Op { src, scale, src_lo_hi_sel: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp8Op { src, scale, src_lo_hi_sel: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp8Op { src, scale, src_lo_hi_sel: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Fp4Op { src, scale, src_sel_index: i, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkF16Fp4Op { src, scale, src_sel_index: i, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf16Fp4Op { src, scale, src_sel_index: i, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
         };
         Cast::replace(rw, op, &[v]);
         true
@@ -289,15 +289,15 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         let (bs, is) = (i1(idx != 0), i32_attr(idx));
         let res = int_res;
         let v = match (k, w) {
-            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkBf8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkBf8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res, ..Default::default() }),
-            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp4F32Op { old_vdst: old, src0: a, src1: b, scale, dst_sel_index: is, res, ..Default::default() }),
-            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp4F16Op { old_vdst: old, src, scale, dst_sel_index: is, res, ..Default::default() }),
-            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp4Bf16Op { old_vdst: old, src, scale, dst_sel_index: is, res, ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkBf8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkBf8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkBf8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp8F32Op { old_vdst: old, src0: a, src1: b, scale, dst_lo_hi_sel: bs, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp8F16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp8Bf16Op { old_vdst: old, src0: src, scale, dst_lo_hi_sel: bs, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkFp4F32Op { old_vdst: old, src0: a, src1: b, scale, dst_sel_index: is, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp4F16Op { old_vdst: old, src, scale, dst_sel_index: is, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp4Bf16Op { old_vdst: old, src, scale, dst_sel_index: is, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
         };
         let res = rw.ssa().interners().legacy_type(r.res).clone();
         finish(rw, &self.0, op, v, &res)
@@ -339,21 +339,21 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
         let res = self.0.convert(rw.ssa().interners().legacy_type(r.res));
         let s = i32_attr(sel);
         let v = match (k, w) {
-            (FloatKind::F4E2M1FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F4E2M1FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F4E2M1FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp8Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp8Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp8Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Bf8Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Bf8Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Bf8Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F6E2M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Fp6Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F6E2M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Fp6Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (FloatKind::F6E2M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Fp6Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (_, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Bf6Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Bf6Op { src, scale, scale_sel: s, res, ..Default::default() }),
-            (_, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Bf6Op { src, scale, scale_sel: s, res, ..Default::default() }),
+            (FloatKind::F4E2M1FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp4Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F4E2M1FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp4Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F4E2M1FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp4Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp8Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Fp8Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E4M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Fp8Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Bf8Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk8Bf16Bf8Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk8F32Bf8Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F6E2M3FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Fp6Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F6E2M3FN, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Fp6Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (FloatKind::F6E2M3FN, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Fp6Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk16F16Bf6Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::Bf16) => make(rw, op, &rocdl::CvtPkScalePk16Bf16Bf6Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            (_, Wide::F32) => make(rw, op, &rocdl::CvtPkScalePk16F32Bf6Op { src, scale, scale_sel: s, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
         };
         Cast::replace(rw, op, &[v]);
         true

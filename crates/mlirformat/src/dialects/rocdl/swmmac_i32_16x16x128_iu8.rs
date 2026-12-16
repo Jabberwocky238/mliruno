@@ -24,5 +24,5 @@ pub struct SwmmacI3216x16x128Iu8Op {
     pub reuse_b: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub clamp: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

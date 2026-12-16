@@ -8,5 +8,5 @@ use super::*;
 pub struct WaveIdOp {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

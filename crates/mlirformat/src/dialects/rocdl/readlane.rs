@@ -9,5 +9,5 @@ use super::*;
 pub struct ReadlaneOp {
     pub src0: ValueId,
     pub src1: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

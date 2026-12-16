@@ -13,5 +13,5 @@ pub struct CvtPkRtzOp {
     #[name = "srcB"]
     #[dtype(is = f32)]
     pub src_b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

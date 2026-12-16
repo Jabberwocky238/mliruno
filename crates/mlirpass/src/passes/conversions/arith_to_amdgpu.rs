@@ -355,7 +355,8 @@ impl<'a> Rule<'a> for TruncF16 {
         let poison = |rw: &mut Rewriter<'_, '_>| rw.create_value(&llvm::PoisonOp { res: F32, ..Default::default() }, op);
         let Some(in_dims) = vector_dims(&in_ty) else {
             let b = poison(rw);
-            let t = rw.create_value(&rocdl::CvtPkRtzOp { src_a: r.input, src_b: b, res: pair, ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&pair);
+            let t = rw.create_value(&rocdl::CvtPkRtzOp { src_a: r.input, src_b: b, res: h_res, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -371,7 +372,8 @@ impl<'a> Rule<'a> for TruncF16 {
             let elems = n.min(i + 2) - i;
             let a = extract(rw, input, &[i], F32, op);
             let b = if elems == 2 { extract(rw, input, &[i + 1], F32, op) } else { poison(rw) };
-            let t = rw.create_value(&rocdl::CvtPkRtzOp { src_a: a, src_b: b, res: pair.clone(), ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&pair);
+            let t = rw.create_value(&rocdl::CvtPkRtzOp { src_a: a, src_b: b, res: h_res, ..Default::default() }, op);
             let t = slice(rw, t, &[0], &[elems], &out_elem, op);
             result = insert_slice(rw, t, result, &[i], op);
         }

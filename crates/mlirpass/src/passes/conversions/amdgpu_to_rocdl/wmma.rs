@@ -93,17 +93,17 @@ impl<'a> Rule<'a> for Dot {
         let clamp = flag(r.clamp);
         let v = if is(&ae, FloatKind::F16) && is(&be, FloatKind::F16) {
             if is(&dest, FloatKind::F32) && dot10(c) {
-                make(rw, op, &rocdl::Fdot2Op { a, b, c: cv, clamp, res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })
             } else if is(&dest, FloatKind::F16) && dot9(c) {
-                make(rw, op, &rocdl::Fdot2F16F16Op { a, b, c: cv, res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2F16F16Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })
             } else {
                 return false;
             }
         } else if is(&ae, FloatKind::BF16) && is(&be, FloatKind::BF16) {
             if is(&dest, FloatKind::F32) && dot12(c) {
-                make(rw, op, &rocdl::Fdot2F32Bf16Op { a, b, c: cv, clamp, res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2F32Bf16Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })
             } else if is(&dest, FloatKind::BF16) && dot9(c) {
-                make(rw, op, &rocdl::Fdot2Bf16Bf16Op { a, b, c: cv, res, ..Default::default() })
+                make(rw, op, &rocdl::Fdot2Bf16Bf16Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })
             } else {
                 return false;
             }
@@ -115,8 +115,8 @@ impl<'a> Rule<'a> for Dot {
                 }
                 let (sign_a, sign_b) = (flag(!ua), flag(!ub));
                 match w {
-                    8 => make(rw, op, &rocdl::Sudot4Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
-                    4 => make(rw, op, &rocdl::Sudot8Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
+                    8 => make(rw, op, &rocdl::Sudot4Op { sign_a, a, sign_b, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                    4 => make(rw, op, &rocdl::Sudot8Op { sign_a, a, sign_b, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
                     _ => return false,
                 }
             } else {
@@ -130,12 +130,12 @@ impl<'a> Rule<'a> for Dot {
                     return false;
                 }
                 match (w, ua) {
-                    (16, true) => make(rw, op, &rocdl::Udot2Op { a, b, c: cv, clamp, res, ..Default::default() }),
-                    (16, false) => make(rw, op, &rocdl::Sdot2Op { a, b, c: cv, clamp, res, ..Default::default() }),
-                    (8, true) => make(rw, op, &rocdl::Udot4Op { a, b, c: cv, clamp, res, ..Default::default() }),
-                    (8, false) => make(rw, op, &rocdl::Sdot4Op { a, b, c: cv, clamp, res, ..Default::default() }),
-                    (_, true) => make(rw, op, &rocdl::Udot8Op { a, b, c: cv, clamp, res, ..Default::default() }),
-                    (_, false) => make(rw, op, &rocdl::Sdot8Op { a, b, c: cv, clamp, res, ..Default::default() }),
+                    (16, true) => make(rw, op, &rocdl::Udot2Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                    (16, false) => make(rw, op, &rocdl::Sdot2Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                    (8, true) => make(rw, op, &rocdl::Udot4Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                    (8, false) => make(rw, op, &rocdl::Sdot4Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                    (_, true) => make(rw, op, &rocdl::Udot8Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                    (_, false) => make(rw, op, &rocdl::Sdot8Op { a, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
                 }
             }
         } else {
@@ -145,10 +145,10 @@ impl<'a> Rule<'a> for Dot {
                 return false;
             }
             match (fa, fb) {
-                (true, true) => make(rw, op, &rocdl::Dot4F32Fp8Fp8Op { a, b, c: cv, res, ..Default::default() }),
-                (true, false) => make(rw, op, &rocdl::Dot4F32Fp8Bf8Op { a, b, c: cv, res, ..Default::default() }),
-                (false, true) => make(rw, op, &rocdl::Dot4F32Bf8Fp8Op { a, b, c: cv, res, ..Default::default() }),
-                (false, false) => make(rw, op, &rocdl::Dot4F32Bf8Bf8Op { a, b, c: cv, res, ..Default::default() }),
+                (true, true) => make(rw, op, &rocdl::Dot4F32Fp8Fp8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                (true, false) => make(rw, op, &rocdl::Dot4F32Fp8Bf8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                (false, true) => make(rw, op, &rocdl::Dot4F32Bf8Fp8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+                (false, false) => make(rw, op, &rocdl::Dot4F32Bf8Bf8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
             }
         };
         Cast::replace(rw, op, &[v]);
@@ -261,17 +261,17 @@ impl<'a> Rule<'a> for Wmma {
         let clamp = flag(r.clamp);
         let res = raw_out.clone();
         let v = match w {
-            W::F32F16 => make(rw, op, &rocdl::WmmaF3216x16x16F16Op { a, b, c: cv, res, ..Default::default() }),
-            W::F32Bf16 => make(rw, op, &rocdl::WmmaF3216x16x16Bf16Op { a, b, c: cv, res, ..Default::default() }),
-            W::F16F16 => make(rw, op, &rocdl::WmmaF1616x16x16F16Op { a, b, c: cv, opsel, res, ..Default::default() }),
-            W::Bf16Bf16 => make(rw, op, &rocdl::WmmaBf1616x16x16Bf16Op { a, b, c: cv, opsel, res, ..Default::default() }),
-            W::Iu8 => make(rw, op, &rocdl::WmmaI3216x16x16Iu8Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
-            W::Iu4 => make(rw, op, &rocdl::WmmaI3216x16x16Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
-            W::Iu4K32 => make(rw, op, &rocdl::WmmaI3216x16x32Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res, ..Default::default() }),
-            W::F8(true, true) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Fp8Op { a, b, c: cv, res, ..Default::default() }),
-            W::F8(true, false) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Bf8Op { a, b, c: cv, res, ..Default::default() }),
-            W::F8(false, false) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Bf8Op { a, b, c: cv, res, ..Default::default() }),
-            W::F8(false, true) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Fp8Op { a, b, c: cv, res, ..Default::default() }),
+            W::F32F16 => make(rw, op, &rocdl::WmmaF3216x16x16F16Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::F32Bf16 => make(rw, op, &rocdl::WmmaF3216x16x16Bf16Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::F16F16 => make(rw, op, &rocdl::WmmaF1616x16x16F16Op { a, b, c: cv, opsel, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::Bf16Bf16 => make(rw, op, &rocdl::WmmaBf1616x16x16Bf16Op { a, b, c: cv, opsel, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::Iu8 => make(rw, op, &rocdl::WmmaI3216x16x16Iu8Op { sign_a, a, sign_b, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::Iu4 => make(rw, op, &rocdl::WmmaI3216x16x16Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::Iu4K32 => make(rw, op, &rocdl::WmmaI3216x16x32Iu4Op { sign_a, a, sign_b, b, c: cv, clamp, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::F8(true, true) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Fp8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::F8(true, false) => make(rw, op, &rocdl::WmmaF3216x16x16Fp8Bf8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::F8(false, false) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Bf8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+            W::F8(false, true) => make(rw, op, &rocdl::WmmaF3216x16x16Bf8Fp8Op { a, b, c: cv, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
         };
         let v = if raw_out != out { bitcast(rw, op, v, out) } else { v };
         Cast::replace(rw, op, &[v]);
