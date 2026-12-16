@@ -252,7 +252,7 @@ impl<'tcx> Unit<'tcx> {
         };
         if ptrs.is_empty() {
             let op = if len == 0 { global(build::bytes(1), Some(build::dense_bytes(&[0]))) } else { global(build::bytes(len), Some(build::dense_bytes(&bytes))) };
-            self.built.get_or_insert_with(Built::new).top(GlobalOp::NAME, op.state());
+            self.built.get_or_insert_with(Built::new).top(GlobalOp::DIALECT, GlobalOp::NAME, op.state());
             return Ok(());
         }
         // 带指针：切成字节段与指针交替的 packed 结构体
@@ -290,21 +290,21 @@ impl<'tcx> Unit<'tcx> {
             }
         }
         let built = self.built.get_or_insert_with(Built::new);
-        let g = built.top(GlobalOp::NAME, global(ty.clone(), None).state());
+        let g = built.top(GlobalOp::DIALECT, GlobalOp::NAME, global(ty.clone(), None).state());
         let b = built.add_block(g, 0);
         let res = |v: Option<ValueId>| v.expect("op 有结果");
-        let mut acc = res(built.push(b, UndefOp::NAME, UndefOp { res: ty.clone(), ..Default::default() }.state()));
+        let mut acc = res(built.push(b, UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: ty.clone(), ..Default::default() }.state()));
         let mut targets = targets.into_iter();
         for (i, p) in pieces.iter().enumerate() {
             let v = match *p {
                 Piece::Bytes(s, e) => {
                     let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: elems[i].clone(), ..Default::default() };
-                    res(built.push(b, ConstantOp::NAME, c.state()))
+                    res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()))
                 }
                 Piece::Ptr(..) => match targets.next().expect("每个指针一个去向") {
                     (Target::Symbol(name), addend) => {
                         let global_name = Attribute::SymbolRef(vec![Str::from(symbol_ref(&name)[1..].to_string())]);
-                        let base = res(built.push(b, AddressOfOp::NAME, AddressOfOp { global_name, res: build::ptr(), ..Default::default() }.state()));
+                        let base = res(built.push(b, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: build::ptr(), ..Default::default() }.state()));
                         if addend == 0 {
                             base
                         } else {
@@ -315,20 +315,20 @@ impl<'tcx> Unit<'tcx> {
                                 res: build::ptr(),
                                 ..Default::default()
                             };
-                            res(built.push(b, GEPOp::NAME, gep.state()))
+                            res(built.push(b, GEPOp::DIALECT, GEPOp::NAME, gep.state()))
                         }
                     }
                     (Target::Dangling(align), addend) => {
                         let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: Type::int(64), ..Default::default() };
-                        let c = res(built.push(b, ConstantOp::NAME, c.state()));
-                        res(built.push(b, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: build::ptr(), ..Default::default() }.state()))
+                        let c = res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()));
+                        res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: build::ptr(), ..Default::default() }.state()))
                     }
                 },
             };
             let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: ty.clone(), ..Default::default() };
-            acc = res(built.push(b, InsertValueOp::NAME, ins.state()));
+            acc = res(built.push(b, InsertValueOp::DIALECT, InsertValueOp::NAME, ins.state()));
         }
-        built.push(b, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state());
+        built.push(b, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state());
         Ok(())
     }
 

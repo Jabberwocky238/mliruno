@@ -25,22 +25,22 @@ impl<'a> Built<'a> {
         Built { ctx, dialects, ssa }
     }
 
-    /// 在顶层末尾建一个 op（`state` 由调用点的 `llvm::XxxOp { .. }.state()` 给出）；它的 region 都是空的
-    pub(crate) fn top(&mut self, name: &'static str, state: OperationState<'a>) -> OpId {
+    /// 在顶层末尾建一个 op（`dialect` / `name` 是 `XxxOp::DIALECT` / `XxxOp::NAME`，`state` 由调用点的
+    /// `llvm::XxxOp { .. }.state()` 给出）；它的 region 都是空的
+    pub(crate) fn top(&mut self, dialect: &'static str, name: &'static str, state: OperationState<'a>) -> OpId {
         let top = self.ssa.top();
-        self.at(At::End(top), name, state)
+        self.at(At::End(top), dialect, name, state)
     }
 
     /// 在 `block` 末尾建一个 op，返回它的第一个结果
-    pub(crate) fn push(&mut self, block: BlockId, name: &'static str, state: OperationState<'a>) -> Option<ValueId> {
-        let op = self.at(At::End(block), name, state);
+    pub(crate) fn push(&mut self, block: BlockId, dialect: &'static str, name: &'static str, state: OperationState<'a>) -> Option<ValueId> {
+        let op = self.at(At::End(block), dialect, name, state);
         self.ssa.op(op).results().first().copied()
     }
 
-    fn at(&mut self, at: At, name: &'static str, state: OperationState<'a>) -> OpId {
-        let op = self.ssa.create(name, state);
-        self.ssa.op_mut(op).insert(at);
-        op
+    /// 建 op：完整名字是 `方言.短名`（宏给的 `NAME` 不带方言前缀），登记的 op 编号按名字查好
+    fn at(&mut self, at: At, dialect: &'static str, name: &'static str, state: OperationState<'a>) -> OpId {
+        self.dialects.create_state(&mut self.ssa, format!("{dialect}.{name}"), state, at)
     }
 
     /// `block` 末尾加一个类型为 `ty` 的块参数

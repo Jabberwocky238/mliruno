@@ -179,21 +179,21 @@ fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<
             function_type: Attribute::Type(build::func_type(&[], None)),
             ..Default::default()
         };
-        b.top(LLVMFuncOp::NAME, f.state());
+        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state());
     }
     if !declared(&start_sym) {
-        b.top(LLVMFuncOp::NAME, func(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), Type::int(8)], &isz).state());
+        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), Type::int(8)], &isz).state());
     }
     let i32_ = Type::int(32);
-    let main = b.top(LLVMFuncOp::NAME, func("main", &[i32_.clone(), ptr.clone()], &i32_).state());
+    let main = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func("main", &[i32_.clone(), ptr.clone()], &i32_).state());
     let e = b.add_block(main, 0);
     let argc = b.arg(e, i32_.clone());
     let argv = b.arg(e, ptr.clone());
     let res = |v: Option<ValueId>| v.expect("op 有结果");
     let global_name = Attribute::SymbolRef(vec![Str::from(crate::globals::symbol_ref(&main_sym)[1..].to_string())]);
-    let f = res(b.push(e, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone(), ..Default::default() }.state()));
-    let n = res(b.push(e, SExtOp::NAME, SExtOp { arg: argc, res: isz.clone(), ..Default::default() }.state()));
-    let s = res(b.push(e, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8), ..Default::default() }.state()));
+    let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone(), ..Default::default() }.state()));
+    let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: isz.clone(), ..Default::default() }.state()));
+    let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8), ..Default::default() }.state()));
     let call = CallOp {
         callee_operands: vec![f, n, argv, s],
         callee: Some(Attribute::SymbolRef(vec![Str::from(crate::globals::symbol_ref(&start_sym)[1..].to_string())])),
@@ -201,9 +201,9 @@ fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<
         result: vec![isz],
         ..Default::default()
     };
-    let r = res(b.push(e, CallOp::NAME, call.state()));
-    let t = res(b.push(e, TruncOp::NAME, TruncOp { arg: r, res: i32_, ..Default::default() }.state()));
-    b.push(e, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state());
+    let r = res(b.push(e, CallOp::DIALECT, CallOp::NAME, call.state()));
+    let t = res(b.push(e, TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: r, res: i32_, ..Default::default() }.state()));
+    b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state());
     let out = b.print(exec);
     Some(out)
 }
