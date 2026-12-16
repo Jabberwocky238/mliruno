@@ -32,7 +32,6 @@ mod avx_dot_i8;
 mod avx_rsqrt;
 mod call;
 mod common;
-mod ctrl;
 mod enc;
 mod fallthrough;
 mod cfi;
