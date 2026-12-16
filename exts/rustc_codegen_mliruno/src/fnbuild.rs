@@ -5,7 +5,7 @@
 //! 生成的 IR 必须与文本路径逐 op 相同（同样的 op、同样的次序、同样的块），产物才逐字节不变：每段都照着
 //! function.rs 里对应的那段写，注释里写明对应谁。
 
-use rustc_abi::{BackendRepr, Primitive, Scalar, Size};
+use rustc_abi::{BackendRepr, FieldIdx, Primitive, Scalar, Size, TagEncoding, VariantIdx, Variants};
 use rustc_middle::mir::interpret::Scalar as ConstScalar;
 use rustc_middle::mir::{self, BasicBlock, BinOp, Body, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::layout::{HasTypingEnv, LayoutOf, TyAndLayout};
@@ -190,7 +190,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     self.covered_rvalue(rv)?;
                 }
                 StatementKind::Intrinsic(i) if matches!(&**i, mir::NonDivergingIntrinsic::Assume(_)) => {}
-                StatementKind::SetDiscriminant { .. } | StatementKind::Intrinsic(_) => return Err(Uncovered),
+                StatementKind::SetDiscriminant { place, .. } => self.plain(**place)?,
+                StatementKind::Intrinsic(_) => return Err(Uncovered),
                 _ => {}
             }
         }
@@ -228,7 +229,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn covered_rvalue(&self, rv: &Rvalue<'tcx>) -> C<()> {
         match rv {
             Rvalue::Use(op, _) => self.covered_operand(op),
-            Rvalue::CopyForDeref(p) => self.plain(*p),
+            Rvalue::CopyForDeref(p) | Rvalue::Discriminant(p) => self.plain(*p),
+            Rvalue::Aggregate(_, ops) => {
+                for op in ops {
+                    self.covered_operand(op)?;
+                }
+                Ok(())
+            }
+            Rvalue::UnaryOp(_, op) => self.covered_operand(op),
             Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => self.plain(*p),
             Rvalue::Cast(kind, op, _) => {
                 use rustc_middle::mir::CastKind as K;
@@ -714,11 +722,18 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             StatementKind::Assign(a) => {
                 let (dest, rv) = &**a;
                 let (addr, l) = self.place(*dest)?;
+                if let Rvalue::Aggregate(kind, ops) = rv {
+                    return self.aggregate(addr, l, kind, ops);
+                }
                 let v = self.rvalue(rv, l)?;
                 self.store(v, addr, l)
             }
             StatementKind::Intrinsic(i) if matches!(&**i, mir::NonDivergingIntrinsic::Assume(_)) => Ok(()),
-            StatementKind::Intrinsic(_) | StatementKind::SetDiscriminant { .. } => Err(Uncovered),
+            StatementKind::SetDiscriminant { place, variant_index } => {
+                let (addr, l) = self.place(**place)?;
+                self.set_discriminant(addr, l, *variant_index)
+            }
+            StatementKind::Intrinsic(_) => Err(Uncovered),
             StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                 if local.as_usize() > self.mir.arg_count
                     && let Some(p) = self.locals[local.as_usize()]
@@ -732,6 +747,152 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+
+    /// 同 function.rs 的 `aggregate`
+    fn aggregate(&mut self, addr: Option<ValueId>, l: TyAndLayout<'tcx>, kind: &mir::AggregateKind<'tcx>, ops: &rustc_index::IndexSlice<FieldIdx, Operand<'tcx>>) -> C<()> {
+        use mir::AggregateKind as A;
+        if let A::RawPtr(..) = kind {
+            let data = self.operand(&ops[FieldIdx::from_u32(0)])?;
+            let meta = self.operand(&ops[FieldIdx::from_u32(1)])?;
+            let v = match (data, meta) {
+                (V::Imm(p), V::Zst) => V::Imm(p),
+                (V::Imm(p), V::Imm(m)) => V::Pair(p, m),
+                _ => return Err(Uncovered),
+            };
+            return self.store(v, addr, l);
+        }
+        let Some(addr) = addr else { return Ok(()) };
+        let (vl, variant, active) = match kind {
+            A::Adt(_, v, _, _, active) => (l.for_variant(&self.cx, *v), Some(*v), *active),
+            A::Array(_) | A::Tuple | A::Closure(..) | A::CoroutineClosure(..) => (l, None, None),
+            A::Coroutine(..) => (l, Some(rustc_abi::FIRST_VARIANT), None),
+            A::RawPtr(..) => unreachable!("上面处理过"),
+        };
+        for (i, op) in ops.iter_enumerated() {
+            let f = active.unwrap_or(i);
+            let (off, fl) = match kind {
+                A::Array(e) => {
+                    let el = self.layout(self.mono(*e));
+                    (el.size.bytes() * u64::from(i.as_u32()), el)
+                }
+                _ => (vl.fields.offset(f.as_usize()).bytes(), vl.field(&self.cx, f.as_usize())),
+            };
+            let v = self.operand(op)?;
+            let a = self.gep_in(self.cur, addr, off);
+            self.store(v, Some(a), fl)?;
+        }
+        if let Some(v) = variant {
+            self.set_discriminant(Some(addr), l, v)?;
+        }
+        Ok(())
+    }
+
+    /// 同 function.rs 的 `set_discriminant`
+    fn set_discriminant(&mut self, addr: Option<ValueId>, l: TyAndLayout<'tcx>, v: VariantIdx) -> C<()> {
+        let Some(addr) = addr else { return Ok(()) };
+        let Variants::Multiple { tag, ref tag_encoding, tag_field, .. } = l.variants else { return Ok(()) };
+        let value: u128 = match *tag_encoding {
+            TagEncoding::Direct => match l.ty.discriminant_for_variant(self.cx.tcx, v) {
+                Some(d) => d.val,
+                None => u128::from(v.as_u32()),
+            },
+            TagEncoding::Niche { untagged_variant, ref niche_variants, niche_start } => {
+                if v == untagged_variant {
+                    return Ok(());
+                }
+                u128::from(v.as_u32() - niche_variants.start.as_u32()).wrapping_add(niche_start)
+            }
+        };
+        let off = l.fields.offset(tag_field.as_usize()).bytes();
+        let a = self.gep_in(self.cur, addr, off);
+        let c = self.scalar_const(tag, value)?;
+        self.store_scalar_in(self.cur, c, a, tag)
+    }
+
+    /// 同 function.rs 的 `unary`（浮点取负还没覆盖）
+    fn unary(&mut self, op: mir::UnOp, a: &Operand<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
+        if let mir::UnOp::PtrMetadata = op {
+            return Ok(match self.operand(a)? {
+                V::Pair(_, m) => V::Imm(m),
+                _ => V::Zst,
+            });
+        }
+        let ty = self.operand_ty(a);
+        if ty.is_floating_point() {
+            return Err(Uncovered);
+        }
+        let x = self.imm(a)?;
+        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+        let t = self.imm_ty(ds)?;
+        Ok(V::Imm(match op {
+            mir::UnOp::Not if ty.is_bool() => {
+                let one = self.val(ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: Type::int(1), ..Default::default() }.state());
+                self.bin(Bin::Xor, x, one, Type::int(1))
+            }
+            mir::UnOp::Not => {
+                let m = self.int_const(&t, -1);
+                self.bin(Bin::Xor, x, m, t)
+            }
+            mir::UnOp::Neg => {
+                let z = self.int_const(&t, 0);
+                self.bin(Bin::Sub, z, x, t)
+            }
+            mir::UnOp::PtrMetadata => unreachable!("上面处理过"),
+        }))
+    }
+
+    /// 同 function.rs 的 `discriminant`
+    fn discriminant(&mut self, p: Place<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
+        let (addr, l) = self.place(p)?;
+        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+        let dt = self.imm_ty(ds)?;
+        let tcx = self.cx.tcx;
+        let variant_discr = |v: VariantIdx| match l.ty.discriminant_for_variant(tcx, v) {
+            Some(d) => d.val,
+            None => u128::from(v.as_u32()),
+        };
+        match l.variants {
+            Variants::Empty => Ok(V::Imm(self.val(PoisonOp::NAME, PoisonOp { res: dt, ..Default::default() }.state()))),
+            Variants::Single { index } => Ok(V::Imm(self.scalar_const(ds, variant_discr(index))?)),
+            Variants::Multiple { tag, ref tag_encoding, tag_field, .. } => {
+                let Some(addr) = addr else { return Err(Uncovered) };
+                let off = l.fields.offset(tag_field.as_usize()).bytes();
+                let a = self.gep_in(self.cur, addr, off);
+                let tt = self.imm_ty(tag)?;
+                let t = self.load_scalar(a, tag)?;
+                match *tag_encoding {
+                    TagEncoding::Direct => {
+                        let signed = matches!(tag.primitive(), Primitive::Int(_, true));
+                        Ok(V::Imm(self.int_resize(t, &tt, &dt, signed)))
+                    }
+                    TagEncoding::Niche { untagged_variant, ref niche_variants, niche_start } => {
+                        // 指针型 niche 按指针宽度的整数比较
+                        let (t, tt, tag) = if tt == build::ptr() {
+                            let isz = self.cx.isize_ty();
+                            let ti = self.val(PtrToIntOp::NAME, PtrToIntOp { arg: t, res: isz.clone(), ..Default::default() }.state());
+                            let int = Scalar::Initialized {
+                                value: Primitive::Int(tcx.data_layout.ptr_sized_integer(), false),
+                                valid_range: rustc_abi::WrappingRange::full(tcx.data_layout.pointer_size()),
+                            };
+                            (ti, isz, int)
+                        } else {
+                            (t, tt, tag)
+                        };
+                        let (lo, hi) = (niche_variants.start.as_u32(), niche_variants.last.as_u32());
+                        let start = self.scalar_const(tag, niche_start)?;
+                        let rel = self.bin(Bin::Sub, t, start, tt.clone());
+                        let span = self.scalar_const(tag, u128::from(hi - lo))?;
+                        let in_niche = self.icmp(ICmpPredicate::Ule, rel, span);
+                        let rel = self.int_resize(rel, &tt, &dt, false);
+                        let base = self.scalar_const(ds, u128::from(lo))?;
+                        let niche = self.bin(Bin::Add, rel, base, dt.clone());
+                        let untagged = self.scalar_const(ds, u128::from(untagged_variant.as_u32()))?;
+                        Ok(V::Imm(self.select(in_niche, niche, untagged, dt)))
+                    }
+                }
+            }
         }
     }
 
@@ -882,6 +1043,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             Rvalue::BinaryOp(op, ab) => self.binary(*op, &ab.0, &ab.1, dest),
             Rvalue::Cast(kind, op, ty) => self.cast(*kind, op, self.mono(*ty), dest),
+            Rvalue::UnaryOp(op, a) => self.unary(*op, a, dest),
+            Rvalue::Discriminant(p) => self.discriminant(*p, dest),
             _ => Err(Uncovered),
         }
     }
