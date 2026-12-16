@@ -296,7 +296,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             // 之后的"寄存器 → 栈"一律省掉（同上，定义支配所有使用）。regex epsilon_closure：入口定义的不变量每次调用只存一次，
             // 不再在每次走 capture（memcpy）块前重存
             if let Some(db) = def_block {
-                let gf = |b: usize| (0..core::cmp::min(10, self.cfginfo.approx_loop_depth[b])).fold(self.cfginfo.block_freq[b], |a, _| a * 4.0);
+                let gf = |b: usize| self.cfginfo.block_freq[b];
                 let def_entry = self.vregs[vreg].ranges.iter().find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef)).copied();
                 let slot = self.vregs[vreg].ranges.iter().map(|e| self.get_alloc_for_range(e.index)).find(|a| a.is_stack());
                 if let (Some(d), Some(slot)) = (def_entry, slot) {

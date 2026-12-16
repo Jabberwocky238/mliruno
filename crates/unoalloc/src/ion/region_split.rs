@@ -135,8 +135,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     /// 块每两圈走一次，值却没拿被调者保存的寄存器）
     fn global_freq(&self, b: usize) -> f32 {
         let cfg = &self.ctx.cfginfo;
-        let depth = core::cmp::min(10, cfg.approx_loop_depth[b]);
-        (0..depth).fold(cfg.block_freq[b], |a, _| a * 4.0)
+        cfg.block_freq[b]
     }
 
     /// bundle 活跃的各块（按块序），带入口 / 出口活跃与块内首末使用
