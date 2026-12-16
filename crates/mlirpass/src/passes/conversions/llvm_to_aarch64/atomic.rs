@@ -19,8 +19,7 @@ use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::ctrl::{Aapcs64, Conv, emit_call, emit_call_regs};
 use super::emit::{Class, Emit};
-use super::mem::dmb;
-use crate::{Rewriter, Rule, RuleTable};
+use crate::Rewriter;
 
 /// 条件码：相等
 const EQ: u8 = 0;

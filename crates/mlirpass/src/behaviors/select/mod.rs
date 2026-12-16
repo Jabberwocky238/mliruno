@@ -32,7 +32,7 @@ use crate::{Rewriter, Rule};
 pub(crate) use ctrl::{field0_source, landing_info, register as register_ctrl, register_cf};
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
-pub(crate) use ctrl::{next_block, three_way_part};
+pub(crate) use ctrl::three_way_part;
 
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};

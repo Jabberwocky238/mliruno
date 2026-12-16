@@ -7,7 +7,6 @@
 //! - x86 是 TSO：各种序都用同一条带锁的指令（本身就是全屏障）。
 //! - `fence`：`mfence`；单线程作用域（`atomic_signal_fence`）不出指令。
 
-use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
