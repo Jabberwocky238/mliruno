@@ -454,13 +454,15 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
         v.defs.push(k.to_type());
         written.push(k.unit());
     }
-    // 内存宽度能由寄存器定（不写宽度时编码取同一行）就不记
+    // 内存宽度能由寄存器定（不写宽度时编码取同一行）就不记。比照编码时 [`args`] 给的类：立即数一律是 `Ib`
+    // （行里的 `imm16` / `imm32` 不算数，否则 `sub word ptr [m], 1` 会以为只有 16 位的行合用，丢掉 msize 后编码 / 打印取了 32 位的行）
     if v.msize != 0 {
         let mut cls = d.ext.cls.clone();
         for c in &mut cls {
             match c {
                 Opnd::M(_) => *c = Opnd::M(0),
                 Opnd::B(..) => *c = Opnd::B(0, 0),
+                Opnd::I(_) => *c = Opnd::Ib,
                 _ => {}
             }
         }
