@@ -462,7 +462,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             self.ctx.ranges[e.index].bundle = rest;
         }
         self.ctx.bundles[rest].ranges = rest_list;
-        for (b, hint) in [(bundle, plan.reg), (rest, PReg::invalid())] {
+        // 其余段也提示同一个寄存器：它能用这个寄存器的地方就不必在段间复制（regex search：基址 %8 的环内段分到 x20、
+        // 其余段无提示分到 x24，热环进出各倒一次，约 13M 条搬运）
+        for (b, hint) in [(bundle, plan.reg), (rest, plan.reg)] {
             if !self.ctx.bundles[b].ranges.is_empty() {
                 self.recompute_bundle_properties(b);
                 let prio = self.ctx.bundles[b].prio;
