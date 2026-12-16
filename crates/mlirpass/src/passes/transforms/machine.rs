@@ -341,7 +341,8 @@ fn dead_at_end(
     let mut next = ssa.op(at).next();
     let mut last = at;
     while let Some(x) = next {
-        if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) {
+        // 被重写，或被（不保存它的）调用破坏：regex search 调用前 `add x18, x8, #0`，x18 没人读就被 bl 破坏（cg-r21 2.1M）
+        if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) || (roles.is_call(ssa, x) && !saved(r.1)) {
             return true;
         }
         last = x;
