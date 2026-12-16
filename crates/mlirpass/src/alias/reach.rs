@@ -33,9 +33,15 @@ pub(crate) fn clobbers(ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: 
 impl<P: PtrWidth> FuncAlias<P> {
     /// `cls` 里的写都改不到访问 `a` 的位置
     pub(crate) fn untouched(&self, ssa: &SsaCfg<'_>, cls: &[Clobber], a: &Access) -> bool {
+        if cls.is_empty() {
+            return true;
+        }
+        // `a` 的位置只算一次（原来对每个写都重算一遍：沿 gep 链走、物化 GEPOp、判基址——统筹采样 regex_lite release 的 gvn 里
+        // FuncAlias::loc_at 累计 30%）；判断期间 IR 不变，结果相同
+        let la = self.loc(ssa, a);
         cls.iter().all(|c| match c {
-            Clobber::Write(w) => self.alias(ssa, w, a) == AliasResult::No,
-            Clobber::Escaped(x) => !self.op_clobbers(ssa, *x, &self.loc(ssa, a)),
+            Clobber::Write(w) => self.alias_with(ssa, w, None, a, Some(&la)) == AliasResult::No,
+            Clobber::Escaped(x) => !self.op_clobbers(ssa, *x, &la),
         })
     }
 }
