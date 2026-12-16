@@ -156,7 +156,7 @@ impl<'a> Fold<'a> for llvm::ICmpOp {
 impl<'a> Fold<'a> for llvm::GEPOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let raw = self.raw_constant_indices.ints()?;
-        if ssa.value(self.base).ty() != ssa.interners().legacy_type(self.res) || raw.len() != 1 {
+        if ssa.value(self.base).ty_id() != self.res || raw.len() != 1 {
             return None;
         }
         let zero = if raw[0] == GEP_DYNAMIC { konst(consts, 1)?.scalar_int()?.is_zero() } else { raw[0] == 0 };

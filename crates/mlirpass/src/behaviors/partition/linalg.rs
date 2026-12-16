@@ -238,8 +238,8 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let reduction = (kind != "sum").then(|| Attribute::Extended { ext: Box::new(Extended { name: Str::from("shard"), body: Some(Str::from(format!("<partial {kind}>"))), params: Vec::new() }), ty: None });
     let mut out = Vec::with_capacity(results.len());
     for r in results {
-        let ty = p.ssa().value(r).ty().clone().into_static();
-        let ar = p.create(&shard::AllReduceOp { grid: symbol.clone(), grid_axes: Some(axes_attr.clone()), input: r, reduction: reduction.clone(), result: p.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let ty = p.ssa().value(r).ty_id();
+        let ar = p.create(&shard::AllReduceOp { grid: symbol.clone(), grid_axes: Some(axes_attr.clone()), input: r, reduction: reduction.clone(), result: ty, ..Default::default() });
         out.push(p.ssa().op(ar).result(0));
     }
     Ok(out)

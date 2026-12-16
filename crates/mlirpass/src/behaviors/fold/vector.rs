@@ -13,7 +13,7 @@ use super::{Fold,  Folded};
 /// 或 splat 常量时，结果是 splat 常量
 impl<'a> Fold<'a> for vector::BroadcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.source).ty() == *ssa.interners().legacy_type(self.vector) {
+        if ssa.value(self.source).ty_id() == self.vector {
             return value(self.source);
         }
         if let Some(p) = poisoned(c, 1) {
@@ -104,7 +104,7 @@ impl<'a> Fold<'a> for vector::InsertOp {
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let stat = self.static_position.ints()?;
         // `insert %v, %d [] : T into T` → `%v`
-        if stat.is_empty() && *ssa.value(self.value_to_store).ty() == *ssa.interners().legacy_type(self.result) {
+        if stat.is_empty() && ssa.value(self.value_to_store).ty_id() == self.result {
             return value(self.value_to_store);
         }
         let shape = ssa.interners().legacy_type(self.result).dims()?;
@@ -233,7 +233,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         // `foldExtractFromBroadcast` 的第一种：取出的就是 broadcast 的输入
         if def::<vector::ExtractOp>(ssa, self.source).is_none()
             && let Some(input) = broadcast_like_input(ssa, self.source)
-            && *ssa.value(input).ty() == *ssa.interners().legacy_type(self.result)
+            && ssa.value(input).ty_id() == self.result
         {
             return value(input);
         }
@@ -598,7 +598,7 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
         if let Some(d) = ssa.value(first).defining_op()
             && let Some(te) = ssa.op(d).get::<vector::ToElementsOp>()
         {
-            if self.elements.iter().all(|&v| ssa.value(v).defining_op() == Some(d)) && *ssa.value(te.source).ty() == *ssa.interners().legacy_type(self.dest) && self.elements[..] == ssa.op(d).results()[..] {
+            if self.elements.iter().all(|&v| ssa.value(v).defining_op() == Some(d)) && ssa.value(te.source).ty_id() == self.dest && self.elements[..] == ssa.op(d).results()[..] {
                 return value(te.source);
             }
             return None;
@@ -639,11 +639,11 @@ impl<'a> Fold<'a> for vector::MultiDimReductionOp {
 /// 整数 splat 常量转成更宽的整数时把位重复拼起来。（f16→f32 的 splat 浮点常量未做）
 impl<'a> Fold<'a> for vector::BitCastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if ssa.value(self.source).ty() == ssa.interners().legacy_type(self.result) {
+        if ssa.value(self.source).ty_id() == self.result {
             return value(self.source);
         }
         if let Some(inner) = def::<vector::BitCastOp>(ssa, self.source) {
-            return (ssa.value(inner.source).ty() == ssa.interners().legacy_type(self.result)).then(|| value(inner.source))?;
+            return (ssa.value(inner.source).ty_id() == self.result).then(|| value(inner.source))?;
         }
         let k = konst(c, 0).filter(|k| k.elements && k.is_splat())?;
         let x = k.values[0].int()?;
@@ -668,7 +668,7 @@ impl<'a> Fold<'a> for vector::BitCastOp {
 /// `InsertStridedSliceOp::fold`：插入的与目标同类型时就是插入的值
 impl<'a> Fold<'a> for vector::InsertStridedSliceOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (ssa.value(self.value_to_store).ty() == ssa.value(self.dest).ty()).then(|| value(self.value_to_store))?
+        (ssa.value(self.value_to_store).ty_id() == ssa.value(self.dest).ty_id()).then(|| value(self.value_to_store))?
     }
 }
 
@@ -713,7 +713,7 @@ impl<'a> Fold<'a> for vector::TransposeOp {
 /// `ShapeCastOp::fold`
 impl<'a> Fold<'a> for vector::ShapeCastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.source).ty() == *ssa.interners().legacy_type(self.result) {
+        if ssa.value(self.source).ty_id() == self.result {
             return value(self.source);
         }
         // 前两种（shape_cast / 保序 transpose 的链）是原地改写，在 `fold_in_place`；保序以外的 transpose 不再往下看
@@ -725,7 +725,7 @@ impl<'a> Fold<'a> for vector::ShapeCastOp {
             return None;
         }
         if let Some(b) = def::<vector::BroadcastOp>(ssa, self.source)
-            && *ssa.value(b.source).ty() == *ssa.interners().legacy_type(self.result)
+            && ssa.value(b.source).ty_id() == self.result
         {
             return value(b.source);
         }
@@ -964,10 +964,10 @@ impl<'a> Fold<'a> for vector::TransferReadOp {
         TensorType::try_from(base_ty).ok()?;
         let mut w = def::<vector::TransferWriteOp>(ssa, self.base)?;
         loop {
-            if !out_of_bounds(&w.in_bounds) && w.indices == self.indices && *ssa.value(w.value_to_store).ty() == *ssa.interners().legacy_type(self.vector) && w.permutation_map == self.permutation_map && w.mask.is_empty() && self.mask.is_empty() {
+            if !out_of_bounds(&w.in_bounds) && w.indices == self.indices && ssa.value(w.value_to_store).ty_id() == self.vector && w.permutation_map == self.permutation_map && w.mask.is_empty() && self.mask.is_empty() {
                 return value(w.value_to_store);
             }
-            if *ssa.value(w.value_to_store).ty() != *ssa.interners().legacy_type(self.vector) || !disjoint_indices(ssa, &w.indices, &self.indices, ssa.interners().legacy_type(self.vector), base_ty) {
+            if ssa.value(w.value_to_store).ty_id() != self.vector || !disjoint_indices(ssa, &w.indices, &self.indices, ssa.interners().legacy_type(self.vector), base_ty) {
                 return None;
             }
             w = def::<vector::TransferWriteOp>(ssa, w.base)?;

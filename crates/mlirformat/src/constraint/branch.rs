@@ -18,7 +18,7 @@ impl SuccessorOperands {
         if operands.len() != args.len() {
             return Err(VerifyMsg::plain(format!("branch has {} operands for successor #{k}, but target block has {}", operands.len(), args.len())));
         }
-        if let Some(i) = operands.iter().zip(args).position(|(v, a)| ssa.value(*v).ty() != ssa.value(*a).ty()) {
+        if let Some(i) = operands.iter().zip(args).position(|(v, a)| ssa.value(*v).ty_id() != ssa.value(*a).ty_id()) {
             return Err(VerifyMsg::plain(format!("type mismatch for bb argument #{i} of successor #{k}")));
         }
         Ok(())

@@ -77,13 +77,13 @@ impl<'a> Fold<'a> for memref::AssumeAlignmentOp {
 impl<'a> Fold<'a> for memref::CastOp {
     /// 源与目的类型相同（上游 `CastOpInterface` 的恒等折叠）
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (ssa.value(self.source).ty() == ssa.interners().legacy_type(self.dest)).then(|| alloc::vec![Folded::Value(self.source)])
+        (ssa.value(self.source).ty_id() == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 
     /// `cast(cast(x))` → `cast(x)`（内层的源不是无秩时）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let source = cast_source(ssa, self.source)?;
-        Some(Self { source, dest: ssa.interners().legacy_ty(&ssa.value(ssa.op(op).result(0)).ty().clone().into_static()), ..self.clone() })
+        Some(Self { source, dest: ssa.value(ssa.op(op).result(0)).ty_id(), ..self.clone() })
     }
 }
 
@@ -268,20 +268,20 @@ impl<'a> Fold<'a> for memref::LoadOp {
     /// `load(cast(x))` → `load(x)`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let memref = cast_source(ssa, self.memref)?;
-        Some(Self { memref, result: ssa.interners().legacy_ty(&ssa.value(ssa.op(op).result(0)).ty().clone().into_static()), ..self.clone() })
+        Some(Self { memref, result: ssa.value(ssa.op(op).result(0)).ty_id(), ..self.clone() })
     }
 }
 
 impl<'a> Fold<'a> for memref::MemorySpaceCastOp {
     /// 源与目的类型相同（上游 `CastOpInterface` 的恒等折叠）
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (ssa.value(self.source).ty() == ssa.interners().legacy_type(self.dest)).then(|| alloc::vec![Folded::Value(self.source)])
+        (ssa.value(self.source).ty_id() == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 
     /// `memory_space_cast(memory_space_cast(v))` → `memory_space_cast(v)`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let parent = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::MemorySpaceCastOp>()?;
-        Some(Self { source: parent.source, dest: ssa.interners().legacy_ty(&ssa.value(ssa.op(op).result(0)).ty().clone().into_static()), ..self.clone() })
+        Some(Self { source: parent.source, dest: ssa.value(ssa.op(op).result(0)).ty_id(), ..self.clone() })
     }
 }
 
@@ -321,7 +321,7 @@ impl<'a> Fold<'a> for memref::ReinterpretCastOp {
     /// → `reinterpret_cast(x)`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let source = self.prev_source(ssa)?;
-        Some(Self { source, result: ssa.interners().legacy_ty(&ssa.value(ssa.op(op).result(0)).ty().clone().into_static()), ..self.clone() })
+        Some(Self { source, result: ssa.value(ssa.op(op).result(0)).ty_id(), ..self.clone() })
     }
 }
 
@@ -360,7 +360,7 @@ impl<'a> Fold<'a> for memref::TransposeOp {
     /// 恒等置换且类型不变 → 输入
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let map = mlircontext::AffineMap::try_from(&self.permutation).ok()?;
-        (map.is_identity() && ssa.value(self.in_).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| alloc::vec![Folded::Value(self.in_)])
+        (map.is_identity() && ssa.value(self.in_).ty_id() == ssa.value(ssa.op(op).result(0)).ty_id()).then(|| alloc::vec![Folded::Value(self.in_)])
     }
 
     /// `transpose(transpose(x))` → 合成置换后的一个 `transpose`
@@ -388,6 +388,6 @@ impl<'a> Fold<'a> for memref::AtomicRMWOp {
     /// `atomic_rmw(v, cast(x))` → `atomic_rmw(v, x)`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let memref = cast_source(ssa, self.memref)?;
-        Some(Self { memref, result: ssa.interners().legacy_ty(&ssa.value(ssa.op(op).result(0)).ty().clone().into_static()), ..self.clone() })
+        Some(Self { memref, result: ssa.value(ssa.op(op).result(0)).ty_id(), ..self.clone() })
     }
 }

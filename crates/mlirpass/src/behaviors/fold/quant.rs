@@ -14,7 +14,7 @@ use super::{Fold, Folded};
 fn inverse<'a, T: mlircontext::Op<'a>>(ssa: &SsaCfg<'a>, op: OpId, input: ValueId, src: impl Fn(&T) -> ValueId) -> Option<Vec<Folded>> {
     let d = ssa.value(input).defining::<T>()?;
     let v = src(&d);
-    (ssa.value(v).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| vec![Folded::Value(v)])
+    (ssa.value(v).ty_id() == ssa.value(ssa.op(op).result(0)).ty_id()).then(|| vec![Folded::Value(v)])
 }
 
 impl<'a> Fold<'a> for quant::DequantizeCastOp {

@@ -539,7 +539,7 @@ fn elem_width(rw: &Rewriter<'_, '_>, v: ValueId) -> u32 {
 
 /// 两个值类型相同（DRR 的 `TypesMatch`）
 fn same_type(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
-    rw.ssa().value(a).ty() == rw.ssa().value(b).ty()
+    rw.ssa().value(a).ty_id() == rw.ssa().value(b).ty_id()
 }
 
 /// `v` 是常量时的值（标量或 splat 取那个元素）

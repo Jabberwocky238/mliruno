@@ -114,7 +114,7 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
         }
         // extract(insert(%s, %t[idx]), [idx]) → %s
         let ins = ssa.op(ssa.value(self.tensor).defining_op()?).get::<tensor::InsertOp>()?;
-        let same = *ssa.value(ins.scalar).ty() == *ssa.interners().legacy_type(self.result) && ins.indices.len() == self.indices.len() && ins.indices.iter().zip(&self.indices).all(|(&a, &b)| same_index(ssa, a, b));
+        let same = ssa.value(ins.scalar).ty_id() == self.result && ins.indices.len() == self.indices.len() && ins.indices.iter().zip(&self.indices).all(|(&a, &b)| same_index(ssa, a, b));
         same.then(|| alloc::vec![Folded::Value(ins.scalar)])
     }
 }
@@ -175,7 +175,7 @@ impl<'a> Fold<'a> for tensor::ReshapeOp {
             return Some(alloc::vec![f]);
         }
         let source_ty = ssa.value(self.source).ty();
-        if ssa.value(self.source).defining_op().is_some_and(|d| ssa.op(d).is::<tensor::ReshapeOp>()) || *source_ty != ssa.interners().legacy_type(self.result).clone() {
+        if ssa.value(self.source).defining_op().is_some_and(|d| ssa.op(d).is::<tensor::ReshapeOp>()) || *source_ty != *ssa.interners().legacy_type(self.result) {
             return None;
         }
         let dims = source_ty.dims()?;
@@ -219,7 +219,7 @@ impl<'a> Fold<'a> for tensor::SplatOp {
 /// 源与结果类型相同的 cast 折成源（MLIR 里 `CastOpInterface` 的通用折叠 `foldCastInterfaceOp`）
 impl<'a> Fold<'a> for tensor::CastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (*ssa.value(self.source).ty() == *ssa.interners().legacy_type(self.dest)).then(|| alloc::vec![Folded::Value(self.source)])
+        (ssa.value(self.source).ty_id() == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 
@@ -227,7 +227,7 @@ impl<'a> Fold<'a> for tensor::CastOp {
 impl<'a> Fold<'a> for tensor::ConcatOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         match *self.inputs {
-            [x] if *ssa.value(x).ty() == *ssa.interners().legacy_type(self.result) => Some(alloc::vec![Folded::Value(x)]),
+            [x] if ssa.value(x).ty_id() == self.result => Some(alloc::vec![Folded::Value(x)]),
             _ => None}
     }
 }
@@ -261,7 +261,7 @@ impl<'a> Fold<'a> for tensor::ExtractSliceOp {
         }
         let source_ty = ssa.value(self.source).ty();
         let (no, ns) = (self.offsets.len(), self.sizes.len());
-        if *source_ty == ssa.interners().legacy_type(self.result).clone() {
+        if *source_ty == *ssa.interners().legacy_type(self.result) {
             let offsets = mixed_ints(&self.static_offsets, 1, c);
             let sizes = mixed_ints(&self.static_sizes, 1 + no, c);
             let strides = mixed_ints(&self.static_strides, 1 + no + ns, c);
@@ -271,7 +271,7 @@ impl<'a> Fold<'a> for tensor::ExtractSliceOp {
         }
         // extract_slice(insert_slice(%s, ..), 同样的切片) → %s
         let ins = ssa.op(ssa.value(self.source).defining_op()?).get::<tensor::InsertSliceOp>()?;
-        let same = *ssa.value(ins.source).ty() == ssa.interners().legacy_type(self.result).clone()
+        let same = ssa.value(ins.source).ty_id() == self.result
             && ins.static_offsets == self.static_offsets
             && ins.static_sizes == self.static_sizes
             && ins.static_strides == self.static_strides
@@ -287,7 +287,7 @@ impl<'a> Fold<'a> for tensor::InsertSliceOp {
         let source_ty = ssa.value(self.source).ty();
         let (no, ns) = (self.offsets.len(), self.sizes.len());
         let sizes = mixed_ints(&self.static_sizes, 2 + no, c);
-        if *source_ty == ssa.interners().legacy_type(self.result).clone() && source_ty.element_count().is_some() {
+        if *source_ty == *ssa.interners().legacy_type(self.result) && source_ty.element_count().is_some() {
             let offsets = mixed_ints(&self.static_offsets, 2, c);
             let strides = mixed_ints(&self.static_strides, 2 + no + ns, c);
             if identity_slice(&offsets, &sizes, &strides, &source_ty.dims()?) {
@@ -311,7 +311,7 @@ impl<'a> Fold<'a> for tensor::InsertSliceOp {
     /// 插入目标也是同样切片、同样源类型的 `insert_slice`：被整块覆盖，目标改用它的目标（MLIR 的 `foldInsertAfterInsertSlice`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let prev = ssa.op(ssa.value(self.dest).defining_op()?).get::<tensor::InsertSliceOp>()?;
-        let ok = ssa.value(prev.source).ty() == ssa.value(self.source).ty()
+        let ok = ssa.value(prev.source).ty_id() == ssa.value(self.source).ty_id()
             && prev.static_offsets == self.static_offsets
             && prev.static_sizes == self.static_sizes
             && prev.static_strides == self.static_strides
@@ -330,7 +330,7 @@ fn same_slice(e: &tensor::ExtractSliceOp, i: &tensor::InsertSliceOp) -> bool {
 /// 源与结果类型相同的 bitcast 折成源（`CastOpInterface` 的通用折叠）
 impl<'a> Fold<'a> for tensor::BitcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (*ssa.value(self.source).ty() == ssa.interners().legacy_type(self.dest).clone()).then(|| alloc::vec![Folded::Value(self.source)])
+        (ssa.value(self.source).ty_id() == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 
@@ -406,6 +406,6 @@ impl<'a> Fold<'a> for tensor::CollapseShapeOp {
 /// 静态形状、类型不变、没有 `nofold`：就是源
 impl<'a> Fold<'a> for tensor::PadOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (ssa.interners().legacy_type(self.result).element_count().is_some() && *ssa.value(self.source).ty() == ssa.interners().legacy_type(self.result).clone() && !self.nofold).then(|| alloc::vec![Folded::Value(self.source)])
+        (ssa.interners().legacy_type(self.result).element_count().is_some() && ssa.value(self.source).ty_id() == self.result && !self.nofold).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }

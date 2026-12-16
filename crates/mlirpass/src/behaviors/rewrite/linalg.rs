@@ -64,8 +64,8 @@ fn fill_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
 
 /// 重排后的 init 上新建 `linalg.fill` 替换重排
 fn refill<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, value: ValueId, init: ValueId) -> bool {
-    let ty = rw.ssa().value(init).ty().clone().into_static();
-    rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![init], result_tensors: vec![rw.ssa().interners().legacy_ty(&ty)], ..Default::default() })
+    let ty = rw.ssa().value(init).ty_id();
+    rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![init], result_tensors: vec![ty], ..Default::default() })
 }
 
 struct FoldFillWithCollapse;

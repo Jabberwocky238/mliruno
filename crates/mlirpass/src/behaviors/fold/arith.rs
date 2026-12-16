@@ -1237,7 +1237,7 @@ impl<'a> Fold<'a> for arith::ExtF {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // extf(truncf(x)) → x：x 与结果同类型，且两个 op 都带 contract
         if let Some(t) = def::<arith::TruncF>(ssa, self.input)
-            && ssa.value(t.input).ty() == ssa.interners().legacy_type(self.out)
+            && ssa.value(t.input).ty_id() == self.out
             && has_flags(&t.fastmath, &["contract"])
             && has_flags(&self.fastmath, &["contract"])
         {
@@ -1332,7 +1332,7 @@ fn bitcast_scalar(s: Scalar, out: &Type<'_>) -> Option<Scalar> {
 impl<'a> Fold<'a> for arith::Bitcast {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // 输入输出类型相同（MLIR 在 CastOpInterface 一层折掉）
-        if ssa.value(self.input).ty() == ssa.interners().legacy_type(self.out) {
+        if ssa.value(self.input).ty_id() == self.out {
             return value(self.input);
         }
         // 常量（标量、dense 元素）逐元素按位重解释；poison → poison

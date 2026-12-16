@@ -586,7 +586,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId
                 return Err(VerifyMsg::plain(String::from("Mismatch in types of yield values and results")));
             }
         }
-        if let Some(d) = (0..rank).find(|&d| *ssa.value(args[d]).ty() != Type::Index) {
+        if let Some(d) = (0..rank).find(|&d| ssa.value(args[d]).ty_id() != mlircontext::Ty::INDEX) {
             return Err(VerifyMsg::plain(format!("Expecting Index type for argument at index {d}")));
         }
         let value_ty = ssa.value(args[rank]).ty();

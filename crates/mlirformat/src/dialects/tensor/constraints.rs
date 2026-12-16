@@ -159,7 +159,7 @@ impl Constraint<(&RegionId, &Type<'static>)> for GenerateBody {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (body, result): (&RegionId, &Type<'static>)) -> Result<(), String> {
         let Some(&b) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(b).args();
-        if args.iter().any(|a| *ssa.value(*a).ty() != Type::Index) {
+        if args.iter().any(|a| ssa.value(*a).ty_id() != mlircontext::Ty::INDEX) {
             return Err(String::from("all body arguments must be index"));
         }
         if Some(args.len()) != dims(result).map(|d| d.len()) {
@@ -387,7 +387,7 @@ impl Constraint<(&RegionId, &Type<'static>)> for PadBody {
         if args.len() != rank {
             return Err(format!("expected the block to have {rank} arguments"));
         }
-        if let Some(i) = args.iter().position(|a| *ssa.value(*a).ty() != Type::Index) {
+        if let Some(i) = args.iter().position(|a| ssa.value(*a).ty_id() != mlircontext::Ty::INDEX) {
             return Err(format!("expected block argument {} to be an index", i + 1));
         }
         let yielded = ssa.block(b).last_op().and_then(|t| ssa.op(t).get::<YieldOp>()).map(|y| ssa.value(y.value).ty());

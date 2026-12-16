@@ -172,10 +172,10 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前为 `v`（还没定义好的 op 结果）新分配同形状的张量，动态维用给出的 `dynamic`（上游
     /// `allocateTensorForShapedValue` 里由 op 自己给出形状的情形）；内存空间按 `v` 的缓冲区类型
     pub fn allocate_tensor_sized(&mut self, v: ValueId, dynamic: Vec<ValueId>, before: OpId) -> Result<ValueId, BufferizeError> {
-        let ty = self.ssa().value(v).ty().owned();
+        let ty = self.ssa().value(v).ty_id();
         let buffer = self.buffer_type(v)?;
         let memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        let t = bufferization::AllocTensorOp { result: self.ssa().interners().legacy_ty(&ty), dynamic_sizes: dynamic, memory_space, ..Default::default() };
+        let t = bufferization::AllocTensorOp { result: ty, dynamic_sizes: dynamic, memory_space, ..Default::default() };
         Ok(self.rw.create_value(&t, before))
     }
 

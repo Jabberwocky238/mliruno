@@ -316,7 +316,7 @@ impl<'a> Rule<'a> for DropUnitDims {
         let n_in = g.inputs.len();
         let new_iters: Vec<Attribute<'static>> = iterators.iter().enumerate().filter(|(i, _)| !unit[*i]).map(|(_, a)| a.clone()).collect();
         let outputs = new_operands[n_in..].to_vec();
-        let result_tensors: Vec<Ty> = outputs.iter().take(g.result_tensors.len()).map(|&v| rw.ssa().interners().legacy_ty(rw.ssa().value(v).ty())).collect();
+        let result_tensors: Vec<Ty> = outputs.iter().take(g.result_tensors.len()).map(|&v| rw.ssa().value(v).ty_id()).collect();
         let ng = linalg::Generic {
             inputs: new_operands[..n_in].to_vec(),
             outputs,

@@ -327,7 +327,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
                 let stop = (cfg.follow_equivalent_only && a.relation != Relation::Equivalent)
                     || (cfg.follow_in_place_only && !self.in_place(a.op, a.index))
                     || (cfg.follow_same_type_or_casts_only
-                        && self.ssa.value(x).ty() != self.ssa.value(value).ty()
+                        && self.ssa.value(x).ty_id() != self.ssa.value(value).ty_id()
                         && self.ssa.value(value).defining::<tensor::CastOp>().is_none());
                 if stop {
                     if cfg.always_include_leaves {

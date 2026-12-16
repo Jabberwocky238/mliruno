@@ -37,7 +37,7 @@ fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<&Attribute<
     if axes.and_then(Attribute::ints).is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    if rw.ssa().value(input).ty() != rw.ssa().interners().legacy_type(*result) {
+    if rw.ssa().value(input).ty_id() != *result {
         return false;
     }
     rw.replace(op, &[input]);

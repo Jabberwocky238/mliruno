@@ -135,7 +135,7 @@ impl<'a> Bufferize<'a> for arith::Select {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        if *b.ssa().value(self.condition).ty() != Type::int(1) {
+        if b.ssa().value(self.condition).ty_id() != mlircontext::Ty::I1 {
             return Err(BufferizeError::from("'arith.select' op only i1 condition values are supported"));
         }
         let mut t = b.buffer(self.true_value)?;

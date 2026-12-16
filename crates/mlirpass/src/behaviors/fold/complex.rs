@@ -80,7 +80,7 @@ impl<'a> Materialize<'a> for complex::ConstantOp {
 
 impl<'a> Fold<'a> for complex::BitcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (ssa.value(self.operand).ty() == ssa.interners().legacy_type(self.result)).then_some(())?;
+        (ssa.value(self.operand).ty_id() == self.result).then_some(())?;
         value(self.operand)
     }
 }

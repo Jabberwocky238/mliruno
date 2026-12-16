@@ -592,7 +592,7 @@ impl<'a> Fold<'a> for tosa::ReshapeOp {
 
 impl<'a> Fold<'a> for tosa::PadOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.input1).ty() != *ssa.interners().legacy_type(self.output) {
+        if ssa.value(self.input1).ty_id() != self.output {
             return None;
         }
         let k = elems(c, 1)?;
@@ -682,7 +682,7 @@ impl<'a> Fold<'a> for tosa::SelectOp {
 
 impl<'a> Fold<'a> for tosa::TileOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.input1).ty() != *ssa.interners().legacy_type(self.output) {
+        if ssa.value(self.input1).ty_id() != self.output {
             return None;
         }
         let m = elems(c, 1)?.ints()?;

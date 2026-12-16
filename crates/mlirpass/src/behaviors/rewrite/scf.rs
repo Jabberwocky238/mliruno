@@ -817,11 +817,11 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let new_op = rw.create(&n, op);
             let nr = rw.ssa().op(new_op).region(0);
             let nb = rw.add_block(nr);
-            let iv_ty = rw.ssa().value(r.lower_bound).ty().clone();
-            let mut args = alloc::vec![{ let h_ty = rw.ssa().interners().legacy_ty(&iv_ty); rw.add_arg(nb, h_ty) }];
+            let iv_ty = rw.ssa().value(r.lower_bound).ty_id();
+            let mut args = alloc::vec![rw.add_arg(nb, iv_ty)];
             for &v in &n.init_args {
-                let ty = rw.ssa().value(v).ty().clone();
-                args.push({ let h_ty = rw.ssa().interners().legacy_ty(&ty); rw.add_arg(nb, h_ty) });
+                let ty = rw.ssa().value(v).ty_id();
+                args.push(rw.add_arg(nb, ty));
             }
             // 块开头把新迭代参数 cast 回旧类型，旧循环体并进来
             let iter_arg = args[1 + k];

@@ -22,7 +22,7 @@ impl<'a> Fold<'a> for bufferization::ToBufferOp {
     /// `to_buffer(to_tensor(m))` → `m`（类型相同时）
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let tt = ssa.value(self.tensor).defining::<bufferization::ToTensorOp>()?;
-        (ssa.value(tt.buffer).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| alloc::vec![Folded::Value(tt.buffer)])
+        (ssa.value(tt.buffer).ty_id() == ssa.value(ssa.op(op).result(0)).ty_id()).then(|| alloc::vec![Folded::Value(tt.buffer)])
     }
 }
 
@@ -34,6 +34,6 @@ impl<'a> Fold<'a> for bufferization::CloneOp {
     /// 可并的 `memref.cast` 操作数换成 cast 的源（上游 `foldMemRefCast`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let input = MemRefCastFold { ssa }.source(self.input)?;
-        Some(Self { input, output: ssa.interners().legacy_ty(ssa.value(ssa.op(op).result(0)).ty()), ..self.clone() })
+        Some(Self { input, output: ssa.value(ssa.op(op).result(0)).ty_id(), ..self.clone() })
     }
 }

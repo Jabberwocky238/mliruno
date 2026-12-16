@@ -489,9 +489,8 @@ impl<'a> Rule<'a> for FoldUnusedShuffleOperand {
             if !unused || rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v).is_some_and(|a| a.is_poison()) {
                 continue;
             }
-            let ty = rw.ssa().value(v).ty().clone().into_static();
-            let h_result = rw.ssa().interners().legacy_ty(&ty);
-            let p = rw.create(&ub::PoisonOp { result: h_result, ..Default::default() }, op);
+            let ty = rw.ssa().value(v).ty_id();
+            let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, op);
             let p = rw.ssa().op(p).result(0);
             rw.set_operand(op, i, p);
             return true;

@@ -57,7 +57,7 @@ impl WhileLoop {
     fn relation(&self, a: &BufferAnalysis<'_, '_>, op: OpId, j: usize) -> Relation {
         let ssa = a.ssa();
         let (Some(&arg), Some(&r)) = (ssa.block(self.before).args().get(j), ssa.op(op).results().get(j)) else { return Relation::Unknown };
-        if ssa.value(r).ty() != ssa.value(arg).ty() {
+        if ssa.value(r).ty_id() != ssa.value(arg).ty_id() {
             return Relation::Unknown;
         }
         let eq = |x: ValueId, y: Option<ValueId>| y.is_some_and(|y| a.equivalent(x, y));
@@ -101,7 +101,7 @@ impl<'a> Bufferize<'a> for scf::While {
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
         let ssa = a.ssa();
         let Some(&value) = ssa.op(op).results().get(i) else { return Vec::new() };
-        if ssa.value(ssa.op(op).operand(i)).ty() != ssa.value(value).ty() {
+        if ssa.value(ssa.op(op).operand(i)).ty_id() != ssa.value(value).ty_id() {
             return Vec::new();
         }
         let Some(w) = WhileLoop::new(ssa, self) else { return Vec::new() };

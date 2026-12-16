@@ -75,7 +75,7 @@ impl Constraint<(&alloc::vec::Vec<ValueId>,)> for YieldMatchesParent {
         if results.len() != operands.len() {
             return Err(String::from("number of operands does not match number of results of its parent"));
         }
-        if results.iter().zip(operands).any(|(&r, &v)| ssa.value(r).ty() != ssa.value(v).ty()) {
+        if results.iter().zip(operands).any(|(&r, &v)| ssa.value(r).ty_id() != ssa.value(v).ty_id()) {
             return Err(String::from("types mismatch between yield op and its parent"));
         }
         Ok(())

@@ -256,7 +256,7 @@ pub struct DistinctObjects;
 
 impl Constraint<(&Vec<ValueId>, &Vec<Ty>)> for DistinctObjects {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operands, results): (&Vec<ValueId>, &Vec<Ty>)) -> Result<(), String> {
-        if operands.len() != results.len() || operands.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty() != ssa.interners().legacy_type(t)) {
+        if operands.len() != results.len() || operands.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty_id() != t) {
             return Err(String::from("operand types and result types must match"));
         }
         if operands.is_empty() {

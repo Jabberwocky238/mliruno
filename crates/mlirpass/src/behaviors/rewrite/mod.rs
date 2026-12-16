@@ -359,9 +359,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             map.map_block(b, nb);
             for a in self.ssa.block(b).args().to_vec() {
                 if map.value(a) == a {
-                    let ty = self.ssa.value(a).ty().clone();
-                    let h_ty = self.ssa.interners().legacy_ty(&ty);
-                    let na = self.ssa.block_mut(nb).add_arg(h_ty, None);
+                    let ty = self.ssa.value(a).ty_id();
+                    let na = self.ssa.block_mut(nb).add_arg(ty, None);
                     map.map_value(a, na);
                 }
             }

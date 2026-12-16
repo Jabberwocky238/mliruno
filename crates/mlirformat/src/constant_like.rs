@@ -71,7 +71,7 @@ impl ConstQuery for SsaCfg<'_> {
     }
 
     fn const_index(&self, v: ValueId) -> Option<i64> {
-        if *self.value(v).ty() != Type::Index {
+        if self.value(v).ty_id() != mlircontext::Ty::INDEX {
             return None;
         }
         self.const_int(v)?.as_i64()

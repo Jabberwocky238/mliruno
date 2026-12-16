@@ -176,7 +176,7 @@ impl Constraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for Paralle
         if ivs.len() != step.len() {
             return Err(format!("expects the same number of induction variables: {} as bound and step values: {}", ivs.len(), step.len()));
         }
-        if ivs.iter().any(|v| *ssa.value(*v).ty() != Type::Index) {
+        if ivs.iter().any(|v| ssa.value(*v).ty_id() != mlircontext::Ty::INDEX) {
             return Err(String::from("expects arguments for the induction variable to be of index type"));
         }
         let reduce = ends_with(ssa, *region, "scf.reduce", "expects body to terminate with 'scf.reduce'")?;
@@ -295,10 +295,10 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>
         if body.len() != rank + outputs.len() {
             return Err(format!("region expects {rank} arguments"));
         }
-        if let Some(i) = body[..rank].iter().position(|v| *ssa.value(*v).ty() != Type::Index) {
+        if let Some(i) = body[..rank].iter().position(|v| ssa.value(*v).ty_id() != mlircontext::Ty::INDEX) {
             return Err(format!("expects {i}-th block argument to be an index"));
         }
-        if let Some(i) = outputs.iter().zip(&body[rank..]).position(|(o, a)| ssa.value(*o).ty() != ssa.value(*a).ty()) {
+        if let Some(i) = outputs.iter().zip(&body[rank..]).position(|(o, a)| ssa.value(*o).ty_id() != ssa.value(*a).ty_id()) {
             return Err(format!("type mismatch between {i}-th output and corresponding block argument"));
         }
         if let Some(Attribute::Array(m)) = mapping.as_ref().filter(|m| !matches!(m, Attribute::Array(a) if a.is_empty())) {

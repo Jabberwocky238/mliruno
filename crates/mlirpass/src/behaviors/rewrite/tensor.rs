@@ -151,7 +151,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
             op,
         );
         let mut v = rw.ssa().op(n).result(0);
-        if ty != rw.ssa().interners().legacy_type(r.result).clone() {
+        if ty != *rw.ssa().interners().legacy_type(r.result) {
             v = rw.create_value(&tensor::CastOp { source: v, dest: r.result, ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
@@ -539,7 +539,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
             op,
         );
         let mut v = rw.ssa().op(e).result(0);
-        if elem != rw.ssa().interners().legacy_type(r.result).clone() {
+        if elem != *rw.ssa().interners().legacy_type(r.result) {
             let c = rw.create(
                 &arith::IndexCast {
                     input: v,
@@ -891,7 +891,7 @@ fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
         .op(op)
         .operands()
         .iter()
-        .any(|&v| *rw.ssa().value(v).ty() == Type::Index && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()).is_some())
+        .any(|&v| rw.ssa().value(v).ty_id() == mlircontext::Ty::INDEX && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()).is_some())
 }
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）

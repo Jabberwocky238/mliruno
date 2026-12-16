@@ -144,9 +144,8 @@ impl Flow {
                     if self.outs.get(&p).is_some_and(|o| o.contains_key(&unit)) {
                         continue;
                     }
-                    let ty = ssa.value(arg).ty().clone();
-                    let h_ty = ssa.interners().legacy_ty(&ty);
-                    let v = ssa.block_mut(p).add_arg(h_ty, None);
+                    let ty = ssa.value(arg).ty_id();
+                    let v = ssa.block_mut(p).add_arg(ty, None);
                     self.ins.entry(p).or_default().push((unit, v));
                     self.outs.entry(p).or_default().insert(unit, v);
                     changed = true;
