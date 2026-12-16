@@ -7,7 +7,7 @@ use rustc_middle::ty::{self, Ty};
 
 mod asm;
 
-pub(crate) use asm::{GP_POOL, Reg, constraint, is_empty_template, named, spell};
+pub(crate) use asm::{AsmArch, Reg, is_empty_template};
 
 use crate::cx::Cx;
 

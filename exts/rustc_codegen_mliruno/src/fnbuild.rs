@@ -24,7 +24,7 @@ use mliruno::format::{At, SsaCfg};
 
 use crate::build;
 use crate::cx::Cx;
-use crate::function::{GP_POOL, Reg, cold_blocks, constraint, foreign_abi, is_empty_template, named, spell, unsize_pointees};
+use crate::function::{AsmArch, Reg, cold_blocks, foreign_abi, is_empty_template, unsize_pointees};
 
 /// 不支持的构造：源码位置与说明（报给 rustc 的诊断）
 pub(crate) struct Unsupported(pub(crate) rustc_span::Span, pub(crate) String);
@@ -2498,6 +2498,34 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state());
                 Ok(())
             }
+            // 自旋等待提示：内联汇编（同 aarch64 的屏障，有副作用、不能删不能挪）
+            "x86.sse2" if name == "x86.sse2.pause" => {
+                let a = InlineAsmOp {
+                    asm_string: Attribute::Str { lit: Str::from("pause"), ty: None },
+                    constraints: Attribute::Str { lit: Str::from(""), ty: None },
+                    has_side_effects: true,
+                    ..Default::default()
+                };
+                self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state());
+                Ok(())
+            }
+            // `xgetbv`：ecx 选 XCR，结果在 edx:eax（高位清零），拼成 64 位（rdx 只作改写）
+            "x86.xgetbv" => {
+                let xcr = self.imm(&args[0].node)?;
+                let a = InlineAsmOp {
+                    operands: vec![xcr],
+                    asm_string: Attribute::Str { lit: Str::from("xgetbv
+shl rdx, 32
+or rax, rdx"), ty: None },
+                    constraints: Attribute::Str { lit: Str::from("={rax},={rdx},{rcx}"), ty: None },
+                    has_side_effects: true,
+                    res: vec![mliruno::context::Ty::I64, mliruno::context::Ty::I64],
+                    ..Default::default()
+                };
+                let v = self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state()).ok_or_else(Uncovered::any)?;
+                let (daddr, dl) = self.place(dest)?;
+                self.store(V::Imm(v), daddr, dl)
+            }
             _ if name.starts_with("aarch64.crc32") => {
                 let insn = &name["aarch64.".len()..];
                 if !matches!(insn, "crc32b" | "crc32h" | "crc32w" | "crc32x" | "crc32cb" | "crc32ch" | "crc32cw" | "crc32cx") {
@@ -2628,7 +2656,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn inline_asm(&mut self, template: &[rustc_ast::InlineAsmTemplatePiece], operands: &[mir::InlineAsmOperand<'tcx>], options: rustc_ast::InlineAsmOptions, targets: &[BasicBlock]) -> C<()> {
         use mir::InlineAsmOperand as O;
         use rustc_ast::{InlineAsmOptions, InlineAsmTemplatePiece};
-        use rustc_target::asm::{AArch64InlineAsmRegClass as A, InlineAsmRegClass, InlineAsmRegOrRegClass};
+        use rustc_target::asm::{AArch64InlineAsmRegClass as A, InlineAsmRegClass, InlineAsmRegOrRegClass, X86InlineAsmRegClass as X};
         let finish = |me: &mut Self| match targets.first() {
             Some(&bb) if !options.contains(InlineAsmOptions::NORETURN) => me.br(bb),
             _ => {
@@ -2646,21 +2674,33 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             finish(self);
             return Ok(());
         }
-        if self.cx.tcx.sess.target.arch != rustc_target::spec::Arch::AArch64 {
+        let Some(arch) = AsmArch::of(&self.cx.tcx.sess.target.arch) else { return Err(Uncovered::any()) };
+        // x86 只认 Intel 语法（rustc 的缺省）
+        if arch == AsmArch::X86 && options.contains(InlineAsmOptions::ATT_SYNTAX) {
             return Err(Uncovered::any());
         }
-        let explicit: Vec<Reg> = operands
+        // 已占的寄存器：显式给的，以及按类取过的（x86 的 `reg` 与 `reg_abcd` 会取到同一批）
+        let mut used: Vec<Reg> = operands
             .iter()
             .filter_map(|o| match o {
-                O::In { reg: InlineAsmRegOrRegClass::Reg(r), .. } | O::Out { reg: InlineAsmRegOrRegClass::Reg(r), .. } | O::InOut { reg: InlineAsmRegOrRegClass::Reg(r), .. } => named(&r.name()),
+                O::In { reg: InlineAsmRegOrRegClass::Reg(r), .. } | O::Out { reg: InlineAsmRegOrRegClass::Reg(r), .. } | O::InOut { reg: InlineAsmRegOrRegClass::Reg(r), .. } => arch.named(&r.name()),
                 _ => None,
             })
             .collect();
-        let mut gp = GP_POOL.iter().copied().filter(|n| !explicit.contains(&(false, *n)));
-        let mut fp = (16u8..32).filter(|n| !explicit.contains(&(true, *n)));
-        let mut fp_low = (0u8..8).filter(|n| !explicit.contains(&(true, *n)));
+        let mut take = |fp: bool, pool: &mut dyn Iterator<Item = u8>| {
+            let r = pool.map(|n| (fp, n)).find(|r| !used.contains(r))?;
+            used.push(r);
+            Some(r)
+        };
         let mut regs: Vec<Option<Reg>> = Vec::with_capacity(operands.len());
+        // 各操作数的大小（x86 的通用寄存器不写修饰符时按它取宽度）
+        let mut sizes: Vec<u64> = Vec::with_capacity(operands.len());
         for o in operands {
+            sizes.push(match o {
+                O::In { value, .. } | O::InOut { in_value: value, .. } => self.layout(self.operand_ty(value)).size.bytes(),
+                O::Out { place: Some(p), .. } => self.layout(self.mono(p.ty(self.mir, self.cx.tcx).ty)).size.bytes(),
+                _ => 8,
+            });
             let reg = match o {
                 O::In { reg, .. } | O::Out { reg, .. } | O::InOut { reg, .. } => reg,
                 O::Label { .. } => return Err(Uncovered::any()),
@@ -2670,10 +2710,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
             };
             let r = match reg {
-                InlineAsmRegOrRegClass::Reg(r) => named(&r.name()),
-                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::reg)) => gp.next().map(|n| (false, n)),
-                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg)) => fp.next().map(|n| (true, n)),
-                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg_low16)) => fp_low.next().map(|n| (true, n)),
+                InlineAsmRegOrRegClass::Reg(r) => arch.named(&r.name()),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::reg) | InlineAsmRegClass::X86(X::reg)) => take(false, &mut arch.gp_pool().iter().copied()),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg)) => take(true, &mut (16u8..32)),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg_low16)) => take(true, &mut (0u8..8)),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::X86(X::reg_abcd | X::reg_byte)) => take(false, &mut (0u8..4)),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::X86(X::xmm_reg)) => take(true, &mut (0u8..16)),
                 InlineAsmRegOrRegClass::RegClass(_) => return Err(Uncovered::any()),
             };
             regs.push(Some(r.ok_or_else(Uncovered::any)?));
@@ -2683,7 +2725,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             match piece {
                 InlineAsmTemplatePiece::String(s) => text.push_str(s),
                 InlineAsmTemplatePiece::Placeholder { operand_idx, modifier, .. } => match (&operands[*operand_idx], regs[*operand_idx]) {
-                    (_, Some(r)) => text.push_str(&spell(r, *modifier).ok_or_else(Uncovered::any)?),
+                    (_, Some(r)) => text.push_str(&arch.spell(r, *modifier, sizes[*operand_idx]).ok_or_else(Uncovered::any)?),
                     (O::Const { value }, None) => {
                         let s = self.asm_const(value)?;
                         text.push_str(&s);
@@ -2715,7 +2757,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered::any()) };
                 self.imm_ty(s)?;
                 ins.push(self.imm(v)?);
-                in_cons.push(format!("{{{}}}", constraint(r)));
+                in_cons.push(format!("{{{}}}", arch.constraint(r)));
             }
             if let Some(place) = output {
                 let ty = match place {
@@ -2729,7 +2771,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 };
                 outs.push(place);
                 out_tys.push(ty);
-                out_cons.push(format!("={{{}}}", constraint(r)));
+                out_cons.push(format!("={{{}}}", arch.constraint(r)));
             }
         }
         let cons: Vec<String> = out_cons.into_iter().chain(in_cons).collect();
