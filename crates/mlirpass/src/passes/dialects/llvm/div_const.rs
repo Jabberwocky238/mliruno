@@ -589,10 +589,11 @@ fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &all
 mod tests {
     use super::*;
 
-    /// 已知上界的小魔数：几组 (除数, 上界, 位宽) 逐个被除数核对；ryu 的 (x < 10000) / 100 同 LLVM 的 >> 2、* 5243、>> 17
+    /// 已知上界的小魔数：几组 (除数, 上界, 位宽) 逐个被除数核对。ryu 的 (x < 10000) / 100：small_magic 取最小可用的移位，
+    /// 得 >> 2、* 1311、>> 15；LLVM 取的是 >> 2、* 5243、>> 17——两组对 0..=9999 都精确（下面的循环逐个核对），乘法代价相同
     #[test]
     fn small_magic_numbers() {
-        assert_eq!(small_magic(100, 9999, 32), Some((2, 5243, 17)));
+        assert_eq!(small_magic(100, 9999, 32), Some((2, 1311, 15)));
         for &(d, b, w) in &[(100u64, 9999u64, 32u32), (10, 99, 32), (10, 9999, 32), (10000, 99_999_999, 32), (100, 9999, 16), (7, 60_000, 32), (3, 1 << 20, 32)] {
             let Some((z, m, t)) = small_magic(d, b, w) else { continue };
             for x in 0..=b {
