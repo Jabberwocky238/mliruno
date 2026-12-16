@@ -313,11 +313,25 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
     if let Some(x) = op.get::<llvm::SubOp>() {
         return bin(x.lhs, x.rhs, u64::wrapping_sub);
     }
+    // and / or：一边是吸收元（and 的 0、or 的全 1）时另一边算不出也定得下（serde_json 的数字判断：peek 的 Option<u8> 两条路
+    // 合流，空的那条传（标志 0，载荷 poison），合流后判 `标志 && 载荷 − '0' < 10`——载荷算不出，原来整个条件就算不出、不线程化，
+    // 标志一直留到机器码成栈上的常量每圈重读；同 LLVM 的 JumpThreading 对 and / or 的部分求值）
     if let Some(x) = op.get::<llvm::AndOp>() {
-        return bin(x.lhs, x.rhs, |a, b| a & b);
+        let (a, b) = (eval_at(ssa, succ, operands, x.lhs, depth + 1, memo), eval_at(ssa, succ, operands, x.rhs, depth + 1, memo));
+        return match (a, b) {
+            (Some(Known::Const(a)), Some(Known::Const(b))) => Some(Known::Const(mask(w, a & b))),
+            (Some(Known::Const(z)), _) | (_, Some(Known::Const(z))) if mask(w, z) == 0 => Some(Known::Const(0)),
+            _ => None,
+        };
     }
     if let Some(x) = op.get::<llvm::OrOp>() {
-        return bin(x.lhs, x.rhs, |a, b| a | b);
+        let ones = mask(w, u64::MAX);
+        let (a, b) = (eval_at(ssa, succ, operands, x.lhs, depth + 1, memo), eval_at(ssa, succ, operands, x.rhs, depth + 1, memo));
+        return match (a, b) {
+            (Some(Known::Const(a)), Some(Known::Const(b))) => Some(Known::Const(mask(w, a | b))),
+            (Some(Known::Const(o)), _) | (_, Some(Known::Const(o))) if mask(w, o) == ones => Some(Known::Const(ones)),
+            _ => None,
+        };
     }
     if let Some(x) = op.get::<llvm::SelectOp>() {
         return match eval_at(ssa, succ, operands, x.condition, depth + 1, memo)? {
@@ -1492,6 +1506,41 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// serde_json 的数字判断：peek 的 Option<u8> 空的那条路传（0，poison）、有的那条传（1，字节），合流后判
+    /// `trunc(标志) && 字节 − '0' < 10`。空的那条边上载荷算不出，但 and 的一边是 0，条件定为假：线程化到假的去向，
+    /// 合流块只剩一个前驱、标志成常量 1，trunc / and 都折掉
+    #[test]
+    fn thread_and_with_false_side() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %i: i64, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i8) : i8
+  %c1 = llvm.mlir.constant(1 : i8) : i8
+  %pz = llvm.mlir.poison : i8
+  %m48 = llvm.mlir.constant(-48 : i8) : i8
+  %c10 = llvm.mlir.constant(10 : i8) : i8
+  %r0 = llvm.mlir.constant(0 : i64) : i64
+  %r1 = llvm.mlir.constant(1 : i64) : i64
+  %has = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %has, ^bb1, ^bb2(%c0, %pz : i8, i8)
+^bb1:
+  %a = llvm.getelementptr %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %b = llvm.load %a : !llvm.ptr -> i8
+  llvm.br ^bb2(%c1, %b : i8, i8)
+^bb2(%t: i8, %x: i8):
+  %tb = llvm.trunc %t : i8 to i1
+  %d = llvm.add %x, %m48 : i8
+  %ok = llvm.icmp "ult" %d, %c10 : i8
+  %c = llvm.and %tb, %ok : i1
+  llvm.cond_br %c, ^bb3, ^bb4
+^bb3:
+  llvm.return %r1 : i64
+^bb4:
+  llvm.return %r0 : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.trunc") && !got.contains("llvm.and"), "{got}");
     }
 
     /// hashbrown 探测：命中传 (1, 下标)、落空传 (0, _) 给汇合块，汇合块判标志、命中的去向用着汇合块的下标参数：
