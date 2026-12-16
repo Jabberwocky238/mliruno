@@ -28,7 +28,7 @@ impl SliceExtraction<'_> {
             static_offsets: self.statics[0].clone(),
             static_sizes: self.statics[1].clone(),
             static_strides: self.statics[2].clone(),
-            result: ty,
+            result: b.ssa().interners().legacy_ty(&ty),
             ..Default::default()
         };
         b.rw().create_value(&e, before)

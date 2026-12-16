@@ -11,5 +11,5 @@ pub struct ExtractOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[dtype(el = tensor)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

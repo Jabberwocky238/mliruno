@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::ConstQuery;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 use mlirformat::{At, Mapping, SsaCfg};
@@ -290,7 +290,7 @@ impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
                 Dim::Static(n) => sizes.push((*n, None)),
                 _ => {
                     let c = super::bounds::index_constant(rw, i as i64, op);
-                    let v = rw.create_value(&tensor::DimOp { source: b.input, index: c, result: Type::Index, ..Default::default() }, op);
+                    let v = rw.create_value(&tensor::DimOp { source: b.input, index: c, result: Ty::INDEX, ..Default::default() }, op);
                     sizes.push((super::bounds::DYNAMIC, Some(v)));
                 }
             }
@@ -303,7 +303,8 @@ impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
             dyn_dims.extend(v);
         }
         let empty_ty = Type::tensor(&new_shape, elem);
-        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dyn_dims, result: empty_ty.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&empty_ty);
+        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dyn_dims, result: result_ty, ..Default::default() }, op);
         let t = rw.create(&linalg::Transpose { input: b.input, init: empty, permutation: dense_attr(&result_perms), result: vec![empty_ty], ..Default::default() }, op);
         yield_input_body(rw, t, b.input, empty);
         let tv = rw.ssa().op(t).result(0);
@@ -382,7 +383,7 @@ fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::Regi
         if xt == *ty {
             out.push(x);
         } else if xt.shape().map(<[Dim]>::len) == ty.shape().map(<[Dim]>::len) && xt.element_type() == ty.element_type() && is_tensor(&xt) {
-            out.push(rw.create_value(&tensor::CastOp { source: x, dest: ty.clone(), ..Default::default() }, op));
+            out.push(rw.create_value(&tensor::CastOp { source: x, dest: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op));
         } else {
             return false;
         }
@@ -541,7 +542,7 @@ fn replace_casting_back(rw: &mut Rewriter<'_, '_>, op: OpId, new: OpId) {
         if *rw.ssa().value(n).ty() == ot {
             out.push(n);
         } else {
-            out.push(rw.create_value(&tensor::CastOp { source: n, dest: ot, ..Default::default() }, op));
+            out.push(rw.create_value(&tensor::CastOp { source: n, dest: rw.ssa().interners().legacy_ty(&ot), ..Default::default() }, op));
         }
     }
     rw.replace(op, &out);
@@ -650,7 +651,7 @@ fn infer_static_shape(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId],
             let Some(nt) = tensor_like(&t, &new_shape, true) else { return false };
             if need {
                 changed = true;
-                new_operands[k] = rw.create_value(&tensor::CastOp { source: v, dest: nt.clone(), ..Default::default() }, op);
+                new_operands[k] = rw.create_value(&tensor::CastOp { source: v, dest: rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
             }
             if is_init {
                 results.push(nt);
@@ -672,7 +673,7 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
     type Root = tensor::CastOp;
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !preserves_static_information(rw.ssa().value(r.source).ty(), &r.dest) {
+        if !preserves_static_information(rw.ssa().value(r.source).ty(), rw.ssa().interners().legacy_type(r.dest)) {
             return false;
         }
         let Some(producer) = rw.ssa().value(r.source).defining_op() else { return false };
@@ -682,15 +683,17 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
         let Some((inputs, inits, _)) = structured(&self.0, rw.ssa(), producer) else { return false };
         let Some(n) = rw.ssa().op(producer).results().iter().position(|&x| x == r.source) else { return false };
         let Some(&init) = inits.get(n) else { return false };
-        let new_init = rw.create_value(&tensor::CastOp { source: init, dest: r.dest.clone(), ..Default::default() }, producer);
+        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.dest));
+        let new_init = rw.create_value(&tensor::CastOp { source: init, dest: dest_ty, ..Default::default() }, producer);
         let mut operands = rw.ssa().op(producer).operands().to_vec();
         operands[inputs.len() + n] = new_init;
         let mut results: Vec<Type<'static>> = rw.ssa().op(producer).results().iter().map(|&v| rw.ssa().value(v).ty().clone().into_static()).collect();
         let old_ty = results[n].clone();
-        results[n] = r.dest.clone();
+        results[n] = rw.ssa().interners().legacy_type(r.dest).clone();
         let new = rebuild(rw, producer, &operands, &results);
         let new_results = rw.ssa().op(new).results().to_vec();
-        let back = rw.create_value(&tensor::CastOp { source: new_results[n], dest: old_ty, ..Default::default() }, producer);
+        let dest_ty = rw.ssa().interners().legacy_ty(&old_ty);
+        let back = rw.create_value(&tensor::CastOp { source: new_results[n], dest: dest_ty, ..Default::default() }, producer);
         let mut repl = new_results.clone();
         repl[n] = back;
         rw.replace(producer, &repl);
@@ -706,7 +709,7 @@ impl<'a> Rule<'a> for FoldTensorCastProducerOp {
     type Root = tensor::CastOp;
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !preserves_static_information(&r.dest, rw.ssa().value(r.source).ty()) {
+        if !preserves_static_information(rw.ssa().interners().legacy_type(r.dest), rw.ssa().value(r.source).ty()) {
             return false;
         }
         let result = rw.ssa().op(op).result(0);
@@ -720,7 +723,7 @@ impl<'a> Rule<'a> for FoldTensorCastProducerOp {
             let mut operands = rw.ssa().op(user).operands().to_vec();
             for v in operands.iter_mut() {
                 if let Some(c) = rw.ssa().value(*v).defining::<tensor::CastOp>()
-                    && preserves_static_information(&c.dest, rw.ssa().value(c.source).ty())
+                    && preserves_static_information(rw.ssa().interners().legacy_type(c.dest), rw.ssa().value(c.source).ty())
                 {
                     *v = c.source;
                 }
@@ -758,14 +761,16 @@ impl<'a> Rule<'a> for FoldFillWithPad {
             return false;
         }
         let result = rw.ssa().op(op).result(0);
-        let elem = r.result.element_type().clone();
+        let elem = rw.ssa().interners().legacy_type(r.result).element_type().clone();
         let Some(shape) = Reifier::new(rw, op).shape(result) else { return false };
         let dims: Vec<i64> = shape.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
         let dynamic_sizes: Vec<ValueId> = shape.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
         let empty_ty = Type::tensor(&dims, elem);
-        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: empty_ty.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&empty_ty);
+        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
         let filled = rw.create_value(&linalg::Fill { inputs: vec![value], outputs: vec![empty], result_tensors: vec![empty_ty.clone()], ..Default::default() }, op);
-        let v = if empty_ty == r.result { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: r.result.clone(), ..Default::default() }, op) };
+        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let v = if empty_ty == rw.ssa().interners().legacy_type(r.result).clone() { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -829,7 +834,7 @@ impl<'a> Rule<'a> for FoldInsertPadIntoFill {
         for (i, &d) in src_shape.iter().enumerate() {
             if d == DYNAMIC {
                 let c = super::bounds::index_constant(rw, i as i64, op);
-                sizes.push(Ofr::V(rw.create_value(&tensor::DimOp { source: pad.source, index: c, result: Type::Index, ..Default::default() }, op)));
+                sizes.push(Ofr::V(rw.create_value(&tensor::DimOp { source: pad.source, index: c, result: Ty::INDEX, ..Default::default() }, op)));
             } else {
                 sizes.push(Ofr::C(d));
             }

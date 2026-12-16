@@ -161,7 +161,8 @@ fn candidate(ssa: &SsaCfg<'_>, f: OpId) -> Option<(Type<'static>, Vec<OpId>)> {
 
 /// 建 `tensor.extract` 并试着折叠（上游 `createOrFold`）
 fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, indices: Vec<ValueId>, elem: Type<'static>, before: OpId) -> ValueId {
-    let e = rw.create(&tensor::ExtractOp { tensor, indices, result: elem.clone(), ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&elem);
+    let e = rw.create(&tensor::ExtractOp { tensor, indices, result: result_ty, ..Default::default() }, before);
     let v = rw.ssa().op(e).result(0);
     let consts: Vec<Option<Attribute<'static>>> = rw.ssa().op(e).operands().iter().map(|&x| behaviors.fold().constant_attr(rw.ctx(), rw.ssa(), x)).collect();
     let refs: Vec<Option<&Attribute<'_>>> = consts.iter().map(Option::as_ref).collect();
@@ -206,7 +207,8 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: &Type<
         let old = rw.ssa().op(c).result(0);
         if rw.ssa().value(old).has_uses() {
             let s = rw.ssa().op(new).result(0);
-            let boxed = rw.create_value(&tensor::FromElementsOp { elements: vec![s], result: ty.clone(), ..Default::default() }, c);
+            let result_ty = rw.ssa().interners().legacy_ty(&ty);
+            let boxed = rw.create_value(&tensor::FromElementsOp { elements: vec![s], result: result_ty, ..Default::default() }, c);
             rw.replace(c, &[boxed]);
         } else {
             rw.erase(c);

@@ -5,7 +5,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, OpId, Type, ValueId};
+use mlircontext::{IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{linalg, tensor};
 use mlirformat::{Exec, SsaCfg};
 
@@ -56,8 +56,10 @@ fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId,
     }
     let new_kt = Type::tensor(&kd[..3], kt.element_type().clone());
     let new_it = Type::tensor(&id[..4], it.element_type().clone());
-    let k = rw.create_value(&tensor::CollapseShapeOp { src: kernel, reassociation: groups_attr(&[vec![0], vec![1], vec![2, 3]]), result: new_kt, ..Default::default() }, op);
-    let i = rw.create_value(&tensor::CollapseShapeOp { src: init, reassociation: groups_attr(&init_groups()), result: new_it.clone(), ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(&new_kt);
+    let k = rw.create_value(&tensor::CollapseShapeOp { src: kernel, reassociation: groups_attr(&[vec![0], vec![1], vec![2, 3]]), result: result_ty, ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(&new_it);
+    let i = rw.create_value(&tensor::CollapseShapeOp { src: init, reassociation: groups_attr(&init_groups()), result: result_ty, ..Default::default() }, op);
     Some((k, i, new_it))
 }
 
@@ -77,10 +79,10 @@ fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: &Type<'s
         }
         let src_dim = d.min(3);
         let c = rw.create_value(&mlirformat::dialects::arith::Constant { value: mlircontext::Attribute::from(mlircontext::Const::int(mlircontext::ApInt::new(64, src_dim as i128), Type::Index)), result: Type::Index, ..Default::default() }, op);
-        output_shape.push(rw.create_value(&tensor::DimOp { source: v, index: c, result: Type::Index, ..Default::default() }, op));
+        output_shape.push(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, op));
     }
     let static_output_shape = mlircontext::Attribute::dense_i64(&dims);
-    rw.replace_with(op, &tensor::ExpandShapeOp { src: v, output_shape, reassociation: groups_attr(&init_groups()), static_output_shape, result: result.clone(), ..Default::default() })
+    rw.replace_with(op, &tensor::ExpandShapeOp { src: v, output_shape, reassociation: groups_attr(&init_groups()), static_output_shape, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() })
 }
 
 struct SimplifyHwcm;

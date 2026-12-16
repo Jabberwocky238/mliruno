@@ -12,5 +12,5 @@ pub struct InsertOp {
     pub dest: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

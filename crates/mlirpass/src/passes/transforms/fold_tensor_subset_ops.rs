@@ -43,8 +43,8 @@ impl Pass for FoldTensorSubsetOps {
     }
 }
 
-fn extract_parts(x: &tensor::ExtractSliceOp) -> SubViewParts {
-    SubViewParts::new(Ofr::mixed_attr(&x.static_offsets, &x.offsets), Ofr::mixed_attr(&x.static_sizes, &x.sizes), Ofr::mixed_attr(&x.static_strides, &x.strides), &x.result)
+fn extract_parts(ssa: &SsaCfg<'_>, x: &tensor::ExtractSliceOp) -> SubViewParts {
+    SubViewParts::new(Ofr::mixed_attr(&x.static_offsets, &x.offsets), Ofr::mixed_attr(&x.static_sizes, &x.sizes), Ofr::mixed_attr(&x.static_strides, &x.strides), ssa.interners().legacy_type(x.result))
 }
 
 fn insert_parts(ssa: &SsaCfg<'_>, x: &tensor::InsertSliceOp) -> SubViewParts {
@@ -127,7 +127,7 @@ impl<'a> Rule<'a> for TransferReadOfExtractSlice {
 
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(ext) = rw.ssa().value(r.base).defining::<tensor::ExtractSliceOp>() else { return false };
-        let parts = extract_parts(&ext);
+        let parts = extract_parts(rw.ssa(), &ext);
         if !all_in_bounds(&r.in_bounds) || !r.mask.is_empty() || !unit_strides(&parts) {
             return false;
         }
@@ -176,7 +176,7 @@ impl<'a> Rule<'a> for MergeConsecutiveExtractSlice {
 
     fn rewrite(&self, x: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(prev) = rw.ssa().value(x.source).defining::<tensor::ExtractSliceOp>() else { return false };
-        let (p, c) = (extract_parts(&prev), extract_parts(x));
+        let (p, c) = (extract_parts(rw.ssa(), &prev), extract_parts(rw.ssa(), x));
         let dropped = p.dropped_dims();
         let mut b = ComposedApply::new(rw, op);
         let Some((offsets, sizes, strides)) = merge(&mut b, &p, &c, &dropped) else { return false };

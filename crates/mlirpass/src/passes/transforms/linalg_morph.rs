@@ -361,7 +361,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
 
 /// 在 `before` 前建静态形状的 `tensor.empty`
 fn place_tensor_empty(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, ty: Type<'static>, before: OpId) -> ValueId {
-    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ty, ..Default::default() }.state();
+    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ssa.interners().legacy_ty(&ty), ..Default::default() }.state();
     st.loc = ssa.op(before).loc().cloned();
     let e = cx.dialects().create_state(ssa, String::from("tensor.empty"), st, At::Before(before));
     ssa.op(e).result(0)

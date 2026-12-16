@@ -12,5 +12,5 @@ pub struct SplatOp {
     #[name = "dynamicSizes"]
     #[dtype(is = index)]
     pub dynamic_sizes: Vec<ValueId>,
-    pub aggregate: Type<'static>,
+    pub aggregate: Ty,
 }

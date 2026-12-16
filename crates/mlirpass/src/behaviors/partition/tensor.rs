@@ -88,31 +88,33 @@ fn creator(p: &mut Partitioner<'_, '_>, op: OpId, res: &Type<'_>, dynamic: &[Val
 }
 
 impl<'a> Partition<'a> for tensor::EmptyOp {
-    fn loop_iterators(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
-        creator_iterators(&self.result)
+    fn loop_iterators(&self, ssa: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
+        creator_iterators(ssa.interners().legacy_type(self.result))
     }
 
     fn indexing_maps(&self, ssa: &SsaCfg<'a>, op: OpId) -> Vec<AffineMap> {
-        creator_maps(ssa, op, &self.result)
+        creator_maps(ssa, op, ssa.interners().legacy_type(self.result))
     }
 
     fn partition(&self, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
-        creator(p, op, &self.result, operands, result_shardings, |p, dynamic_sizes, result| p.create(&tensor::EmptyOp { dynamic_sizes, result, ..Default::default() }))
+        let result_ty = p.ssa().interners().legacy_type(self.result).clone();
+        creator(p, op, &result_ty, operands, result_shardings, |p, dynamic_sizes, result| p.create(&tensor::EmptyOp { dynamic_sizes, result: p.ssa().interners().legacy_ty(&result), ..Default::default() }))
     }
 }
 
 impl<'a> Partition<'a> for tensor::SplatOp {
-    fn loop_iterators(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
-        creator_iterators(&self.aggregate)
+    fn loop_iterators(&self, ssa: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
+        creator_iterators(ssa.interners().legacy_type(self.aggregate))
     }
 
     fn indexing_maps(&self, ssa: &SsaCfg<'a>, op: OpId) -> Vec<AffineMap> {
-        creator_maps(ssa, op, &self.aggregate)
+        creator_maps(ssa, op, ssa.interners().legacy_type(self.aggregate))
     }
 
     fn partition(&self, p: &mut Partitioner<'_, 'a>, op: OpId, operands: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
         let input = operands.first().copied().unwrap_or(self.input);
         let dynamic = operands.get(1..).unwrap_or(&[]).to_vec();
-        creator(p, op, &self.aggregate, &dynamic, result_shardings, move |p, dynamic_sizes, aggregate| p.create(&tensor::SplatOp { input, dynamic_sizes, aggregate, ..Default::default() }))
+        let aggregate_ty = p.ssa().interners().legacy_type(self.aggregate).clone();
+        creator(p, op, &aggregate_ty, &dynamic, result_shardings, move |p, dynamic_sizes, aggregate| p.create(&tensor::SplatOp { input, dynamic_sizes, aggregate: p.ssa().interners().legacy_ty(&aggregate), ..Default::default() }))
     }
 }

@@ -9,5 +9,5 @@ use super::*;
 pub struct FromElementsOp {
     #[dtype(el = result)]
     pub elements: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

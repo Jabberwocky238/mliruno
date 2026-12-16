@@ -4,7 +4,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Str, Type, ValueId};
+use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 use mlirformat::{At, Def, SsaCfg};
 
@@ -122,7 +122,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             out.push(if memref {
                 self.rw.create_value(&memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
             } else {
-                self.rw.create_value(&tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
+                self.rw.create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
             });
         }
         out
@@ -141,7 +141,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
                 Some(x) => out.push(r.value(x)),
                 None => {
                     let index = self.index(i as i64, before);
-                    out.push(self.rw.create_value(&tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before));
+                    out.push(self.rw.create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before));
                 }
             }
         }

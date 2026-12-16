@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, FloatKind, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, FloatKind, IntoStatic, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{math, tensor};
 use mlirformat::{Exec, SsaCfg};
@@ -173,10 +173,10 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         for (i, d) in ty.shape().unwrap_or(&[]).iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
                 let index = self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index)), result: Type::Index, ..Default::default() });
-                sizes.push(self.v(&tensor::DimOp { source, index, result: Type::Index, ..Default::default() }));
+                sizes.push(self.v(&tensor::DimOp { source, index, result: Ty::INDEX, ..Default::default() }));
             }
         }
-        self.v(&tensor::SplatOp { input: scalar, dynamic_sizes: sizes, aggregate: ty.clone(), ..Default::default() })
+        self.v(&tensor::SplatOp { input: scalar, dynamic_sizes: sizes, aggregate: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     fn fconst(&mut self, ty: &Type<'static>, x: f64, shape_ref: Option<ValueId>) -> ValueId {

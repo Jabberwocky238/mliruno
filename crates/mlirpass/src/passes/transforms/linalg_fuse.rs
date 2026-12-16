@@ -491,11 +491,12 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
                 if matches!(dim, Dim::Dynamic) {
                     let c = rw.create(&arith::Constant { value: Attribute::of_int(d as i128, Type::Index), result: Type::Index, ..Default::default() }, op);
                     let cv = rw.ssa().op(c).result(0);
-                    let dm = rw.create(&tensor::DimOp { source: v, index: cv, result: Type::Index, ..Default::default() }, op);
+                    let dm = rw.create(&tensor::DimOp { source: v, index: cv, result: Ty::INDEX, ..Default::default() }, op);
                     dynamic.push(rw.ssa().op(dm).result(0));
                 }
             }
-            let e = rw.create(&tensor::EmptyOp { dynamic_sizes: dynamic, result: ty, ..Default::default() }, op);
+            let result_ty = rw.ssa().interners().legacy_ty(&ty);
+            let e = rw.create(&tensor::EmptyOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
             let ev = rw.ssa().op(e).result(0);
             rw.set_operand(op, n + k, ev);
             changed = true;
@@ -720,7 +721,8 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
                 if rw.ssa().value(v).ty().shaped().is_some_and(|s| !s.extras.is_empty()) || rty.shaped().is_some_and(|s| !s.extras.is_empty()) {
                     return false;
                 }
-                let c = rw.create(&tensor::CastOp { source: v, dest: rty, ..Default::default() }, op);
+                let dest_ty = rw.ssa().interners().legacy_ty(&rty);
+                let c = rw.create(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
                 out.push(rw.ssa().op(c).result(0));
             } else {
                 out.push(v);

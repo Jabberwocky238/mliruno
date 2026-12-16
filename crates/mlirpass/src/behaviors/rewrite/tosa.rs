@@ -309,7 +309,7 @@ impl<'a> Rule<'a> for ConcatOptimization {
     fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [x] = *r.input1 else { return false };
         if rw.ty_of(x) != r.output {
-            return rw.replace_with(op, &tensor::CastOp { source: x, dest: r.output.clone(), ..Default::default() });
+            return rw.replace_with(op, &tensor::CastOp { source: x, dest: rw.ssa().interners().legacy_ty(&r.output), ..Default::default() });
         }
         rw.replace(op, &[x]);
         true

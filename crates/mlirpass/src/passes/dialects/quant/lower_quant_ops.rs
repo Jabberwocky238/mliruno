@@ -120,7 +120,7 @@ impl<'a> Lower<'_, '_, 'a> {
         for (i, d) in shape.iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
                 let c = self.index(i as i64);
-                out.push(self.val(&tensor::DimOp { source: v, index: c, result: Type::Index, ..Default::default() }));
+                out.push(self.val(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }));
             }
         }
         out
@@ -132,7 +132,7 @@ impl<'a> Lower<'_, '_, 'a> {
             return s;
         }
         let t = with_elem(reference, &self.ty(s));
-        self.val(&tensor::SplatOp { input: s, dynamic_sizes: sizes.to_vec(), aggregate: t, ..Default::default() })
+        self.val(&tensor::SplatOp { input: s, dynamic_sizes: sizes.to_vec(), aggregate: self.rw.ssa().interners().legacy_ty(&t), ..Default::default() })
     }
 
     fn int_to_float(&mut self, v: ValueId, to: Type<'static>, signed: bool) -> ValueId {
@@ -205,15 +205,15 @@ impl<'a> Lower<'_, '_, 'a> {
             }
         };
         let st = tensor_of(vec![Dim::Static(sizes.len() as i64)], Type::Index);
-        let s = self.val(&tensor::FromElementsOp { elements: sizes, result: st, ..Default::default() });
-        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: tensor_of(flat, elem), ..Default::default() });
+        let s = self.val(&tensor::FromElementsOp { elements: sizes, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+        let v = self.val(&tensor::ReshapeOp { source: input, shape: s, result: self.rw.ssa().interners().legacy_ty(&tensor_of(flat, elem)), ..Default::default() });
         (v, shape)
     }
 
     fn unflatten(&mut self, v: ValueId, shape: ValueId) -> ValueId {
         let elem = self.ty(v).shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Type::NoneType);
         let t = Type::Shaped(Box::new(mlircontext::Shaped { kind: ShapedKind::Tensor, shape: None, elem: Box::new(elem), extras: Vec::new() }));
-        self.val(&tensor::ReshapeOp { source: v, shape, result: t, ..Default::default() })
+        self.val(&tensor::ReshapeOp { source: v, shape, result: self.rw.ssa().interners().legacy_ty(&t), ..Default::default() })
     }
 
     /// 常量张量（`leaves` 是元素的文字）
@@ -230,7 +230,7 @@ impl<'a> Lower<'_, '_, 'a> {
         let elem = if self.quantize { q.storage() } else { q.expressed.clone() };
         let sizes = self.dynamic_sizes(input);
         let out_ty = with_elem(&in_ty, &elem);
-        let init = self.val(&tensor::EmptyOp { dynamic_sizes: sizes, result: out_ty.clone(), ..Default::default() });
+        let init = self.val(&tensor::EmptyOp { dynamic_sizes: sizes, result: self.rw.ssa().interners().legacy_ty(&out_ty), ..Default::default() });
         let id = AffineMap { dims: rank, syms: 0, results: (0..rank).map(AffineExpr::Dim).collect() };
         let par = Attribute::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from("<parallel>")), params: Vec::new() }), ty: None };
         let g = self.rw.create_at(

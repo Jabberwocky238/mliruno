@@ -101,7 +101,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let memref = b.buffer(self.tensor)?;
-        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: self.result.clone(), ..Default::default() });
+        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: b.ssa().interners().legacy_type(self.result).clone(), ..Default::default() });
         Ok(())
     }
 }
@@ -126,7 +126,7 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
-        let shape: Vec<i64> = match TensorType::try_from(&self.result).ok().and_then(|t| t.shape()) {
+        let shape: Vec<i64> = match TensorType::try_from(b.ssa().interners().legacy_type(self.result)).ok().and_then(|t| t.shape()) {
             Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { *n } else { 0 }).collect(),
             None => return Err(BufferizeError::from("")),
         };
@@ -209,8 +209,8 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         let t = b.allocate_tensor(r, false, op)?;
-        let shape = self.result.dims().ok_or_else(|| BufferizeError::from(""))?;
-        let elem = self.result.element_type().clone();
+        let shape = b.ssa().interners().legacy_type(self.result).dims().ok_or_else(|| BufferizeError::from(""))?;
+        let elem = b.ssa().interners().legacy_type(self.result).element_type().clone();
         // 恒等布局、无内存空间（上游：有内存空间的未实现）
         let Type::Shaped(ts) = Type::tensor(&shape, elem) else { return Err(BufferizeError::from("")) };
         let memref_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*ts }));

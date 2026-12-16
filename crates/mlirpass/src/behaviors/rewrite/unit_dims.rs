@@ -11,7 +11,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, Op, OpId, Str, StridedLayout, TensorType, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, Op, OpId, Str, StridedLayout, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlirformat::{At, Mapping};
 
@@ -59,7 +59,7 @@ fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound>
         let dim = if is_memref {
             put(rw, &memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, at)
         } else {
-            put(rw, &tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, at)
+            put(rw, &tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, at)
         };
         out.push(Bound::Value(dim));
     }
@@ -109,7 +109,7 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
     }
     let result = reshaped(&ty, target)?;
     if !slices {
-        return Some(rw.create_value(&tensor::CollapseShapeOp { src: operand, reassociation: groups_attr(groups), result, ..Default::default() }, before));
+        return Some(rw.create_value(&tensor::CollapseShapeOp { src: operand, reassociation: groups_attr(groups), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before));
     }
     // 降秩的 extract_slice（MLIR `ExtractSliceOp::rankReduceIfNeeded`）
     if ty.dims().unwrap_or_default() == target {
@@ -119,7 +119,7 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
     let sizes = mixed_sizes(rw, operand, &mut At::Before(before));
     let (sizes, static_sizes) = split(&sizes);
     Some(rw.create_value(
-        &tensor::ExtractSliceOp { source: operand, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result, ..Default::default() },
+        &tensor::ExtractSliceOp { source: operand, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() },
         before,
     ))
 }
@@ -162,7 +162,7 @@ fn expand_shape(rw: &mut Rewriter<'_, '_>, src: ValueId, result: Type<'static>, 
         }
     }
     let (output_shape, static_output_shape) = split(&shape);
-    rw.create_value(&tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(groups), static_output_shape, result, ..Default::default() }, before)
+    rw.create_value(&tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(groups), static_output_shape, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 /// 结果放回原形状（MLIR `ControlDropUnitDims::expandValue`）
@@ -176,7 +176,7 @@ fn expand_value(rw: &mut Rewriter<'_, '_>, result: ValueId, orig_dest: ValueId, 
         let sizes = mixed_sizes(rw, orig_dest, &mut At::Before(before));
         let (sizes, static_sizes) = split(&sizes);
         return Some(rw.create_value(
-            &tensor::InsertSliceOp { source: result, dest: orig_dest, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result: orig, ..Default::default() },
+            &tensor::InsertSliceOp { source: result, dest: orig_dest, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result: rw.ssa().interners().legacy_ty(&orig), ..Default::default() },
             before,
         ));
     }
@@ -385,7 +385,7 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         }
         let Some(pad_value) = constant_padding_value(rw, p) else { return false };
         let src_shape = src_ty.dims().unwrap_or_default();
-        let res_shape = p.result.dims().unwrap_or_default();
+        let res_shape = rw.ssa().interners().legacy_type(p.result).dims().unwrap_or_default();
         let low = mixed(&p.static_low, &p.low);
         let high = mixed(&p.static_high, &p.high);
         let rank = src_shape.len();
@@ -407,13 +407,13 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         }
         let groups = unit_groups(rank, |d| unit[d]);
         let Some(source) = collapse_value(rw, p.source, &new_shape, &groups, slices, op) else { return false };
-        let Some(result) = reshaped(&p.result, &new_res) else { return false };
+        let Some(result) = reshaped(rw.ssa().interners().legacy_type(p.result), &new_res) else { return false };
         // 建 op 时常量值记成静态的（MLIR `dispatchIndexOpFoldResults`）
         fold_constants(rw, &mut new_low, false, false);
         fold_constants(rw, &mut new_high, false, false);
         let (low_v, static_low) = split(&new_low);
         let (high_v, static_high) = split(&new_high);
-        let pad = tensor::PadOp { source, low: low_v, high: high_v, static_low, static_high, nofold: p.nofold, result, ..Default::default() };
+        let pad = tensor::PadOp { source, low: low_v, high: high_v, static_low, static_high, nofold: p.nofold, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() };
         let new = rw.create(&pad, op);
         let region = rw.ssa().op(new).region(0);
         let block = rw.add_block(region);
@@ -423,7 +423,7 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         rw.create_at(&tensor::YieldOp { value: pad_value, ..Default::default() }, At::End(block));
         let new_result = rw.ssa().op(new).result(0);
         let dest = if slices {
-            let elem = p.result.element_type().clone();
+            let elem = rw.ssa().interners().legacy_type(p.result).element_type().clone();
             let mut sizes = Vec::new();
             let mut n_unit = 0;
             for d in 0..rank {
@@ -435,14 +435,14 @@ impl<'a> Rule<'a> for DropPadUnitDims {
                 let k = d - n_unit;
                 if new_res[k] == DYNAMIC {
                     let index = index_constant(rw, k as i64, op);
-                    sizes.push(Bound::Value(rw.create_value(&tensor::DimOp { source: new_result, index, result: Type::Index, ..Default::default() }, op)));
+                    sizes.push(Bound::Value(rw.create_value(&tensor::DimOp { source: new_result, index, result: Ty::INDEX, ..Default::default() }, op)));
                 } else {
                     sizes.push(Bound::Index(new_res[k]));
                 }
             }
             let shape: Vec<i64> = sizes.iter().map(|b| if let Bound::Index(k) = b { *k } else { DYNAMIC }).collect();
             let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|b| if let Bound::Value(v) = b { Some(*v) } else { None }).collect();
-            rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: Type::tensor(&shape, elem), ..Default::default() }, op)
+            rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: rw.ssa().interners().legacy_ty(&Type::tensor(&shape, elem)), ..Default::default() }, op)
         } else {
             rw.ssa().op(op).result(0)
         };
@@ -511,7 +511,8 @@ impl<'a> Rule<'a> for MoveInitOperandsToInput {
             let ty = rw.ty_of(v);
             let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|b| if let Bound::Value(x) = b { Some(*x) } else { None }).collect();
             let shape: Vec<i64> = ty.dims().unwrap_or_default();
-            outputs[i] = put(rw, &tensor::EmptyOp { dynamic_sizes, result: Type::tensor(&shape, ty.element_type().clone()), ..Default::default() }, &mut at);
+            let result = rw.ssa().interners().legacy_ty(&Type::tensor(&shape, ty.element_type().clone()));
+            outputs[i] = put(rw, &tensor::EmptyOp { dynamic_sizes, result, ..Default::default() }, &mut at);
         }
         let ng = linalg::Generic {
             inputs,
@@ -600,7 +601,7 @@ impl<'a> Rule<'a> for RankReducedExtractSlice {
     type Root = tensor::ExtractSliceOp;
 
     fn rewrite(&self, s: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let shape = s.result.dims().unwrap_or_default();
+        let shape = rw.ssa().interners().legacy_type(s.result).dims().unwrap_or_default();
         let groups = folding_unit_dims(&shape);
         if groups.len() == shape.len() || (groups.is_empty() && shape.is_empty()) {
             return false;
@@ -608,10 +609,10 @@ impl<'a> Rule<'a> for RankReducedExtractSlice {
         // 推出的结果形状（静态大小）去掉单位维到组数
         let sizes = mixed(&s.static_sizes, &s.sizes);
         let inferred: Vec<i64> = sizes.iter().map(|b| if let Bound::Index(k) = b { *k } else { DYNAMIC }).collect();
-        let reduced = rank_reduced(&inferred, inferred.len() - groups.len(), s.result.element_type().clone());
-        let slice = tensor::ExtractSliceOp { result: reduced, ..s.clone() };
+        let reduced = rank_reduced(&inferred, inferred.len() - groups.len(), rw.ssa().interners().legacy_type(s.result).element_type().clone());
+        let slice = tensor::ExtractSliceOp { result: rw.ssa().interners().legacy_ty(&reduced), ..s.clone() };
         let new = rw.create_value(&slice, op);
-        let e = expand_shape(rw, new, s.result.clone(), &groups, op);
+        let e = expand_shape(rw, new, rw.ssa().interners().legacy_type(s.result).clone(), &groups, op);
         rw.replace(op, &[e]);
         true
     }
@@ -653,5 +654,5 @@ fn collapse_source(rw: &mut Rewriter<'_, '_>, source: ValueId, before: OpId) -> 
     }
     let collapsed: Vec<i64> = groups.iter().map(|g| g.iter().try_fold(1i64, |acc, &d| if shape[d] == DYNAMIC { None } else { Some(acc * shape[d]) }).unwrap_or(DYNAMIC)).collect();
     let result = super::bounds::tensor_like(&ty, &collapsed, true)?;
-    Some(rw.create_value(&tensor::CollapseShapeOp { src: source, reassociation: groups_attr(&groups), result, ..Default::default() }, before))
+    Some(rw.create_value(&tensor::CollapseShapeOp { src: source, reassociation: groups_attr(&groups), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before))
 }

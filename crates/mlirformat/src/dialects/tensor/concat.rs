@@ -10,5 +10,5 @@ pub struct ConcatOp {
     pub inputs: Vec<ValueId>,
     #[attr(int = "i64")]
     pub dim: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

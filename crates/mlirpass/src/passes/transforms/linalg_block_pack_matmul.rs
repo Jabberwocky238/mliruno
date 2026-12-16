@@ -11,7 +11,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, ApFloat, Attribute, Const, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Const, IntoStatic, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlirformat::{Exec, SsaCfg};
 
@@ -217,7 +217,7 @@ fn dim_of(rw: &mut Rewriter<'_, '_>, v: ValueId, i: usize, before: OpId) -> Opti
         return Some(Ofr::C(k));
     }
     let c = index_constant(rw, i as i64, before);
-    Some(Ofr::V(rw.create_value(&tensor::DimOp { source: v, index: c, result: Type::Index, ..Default::default() }, before)))
+    Some(Ofr::V(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, before)))
 }
 
 fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
@@ -449,7 +449,8 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
     let dims: Vec<i64> = sizes.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect();
     let dynamic_sizes: Vec<ValueId> = sizes.iter().filter_map(|x| if let Ofr::V(d) = x { Some(*d) } else { None }).collect();
     let dest_ty = Type::tensor(&dims, elem.clone());
-    let dest = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: dest_ty.clone(), ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(&dest_ty);
+    let dest = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
     // 要不要填充（上游 `requirePaddingValue`；块大小非常量或形状动态时一律填充）
     let const_tiles: Option<Vec<i64>> = spec.tiles.iter().map(|t| if let Ofr::C(k) = t { Some(*k) } else { None }).collect();
     let needs_pad = match const_tiles {

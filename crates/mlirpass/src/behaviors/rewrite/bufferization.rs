@@ -161,7 +161,8 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
         }
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&bufferization::AllocTensorOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
-        let v = rw.create_value(&tensor::CastOp { source: n, dest: rw.ssa().interners().legacy_type(r.result).clone(), ..Default::default() }, op);
+        let dest_ty = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.result));
+        let v = rw.create_value(&tensor::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -182,7 +183,7 @@ impl<'a> Rule<'a> for FoldDimOfAllocTensorOp {
         }
         // 上游 `getDynamicSize`：有 `copy` 时问它的维
         let v = match a.copy {
-            Some(c) => rw.create_value(&tensor::DimOp { source: c, index: r.index, result: Type::Index, ..Default::default() }, op),
+            Some(c) => rw.create_value(&tensor::DimOp { source: c, index: r.index, result: Ty::INDEX, ..Default::default() }, op),
             None => {
                 let k = shape[..i].iter().filter(|d| matches!(d, Dim::Dynamic)).count();
                 a.dynamic_sizes[k]
@@ -266,7 +267,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
 
     fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.source).defining::<bufferization::ToBufferOp>() else { return false };
-        let v = rw.create_value(&tensor::DimOp { source: b.tensor, index: r.index, result: Type::Index, ..Default::default() }, op);
+        let v = rw.create_value(&tensor::DimOp { source: b.tensor, index: r.index, result: Ty::INDEX, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -282,7 +283,8 @@ impl<'a> Rule<'a> for LoadOfToBuffer {
         if !b.read_only {
             return false;
         }
-        let v = rw.create_value(&tensor::ExtractOp { tensor: b.tensor, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&r.result);
+        let v = rw.create_value(&tensor::ExtractOp { tensor: b.tensor, indices: r.indices.clone(), result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

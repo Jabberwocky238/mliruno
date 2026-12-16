@@ -78,7 +78,7 @@ impl<'a> Bufferize<'a> for tensor::GenerateOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        GenerateBody::check_space(b, &self.result)?;
+        GenerateBody::check_space(b, b.ssa().interners().legacy_type(self.result))?;
         let r = b.ssa().op(op).result(0);
         let dest = b.allocate_tensor_sized(r, self.dynamic_extents.clone(), op)?;
         let v = GenerateBody { dest }.build(b, Some(self.body), None, op)?;
@@ -107,7 +107,7 @@ impl<'a> Bufferize<'a> for tensor::SplatOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         let dest = b.allocate_tensor_sized(r, self.dynamic_sizes.clone(), op)?;
-        GenerateBody::check_space(b, &self.aggregate)?;
+        GenerateBody::check_space(b, b.ssa().interners().legacy_type(self.aggregate))?;
         let v = GenerateBody { dest }.build(b, None, Some(self.input), op)?;
         b.rw().replace(op, &[v]);
         Ok(())
@@ -135,12 +135,12 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let src = a.buffer_type_in(self.source, stack)?;
         let space = src.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        Ok(BufferAnalysis::memref_of(&self.result, LayoutMap::Identity, space))
+        Ok(BufferAnalysis::memref_of(a.ssa().interners().legacy_type(self.result), LayoutMap::Identity, space))
     }
 
     /// 按结果形状分配，按填充体生成整块，再把源插到低端填充处
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let shape = self.result.shape().map(<[Dim]>::to_vec).ok_or_else(|| BufferizeError::from("期望有秩张量"))?;
+        let shape = b.ssa().interners().legacy_type(self.result).shape().map(<[Dim]>::to_vec).ok_or_else(|| BufferizeError::from("期望有秩张量"))?;
         let src_shape = b.ssa().value(self.source).ty().shape().map(<[Dim]>::to_vec).unwrap_or_default();
         let (lows, highs) = (Slice::mixed(&self.static_low, &self.low), Slice::mixed(&self.static_high, &self.high));
         for (d, dim) in shape.iter().enumerate() {
@@ -148,7 +148,7 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
                 continue;
             }
             let i = b.index(d as i64, op);
-            let src_dim = b.rw().create_value(&tensor::DimOp { source: self.source, index: i, result: Type::Index, ..Default::default() }, op);
+            let src_dim = b.rw().create_value(&tensor::DimOp { source: self.source, index: i, result: Ty::INDEX, ..Default::default() }, op);
             let value = |x: Option<&SliceDim>, b: &mut Bufferizer<'_, '_, 'a>| match x {
                 Some(&SliceDim::Value(v)) => v,
                 Some(&SliceDim::Static(n)) => b.index(n, op),
@@ -172,7 +172,7 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
                 Dim::Static(n) => static_sizes.push(*n),
                 _ => {
                     let i = b.index(d as i64, op);
-                    sizes.push(b.rw().create_value(&tensor::DimOp { source: self.source, index: i, result: Type::Index, ..Default::default() }, op));
+                    sizes.push(b.rw().create_value(&tensor::DimOp { source: self.source, index: i, result: Ty::INDEX, ..Default::default() }, op));
                     static_sizes.push(Dim::DYNAMIC);
                 }
             }

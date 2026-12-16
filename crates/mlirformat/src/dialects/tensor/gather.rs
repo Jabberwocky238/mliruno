@@ -12,5 +12,5 @@ pub struct GatherOp {
     #[attr(dense = "i64")]
     pub gather_dims: Attribute<'static>,
     pub unique: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

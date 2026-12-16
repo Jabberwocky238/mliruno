@@ -9,5 +9,5 @@ use super::*;
 pub struct RankOp {
     pub tensor: ValueId,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

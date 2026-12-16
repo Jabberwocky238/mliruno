@@ -9,5 +9,5 @@ use super::*;
 pub struct CollapseShapeOp {
     pub src: ValueId,
     pub reassociation: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

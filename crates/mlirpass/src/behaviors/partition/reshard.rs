@@ -156,13 +156,13 @@ impl<'a> Partitioner<'_, 'a> {
         let strides = vec![1i64; rank];
         let out_ty = tensor_of(&out, &elem);
         let core_ty = tensor_of(&core, &elem);
-        let init = self.create_value(&tensor::EmptyOp { dynamic_sizes: Vec::new(), result: out_ty.clone(), ..Default::default() });
+        let init = self.create_value(&tensor::EmptyOp { dynamic_sizes: Vec::new(), result: self.ssa.interners().legacy_ty(&out_ty), ..Default::default() });
         let piece = self.create_value(&tensor::ExtractSliceOp {
             source: cur,
             static_offsets: Attribute::dense_i64(&src_offs),
             static_sizes: Attribute::dense_i64(&core),
             static_strides: Attribute::dense_i64(&strides),
-            result: core_ty,
+            result: self.ssa().interners().legacy_ty(&core_ty),
             ..Default::default()
         });
         let ins = self.create_value(&tensor::InsertSliceOp {
@@ -171,7 +171,7 @@ impl<'a> Partitioner<'_, 'a> {
             static_offsets: Attribute::dense_i64(&tgt_offs),
             static_sizes: Attribute::dense_i64(&core),
             static_strides: Attribute::dense_i64(&strides),
-            result: out_ty.clone(),
+            result: self.ssa().interners().legacy_ty(&out_ty),
             ..Default::default()
         });
         let halo_sizes: Vec<ValueId> = tgt.dynamic_halo_sizes.iter().map(|&v| self.mapped(v)).collect();
@@ -223,7 +223,7 @@ impl<'a> Partitioner<'_, 'a> {
             ..Default::default()
         });
         let dest = result.shard_type(unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: a2a, dest, ..Default::default() });
+        let c = self.create_value(&tensor::CastOp { source: a2a, dest: self.ssa.interners().legacy_ty(&dest), ..Default::default() });
         Some((c, result))
     }
 
@@ -297,7 +297,7 @@ impl<'a> Partitioner<'_, 'a> {
             ..Default::default()
         });
         let dest = result.shard_type(unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: ag, dest, ..Default::default() });
+        let c = self.create_value(&tensor::CastOp { source: ag, dest: self.ssa.interners().legacy_ty(&dest), ..Default::default() });
         Some((c, result))
     }
 }

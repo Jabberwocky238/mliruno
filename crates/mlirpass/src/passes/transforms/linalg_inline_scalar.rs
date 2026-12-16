@@ -92,7 +92,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
                 indices.push(ssa.op(k).result(0));
             }
             let elem = ssa.value(value).ty().element_type().owned();
-            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: elem, ..Default::default() }.state(), op, at);
+            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: ssa.interners().legacy_ty(&elem), ..Default::default() }.state(), op, at);
             ssa.op(e).result(0)
         } else {
             value

@@ -197,7 +197,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[B
             output_shape,
             reassociation: groups_attr(gs),
             static_output_shape,
-            result,
+            result: rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         },
         before,
@@ -211,7 +211,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
         &tensor::CollapseShapeOp {
             src,
             reassociation: groups_attr(gs),
-            result,
+            result: rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         },
         before,
@@ -222,7 +222,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
 fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(&c.dest, rw.ssa().value(c.source).ty()).then_some(c.source)
+    preserves_static_information(rw.ssa().interners().legacy_type(c.dest), rw.ssa().value(c.source).ty()).then_some(c.source)
 }
 
 /// `expand(expand(x))` → 一个 `expand`（MLIR 的 `ComposeReassociativeReshapeOps`）
@@ -238,7 +238,7 @@ impl<'a> Rule<'a> for ComposeExpandOfExpand {
         };
         let Some(gs) = compose(&a, &b) else { return false };
         let shape = mixed(&r.static_output_shape, &r.output_shape);
-        let v = expand(rw, inner.src, &gs, &shape, r.result.clone(), op);
+        let v = expand(rw, inner.src, &gs, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[v]);
         true
     }
@@ -256,7 +256,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfCollapse {
             return false;
         };
         let Some(gs) = compose(&a, &b) else { return false };
-        let v = collapse(rw, inner.src, &gs, r.result.clone(), op);
+        let v = collapse(rw, inner.src, &gs, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[v]);
         true
     }
@@ -271,22 +271,22 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.src).defining::<tensor::ExpandShapeOp>() else { return false };
         let src_ty = rw.ssa().value(e.src).ty().clone().into_static();
-        if src_ty == r.result {
+        if src_ty == rw.ssa().interners().legacy_type(r.result).clone() {
             return false;
         }
-        let (Some(src), Some(res), Some(eg), Some(cg)) = (tensor_shape(&src_ty), tensor_shape(&r.result), groups(&e.reassociation), groups(&r.reassociation)) else {
+        let (Some(src), Some(res), Some(eg), Some(cg)) = (tensor_shape(&src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&e.reassociation), groups(&r.reassociation)) else {
             return false;
         };
         let (higher, lower) = if src.len() > res.len() { (&eg, &cg) } else { (&cg, &eg) };
         let Some(composed) = ReshapeCompose::collapse_of_expand(higher, lower) else { return false };
         let v = if src.len() > res.len() {
-            collapse(rw, e.src, &composed, r.result.clone(), op)
+            collapse(rw, e.src, &composed, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else if src.len() < res.len() {
             let orig = mixed(&e.static_output_shape, &e.output_shape);
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
-            expand(rw, e.src, &composed, &shape, r.result.clone(), op)
+            expand(rw, e.src, &composed, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else {
-            rw.create_value(&tensor::CastOp { source: e.src, dest: r.result.clone(), ..Default::default() }, op)
+            rw.create_value(&tensor::CastOp { source: e.src, dest: rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result)), ..Default::default() }, op)
         };
         rw.replace(op, &[v]);
         true
@@ -344,7 +344,7 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.src).defining::<tensor::CollapseShapeOp>() else { return false };
         let src_ty = rw.ssa().value(c.src).ty().clone().into_static();
-        let (Some(src), Some(res), Some(cg), Some(eg)) = (tensor_shape(&src_ty), tensor_shape(&r.result), groups(&c.reassociation), groups(&r.reassociation)) else {
+        let (Some(src), Some(res), Some(cg), Some(eg)) = (tensor_shape(&src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&c.reassociation), groups(&r.reassociation)) else {
             return false;
         };
         if src.len() == res.len() {
@@ -352,11 +352,11 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
         }
         let v = if src.len() > res.len() {
             let Some(gs) = collapsing_groups(&cg, &eg, &src, &res) else { return false };
-            collapse(rw, c.src, &gs, r.result.clone(), op)
+            collapse(rw, c.src, &gs, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else {
             let Some(gs) = collapsing_groups(&eg, &cg, &res, &src) else { return false };
             let shape = mixed(&r.static_output_shape, &r.output_shape);
-            expand(rw, c.src, &gs, &shape, r.result.clone(), op)
+            expand(rw, c.src, &gs, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op)
         };
         rw.replace(op, &[v]);
         true
@@ -371,7 +371,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(src) = consumer_cast_source(rw, r.src) else { return false };
-        let (Some(cast_src), Some(mut out), Some(gs)) = (tensor_shape(rw.ssa().value(src).ty()), tensor_shape(&r.result), groups(&r.reassociation)) else {
+        let (Some(cast_src), Some(mut out), Some(gs)) = (tensor_shape(rw.ssa().value(src).ty()), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&r.reassociation)) else {
             return false;
         };
         let mut dynamic = Vec::new();
@@ -422,9 +422,11 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                 }
             })
             .collect();
-        let c = rw.create_value(&tensor::CastOp { source: r.src, dest: in_ty, ..Default::default() }, op);
+        let dest_ty = rw.ssa().interners().legacy_ty(&in_ty);
+        let c = rw.create_value(&tensor::CastOp { source: r.src, dest: dest_ty, ..Default::default() }, op);
         let e = expand(rw, c, &gs, &shape, out_ty, op);
-        let v = rw.create_value(&tensor::CastOp { source: e, dest: r.result.clone(), ..Default::default() }, op);
+        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let v = rw.create_value(&tensor::CastOp { source: e, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -433,13 +435,13 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
 /// 源是静态形状的 `tensor.splat`：直接 splat 成结果类型（MLIR 的 `FoldReshapeWithSplat`）
 fn reshape_splat(rw: &mut Rewriter<'_, '_>, src: ValueId, result: &Type<'static>, op: OpId) -> bool {
     let Some(s) = rw.ssa().value(src).defining::<tensor::SplatOp>() else { return false };
-    if s.aggregate.element_count().is_none() {
+    if rw.ssa().interners().legacy_type(s.aggregate).element_count().is_none() {
         return false;
     }
     let n = rw.create(
         &tensor::SplatOp {
             input: s.input,
-            aggregate: result.clone(),
+            aggregate: rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         },
         op,
@@ -458,7 +460,7 @@ fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: &Type<
     let n = rw.create(
         &tensor::FromElementsOp {
             elements: f.elements,
-            result: result.clone(),
+            result: rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         },
         op,
@@ -474,7 +476,8 @@ impl<'a> Rule<'a> for FoldExpandWithSplat {
     type Root = tensor::ExpandShapeOp;
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reshape_splat(rw, r.src, &r.result, op)
+        let rty = rw.ssa().interners().legacy_type(r.result).clone();
+        reshape_splat(rw, r.src, &rty, op)
     }
 }
 
@@ -484,7 +487,8 @@ impl<'a> Rule<'a> for FoldCollapseWithSplat {
     type Root = tensor::CollapseShapeOp;
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reshape_splat(rw, r.src, &r.result, op)
+        let rty = rw.ssa().interners().legacy_type(r.result).clone();
+        reshape_splat(rw, r.src, &rty, op)
     }
 }
 
@@ -494,7 +498,8 @@ impl<'a> Rule<'a> for FoldExpandWithFromElements {
     type Root = tensor::ExpandShapeOp;
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reshape_from_elements(rw, r.src, &r.result, op)
+        let rty = rw.ssa().interners().legacy_type(r.result).clone();
+        reshape_from_elements(rw, r.src, &rty, op)
     }
 }
 
@@ -504,7 +509,8 @@ impl<'a> Rule<'a> for FoldCollapseWithFromElements {
     type Root = tensor::CollapseShapeOp;
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reshape_from_elements(rw, r.src, &r.result, op)
+        let rty = rw.ssa().interners().legacy_type(r.result).clone();
+        reshape_from_elements(rw, r.src, &rty, op)
     }
 }
 
@@ -529,12 +535,13 @@ impl<'a> Rule<'a> for FoldCollapseOfCastOp {
         }
         let elem = rw.ssa().value(src).ty().element_type().clone().into_static();
         let ty = Type::tensor(&collapsed, elem);
-        if ty == r.result {
+        if ty == *rw.ssa().interners().legacy_type(r.result) {
             rw.set_operand(op, 0, src);
             return true;
         }
         let v = collapse(rw, src, &gs, ty, op);
-        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
+        let dest_ty = r.result;
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

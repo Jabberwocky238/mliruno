@@ -12,7 +12,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Dim, Extended, OpId, ShapedKind, Str, Traits, Type};
+use mlircontext::{AffineMap, Attribute, Dim, Extended, OpId, ShapedKind, Str, Traits, Ty, Type};
 use mlirformat::dialects::{linalg, tensor};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -101,11 +101,12 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
         for (i, d) in shape.iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
                 let c = rw.index_const(i as i64, before);
-                let dim = rw.create_at(&tensor::DimOp { source: first, index: c, result: Type::Index, ..Default::default() }, before);
+                let dim = rw.create_at(&tensor::DimOp { source: first, index: c, result: Ty::INDEX, ..Default::default() }, before);
                 dynamic_sizes.push(rw.ssa().op(dim).results()[0]);
             }
         }
-        let e = rw.create_at(&tensor::EmptyOp { dynamic_sizes, result: t.clone(), ..Default::default() }, before);
+        let result_ty = rw.ssa().interners().legacy_ty(&t);
+        let e = rw.create_at(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, before);
         outputs.push(rw.ssa().op(e).results()[0]);
     }
     let g = rw.create_at(

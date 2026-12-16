@@ -44,6 +44,6 @@ impl<'a> InferIntRange<'a> for memref::DimOp {
 
 impl<'a> InferIntRange<'a> for tensor::DimOp {
     fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![Some(dim(ssa, self.source, &self.result, args[1]))]
+        vec![Some(dim(ssa, self.source, ssa.interners().legacy_type(self.result), args[1]))]
     }
 }

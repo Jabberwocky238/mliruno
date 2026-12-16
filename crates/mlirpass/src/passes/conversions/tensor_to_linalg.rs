@@ -8,7 +8,7 @@ use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -90,7 +90,7 @@ fn source_size(rw: &mut Rewriter<'_, '_>, src: ValueId, d: usize, at: At) -> Ofr
         return Ofr::C(shape[d]);
     }
     let c = index(rw, d as i64, at);
-    let o = rw.create_at(&tensor::DimOp { source: src, index: c, result: Type::Index, ..Default::default() }, at);
+    let o = rw.create_at(&tensor::DimOp { source: src, index: c, result: Ty::INDEX, ..Default::default() }, at);
     Ofr::V(rw.ssa().op(o).result(0))
 }
 
@@ -114,7 +114,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
     let at = At::Before(p);
     let low = mixed(rw, &x.static_low, &x.low);
     let high = mixed(rw, &x.static_high, &x.high);
-    let Some(shape) = x.result.dims() else { return };
+    let Some(shape) = rw.ssa().interners().legacy_type(x.result).dims() else { return };
     let mut dyn_sizes = Vec::new();
     for d in 0..shape.len() {
         if shape[d] != i64::MIN {
@@ -127,7 +127,8 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
         let h = value(rw, high[d], at);
         dyn_sizes.push(add(rw, plus_low, h, at));
     }
-    let empty = rw.create_at(&tensor::EmptyOp { dynamic_sizes: dyn_sizes.clone(), result: x.result.clone(), ..Default::default() }, at);
+    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(x.result));
+    let empty = rw.create_at(&tensor::EmptyOp { dynamic_sizes: dyn_sizes.clone(), result: result_ty, ..Default::default() }, at);
     let empty = rw.ssa().op(empty).result(0);
     let filled = match constant_padding(rw, x) {
         Some(v) => {
@@ -136,11 +137,12 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
             {
                 rw.move_before(d, p);
             }
-            let f = rw.create_at(&linalg::Fill { inputs: vec![v], outputs: vec![empty], result_tensors: vec![x.result.clone()], ..Default::default() }, at);
+            let f = rw.create_at(&linalg::Fill { inputs: vec![v], outputs: vec![empty], result_tensors: vec![rw.ssa().interners().legacy_type(x.result).clone()], ..Default::default() }, at);
             rw.ssa().op(f).result(0)
         }
         None => {
-            let g = rw.create_at(&tensor::GenerateOp { dynamic_extents: dyn_sizes, result: x.result.clone(), ..Default::default() }, at);
+            let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(x.result));
+            let g = rw.create_at(&tensor::GenerateOp { dynamic_extents: dyn_sizes, result: result_ty, ..Default::default() }, at);
             let dst = rw.ssa().op(g).region(0);
             let mut map = Mapping::new();
             rw.clone_region(x.region, dst, &mut map);

@@ -110,10 +110,10 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         for (i, out) in outputs.iter_mut().enumerate() {
             let Some(c) = rw.ssa().value(*out).defining::<tensor::CastOp>() else { continue };
             let src_ty = type_of(rw.ssa(), c.source);
-            if !preserves_static_information(&c.dest, &src_ty) {
+            if !preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
                 continue;
             }
-            casts.push((i, c.dest.clone()));
+            casts.push((i, rw.ssa().interners().legacy_type(c.dest).clone()));
             *out = c.source;
         }
         if casts.is_empty() {
@@ -131,7 +131,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             let c = rw.create_at(
                 &tensor::CastOp {
                     source: cast_args[*i],
-                    dest: dst.clone(),
+                    dest: rw.ssa().interners().legacy_ty(&dst),
                     ..Default::default()
                 },
                 At::End(nb),
@@ -161,7 +161,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             let c = rw.create(
                 &tensor::CastOp {
                     source: results[*i],
-                    dest: dst.clone(),
+                    dest: rw.ssa().interners().legacy_ty(&dst),
                     ..Default::default()
                 },
                 op,
@@ -311,7 +311,7 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
                 static_offsets: s.static_offsets,
                 static_sizes: s.static_sizes,
                 static_strides: s.static_strides,
-                result: type_of(rw.ssa(), s.dest),
+                result: rw.ssa().interners().legacy_ty(&type_of(rw.ssa(), s.dest)),
                 ..Default::default()
             },
             At::After(at),

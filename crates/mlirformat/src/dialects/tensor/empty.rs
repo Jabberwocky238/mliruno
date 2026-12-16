@@ -9,5 +9,5 @@ pub struct EmptyOp {
     #[name = "dynamicSizes"]
     #[dtype(is = index)]
     pub dynamic_sizes: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

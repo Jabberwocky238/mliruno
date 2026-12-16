@@ -34,10 +34,10 @@ impl<'a> Bufferize<'a> for tensor::CastOp {
         let s = src.shaped().ok_or_else(|| BufferizeError::from(""))?;
         let space = s.memory_space().map(Attribute::owned);
         let unranked = |t: &Type<'_>| TensorType::try_from(t).is_ok_and(|t| !t.has_rank());
-        if unranked(a.ssa().value(self.source).ty()) || unranked(&self.dest) {
-            return Ok(BufferAnalysis::memref_of(&self.dest, LayoutMap::FullyDynamic, space));
+        if unranked(a.ssa().value(self.source).ty()) || unranked(a.ssa().interners().legacy_type(self.dest)) {
+            return Ok(BufferAnalysis::memref_of(a.ssa().interners().legacy_type(self.dest), LayoutMap::FullyDynamic, space));
         }
-        let d = self.dest.shaped().ok_or_else(|| BufferizeError::from(""))?;
+        let d = a.ssa().interners().legacy_type(self.dest).shaped().ok_or_else(|| BufferizeError::from(""))?;
         let mut extras: Vec<Attribute<'static>> = s.layout().map(Attribute::owned).into_iter().collect();
         extras.extend(space);
         Ok(Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: d.shape.clone(), elem: Box::new(d.elem.owned()), extras })))
@@ -75,7 +75,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
         let groups = ViewTypes::groups(&self.reassociation).ok_or_else(|| BufferizeError::from(""))?;
         Ok(match ViewTypes::collapsed(&src, &groups) {
             Some(t) => t,
-            None => ViewTypes::identity_of(&src, &ViewTypes::shape_of(&self.result).ok_or_else(|| BufferizeError::from(""))?),
+            None => ViewTypes::identity_of(&src, &ViewTypes::shape_of(a.ssa().interners().legacy_type(self.result)).ok_or_else(|| BufferizeError::from(""))?),
         })
     }
 
@@ -83,7 +83,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
         let mut buffer = b.buffer(self.src)?;
         let src_ty = b.ssa().value(buffer).ty().owned();
         let groups = ViewTypes::groups(&self.reassociation).ok_or_else(|| BufferizeError::from(""))?;
-        let result_shape = ViewTypes::shape_of(&self.result).ok_or_else(|| BufferizeError::from(""))?;
+        let result_shape = ViewTypes::shape_of(b.ssa().interners().legacy_type(self.result)).ok_or_else(|| BufferizeError::from(""))?;
         if result_shape.is_empty() {
             // 0 维：恒等布局的源结果没有布局，否则保留源的偏移
             let result = if ViewTypes::identity(&src_ty) {
@@ -136,7 +136,7 @@ impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let src = a.buffer_type_in(self.src, stack)?;
         let groups = ViewTypes::groups(&self.reassociation).ok_or_else(|| BufferizeError::from(""))?;
-        let shape = ViewTypes::shape_of(&self.result).ok_or_else(|| BufferizeError::from(""))?;
+        let shape = ViewTypes::shape_of(a.ssa().interners().legacy_type(self.result)).ok_or_else(|| BufferizeError::from(""))?;
         ViewTypes::expanded(&src, &shape, &groups).ok_or_else(|| BufferizeError::from(""))
     }
 
@@ -144,7 +144,7 @@ impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
         let buffer = b.buffer(self.src)?;
         let src_ty = b.ssa().value(buffer).ty().owned();
         let groups = ViewTypes::groups(&self.reassociation).ok_or_else(|| BufferizeError::from(""))?;
-        let shape = ViewTypes::shape_of(&self.result).ok_or_else(|| BufferizeError::from(""))?;
+        let shape = ViewTypes::shape_of(b.ssa().interners().legacy_type(self.result)).ok_or_else(|| BufferizeError::from(""))?;
         let result = ViewTypes::expanded(&src_ty, &shape, &groups).ok_or_else(|| BufferizeError::from(""))?;
         let e = memref::ExpandShapeOp {
             src: buffer,
@@ -179,7 +179,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let src = a.buffer_type_in(self.source, stack)?;
         let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
-        let shape = ViewTypes::shape_of(&self.result).ok_or_else(|| BufferizeError::from(""))?;
+        let shape = ViewTypes::shape_of(a.ssa().interners().legacy_type(self.result)).ok_or_else(|| BufferizeError::from(""))?;
         ViewTypes::subview(&src, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))
     }
 
@@ -361,7 +361,7 @@ impl<'a> Bufferize<'a> for tensor::ReshapeOp {
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let src = a.buffer_type_in(self.source, stack)?;
         let space = src.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        Ok(BufferAnalysis::memref_of(&self.result, LayoutMap::Identity, space))
+        Ok(BufferAnalysis::memref_of(a.ssa().interners().legacy_type(self.result), LayoutMap::Identity, space))
     }
 
     /// `memref.reshape`；源不是恒等布局时先拷进新分配

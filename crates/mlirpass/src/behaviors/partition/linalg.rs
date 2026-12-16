@@ -214,11 +214,12 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
                 let k = p.create_in(eb, &arith::Constant { value, result: Type::Index, ..Default::default() });
                 p.ssa().op(k).result(0)
             };
-            let dop = p.create_in(eb, &tensor::DimOp { source: part_init, index: idx, result: Type::Index, ..Default::default() });
+            let dop = p.create_in(eb, &tensor::DimOp { source: part_init, index: idx, result: Ty::INDEX, ..Default::default() });
             dynamic.push(p.ssa().op(dop).result(0));
         }
     }
-    let empty = p.create_in(eb, &tensor::EmptyOp { dynamic_sizes: dynamic, result: init_ty.clone().into_static(), ..Default::default() });
+    let result_ty = p.ssa().interners().legacy_ty(&init_ty.clone());
+    let empty = p.create_in(eb, &tensor::EmptyOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() });
     let empty = p.ssa().op(empty).result(0);
     let k = p.create_in(eb, &arith::Constant { value, result: elem.clone().into_static(), ..Default::default() });
     let k = p.ssa().op(k).result(0);

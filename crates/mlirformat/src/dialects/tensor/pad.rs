@@ -18,5 +18,5 @@ pub struct PadOp {
     pub static_high: Attribute<'static>,
     pub nofold: bool,
     pub region: RegionId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

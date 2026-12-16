@@ -11,5 +11,5 @@ pub struct GenerateOp {
     #[dtype(is = index)]
     pub dynamic_extents: Vec<ValueId>,
     pub body: RegionId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

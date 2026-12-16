@@ -21,5 +21,5 @@ pub struct InsertSliceOp {
     pub static_sizes: Attribute<'static>,
     #[attr(dense = "i64")]
     pub static_strides: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

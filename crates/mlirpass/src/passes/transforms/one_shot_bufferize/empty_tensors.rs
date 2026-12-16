@@ -117,7 +117,8 @@ impl Pass for EliminateEmptyTensors {
                         Def::Arg(blk, _) => At::Start(blk),
                         Def::Forward => continue,
                     };
-                    let c = b.rw().create_at(&tensor::CastOp { source: replacement, dest: want, ..Default::default() }, after);
+                    let dest_ty = b.rw().ssa().interners().legacy_ty(&want);
+                    let c = b.rw().create_at(&tensor::CastOp { source: replacement, dest: dest_ty, ..Default::default() }, after);
                     replacement = b.ssa().op(c).result(0);
                 }
                 b.rw().set_operand(user, idx, replacement);

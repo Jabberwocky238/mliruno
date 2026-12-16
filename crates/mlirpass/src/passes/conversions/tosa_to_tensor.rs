@@ -8,7 +8,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Signedness, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, Signedness, Str, Ty, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
 use mlirformat::{At, Exec, SsaCfg};
@@ -72,7 +72,7 @@ pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId 
 /// `tensor.dim v, d`（下标常量先建）
 pub(super) fn dim(rw: &mut Rewriter<'_, '_>, v: ValueId, d: usize, before: OpId) -> ValueId {
     let index = index(rw, d as i64, before);
-    rw.create_value(&tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 静态大小或值
@@ -114,7 +114,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before: OpId)
     if rw.ty_of(v) == *to {
         return v;
     }
-    rw.create_value(&tensor::CastOp { source: v, dest: to.clone(), ..Default::default() }, before)
+    rw.create_value(&tensor::CastOp { source: v, dest: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 // ---------------------------------------------------------------- tosa.reshape
@@ -245,7 +245,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, befor
         return input;
     }
     let groups = collapse_groups(&shape_of(&from), &shape_of(to));
-    rw.create_value(&tensor::CollapseShapeOp { src: input, reassociation: groups_attr(&groups), result: to.clone(), ..Default::default() }, before)
+    rw.create_value(&tensor::CollapseShapeOp { src: input, reassociation: groups_attr(&groups), result: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 /// `expand_shape`，输出形状由结果类型推（MLIR `inferExpandShapeOutputShape`）；同类型取源，`expand(collapse(x))` 同 x 类型取 x
@@ -278,7 +278,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before:
         return c.src;
     }
     let (output_shape, static_output_shape) = split(&shape);
-    rw.create_value(&tensor::ExpandShapeOp { src: input, output_shape, reassociation: groups_attr(&groups), static_output_shape, result: to.clone(), ..Default::default() }, before)
+    rw.create_value(&tensor::ExpandShapeOp { src: input, output_shape, reassociation: groups_attr(&groups), static_output_shape, result: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 /// `tosa.reshape` → `cast`? + `collapse_shape` + `expand_shape` + `cast`?
@@ -339,7 +339,7 @@ impl<'a> Rule<'a> for Slice {
             static_offsets: Attribute::dense_i64(&starts),
             static_sizes: Attribute::dense_i64(&statics),
             static_strides: Attribute::dense_i64(&vec![1; rank]),
-            result: s.output.clone(),
+            result: rw.ssa().interners().legacy_ty(&s.output),
             ..Default::default()
         };
         let new = rw.create_value(&slice, op);
@@ -382,7 +382,7 @@ impl<'a> Rule<'a> for Pad {
             .map(|c| c.at(0));
         let pad_value = match folded {
             Some(s) => rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: elem, ..Default::default() }, op),
-            None => rw.create_value(&tensor::ExtractOp { tensor: p.pad_const, indices: vec![zero], result: elem, ..Default::default() }, op),
+            None => rw.create_value(&tensor::ExtractOp { tensor: p.pad_const, indices: vec![zero], result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op),
         };
         let (mut low, mut high) = (Vec::new(), Vec::new());
         for i in 0..rank {
@@ -395,7 +395,7 @@ impl<'a> Rule<'a> for Pad {
             high,
             static_low: Attribute::dense_i64(&vec![DYNAMIC; rank]),
             static_high: Attribute::dense_i64(&vec![DYNAMIC; rank]),
-            result: p.output.clone(),
+            result: rw.ssa().interners().legacy_ty(&p.output),
             ..Default::default()
         };
         let new = rw.create(&pad, op);
@@ -430,7 +430,7 @@ impl<'a> Rule<'a> for Concat {
         let mut offsets = vec![Size::C(0), sizes[axis]];
         for &arg in &c.input1[1..] {
             let k = shape_of(&rw.ty_of(arg))[axis];
-            let size = if k == DYNAMIC { Size::V(rw.create_value(&tensor::DimOp { source: arg, index: axis_value, result: Type::Index, ..Default::default() }, op)) } else { Size::C(k) };
+            let size = if k == DYNAMIC { Size::V(rw.create_value(&tensor::DimOp { source: arg, index: axis_value, result: Ty::INDEX, ..Default::default() }, op)) } else { Size::C(k) };
             let total = match (*offsets.last().expect("非空"), size) {
                 (Size::C(a), Size::C(b)) => Size::C(a + b),
                 (cur, size) => {
@@ -447,7 +447,8 @@ impl<'a> Rule<'a> for Concat {
                 dynamic_sizes.push(sizes[i].value(rw, op));
             }
         }
-        let mut result = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: c.output.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&c.output);
+        let mut result = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
         for (&arg, &offset) in c.input1.iter().zip(&offsets) {
             let arg_sizes = mixed_sizes(rw, arg, op);
             let mut offs = vec![Size::C(0); rank];
@@ -464,7 +465,7 @@ impl<'a> Rule<'a> for Concat {
                     static_offsets,
                     static_sizes,
                     static_strides: Attribute::dense_i64(&vec![1; rank]),
-                    result: ty,
+                    result: rw.ssa().interners().legacy_ty(&ty),
                     ..Default::default()
                 },
                 op,

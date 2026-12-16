@@ -202,7 +202,7 @@ impl<'a> Body<'_, '_, 'a> {
 
     fn extract(&mut self, t: ValueId, indices: Vec<ValueId>) -> ValueId {
         let result = self.ty(t).element_type().clone();
-        self.rw.create_value(&tensor::ExtractOp { tensor: t, indices, result, ..Default::default() }, self.at)
+        self.rw.create_value(&tensor::ExtractOp { tensor: t, indices, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     /// 夹到 `[min, max]`（`clampIntHelper`，有符号）
@@ -241,16 +241,16 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result
             }
         }
     }
-    let e = tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(groups), static_output_shape: Attribute::dense_i64(&shape), result: result.clone(), ..Default::default() };
+    let e = tensor::ExpandShapeOp { src, output_shape, reassociation: groups_attr(groups), static_output_shape: Attribute::dense_i64(&shape), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() };
     rw.create_value(&e, before)
 }
 
 fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, groups: &[Vec<usize>], result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(groups), result, ..Default::default() }, before)
+    rw.create_value(&tensor::CollapseShapeOp { src, reassociation: groups_attr(groups), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 fn empty(rw: &mut Rewriter<'_, '_>, result: Type<'static>, dynamic_sizes: Vec<ValueId>, before: OpId) -> ValueId {
-    rw.create_value(&tensor::EmptyOp { dynamic_sizes, result, ..Default::default() }, before)
+    rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 // ---------------------------------------------------------------- resize

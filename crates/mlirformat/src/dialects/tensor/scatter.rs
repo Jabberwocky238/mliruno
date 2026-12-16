@@ -13,5 +13,5 @@ pub struct ScatterOp {
     #[attr(dense = "i64")]
     pub scatter_dims: Attribute<'static>,
     pub unique: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
