@@ -11,6 +11,7 @@ Each pass is a struct. `PassManager` is itself a `Pass`, so managers nest.
 pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // e.g. Some("func.func")
+    fn per_function(&self) -> bool { false }    // only touches one function at a time
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec)
         -> Result<(), PassError>;
 }
@@ -40,6 +41,8 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
   executor, and returned with `unlend`; ids are unchanged.
 - An op processed in parallel must be isolated from above (no operands, results or successors; no
   references to outside values) — otherwise it is an error.
+- Neighbouring passes that declare `per_function` are grouped: each function is lent out once, goes through the whole group
+  and comes back.
 - With a single op or a single-threaded executor nothing is lent; passes run in place (lending costs
   O(function size)).
 - Pipelines can be assembled at run time from names (`Vec<Box<dyn Pass>>`), which is what `uno-opt`'s
@@ -52,12 +55,13 @@ implemented in `mlirpass`, organised by behavior rather than by op:
 
 | behavior | Rust trait | table | used by |
 | --- | --- | --- | --- |
-| side effects | `Effects` | `EffectsTable` | DCE, CSE, canonicalize |
 | constant folding | `Fold` / `Materialize` | `FoldTable` | canonicalize, conversions |
 | branch operands | `Branch` | `BranchTable` | region simplification, CFG passes |
 | region control flow | `RegionBranch` | `RegionBranchTable` | canonicalize, dataflow |
 | slot promotion | `Allocation` / `SlotAccess` | `PromoteTable` | mem2reg |
-| rewrite rules | `Rule` | `RuleTable` | canonicalize |
+| bufferization | `Bufferize` | `BufferizeTable` | one-shot-bufferize |
+| rewrite rules | `Rule` | `RuleTable` | canonicalize, instcombine, conversions |
+| instruction selection | `Select` | (fixed list, internal) | `convert-llvm-to-*` |
 
 The pattern is always the same:
 
@@ -65,14 +69,29 @@ The pattern is always the same:
   `mlirformat`) does not know which behaviors it has.
 - A table maps the full op name to an implementation. The concrete type `T` is known at registration,
   so a lookup calls `T`'s implementation directly — no downcasting.
-- The table is **owned by the pass instance** that uses it (`TrivialDeadCodeElimination` holds an
-  `EffectsTable`; `Canonicalize` holds a whole `Behaviors` set plus a `RuleTable`). Extensions add
-  ops to the pass's table: `dce.effects_mut().add::<MyOp>()`.
-- Upstream implementations are split by dialect, each with a registration function; `upstream()` on
-  each table registers all of them.
+- The table is **owned by the pass instance** that uses it (`Canonicalize` holds a
+  whole `Behaviors` set plus a `RuleTable`). Extensions add ops to the pass's table:
+  `canonicalize.behaviors_mut().fold_mut().add::<MyOp>()`.
+- Implementations are split by dialect; `upstream()` on each table registers all of them.
+- What only one op does is a method on that op, not a behavior.
 
-Lookup order, e.g. for effects: trait bit first (`NoMemoryEffect` → none,
-`HasRecursiveMemoryEffects` → union of the nested ops), then the table, and finally the worst case.
+## Memory effects
+
+There is one source: the op definition. `traits(..)` takes `Reads(addr, value)`, `Writes(..)`, `ReadsBytes(addr, len)`,
+`Allocates(result)`, `Frees(x)`, `ReadsAny`, `Ordered(..)` and more; ops whose accesses cannot be written that way implement
+`MemAccess` by hand. Passes ask the registry (`Dialects`), in this order: `NoMemoryEffect` → none; declared → those;
+`HasRecursiveMemoryEffects` → plus the nested ops; otherwise unknown, treated as "may touch anything".
+
+The alias layer (`mlirpass/src/alias/`) builds on it: one data layout, one way to split an address into base and offset, one
+escape analysis, used by GVN, LICM, the scheduler and the vectorizers. Passes that share a name with an upstream MLIR pass
+(`cse`, `canonicalize`, `loop-invariant-code-motion`) keep upstream semantics; stronger versions are separate `llvm-*` passes.
+
+## Optimization and code generation
+
+For the `llvm` dialect there is an LLVM-style mid-end in `passes/dialects/llvm/` (SROA, instcombine, GVN, loop passes, constraint
+elimination, loop and SLP vectorization …). Then, per target: instruction selection (one op at a time, nothing clever), removal of
+redundant extensions, scheduling, register allocation, and on aarch64 a final cleanup. The order is in
+`exts/rustc_codegen_mliruno/src/target.rs`.
 
 ## Rewrite rules
 
@@ -94,10 +113,11 @@ pub trait Rule<'a>: Send + Sync {
 ```text
 mlirpass/src/
   behaviors/<behavior>/{mod.rs, <dialect>.rs}   definition, table, per-dialect impls
+  alias/                                        memory effects, data layout, addresses
   passes/manager.rs                             PassManager
-  passes/transforms/{trivial_dce,cse,canonicalize,mem2reg,...}.rs
+  passes/transforms/                            general transforms, scheduling, register allocation
   passes/conversions/<src>_to_<dst>.rs          e.g. arith_to_llvm, scf_to_cf, llvm_to_riscv
-  passes/dialects/<dialect>/...                 dialect-specific passes (planned)
+  passes/dialects/<dialect>/...                 dialect-specific passes (the llvm mid-end is here)
 ```
 
 Struct names are spelled out (`TrivialDeadCodeElimination`, `CommonSubexpressionElimination`); file names

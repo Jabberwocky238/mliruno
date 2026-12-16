@@ -37,7 +37,7 @@ pub trait MCPrint {
 - `Cursor` 记录文本位置、名字作用域（`%x` → `ValueId`，先用后定义时放占位）以及正在读的 op 的 region 帧。`SsaCfg` 不存名字。
 - `Printer` 给值和块取名（照 MLIR 的 `SSANameState`），并打印 region。
 - custom 与通用格式的区别被模糊掉：通用格式就是"没写 `format` 时的格式"。`print` 上仍保留 `generic` 开关，对应 `--mlir-print-op-generic`。
-- 解析**必须**落到具体结构体：custom 形式经结构体的 `IRParse` 读出、再经 `Op::state` 写回；通用格式读成 `Operation` 后必须能经 `TryFrom` 转换。
+- 解析**必须**落到具体结构体：custom 形式经结构体的 `IRParse` 读出、再经 `Op::state` 写回；通用格式读成 `Operation` 后必须能经 `Op::from_op` 转换。
 
 ## 汇编与机器码
 
@@ -60,8 +60,10 @@ op 宏是本库的核心。它**在编译期**解析格式字符串，直接生�
 | `asmfmt = "..."` | 汇编 | `AsmParse` / `AsmPrint` |
 | `mcfmt = "..."` | 机器码位段布局 | `MCParse` / `MCPrint` |
 
-它还生成 `Op::NAME` / `DIALECT` / `TRAITS` / `state()`、`TryFrom<&Operation>`（按字段把平铺的 operand / result 分组，
-必要时读 `operandSegmentSizes`）和 `result_names`。
+它还生成 `Op::NAME` / `DIALECT` / `TRAITS` / `state()` 与 `from_op`（按字段把平铺的 operand / result 分组，
+必要时读 `operandSegmentSizes`）、`traits(..)` 里各约束的检查（`IRVerify`），以及在那里声明的访存表。
+
+可选的打印钩子（自定义打印、结果名、块参数名）是 `IRPrint` 的关联常量；有自定义的 op 在自己的 impl 里写 `Some(Self::..)`。
 
 ```rust
 #[mlir::op(
@@ -75,7 +77,7 @@ pub struct AddI {
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 ```
 
@@ -84,7 +86,7 @@ pub struct AddI {
 | 字段 | 含义 |
 | --- | --- |
 | `ValueId`、`Option<ValueId>`、`Vec<ValueId>` | operand / 可选 operand / 变长 operand |
-| `Type<'static>`，或带 `#[dtype]` 的寄存器类型 | 结果（它的类型） |
+| `Ty`、`Option<Ty>`、`Vec<Ty>`，或带 `#[dtype]` 的寄存器类型 | 结果（它的类型） |
 | `#[attr(..)]` | 属性或 property |
 | `#[region]`、`#[successor]` / `BlockId` | region、successor |
 | operand 上的 `#[dtype(reg = Gpr)]` | 该 operand 的值类型必须是寄存器类 `Gpr` |
@@ -99,4 +101,5 @@ pub struct AddI {
 
 - 所有方言（包括目标方言）都在 `mlirformat`。
 - 一个方言一个文件夹，一个 op 一个文件。上游风格的方言用宏；每个 op 的宏调用逐个手写（不用 `macro_rules!` 包装属性宏）。
+  x86 的指令大多由脚本 `scripts/x86/gen_simd.py` 写出。
 - 导出路径：`mlirformat::dialects::<方言>::<Op>`，例如 `mlirformat::dialects::aarch64::AddImm`。

@@ -18,12 +18,13 @@ dialects, attributes, types — but it is an independent project:
 | --- | --- | --- |
 | `mliruno::context` | `mlircontext` | `Context`, `Operation`, the `Op` / `TypeTrait` / `AttrTrait` base traits, raw IR data |
 | `mliruno::format` | `mlirformat` | `SsaCfg`, the IR / Asm / MC read-write traits, the `#[mlir::op]` macro, all dialects |
-| `mliruno::pass` | `mlirpass` | `Pass`, `PassManager`, behaviors (effects, folding, rewrite rules …), transforms and conversions |
-| `mliruno::target` | `mlirtarget` | object model, ELF writer, static linker |
+| `mliruno::pass` | `mlirpass` | `Pass`, `PassManager`, behaviors (folding, rewrite rules …), transforms, conversions, optimization, instruction selection and register allocation |
+| `mliruno::target` | `mlirtarget` | object model, ELF writer, static linker, assembly text, JIT |
 | `mliruno::moremath` | `moremath` | extra numeric types (bf16, f16, tf32, i4 …) and the executors |
 
-Three command-line tools ship with the root crate: `uno-opt` (like `mlir-opt`), `uno-mc` (like `llvm-mc`)
-and `uno-readelf` (like `llvm-readelf`).
+Four command-line tools ship with the root crate: `uno-opt` (like `mlir-opt`), `uno-mc` (like `llvm-mc`), `uno-ld`
+(like `ld.lld`, static linking) and `uno-readelf` (like `llvm-readelf`). `exts/rustc_codegen_mliruno` is a rustc backend:
+it compiles Rust crates through mliruno instead of LLVM.
 
 ## How to read this book
 

@@ -15,15 +15,19 @@ impl Pass for CountOps {
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None：任意 op
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec)
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec)
         -> Result<(), PassError>
     {
-        let n = ssa.preorder(op).count();
-        let _ = (cx, n);
+        let n = ssa.op(op).preorder().count();
+        println!("{n} ops");
         Ok(())
     }
 }
 ```
+
+报错时指向出问题的 op：`Err(PassError::new(self.name(), "原因").at(op))`，`uno-opt` 会写成 `文件:行:列: error: ..`。
+
+如果 pass 每次只改一个函数、从不看别的函数，就让 `per_function` 返回 `true`：管理器会把它和相邻的同类 pass 成组，每个函数只借出一次。
 
 ## 接进流水线
 
@@ -52,7 +56,7 @@ exec.split(|s| {
 });
 ```
 
-用 `SsaCfg::lend` / `unlend`（隔离的 op）或 `fork` / `absorb`（新建的 IR）给每个任务一个自己的 `SsaCfg`。不要引入锁或原子操作。
+用 `SsaCfg::lend` / `unlend`（隔离的 op）或 `fork` / `absorb`（新建的 IR）给每个任务一个自己的 `SsaCfg`。不要引入锁。
 
 ## pass 的状态与选项
 
@@ -62,18 +66,18 @@ exec.split(|s| {
 
 ## 修改 IR
 
-- 类型化访问：`ssa.get::<T>(op)`、`ssa.is::<T>(op)`。
-- 写回：`ssa.update(op, &t)`（同一 op）或 `ssa.rewrite(op, &t, kind)`（A → B）。
-- 新建：`ssa.create(name, t.state())` + `ssa.insert(id, At::..)`。
-- 块与 region：`create_block`、`insert_block`、`insert_arg`、`blocks`、`regions`、`block_ops`。
-- 使用：`uses`、`replace_all_uses`。
+- 类型化访问：`ssa.op(op).get::<T>()`、`ssa.op(op).is::<T>()`；只问是哪个 op 时用 `is`。
+- 写回：`ssa.op_mut(op).update(&t)`（同一 op）或 `.rewrite(&t, kind)`（A → B）。
+- 新建：`cx.dialects().create_op(ssa, &t, At::..)`。
+- 块与 region：`ssa.block(b).ops()`、`.args()`、`.preds()`，`ssa.region(r).blocks()`，`ssa.region_mut(r).add_block()`。
+- 使用：`ssa.value(v).uses()`、`ssa.value_mut(v).replace_all_uses(new)`。
 - 模式式的变换，优先写成登记进 `Canonicalize` 的 `Rule`，或在 `Rewriter` 之上写自己的驱动。
 
 ## 方言转换
 
 转换（`arith_to_llvm`、`scf_to_cf`、`llvm_to_riscv`……）也是 pass。mliruno 的惯例是每对 源 → 目标 一个文件，放在
 `passes/conversions/`，命名为 `<Src>To<Dst>`（如 `ArithToLlvm`）。转换先折叠源 op，再经结构体把每个 op 改写成目标 op。
-新 ISA 的选指令（`llvm → myisa`）也这样写。
+内置目标的选指令共用一个驱动，每个源 op 只描述一次（`behaviors/select/`）；这一层是内部的，外置 ISA 的选指令按普通转换来写。
 
 ## 让工具能用你的 pass
 

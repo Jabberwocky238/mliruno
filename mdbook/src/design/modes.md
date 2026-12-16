@@ -43,7 +43,7 @@ implementation for each.
 - The custom vs. generic distinction is blurred: the generic form is simply "the format when no
   `format` is given". A `generic` switch on `print` remains, to match `--mlir-print-op-generic`.
 - Parsing **must** end in a concrete struct: custom forms go through the struct's `IRParse` and back
-  through `Op::state`; generic forms are read as `Operation` and must convert via `TryFrom`.
+  through `Op::state`; generic forms are read as `Operation` and must convert via `Op::from_op`.
 
 ## Assembly and machine code
 
@@ -72,9 +72,12 @@ the read/write code directly. Three parts; **if you don't write it, it isn't imp
 | `asmfmt = "..."` | assembly | `AsmParse` / `AsmPrint` |
 | `mcfmt = "..."` | machine-code bit layout | `MCParse` / `MCPrint` |
 
-It also generates `Op::NAME` / `DIALECT` / `TRAITS` / `state()`, `TryFrom<&Operation>` (grouping
-the flat operand/result lists by field, reading `operandSegmentSizes` when needed), and
-`result_names`.
+It also generates `Op::NAME` / `DIALECT` / `TRAITS` / `state()` and `from_op` (grouping
+the flat operand/result lists by field, reading `operandSegmentSizes` when needed), the checks for the constraints in
+`traits(..)` (`IRVerify`), and the table of memory accesses declared there.
+
+Optional printing hooks (custom printing, result names, block-argument names) are associated constants of `IRPrint`; an op
+that has one sets it to `Some(Self::..)` in its own impl.
 
 ```rust
 #[mlir::op(
@@ -88,7 +91,7 @@ pub struct AddI {
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 ```
 
@@ -97,7 +100,7 @@ Field kinds are inferred from field types and marked with attributes where neede
 | field | meaning |
 | --- | --- |
 | `ValueId`, `Option<ValueId>`, `Vec<ValueId>` | operand / optional operand / variadic operand |
-| `Type<'static>` or a register type with `#[dtype]` | result (its type) |
+| `Ty`, `Option<Ty>`, `Vec<Ty>`, or a register type with `#[dtype]` | result (its type) |
 | `#[attr(..)]` | attribute or property |
 | `#[region]`, `#[successor]` / `BlockId` | region, successor |
 | `#[dtype(reg = Gpr)]` on an operand | the operand's value type must be register class `Gpr` |
@@ -113,5 +116,6 @@ For the `asmfmt` / `mcfmt` languages see [Machine Ops](../extending/machine-ops.
 
 - All dialects, including target dialects, live in `mlirformat`.
 - One dialect per folder, one op per file. Upstream-style dialects use the macro; each op invocation
-  is written out by hand (no `macro_rules!` wrapping the attribute macro).
+  is written out by hand (no `macro_rules!` wrapping the attribute macro). Most x86 instructions are written by a script,
+  `scripts/x86/gen_simd.py`.
 - Exported path: `mlirformat::dialects::<dialect>::<Op>`, e.g. `mlirformat::dialects::aarch64::AddImm`.

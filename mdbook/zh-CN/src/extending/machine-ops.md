@@ -92,7 +92,8 @@ pub struct FmsubS {
 ## 需要手写的
 
 - 别名（`mov` ↔ `add #0`、`neg`、`cmp`）——写在规范 op 的 `AsmParse` / `AsmPrint` 里。
-- 按值选编码（`ldr` 缩放与 `ldur` 不缩放）、压缩指令、随位宽变化的缩放、不定长编码（x86）。共用片段放方言辅助函数。
+- 按值选编码（`ldr` 缩放与 `ldur` 不缩放）、压缩指令、随位宽变化的缩放、x86 上带后继块的跳转。共用片段放方言的 trait 或结构体。
+  （x86 的编码不用 `mcfmt`，用 Intel 手册里的编码串，由 x86 方言在注册时解析。）
 
 ## 指令怎样划分成 op
 
@@ -100,7 +101,8 @@ pub struct FmsubS {
 - 同一种运算的参数做属性（条件码、舍入方式、有无符号）。
 - operand / 结果形状不同或语义不同的，分成不同 op。
 - 远近跳转是不同的 op；在二者之间切换是 pass 的事。
-- ISA 扩展通过**注册**它的 op 来启用——没有特性开关。ISA 的 32 位变体就是另一套注册（例如 `Riscv::rv32()`）。
+- ISA 扩展通过**注册**它的 op 来启用——没有特性开关。ISA 的 32 位变体是一个类型参数，
+  注册另一套 op（`Riscv<Rv32>`、`Riscv<Rv64>`）。同一条指令的不同宽度是一个带宽度字段的 op，不是四个 op。
 
 ## 目标方言
 
@@ -135,7 +137,7 @@ pub const CALL:   FixupKind = FixupKind(1);
 pub struct MyIsaFixups;
 
 impl Fixups for MyIsaFixups {
-    /// `target` 是相对于该 fixup PC 基准的已解析地址；回填 `insn` 并检查范围
+    /// `target` 与 `f.insn` 都是相对输出开头的字节地址；回填 `insn` 并检查范围
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> { /* ... */ }
     /// 与格式无关的名字；mlirtarget 据此映射重定位类型
     fn name(&self, kind: FixupKind) -> Option<&'static str> {
@@ -148,4 +150,5 @@ impl Fixups for MyIsaFixups {
 
 ## 验证
 
-对同样的输入与 `llvm-mc` 对照：`mc --show-encoding` 对 `llvm-mc --show-encoding`，以及反汇编往返（`字节 → 汇编 → 字节` 必须一致）。
+对同样的输入与 `llvm-mc` 对照：`uno-mc --show-encoding` 对 `llvm-mc --show-encoding`，以及反汇编往返（`字节 → 汇编 → 字节` 必须一致）。
+`scripts/mc/compare.py` 在 LLVM 自己的测试集上做这件事。测试里的期望字节取自 `llvm-mc`，不要用我们自己的输出。

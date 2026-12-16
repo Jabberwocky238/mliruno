@@ -1,101 +1,67 @@
 # Targets and Containers
 
-`mlirtarget` never encodes instructions — your ops do that through `MCPrint`. What a new target
-needs on the container side is:
+`mlirtarget` never encodes instructions — your ops do that through `MCPrint`. It writes what surrounds them.
 
-1. a mapping from your dialect's **fixup names** to relocation types,
-2. the architecture parameters of the object format,
-3. optionally, link-time relocation application for the built-in static linker, and
-4. optionally, global-data behaviors for your own data-defining ops.
+## A new output format
 
-## 1–2. `ElfArch`: object files
+Implement `Target`. The inputs go into the struct; `emit` only writes:
 
 ```rust
-use mliruno::target::{ElfArch, ElfReloc, Layout, Reloc, TargetError};
+use mliruno::format::Exec;
+use mliruno::target::{Module, Target, TargetEmitter, TargetError};
 
-pub struct MyIsaElf;
+pub struct MyFormat<'i, 'a> { module: Module<'i, 'a> }
 
-impl ElfArch for MyIsaElf {
-    fn machine(&self) -> u16 { 0x1234 }             // e_machine
-    fn class64(&self) -> bool { true }
-    fn function_align(&self) -> u64 { 4 }
-    // optional: big_endian, flags (e_flags), os_abi, rela, code_fill, mapping_symbol, layout
-
-    /// One fixup → one or more ELF relocations (r_type, r_offset, addend).
-    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
-        // r.fixup is the dialect's fixup name, e.g. "branch" / "call" / "abs64"
-        /* look the name up in a table and build ElfReloc(s) */
+impl Target for MyFormat<'_, '_> {
+    fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError> {
+        // take an executor, encode functions as ordered tasks, write them as they finish,
+        // then seek back and patch the header
+        todo!()
     }
 }
 ```
 
-- The **fixup name** comes from `Fixups::name` in your dialect (see
-  [Machine Ops](machine-ops.md#fixups)). Keep names format-independent (`branch26`, `abs64`); the
-  ELF mapping lives here, a Mach-O or COFF mapping would sit next to it.
-- `relocs` decides `r_offset` (start of instruction vs. address field) and the addend convention
-  (e.g. x86 PC-relative subtracts the distance from the field to the end of the instruction). It may
-  return several relocations for one fixup (RISC-V adds `R_RISCV_RELAX`).
-- With REL (no addend field) architectures, the writer patches addends into section contents.
-
-Then write object files exactly like the built-in architectures:
+It then works with files and memory alike:
 
 ```rust
-ElfWriter::new(MyIsaElf).write_module(&ObjectBuilder::new(), &exec, &dialects, &ctx, &ssa, ssa.top(), &mut out)?;
+MyFormat { module }.emit(&mut OsFile::create("out.bin")?, &exec)?;
 ```
 
-## 3. `LinkArch`: static linking
+Follow `ElfObject` in `mlirtarget/src/elf/`: it runs `Exec::execute_ordered` over the functions and writes each one as soon as it and
+all earlier ones are encoded.
 
-To link executables with `Linker` instead of an external linker, implement `LinkArch` (it extends
-`ElfArch`):
+## A new object-file architecture
 
-| method | purpose |
+This is **not possible from your own crate at the moment**. `ElfArch` and `LinkArch` are public traits, but the relocation type they
+return (`ElfReloc`) has no public constructor, and `Linker` and `JitEngine` only accept the built-in architectures (`Aarch64`,
+`X86_64`, `I386`, `Riscv`). The same goes for `GlobalData`: its result type `Global` cannot be built outside `mlirtarget`.
+Until that is fixed, add the architecture inside `mlirtarget`:
+
+1. `mlirtarget/src/elf/<arch>.rs`: implement `ElfArch` — machine number, class, byte order, `e_flags`, function alignment, and
+   `relocs`, which maps one fixup to one or more relocations.
+2. `mlirtarget/src/link/<arch>.rs`: implement `LinkArch` if the built-in linker should support it.
+3. Add a variant to `Arch`.
+
+| `LinkArch` method | purpose |
 | --- | --- |
 | `page_size`, `base_address` | segment alignment and default load address |
 | `uses_got(r_type)` | which relocations need a `.got` slot |
 | `implicit_addend(r_type, data, at)` | read the addend from section data (REL) |
 | `hi_value`, `is_lo_part` | paired high/low relocations (RISC-V `pcrel_hi20` / `pcrel_lo12`) |
+| `tp_offset`, `tls_got` | thread-local storage |
 | `apply(r_type, v, data, at)` | compute, range-check and patch the value |
 
-```rust
-let mut l = Linker::new(MyIsaElf);
-l.add_object("main.o", &obj)?;
-l.add_archive("libc.a", &libc_a)?;
-l.link(&mut std::fs::File::create("a.out")?)?;
-```
+Notes:
 
-Validate against ld.lld on the same inputs and run the result (qemu-user works well; see
-`scripts/link-check.sh` in the repository).
+- The **fixup name** comes from `Fixups::name` in your dialect (see [Machine Ops](machine-ops.md#fixups)). Keep names
+  format-independent (`branch26`, `abs64`); the ELF mapping lives here, a Mach-O or COFF mapping would sit next to it.
+- `relocs` decides `r_offset` (start of instruction vs. address field) and the addend convention (x86 PC-relative subtracts the
+  distance from the field to the end of the instruction).
+- With REL (no addend field) architectures, the writer patches addends into section contents.
+- Validate against ld.lld on the same inputs and run the result: `scripts/link-check.sh`, `scripts/link-cmp.py`.
 
-## 4. `GlobalData`: data-defining ops
+## Data-defining ops
 
-`ObjectBuilder` turns every op at module level into code or data. Functions are handled by
-`func.func`; anything else must have a `GlobalData` implementation, or building fails.
-
-```rust
-use mliruno::target::{Binding, Global, GlobalData, Init, Layout, TargetError};
-
-impl<'a> GlobalData<'a> for MyConstPool {
-    fn global(&self, ssa: &SsaCfg<'a>, op: OpId, layout: &Layout) -> Result<Global, TargetError> {
-        Ok(Global {
-            name: self.sym_name.to_string(),
-            binding: Binding::Local,
-            init: Init::Bytes { bytes: self.bytes(), relocs: Vec::new() },   // or Init::Zero(n) / Init::External
-            align: 16,
-            read_only: true,
-            section: None,                        // .rodata / .data / .bss chosen automatically
-        })
-    }
-}
-
-let mut builder = ObjectBuilder::new();
-builder.data_mut().add::<MyConstPool>();
-```
-
-Read-only data goes to `.rodata`, zero-initialised writable data to `.bss`, the rest to `.data`.
-Addresses inside data become `abs64` / `abs32` relocations.
-
-## Other output formats
-
-New writers (Mach-O, COFF, EmitC, SPIR-V) sit next to `ElfWriter` and consume the same `Object`
-model. Follow the same principles: take an executor, encode functions as ordered tasks, stream them
-out with `execute_ordered`, and seek back to patch headers at the end.
+`ObjectBuilder` turns every op at module level into code or data. `func.func` is code; `memref.global` and `llvm.mlir.global` are
+data; anything else is an error. Read-only data goes to `.rodata`, zero-initialised writable data to `.bss`, the rest to `.data`.
+Addresses inside data become `abs64` / `abs32` relocations. From your own crate, lower your data ops to one of those two first.

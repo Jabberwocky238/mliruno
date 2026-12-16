@@ -16,8 +16,8 @@ inverts that: the unit of work is designed to be split from the start.
   is part of the one and only signature.
 - The IR container can be **split and rejoined**: `SsaCfg::fork` / `absorb` and `lend` / `unlend`
   let different threads build or modify disjoint parts of the IR, and ids survive the round trip.
-- **No locks.** `Mutex`, `RwLock` and friends are forbidden. Atomics are avoided; the single approved
-  one is the id-range allocator shared by forked `SsaCfg`s.
+- **No locks.** `Mutex`, `RwLock` and friends are forbidden. Shared state uses atomics, and sparingly: the id-range
+  counter of forked `SsaCfg`s, the table that interns types, and handing out work in the rustc backend.
 - Output is **streamed in order**: `Executor::execute_ordered` hands results back in task order
   while later tasks are still running, so an ELF file can be written function by function.
 
@@ -49,10 +49,10 @@ with shared fragments as dialect helper functions.
 ## 4. Static types where they pay, `dyn` where they must
 
 - The IR stores untyped `Operation`s; passes work on **typed op structs** obtained with
-  `ssa.get::<T>(op)` (via `TryFrom<&Operation>`). Parsing must end in a registered struct — an
+  `ssa.op(id).get::<T>()` (via `Op::from_op`). Parsing must end in a registered struct — an
   unknown op is an error, not a passthrough.
-- Registration is by type: `dialect.register_op::<AddI>()`. The table stores the struct itself
-  behind `dyn OpUNO`; no wrapper types, no reflection.
+- Registration is by type: `dialect.register_op::<AddI>()`. The table stores a pointer to a record built at compile time
+  for that type: its constants and a set of function pointers. No `dyn`, no reflection, no allocation.
 - Ops get dense numeric ids at registration; printing dispatches by id, assembly parsing by a
   mnemonic hash table, machine-code decoding by a bucketed mask table. Lookup is never a linear scan.
 
@@ -63,9 +63,12 @@ with `dyn_cast`. mliruno separates two questions:
 
 - **Does this op have property X?** A bit in a trait bitmap: `traits(NoMemoryEffect, IsTerminator)`.
   Answered by `ctx.has_trait(op, Traits::X)`.
-- **How does this op do X?** A Rust trait (`Effects`, `Fold`, `Branch` …) implemented in
+- **How does this op do X?** A Rust trait (`Fold`, `Branch`, `Select` …) implemented in
   `mlirpass` for concrete op structs, collected into a per-behavior table **owned by the pass that
   uses it**. Op structs in `mlirformat` don't know which behaviors they have.
+
+Memory effects are the exception: they are facts about the op, so they are declared in its definition
+(`traits(Reads(addr, result))`) and every pass reads the same ones.
 
 The payoff: anyone can teach an existing pass about a new op by registering into that pass
 instance's table — no change to the op, no change to the pass.
@@ -78,15 +81,17 @@ instance's table — no change to the op, no change to the pass.
 - Addresses are never computed during encoding. Every block or symbol reference becomes a `Fixup`;
   the dialect applies block fixups after layout, and symbol fixups become relocations.
 - No relaxation in the format layer: a branch that does not fit is a `PrintError`. Choosing a longer
-  form is a pass (`branch-relax`), not a side effect of printing.
-- No environment variables, no global state. `Context` is a "relative singleton": a plain value you
+  form is the job of a pass (planned), not a side effect of printing.
+- No global state, and the library does not change its behaviour based on environment variables; the only ones it
+  reads are diagnostics and experiment switches that are off by default. `Context` is a "relative singleton": a plain value you
   create and pass around.
 
 ## 7. Small surface, sharp boundaries
 
 - Each crate has one job: `mlircontext` (raw data, base traits), `mlirformat` (read/write),
   `mlirpass` (transform), `mlirtarget` (containers). `mlirtarget` does not depend on `mlirpass`.
-- Verification is not part of the format layer at all.
+- An op's own constraints live in its definition; whole-IR checks (dominance, symbol references) are a pass.
+  Neither runs unless asked to.
 - Modules are private; the public API is exported with `pub use` and kept as small as possible.
   The only `pub mod` is the dialect tree (`mlirformat::dialects::<dialect>::<Op>`).
 - Crates depend on each other by exact published version (`=x.y.z`), never by path.

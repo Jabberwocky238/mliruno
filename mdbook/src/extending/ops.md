@@ -36,24 +36,24 @@ One op per file. The struct has `pub` fields, no lifetime, and derives `Default`
 
 ```rust
 // src/dialect/sat_add.rs
-use mliruno::context::{Type, ValueId};
+use mliruno::context::{Ty, ValueId};
 use mliruno::format::mlir;
 
 /// Saturating add: `%r = mydsp.sat_add %a, %b : i16`
 #[mlir::op(
     "mydsp.sat_add",
     format = "$lhs `,` $rhs attr-dict `:` type($result)",
-    traits(IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+    traits(IsCommutative, NoMemoryEffect, SameOperandsAndResultType, AnySignlessInteger(lhs))
 )]
 pub struct SatAdd {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 ```
 
 What you get: `IRParse` / `IRPrint` from `format`, `Op` (`NAME = "sat_add"`, `DIALECT = "mydsp"`,
-`TRAITS`, `state()`), `TryFrom<&Operation>` and `Default`. No `asmfmt`/`mcfmt` → no assembly or
+`TRAITS`, `state()`, `from_op`) and `Default`. No `asmfmt`/`mcfmt` → no assembly or
 machine-code traits.
 
 ### Field kinds
@@ -61,7 +61,7 @@ machine-code traits.
 | field | role |
 | --- | --- |
 | `ValueId` / `Option<ValueId>` / `Vec<ValueId>` | operand: single / optional / variadic |
-| `Type<'static>` | result (its type) |
+| `Ty` / `Option<Ty>` / `Vec<Ty>` | result: single / optional / variadic (its type) |
 | `#[dtype] rd: Gpr` (register type) | result whose type is a register |
 | `#[dtype(reg = Gpr)] rs: ValueId` | operand whose value type must be the register class `Gpr` |
 | `#[dtype(reg = Frm, when = rm)] frm: Option<ValueId>` | operand present only when `rm` says so (implicit operand) |
@@ -85,12 +85,23 @@ optional groups `( ... $anchor^ )?`. mliruno additions instead of `custom<..>`:
 If an op really cannot be expressed, write `IRParse` / `IRPrint` by hand for that op and put shared
 fragments into dialect helper functions. There is deliberately no generic custom-directive callback.
 
+### Constraints
+
+Constraints go into `traits(..)`; names and messages are those of MLIR's ODS:
+
+- types: `I32(x)`, `AnyMemRef(m)`, `AnyTypeOf<(I32, F32)>(x)`, `VectorOfLengthAndType<3, I32>(v)`;
+- attributes: `I32Attr(m)`, `ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`;
+- several fields: `AllTypesMatch(a, b)`, `SameOperandsAndResultType`, `HasParent(FuncOp)`.
+
+Anything else is a marker struct implementing `mlirformat::Constraint`. The checks run only when asked for:
+`dialects.verify(&ctx, &ssa, op)` in code, `--verify` in `uno-opt`.
+
 ### Enum attributes
 
 ```rust
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[cases(dialect = "mydsp.round")]
-pub enum Round { #[default] Nearest, Zero, Up, Down }
+pub enum Round { Nearest, Zero, Up, Down }   // the first one is the default
 ```
 
 `#[derive(mlir::Cases)]` makes an enum usable as an attribute field; `#[cases(int = ..)]` stores it as an
@@ -101,18 +112,18 @@ integer instead.
 Always through the struct:
 
 ```rust
-use mliruno::context::Op as _;
 use mliruno::format::At;
 
-let add = SatAdd { lhs: a, rhs: b, result: i16.clone() };
-let id = ssa.create("mydsp.sat_add", add.state());   // Op::state() lays out the operation
-ssa.insert(id, At::Before(user));                    // or rw.create(&add, before) in a rule
+let i16 = ssa.value(a).ty();                         // the type of an existing value
+let result = ssa.interners().legacy_ty(i16);         // its handle (this name goes away once all ops use `Ty`)
+let add = SatAdd { lhs: a, rhs: b, result, ..Default::default() };
+let id = dialects.create_op(&mut ssa, &add, At::Before(user));   // or rw.create(&add, before) in a rule
 
-if let Some(mut s) = ssa.get::<SatAdd>(id) {
+if let Some(mut s) = ssa.op(id).get::<SatAdd>() {
     s.rhs = c;
-    ssa.update(id, &s)?;                         // in place
+    ssa.op_mut(id).update(&s)?;                      // in place
 }
-ssa.rewrite(id, &MulAcc { .. }, dialects.kind_of("mydsp.mulacc"))?;  // replace A → B
+ssa.op_mut(id).rewrite(&MulAcc { .. }, dialects.kind_of("mydsp.mulacc"))?;  // replace A → B
 ```
 
 > Inside passes, prefer the `Rewriter` (see [Behaviors and Rewrite Rules](behaviors.md)); it records

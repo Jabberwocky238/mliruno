@@ -4,7 +4,7 @@ Depend on the aggregate crate only:
 
 ```toml
 [dependencies]
-mliruno = "=0.3.0"
+mliruno = "=0.3.10"
 ```
 
 Everything is reachable through the short names `mliruno::{context, format, pass, target, moremath}`.
@@ -72,17 +72,17 @@ let text = dialects.print(&ctx, &ssa, /* generic */ false, &exec);
 use mliruno::format::dialects::arith::AddI;
 
 // every op: top-level ops and everything nested inside them, in preorder
-let ops: Vec<_> = ssa.block_ops(ssa.top()).flat_map(|top| ssa.preorder(top)).collect();
+let ops: Vec<_> = ssa.block(ssa.top()).ops().flat_map(|top| ssa.op(top).preorder()).collect();
 for op in ops {
-    if let Some(mut add) = ssa.get::<AddI>(op) {
+    if let Some(mut add) = ssa.op(op).get::<AddI>() {
         std::mem::swap(&mut add.lhs, &mut add.rhs);
-        ssa.update(op, &add)?;                 // write back in place
+        ssa.op_mut(op).update(&add)?;          // write back in place
     }
 }
 ```
 
-> Traversal lives on `SsaCfg`: `top`, `block_ops`, `preorder`, `regions`, `blocks`, `results`, `uses` …;
-> see the rustdoc of `mliruno::format::SsaCfg`.
+> Traversal lives on the handles: `ssa.op(op)`, `ssa.value(v)`, `ssa.block(b)`, `ssa.region(r)`, and their `_mut` versions. See the
+> rustdoc of `OpRef`, `ValueRef`, `BlockRef` and `RegionRef` in `mliruno::format`.
 
 ## 5. Assembly and machine code
 
@@ -91,26 +91,31 @@ Target dialects read and write assembly and machine code per region:
 ```rust
 let ops = dialects.parse_asm("aarch64", &ctx, &mut ssa, region, "add x0, x1, #16\nret\n")?;
 let asm = dialects.print_asm(&ctx, &ssa, region)?;
-let mc  = dialects.print_mc(&ctx, &ssa, region)?;   // bytes + unresolved symbol fixups
+let mc  = dialects.print_mc(&ctx, &ssa, region, /* loop alignment in bytes */ 0)?;   // bytes + unresolved symbol fixups
 ```
 
 ## 6. Write an object file or executable
 
 ```rust
-use mliruno::target::{Aarch64, ElfArch, ElfWriter, Linker, ObjectBuilder};
+use mliruno::target::{Aarch64, AsmText, ElfObject, ElfWriter, Linker, Memory, Module, ObjectBuilder, OsFile, Target};
 
-// Object file, streamed function by function:
+// Object file, written function by function:
 let builder = ObjectBuilder::new();
-let mut out = std::fs::File::create("out.o")?;
-ElfWriter::new(Aarch64::new())
-    .write_module(&builder, &exec, &dialects, &ctx, &ssa, ssa.top(), &mut out)?;
+let module = Module::new(&dialects, &ctx, &ssa, ssa.top());
+ElfObject::new(ElfWriter::new(Aarch64::new()), &builder, module).emit(&mut OsFile::create("out.o")?, &exec)?;
 
-// Or build the format-independent Object, then link it statically:
-let obj = builder.build(&exec, &dialects, &ctx, &ssa, ssa.top(), &Aarch64::new().layout())?;
+// Assembly text, into memory:
+let mut text = Memory::new();
+AsmText::new(Module::new(&dialects, &ctx, &ssa, ssa.top())).emit(&mut text, &exec)?;
+
+// Static link:
 let mut l = Linker::new(Aarch64::new());
-l.add_object("main.o", &obj)?;
-l.link(&mut std::fs::File::create("a.out")?)?;
+l.add_elf("out.o", std::fs::read("out.o")?)?;
+l.emit(&mut OsFile::create("a.out")?, &exec)?;
 ```
 
+By this point the IR must consist of machine instructions with registers assigned; run instruction selection and register
+allocation first.
+
 Error types: `ParseError`, `PrintError`, `SsaError` (format), `PassError` (pass), `TargetError`
-(target). All of them carry a message suitable for printing.
+(target). `SsaError` does not implement `std::error::Error`, so convert it before using `?` into a boxed error.

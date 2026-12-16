@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-mliruno = "=0.3.0"
+mliruno = "=0.3.10"
 ```
 
 一切都经短名 `mliruno::{context, format, pass, target, moremath}` 访问。
@@ -71,17 +71,17 @@ let text = dialects.print(&ctx, &ssa, /* generic */ false, &exec);
 use mliruno::format::dialects::arith::AddI;
 
 // 所有 op：顶层 op 以及嵌套在其中的全部 op，前序
-let ops: Vec<_> = ssa.block_ops(ssa.top()).flat_map(|top| ssa.preorder(top)).collect();
+let ops: Vec<_> = ssa.block(ssa.top()).ops().flat_map(|top| ssa.op(top).preorder()).collect();
 for op in ops {
-    if let Some(mut add) = ssa.get::<AddI>(op) {
+    if let Some(mut add) = ssa.op(op).get::<AddI>() {
         std::mem::swap(&mut add.lhs, &mut add.rhs);
-        ssa.update(op, &add)?;                 // 原地写回
+        ssa.op_mut(op).update(&add)?;          // 原地写回
     }
 }
 ```
 
-> 遍历接口都在 `SsaCfg` 上：`top`、`block_ops`、`preorder`、`regions`、`blocks`、`results`、`uses`……
-> 见 `mliruno::format::SsaCfg` 的 rustdoc。
+> 遍历接口都在句柄上：`ssa.op(op)`、`ssa.value(v)`、`ssa.block(b)`、`ssa.region(r)` 以及各自的 `_mut` 版本。
+> 见 `mliruno::format` 里 `OpRef`、`ValueRef`、`BlockRef`、`RegionRef` 的 rustdoc。
 
 ## 5. 汇编与机器码
 
@@ -90,25 +90,30 @@ for op in ops {
 ```rust
 let ops = dialects.parse_asm("aarch64", &ctx, &mut ssa, region, "add x0, x1, #16\nret\n")?;
 let asm = dialects.print_asm(&ctx, &ssa, region)?;
-let mc  = dialects.print_mc(&ctx, &ssa, region)?;   // 字节 + 未解析的符号 fixup
+let mc  = dialects.print_mc(&ctx, &ssa, region, /* 循环对齐字节数 */ 0)?;   // 字节 + 未解析的符号 fixup
 ```
 
 ## 6. 写出目标文件或可执行文件
 
 ```rust
-use mliruno::target::{Aarch64, ElfArch, ElfWriter, Linker, ObjectBuilder};
+use mliruno::target::{Aarch64, AsmText, ElfObject, ElfWriter, Linker, Memory, Module, ObjectBuilder, OsFile, Target};
 
-// 目标文件，逐个函数流式写出：
+// 目标文件，逐个函数写出：
 let builder = ObjectBuilder::new();
-let mut out = std::fs::File::create("out.o")?;
-ElfWriter::new(Aarch64::new())
-    .write_module(&builder, &exec, &dialects, &ctx, &ssa, ssa.top(), &mut out)?;
+let module = Module::new(&dialects, &ctx, &ssa, ssa.top());
+ElfObject::new(ElfWriter::new(Aarch64::new()), &builder, module).emit(&mut OsFile::create("out.o")?, &exec)?;
 
-// 或先建与格式无关的 Object，再静态链接：
-let obj = builder.build(&exec, &dialects, &ctx, &ssa, ssa.top(), &Aarch64::new().layout())?;
+// 汇编文本，写进内存：
+let mut text = Memory::new();
+AsmText::new(Module::new(&dialects, &ctx, &ssa, ssa.top())).emit(&mut text, &exec)?;
+
+// 静态链接：
 let mut l = Linker::new(Aarch64::new());
-l.add_object("main.o", &obj)?;
-l.link(&mut std::fs::File::create("a.out")?)?;
+l.add_elf("out.o", std::fs::read("out.o")?)?;
+l.emit(&mut OsFile::create("a.out")?, &exec)?;
 ```
 
-错误类型：`ParseError`、`PrintError`、`SsaError`（format）、`PassError`（pass）、`TargetError`（target），都带可直接打印的消息。
+走到这一步，IR 里必须全是机器指令，而且寄存器已经分配好；先跑选指令和寄存器分配。
+
+错误类型：`ParseError`、`PrintError`、`SsaError`（format）、`PassError`（pass）、`TargetError`（target）。
+`SsaError` 没有实现 `std::error::Error`，要用 `?` 转成装箱错误得先自己转换。

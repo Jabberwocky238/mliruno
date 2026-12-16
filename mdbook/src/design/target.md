@@ -1,7 +1,15 @@
 # Target Output and Linking
 
-`mlirtarget` writes IR out as files: ELF executables, `.o` object files, and later EmitC, SPIR-V,
-Mach-O, COFF.
+`mlirtarget` turns IR into artifacts: ELF object files, static ELF executables, assembly text, and code in memory that can
+be called (JIT). Mach-O, COFF, DWARF, EmitC, SPIR-V, PIE and dynamic linking do not exist yet.
+
+Two traits split the work. A `Target` is *what* to write — `ElfObject`, `Linker`, `AsmText`. A `TargetEmitter` is *where* it goes —
+`OsFile` or `Memory`. Any target works with any emitter; the JIT writes an object into `Memory` and loads it from there.
+
+```rust
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }
+pub trait TargetEmitter: Write + Seek {}
+```
 
 ## Containers only
 
@@ -11,7 +19,7 @@ Mach-O, COFF.
   relocations, file and module headers.
 - Output is **streamed** and cooperates with the executor: each function is one task; finished
   functions are written in order with `Executor::execute_ordered` while later ones are still being
-  encoded. The output is `Write + Seek`: a placeholder header is written first and patched at the end.
+  encoded. Emitters can seek: a placeholder header is written first and patched at the end.
 
 ## Object files
 
@@ -22,8 +30,8 @@ Three layers:
   (`Fixups::name`, e.g. `branch26`, `adrp_page21`).
 - **`ObjectBuilder`** — module → `Object`. Each `func.func` with a body is encoded with `print_mc` into
   `.text` and becomes a function symbol; declarations become undefined symbols;
-  `sym_visibility = "private"` is local. Global data comes from the `GlobalData` behavior (table
-  `DataTable`, owned by the builder and extensible); `memref.global` is implemented.
+  the binding follows the op's linkage. Global data comes from the `GlobalData` behavior (table
+  `DataTable`, owned by the builder); `memref.global` and `llvm.mlir.global` are implemented, including thread-locals.
 - **`Layout`** — pointer size, endianness, function alignment and padding, from `ElfArch::layout`.
 
 Architecture differences go through `ElfArch`: machine number, class, endianness, `e_flags`, REL vs.
@@ -39,18 +47,34 @@ Writing is streaming and byte-identical to building an `Object` first and writin
 ```rust
 let mut l = Linker::new(arch);
 l.add_object("main.o", &obj)?;          // an Object built by ObjectBuilder
-l.add_elf("crt1.o", crt1_bytes)?;        // an ELF relocatable file
+l.add_elf("crt1.o", crt1_bytes)?;        // an ELF relocatable file (Vec<u8>)
 l.add_archive("libc.a", &libc_a)?;       // a GNU ar archive
 l.entry("_start");                       // default
-l.link(&mut out)?;                       // out: Write + Seek
+l.emit(&mut OsFile::create("a.out")?, &exec)?;
 ```
 
 - Archive members are pulled on demand until no new undefined strong references appear.
 - Strong beats weak and COMMON; two strong definitions are an error; undefined weak symbols are 0.
 - `.text.*` etc. are merged by name, COMMON goes to `.bss`, GOT relocations get a `.got` slot.
 - Three `PT_LOAD` segments (read-only incl. headers, executable, writable) plus `PT_GNU_STACK`.
-- `LinkArch` covers every relocation musl static linking needs on aarch64, x86-64, i386 and RISC-V.
+- Linker scripts (`Linker::script`): `SECTIONS`, `MEMORY`, `PHDRS`, the common subset of GNU ld.
+- Relaxation (RISC-V calls and addresses, x86-64 GOT loads, aarch64 `adrp`), COMDAT groups, string merging, `.eh_frame` merging.
+- Thread-local storage in static executables, for all four architectures.
+- The relocations musl static linking needs on aarch64, x86-64, i386 and RISC-V are covered.
 
 Validation: `scripts/link-check.sh` links the produced objects with both ld.lld and `Linker`
 (bare `_start`, and `main` against musl's `crt1.o crti.o libc.a crtn.o`) and runs them under
-qemu-user on all four architectures.
+qemu-user on all four architectures. `scripts/link-cmp.py` compares the layout with ld.lld section by section.
+
+## JIT
+
+```rust
+let mut jit = JitEngine::new(Aarch64::new())?;
+jit.add(&object, &exec, &|name| resolve_in_host(name))?;   // `object` is any Target that writes ELF
+let f = jit.function("f");                                 // borrows the engine
+```
+
+- `CodeCache` owns the executable memory: allocation, installing code, invalidation, and collecting retired code. It belongs to
+  the caller; nothing is global.
+- Every function is called through an entry stub, so replacing a function means changing one slot.
+- Tested on macOS arm64. There is no x86 host and no tiering yet.

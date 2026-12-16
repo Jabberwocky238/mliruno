@@ -99,7 +99,8 @@ pub struct FmsubS {
 
 - Aliases (`mov` ↔ `add #0`, `neg`, `cmp`) — in `AsmParse` / `AsmPrint` of the canonical op.
 - Encoding chosen by value (`ldr` scaled vs. `ldur` unscaled), compressed forms, width-dependent
-  scaling, variable-length encodings (x86). Put shared pieces in dialect helper functions.
+  scaling, branches with successors on x86. Put shared pieces in a trait or struct of the dialect. (x86 encodings are described by
+  the strings of the Intel manual instead of `mcfmt`; the x86 dialect interprets them when it is registered.)
 
 ## How to split instructions into ops
 
@@ -108,7 +109,8 @@ pub struct FmsubS {
 - Different operand/result shapes or different semantics are separate ops.
 - Short and long branch forms are separate ops; switching between them is a pass.
 - An ISA extension is enabled by **registering** its ops — there is no feature switch. A 32-bit
-  variant of an ISA is simply a different registration set (e.g. `Riscv::rv32()`).
+  variant of an ISA is a type parameter that registers a different set (`Riscv<Rv32>`, `Riscv<Rv64>`). Width variants of one
+  instruction are one op with a width field, not four ops.
 
 ## The dialect for a target
 
@@ -143,7 +145,7 @@ pub const CALL:   FixupKind = FixupKind(1);
 pub struct MyIsaFixups;
 
 impl Fixups for MyIsaFixups {
-    /// `target` is the resolved address relative to the fixup's PC base; patch `insn`, check the range.
+    /// `target` and `f.insn` are byte addresses from the start of the output; patch `insn`, check the range.
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> { /* ... */ }
     /// Format-independent name; mlirtarget maps it to a relocation type.
     fn name(&self, kind: FixupKind) -> Option<&'static str> {
@@ -157,5 +159,6 @@ which maps the fixup name to a relocation (see [Targets and Containers](targets.
 
 ## Validation
 
-Compare against `llvm-mc` on the same input: `mc --show-encoding` vs.
-`llvm-mc --show-encoding`, and disassembly round trips (`bytes → asm → bytes` must be identical).
+Compare against `llvm-mc` on the same input: `uno-mc --show-encoding` vs.
+`llvm-mc --show-encoding`, and disassembly round trips (`bytes → asm → bytes` must be identical). `scripts/mc/compare.py` does this over LLVM's own test suite. Take expected bytes
+from `llvm-mc`, never from our own output.

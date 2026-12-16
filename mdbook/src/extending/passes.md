@@ -15,15 +15,21 @@ impl Pass for CountOps {
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None: any op
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec)
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec)
         -> Result<(), PassError>
     {
-        let n = ssa.preorder(op).count();
-        let _ = (cx, n);
+        let n = ssa.op(op).preorder().count();
+        println!("{n} ops");
         Ok(())
     }
 }
 ```
+
+Report failures on the op they belong to: `Err(PassError::new(self.name(), "why").at(op))`. `uno-opt` turns that into
+`file:line:col: error: ..`.
+
+If your pass changes one function at a time and never looks at the others, return `true` from `per_function`: the manager then
+groups it with its neighbours and lends each function out only once.
 
 ## Plugging it into a pipeline
 
@@ -55,7 +61,7 @@ exec.split(|s| {
 ```
 
 Use `SsaCfg::lend` / `unlend` (isolated ops) or `fork` / `absorb` (newly built IR) to give each task
-its own `SsaCfg`. Do not introduce locks or atomics.
+its own `SsaCfg`. Do not introduce locks.
 
 ## Pass state and options
 
@@ -68,11 +74,11 @@ its own `SsaCfg`. Do not introduce locks or atomics.
 
 ## Editing the IR
 
-- Typed access: `ssa.get::<T>(op)`, `ssa.is::<T>(op)`.
-- Write back: `ssa.update(op, &t)` (same op) or `ssa.rewrite(op, &t, kind)` (A → B).
-- Create: `ssa.create(name, t.state())` + `ssa.insert(id, At::..)`.
-- Blocks and regions: `create_block`, `insert_block`, `insert_arg`, `blocks`, `regions`, `block_ops`.
-- Uses: `uses`, `replace_all_uses`.
+- Typed access: `ssa.op(op).get::<T>()`, `ssa.op(op).is::<T>()`; use `is` when you only ask which op it is.
+- Write back: `ssa.op_mut(op).update(&t)` (same op) or `.rewrite(&t, kind)` (A → B).
+- Create: `cx.dialects().create_op(ssa, &t, At::..)`.
+- Blocks and regions: `ssa.block(b).ops()`, `.args()`, `.preds()`, `ssa.region(r).blocks()`, `ssa.region_mut(r).add_block()`.
+- Uses: `ssa.value(v).uses()`, `ssa.value_mut(v).replace_all_uses(new)`.
 - For pattern-style transforms, prefer a `Rule` registered into `Canonicalize` or your own driver on
   top of `Rewriter`.
 
@@ -81,7 +87,8 @@ its own `SsaCfg`. Do not introduce locks or atomics.
 Conversions (`arith_to_llvm`, `scf_to_cf`, `llvm_to_riscv` …) are passes too. The convention in
 mliruno is one file per source → target pair in `passes/conversions/`, named `<Src>To<Dst>` (e.g.
 `ArithToLlvm`). A conversion folds source ops first, then rewrites each op into target ops through
-their structs. Instruction selection for a new ISA (`llvm → myisa`) is written the same way.
+their structs. Instruction selection for the built-in targets shares one driver and one description per source op
+(`behaviors/select/`); that layer is internal, so an out-of-tree ISA writes its selection as an ordinary conversion.
 
 ## Making the pass available in a tool
 

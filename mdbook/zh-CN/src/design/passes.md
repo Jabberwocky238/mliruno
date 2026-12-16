@@ -10,6 +10,7 @@
 pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // 例如 Some("func.func")
+    fn per_function(&self) -> bool { false }    // 只改单个函数内部
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec)
         -> Result<(), PassError>;
 }
@@ -34,6 +35,7 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
   **直接子 op** 中名为 `anchor` 的每一个运行 `inner`。
 - 这些 op 经 `SsaCfg::lend` 借出成独立 IR，由执行器并行处理，完成后 `unlend` 归还，id 不变。
 - 并行处理的 op 必须与外界隔离（没有 operand、result、successor，不引用外部的值），否则报错。
+- 相邻的声明了 `per_function` 的 pass 会成组：每个函数只借出一次，跑完整组再归还。
 - 只有一个 op 或执行器是单线程时不借出，原地运行（借出的开销是 O(函数大小)）。
 - 流水线可以在运行时按名字组装（`Vec<Box<dyn Pass>>`），`uno-opt` 的 `--pass-pipeline` 就是这样做的。
 
@@ -43,23 +45,37 @@ trait 位回答"op 有没有 X"。op **怎么**做某件事是*行为*，在 `ml
 
 | 行为 | Rust trait | 表 | 使用者 |
 | --- | --- | --- | --- |
-| 副作用 | `Effects` | `EffectsTable` | DCE、CSE、canonicalize |
 | 常量折叠 | `Fold` / `Materialize` | `FoldTable` | canonicalize、转换 |
 | 跳转 operand | `Branch` | `BranchTable` | region 化简、CFG pass |
 | region 控制流 | `RegionBranch` | `RegionBranchTable` | canonicalize、数据流 |
 | 内存槽提升 | `Allocation` / `SlotAccess` | `PromoteTable` | mem2reg |
-| 改写规则 | `Rule` | `RuleTable` | canonicalize |
+| 缓冲化 | `Bufferize` | `BufferizeTable` | one-shot-bufferize |
+| 改写规则 | `Rule` | `RuleTable` | canonicalize、instcombine、各种转换 |
+| 选指令 | `Select` | （固定列表，内部用） | `convert-llvm-to-*` |
 
 模式总是一样的：
 
 - 行为是为**具体 op 结构体**实现的 Rust trait。op 结构体（在 `mlirformat`）不知道自己有哪些行为。
 - 表把完整 op 名映射到实现。注册时就知道具体类型 `T`，查询时直接调 `T` 的实现——没有向下转型。
-- 表**归使用它的 pass 实例所有**（`TrivialDeadCodeElimination` 持有一张 `EffectsTable`；`Canonicalize` 持有整套 `Behaviors` 加一张
-  `RuleTable`）。扩展往 pass 的表里登记 op：`dce.effects_mut().add::<MyOp>()`。
-- 上游实现按方言分文件，各有一个登记函数；每张表的 `upstream()` 把它们全部登记进去。
+- 表**归使用它的 pass 实例所有**（`Canonicalize` 持有整套 `Behaviors` 加一张 `RuleTable`）。
+  扩展往 pass 的表里登记 op：`canonicalize.behaviors_mut().fold_mut().add::<MyOp>()`。
+- 实现按方言分文件；每张表的 `upstream()` 把它们全部登记进去。
+- 只有一个 op 才有的处理，写成那个 op 的方法，不做成行为。
 
-以副作用为例的查询顺序：先看 trait 位（`NoMemoryEffect` → 没有，`HasRecursiveMemoryEffects` → 合并内部 op），再查表，
-最后按最坏情况处理。
+## 访存
+
+只有一个来源：op 定义。`traits(..)` 里写 `Reads(addr, value)`、`Writes(..)`、`ReadsBytes(addr, len)`、`Allocates(result)`、`Frees(x)`、
+`ReadsAny`、`Ordered(..)` 等；这样写不出来的 op 手写 `MemAccess`。pass 向注册表（`Dialects`）查询，次序是：`NoMemoryEffect` → 没有；
+声明了 → 声明的那些；`HasRecursiveMemoryEffects` → 再加上内部的 op；都没有 → 未知，按"什么都可能碰"处理。
+
+别名层（`mlirpass/src/alias/`）建在它上面：一份数据布局、一种把地址拆成基址加偏移的办法、一份逃逸分析，GVN、LICM、调度和向量化都用它。
+和上游 MLIR 同名的 pass（`cse`、`canonicalize`、`loop-invariant-code-motion`）保持上游语义，更强的版本是单独的 `llvm-*` pass。
+
+## 优化与代码生成
+
+`llvm` 方言有一套 LLVM 式的中端，在 `passes/dialects/llvm/`（SROA、instcombine、GVN、循环优化、约束消除、循环与 SLP 向量化……）。
+之后按目标依次是：选指令（逐个 op 翻译，不做优化）、删多余的扩展、调度、寄存器分配，aarch64 最后还有一遍清理。
+次序写在 `exts/rustc_codegen_mliruno/src/target.rs`。
 
 ## 改写规则
 
@@ -80,10 +96,11 @@ pub trait Rule<'a>: Send + Sync {
 ```text
 mlirpass/src/
   behaviors/<行为>/{mod.rs, <方言>.rs}      定义、注册表、按方言的实现
+  alias/                                    访存查询、数据布局、地址
   passes/manager.rs                         PassManager
-  passes/transforms/{trivial_dce,cse,canonicalize,mem2reg,...}.rs
+  passes/transforms/                        通用变换、调度、寄存器分配
   passes/conversions/<源>_to_<目标>.rs       例如 arith_to_llvm、scf_to_cf、llvm_to_riscv
-  passes/dialects/<方言>/...                 方言专属 pass（计划中）
+  passes/dialects/<方言>/...                 方言专属 pass（llvm 中端在这里）
 ```
 
 结构体用全称（`TrivialDeadCodeElimination`、`CommonSubexpressionElimination`），文件名保留缩写（`cse.rs`）。

@@ -1,93 +1,63 @@
 # 目标与容器
 
-`mlirtarget` 从不编码指令——那是你的 op 经 `MCPrint` 做的事。新目标在容器这一侧需要的是：
+`mlirtarget` 从不编码指令，那是 op 的 `MCPrint` 的事。它写的是指令外面的东西。
 
-1. 把方言的 **fixup 名字**映射成重定位类型；
-2. 目标文件格式的架构参数；
-3. 可选：给内置静态链接器用的链接期重定位填写；
-4. 可选：为你自己定义数据的 op 实现全局数据行为。
+## 新的输出格式
 
-## 1–2. `ElfArch`：目标文件
+实现 `Target`。输入放进结构体，`emit` 只管写：
 
 ```rust
-use mliruno::target::{ElfArch, ElfReloc, Layout, Reloc, TargetError};
+use mliruno::format::Exec;
+use mliruno::target::{Module, Target, TargetEmitter, TargetError};
 
-pub struct MyIsaElf;
+pub struct MyFormat<'i, 'a> { module: Module<'i, 'a> }
 
-impl ElfArch for MyIsaElf {
-    fn machine(&self) -> u16 { 0x1234 }             // e_machine
-    fn class64(&self) -> bool { true }
-    fn function_align(&self) -> u64 { 4 }
-    // 可选：big_endian、flags（e_flags）、os_abi、rela、code_fill、mapping_symbol、layout
-
-    /// 一处 fixup → 一条或多条 ELF 重定位（r_type、r_offset、addend）
-    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
-        // r.fixup 是方言给的 fixup 名字，如 "branch" / "call" / "abs64"
-        /* 查表，构造 ElfReloc */
+impl Target for MyFormat<'_, '_> {
+    fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError> {
+        // 接收执行器，把各函数编码成有序任务，完成一个写一个，
+        // 最后回头修正文件头
+        todo!()
     }
 }
 ```
 
-- **fixup 名字**来自你方言里的 `Fixups::name`（见[机器指令 op](machine-ops.md#fixup)）。名字保持与格式无关（`branch26`、`abs64`）；
-  ELF 映射放在这里，Mach-O 或 COFF 的映射与它并列。
-- `relocs` 决定 `r_offset`（指令起点还是地址字段）与 addend 约定（例如 x86 PC 相对要减去字段到指令末尾的距离）。
-  一处 fixup 可以返回多条重定位（RISC-V 附带 `R_RISCV_RELAX`）。
-- REL（没有 addend 字段）的架构，由写出器把 addend 写进节内容。
-
-然后和内置架构一样写目标文件：
+之后写文件和写内存都能用：
 
 ```rust
-ElfWriter::new(MyIsaElf).write_module(&ObjectBuilder::new(), &exec, &dialects, &ctx, &ssa, ssa.top(), &mut out)?;
+MyFormat { module }.emit(&mut OsFile::create("out.bin")?, &exec)?;
 ```
 
-## 3. `LinkArch`：静态链接
+可以照着 `mlirtarget/src/elf/` 里的 `ElfObject` 写：它对各函数调 `Exec::execute_ordered`，一个函数和它前面的都编好了就立刻写出。
 
-要用 `Linker` 而不是外部链接器生成可执行文件，实现 `LinkArch`（它扩展 `ElfArch`）：
+## 新的目标文件架构
 
-| 方法 | 用途 |
+**目前没法在自己的 crate 里做。** `ElfArch`、`LinkArch` 虽然是公开 trait，但它们要返回的重定位类型 `ElfReloc` 没有公开的构造函数，
+`Linker` 和 `JitEngine` 也只接受内置架构（`Aarch64`、`X86_64`、`I386`、`Riscv`）。`GlobalData` 也一样：它的结果类型 `Global` 在
+`mlirtarget` 外面建不出来。在这一点改好之前，要在 `mlirtarget` 内部添加：
+
+1. `mlirtarget/src/elf/<架构>.rs`：实现 `ElfArch`——机器号、32/64 位、字节序、`e_flags`、函数对齐，以及把一处 fixup 映射成一条或多条重定位的 `relocs`。
+2. `mlirtarget/src/link/<架构>.rs`：要让内置链接器支持它，再实现 `LinkArch`。
+3. 给 `Arch` 加一个变体。
+
+| `LinkArch` 的方法 | 用途 |
 | --- | --- |
 | `page_size`、`base_address` | 段对齐与缺省装载地址 |
 | `uses_got(r_type)` | 哪些重定位需要 `.got` 槽 |
 | `implicit_addend(r_type, data, at)` | 从节内容读 addend（REL） |
-| `hi_value`、`is_lo_part` | 配对的高 / 低位重定位（RISC-V `pcrel_hi20` / `pcrel_lo12`） |
-| `apply(r_type, v, data, at)` | 计算、检查范围、填写 |
+| `hi_value`、`is_lo_part` | 成对的高 / 低位重定位（RISC-V `pcrel_hi20` / `pcrel_lo12`） |
+| `tp_offset`、`tls_got` | 线程局部存储 |
+| `apply(r_type, v, data, at)` | 算值、查范围、回填 |
 
-```rust
-let mut l = Linker::new(MyIsaElf);
-l.add_object("main.o", &obj)?;
-l.add_archive("libc.a", &libc_a)?;
-l.link(&mut std::fs::File::create("a.out")?)?;
-```
+注意：
 
-对同样的输入与 ld.lld 对照，并运行产物（qemu-user 很好用；见仓库里的 `scripts/link-check.sh`）。
+- **fixup 名字**来自方言的 `Fixups::name`（见[机器指令 op](machine-ops.md#fixup)）。名字要与格式无关（`branch26`、`abs64`）；
+  ELF 的映射放在这里，Mach-O 或 COFF 的映射以后和它并列。
+- `relocs` 决定 `r_offset`（指令起点还是地址字段）和 addend 的约定（x86 的 PC 相对要减去字段到指令末尾的距离）。
+- REL（没有 addend 字段）的架构，由写出器把 addend 写进节内容。
+- 用同样的输入和 ld.lld 对照，并运行结果：`scripts/link-check.sh`、`scripts/link-cmp.py`。
 
-## 4. `GlobalData`：定义数据的 op
+## 定义数据的 op
 
-`ObjectBuilder` 把模块顶层的每个 op 变成代码或数据。函数由 `func.func` 处理；其他 op 必须有 `GlobalData` 实现，否则构建失败。
-
-```rust
-use mliruno::target::{Binding, Global, GlobalData, Init, Layout, TargetError};
-
-impl<'a> GlobalData<'a> for MyConstPool {
-    fn global(&self, ssa: &SsaCfg<'a>, op: OpId, layout: &Layout) -> Result<Global, TargetError> {
-        Ok(Global {
-            name: self.sym_name.to_string(),
-            binding: Binding::Local,
-            init: Init::Bytes { bytes: self.bytes(), relocs: Vec::new() },   // 或 Init::Zero(n) / Init::External
-            align: 16,
-            read_only: true,
-            section: None,                        // 自动选 .rodata / .data / .bss
-        })
-    }
-}
-
-let mut builder = ObjectBuilder::new();
-builder.data_mut().add::<MyConstPool>();
-```
-
-只读数据进 `.rodata`，可写的全零数据进 `.bss`，其余进 `.data`。数据里的地址成为 `abs64` / `abs32` 重定位。
-
-## 其他输出格式
-
-新的写出器（Mach-O、COFF、EmitC、SPIR-V）与 `ElfWriter` 并列，消费同一个 `Object` 模型。遵循同样的原则：接收执行器，
-把函数编码成有序任务，用 `execute_ordered` 流式写出，最后回头修正文件头。
+`ObjectBuilder` 把模块顶层的每个 op 变成代码或数据。`func.func` 是代码，`memref.global` 与 `llvm.mlir.global` 是数据，其他一律报错。
+只读数据进 `.rodata`，可写的全零数据进 `.bss`，其余进 `.data`；数据里的地址成为 `abs64` / `abs32` 重定位。
+在自己的 crate 里，先把数据 op 下降成这两种之一。

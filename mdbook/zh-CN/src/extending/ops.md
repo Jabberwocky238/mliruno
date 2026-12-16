@@ -35,31 +35,31 @@ impl MyDspDialect {
 
 ```rust
 // src/dialect/sat_add.rs
-use mliruno::context::{Type, ValueId};
+use mliruno::context::{Ty, ValueId};
 use mliruno::format::mlir;
 
 /// 饱和加：`%r = mydsp.sat_add %a, %b : i16`
 #[mlir::op(
     "mydsp.sat_add",
     format = "$lhs `,` $rhs attr-dict `:` type($result)",
-    traits(IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+    traits(IsCommutative, NoMemoryEffect, SameOperandsAndResultType, AnySignlessInteger(lhs))
 )]
 pub struct SatAdd {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 ```
 
-得到的东西：来自 `format` 的 `IRParse` / `IRPrint`，`Op`（`NAME = "sat_add"`、`DIALECT = "mydsp"`、`TRAITS`、`state()`），
-`TryFrom<&Operation>` 和 `Default`。没写 `asmfmt`/`mcfmt` → 不实现汇编和机器码 trait。
+得到的东西：来自 `format` 的 `IRParse` / `IRPrint`，`Op`（`NAME = "sat_add"`、`DIALECT = "mydsp"`、`TRAITS`、`state()`、`from_op`）
+和 `Default`。没写 `asmfmt`/`mcfmt` → 不实现汇编和机器码 trait。
 
 ### 字段角色
 
 | 字段 | 角色 |
 | --- | --- |
 | `ValueId` / `Option<ValueId>` / `Vec<ValueId>` | operand：单个 / 可选 / 变长 |
-| `Type<'static>` | 结果（它的类型） |
+| `Ty` / `Option<Ty>` / `Vec<Ty>` | 结果：单个 / 可选 / 变长（它的类型） |
 | `#[dtype] rd: Gpr`（寄存器类型） | 类型是寄存器的结果 |
 | `#[dtype(reg = Gpr)] rs: ValueId` | 值类型必须是寄存器类 `Gpr` 的 operand |
 | `#[dtype(reg = Frm, when = rm)] frm: Option<ValueId>` | 只在 `rm` 要求时出现的 operand（隐式 operand） |
@@ -81,12 +81,23 @@ pub struct SatAdd {
 
 确实表达不了的 op，就为它手写 `IRParse` / `IRPrint`，共用片段放方言辅助函数。刻意不提供通用的 custom 指令回调。
 
+### 约束
+
+约束写在 `traits(..)` 里，名字和报错文字同 MLIR 的 ODS：
+
+- 类型：`I32(x)`、`AnyMemRef(m)`、`AnyTypeOf<(I32, F32)>(x)`、`VectorOfLengthAndType<3, I32>(v)`；
+- 属性：`I32Attr(m)`、`ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`；
+- 多个字段：`AllTypesMatch(a, b)`、`SameOperandsAndResultType`、`HasParent(FuncOp)`。
+
+其余的写一个标记结构体实现 `mlirformat::Constraint`。检查只在要求时才跑：代码里调 `dialects.verify(&ctx, &ssa, op)`，
+`uno-opt` 用 `--verify`。
+
 ### 枚举属性
 
 ```rust
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[cases(dialect = "mydsp.round")]
-pub enum Round { #[default] Nearest, Zero, Up, Down }
+pub enum Round { Nearest, Zero, Up, Down }   // 第一个是缺省值
 ```
 
 `#[derive(mlir::Cases)]` 让枚举可以作为属性字段；`#[cases(int = ..)]` 改为按整数存放。
@@ -96,18 +107,18 @@ pub enum Round { #[default] Nearest, Zero, Up, Down }
 一律经结构体：
 
 ```rust
-use mliruno::context::Op as _;
 use mliruno::format::At;
 
-let add = SatAdd { lhs: a, rhs: b, result: i16.clone() };
-let id = ssa.create("mydsp.sat_add", add.state());   // Op::state() 排布 operation
-ssa.insert(id, At::Before(user));                    // 规则里用 rw.create(&add, before)
+let i16 = ssa.value(a).ty();                         // 已有值的类型
+let result = ssa.interners().legacy_ty(i16);         // 它的句柄（所有 op 都改用 Ty 之后，这个名字会去掉）
+let add = SatAdd { lhs: a, rhs: b, result, ..Default::default() };
+let id = dialects.create_op(&mut ssa, &add, At::Before(user));   // 规则里用 rw.create(&add, before)
 
-if let Some(mut s) = ssa.get::<SatAdd>(id) {
+if let Some(mut s) = ssa.op(id).get::<SatAdd>() {
     s.rhs = c;
-    ssa.update(id, &s)?;                         // 原地
+    ssa.op_mut(id).update(&s)?;                      // 原地
 }
-ssa.rewrite(id, &MulAcc { .. }, dialects.kind_of("mydsp.mulacc"))?;  // 换成 A → B
+ssa.op_mut(id).rewrite(&MulAcc { .. }, dialects.kind_of("mydsp.mulacc"))?;  // 换成 A → B
 ```
 
 > 在 pass 里优先用 `Rewriter`（见[行为与改写规则](behaviors.md)）；它会记下改动，让驱动重新查看受影响的 op。
