@@ -53,6 +53,8 @@ struct RotateExp {
     switch1: bool,
     /// MLIRUNO_EXP_LOADCARRY：上一圈读过的元素沿回边带过来（[`carry_loads`]）
     loadcarry: bool,
+    /// MLIRUNO_EXP_ROTMULTI：多条回边先合成一个回边块再转（[`LoopRotate::merge_latches`]）
+    rotmulti: bool,
 }
 
 impl Default for LoopRotate {
@@ -65,7 +67,7 @@ impl LoopRotate {
     /// 同 [`LoopRotate::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
     pub fn with_flags(flags: &[&str]) -> Self {
         let on = |n: &str| std::env::var_os(n).is_some() || flags.contains(&n);
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY"), rotmulti: on("MLIRUNO_EXP_ROTMULTI") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -1101,8 +1103,52 @@ impl LoopRotate {
         false
     }
 
+    /// 多条回边（每条都是对头的唯一一个去向）合成一个只有 `br H(参数)` 的回边块 M，各回边改跳 M、实参不变（同 LLVM
+    /// LoopSimplify 的单回边形式）；下一轮按单回边转。只在转得动的形状上做：从外只有一个只跳 H 的 `llvm.br` 进头，
+    /// 头以一边在循环里、一边在外的 `llvm.cond_br` 结束，循环里那边只有头一个前驱。serde_json 转义扫描（找到转义字符写完
+    /// 接着扫的两条回边 + 正常的一条）原来没转：每字节头里判断一次、回边再跳一次
+    fn merge_latches(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+        if l.latches.len() < 2 || l.latches.contains(&l.header) {
+            return false;
+        }
+        let Some(entering) = l.entering(cfg) else { return false };
+        let hb = cfg.blocks[l.header];
+        let pb = cfg.blocks[entering];
+        if !ssa.block(pb).last_op().and_then(|t| ssa.op(t).get::<llvm::BrOp>()).is_some_and(|br| br.dest == hb) {
+            return false;
+        }
+        let Some(cond) = ssa.block(hb).last_op().and_then(|t| ssa.op(t).get::<llvm::CondBrOp>()) else { return false };
+        let inl = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
+        let body = match (inl(cond.true_dest), inl(cond.false_dest)) {
+            (true, false) => cond.true_dest,
+            (false, true) => cond.false_dest,
+            _ => return false,
+        };
+        if cfg.index(body).is_none_or(|bi| cfg.preds[bi] != [l.header]) {
+            return false;
+        }
+        let mut edges = Vec::new();
+        for &lt in &l.latches {
+            let Some((t, i, _)) = edge_operands(ssa, &self.branches, cfg.blocks[lt], hb) else { return false };
+            edges.push((t, i));
+        }
+        let tys: Vec<_> = ssa.block(hb).args().iter().map(|&a| ssa.value(a).ty_id()).collect();
+        let nb = ssa.region_mut(r).add_block();
+        let args: Vec<ValueId> = tys.into_iter().map(|t| ssa.block_mut(nb).add_arg(t, None)).collect();
+        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: hb, dest_operands: args, ..Default::default() }, At::End(nb));
+        for (t, i) in edges {
+            ssa.op_mut(t).set_successor(i, nb);
+        }
+        // 放在区域里最后一个回边块后面
+        let order = ssa.region(r).blocks().to_vec();
+        if let Some(p) = l.latches.iter().filter_map(|&lt| order.iter().position(|&b| b == cfg.blocks[lt])).max() {
+            ssa.block_mut(nb).move_to(r, p + 1);
+        }
+        true
+    }
+
     fn try_rotate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-        let [latch] = l.latches[..] else { return false };
+        let [latch] = l.latches[..] else { return self.exp.rotmulti && self.merge_latches(cx, ssa, r, cfg, l) };
         if latch == l.header {
             return false;
         }
@@ -1380,6 +1426,43 @@ llvm.func @f(%p0: !llvm.ptr) {
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("[-8]"), "出口用 q - 8：{got}");
         assert!(!got.contains("inbounds|nuw %3[-8]") && !got.lines().any(|l| l.contains("[-8]") && l.contains("nuw")), "负偏移不带 nuw：{got}");
+    }
+
+    /// 两条回边（MLIRUNO_EXP_ROTMULTI）：先合成一个回边块，再转：头里的判断复制到入口与回边上
+    #[test]
+    fn rotate_multi_latch() {
+        let src = r#"llvm.func @g(i64) -> i64
+llvm.func @f(%n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  %c = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %c, ^bb2, ^bb3
+^bb2:
+  %x = llvm.call @g(%i) : (i64) -> i64
+  %i2 = llvm.add %i, %c1 : i64
+  %z = llvm.icmp "eq" %x, %c0 : i64
+  llvm.cond_br %z, ^bb1(%i2 : i64), ^bb4
+^bb3:
+  llvm.return %i : i64
+^bb4:
+  %y = llvm.call @g(%x) : (i64) -> i64
+  llvm.br ^bb1(%y : i64)
+}
+"#;
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(LoopRotate::with_flags(&["MLIRUNO_EXP_ROTMULTI"])).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        assert_eq!(got.matches("llvm.icmp \"ult\"").count(), 2, "头里的判断复制到入口与合成的回边块上：{got}");
+        // 不开开关不转
+        let off = run(src);
+        assert_eq!(off.matches("llvm.icmp \"ult\"").count(), 1, "{off}");
     }
 
     #[test]
