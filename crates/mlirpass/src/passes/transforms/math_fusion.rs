@@ -88,7 +88,7 @@ impl<'a> Rule<'a> for UpliftFma {
         if mul & CONTRACT == 0 {
             return false;
         }
-        rw.replace_with(op, &math::FmaOp { a: m.lhs, b: m.rhs, c, fastmath: fastmath(add & mul), result: r.result.clone(), ..Default::default() })
+        rw.replace_with(op, &math::FmaOp { a: m.lhs, b: m.rhs, c, fastmath: fastmath(add & mul), result: rw.ssa().interners().legacy_ty(&r.result), ..Default::default() })
     }
 }
 
@@ -132,7 +132,9 @@ impl<'a> Rule<'a> for SincosFusion {
         let sin_at = ops.iter().position(|&o| o == op);
         let cos_at = ops.iter().position(|&o| o == cos);
         let first = if sin_at < cos_at { op } else { cos };
-        let s = rw.create(&math::SincosOp { operand: r.operand, fastmath: r.fastmath.clone(), sin: r.result.clone(), cos: r.result.clone(), ..Default::default() }, first);
+        let sin_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let cos_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let s = rw.create(&math::SincosOp { operand: r.operand, fastmath: r.fastmath.clone(), sin: sin_ty, cos: cos_ty, ..Default::default() }, first);
         let (sv, cv) = (rw.ssa().op(s).result(0), rw.ssa().op(s).result(1));
         rw.replace(op, &[sv]);
         rw.replace(cos, &[cv]);

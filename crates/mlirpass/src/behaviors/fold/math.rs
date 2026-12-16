@@ -122,153 +122,153 @@ fn exact(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: fn(f64) -> f64) -
 }
 
 impl<'a> Fold<'a> for math::AcosOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::acos, libm::acosf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::acos, libm::acosf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AcoshOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::acosh, libm::acoshf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::acosh, libm::acoshf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AsinOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::asin, libm::asinf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::asin, libm::asinf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AsinhOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::asinh, libm::asinhf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::asinh, libm::asinhf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AtanOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::atan, libm::atanf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::atan, libm::atanf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AtanhOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::atanh, libm::atanhf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::atanh, libm::atanhf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::CbrtOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::cbrt, libm::cbrtf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::cbrt, libm::cbrtf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::CosOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::cos, libm::cosf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::cos, libm::cosf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::CoshOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::cosh, libm::coshf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::cosh, libm::coshf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::SinOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::sin, libm::sinf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::sin, libm::sinf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::SinhOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::sinh, libm::sinhf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::sinh, libm::sinhf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::ErfOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::erf, libm::erff, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::erf, libm::erff, never)
     }
 }
 
 impl<'a> Fold<'a> for math::ErfcOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::erfc, libm::erfcf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::erfc, libm::erfcf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::LogOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::log, libm::logf, negative)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log, libm::logf, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::Log2Op {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::log2, libm::log2f, negative)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log2, libm::log2f, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::Log10Op {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::log10, libm::log10f, negative)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log10, libm::log10f, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::SqrtOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::sqrt, libm::sqrtf, negative)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::sqrt, libm::sqrtf, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::ExpOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::exp, libm::expf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::exp, libm::expf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::Exp2Op {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::exp2, libm::exp2f, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::exp2, libm::exp2f, never)
     }
 }
 
 impl<'a> Fold<'a> for math::ExpM1Op {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::expm1, libm::expm1f, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::expm1, libm::expm1f, never)
     }
 }
 
 impl<'a> Fold<'a> for math::TanOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::tan, libm::tanf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::tan, libm::tanf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::TanhOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::tanh, libm::tanhf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::tanh, libm::tanhf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::RoundOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::round, libm::roundf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::round, libm::roundf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::TruncOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::trunc, libm::truncf, never)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::trunc, libm::truncf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::Log1pOp {
     /// 1 + x 是负数时不折（在 x 的格式里算）
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, libm::log1p, libm::log1pf, |x| match x.kind {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log1p, libm::log1pf, |x| match x.kind {
             FloatKind::F32 => (x.to_f64() as f32 + 1.0).is_sign_negative(),
             _ => (x.to_f64() + 1.0).is_sign_negative()})
     }
@@ -276,20 +276,20 @@ impl<'a> Fold<'a> for math::Log1pOp {
 
 impl<'a> Fold<'a> for math::RsqrtOp {
     /// 1 / sqrt(x)，除法在 x 的格式里做；负数不折
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, &self.result, |x| 1.0 / libm::sqrt(x), |x| 1.0 / libm::sqrtf(x), negative)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm1(c, ssa.interners().legacy_type(self.result), |x| 1.0 / libm::sqrt(x), |x| 1.0 / libm::sqrtf(x), negative)
     }
 }
 
 impl<'a> Fold<'a> for math::PowFOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm2(c, &self.result, libm::pow, libm::powf)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        libm2(c, ssa.interners().legacy_type(self.result), libm::pow, libm::powf)
     }
 }
 
 impl<'a> Fold<'a> for math::Atan2Op {
     /// 两边都是 0 时得 NaN（任何格式）
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if let (Some(a), Some(b)) = (konst(c, 0), konst(c, 1))
             && a.is_splat()
             && b.is_splat()
@@ -297,9 +297,9 @@ impl<'a> Fold<'a> for math::Atan2Op {
             && x.is_zero()
             && y.is_zero()
         {
-            return filled(Scalar::Float(ApFloat::nan(x.kind)), &self.result);
+            return filled(Scalar::Float(ApFloat::nan(x.kind)), ssa.interners().legacy_type(self.result));
         }
-        binary(c, &self.result, |a, b| {
+        binary(c, ssa.interners().legacy_type(self.result), |a, b| {
             let (x, y) = (a.float()?, b.float()?);
             if x.is_zero() && y.is_zero() {
                 return Some(Scalar::Float(ApFloat::nan(x.kind)));
@@ -313,17 +313,17 @@ impl<'a> Fold<'a> for math::Atan2Op {
 }
 
 impl<'a> Fold<'a> for math::SincosOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let mut sin = libm1(c, &self.sin, libm::sin, libm::sinf, never)?;
-        let cos = libm1(c, &self.cos, libm::cos, libm::cosf, never)?;
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let mut sin = libm1(c, ssa.interners().legacy_type(self.sin), libm::sin, libm::sinf, never)?;
+        let cos = libm1(c, ssa.interners().legacy_type(self.cos), libm::cos, libm::cosf, never)?;
         sin.extend(cos);
         Some(sin)
     }
 }
 
 impl<'a> Fold<'a> for math::AbsF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        unary(c, &self.result, |s| {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        unary(c, ssa.interners().legacy_type(self.result), |s| {
             let x = s.float()?;
             Some(Scalar::Float(if x.is_negative() { x.neg() } else { x }))
         })
@@ -331,8 +331,8 @@ impl<'a> Fold<'a> for math::AbsF {
 }
 
 impl<'a> Fold<'a> for math::CopySignOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        binary(c, &self.result, |a, b| {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        binary(c, ssa.interners().legacy_type(self.result), |a, b| {
             let (x, y) = (a.float()?, b.float()?);
             Some(Scalar::Float(if x.is_negative() != y.is_negative() { x.neg() } else { x }))
         })
@@ -340,26 +340,26 @@ impl<'a> Fold<'a> for math::CopySignOp {
 }
 
 impl<'a> Fold<'a> for math::CeilOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        exact(c, &self.result, f64::ceil)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        exact(c, ssa.interners().legacy_type(self.result), f64::ceil)
     }
 }
 
 impl<'a> Fold<'a> for math::FloorOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        exact(c, &self.result, f64::floor)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        exact(c, ssa.interners().legacy_type(self.result), f64::floor)
     }
 }
 
 impl<'a> Fold<'a> for math::RoundEvenOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        exact(c, &self.result, f64::round_ties_even)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        exact(c, ssa.interners().legacy_type(self.result), f64::round_ties_even)
     }
 }
 
 impl<'a> Fold<'a> for math::AbsIOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        unary(c, &self.result, |s| {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        unary(c, ssa.interners().legacy_type(self.result), |s| {
             let x = s.int()?;
             Some(Scalar::Int(if x.is_negative() { x.neg() } else { x }))
         })
@@ -373,20 +373,20 @@ fn count(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: fn(ApInt) -> u32)
 }
 
 impl<'a> Fold<'a> for math::CountLeadingZerosOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        count(c, &self.result, ApInt::count_leading_zeros)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        count(c, ssa.interners().legacy_type(self.result), ApInt::count_leading_zeros)
     }
 }
 
 impl<'a> Fold<'a> for math::CountTrailingZerosOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        count(c, &self.result, ApInt::count_trailing_zeros)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        count(c, ssa.interners().legacy_type(self.result), ApInt::count_trailing_zeros)
     }
 }
 
 impl<'a> Fold<'a> for math::CtPopOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        count(c, &self.result, ApInt::popcount)
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        count(c, ssa.interners().legacy_type(self.result), ApInt::popcount)
     }
 }
 
@@ -426,15 +426,15 @@ fn ipow(base: ApInt, power: ApInt, w: u32) -> Option<ApInt> {
 }
 
 impl<'a> Fold<'a> for math::IPowIOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = self.result.elem_int_width()?;
-        binary(c, &self.result, |a, b| Some(Scalar::Int(ipow(a.int()?, b.int()?, w)?)))
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let w = ssa.interners().legacy_type(self.result).elem_int_width()?;
+        binary(c, ssa.interners().legacy_type(self.result), |a, b| Some(Scalar::Int(ipow(a.int()?, b.int()?, w)?)))
     }
 }
 
 impl<'a> Fold<'a> for math::FPowIOp {
     /// 指数能精确地表示成底数的格式时，用 pow / powf 算（只 f32 / f64）
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if let Some(p) = poisoned(c, 2) {
             return Some(p);
         }
@@ -459,7 +459,7 @@ impl<'a> Fold<'a> for math::FPowIOp {
             (0..a.ty.element_count()?).map(|i| f(a.at(i), b.at(i))).collect::<Option<Vec<_>>>()?
         };
         attr(Const {
-            ty: self.result.clone(),
+            ty: ssa.interners().legacy_type(self.result).clone(),
             values,
             elements: a.elements})
     }
@@ -475,27 +475,27 @@ fn classify(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl Fn(ApFloa
 }
 
 impl<'a> Fold<'a> for math::IsFiniteOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        classify(c, &self.result, |x| Some(!x.is_nan() && !x.is_inf()))
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        classify(c, ssa.interners().legacy_type(self.result), |x| Some(!x.is_nan() && !x.is_inf()))
     }
 }
 
 impl<'a> Fold<'a> for math::IsInfOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        classify(c, &self.result, |x| Some(x.is_inf()))
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        classify(c, ssa.interners().legacy_type(self.result), |x| Some(x.is_inf()))
     }
 }
 
 impl<'a> Fold<'a> for math::IsNaNOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        classify(c, &self.result, |x| Some(x.is_nan()))
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        classify(c, ssa.interners().legacy_type(self.result), |x| Some(x.is_nan()))
     }
 }
 
 impl<'a> Fold<'a> for math::IsNormalOp {
     /// 有限、非零、不是非规格数（格式不在 `min_normal` 的表里不折）
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        classify(c, &self.result, |x| {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        classify(c, ssa.interners().legacy_type(self.result), |x| {
             let min = min_normal(x.kind)?;
             let f = x.to_f64();
             Some(f.is_finite() && f.abs() >= min)

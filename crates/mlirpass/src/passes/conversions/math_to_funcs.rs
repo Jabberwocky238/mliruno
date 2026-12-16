@@ -86,7 +86,7 @@ impl MathToFuncs {
         if self.convert_ctlz
             && let Some(x) = ssa.op(o).get::<math::CountLeadingZerosOp>()
         {
-            let t = elem(&x.result);
+            let t = elem(ssa.interners().legacy_type(x.result));
             if !matches!(t, Type::Integer { .. }) {
                 return None;
             }

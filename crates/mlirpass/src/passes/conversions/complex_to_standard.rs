@@ -214,67 +214,67 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(a);
-        self.v(&math::FmaOp { a, b, c, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::FmaOp { a, b, c, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn absf(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::AbsF { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::AbsF { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn exp(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::ExpOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn expm1(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpM1Op { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::ExpM1Op { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn log(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::LogOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::LogOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn log1p(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::Log1pOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::Log1pOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn sqrt(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SqrtOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::SqrtOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn rsqrt(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::RsqrtOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::RsqrtOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn sin(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SinOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::SinOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cos(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::CosOp { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::CosOp { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn atan2(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::Atan2Op { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::Atan2Op { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn powf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::PowFOp { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::PowFOp { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn copysign(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::CopySignOp { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&math::CopySignOp { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {

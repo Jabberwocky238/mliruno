@@ -9,5 +9,5 @@ pub struct RsqrtOp {
     pub operand: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

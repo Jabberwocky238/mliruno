@@ -10,5 +10,5 @@ pub struct IsNormalOp {
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
     #[dtype(i1 = operand)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

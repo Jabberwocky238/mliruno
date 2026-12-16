@@ -224,22 +224,22 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn exp(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::ExpOp { operand, result, ..Default::default() })
+        self.v(&math::ExpOp { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn log(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::LogOp { operand, result, ..Default::default() })
+        self.v(&math::LogOp { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn sqrt(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&math::SqrtOp { operand, result, ..Default::default() })
+        self.v(&math::SqrtOp { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn copysign(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&math::CopySignOp { lhs, rhs, result, ..Default::default() })
+        self.v(&math::CopySignOp { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -405,8 +405,8 @@ impl<'a> Rule<'a> for Tan {
         let x = r.operand;
         let mut e = Emit::new(rw, op);
         let ty = e.ty(x);
-        let sin = e.v(&math::SinOp { operand: x, result: ty.clone(), ..Default::default() });
-        let cos = e.v(&math::CosOp { operand: x, result: ty, ..Default::default() });
+        let sin = e.v(&math::SinOp { operand: x, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+        let cos = e.v(&math::CosOp { operand: x, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         let div = e.divf(sin, cos);
         e.done(div)
     }
@@ -420,7 +420,7 @@ fn inverse_hyperbolic(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, c: f64) -
         return false;
     }
     let k = e.fconst(&ty, c, Some(x));
-    let fma = e.v(&math::FmaOp { a: x, b: x, c: k, result: ty, ..Default::default() });
+    let fma = e.v(&math::FmaOp { a: x, b: x, c: k, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
     let sqrt = e.sqrt(fma);
     let add = e.addf(x, sqrt);
     let res = e.log(add);
@@ -479,8 +479,8 @@ impl<'a> Rule<'a> for Fma {
     type Root = math::FmaOp;
 
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
         let mut e = Emit::new(rw, op);
-        let result = r.result.clone();
         let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result: result.clone(), ..Default::default() });
         let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result, ..Default::default() });
         e.done(add)
@@ -537,7 +537,7 @@ impl<'a> Rule<'a> for FPowI {
         let ty = e.ty(base);
         let Some(n) = n else {
             let fp = e.v(&arith::SIToFP { input: power, out: ty.clone(), ..Default::default() });
-            let res = e.v(&math::PowFOp { lhs: base, rhs: fp, result: ty, ..Default::default() });
+            let res = e.v(&math::PowFOp { lhs: base, rhs: fp, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             return e.done(res);
         };
         if dynamic(&ty) {
@@ -609,7 +609,7 @@ impl<'a> Rule<'a> for PowF {
                 return e.done(sqrt);
             }
             if v == -0.5 {
-                let rsqrt = e.v(&math::RsqrtOp { operand: a, result: ty, ..Default::default() });
+                let rsqrt = e.v(&math::RsqrtOp { operand: a, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
                 return e.done(rsqrt);
             }
             if v == 2.0 {
@@ -757,7 +757,7 @@ impl<'a> Rule<'a> for RoundEven {
         let exp_mask = e.iconst(&ity, ((1u64 << exp_width) - 1) as i64, Some(x));
 
         let bits = e.bitcast(x, ity.clone());
-        let round = e.v(&math::RoundOp { operand: x, result: ty.clone(), ..Default::default() });
+        let round = e.v(&math::RoundOp { operand: x, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         let round_bits = e.bitcast(round, ity);
 
         let s = e.shrui(bits, c23);
@@ -831,7 +831,7 @@ impl<'a> Rule<'a> for ClampF {
 
     fn rewrite(&self, r: &math::ClampFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, op);
-        let result = r.result.clone();
+        let result = e.rw.ssa().interners().legacy_type(r.result).clone();
         let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath.clone(), result: result.clone(), ..Default::default() });
         let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath.clone(), result, ..Default::default() });
         e.done(max)
