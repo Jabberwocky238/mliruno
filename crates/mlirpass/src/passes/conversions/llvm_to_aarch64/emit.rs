@@ -439,9 +439,9 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             let z = self.zero();
             return self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: u });
         }
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_LI2）：movz / movn + movk 要 3 条以上时，照 LLVM AArch64ExpandImm 再试两种
-        // 两条式（json skip_to_escape 的 SWAR 掩码 4 条 → 2 条）
-        if self.x.li2 && zeros.max(ones) < 2 {
+        // movz / movn + movk 要 3 条以上时，照 LLVM AArch64ExpandImm 再试两种两条式（json skip_to_escape 的 SWAR 掩码
+        // 4 条 → 2 条；原 LI2，第十三轮转默认）
+        if zeros.max(ones) < 2 {
             if let Some((x, hw)) = orr_movk(u) {
                 let z = self.zero();
                 let r = self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: x });
@@ -763,22 +763,10 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     const JUMP_TABLE: bool = true;
 
-    /// 下标拷进 x16、x17 占住（`movz #0`），`br_table`
+    /// `br_table`：下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏（同 LLVM 的
+    /// JumpTableDest16 用任意寄存器的下标；原 JTFREE，第十三轮转默认，不再把下标拷进 x16、`movz x17, #0`）
     fn jump_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
-        // 下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏：省下标拷进 x16 和 `movz x17, #0`
-        // 两条（同 LLVM 的 JumpTableDest16 用任意寄存器的下标）。试验开关（验证中，默认关，MLIRUNO_EXP_JTFREE；原来是常量，
-        // 之前那轮 JTFREE 的 A/B 其实没打开它）
-        let free = self.x.jtfree;
-        let rw = &mut *self.rw;
-        if free {
-            rw.create_at(&aarch64::BrTable { index, scratch: index, targets, ..Default::default() }, at);
-            return;
-        }
-        let i = rw.create_at(&aarch64::AddImm { rn: index, rd: Gpr::x(aarch64::BrTable::INDEX), imm: Lo12::Imm(0), lsl12: false }, at);
-        let index = rw.ssa().op(i).result(0);
-        let s = rw.create_at(&aarch64::Movz { rd: Gpr::x(aarch64::BrTable::SCRATCH), imm16: 0, hw: 0 }, at);
-        let scratch = rw.ssa().op(s).result(0);
-        rw.create_at(&aarch64::BrTable { index, scratch, targets, ..Default::default() }, at);
+        self.rw.create_at(&aarch64::BrTable { index, scratch: index, targets, ..Default::default() }, at);
     }
 
     /// `subs xzr, v, k` / `subs xzr, v, #k` / `adds xzr, v, #-k`
@@ -929,48 +917,6 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        // 试验开关（验证中，默认关；要与 TSTAND 同开才见效）：一边是只给这里用的 `(~x) & #K`：`(y & ~x) & #K` = `bic` 再
-        // `and #K`，省掉取反；随后的 `cmp #0` 由 TSTAND 合成 `ands`（serde_json skip_to_escape 的 SWAR 环：
-        // `mvn; and #0x8080…; and; cmp #0` → `bic; ands #0x8080…`，同 LLVM）
-        if self.x.bicand2 {
-            let wide = W::BITS == 64;
-            // 使用者个数，不算已经没人用的类型转换（留给还没转换的使用者备着的，那些使用者已经转换完了）
-            let live = |ssa: &mlirformat::SsaCfg<'_>, v: ValueId| {
-                ssa.value(v)
-                    .uses()
-                    .iter()
-                    .filter(|u| {
-                        let o = ssa.op(u.op);
-                        !(o.is::<mlirformat::dialects::builtin::UnrealizedConversionCast>() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
-                    })
-                    .count()
-            };
-            for (p, q) in [(a, b), (b, a)] {
-                let ssa = self.rw.ssa();
-                // 取反：`orn x, zr, y` 或 `eor x, y, 全 1`
-                let not_of = |v: ValueId| -> Option<ValueId> {
-                    if live(ssa, v) != 1 {
-                        return None;
-                    }
-                    if let Some(o) = ssa.value(v).defining::<aarch64::OrnShift>()
-                        && o.amount == 0 && o.rd.num.is_none() && o.rd.wide == wide && self.is_zero_reg(o.rn)
-                    {
-                        return Some(o.rm);
-                    }
-                    let x = ssa.value(v).defining::<aarch64::EorShift>()?;
-                    (x.amount == 0 && x.rd.num.is_none() && x.rd.wide == wide && self.is_ones(x.rm)).then_some(x.rn)
-                };
-                if live(ssa, p) == 1
-                    && let Some(ai) = ssa.value(p).defining::<aarch64::AndImm>()
-                    && ai.rd.num.is_none()
-                    && ai.rd.wide == wide
-                    && let Some(x) = not_of(ai.rn)
-                {
-                    let t = self.v(&aarch64::BicShift { rn: q, rm: x, rd: self.xv(), shift: 0, amount: 0 });
-                    return self.and_imm(t, ai.imm);
-                }
-            }
-        }
         if let Some(x) = self.inverted(b) {
             return self.v(&aarch64::BicShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }

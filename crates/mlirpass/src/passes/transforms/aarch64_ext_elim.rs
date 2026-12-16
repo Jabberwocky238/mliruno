@@ -30,7 +30,6 @@ struct Exp {
     zrop: bool,
     subscmp: bool,
     subscmpx: bool,
-    tstand: bool,
     frameoff: bool,
     prepair: bool,
     csetrt: bool,
@@ -48,7 +47,6 @@ impl Exp {
             zrop: on("MLIRUNO_EXP_ZROP"),
             subscmp: on("MLIRUNO_EXP_SUBSCMP"),
             subscmpx: on("MLIRUNO_EXP_SUBSCMPX"),
-            tstand: on("MLIRUNO_EXP_TSTAND"),
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
             prepair: on("MLIRUNO_EXP_PREPAIR"),
             csetrt: on("MLIRUNO_EXP_CSETRT"),
@@ -91,10 +89,6 @@ impl Pass for Aarch64ExtElim {
             // 试验开关（验证中，默认关）
             if self.exp.subscmp {
                 sub_with_cmp(ssa, region, cx.dialects(), self.exp.subscmpx);
-            }
-            // 试验开关（验证中，默认关）
-            if self.exp.tstand {
-                tst_and(ssa, region, cx.dialects());
             }
             // 试验开关（验证中，默认关，MLIRUNO_EXP_INSSPLIT）
             if self.exp.inssplit {
@@ -397,67 +391,6 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
             ssa.value_mut(cf).replace_all_uses(f);
             ssa.op_mut(s).erase();
             ssa.op_mut(c).erase();
-        }
-    }
-}
-
-/// `r = and a, #imm` …… `cmp r, #0`（`subs zr, r, #0` 或 `subs zr, r, zr`），标志只给看 Z / N 的条件码（eq / ne / mi / pl /
-/// ge / lt / gt / le：V 两边都是 0，C 不同）用：比较换成 `tst a, #imm`（`ands zr, a, #imm`），`and` 没人用了就删。ryu format64
-/// 的 128 位变量移位每次都 `cmp x12, xzr`（`x12 = x5 & 64`），三处比较各换一条 `tst`，省掉 `and` 和它占的寄存器
-#[inline(never)]
-fn tst_and(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
-    use mlirformat::dialects::aarch64::{AndImm, AndsImm, BCond, Csel, Csinc, Csinv, Csneg, SubsImm, SubsShift};
-    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
-    for b in ssa.region(region).blocks().to_vec() {
-        for c in ssa.block(b).ops().collect::<Vec<_>>() {
-            if !ssa.op(c).exists() {
-                continue;
-            }
-            // （被比较的 r，比较的结果寄存器）
-            let (r, rd) = if let Some(x) = ssa.op(c).get::<SubsImm>() {
-                if x.imm12 != 0 || x.lsl12 {
-                    continue;
-                }
-                (x.rn, x.rd)
-            } else if let Some(x) = ssa.op(c).get::<SubsShift>() {
-                if !zr(ssa, x.rm) || x.amount != 0 {
-                    continue;
-                }
-                (x.rn, x.rd)
-            } else {
-                continue;
-            };
-            if rd.num != Some(31) || ssa.value(ssa.op(c).result(0)).has_uses() {
-                continue;
-            }
-            let Some(a) = ssa.value(r).defining::<AndImm>() else { continue };
-            if a.rd.num.is_some() || a.rd.wide != rd.wide {
-                continue;
-            }
-            let flags = ssa.op(c).result(1);
-            let zn = |k: u8| matches!(k, 0 | 1 | 4 | 5 | 10 | 11 | 12 | 13);
-            let ok = ssa.value(flags).has_uses()
-                && ssa.value(flags).uses().iter().all(|u| {
-                    let o = ssa.op(u.op);
-                    o.get::<BCond>().is_some_and(|x| zn(x.cond.0))
-                        || o.get::<Csel>().is_some_and(|x| zn(x.cond.0))
-                        || o.get::<Csinc>().is_some_and(|x| zn(x.cond.0))
-                        || o.get::<Csinv>().is_some_and(|x| zn(x.cond.0))
-                        || o.get::<Csneg>().is_some_and(|x| zn(x.cond.0))
-                });
-            if !ok {
-                continue;
-            }
-            let and_op = ssa.value(r).defining_op();
-            let n = dialects.create_op(ssa, &AndsImm { rn: a.rn, rd, imm: a.imm }, mlirformat::At::Before(c));
-            let f = ssa.op(n).result(1);
-            ssa.value_mut(flags).replace_all_uses(f);
-            ssa.op_mut(c).erase();
-            if let Some(d) = and_op
-                && !ssa.value(r).has_uses()
-            {
-                ssa.op_mut(d).erase();
-            }
         }
     }
 }

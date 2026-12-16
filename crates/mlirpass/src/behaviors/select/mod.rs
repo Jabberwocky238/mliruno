@@ -72,16 +72,12 @@ pub(crate) struct IselExp {
     pub(crate) shamt: bool,
     pub(crate) rorblk: bool,
     pub(crate) argimm: bool,
-    pub(crate) bicand2: bool,
     pub(crate) bfxil: bool,
     pub(crate) selconst: bool,
     pub(crate) tbl2: bool,
     pub(crate) frameoff: bool,
     pub(crate) fselfuse: bool,
     pub(crate) ubfx64: bool,
-    pub(crate) li2: bool,
-    /// MLIRUNO_EXP_JTFREE：跳转表下标不固定 x16（见 aarch64 emit.rs 的 `jump_table`）
-    pub(crate) jtfree: bool,
     /// MLIRUNO_EXP_GEPMADD：aarch64 GEP 下标的非 2 的幂比例用 `madd`（见 emit.rs 的 `gep_index`）
     pub(crate) gepmadd: bool,
 }
@@ -109,15 +105,12 @@ impl IselExp {
             shamt: on("MLIRUNO_EXP_SHAMT"),
             rorblk: on("MLIRUNO_EXP_RORBLK"),
             argimm: on("MLIRUNO_EXP_ARGIMM"),
-            bicand2: on("MLIRUNO_EXP_BICAND2"),
             bfxil: on("MLIRUNO_EXP_BFXIL"),
             selconst: on("MLIRUNO_EXP_SELCONST"),
             tbl2: on("MLIRUNO_EXP_TBL2"),
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
             fselfuse: on("MLIRUNO_EXP_FSELFUSE"),
             ubfx64: on("MLIRUNO_EXP_UBFX64"),
-            li2: on("MLIRUNO_EXP_LI2"),
-            jtfree: on("MLIRUNO_EXP_JTFREE"),
             gepmadd: on("MLIRUNO_EXP_GEPMADD"),
         }
     }
