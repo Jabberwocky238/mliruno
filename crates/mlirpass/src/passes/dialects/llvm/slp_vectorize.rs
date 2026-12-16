@@ -288,7 +288,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
                 for (j, &x) in vs.iter().enumerate() {
                     let pos = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
-                    v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt.clone(), ..Default::default() }, at);
+                    v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at);
                 }
                 v
             }
@@ -299,7 +299,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
                 let vt = vector_ty(&ty, lanes.len() as u64);
                 let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| mlircontext::Attribute::of_int((w / 8) as i128, Type::int(64))));
-                b.value(&llvm::LoadOp { addr: l0.addr, res: vt, alignment: align, ..Default::default() }, At::Before(last))
+                b.value(&llvm::LoadOp { addr: l0.addr, res: b.ssa.interners().legacy_ty(&vt), alignment: align, ..Default::default() }, At::Before(last))
             }
             Node::Phi(_) => unreachable!("块参数组的向量值建树前就填好"),
             Node::Cast { lanes, kid } => {
@@ -307,9 +307,9 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
                 let vt = vector_ty(&ty, lanes.len() as u64);
                 if b.ssa.op(lanes[0]).is::<llvm::ZExtOp>() {
-                    b.value(&llvm::ZExtOp { arg: x, res: vt, ..Default::default() }, at)
+                    b.value(&llvm::ZExtOp { arg: x, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at)
                 } else {
-                    b.value(&llvm::SExtOp { arg: x, res: vt, ..Default::default() }, at)
+                    b.value(&llvm::SExtOp { arg: x, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at)
                 }
             }
             Node::Op { lanes, kids } => {
@@ -561,7 +561,8 @@ fn vectorize_phis<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
     for (gi, j, user) in outside {
         let at = At::Before(user);
         let k = lane(&mut b, j, at);
-        let x = b.value(&llvm::ExtractElementOp { vector: vargs[gi], position: k, res: ety[gi].clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ety[gi]);
+        let x = b.value(&llvm::ExtractElementOp { vector: vargs[gi], position: k, res: h_res, ..Default::default() }, at);
         let old = hargs[groups[gi] + j];
         let n = b.ssa.op(user).operands().len();
         for o in 0..n {
@@ -584,7 +585,7 @@ fn vectorize_phis<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
                     let mut v = b.value(&llvm::PoisonOp { res: vts[gi].clone(), ..Default::default() }, at);
                     for j in 0..vf {
                         let k = lane(&mut b, j, at);
-                        v = b.value(&llvm::InsertElementOp { vector: v, value: ops[g + j], position: k, res: vts[gi].clone(), ..Default::default() }, at);
+                        v = b.value(&llvm::InsertElementOp { vector: v, value: ops[g + j], position: k, res: b.ssa.interners().legacy_ty(&vts[gi]), ..Default::default() }, at);
                     }
                     v
                 })
@@ -684,7 +685,8 @@ fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
             let ety = b.ty(vals[0]);
             for (j, _) in vals.iter().enumerate() {
                 let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
-                let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&ety);
+                let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: h_res, ..Default::default() }, at);
                 b.ssa.op_mut(term).set_operand(i + j, x);
             }
         }
@@ -747,7 +749,8 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
             let Some(first) = first else { continue };
             let at = At::Before(first);
             let k = k64(&mut b, j, at);
-            let e = b.value(&llvm::ExtractElementOp { vector: nv, position: k, res: ety.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ety);
+            let e = b.value(&llvm::ExtractElementOp { vector: nv, position: k, res: h_res, ..Default::default() }, at);
             let here: Vec<(OpId, usize)> = b.ssa.value(a).uses().iter().filter(|u| b.ssa.op(u.op).parent_block() == Some(blk)).map(|u| (u.op, u.index as usize)).collect();
             for (o, idx) in here {
                 b.ssa.op_mut(o).set_operand(idx, e);
@@ -763,7 +766,7 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
             let mut acc = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, pat);
             for j in 0..vf {
                 let k = k64(&mut b, j, pat);
-                acc = b.value(&llvm::InsertElementOp { vector: acc, value: ops[i + j], position: k, res: vt.clone(), ..Default::default() }, pat);
+                acc = b.value(&llvm::InsertElementOp { vector: acc, value: ops[i + j], position: k, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, pat);
             }
             acc
         };

@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, IntoStatic, NamedAttr, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, IntoStatic, NamedAttr, Str, Ty, Type, ValueId};
 
 use super::{UnnamedAddr, Visibility};
 use crate::{Cases, Cursor, ParseError, Printer, SsaCfg};
@@ -378,7 +378,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &SsaCfg<'_>, operands: &[Value
 
 /// 调用的签名 `: (fnptr-type ,)? (args {attrs}) -> results`：给参数（`fnptr` 与 `args`）定类型，
 /// 返回结果类型、参数属性、结果属性
-pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, fnptr: Option<ValueId>, args: &[ValueId]) -> Result<(Vec<Type<'static>>, Option<Attribute<'static>>, Option<Attribute<'static>>), ParseError> {
+pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, fnptr: Option<ValueId>, args: &[ValueId]) -> Result<(Vec<Ty>, Option<Attribute<'static>>, Option<Attribute<'static>>), ParseError> {
     p.expect(":")?;
     if let Some(f) = fnptr {
         let t = p.ty()?.into_static();
@@ -396,18 +396,20 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, f
     for (v, t) in args.iter().zip(&a.types) {
         p.typed(ssa, *v, t.clone());
     }
+    let results = results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
     Ok((results, crate::function::per_value(a.attrs), crate::function::per_value(res_attrs)))
 }
 
 /// ` : (fnptr-type, )?(args {attrs}) -> results`（没有结果写 `-> ()`）
-pub(super) fn print_call_sig(ssa: &SsaCfg<'_>, fnptr: Option<ValueId>, args: &[ValueId], results: &[Type<'_>], arg_attrs: &Option<Attribute<'static>>, res_attrs: &Option<Attribute<'static>>) -> String {
+pub(super) fn print_call_sig(ssa: &SsaCfg<'_>, fnptr: Option<ValueId>, args: &[ValueId], results: &[Ty], arg_attrs: &Option<Attribute<'static>>, res_attrs: &Option<Attribute<'static>>) -> String {
     let mut out = String::from(" : ");
     if let Some(f) = fnptr {
         out.push_str(&alloc::format!("{}, ", ssa.value(f).ty()));
     }
     let ins: Vec<String> = args.iter().enumerate().map(|(i, v)| alloc::format!("{}{}", ssa.value(*v).ty(), crate::function::dict_text(crate::function::dict_at(arg_attrs, i)))).collect();
     out.push_str(&alloc::format!("({})", ins.join(", ")));
-    let rs = crate::function::print_results(results, res_attrs);
+    let results: Vec<Type<'_>> = results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
+    let rs = crate::function::print_results(&results, res_attrs);
     out.push_str(if rs.is_empty() { " -> ()" } else { &rs });
     out
 }

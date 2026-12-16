@@ -94,7 +94,8 @@ where
 }
 
 fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Type<'static>) -> ValueId {
-    make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
+    let h_res = rw.ssa().interners().legacy_ty(&to);
+    make(rw, op, &llvm::BitcastOp { arg: v, res: h_res, ..Default::default() })
 }
 
 /// 标量 / 向量的位宽
@@ -120,20 +121,23 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
         if st != int(sb) {
             src = bitcast(rw, op, src, int(sb));
         }
-        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: int(db), ..Default::default() })]);
+        let h_res = rw.ssa().interners().legacy_ty(&int(db));
+        return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() })]);
     }
     let n = sb.div_ceil(db);
     if n * db != sb {
         if st != int(sb) {
             src = bitcast(rw, op, src, int(sb));
         }
-        src = make(rw, op, &llvm::ZExtOp { arg: src, res: int(n * db), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&int(n * db));
+        src = make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
     }
     let vt = Type::vector(&[i64::from(n)], &[], dst.clone());
     let v = bitcast(rw, op, src, vt);
     Some((0..n).map(|i| {
         let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
-        make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst.clone(), ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&dst);
+        make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: h_res, ..Default::default() })
     }).collect())
 }
 
@@ -152,7 +156,8 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
             if ft != int(fb) {
                 res = bitcast(rw, op, res, int(fb));
             }
-            res = make(rw, op, &llvm::TruncOp { arg: res, res: int(db), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&int(db));
+            res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         }
         if rw.ty_of(res) != *dst {
             res = bitcast(rw, op, res, dst.clone());
@@ -164,11 +169,13 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
     let mut res = make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
         let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
-        res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: vt.clone(), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&vt);
+        res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: h_res, ..Default::default() });
     }
     if n * fb != db {
         res = bitcast(rw, op, res, int(n * fb));
-        res = make(rw, op, &llvm::TruncOp { arg: res, res: int(db), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&int(db));
+        res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         if *dst != int(db) {
             res = bitcast(rw, op, res, dst.clone());
         }

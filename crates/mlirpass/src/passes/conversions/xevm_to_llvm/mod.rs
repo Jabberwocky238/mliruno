@@ -171,7 +171,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Type<'st
         will_return: fa.will_return,
         memory_effects: fa.mem.clone().or_else(|| (fa.no_mem || call_mem).then(no_mem_effects)),
         arg_attrs,
-        result: ret.into_iter().collect(),
+        result: ret.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect(),
         ..Default::default()
     };
     let call = b.op(&c, At::Before(op));

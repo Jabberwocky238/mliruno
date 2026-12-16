@@ -6,7 +6,7 @@ use crate::consts::ConstQuery;
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Type, ValueId};
+use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Ty, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, vector, xegpu, xevm};
 
@@ -140,7 +140,8 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
         let pitch = extract(b, payload, 4, i32t.clone());
         let mut off_w = Conv::ofr(b, &offsets[rank - 1], &i32t, at);
         let off_h = Conv::ofr(b, &offsets[rank - 2], &i32t, at);
-        let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: ptr_t, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ptr_t);
+        let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: h_res, ..Default::default() }, at);
         let result_ty = b.ssa.interners().legacy_ty(&i32t);
         let mut wb = b.value(&arith::MulI { lhs: w, rhs: ebs, result: result_ty, ..Default::default() }, at);
         let result_ty = b.ssa.interners().legacy_ty(&i32t);
@@ -212,7 +213,8 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     };
     let result_ty = b.ssa.interners().legacy_ty(&i64t);
     let addr = if b.ssa.const_int(byte_off).map(ApInt::signed) == Some(0) { payload } else { b.value(&arith::AddI { lhs: payload, rhs: byte_off, result: result_ty, ..Default::default() }, at) };
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_t, ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&ptr_t);
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
     match kind {
         Kind::Store { val, cc } => {
             let mut src = val;

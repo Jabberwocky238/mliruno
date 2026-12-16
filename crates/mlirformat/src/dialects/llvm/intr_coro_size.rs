@@ -6,5 +6,5 @@ use super::*;
     traits(LLVM_Type(res))
 )]
 pub struct CoroSizeOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -182,7 +182,7 @@ impl Em<'_, '_, '_> {
     }
 
     fn bc(&mut self, v: ValueId, res: Type<'static>) -> ValueId {
-        self.put(&llvm::BitcastOp { arg: v, res, ..Default::default() })
+        self.put(&llvm::BitcastOp { arg: v, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() })
     }
 
     fn undef(&mut self, res: Type<'static>) -> ValueId {
@@ -193,12 +193,12 @@ impl Em<'_, '_, '_> {
     fn get(&mut self, vec: ValueId, idx: i64) -> ValueId {
         let c = self.c64(idx);
         let res = self.b.ty(vec).element_type().clone().into_static();
-        self.put(&llvm::ExtractElementOp { vector: vec, position: c, res, ..Default::default() })
+        self.put(&llvm::ExtractElementOp { vector: vec, position: c, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() })
     }
 
     fn set(&mut self, vec: ValueId, v: ValueId, pos: ValueId) -> ValueId {
         let res = self.b.ty(vec);
-        self.put(&llvm::InsertElementOp { vector: vec, value: v, position: pos, res, ..Default::default() })
+        self.put(&llvm::InsertElementOp { vector: vec, value: v, position: pos, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() })
     }
 
     /// 两个相邻 i32 元素当 f32 取出：(lo, hi)
@@ -265,13 +265,13 @@ impl Em<'_, '_, '_> {
         let mut input = self.b.cast_to(r.in_, &conv_in, self.at);
         if sb == 64 {
             if db >= 16 {
-                let v = self.put(&llvm::FPTruncOp { arg: input, res: conv_out, ..Default::default() });
+                let v = self.put(&llvm::FPTruncOp { arg: input, res: self.b.ssa.interners().legacy_ty(&conv_out), ..Default::default() });
                 let v = self.b.cast_to(v, &out, self.at);
                 self.b.ssa.op_mut(o).replace(&[v]);
                 return Some(());
             }
             let f32t = Type::Float(mlircontext::FloatKind::F32);
-            input = self.put(&llvm::FPTruncOp { arg: input, res: vec_of(n, f32t.clone()), ..Default::default() });
+            input = self.put(&llvm::FPTruncOp { arg: input, res: self.b.ssa.interners().legacy_ty(&vec_of(n, f32t.clone())), ..Default::default() });
             se = f32t;
             sb = 32;
         }
@@ -310,7 +310,7 @@ impl Em<'_, '_, '_> {
         }
         let res = if dk == Kind::F6 {
             let i8v = self.bc(dst, vec_of(n, Type::int(8)));
-            self.put(&llvm::TruncOp { arg: i8v, res: conv_out, ..Default::default() })
+            self.put(&llvm::TruncOp { arg: i8v, res: self.b.ssa.interners().legacy_ty(&conv_out), ..Default::default() })
         } else {
             self.bc(dst, conv_out)
         };
@@ -353,7 +353,7 @@ impl Em<'_, '_, '_> {
         if sb >= 16 && db >= 32 {
             let mut v = self.b.cast_to(r.in_, &conv_in, self.at);
             if se != de {
-                v = self.put(&llvm::FPExtOp { arg: v, res: conv_out, ..Default::default() });
+                v = self.put(&llvm::FPExtOp { arg: v, res: self.b.ssa.interners().legacy_ty(&conv_out), ..Default::default() });
             }
             let v = self.b.cast_to(v, &out, self.at);
             self.b.ssa.op_mut(o).replace(&[v]);
@@ -375,7 +375,7 @@ impl Em<'_, '_, '_> {
         }
         let mut input = self.b.cast_to(r.in_, &conv_in, self.at);
         if sb == 6 {
-            input = self.put(&llvm::ZExtOp { arg: input, res: vec_of(n, Type::int(8)), ..Default::default() });
+            input = self.put(&llvm::ZExtOp { arg: input, res: self.b.ssa.interners().legacy_ty(&vec_of(n, Type::int(8))), ..Default::default() });
         }
         let (src_i32, dst_i32) = (n * es / 32, n * ib / 32);
         let src = self.bc(input, vec_of(src_i32, Type::int(32)));
@@ -406,7 +406,7 @@ impl Em<'_, '_, '_> {
         }
         let res = if fin {
             let iv = self.bc(dst, vec_of(n, inter));
-            self.put(&llvm::FPExtOp { arg: iv, res: conv_out, ..Default::default() })
+            self.put(&llvm::FPExtOp { arg: iv, res: self.b.ssa.interners().legacy_ty(&conv_out), ..Default::default() })
         } else {
             self.bc(dst, conv_out)
         };

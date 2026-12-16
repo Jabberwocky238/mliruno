@@ -179,8 +179,9 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     let mut b = Build::new(ssa, cx.dialects());
     let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((v as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
     let umin = |b: &mut Build<'_, '_>, x: ValueId, y: ValueId| {
-        let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: Type::int(1), ..Default::default() }, at);
-        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: ty.clone(), ..Default::default() }, at)
+        let h_res = mlircontext::Ty::I1;
+        let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: h_res, ..Default::default() }, at);
+        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
     };
     let mut end = n;
     for c in &checks {
@@ -191,10 +192,12 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
                 return false;
             }
             let kc = k_of(&mut b, c.k);
-            let ge = b.value(&llvm::ICmpOp { lhs: c.m, rhs: kc, predicate: ICmpPredicate::Uge, res: Type::int(1), ..Default::default() }, at);
-            let sub = b.value(&llvm::SubOp { lhs: c.m, rhs: kc, res: ty.clone(), ..Default::default() }, at);
+            let h_res = mlircontext::Ty::I1;
+            let ge = b.value(&llvm::ICmpOp { lhs: c.m, rhs: kc, predicate: ICmpPredicate::Uge, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let sub = b.value(&llvm::SubOp { lhs: c.m, rhs: kc, res: h_res, ..Default::default() }, at);
             let z = k_of(&mut b, 0);
-            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: ty.clone(), ..Default::default() }, at)
+            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
         };
         end = umin(&mut b, end, lim);
     }
@@ -237,7 +240,8 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     let nargs = ssa.block(nh).args().to_vec();
     let niv = map.value(iv);
     let mut b = Build::new(ssa, dialects);
-    let go = b.value(&llvm::ICmpOp { lhs: niv, rhs: end, predicate: ICmpPredicate::Ult, res: Type::int(1), ..Default::default() }, At::Before(nht));
+    let h_res = mlircontext::Ty::I1;
+    let go = b.value(&llvm::ICmpOp { lhs: niv, rhs: end, predicate: ICmpPredicate::Ult, res: h_res, ..Default::default() }, At::Before(nht));
     let (stay_dest, stay_ops) = if stay_true { (ncb.true_dest, ncb.true_dest_operands.clone()) } else { (ncb.false_dest, ncb.false_dest_operands.clone()) };
     b.op(&llvm::CondBrOp { condition: go, true_dest: stay_dest, true_dest_operands: stay_ops, false_dest: hb, false_dest_operands: nargs, ..Default::default() }, At::Before(nht));
     let ssa = b.ssa;

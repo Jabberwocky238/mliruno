@@ -9,5 +9,5 @@ pub struct ExtractElementOp {
     pub vector: ValueId,
     pub position: ValueId,
     #[dtype(el = vector)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

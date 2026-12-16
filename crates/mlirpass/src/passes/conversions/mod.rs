@@ -526,14 +526,18 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
             r /= n;
         }
         let at = positions(&pos);
-        let parts: Vec<ValueId> = arrays.iter().zip(&rows).map(|(&a, row)| Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at.clone(), res: row.clone(), ..Default::default() })).collect();
+        let parts: Vec<ValueId> = arrays.iter().zip(&rows).map(|(&a, row)| {
+            let h_res = rw.ssa().interners().legacy_ty(row);
+            Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at.clone(), res: h_res, ..Default::default() })
+        }).collect();
         let c = rw.clone(op, &mut mlirformat::Mapping::new(), At::Before(op));
         for (i, &v) in parts.iter().enumerate() {
             rw.set_operand(c, i, v);
         }
         let cr = rw.ssa().op(c).result(0);
         rw.set_result_type(c, cr, res_row.clone());
-        desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: res_array.clone(), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&res_array);
+        desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: h_res, ..Default::default() });
     }
     Cast::replace(rw, op, &[desc]);
     true

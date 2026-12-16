@@ -470,7 +470,8 @@ fn small_len(ssa: &SsaCfg<'_>, len: ValueId) -> Option<u64> {
 fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
     let one = || Some(Attribute::of_int(1, Type::int(64)));
     let ty = Type::int(8 * n as u32);
-    let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: ty, ..Default::default() }, op);
+    let h_res = rw.ssa().interners().legacy_ty(&ty);
+    let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: h_res, ..Default::default() }, op);
     rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
 }
 
@@ -550,7 +551,7 @@ fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> 
     let z = ssa.value(x).defining::<llvm::ZExtOp>()?;
     let lop = ssa.value(z.arg).defining_op()?;
     let l = ssa.op(lop).get::<llvm::LoadOp>()?;
-    if l.res != Type::int(8) || l.volatile_ || l.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
+    if l.res != mlircontext::Ty::I8 || l.volatile_ || l.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
         return None;
     }
     let (base, off) = alias::decompose(ssa, l.addr);
@@ -625,7 +626,7 @@ impl<'a> Rule<'a> for LoadCombine {
         if ssa.value(res).uses().iter().any(|u| ssa.op(u.op).is::<llvm::OrOp>()) {
             return false;
         }
-        let Some(w) = r.res.int_width().map(|(w, _)| w) else { return false };
+        let Some(w) = rw.ssa().interners().legacy_type(r.res).int_width().map(|(w, _)| w) else { return false };
         let mut leaves = Vec::new();
         or_leaves(ssa, r.lhs, &mut leaves);
         or_leaves(ssa, r.rhs, &mut leaves);
@@ -669,12 +670,13 @@ impl<'a> Rule<'a> for LoadCombine {
         let Some(addr) = ssa.op(lo_op).get::<llvm::LoadOp>().map(|l| l.addr) else { return false };
         let one = || Some(Attribute::of_int(1, Type::int(64)));
         let nt = Type::int(u32::try_from(8 * n).unwrap_or(64));
-        let mut v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: nt.clone(), ..Default::default() }, op);
+        let h_res = rw.ssa().interners().legacy_ty(&nt);
+        let mut v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op);
         if !le {
-            v = rw.create_value(&llvm::ByteSwapOp { in_: v, res: nt.clone(), ..Default::default() }, op);
+            v = rw.create_value(&llvm::ByteSwapOp { in_: v, res: rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
         }
         if u32::try_from(8 * n).unwrap_or(0) < w {
-            v = rw.create_value(&llvm::ZExtOp { arg: v, res: r.res.clone(), ..Default::default() }, op);
+            v = rw.create_value(&llvm::ZExtOp { arg: v, res: r.res, ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
         true
@@ -701,7 +703,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
             return false;
         }
         let ssa = rw.ssa();
-        let Some(size) = alias::size_of(&LlvmLayout::<P64>::new(), &r.res) else { return false };
+        let Some(size) = alias::size_of(&LlvmLayout::<P64>::new(), rw.ssa().interners().legacy_type(r.res)) else { return false };
         let (lb, lo) = alias::decompose(ssa, r.addr);
         let mut at = ssa.op(op).prev();
         let mut between: Vec<OpId> = Vec::new();
@@ -736,19 +738,20 @@ impl<'a> Rule<'a> for LoadFromCopy {
             src
         } else {
             let res = mlircontext::IntoStatic::into_static(rw.ssa().value(src).ty().clone());
+            let h_res = rw.ssa().interners().legacy_ty(&res);
             rw.create_value(
                 &llvm::GEPOp {
                     base: src,
                     raw_constant_indices: Attribute::dense_array(32, &[off]),
                     elem_type: Attribute::Type(Type::int(8)),
-                    res,
+                    res: h_res,
                     ..Default::default()
                 },
                 op,
             )
         };
         let one = Some(Attribute::of_int(1, Type::int(64)));
-        rw.replace_with(op, &llvm::LoadOp { addr, alignment: one, res: r.res.clone(), ..Default::default() })
+        rw.replace_with(op, &llvm::LoadOp { addr, alignment: one, res: r.res, ..Default::default() })
     }
 }
 
@@ -763,7 +766,7 @@ impl<'a> Rule<'a> for StoreForward {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(w) = r.res.int_width().map(|(w, _)| w).filter(|&w| w % 8 == 0 && (16..=64).contains(&w)) else { return false };
+        let Some(w) = ssa.interners().legacy_type(r.res).int_width().map(|(w, _)| w).filter(|&w| w % 8 == 0 && (16..=64).contains(&w)) else { return false };
         if r.volatile_ || r.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
             return false;
         }
@@ -820,15 +823,15 @@ impl<'a> Rule<'a> for StoreForward {
         for (off, len, v) in parts {
             let mut x = v;
             if len * 8 < i64::from(w) {
-                x = rw.create_value(&llvm::ZExtOp { arg: x, res: ty.clone(), ..Default::default() }, op);
+                x = rw.create_value(&llvm::ZExtOp { arg: x, res: ty, ..Default::default() }, op);
             }
             if off > 0 {
-                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, op);
-                x = rw.create_value(&llvm::ShlOp { lhs: x, rhs: sh, res: ty.clone(), ..Default::default() }, op);
+                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, rw.ssa().interners().legacy_type(ty).clone()), res: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() }, op);
+                x = rw.create_value(&llvm::ShlOp { lhs: x, rhs: sh, res: ty, ..Default::default() }, op);
             }
             acc = Some(match acc {
                 None => x,
-                Some(a) => rw.create_value(&llvm::OrOp { lhs: a, rhs: x, res: ty.clone(), ..Default::default() }, op),
+                Some(a) => rw.create_value(&llvm::OrOp { lhs: a, rhs: x, res: ty, ..Default::default() }, op),
             });
         }
         let Some(v) = acc else { return false };
@@ -949,7 +952,8 @@ impl<'a> Rule<'a> for StoreMerge {
         }
         let one = || Some(Attribute::of_int(1, Type::int(64)));
         let (src, dst) = (l1.addr, st1.addr);
-        let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: Type::int(2 * w), ..Default::default() }, l1op);
+        let h_res = rw.ssa().interners().legacy_ty(&Type::int(2 * w));
+        let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: h_res, ..Default::default() }, l1op);
         rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
         rw.erase(op);
         rw.erase(s1op);

@@ -11,5 +11,5 @@ pub struct ConstrainedFDivIntr {
     pub roundingmode: RoundingMode,
     #[name = "fpExceptionBehavior"]
     pub fp_exception_behavior: FPExceptionBehavior,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

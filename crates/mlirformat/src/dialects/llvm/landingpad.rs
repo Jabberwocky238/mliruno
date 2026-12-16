@@ -9,7 +9,7 @@ use super::*;
 pub struct LandingpadOp {
     pub operand: Vec<ValueId>,
     pub cleanup: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for LandingpadOp {
@@ -31,7 +31,7 @@ impl<'a> IRParse<'a> for LandingpadOp {
         attrs.retain(|a| &*a.name != "cleanup");
         p.expect(":")?;
         let res = p.ty()?.into_static();
-        Ok(LandingpadOp { operand, cleanup, res, attrs })
+        Ok(LandingpadOp { operand, cleanup, res: ssa.interners().legacy_ty(&res), attrs })
     }
 }
 
@@ -49,7 +49,7 @@ impl IRPrint for LandingpadOp {
         if !dict.is_empty() {
             out.push(' ');
         }
-        out.push_str(&alloc::format!(": {}", self.res));
+        out.push_str(&alloc::format!(": {}", ssa.interners().legacy_type(self.res)));
         out
     }
 }

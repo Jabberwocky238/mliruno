@@ -110,7 +110,7 @@ impl Annotator {
         let mut cur = ptr;
         for p in payloads {
             let Some(s) = self.string(b, op, &p, ".str.cachecontrol", at) else { return cur };
-            cur = b.value(&llvm::PtrAnnotation { ptr: cur, annotation: s, file_name: file, line, attr: null, res: ty.clone(), ..Default::default() }, at);
+            cur = b.value(&llvm::PtrAnnotation { ptr: cur, annotation: s, file_name: file, line, attr: null, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
         }
         cur
     }

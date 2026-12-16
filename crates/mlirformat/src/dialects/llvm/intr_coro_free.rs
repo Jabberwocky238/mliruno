@@ -9,5 +9,5 @@ pub struct CoroFreeOp {
     #[dtype(is = token)]
     pub id: ValueId,
     pub handle: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

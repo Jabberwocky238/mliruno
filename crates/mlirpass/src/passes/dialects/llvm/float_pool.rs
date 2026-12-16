@@ -149,12 +149,13 @@ impl Pass for FloatConstantPool {
                     }
                 };
                 let i = slots.iter().position(|&s| s == bits).expect("上面放进去了");
+                let h_res = b.ssa.interners().legacy_ty(&ptr);
                 let p = b.value(
                     &llvm::GEPOp {
                         base,
                         raw_constant_indices: Attribute::dense_array(32, &[i]),
                         elem_type: Attribute::Type(Type::int(64)),
-                        res: ptr.clone(),
+                        res: h_res,
                         ..Default::default()
                     },
                     at,
@@ -163,7 +164,8 @@ impl Pass for FloatConstantPool {
                     FpWidth::F64 => FloatKind::F64,
                     FpWidth::F32 => FloatKind::F32,
                 });
-                let v = b.value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&ty);
+                let v = b.value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
                 b.ssa.op_mut(c).replace(&[v]);
             }
         }

@@ -981,7 +981,8 @@ impl Inline {
                         continue;
                     }
                     let ty = mlircontext::IntoStatic::into_static(ssa.value(*o).ty().clone());
-                    let c = Build::new(ssa, cx.dialects()).op(&llvm::SSACopyOp { operand: *o, res: ty, ..Default::default() }, At::Before(call));
+                    let h_res = ssa.interners().legacy_ty(&ty);
+                    let c = Build::new(ssa, cx.dialects()).op(&llvm::SSACopyOp { operand: *o, res: h_res, ..Default::default() }, At::Before(call));
                     *o = ssa.op(c).result(0);
                     copies.push((c, noalias[i]));
                 }
@@ -1008,7 +1009,8 @@ impl Inline {
         if let Some(ce) = caller_entry.filter(|&ce| ce != new_entry) {
             let ops: Vec<OpId> = ssa.block(new_entry).ops().collect();
             let moved: Vec<OpId> = allocas.iter().map(|&k| ops[k]).collect();
-            let stack = dynamic.then(|| Build::new(ssa, cx.dialects()).value(&llvm::StackSaveOp { res: Type::Extended(alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.ptr"), body: None, params: Vec::new() })), ..Default::default() }, At::Start(new_entry)));
+            let h2 = ssa.interners().legacy_ty(&Type::Extended(alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.ptr"), body: None, params: Vec::new() })));
+            let stack = dynamic.then(|| Build::new(ssa, cx.dialects()).value(&llvm::StackSaveOp { res: h2, ..Default::default() }, At::Start(new_entry)));
             let mut lifetimes: Vec<OpId> = Vec::new();
             let mut at = At::Start(ce);
             for &a in &moved {
@@ -1101,7 +1103,7 @@ impl Inline {
                         let mut acc = b.value(&llvm::UndefOp { res: sty.clone(), ..Default::default() }, at);
                         for (i, &a) in args.iter().enumerate() {
                             let position = Attribute::dense_array(64, &[i]);
-                            acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position, res: sty.clone(), ..Default::default() }, at);
+                            acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position, res: b.ssa.interners().legacy_ty(&sty), ..Default::default() }, at);
                         }
                         ssa.value_mut(*r).replace_all_uses(acc);
                     }
@@ -1118,7 +1120,8 @@ impl Inline {
                             let mut bb = Build::new(ssa, cx.dialects());
                             for (i, f) in fields.iter().enumerate() {
                                 let position = Attribute::dense_array(64, &[i]);
-                                vals.push(bb.value(&llvm::ExtractValueOp { container: v, position, res: f.clone(), ..Default::default() }, At::Before(term)));
+                                let h_res = bb.ssa.interners().legacy_ty(f);
+                                vals.push(bb.value(&llvm::ExtractValueOp { container: v, position, res: h_res, ..Default::default() }, At::Before(term)));
                             }
                         }
                     }
@@ -1627,7 +1630,8 @@ fn handle_byval(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, entry: mlircon
     let loc = value_loc(ssa, arg);
     let ptr = mlircontext::IntoStatic::into_static(ssa.value(arg).ty().clone());
     let one = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(1), res: Type::int(64), ..Default::default() }, At::Start(entry));
-    let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(align)), elem_type: Attribute::Type(b.elem.clone()), res: ptr, ..Default::default() };
+    let h_res = ssa.interners().legacy_ty(&ptr);
+    let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(align)), elem_type: Attribute::Type(b.elem.clone()), res: h_res, ..Default::default() };
     let one_op = ssa.value(one).defining_op().expect("constant");
     let copy = Build::new(ssa, cx.dialects()).value(&alloca, At::After(one_op));
     let size = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(b.size), res: Type::int(64), ..Default::default() }, At::Before(call));

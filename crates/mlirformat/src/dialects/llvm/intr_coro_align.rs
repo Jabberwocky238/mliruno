@@ -6,5 +6,5 @@ use super::*;
     traits(LLVM_Type(res))
 )]
 pub struct CoroAlignOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -174,7 +174,8 @@ fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: &Type<'_>, 
     let to = if bits <= 32 { int(bits) } else { Type::vector(&[i64::from(bits / 32)], &[], I32) };
     let mut x = if rw.ty_of(v) == to { v } else { bitcast(rw, op, v, to) };
     if bits < 32 {
-        x = make(rw, op, &llvm::ZExtOp { arg: x, res: I32, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        x = make(rw, op, &llvm::ZExtOp { arg: x, res: h_res, ..Default::default() });
     }
     (x, sign)
 }

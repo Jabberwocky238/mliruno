@@ -281,10 +281,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     // 地址在 H 外（各前驱读的都是 H 里这处）：按位置判断写
                     let acc = if outside { self.access(ssa, o) } else { None };
                     let at = acc.as_ref().map(|a| (a, mem));
-                    let src = if let Some(x) = self.available(ssa, pb, v, &l.res, (blocks, preds, hb), at) {
+                    let src = if let Some(x) = self.available(ssa, pb, v, ssa.interners().legacy_type(l.res), (blocks, preds, hb), at) {
                         Src::Have(x)
                     } else if let Some(s) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<llvm::SelectOp>())
-                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, &l.res, (blocks, preds, hb), None), self.available(ssa, pb, s.false_value, &l.res, (blocks, preds, hb), None))
+                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, ssa.interners().legacy_type(l.res), (blocks, preds, hb), None), self.available(ssa, pb, s.false_value, ssa.interners().legacy_type(l.res), (blocks, preds, hb), None))
                     {
                         Src::Select(s.condition, a, b)
                     } else if ssa.op(term).is::<llvm::BrOp>() && (!outside || reload > 0) {
@@ -302,12 +302,15 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 if plan.len() != preds[h].len() || !fresh {
                     continue;
                 }
-                let ty = l.res.clone();
+                let ty = ssa.interners().legacy_type(l.res).clone();
                 let arg = ssa.block_mut(hb).add_arg(ty.clone(), None);
                 for (pb, term, src) in plan {
                     let val = match src {
                         Src::Have(x) => x,
-                        Src::Select(c, a, b) => Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: c, true_value: a, false_value: b, res: ty.clone(), ..Default::default() }, At::Before(term)),
+                        Src::Select(c, a, b) => {
+                            let h_res = ssa.interners().legacy_ty(&ty);
+                            Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: c, true_value: a, false_value: b, res: h_res, ..Default::default() }, At::Before(term))
+                        }
                         Src::Load(v) => {
                             let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
@@ -348,7 +351,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     #[allow(clippy::too_many_arguments)]
     fn join_forward(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, h: usize, o: OpId, acc: &Access) -> bool {
         let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else { return false };
-        let (addr, ty) = (l.addr, l.res.clone());
+        let (addr, ty) = (l.addr, ssa.interners().legacy_type(l.res).clone());
         let branches = &self.gvn.branches;
         // 块（下标）末尾的值：读写到的值，或某个合流块（下标）的块参数
         #[derive(Clone, Copy)]
@@ -579,7 +582,7 @@ const JOIN_UP: usize = 32;
                     let pb = blocks[p];
                     let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
                     let found = match trans {
-                        None => self.available(ssa, pb, l.addr, &l.res, (blocks, preds, hb), Some((&acc, mem))),
+                        None => self.available(ssa, pb, l.addr, ssa.interners().legacy_type(l.res), (blocks, preds, hb), Some((&acc, mem))),
                         Some((base, k, c, sz)) => {
                             let Some(&v) = ins.get(k) else { break };
                             // 传进来的值可能是只有一个前驱的块的块参数：追到那条边上传进来的值（常量才能按字节偏移比、补读）
@@ -604,7 +607,7 @@ const JOIN_UP: usize = 32;
                                 }
                                 konst.is_some_and(|off| super::loops::ptr_offset(ssa, a, base) == Some(off))
                             };
-                            let got = self.available_with(ssa, pb, &same, &l.res, (blocks, preds, hb), None);
+                            let got = self.available_with(ssa, pb, &same, ssa.interners().legacy_type(l.res), (blocks, preds, hb), None);
                             if got.is_none() && reload > 0 && ssa.op(term).is::<llvm::BrOp>() && let Some(off) = konst {
                                 reload -= 1;
                                 trans_reload.push((pb, off));
@@ -629,7 +632,8 @@ const JOIN_UP: usize = 32;
                 if plan.len() != preds[h].len() || plan.iter().all(|(_, _, v)| v.is_none()) {
                     continue;
                 }
-                let arg = ssa.block_mut(hb).add_arg(l.res.clone(), None);
+                let arg_ty = ssa.interners().legacy_type(l.res).clone();
+                let arg = ssa.block_mut(hb).add_arg(arg_ty, None);
                 for (pb, term, v) in plan {
                     let val = match v {
                         Some(v) => v,
@@ -637,7 +641,7 @@ const JOIN_UP: usize = 32;
                             // 翻译的补读：gep base[常量字节] + 读
                             let (base, _, _, _) = trans.expect("checked");
                             let off = trans_reload.iter().find(|(b, _)| *b == pb).map_or(0, |&(_, o)| o);
-                            let pty = mlircontext::IntoStatic::into_static(ssa.value(base).ty().clone());
+                            let pty = ssa.interners().legacy_ty(ssa.value(base).ty());
                             let g = llvm::GEPOp {
                                 base,
                                 dynamic_indices: Vec::new(),
@@ -827,7 +831,7 @@ const JOIN_UP: usize = 32;
                 let Some(acc) = self.access(ssa, o) else { continue };
                 let loc = mem.loc(ssa, &acc);
                 let res = ssa.op(o).result(0);
-                let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty() == &l.res).map(|k| k.val);
+                let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty() == ssa.interners().legacy_type(l.res)).map(|k| k.val);
                 // 试验中（开关 MLIRUNO_EXP_LDSEL）：读 select(c, p, q)、p 与 q 处刚读过（中间没有改到它们的写）时，改成在两个读出的值
                 // 之间选（同 LLVM InstCombine 两边都已读过的 load(select)）——sort bidirectional_merge 每步读 l、读 r、比较后
                 // 选出指针再读一次，3 次读 → 2 次
@@ -836,9 +840,10 @@ const JOIN_UP: usize = 32;
                         return None;
                     }
                     let sel = ssa.value(l.addr).defining::<llvm::SelectOp>()?;
-                    let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty() == &l.res).map(|k| k.val);
+                    let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty() == ssa.interners().legacy_type(l.res)).map(|k| k.val);
                     let (a, b) = (val_of(sel.true_value)?, val_of(sel.false_value)?);
-                    Some(Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: sel.condition, true_value: a, false_value: b, res: l.res.clone(), ..Default::default() }, At::Before(o)))
+                    let h_res = l.res;
+                    Some(Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: sel.condition, true_value: a, false_value: b, res: h_res, ..Default::default() }, At::Before(o)))
                 });
                 match hit {
                     Some(v) => {

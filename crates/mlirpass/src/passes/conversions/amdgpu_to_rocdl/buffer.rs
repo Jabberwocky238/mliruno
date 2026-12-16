@@ -35,15 +35,18 @@ fn bounds_check(a: &Option<Attribute<'_>>) -> bool {
 }
 
 fn extract(rw: &mut Rewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
-    make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(pos), res, ..Default::default() })
+    let h_res = rw.ssa().interners().legacy_ty(&res);
+    make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(pos), res: h_res, ..Default::default() })
 }
 
 fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Type<'static>) -> ValueId {
-    make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res, ..Default::default() })
+    let h_res = rw.ssa().interners().legacy_ty(&res);
+    make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() })
 }
 
 fn add(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Type<'static>) -> ValueId {
-    make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res, ..Default::default() })
+    let h_res = rw.ssa().interners().legacy_ty(&res);
+    make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() })
 }
 
 /// 元素字节数（`index` 按转换后的位宽）
@@ -92,7 +95,10 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
         let s = extract(rw, op, d, &[4, i as i64], t.index());
         let m = mul(rw, op, n, s, t.index());
         max = Some(match max {
-            Some(a) => make(rw, op, &llvm::UMaxOp { a, b: m, res: t.index(), ..Default::default() }),
+            Some(a) => {
+                let h_res = rw.ssa().interners().legacy_ty(&t.index());
+                make(rw, op, &llvm::UMaxOp { a, b: m, res: h_res, ..Default::default() })
+            }
             None => m,
         });
     }
@@ -108,9 +114,11 @@ fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> Value
     if vw == w {
         v
     } else if vw > w {
-        make(rw, op, &llvm::TruncOp { arg: v, res: int(w), ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&int(w));
+        make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
     } else {
-        make(rw, op, &llvm::ZExtOp { arg: v, res: int(w), ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&int(w));
+        make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() })
     }
 }
 
@@ -120,9 +128,11 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
     let stride = match swizzle {
         // MI-300 起：stride 字段第 14 位开 cache swizzle
         Some(s) if c.major == 9 && c >= GFX942 => {
-            let z = make(rw, op, &llvm::ZExtOp { arg: s, res: i16.clone(), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&i16);
+            let z = make(rw, op, &llvm::ZExtOp { arg: s, res: h_res, ..Default::default() });
             let bit = LlvmConst::new(rw, op).int(&i16, 1 << 14);
-            make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: i16, ..Default::default() })
+            let h_res = rw.ssa().interners().legacy_ty(&i16);
+            make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: h_res, ..Default::default() })
         }
         _ => LlvmConst::new(rw, op).int(&i16, 0),
     };
@@ -168,7 +178,8 @@ impl<'a> Rule<'a> for FatRawBufferCast {
         let fat = make_rsrc(rw, t, base, records, bc, self.1, swizzle, 7, op);
         let mut v = make(rw, op, &llvm::PoisonOp { res: res_ty.clone(), ..Default::default() });
         let set = |rw: &mut Rewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
-            make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(&[p]), res: res_ty.clone(), ..Default::default() })
+            let h_res = rw.ssa().interners().legacy_ty(&res_ty);
+            make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(&[p]), res: h_res, ..Default::default() })
         };
         v = set(rw, v, fat, 0);
         v = set(rw, v, fat, 1);

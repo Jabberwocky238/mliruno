@@ -21,7 +21,7 @@ pub struct AtomicCmpXchgOp {
     pub noalias_scopes: Option<Attribute<'static>>,
     pub tbaa: Option<Attribute<'static>>,
     #[dtype(map(val, cmpxchg_result))]
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 /// 结果类型 `!llvm.struct<(T, i1)>`（MLIR `getValAndBoolStructType`）：`T` 是 `val` 的类型

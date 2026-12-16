@@ -264,10 +264,10 @@ pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &Ll
                 let idx = b.value(&llvm::ConstantOp { value: Attribute::of_int(i.into(), t.index()), res: t.index(), ..Default::default() }, at);
                 let scalars: Vec<ValueId> = operands
                     .iter()
-                    .map(|&v| if VectorType::try_from(&b.ty(v)).is_ok() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: elem.clone(), ..Default::default() }, at) } else { v })
+                    .map(|&v| if VectorType::try_from(&b.ty(v)).is_ok() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: b.ssa.interners().legacy_ty(&elem), ..Default::default() }, at) } else { v })
                     .collect();
                 let x = call(&mut b, lib, parent, name, promote, &elem, &scalars, at, t);
-                acc = b.value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: ty.clone(), ..Default::default() }, at);
+                acc = b.value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
             }
             acc
         } else {
@@ -300,7 +300,7 @@ fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool
         .iter()
         .map(|&v| {
             let small = matches!(b.ty(v), Type::Float(FloatKind::F16 | FloatKind::BF16));
-            if promote && small { b.value(&llvm::FPExtOp { arg: v, res: f32.clone(), ..Default::default() }, at) } else { v }
+            if promote && small { b.value(&llvm::FPExtOp { arg: v, res: b.ssa.interners().legacy_ty(&f32), ..Default::default() }, at) } else { v }
         })
         .collect();
     let name = String::from(name);
@@ -309,9 +309,10 @@ fn call(b: &mut Build<'_, '_>, lib: Lib, parent: OpId, name: &str, promote: bool
         let fty = t.func_type(&arg_tys, &[cty.clone()]);
         declare(b, block, &name, fty, lib.cconv(), At::Before(parent));
     }
-    let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(name)])), callee_operands: args, result: alloc::vec![cty], c_conv: lib.cconv(), ..Default::default() };
+    let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.interners().legacy_ty(&cty)];
+    let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(name)])), callee_operands: args, result: h_result, c_conv: lib.cconv(), ..Default::default() };
     let r = b.value(&c, at);
-    if promote { b.value(&llvm::FPTruncOp { arg: r, res: ty.clone(), ..Default::default() }, at) } else { r }
+    if promote { b.value(&llvm::FPTruncOp { arg: r, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at) } else { r }
 }
 
 /// native 快速版要求的类型：浮点，或 2 / 3 / 4 / 8 / 16 个浮点的一维向量（同上游 `isSPIRVCompatibleFloatOrVec`）
@@ -376,7 +377,8 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, con
         let fty = Cursor::fixed_type(&format!("!llvm.func<{ty} ({})>", tys.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")));
         declare(&mut b, top, &fname, fty, None, At::Start(top));
         let flags = super::super::rename_flags(&fm, "llvm.fastmath");
-        let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(fname)])), callee_operands: operands, fastmath_flags: flags, result: alloc::vec![ty], ..Default::default() };
+        let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
+        let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(fname)])), callee_operands: operands, fastmath_flags: flags, result: h_result, ..Default::default() };
         let v = b.value(&c, At::Before(o));
         b.ssa.op_mut(o).replace(&[v]);
     }

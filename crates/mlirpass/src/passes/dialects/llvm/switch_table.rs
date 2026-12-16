@@ -183,20 +183,22 @@ impl Pass for SwitchToTable {
                     x
                 } else {
                     let c = int(&mut b, lo, &xty);
-                    b.value(&llvm::SubOp { lhs: x, rhs: c, res: xty.clone(), ..Default::default() }, at)
+                    b.value(&llvm::SubOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&xty), ..Default::default() }, at)
                 };
                 let (inb, safe) = if has_default && !covered {
                     let n = int(&mut b, range, &xty);
                     let i1 = mlirformat::Cursor::fixed_type("i1");
-                    let inb = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: i1, ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&i1);
+                    let inb = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: h_res, ..Default::default() }, at);
                     let z = int(&mut b, 0, &xty);
-                    (Some(inb), b.value(&llvm::SelectOp { condition: inb, true_value: idx, false_value: z, res: xty.clone(), ..Default::default() }, at))
+                    (Some(inb), b.value(&llvm::SelectOp { condition: inb, true_value: idx, false_value: z, res: b.ssa.interners().legacy_ty(&xty), ..Default::default() }, at))
                 } else {
                     (None, idx)
                 };
                 // 下标零扩展到 i64（gep 的下标按有符号扩展，窄的下标会被当成负数）
                 let i64t = Type::int(64);
-                let safe = if width < 64 { b.value(&llvm::ZExtOp { arg: safe, res: i64t, ..Default::default() }, at) } else { safe };
+                let h_res = b.ssa.interners().legacy_ty(&i64t);
+                let safe = if width < 64 { b.value(&llvm::ZExtOp { arg: safe, res: h_res, ..Default::default() }, at) } else { safe };
                 let mut outs = Vec::new();
                 for (j, ty) in tys.iter().enumerate() {
                     let lit = |v: ValueId| literal(b.ssa, v).expect("上面查过是常量");
@@ -236,25 +238,27 @@ impl Pass for SwitchToTable {
                     );
                     let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr");
                     let g = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: ptr.clone(), ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&ptr);
                     let p = b.value(
                         &llvm::GEPOp {
                             base: g,
                             dynamic_indices: alloc::vec![safe],
                             raw_constant_indices: Attribute::dense_array(32, &[i32::MIN]),
                             elem_type: Attribute::Type(ety.clone()),
-                            res: ptr,
+                            res: h_res,
                             ..Default::default()
                         },
                         at,
                     );
-                    let v = b.value(&llvm::LoadOp { addr: p, res: ety.clone(), ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&ety);
+                    let v = b.value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
                     let v = match ext {
-                        Some(false) => b.value(&llvm::ZExtOp { arg: v, res: ty.clone(), ..Default::default() }, at),
-                        Some(true) => b.value(&llvm::SExtOp { arg: v, res: ty.clone(), ..Default::default() }, at),
+                        Some(false) => b.value(&llvm::ZExtOp { arg: v, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+                        Some(true) => b.value(&llvm::SExtOp { arg: v, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
                         None => v,
                     };
                     outs.push(match (inb, def) {
-                        (Some(c), Some(d)) => b.value(&llvm::SelectOp { condition: c, true_value: v, false_value: d, res: ty.clone(), ..Default::default() }, at),
+                        (Some(c), Some(d)) => b.value(&llvm::SelectOp { condition: c, true_value: v, false_value: d, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
                         _ => v,
                     });
                 }

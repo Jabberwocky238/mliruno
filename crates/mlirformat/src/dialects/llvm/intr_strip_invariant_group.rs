@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct StripInvariantGroupOp {
     pub ptr: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

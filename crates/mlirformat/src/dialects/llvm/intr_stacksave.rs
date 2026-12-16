@@ -6,5 +6,5 @@ use super::*;
     traits(LLVM_Type(res))
 )]
 pub struct StackSaveOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

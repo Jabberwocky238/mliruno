@@ -426,7 +426,8 @@ impl<'a> Rule<'a> for VInt<llvm::AddOp> {
     type Root = llvm::AddOp;
 
     fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -434,7 +435,8 @@ impl<'a> Rule<'a> for VInt<llvm::SubOp> {
     type Root = llvm::SubOp;
 
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -442,7 +444,8 @@ impl<'a> Rule<'a> for VInt<llvm::MulOp> {
     type Root = llvm::MulOp;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -450,7 +453,8 @@ impl<'a> Rule<'a> for VInt<llvm::AndOp> {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -458,7 +462,8 @@ impl<'a> Rule<'a> for VInt<llvm::OrOp> {
     type Root = llvm::OrOp;
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -466,7 +471,8 @@ impl<'a> Rule<'a> for VInt<llvm::XOrOp> {
     type Root = llvm::XOrOp;
 
     fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -474,7 +480,8 @@ impl<'a> Rule<'a> for VInt<llvm::ShlOp> {
     type Root = llvm::ShlOp;
 
     fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -482,7 +489,8 @@ impl<'a> Rule<'a> for VInt<llvm::LShrOp> {
     type Root = llvm::LShrOp;
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -490,7 +498,8 @@ impl<'a> Rule<'a> for VInt<llvm::AShrOp> {
     type Root = llvm::AShrOp;
 
     fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ibinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ibinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -566,7 +575,8 @@ impl<'a> Rule<'a> for VFloat<llvm::FAddOp> {
     type Root = llvm::FAddOp;
 
     fn rewrite(&self, r: &llvm::FAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fbinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -574,7 +584,8 @@ impl<'a> Rule<'a> for VFloat<llvm::FSubOp> {
     type Root = llvm::FSubOp;
 
     fn rewrite(&self, r: &llvm::FSubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fbinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -582,7 +593,8 @@ impl<'a> Rule<'a> for VFloat<llvm::FMulOp> {
     type Root = llvm::FMulOp;
 
     fn rewrite(&self, r: &llvm::FMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fbinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -590,7 +602,8 @@ impl<'a> Rule<'a> for VFloat<llvm::FDivOp> {
     type Root = llvm::FDivOp;
 
     fn rewrite(&self, r: &llvm::FDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, self.k, r.lhs, r.rhs, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fbinary(rw, op, self.k, r.lhs, r.rhs, &res, self.x)
     }
 }
 
@@ -603,7 +616,7 @@ impl<'a> Rule<'a> for VFNeg {
     type Root = llvm::FNegOp;
 
     fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((lane, true)) = lanes(&r.res) else { return false };
+        let Some((lane, true)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let mut e = Emit::new(rw, op, self.x);
         let Some(rn) = e.get(r.operand) else { return false };
         let v = e.v(&aarch64::FnegV { rn, rd: VRegF::q(lane == 64), ..Default::default() });
@@ -722,7 +735,7 @@ impl<'a> Rule<'a> for VSelect {
     type Root = llvm::SelectOp;
 
     fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if lanes(&r.res).is_none() {
+        if lanes(rw.ssa().interners().legacy_type(r.res)).is_none() {
             return false;
         }
         // Rust `as` 向量化后的夹紧链：整条就是一条饱和的 `fcvtzs` / `fcvtzu .4s / .2d`（链的内层在第 1 轮，见 `round`）
@@ -792,7 +805,8 @@ impl<'a> Rule<'a> for VMinMax<llvm::SMaxOp> {
     type Root = llvm::SMaxOp;
 
     fn rewrite(&self, r: &llvm::SMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &res, self.x)
     }
 }
 
@@ -800,7 +814,8 @@ impl<'a> Rule<'a> for VMinMax<llvm::SMinOp> {
     type Root = llvm::SMinOp;
 
     fn rewrite(&self, r: &llvm::SMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &res, self.x)
     }
 }
 
@@ -808,7 +823,8 @@ impl<'a> Rule<'a> for VMinMax<llvm::UMaxOp> {
     type Root = llvm::UMaxOp;
 
     fn rewrite(&self, r: &llvm::UMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &res, self.x)
     }
 }
 
@@ -816,7 +832,8 @@ impl<'a> Rule<'a> for VMinMax<llvm::UMinOp> {
     type Root = llvm::UMinOp;
 
     fn rewrite(&self, r: &llvm::UMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        min_max(rw, op, self.unsigned, self.max, r.a, r.b, &res, self.x)
     }
 }
 
@@ -829,7 +846,8 @@ impl<'a> Rule<'a> for VFMulAdd {
     type Root = llvm::FMulAddOp;
 
     fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(class) = Class::of(&r.res) else { return false };
+        let Some(class) = Class::of(rw.ssa().interners().legacy_type(r.res)) else { return false };
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::new(rw, op, self.x);
         let (Some(a), Some(b), Some(c)) = (e.get(r.a), e.get(r.b), e.get(r.c)) else { return false };
         if class.is_float() {
@@ -839,7 +857,7 @@ impl<'a> Rule<'a> for VFMulAdd {
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
-        let Some((lane, true)) = lanes(&r.res) else { return false };
+        let Some((lane, true)) = lanes(&res) else { return false };
         let rd = VRegF::q(lane == 64);
         let m = e.v(&aarch64::FmulV { rn: a, rm: b, rd, ..Default::default() });
         let v = e.v(&aarch64::FaddV { rn: m, rm: c, rd, ..Default::default() });
@@ -912,7 +930,8 @@ impl<'a> Rule<'a> for VCvt<llvm::SIToFPOp> {
     type Root = llvm::SIToFPOp;
 
     fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        convert(rw, op, self.k, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        convert(rw, op, self.k, r.arg, &res, self.x)
     }
 }
 
@@ -920,7 +939,8 @@ impl<'a> Rule<'a> for VCvt<llvm::UIToFPOp> {
     type Root = llvm::UIToFPOp;
 
     fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        convert(rw, op, self.k, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        convert(rw, op, self.k, r.arg, &res, self.x)
     }
 }
 
@@ -928,7 +948,8 @@ impl<'a> Rule<'a> for VCvt<llvm::FPToSIOp> {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        convert(rw, op, self.k, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        convert(rw, op, self.k, r.arg, &res, self.x)
     }
 }
 
@@ -936,7 +957,8 @@ impl<'a> Rule<'a> for VCvt<llvm::FPToUIOp> {
     type Root = llvm::FPToUIOp;
 
     fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        convert(rw, op, self.k, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        convert(rw, op, self.k, r.arg, &res, self.x)
     }
 }
 
@@ -975,7 +997,8 @@ impl<'a> Rule<'a> for VExtMask<llvm::SExtOp> {
     type Root = llvm::SExtOp;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ext_mask(rw, op, self.zero, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ext_mask(rw, op, self.zero, r.arg, &res, self.x)
     }
 }
 
@@ -983,7 +1006,8 @@ impl<'a> Rule<'a> for VExtMask<llvm::ZExtOp> {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ext_mask(rw, op, self.zero, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ext_mask(rw, op, self.zero, r.arg, &res, self.x)
     }
 }
 
@@ -997,7 +1021,7 @@ impl<'a> Rule<'a> for VBitcast {
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.arg).ty().clone();
-        if lanes(&ty).is_none() || lanes(&r.res).is_none() || is_mask(&ty) || is_mask(&r.res) {
+        if lanes(&ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(&ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let mut e = Emit::new(rw, op, self.x);
@@ -1021,16 +1045,17 @@ impl<'a> Rule<'a> for VBitcastShort {
         let short = |t: &Type<'_>| matches!(Class::of(t), Some(Class::V { bits: 64, .. })) && !is_mask(t);
         let in_d = |t: &Type<'_>| short(t) || matches!(t, Type::Float(mlircontext::FloatKind::F64));
         let i64_ = |t: &Type<'_>| matches!(t, Type::Integer { width: 64, .. });
-        if !(short(&ty) || short(&r.res)) {
+        if !(short(&ty) || short(rw.ssa().interners().legacy_type(r.res))) {
             return false;
         }
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::new(rw, op, self.x);
         let Some(a) = e.get(r.arg) else { return false };
-        let v = if in_d(&ty) && in_d(&r.res) {
+        let v = if in_d(&ty) && in_d(&res) {
             a
-        } else if short(&ty) && i64_(&r.res) {
+        } else if short(&ty) && i64_(&res) {
             e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D })
-        } else if i64_(&ty) && short(&r.res) {
+        } else if i64_(&ty) && short(&res) {
             e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true })
         } else {
             return false;
@@ -1053,8 +1078,10 @@ impl<'a> Rule<'a> for VBitcastWide {
         let ty = rw.ssa().value(r.arg).ty().clone();
         let i128_ = |t: &Type<'_>| matches!(t, Type::Integer { width: 128, .. });
         let v128 = |t: &Type<'_>| matches!(Class::of(t), Some(Class::V { bits: 128, .. })) && !is_mask(t);
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::new(rw, op, self.x);
-        if i128_(&ty) && v128(&r.res) {
+        if i128_(&ty) && v128(&res) {
             let Some(p) = e.parts(r.arg) else { return false };
             let [lo, hi] = p[..] else { return false };
             // `fmov d, x` 把低 64 位放进去、高位清零，再插高 64 位
@@ -1063,7 +1090,7 @@ impl<'a> Rule<'a> for VBitcastWide {
             Cast::replace(e.rw, op, &[b]);
             return true;
         }
-        if v128(&ty) && i128_(&r.res) {
+        if v128(&ty) && i128_(&res_ty) {
             let Some(a) = e.get(r.arg) else { return false };
             let lo = extract(&mut e, a, 64, false, false, 0);
             let hi = extract(&mut e, a, 64, false, false, 1);
@@ -1169,8 +1196,8 @@ impl<'a> Rule<'a> for VInsert {
     type Root = llvm::InsertElementOp;
 
     fn rewrite(&self, r: &llvm::InsertElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((lane, float)) = lanes(&r.res) else { return false };
-        let mask = is_mask(&r.res);
+        let Some((lane, float)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
+        let mask = is_mask(rw.ssa().interners().legacy_type(r.res));
         let mut e = Emit::new(rw, op, self.x);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
         // 结果只给一个把第 `i` 道铺满的 shufflevector 用（前端的铺满：insertelement + 全 `i` 掩码）：直接铺满，那次广播读铺满的
@@ -1261,8 +1288,8 @@ impl<'a> Rule<'a> for VShuffle {
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.v1).ty().clone();
-        let Some((lane, float)) = lanes(&r.res) else { return false };
-        if lanes(&src) != Some((lane, float)) || is_mask(&src) != is_mask(&r.res) {
+        let Some((lane, float)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
+        if lanes(&src) != Some((lane, float)) || is_mask(&src) != is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -1270,10 +1297,11 @@ impl<'a> Rule<'a> for VShuffle {
         if mask.len() != n as usize || mask.iter().flatten().any(|&k| k >= 2 * n) {
             return false;
         }
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::new(rw, op, self.x);
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
         // 各道都取同一道（不定的道随它）：`dup v.T, v.Ts[k]`（同 LLVM）；源已经是铺满的（`dup` 出来的）就是它本身
-        if !is_mask(&r.res)
+        if !is_mask(&res)
             && let Some(&Some(k)) = mask.iter().find(|m| m.is_some())
             && mask.iter().all(|m| m.is_none_or(|x| x == k))
         {
@@ -1352,7 +1380,7 @@ impl<'a> Rule<'a> for VShuffleSpecial {
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.v1).ty().clone();
-        let Some((lane, false)) = lanes(&r.res) else { return false };
+        let Some((lane, false)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
         if lanes(&src) != Some((lane, false)) || is_mask(&src) {
             return false;
         }
@@ -1499,8 +1527,8 @@ impl<'a> Rule<'a> for VShuffleIns {
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.v1).ty().clone();
-        let Some((lane, float)) = lanes(&r.res) else { return false };
-        if lanes(&src) != Some((lane, float)) || is_mask(&r.res) || is_mask(&src) {
+        let Some((lane, float)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
+        if lanes(&src) != Some((lane, float)) || is_mask(rw.ssa().interners().legacy_type(r.res)) || is_mask(&src) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -1666,7 +1694,8 @@ impl<'a> Rule<'a> for VWidenHalf<llvm::ZExtOp> {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        widen_half(rw, op, self.signed, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        widen_half(rw, op, self.signed, r.arg, &res, self.x)
     }
 }
 
@@ -1675,7 +1704,8 @@ impl<'a> Rule<'a> for VWidenHalf<llvm::SExtOp> {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        widen_half(rw, op, self.signed, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        widen_half(rw, op, self.signed, r.arg, &res, self.x)
     }
 }
 
@@ -1955,7 +1985,7 @@ impl<'a> Rule<'a> for VMulWiden {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !widen_lanes(&r.res) {
+        if !widen_lanes(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let mut e = Emit::new(rw, op, self.x);
@@ -1980,7 +2010,7 @@ impl<'a> Rule<'a> for VMulAddWiden {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !widen_lanes(&r.res) {
+        if !widen_lanes(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let mut e = Emit::new(rw, op, self.x);
@@ -2234,7 +2264,8 @@ impl<'a> Rule<'a> for VExtShort<llvm::ZExtOp> {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ext_short(rw, op, self.signed, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ext_short(rw, op, self.signed, r.arg, &res, self.x)
     }
 }
 
@@ -2242,7 +2273,8 @@ impl<'a> Rule<'a> for VExtShort<llvm::SExtOp> {
     type Root = llvm::SExtOp;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ext_short(rw, op, self.signed, r.arg, &r.res, self.x)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        ext_short(rw, op, self.signed, r.arg, &res, self.x)
     }
 }
 
@@ -2256,7 +2288,7 @@ impl<'a> Rule<'a> for VTruncShort {
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let from = rw.ssa().value(r.arg).ty().clone();
-        let (Some((l, n)), Some((t, m))) = (int_lanes(&from), short_lanes(&r.res)) else { return false };
+        let (Some((l, n)), Some((t, m))) = (int_lanes(&from), short_lanes(rw.ssa().interners().legacy_type(r.res))) else { return false };
         if n != m || t >= l {
             return false;
         }
@@ -2277,7 +2309,7 @@ impl<'a> Rule<'a> for VByteSwap {
     type Root = llvm::ByteSwapOp;
 
     fn rewrite(&self, r: &llvm::ByteSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(Class::V { lane, float: false, bits: bits @ (64 | 128) }) = Class::of(&r.res) else { return false };
+        let Some(Class::V { lane, float: false, bits: bits @ (64 | 128) }) = Class::of(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let mut e = Emit::new(rw, op, self.x);
         let Some(rn) = e.get(r.in_) else { return false };
         let rd = aarch64::VBytes { q: bits == 128, num: None };
@@ -2303,7 +2335,7 @@ impl<'a> Rule<'a> for VConcat {
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.v1).ty().clone();
-        let (Some(Class::V { lane, float, bits: 64 }), Some(Class::V { lane: rl, float: rf, bits: 128 })) = (Class::of(&src), Class::of(&r.res)) else { return false };
+        let (Some(Class::V { lane, float, bits: 64 }), Some(Class::V { lane: rl, float: rf, bits: 128 })) = (Class::of(&src), Class::of(rw.ssa().interners().legacy_type(r.res))) else { return false };
         if lane != rl || float != rf || is_mask(&src) {
             return false;
         }
@@ -2331,8 +2363,8 @@ impl<'a> Rule<'a> for VShuffleHalf {
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.v1).ty().clone();
-        let (Some(Class::V { lane, float, bits: 128 }), Some(Class::V { lane: rl, float: rf, bits: 64 })) = (Class::of(&src), Class::of(&r.res)) else { return false };
-        if lane != rl || float != rf || is_mask(&src) || is_mask(&r.res) {
+        let (Some(Class::V { lane, float, bits: 128 }), Some(Class::V { lane: rl, float: rf, bits: 64 })) = (Class::of(&src), Class::of(rw.ssa().interners().legacy_type(r.res))) else { return false };
+        if lane != rl || float != rf || is_mask(&src) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -2376,7 +2408,7 @@ impl<'a> Rule<'a> for VFpExt {
 
     fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let from = rw.ssa().value(r.arg).ty().clone();
-        let ok = matches!(Class::of(&from), Some(Class::V { lane: 32, float: true, bits: 64 })) && matches!(Class::of(&r.res), Some(Class::V { lane: 64, float: true, bits: 128 }));
+        let ok = matches!(Class::of(&from), Some(Class::V { lane: 32, float: true, bits: 64 })) && matches!(Class::of(rw.ssa().interners().legacy_type(r.res)), Some(Class::V { lane: 64, float: true, bits: 128 }));
         if !ok {
             return false;
         }
@@ -2398,7 +2430,7 @@ impl<'a> Rule<'a> for VFpTrunc {
 
     fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let from = rw.ssa().value(r.arg).ty().clone();
-        let ok = matches!(Class::of(&from), Some(Class::V { lane: 64, float: true, bits: 128 })) && matches!(Class::of(&r.res), Some(Class::V { lane: 32, float: true, bits: 64 }));
+        let ok = matches!(Class::of(&from), Some(Class::V { lane: 64, float: true, bits: 128 })) && matches!(Class::of(rw.ssa().interners().legacy_type(r.res)), Some(Class::V { lane: 32, float: true, bits: 64 }));
         if !ok {
             return false;
         }

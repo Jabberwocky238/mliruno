@@ -108,7 +108,7 @@ impl Module {
 }
 
 fn call(b: &mut Build<'_, '_>, name: &str, args: Vec<ValueId>, ret: Type<'static>, at: At) -> ValueId {
-    b.value(&llvm::CallOp { callee: Some(Attribute::SymbolRef(vec![Str::from(String::from(name))])), callee_operands: args, result: vec![ret], ..Default::default() }, at)
+    b.value(&llvm::CallOp { callee: Some(Attribute::SymbolRef(vec![Str::from(String::from(name))])), callee_operands: args, result: (&vec![ret]).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect(), ..Default::default() }, at)
 }
 
 fn constant(b: &mut Build<'_, '_>, v: i64, bits: u32, at: At) -> ValueId {
@@ -159,7 +159,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                         callee: Some(Attribute::SymbolRef(vec![Str::from("printf")])),
                         callee_operands: args,
                         var_callee_type: Some(Attribute::Type(fty)),
-                        result: vec![i(32)],
+                        result: vec![b.ssa.interners().legacy_ty(&i(32))],
                         ..Default::default()
                     },
                     at,
@@ -194,11 +194,11 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                         let mut v = a;
                         if let Type::Float(k) = &ty {
                             if *k != FloatKind::F64 {
-                                v = b.value(&llvm::FPExtOp { arg: v, res: Type::Float(FloatKind::F64), ..Default::default() }, at);
+                                v = b.value(&llvm::FPExtOp { arg: v, res: mlircontext::Ty::F64, ..Default::default() }, at);
                             }
-                            v = b.value(&llvm::BitcastOp { arg: v, res: i64t.clone(), ..Default::default() }, at);
+                            v = b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at);
                         } else if !matches!(ty, Type::Integer { width: 64, .. }) {
-                            v = b.value(&llvm::ZExtOp { arg: v, res: i64t.clone(), ..Default::default() }, at);
+                            v = b.value(&llvm::ZExtOp { arg: v, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at);
                         }
                         args.push(v);
                     }
@@ -225,7 +225,7 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
     for &a in args {
         let v = match b.ty(a) {
             Type::Float(FloatKind::F64) => a,
-            Type::Float(_) => b.value(&llvm::FPExtOp { arg: a, res: Type::Float(FloatKind::F64), ..Default::default() }, at),
+            Type::Float(_) => b.value(&llvm::FPExtOp { arg: a, res: mlircontext::Ty::F64, ..Default::default() }, at),
             _ => a,
         };
         vals.push(v);
@@ -233,10 +233,12 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
     let tys: Vec<String> = vals.iter().map(|&v| b.ty(v).to_string()).collect();
     let st = Cursor::fixed_type(&format!("!llvm.struct<({})>", tys.join(", ")));
     let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: i(64), ..Default::default() }, at);
-    let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&ptr);
+    let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: h_res, ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {
         let idx = Attribute::DenseArray { ty: i(32), values: vec![0, k as i64].into() };
-        let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: idx, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ptr);
+        let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: idx, elem_type: Attribute::Type(st.clone()), res: h_res, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, at);
     }
     call(b, "vprintf", vec![start, buf], i(32), at);
@@ -261,5 +263,5 @@ fn decoded_len(raw: &str) -> usize {
 fn gep0(b: &mut Build<'_, '_>, base: ValueId, n: usize, ptr: Type<'static>, at: At) -> ValueId {
     let zero = Attribute::DenseArray { ty: i(32), values: vec![0, 0].into() };
     let elem = Cursor::fixed_type(&format!("!llvm.array<{n} x i8>"));
-    b.value(&llvm::GEPOp { base, raw_constant_indices: zero, elem_type: Attribute::Type(elem), res: ptr, ..Default::default() }, at)
+    b.value(&llvm::GEPOp { base, raw_constant_indices: zero, elem_type: Attribute::Type(elem), res: b.ssa.interners().legacy_ty(&ptr), ..Default::default() }, at)
 }

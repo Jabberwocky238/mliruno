@@ -55,7 +55,8 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'stati
                 rw.ssa().op(c).result(0)
             }
         };
-        let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: ty.clone(), ..Default::default() }, before);
+        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: h_res, ..Default::default() }, before);
         cur = rw.ssa().op(ins).result(0);
     }
     Some(cur)
@@ -75,7 +76,7 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
         let mut cur = b.value(&llvm::UndefOp { res: ty.clone(), ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
             let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, lt.ir()?, None);
-            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: ty.clone(), ..Default::default() }, At::Before(first));
+            cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::Before(first));
         }
         b.ssa.value_mut(a).replace_uses_if(cur, |_| true);
         b.ssa.block_mut(entry).erase_arg(i);
@@ -94,7 +95,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtractValue<X> {
 
     fn rewrite(&self, r: &llvm::ExtractValueOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 取出的得是叶子：取子聚合时链上更深处的 `insertvalue` 不算数
-        if Ty::of_xlen::<X::Ptr>(&r.res).is_none_or(|t| is_aggregate(&t)) {
+        if Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(r.res)).is_none_or(|t| is_aggregate(&t)) {
             return false;
         }
         let Some(pos) = r.position.ints() else { return false };

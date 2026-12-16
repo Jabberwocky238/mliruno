@@ -313,7 +313,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
                                 base,
                                 raw_constant_indices: build::dense_array(32, &[i128::from(addend)]),
                                 elem_type: Attribute::Type(Type::int(8)),
-                                res: build::ptr(),
+                                res: built.ssa.interners().legacy_ty(&build::ptr()),
                                 ..Default::default()
                             };
                             res(built.push(b, GEPOp::DIALECT, GEPOp::NAME, gep.state()))
@@ -322,11 +322,11 @@ impl<'tcx, 's> Unit<'tcx, 's> {
                     (Target::Dangling(align), addend) => {
                         let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: Type::int(64), ..Default::default() };
                         let c = res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()));
-                        res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: build::ptr(), ..Default::default() }.state()))
+                        res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()))
                     }
                 },
             };
-            let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: ty.clone(), ..Default::default() };
+            let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: built.ssa.interners().legacy_ty(&ty), ..Default::default() };
             acc = res(built.push(b, InsertValueOp::DIALECT, InsertValueOp::NAME, ins.state()));
         }
         built.push(b, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state());

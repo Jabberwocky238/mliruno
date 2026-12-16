@@ -116,8 +116,8 @@ pub(crate) trait Choose<'a>: Op<'a> {
 }
 
 impl Choose<'_> for llvm::SelectOp {
-    fn choice(&self, _: &mlircontext::Interners) -> Choice {
-        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.res.clone() }
+    fn choice(&self, itn: &mlircontext::Interners) -> Choice {
+        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: itn.legacy_type(self.res).clone() }
     }
 }
 

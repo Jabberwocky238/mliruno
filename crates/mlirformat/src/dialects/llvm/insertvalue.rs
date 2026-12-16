@@ -13,7 +13,7 @@ pub struct InsertValueOp {
     pub value: ValueId,
     #[attr(dense = "i64")]
     pub position: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for InsertValueOp {
@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for InsertValueOp {
         let Some(elem) = element_type(&ty, &pos) else { return p.err("invalid position for the aggregate type") };
         p.typed(ssa, container, ty.clone());
         p.typed(ssa, value, elem);
-        Ok(InsertValueOp { container, value, position: position_attr(&pos, 64), res: ty, attrs })
+        Ok(InsertValueOp { container, value, position: position_attr(&pos, 64), res: ssa.interners().legacy_ty(&ty), attrs })
     }
 }
 

@@ -113,13 +113,13 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     // 读：地址 = addressof @g + 常量偏移，读一个指针
     for &o in all {
         let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
-        if ld.volatile_ || !is_llvm_ptr(&ld.res) || ld.ordering.is_some_and(|x| x != llvm::AtomicOrdering::NotAtomic) {
+        if ld.volatile_ || !is_llvm_ptr(ssa.interners().legacy_type(ld.res)) || ld.ordering.is_some_and(|x| x != llvm::AtomicOrdering::NotAtomic) {
             continue;
         }
         let (base, off) = decompose(ssa, ld.addr);
         let Some(g) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
         let Some(f) = table.get(&g).and_then(|fs| fs.iter().find(|(x, _)| *x == off)).map(|(_, f)| f.clone()) else { continue };
-        let a = llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]), res: ld.res.clone(), ..Default::default() };
+        let a = llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]), res: ssa.interners().legacy_type(ld.res).clone(), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&a, At::Before(o));
         ssa.value_mut(ssa.op(o).result(0)).replace_all_uses(new);
         ssa.op_mut(o).erase();

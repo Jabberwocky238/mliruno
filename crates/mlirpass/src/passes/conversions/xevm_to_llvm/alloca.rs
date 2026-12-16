@@ -14,7 +14,8 @@ use super::{ext, table_block};
 /// 换掉了就返回 `true`；`next` 为下一个全局的编号
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
     let Some(a) = b.ssa.op(o).get::<llvm::AllocaOp>() else { return false };
-    if a.res.llvm_ptr_space() != Some(3) {
+    let ptr = b.ssa.interners().legacy_type(a.res).clone();
+    if ptr.llvm_ptr_space() != Some(3) {
         return false;
     }
     let Some(n) = b.ssa.value(a.array_size).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::ConstantOp>()).and_then(|c| c.value.as_i64()) else { return false };
@@ -31,7 +32,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
         ..Default::default()
     };
     b.op(&g, At::Start(top));
-    let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: a.res.clone(), ..Default::default() }, At::Before(o));
+    let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: ptr, ..Default::default() }, At::Before(o));
     b.ssa.op_mut(o).replace(&[v]);
     true
 }

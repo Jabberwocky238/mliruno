@@ -18,5 +18,5 @@ pub struct AtomicRMWOp {
     pub alias_scopes: Option<Attribute<'static>>,
     pub noalias_scopes: Option<Attribute<'static>>,
     pub tbaa: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

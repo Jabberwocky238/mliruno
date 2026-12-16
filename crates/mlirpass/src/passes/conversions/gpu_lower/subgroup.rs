@@ -44,16 +44,22 @@ impl<'a> Rule<'a> for SubgroupId {
             let flags = OverflowFlags::NSW.union(OverflowFlags::NUW);
             let dim = |rw: &mut Rewriter<'_, 'a>, d| {
                 let v = ockl_dim(rw, op, LOCAL_SIZE, d, None, true);
-                Cast::make(rw, op, &llvm::TruncOp { arg: v, overflow_flags: flags, res: I32, ..Default::default() })
+                let h_res = rw.ssa().interners().legacy_ty(&I32);
+                Cast::make(rw, op, &llvm::TruncOp { arg: v, overflow_flags: flags, res: h_res, ..Default::default() })
             };
             let dx = dim(rw, 0);
             let dy = dim(rw, 1);
-            let a = Cast::make(rw, op, &llvm::MulOp { lhs: dy, rhs: tz, overflow_flags: flags, res: I32, ..Default::default() });
-            let b = Cast::make(rw, op, &llvm::AddOp { lhs: ty, rhs: a, overflow_flags: flags, res: I32, ..Default::default() });
-            let c = Cast::make(rw, op, &llvm::MulOp { lhs: dx, rhs: b, overflow_flags: flags, res: I32, ..Default::default() });
-            let lin = Cast::make(rw, op, &llvm::AddOp { lhs: tx, rhs: c, overflow_flags: flags, res: I32, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let a = Cast::make(rw, op, &llvm::MulOp { lhs: dy, rhs: tz, overflow_flags: flags, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let b = Cast::make(rw, op, &llvm::AddOp { lhs: ty, rhs: a, overflow_flags: flags, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let c = Cast::make(rw, op, &llvm::MulOp { lhs: dx, rhs: b, overflow_flags: flags, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let lin = Cast::make(rw, op, &llvm::AddOp { lhs: tx, rhs: c, overflow_flags: flags, res: h_res, ..Default::default() });
             let size = Cast::make(rw, op, &rocdl::WavefrontSizeOp { res: I32, ..Default::default() });
-            Cast::make(rw, op, &llvm::UDivOp { lhs: lin, rhs: size, res: I32, ..Default::default() })
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            Cast::make(rw, op, &llvm::UDivOp { lhs: lin, rhs: size, res: h_res, ..Default::default() })
         };
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
@@ -97,7 +103,8 @@ fn plain(t: &Type<'_>) -> bool {
 }
 
 fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Type<'static>) -> ValueId {
-    Cast::make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
+    let h_res = rw.ssa().interners().legacy_ty(&to);
+    Cast::make(rw, op, &llvm::BitcastOp { arg: v, res: h_res, ..Default::default() })
 }
 
 /// 值拆成若干 `dst`（MLIR `decomposeValueImpl`）：聚合逐成员拆，指针等不定长的原样，数值按位宽 zext / 拆向量
@@ -109,7 +116,8 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     }
     if let Some(ms) = members(&st) {
         for (i, m) in ms.into_iter().enumerate() {
-            let e = Cast::make(rw, op, &llvm::ExtractValueOp { container: src, position: Attribute::dense_i64(&[i as i64]), res: m, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&m);
+            let e = Cast::make(rw, op, &llvm::ExtractValueOp { container: src, position: Attribute::dense_i64(&[i as i64]), res: h_res, ..Default::default() });
             decompose(rw, op, e, dst, out);
         }
         return;
@@ -128,7 +136,8 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
         if st != Type::int(sb) {
             src = bitcast(rw, op, src, Type::int(sb));
         }
-        out.push(Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: Type::int(db), ..Default::default() }));
+        let h_res = rw.ssa().interners().legacy_ty(&Type::int(db));
+        out.push(Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() }));
         return;
     }
     let n = sb.div_ceil(db);
@@ -136,12 +145,14 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
         if st != Type::int(sb) {
             src = bitcast(rw, op, src, Type::int(sb));
         }
-        src = Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: Type::int(n * db), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&Type::int(n * db));
+        src = Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
     }
     let v = bitcast(rw, op, src, Type::vector(&[i64::from(n)], &[], dst.clone()));
     for i in 0..n {
         let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
-        out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst.clone(), ..Default::default() }));
+        let h_res = rw.ssa().interners().legacy_ty(&dst);
+        out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: h_res, ..Default::default() }));
     }
 }
 
@@ -151,7 +162,8 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, 
         let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: dst.clone(), ..Default::default() });
         for (i, m) in ms.iter().enumerate() {
             let f = compose(rw, op, src, k, m);
-            res = Cast::make(rw, op, &llvm::InsertValueOp { container: res, value: f, position: Attribute::dense_i64(&[i as i64]), res: dst.clone(), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&dst);
+            res = Cast::make(rw, op, &llvm::InsertValueOp { container: res, value: f, position: Attribute::dense_i64(&[i as i64]), res: h_res, ..Default::default() });
         }
         return res;
     }
@@ -174,7 +186,8 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, 
             if ft != Type::int(fb) {
                 res = bitcast(rw, op, res, Type::int(fb));
             }
-            res = Cast::make(rw, op, &llvm::TruncOp { arg: res, res: Type::int(db), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&Type::int(db));
+            res = Cast::make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         }
         if rw.ssa().value(res).ty() != dst {
             res = bitcast(rw, op, res, dst.clone());
@@ -186,12 +199,14 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, 
     let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
     for i in 0..n {
         let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
-        res = Cast::make(rw, op, &llvm::InsertElementOp { vector: res, value: src[*k], position: idx, res: vt.clone(), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&vt);
+        res = Cast::make(rw, op, &llvm::InsertElementOp { vector: res, value: src[*k], position: idx, res: h_res, ..Default::default() });
         *k += 1;
     }
     if n * fb != db {
         res = bitcast(rw, op, res, Type::int(n * fb));
-        res = Cast::make(rw, op, &llvm::TruncOp { arg: res, res: Type::int(db), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&Type::int(db));
+        res = Cast::make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         if *dst != Type::int(db) {
             res = bitcast(rw, op, res, dst.clone());
         }
@@ -272,38 +287,57 @@ impl<'a> Rule<'a> for Shuffle {
         let none = OverflowFlags::NONE;
         let src = lane_id(rw, op);
         let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
-        let neg = Cast::make(rw, op, &llvm::SubOp { lhs: zero, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
-        let add = Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
-        let limit = Cast::make(rw, op, &llvm::AndOp { lhs: add, rhs: neg, res: I32, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let neg = Cast::make(rw, op, &llvm::SubOp { lhs: zero, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let add = Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let limit = Cast::make(rw, op, &llvm::AndOp { lhs: add, rhs: neg, res: h_res, ..Default::default() });
         let dst = match word(&r.mode) {
-            "up" => Cast::make(rw, op, &llvm::SubOp { lhs: src, rhs: r.offset, overflow_flags: none, res: I32, ..Default::default() }),
-            "down" => Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.offset, overflow_flags: none, res: I32, ..Default::default() }),
-            "xor" => Cast::make(rw, op, &llvm::XOrOp { lhs: src, rhs: r.offset, res: I32, ..Default::default() }),
+            "up" => {
+                let h_res = rw.ssa().interners().legacy_ty(&I32);
+                Cast::make(rw, op, &llvm::SubOp { lhs: src, rhs: r.offset, overflow_flags: none, res: h_res, ..Default::default() })
+            }
+            "down" => {
+                let h_res = rw.ssa().interners().legacy_ty(&I32);
+                Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.offset, overflow_flags: none, res: h_res, ..Default::default() })
+            }
+            "xor" => {
+                let h_res = rw.ssa().interners().legacy_ty(&I32);
+                Cast::make(rw, op, &llvm::XOrOp { lhs: src, rhs: r.offset, res: h_res, ..Default::default() })
+            }
             _ => r.offset,
         };
-        let active = Cast::make(rw, op, &llvm::ICmpOp { lhs: dst, rhs: limit, predicate: llvm::ICmpPredicate::Slt, res: Type::int(1), ..Default::default() });
-        let sel = Cast::make(rw, op, &llvm::SelectOp { condition: active, true_value: dst, false_value: src, res: I32, ..Default::default() });
+        let active = Cast::make(rw, op, &llvm::ICmpOp { lhs: dst, rhs: limit, predicate: llvm::ICmpPredicate::Slt, res: mlircontext::Ty::I1, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let sel = Cast::make(rw, op, &llvm::SelectOp { condition: active, true_value: dst, false_value: src, res: h_res, ..Default::default() });
         let two = rw.llvm_const_bits(32, (2) as u64, At::Before(op));
-        let lane = Cast::make(rw, op, &llvm::ShlOp { lhs: sel, rhs: two, overflow_flags: none, res: I32, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let lane = Cast::make(rw, op, &llvm::ShlOp { lhs: sel, rhs: two, overflow_flags: none, res: h_res, ..Default::default() });
         let v = if n == 32 {
-            let x = if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { r.value } else { Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: I32, ..Default::default() }) };
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let x = if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { r.value } else { Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() }) };
             let s = Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: x, res: I32, ..Default::default() });
-            if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { s } else { Cast::make(rw, op, &llvm::BitcastOp { arg: s, res: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() }) }
+            if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { s } else { Cast::make(rw, op, &llvm::BitcastOp { arg: s, res: ty, ..Default::default() }) }
         } else {
             let v2 = mlirformat::Cursor::fixed_type("vector<2xi32>");
-            let x = Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: v2.clone(), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&v2);
+            let x = Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() });
             let mut acc = Cast::make(rw, op, &llvm::PoisonOp { res: v2.clone(), ..Default::default() });
             let mut parts = Vec::new();
             for i in 0..2 {
                 let idx = rw.llvm_const_bits(32, (i) as u64, At::Before(op));
-                let e = Cast::make(rw, op, &llvm::ExtractElementOp { vector: x, position: idx, res: I32, ..Default::default() });
+                let h_res = rw.ssa().interners().legacy_ty(&I32);
+                let e = Cast::make(rw, op, &llvm::ExtractElementOp { vector: x, position: idx, res: h_res, ..Default::default() });
                 parts.push(Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: e, res: I32, ..Default::default() }));
             }
             for (i, p) in parts.into_iter().enumerate() {
                 let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
-                acc = Cast::make(rw, op, &llvm::InsertElementOp { vector: acc, value: p, position: idx, res: v2.clone(), ..Default::default() });
+                let h_res = rw.ssa().interners().legacy_ty(&v2);
+                acc = Cast::make(rw, op, &llvm::InsertElementOp { vector: acc, value: p, position: idx, res: h_res, ..Default::default() });
             }
-            Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() })
+            let h_res = ty;
+            Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: h_res, ..Default::default() })
         };
         Cast::replace(rw, op, &[v, active]);
         true

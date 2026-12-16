@@ -14,7 +14,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FunctionType, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, FunctionType, IntoStatic, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, async_, builtin, func, llvm};
 use mlirformat::{At, Cursor, Exec, SsaCfg, SymbolOp, Table};
 
@@ -222,43 +222,55 @@ impl<'c> Conv<'c> {
         if ssa.op(op).is::<async_::CoroIdOp>() {
             let c0 = self.llvm_const(ssa, Attribute::of_int(0, Type::int(32)), Type::int(32), at);
             let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(), ..Default::default() }, at);
-            let v = self.b(ssa).value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: token(), ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&token());
+            let v = self.b(ssa).value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: h_res, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::CoroBeginOp>() {
             let i64 = Type::int(64);
             let mut b = self.b(ssa);
-            let size = b.value(&llvm::CoroSizeOp { res: i64.clone(), ..Default::default() }, at);
-            let align = b.value(&llvm::CoroAlignOp { res: i64.clone(), ..Default::default() }, at);
-            let sum = b.value(&llvm::AddOp { lhs: size, rhs: align, res: i64.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i64);
+            let size = b.value(&llvm::CoroSizeOp { res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i64);
+            let align = b.value(&llvm::CoroAlignOp { res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i64);
+            let sum = b.value(&llvm::AddOp { lhs: size, rhs: align, res: h_res, ..Default::default() }, at);
             let one = self.llvm_const(ssa, Attribute::of_int(1, i64.clone()), i64.clone(), at);
-            let less = self.b(ssa).value(&llvm::SubOp { lhs: sum, rhs: one, res: i64.clone(), ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&i64);
+            let less = self.b(ssa).value(&llvm::SubOp { lhs: sum, rhs: one, res: h_res, ..Default::default() }, at);
             let zero = self.llvm_const(ssa, Attribute::of_int(0, i64.clone()), i64.clone(), at);
-            let neg = self.b(ssa).value(&llvm::SubOp { lhs: zero, rhs: align, res: i64.clone(), ..Default::default() }, at);
-            let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: i64.clone(), ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&i64);
+            let neg = self.b(ssa).value(&llvm::SubOp { lhs: zero, rhs: align, res: h_res, ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&i64);
+            let rounded = self.b(ssa).value(&llvm::AndOp { lhs: less, rhs: neg, res: h_res, ..Default::default() }, at);
             self.llvm_decl(ssa, "aligned_alloc", "!llvm.func<ptr (i64, i64)>");
+            let h_ptr = ssa.interners().legacy_ty(&ptr());
             let alloc = self.b(ssa).value(
-                &llvm::CallOp { callee: Some(sym("aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: Attribute::dense_i32::<usize>(&[]), result: alloc::vec![ptr()], ..Default::default() },
+                &llvm::CallOp { callee: Some(sym("aligned_alloc")), callee_operands: alloc::vec![align, rounded], op_bundle_sizes: Attribute::dense_i32::<usize>(&[]), result: alloc::vec![h_ptr], ..Default::default() },
                 at,
             );
-            let v = self.b(ssa).value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: ptr(), ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&ptr());
+            let v = self.b(ssa).value(&llvm::CoroBeginOp { token: c.id, mem: alloc, res: h_res, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::CoroFreeOp>() {
-            let mem = self.b(ssa).value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: ptr(), ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&ptr());
+            let mem = self.b(ssa).value(&llvm::CoroFreeOp { id: c.id, handle: c.handle, res: h_res, ..Default::default() }, at);
             self.llvm_decl(ssa, "free", "!llvm.func<void (ptr)>");
             self.b(ssa).op(&llvm::CallOp { callee: Some(sym("free")), callee_operands: alloc::vec![mem], op_bundle_sizes: Attribute::dense_i32::<usize>(&[]), ..Default::default() }, at);
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::CoroEndOp>() {
             let f = self.llvm_const(ssa, Attribute::Bool(false), Type::I1, at);
-            let none = self.b(ssa).value(&llvm::NoneTokenOp { res: token(), ..Default::default() }, at);
-            self.b(ssa).op(&llvm::CoroEndOp { handle: c.handle, unwind: f, retvals: none, res: Type::I1, ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&token());
+            let none = self.b(ssa).value(&llvm::NoneTokenOp { res: h_res, ..Default::default() }, at);
+            self.b(ssa).op(&llvm::CoroEndOp { handle: c.handle, unwind: f, retvals: none, res: Ty::I1, ..Default::default() }, at);
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::CoroSaveOp>() {
-            let v = self.b(ssa).value(&llvm::CoroSaveOp { handle: c.handle, res: token(), ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&token());
+            let v = self.b(ssa).value(&llvm::CoroSaveOp { handle: c.handle, res: h_res, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::CoroSuspendOp>() {
             let f = self.llvm_const(ssa, Attribute::Bool(false), Type::I1, at);
-            let s = self.b(ssa).value(&llvm::CoroSuspendOp { save: c.state, final_: f, res: Type::int(8), ..Default::default() }, at);
-            let ext = self.b(ssa).value(&llvm::SExtOp { arg: s, res: Type::int(32), ..Default::default() }, at);
+            let s = self.b(ssa).value(&llvm::CoroSuspendOp { save: c.state, final_: f, res: mlircontext::Ty::I8, ..Default::default() }, at);
+            let ext = self.b(ssa).value(&llvm::SExtOp { arg: s, res: mlircontext::Ty::I32, ..Default::default() }, at);
             self.b(ssa).op(
                 &llvm::SwitchOp {
                     value: ext,
@@ -282,17 +294,18 @@ impl<'c> Conv<'c> {
                 let inner = value_inner(ssa.interners().legacy_type(c.result)).unwrap_or(Type::int(8));
                 let stored = self.types.convert(&inner);
                 let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(), ..Default::default() }, at);
+                let h_res = ssa.interners().legacy_ty(&ptr());
                 let gep = self.b(ssa).value(
                     &llvm::GEPOp {
                         base: null,
                         raw_constant_indices: Attribute::dense_array(32, &[1]),
                         elem_type: Attribute::Type(stored),
-                        res: ptr(),
+                        res: h_res,
                         ..Default::default()
                     },
                     at,
                 );
-                let size = self.b(ssa).value(&llvm::PtrToIntOp { arg: gep, res: Type::int(64), ..Default::default() }, at);
+                let size = self.b(ssa).value(&llvm::PtrToIntOp { arg: gep, res: mlircontext::Ty::I64, ..Default::default() }, at);
                 let call = self.call(ssa, CREATE_VALUE, alloc::vec![size], alloc::vec![ssa.interners().legacy_type(c.result).clone()], at);
                 let r = ssa.op(call).result(0);
                 Self::replace(ssa, op, &[r]);
@@ -350,7 +363,8 @@ impl<'c> Conv<'c> {
             let call = self.call(ssa, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr()], at);
             let p = ssa.op(call).result(0);
             let ty = self.types.convert(ssa.interners().legacy_type(c.result));
-            let v = self.b(ssa).value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
+            let h_res = ssa.interners().legacy_ty(&ty);
+            let v = self.b(ssa).value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAddToGroupOp>() {
             let call = self.call(ssa, ADD_TOKEN_TO_GROUP, alloc::vec![c.operand, c.group], alloc::vec![Type::int(64)], at);

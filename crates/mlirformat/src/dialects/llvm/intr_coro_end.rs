@@ -11,5 +11,5 @@ pub struct CoroEndOp {
     pub unwind: ValueId,
     #[dtype(is = token)]
     pub retvals: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -10,5 +10,5 @@ pub struct VectorInsertOp {
     pub srcvec: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

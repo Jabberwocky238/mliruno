@@ -8,5 +8,5 @@ use super::*;
 pub struct VectorReduceXorOp {
     #[name = "in"]
     pub in_: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

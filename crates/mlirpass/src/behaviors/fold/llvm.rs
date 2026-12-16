@@ -109,7 +109,7 @@ fn chainable(ssa: &SsaCfg<'_>, arg: ValueId, res: &Type<'_>, prev: Option<ValueI
 
 impl<'a> Fold<'a> for llvm::BitcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        chainable(ssa, self.arg, &self.res, ssa.value(self.arg).defining::<llvm::BitcastOp>().map(|p| p.arg))
+        chainable(ssa, self.arg, ssa.interners().legacy_type(self.res), ssa.value(self.arg).defining::<llvm::BitcastOp>().map(|p| p.arg))
     }
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
@@ -120,7 +120,7 @@ impl<'a> Fold<'a> for llvm::BitcastOp {
 
 impl<'a> Fold<'a> for llvm::AddrSpaceCastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        chainable(ssa, self.arg, &self.res, ssa.value(self.arg).defining::<llvm::AddrSpaceCastOp>().map(|p| p.arg))
+        chainable(ssa, self.arg, ssa.interners().legacy_type(self.res), ssa.value(self.arg).defining::<llvm::AddrSpaceCastOp>().map(|p| p.arg))
     }
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
@@ -138,10 +138,10 @@ impl<'a> Fold<'a> for llvm::ICmpOp {
             _ => return None,
         };
         if self.lhs == self.rhs {
-            return filled(bool_scalar(eq), &self.res);
+            return filled(bool_scalar(eq), ssa.interners().legacy_type(self.res));
         }
         let alloca = ssa.value(self.lhs).defining::<llvm::AllocaOp>().is_some();
-        (alloca && ssa.value(self.rhs).defining::<llvm::ZeroOp>().is_some()).then(|| filled(bool_scalar(!eq), &self.res))?
+        (alloca && ssa.value(self.rhs).defining::<llvm::ZeroOp>().is_some()).then(|| filled(bool_scalar(!eq), ssa.interners().legacy_type(self.res)))?
     }
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
@@ -156,7 +156,7 @@ impl<'a> Fold<'a> for llvm::ICmpOp {
 impl<'a> Fold<'a> for llvm::GEPOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let raw = self.raw_constant_indices.ints()?;
-        if ssa.value(self.base).ty() != &self.res || raw.len() != 1 {
+        if ssa.value(self.base).ty() != ssa.interners().legacy_type(self.res) || raw.len() != 1 {
             return None;
         }
         let zero = if raw[0] == GEP_DYNAMIC { konst(consts, 1)?.scalar_int()?.is_zero() } else { raw[0] == 0 };
@@ -199,16 +199,16 @@ impl<'a> Fold<'a> for llvm::ShuffleVectorOp {
 }
 
 impl<'a> Fold<'a> for llvm::ZExtOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = self.res.elem_int_width()?;
-        unary(c, &self.res, |s| Some(Scalar::Int(s.int()?.zext(w))))
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let w = ssa.interners().legacy_type(self.res).elem_int_width()?;
+        unary(c, ssa.interners().legacy_type(self.res), |s| Some(Scalar::Int(s.int()?.zext(w))))
     }
 }
 
 /// 移位量在位宽内时常量折叠（超出的上游留作 poison 待办，这里也不折）
 impl<'a> Fold<'a> for llvm::ShlOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        binary(c, &self.res, |a, b| {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        binary(c, ssa.interners().legacy_type(self.res), |a, b| {
             let (a, b) = (a.int()?, b.int()?);
             (b.unsigned() < u128::from(a.width)).then(|| Scalar::Int(a.shl(b.unsigned() as u32)))
         })
@@ -216,8 +216,8 @@ impl<'a> Fold<'a> for llvm::ShlOp {
 }
 
 impl<'a> Fold<'a> for llvm::OrOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        binary(c, &self.res, |a, b| Some(Scalar::Int(a.int()?.or(b.int()?))))
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        binary(c, ssa.interners().legacy_type(self.res), |a, b| Some(Scalar::Int(a.int()?.or(b.int()?))))
     }
 }
 

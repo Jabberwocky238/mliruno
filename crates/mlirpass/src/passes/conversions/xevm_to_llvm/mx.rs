@@ -34,7 +34,7 @@ fn call(b: &mut Build<'_, '_>, o: OpId, name: &str, ret: Type<'static>, args: &[
 }
 
 fn bitcast(b: &mut Build<'_, '_>, v: ValueId, t: Type<'static>, at: At) -> ValueId {
-    b.value(&llvm::BitcastOp { arg: v, res: t, ..Default::default() }, at)
+    b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)
 }
 
 /// 换掉了就返回 `true`
@@ -67,21 +67,25 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         let name = if se == "f16" { "__builtin_IB_dnscl_hf16" } else { "__builtin_IB_dnscl_bf16" };
         let c: alloc::vec::Vec<ValueId> = (0..4).map(|k| b.llvm_const_bits(32, (k) as u64, at)).collect();
         let dnscl = |b: &mut Build<'_, '_>, i0: ValueId, i1: ValueId, ty: ValueId, mode: ValueId| -> Option<ValueId> {
-            let a1 = b.value(&llvm::ExtractElementOp { vector: cast, position: i0, res: Type::int(32), ..Default::default() }, at);
-            let a2 = b.value(&llvm::ExtractElementOp { vector: cast, position: i1, res: Type::int(32), ..Default::default() }, at);
+            let h_res = mlircontext::Ty::I32;
+            let a1 = b.value(&llvm::ExtractElementOp { vector: cast, position: i0, res: h_res, ..Default::default() }, at);
+            let h_res = mlircontext::Ty::I32;
+            let a2 = b.value(&llvm::ExtractElementOp { vector: cast, position: i1, res: h_res, ..Default::default() }, at);
             call(b, o, name, Type::int(32), &[a1, a2, ty, mode])
         };
         let even = dnscl(b, c[0], c[2], c[1], c[0])?;
         let odd = dnscl(b, c[1], c[3], c[1], c[2])?;
-        let first = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: Type::int(32), ..Default::default() }, at);
+        let h_res = mlircontext::Ty::I32;
+        let first = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: h_res, ..Default::default() }, at);
         let c2: alloc::vec::Vec<ValueId> = (4..8).map(|k| b.llvm_const_bits(32, (k) as u64, at)).collect();
         let even = dnscl(b, c2[0], c2[2], c[1], c[0])?;
         let odd = dnscl(b, c2[1], c2[3], c[1], c[2])?;
-        let second = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: Type::int(32), ..Default::default() }, at);
+        let h_res = mlircontext::Ty::I32;
+        let second = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: h_res, ..Default::default() }, at);
         let v2 = vec_of(2, Type::int(32));
         let mut comb = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
-        comb = b.value(&llvm::InsertElementOp { vector: comb, value: first, position: c[0], res: v2.clone(), ..Default::default() }, at);
-        comb = b.value(&llvm::InsertElementOp { vector: comb, value: second, position: c[1], res: v2, ..Default::default() }, at);
+        comb = b.value(&llvm::InsertElementOp { vector: comb, value: first, position: c[0], res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
+        comb = b.value(&llvm::InsertElementOp { vector: comb, value: second, position: c[1], res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
         return Some(bitcast(b, comb, dst.clone(), at));
     }
     if se == "bf16" {

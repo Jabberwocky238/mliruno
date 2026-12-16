@@ -140,8 +140,8 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(t));
-        let demoted = r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(t)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().interners().legacy_type(*t)));
+        let demoted = r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(*t))).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
         let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
             (None, _) => Vec::new(),
@@ -150,12 +150,12 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts::<X>(t) {
+            (Some(t), None) => match Class::parts::<X>(rw.ssa().interners().legacy_type(*t)) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide::<X>(t).is_some());
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().interners().legacy_type(*t)).is_some());
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
@@ -492,8 +492,8 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(t));
-        if r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(t)).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().interners().legacy_type(*t)));
+        if r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(*t))).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
             return false;
         }
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
@@ -503,12 +503,12 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts::<X>(t) {
+            (Some(t), None) => match Class::parts::<X>(rw.ssa().interners().legacy_type(*t)) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide::<X>(t).is_some());
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().interners().legacy_type(*t)).is_some());
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),

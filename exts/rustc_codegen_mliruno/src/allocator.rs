@@ -55,7 +55,7 @@ pub(crate) fn module_ir<'s>(tcx: TyCtxt<'_>, methods: &[AllocatorMethod]) -> Mod
             callee_operands: args,
             callee: Some(sym_attr(&to)),
             op_bundle_sizes: build::dense_array(32, &[]),
-            result: ret.clone().into_iter().collect(),
+            result: ret.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect(),
             ..Default::default()
         };
         let r = b.push(e, CallOp::DIALECT, CallOp::NAME, call.state());

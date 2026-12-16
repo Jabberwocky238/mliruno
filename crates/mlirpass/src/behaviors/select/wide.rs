@@ -346,7 +346,7 @@ pub(super) fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
 
 /// 取数：两次 64 位读（低半在低地址）
 pub(super) fn wide_load<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
-    if !wide_of::<E>(&r.res) || !plain(r.ordering) {
+    if !wide_of::<E>(e.ir().interners().legacy_type(r.res)) || !plain(r.ordering) {
         return false;
     }
     let Some(addr) = e.get(r.addr) else { return false };

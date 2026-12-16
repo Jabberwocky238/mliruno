@@ -447,7 +447,8 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
         let Some(ty) = slot.subs.get(i).cloned() else { continue };
         let o = if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
             let res = mlircontext::IntoStatic::into_static(ssa.value(slot.ptr).ty().clone());
-            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res, ..Default::default() }, At::After(at))
+            let h_res = ssa.interners().legacy_ty(&res);
+            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res: h_res, ..Default::default() }, At::After(at))
         } else {
             let mt = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));
             let h1 = ssa.interners().legacy_ty(&mt);
@@ -496,7 +497,8 @@ fn rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTr
         let new = if off == 0 {
             ptr
         } else {
-            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(&[off as i64]), elem_type: Attribute::Type(Type::int(8)), no_wrap_flags: g.no_wrap_flags.clone(), res: g.res.clone(), ..Default::default() };
+            let h_res = g.res;
+            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(&[off as i64]), elem_type: Attribute::Type(Type::int(8)), no_wrap_flags: g.no_wrap_flags.clone(), res: h_res, ..Default::default() };
             Build::new(ssa, cx.dialects()).value(&gep, At::Before(o))
         };
         ssa.value_mut(res).replace_all_uses(new);
@@ -570,7 +572,8 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
     let ptr_ty = mlircontext::IntoStatic::into_static(ssa.value(slot.ptr).ty().clone());
     for (i, (sub, ty)) in subs {
         let Index::Field(k) = i else { continue };
-        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: Attribute::Type(slot.elem.clone()), res: ptr_ty.clone(), ..Default::default() };
+        let h_res = ssa.interners().legacy_ty(&ptr_ty);
+        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: Attribute::Type(slot.elem.clone()), res: h_res, ..Default::default() };
         let p = Build::new(ssa, cx.dialects()).value(&gep, At::Before(o));
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
         let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);

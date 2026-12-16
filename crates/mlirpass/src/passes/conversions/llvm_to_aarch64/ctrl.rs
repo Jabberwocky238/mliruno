@@ -611,7 +611,8 @@ impl<'a, A: Abi> Rule<'a> for Call<A> {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let Some(shape) = CallShape::<A>::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
+        let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let mut e = Emit::new(rw, op, self.1);
         let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, &shape.conv, &shape.rets()) else { return false };
         shape.replace(e.rw, op, &vals);
@@ -631,7 +632,8 @@ impl<'a, A: Abi> Rule<'a> for Invoke<A> {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let Some(shape) = CallShape::<A>::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
+        let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let rets = shape.rets();
         let Some(mut implicit_defs) = ret_regs(&rets) else { return false };
         // x0 / x1 不是返回值时也作隐式写（排在返回值之后），落地块从这里取

@@ -106,9 +106,10 @@ impl<'a> Rule<'a> for AbsF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h37 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h37, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FAbsOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FAbsOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -122,9 +123,10 @@ impl<'a> Rule<'a> for AbsI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h36 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h36, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::AbsOp { in_, is_int_min_poison: i1(false), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::AbsOp { in_, is_int_min_poison: i1(false), res: h_res, ..Default::default() })
     }
 }
 
@@ -138,9 +140,10 @@ impl<'a> Rule<'a> for Ceil {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h35 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h35, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FCeilOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FCeilOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -154,9 +157,10 @@ impl<'a> Rule<'a> for CopySign {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h34 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &h34, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::CopySignOp { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::CopySignOp { a, b, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -170,9 +174,10 @@ impl<'a> Rule<'a> for Cos {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h33 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h33, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::CosOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::CosOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -186,9 +191,10 @@ impl<'a> Rule<'a> for Sin {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h32 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h32, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SinOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::SinOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -202,9 +208,10 @@ impl<'a> Rule<'a> for Ctlz {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h31 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h31, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::CountLeadingZerosOp { in_, is_zero_poison: i1(false), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::CountLeadingZerosOp { in_, is_zero_poison: i1(false), res: h_res, ..Default::default() })
     }
 }
 
@@ -218,9 +225,10 @@ impl<'a> Rule<'a> for Cttz {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h30 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h30, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::CountTrailingZerosOp { in_, is_zero_poison: i1(false), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::CountTrailingZerosOp { in_, is_zero_poison: i1(false), res: h_res, ..Default::default() })
     }
 }
 
@@ -234,9 +242,10 @@ impl<'a> Rule<'a> for CtPop {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h29 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h29, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::CtPopOp { in_, res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::CtPopOp { in_, res: h_res, ..Default::default() })
     }
 }
 
@@ -250,9 +259,10 @@ impl<'a> Rule<'a> for Exp {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h28 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h28, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -266,9 +276,10 @@ impl<'a> Rule<'a> for Exp2 {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h27 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h27, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::Exp2Op { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::Exp2Op { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -283,12 +294,14 @@ impl<'a> Rule<'a> for ExpM1 {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h26 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h26, op) else { return false };
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
         // 先建常量再算（同 MLIR `ExpM1OpLowering` 的建立顺序）
         let one = LlvmConst::new(rw, op).float(&res, "1.000000e+00");
-        let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
-        Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -302,9 +315,10 @@ impl<'a> Rule<'a> for Floor {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h25 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h25, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FFloorOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FFloorOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -322,9 +336,10 @@ impl<'a> Rule<'a> for Fma {
         if r.roundingmode.is_some() {
             return false;
         }
-        let h24 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([a, b, c], res)) = args(rw, &self.0, [r.a, r.b, r.c], &h24, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FMAOp { a, b, c, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([a, b, c], res)) = args(rw, &self.0, [r.a, r.b, r.c], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FMAOp { a, b, c, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -338,9 +353,10 @@ impl<'a> Rule<'a> for Log {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h23 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h23, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::LogOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::LogOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -354,9 +370,10 @@ impl<'a> Rule<'a> for Log10 {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h22 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h22, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::Log10Op { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::Log10Op { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -370,9 +387,10 @@ impl<'a> Rule<'a> for Log2 {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h21 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h21, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::Log2Op { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::Log2Op { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -387,11 +405,13 @@ impl<'a> Rule<'a> for Log1p {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h20 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([x], res)) = args(rw, &self.0, [r.operand], &h20, op) else { return false };
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([x], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
         let one = LlvmConst::new(rw, op).float(&res, "1.000000e+00");
-        let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
-        Cast::replace_with(rw, op, &llvm::LogOp { in_: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::LogOp { in_: s, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -405,9 +425,10 @@ impl<'a> Rule<'a> for PowF {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h19 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &h19, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::PowOp { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::PowOp { a, b, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -421,9 +442,10 @@ impl<'a> Rule<'a> for FPowI {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h18 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([val, power], res)) = args(rw, &self.0, [r.lhs, r.rhs], &h18, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::PowIOp { val, power, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([val, power], res)) = args(rw, &self.0, [r.lhs, r.rhs], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::PowIOp { val, power, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -437,9 +459,10 @@ impl<'a> Rule<'a> for Round {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h17 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h17, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::RoundOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::RoundOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -453,9 +476,10 @@ impl<'a> Rule<'a> for RoundEven {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h16 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h16, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::RoundEvenOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::RoundEvenOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -469,9 +493,10 @@ impl<'a> Rule<'a> for Sqrt {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h15 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h15, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -486,12 +511,14 @@ impl<'a> Rule<'a> for Rsqrt {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h14 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h14, op) else { return false };
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
         // 先建常量再算（同 MLIR `RsqrtOpLowering` 的建立顺序）
         let one = LlvmConst::new(rw, op).float(&res, "1.000000e+00");
-        let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
-        Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -505,9 +532,10 @@ impl<'a> Rule<'a> for Trunc {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h13 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h13, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FTruncOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::FTruncOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -518,7 +546,8 @@ impl<'a> Rule<'a> for Trunc {
 fn fpclass(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, x: ValueId, result: &Type<'_>, bits: u32, op: OpId) -> bool {
     let Some(([in_], res)) = args(rw, t, [x], result, op) else { return false };
     let bit = Attribute::of_int(bits as i128, Type::int(32));
-    Cast::replace_with(rw, op, &llvm::IsFPClass { in_, bit, res, ..Default::default() })
+    let h_res = rw.ssa().interners().legacy_ty(&res);
+    Cast::replace_with(rw, op, &llvm::IsFPClass { in_, bit, res: h_res, ..Default::default() })
 }
 
 struct IsNaN(LlvmTypes);
@@ -531,8 +560,8 @@ impl<'a> Rule<'a> for IsNaN {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h12 = rw.ssa().interners().legacy_type(r.result).clone();
-        fpclass(rw, &self.0, r.operand, &h12, 0x3, op)
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        fpclass(rw, &self.0, r.operand, &result, 0x3, op)
     }
 }
 
@@ -547,8 +576,8 @@ impl<'a> Rule<'a> for IsFinite {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h11 = rw.ssa().interners().legacy_type(r.result).clone();
-        fpclass(rw, &self.0, r.operand, &h11, 0x1f8, op)
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        fpclass(rw, &self.0, r.operand, &result, 0x1f8, op)
     }
 }
 
@@ -562,9 +591,10 @@ impl<'a> Rule<'a> for Cosh {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h10 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h10, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::CoshOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::CoshOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -578,9 +608,10 @@ impl<'a> Rule<'a> for Acos {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h9 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h9, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ACosOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ACosOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -594,9 +625,10 @@ impl<'a> Rule<'a> for Sinh {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h8 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h8, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SinhOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::SinhOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -610,9 +642,10 @@ impl<'a> Rule<'a> for Asin {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h7 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h7, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ASinOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ASinOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -626,9 +659,10 @@ impl<'a> Rule<'a> for Tan {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h6 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h6, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::TanOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::TanOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -642,9 +676,10 @@ impl<'a> Rule<'a> for Tanh {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h5 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h5, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::TanhOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::TanhOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -658,9 +693,10 @@ impl<'a> Rule<'a> for Atan {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h4 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &h4, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ATanOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ATanOp { in_, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -674,9 +710,10 @@ impl<'a> Rule<'a> for Atan2 {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h3 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &h3, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ATan2Op { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &result, op) else { return false };
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ATan2Op { a, b, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() })
     }
 }
 
@@ -692,11 +729,12 @@ impl<'a> Rule<'a> for ConstrainedFma {
             return true;
         }
         let Some(mode) = r.roundingmode else { return false };
-        let h2 = rw.ssa().interners().legacy_type(r.result).clone();
-        let Some(([arg_0, arg_1, arg_2], res)) = args(rw, &self.0, [r.a, r.b, r.c], &h2, op) else { return false };
+        let result = rw.ssa().interners().legacy_type(r.result).clone();
+        let Some(([arg_0, arg_1, arg_2], res)) = args(rw, &self.0, [r.a, r.b, r.c], &result, op) else { return false };
         let roundingmode = super::arith_to_llvm::llvm_rounding(mode);
         let fp_exception_behavior = llvm::FPExceptionBehavior::Ignore;
-        Cast::replace_with(rw, op, &llvm::ConstrainedFMAIntr { arg_0, arg_1, arg_2, roundingmode, fp_exception_behavior, res, ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ConstrainedFMAIntr { arg_0, arg_1, arg_2, roundingmode, fp_exception_behavior, res: h_res, ..Default::default() })
     }
 }
 
@@ -711,12 +749,15 @@ impl<'a> Rule<'a> for Sincos {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let h1 = rw.ssa().interners().legacy_type(r.sin).clone();
-        let Some(([val], ty)) = args(rw, &self.0, [r.operand], &h1, op) else { return false };
+        let sin_ty = rw.ssa().interners().legacy_type(r.sin).clone();
+        let Some(([val], ty)) = args(rw, &self.0, [r.operand], &sin_ty, op) else { return false };
         let res = super::arith_to_llvm::llvm_struct(&[ty.clone(), ty.clone()]);
-        let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
-        let sin = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(&[0]), res: ty.clone(), ..Default::default() });
-        let cos = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(&[1]), res: ty, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: fm(&r.fastmath), res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let sin = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(&[0]), res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&ty);
+        let cos = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(&[1]), res: h_res, ..Default::default() });
         Cast::replace(rw, op, &[sin, cos]);
         true
     }

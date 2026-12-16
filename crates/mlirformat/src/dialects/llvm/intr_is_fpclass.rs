@@ -10,5 +10,5 @@ pub struct IsFPClass {
     pub in_: ValueId,
     #[attr(int = "i32")]
     pub bit: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

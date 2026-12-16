@@ -169,7 +169,7 @@ impl<'a> Rule<'a> for InlineAsm {
         if ins.len() != r.operands.len() || outs.len() != r.res.len() {
             return false;
         }
-        let Some(classes) = r.res.iter().map(Class::of).collect::<Option<Vec<_>>>() else { return false };
+        let Some(classes) = r.res.iter().map(|&t| Class::of(rw.ssa().interners().legacy_type(t))).collect::<Option<Vec<_>>>() else { return false };
         let Some(src) = local_labels(&src) else { return false };
         // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
         let Ok((code, live_in, written)) = rw.assemble_asm("aarch64", &src) else { return false };

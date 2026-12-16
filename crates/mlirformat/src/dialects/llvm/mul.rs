@@ -11,5 +11,5 @@ pub struct MulOp {
     #[name = "overflowFlags"]
     #[attr(dialect = "llvm.overflow", default = "<none>")]
     pub overflow_flags: OverflowFlags,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

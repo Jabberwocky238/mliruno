@@ -8,5 +8,5 @@ use super::*;
 pub struct VectorInterleave2Op {
     pub vec1: ValueId,
     pub vec2: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

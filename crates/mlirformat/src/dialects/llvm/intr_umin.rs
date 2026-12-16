@@ -8,5 +8,5 @@ use super::*;
 pub struct UMinOp {
     pub a: ValueId,
     pub b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

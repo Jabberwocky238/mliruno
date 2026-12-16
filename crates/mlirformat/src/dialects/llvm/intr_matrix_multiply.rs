@@ -14,5 +14,5 @@ pub struct MatrixMultiplyOp {
     pub lhs_columns: Attribute<'static>,
     #[attr(int = "i32")]
     pub rhs_columns: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

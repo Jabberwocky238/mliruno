@@ -170,7 +170,8 @@ fn unpack(rw: &mut Rewriter<'_, '_>, v: ValueId, op: OpId, out: &mut Vec<ValueId
     };
     let ft = field_type(&ty);
     for i in 0..n {
-        out.push(Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&[i as i64]), res: ft.clone(), ..Default::default() }));
+        let h_res = rw.ssa().interners().legacy_ty(&ft);
+        out.push(Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&[i as i64]), res: h_res, ..Default::default() }));
     }
 }
 
@@ -293,13 +294,15 @@ impl<'a> Rule<'a> for Constant {
             let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ft.clone(), ..Default::default() });
             for i in 0..lanes {
                 let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(i), res: I32, ..Default::default() });
-                v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: cst, position: idx, res: ft.clone(), ..Default::default() });
+                let h_res = rw.ssa().interners().legacy_ty(&ft);
+                v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: cst, position: idx, res: h_res, ..Default::default() });
             }
             cst = v;
         }
         let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
         for i in 0..n {
-            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: cst, position: positions(&[i as i64]), res: st.clone(), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&st);
+            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: cst, position: positions(&[i as i64]), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[m]);
         true
@@ -310,9 +313,18 @@ impl<'a> Rule<'a> for Constant {
 fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: OpId) -> Option<ValueId> {
     let ty = rw.ty_of(a);
     Some(match kind {
-        "addf" => Cast::make(rw, op, &llvm::FAddOp { lhs: a, rhs: b, res: ty, ..Default::default() }),
-        "mulf" => Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: ty, ..Default::default() }),
-        "divf" => Cast::make(rw, op, &llvm::FDivOp { lhs: a, rhs: b, res: ty, ..Default::default() }),
+        "addf" => {
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            Cast::make(rw, op, &llvm::FAddOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
+        }
+        "mulf" => {
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
+        }
+        "divf" => {
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            Cast::make(rw, op, &llvm::FDivOp { lhs: a, rhs: b, res: h_res, ..Default::default() })
+        }
         "maxf" | "minf" => {
             // 向量时比较结果是同形状的 i1 向量
             let (i1, et) = match ty.shape() {
@@ -320,12 +332,16 @@ fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: 
                 None => (Type::int(1), ty.clone()),
             };
             let pred = if kind == "minf" { FCmpPredicate::Olt } else { FCmpPredicate::Ogt };
-            let cmp = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: pred, res: i1.clone(), ..Default::default() });
-            let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: ty.clone(), ..Default::default() });
-            let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: i1, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&i1);
+            let cmp = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: pred, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&i1);
+            let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: h_res, ..Default::default() });
             let Type::Float(kind @ (FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) = et else { return None };
             let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::from_float(ApFloat::nan(kind), et), res: ty.clone(), ..Default::default() });
-            Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: ty, ..Default::default() })
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: h_res, ..Default::default() })
         }
         _ => return None,
     })
@@ -351,9 +367,11 @@ impl<'a> Rule<'a> for Elementwise {
         let ft = field_type(&st);
         let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
         for i in 0..n {
-            let parts: Vec<ValueId> = args.iter().map(|&a| Cast::make(rw, op, &llvm::ExtractValueOp { container: a, position: positions(&[i as i64]), res: ft.clone(), ..Default::default() })).collect();
+            let h_res = rw.ssa().interners().legacy_ty(&ft);
+            let parts: Vec<ValueId> = args.iter().map(|&a| Cast::make(rw, op, &llvm::ExtractValueOp { container: a, position: positions(&[i as i64]), res: h_res, ..Default::default() })).collect();
             let Some(v) = scalar_op(rw, &kind, parts[0], parts[1], op) else { return false };
-            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: v, position: positions(&[i as i64]), res: st.clone(), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&st);
+            m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: v, position: positions(&[i as i64]), res: h_res, ..Default::default() });
         }
         Cast::replace(rw, op, &[m]);
         true

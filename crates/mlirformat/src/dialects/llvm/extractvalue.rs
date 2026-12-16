@@ -12,7 +12,7 @@ pub struct ExtractValueOp {
     pub container: ValueId,
     #[attr(dense = "i64")]
     pub position: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for ExtractValueOp {
@@ -24,7 +24,7 @@ impl<'a> IRParse<'a> for ExtractValueOp {
         let ty = p.ty()?.into_static();
         p.typed(ssa, container, ty.clone());
         let Some(res) = element_type(&ty, &pos) else { return p.err("invalid position for the aggregate type") };
-        Ok(ExtractValueOp { container, position: position_attr(&pos, 64), res, attrs })
+        Ok(ExtractValueOp { container, position: position_attr(&pos, 64), res: ssa.interners().legacy_ty(&res), attrs })
     }
 }
 

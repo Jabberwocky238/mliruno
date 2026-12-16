@@ -240,12 +240,12 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let mk = |bld: &mut Build<'_, '_>, x: ValueId, y: ValueId, neg: bool| -> ValueId {
             let t = ty.clone();
             match k {
-                Kind::Add if neg => bld.value(&llvm::SubOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Add => bld.value(&llvm::AddOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Mul => bld.value(&llvm::MulOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::And => bld.value(&llvm::AndOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Or => bld.value(&llvm::OrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
-                Kind::Xor => bld.value(&llvm::XOrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Add if neg => bld.value(&llvm::SubOp { lhs: x, rhs: y, res: bld.ssa.interners().legacy_ty(&t), ..Default::default() }, at),
+                Kind::Add => bld.value(&llvm::AddOp { lhs: x, rhs: y, res: bld.ssa.interners().legacy_ty(&t), ..Default::default() }, at),
+                Kind::Mul => bld.value(&llvm::MulOp { lhs: x, rhs: y, res: bld.ssa.interners().legacy_ty(&t), ..Default::default() }, at),
+                Kind::And => bld.value(&llvm::AndOp { lhs: x, rhs: y, res: bld.ssa.interners().legacy_ty(&t), ..Default::default() }, at),
+                Kind::Or => bld.value(&llvm::OrOp { lhs: x, rhs: y, res: bld.ssa.interners().legacy_ty(&t), ..Default::default() }, at),
+                Kind::Xor => bld.value(&llvm::XOrOp { lhs: x, rhs: y, res: bld.ssa.interners().legacy_ty(&t), ..Default::default() }, at),
             }
         };
         let mut items: Vec<(ValueId, bool)> = rest;

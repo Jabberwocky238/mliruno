@@ -8,5 +8,5 @@ use super::*;
 pub struct XOrOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

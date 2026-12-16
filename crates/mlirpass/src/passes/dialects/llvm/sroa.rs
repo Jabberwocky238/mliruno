@@ -152,7 +152,7 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
-        let Type::Integer { width, .. } = l.res else { continue };
+        let Type::Integer { width, .. } = *ssa.interners().legacy_type(l.res) else { continue };
         if width % 8 != 0 || width < 64 || l.volatile_ || l.ordering.is_some() {
             continue;
         }
@@ -174,7 +174,8 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
                 cache.slots.remove(&a);
             }
         }
-        let new = llvm::LoadOp { res: vt, ..l };
+        let h_res = ssa.interners().legacy_ty(&vt);
+        let new = llvm::LoadOp { res: h_res, ..l };
         ssa.op_mut(lo).update(&new).expect("同一个 op");
     }
 }
@@ -218,7 +219,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
-        let Type::Integer { width, .. } = l.res else { continue };
+        let Type::Integer { width, .. } = *ssa.interners().legacy_type(l.res) else { continue };
         if width < min || width % 8 != 0 || l.volatile_ || l.ordering.is_some() {
             continue;
         }
@@ -673,7 +674,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             let len = p.end - p.start;
             let t = p.ty.clone().unwrap_or_else(|| mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{len} x i8>")));
             p.align = orig_align.min(low_bit(p.start));
-            p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(t), alignment: align_attr(p.align), res: ptr_ty.clone(), ..Default::default() }, here));
+            let h_res = b.ssa.interners().legacy_ty(&ptr_ty);
+            p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(t), alignment: align_attr(p.align), res: h_res, ..Default::default() }, here));
         }
 
         for acc in &accs {
@@ -683,7 +685,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     let at = At::Before(*op);
                     let old = b.ssa.op(*op).get::<llvm::LoadOp>().expect("读");
                     if let Some(pt) = &p.ty {
-                        let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: pt.clone(), ..Default::default() }, at);
+                        let h_res = b.ssa.interners().legacy_ty(&pt);
+                        let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
                         let n = type_size::<P>(ty).expect("收集时算过");
                         let v = if (*off, off + n) == (p.start, p.end) { convert::<P>(&mut b, v, pt, ty, at) } else { extract(&mut b, v, p, *off - p.start, n, at) };
                         b.ssa.op_mut(*op).replace(&[v]);
@@ -723,7 +726,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             Some(pt) if (s, e) == (p.start, p.end) => {
                                 let ptr = p.ptr.expect("新槽");
                                 let (from, to, fa, ta) = if *dst { (q, ptr, 1, p.align) } else { (ptr, q, p.align, 1) };
-                                let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: pt.clone(), ..Default::default() }, at);
+                                let h_res = b.ssa.interners().legacy_ty(&pt);
+                                let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: h_res, ..Default::default() }, at);
                                 b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ta), ..Default::default() }, at);
                             }
                             // 加宽的整数分区只复制一部分：按 1 / 2 / 4 字节的块逐块读出移位、或写进去
@@ -733,10 +737,12 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                                     let k = [4u64, 2, 1].into_iter().find(|&k| c + k <= e && (c - p.start) % k == 0).unwrap_or(1);
                                     let qc = offset(&mut b, *other, c - off, at);
                                     if *dst {
-                                        let x = b.value(&llvm::LoadOp { addr: qc, alignment: align_attr(1), res: Type::int(k as u32 * 8), ..Default::default() }, at);
+                                        let h_res = b.ssa.interners().legacy_ty(&Type::int(k as u32 * 8));
+                                        let x = b.value(&llvm::LoadOp { addr: qc, alignment: align_attr(1), res: h_res, ..Default::default() }, at);
                                         insert(&mut b, x, p, c - p.start, k, at);
                                     } else {
-                                        let whole = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: pt.clone(), ..Default::default() }, at);
+                                        let h_res = b.ssa.interners().legacy_ty(&pt);
+                                        let whole = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
                                         let x = extract(&mut b, whole, p, c - p.start, k, at);
                                         b.op(&llvm::StoreOp { value: x, addr: qc, alignment: align_attr(1), ..Default::default() }, at);
                                     }
@@ -772,7 +778,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                             let (from, to, fa, ta) = if before { (ptr, q, p.align, qa) } else { (q, ptr, qa, p.align) };
                             match &p.ty {
                                 Some(pt) => {
-                                    let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: pt.clone(), ..Default::default() }, at);
+                                    let h_res = b.ssa.interners().legacy_ty(&pt);
+                                    let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: h_res, ..Default::default() }, at);
                                     b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ta), ..Default::default() }, at);
                                 }
                                 None => {
@@ -838,14 +845,14 @@ fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
 fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at: At) -> ValueId {
     if let Some((lane, ety)) = vector_lane(p, at_byte, n) {
         let k = int64(b, lane, at);
-        return b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety, ..Default::default() }, at);
+        return b.value(&llvm::ExtractElementOp { vector: v, position: k, res: b.ssa.interners().legacy_ty(&ety), ..Default::default() }, at);
     }
     let w = ((p.end - p.start) * 8) as u32;
     let v = if at_byte == 0 { v } else {
         let sh = iconst(b, w, u128::from(at_byte * 8), at);
-        b.value(&llvm::LShrOp { lhs: v, rhs: sh, res: Type::int(w), ..Default::default() }, at)
+        b.value(&llvm::LShrOp { lhs: v, rhs: sh, res: b.ssa.interners().legacy_ty(&Type::int(w)), ..Default::default() }, at)
     };
-    if n * 8 == u64::from(w) { v } else { b.value(&llvm::TruncOp { arg: v, res: Type::int(n as u32 * 8), ..Default::default() }, at) }
+    if n * 8 == u64::from(w) { v } else { b.value(&llvm::TruncOp { arg: v, res: b.ssa.interners().legacy_ty(&Type::int(n as u32 * 8)), ..Default::default() }, at) }
 }
 
 /// 把 `n` 字节的整数 `x` 写进加宽的整数分区第 `at_byte` 字节起：读整块、清掉这几个字节、或进移好位的 `x`、写回
@@ -853,28 +860,34 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
     if let Some((lane, _)) = vector_lane(p, at_byte, n) {
         let vt = p.ty.clone().expect("向量分区");
         let ptr = p.ptr.expect("新槽");
-        let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: vt.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&vt);
+        let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
         let k = int64(b, lane, at);
-        let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: vt, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&vt);
+        let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: h_res, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
         return;
     }
     let w = ((p.end - p.start) * 8) as u32;
     let wt = Type::int(w);
     let ptr = p.ptr.expect("新槽");
-    let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: wt.clone(), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: h_res, ..Default::default() }, at);
     // 掩码按 u128 算：分区可以是 i128（原来按 u64 算，w = 128 时 `1 << w` 溢出成 0，keep 成了 0，写一段就把整个分区清掉——
     // b64 的 Result 载荷按段拷进 i128 分区后其余字节全丢）
     let all = |bits: u64| if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
     let field = all(n * 8) << (at_byte * 8);
     let keep = iconst(b, w, !field & all(u64::from(w)), at);
-    let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: wt.clone(), ..Default::default() }, at);
-    let x = b.value(&llvm::ZExtOp { arg: x, res: wt.clone(), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: h_res, ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let x = b.value(&llvm::ZExtOp { arg: x, res: h_res, ..Default::default() }, at);
     let x = if at_byte == 0 { x } else {
         let sh = iconst(b, w, u128::from(at_byte * 8), at);
-        b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: wt.clone(), ..Default::default() }, at)
+        b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: b.ssa.interners().legacy_ty(&wt), ..Default::default() }, at)
     };
-    let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: wt, ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&wt);
+    let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: h_res, ..Default::default() }, at);
     b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
 }
 
@@ -963,7 +976,7 @@ fn offset(b: &mut Build<'_, '_>, p: ValueId, d: u64, at: At) -> ValueId {
     if d == 0 {
         return p;
     }
-    let res = b.ty(p);
+    let res = b.ssa.interners().legacy_ty(&b.ty(p));
     b.value(
         &llvm::GEPOp {
             base: p,
@@ -991,17 +1004,19 @@ fn convert<P: PtrWidth>(b: &mut Build<'_, '_>, v: ValueId, from: &Type<'static>,
     let size = type_size::<P>(from).unwrap_or(0);
     let int = Type::int(size as u32 * 8);
     match (kf, kt) {
-        (Kind::Ptr, Kind::Int(_)) => b.value(&llvm::PtrToIntOp { arg: v, res: to.clone(), ..Default::default() }, at),
-        (Kind::Int(_), Kind::Ptr) => b.value(&llvm::IntToPtrOp { arg: v, res: to.clone(), ..Default::default() }, at),
+        (Kind::Ptr, Kind::Int(_)) => b.value(&llvm::PtrToIntOp { arg: v, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at),
+        (Kind::Int(_), Kind::Ptr) => b.value(&llvm::IntToPtrOp { arg: v, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at),
         (Kind::Ptr, Kind::Float | Kind::Vec) => {
-            let i = b.value(&llvm::PtrToIntOp { arg: v, res: int.clone(), ..Default::default() }, at);
-            b.value(&llvm::BitcastOp { arg: i, res: to.clone(), ..Default::default() }, at)
+            let h_res = b.ssa.interners().legacy_ty(&int);
+            let i = b.value(&llvm::PtrToIntOp { arg: v, res: h_res, ..Default::default() }, at);
+            b.value(&llvm::BitcastOp { arg: i, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
         }
         (Kind::Float | Kind::Vec, Kind::Ptr) => {
-            let i = b.value(&llvm::BitcastOp { arg: v, res: int, ..Default::default() }, at);
-            b.value(&llvm::IntToPtrOp { arg: i, res: to.clone(), ..Default::default() }, at)
+            let h_res = b.ssa.interners().legacy_ty(&int);
+            let i = b.value(&llvm::BitcastOp { arg: v, res: h_res, ..Default::default() }, at);
+            b.value(&llvm::IntToPtrOp { arg: i, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
         }
-        _ => b.value(&llvm::BitcastOp { arg: v, res: to.clone(), ..Default::default() }, at),
+        _ => b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at),
     }
 }
 
@@ -1028,7 +1043,7 @@ fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, at: At) -
             };
             let int = Type::int(w);
             let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(x), int.clone()), res: int.clone(), ..Default::default() }, at);
-            Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: t.clone(), ..Default::default() }, at) })
+            Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at) })
         }
     }
 }

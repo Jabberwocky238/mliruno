@@ -12,5 +12,5 @@ pub struct MaskedLoadOp {
     #[attr(int = "i32")]
     pub alignment: Attribute<'static>,
     pub nontemporal: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

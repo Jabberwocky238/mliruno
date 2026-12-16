@@ -53,7 +53,7 @@ pub(super) fn repack(b: &mut Build<'_, '_>, v: ValueId, elem: Type<'static>, at:
     let t = b.ty(v);
     let bits = lanes(&t) * i64::from(t.element_type().bit_width().unwrap_or(0));
     let nt = Type::vector(&[bits / i64::from(elem.bit_width().unwrap_or(1))], &[], elem);
-    if nt == t { v } else { b.value(&llvm::BitcastOp { arg: v, res: nt, ..Default::default() }, at) }
+    if nt == t { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&nt), ..Default::default() }, at) }
 }
 
 fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
@@ -71,14 +71,15 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
     let c_orig = b.ty(c);
     let bf16 = matches!(c_orig.element_type(), Type::Float(mlircontext::FloatKind::BF16));
     let c_ty = if bf16 { Type::vector(&[lanes(&c_orig)], &[], Type::int(16)) } else { c_orig.clone() };
-    let cv = if bf16 { b.value(&llvm::BitcastOp { arg: c, res: c_ty.clone(), ..Default::default() }, at) } else { c };
+    let h_res = b.ssa.interners().legacy_ty(&c_ty);
+    let cv = if bf16 { b.value(&llvm::BitcastOp { arg: c, res: h_res, ..Default::default() }, at) } else { c };
     let arg_tys = vec![b.ty(a), b.ty(bv), c_ty.clone()];
     let name = mangle(&format!("intel_sub_group_{ta}_{tb}_matrix_mad_k{}", 8 * k), &arg_tys, &[]);
     let fa = FuncAttrs { convergent: true, no_unwind: true, will_return: true, mem: Some(no_mem_effects()), ..Default::default() };
     let Some(call) = device_call(b, o, &name, Some(c_ty), &arg_tys, vec![a, bv, cv], &[], fa, false) else { return };
     let mut v = b.ssa.op(call).result(0);
     if bf16 {
-        v = b.value(&llvm::BitcastOp { arg: v, res: c_orig, ..Default::default() }, at);
+        v = b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&c_orig), ..Default::default() }, at);
     }
     b.ssa.op_mut(o).replace(&[v]);
 }

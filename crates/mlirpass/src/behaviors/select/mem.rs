@@ -84,7 +84,7 @@ impl<'a> Select<'a> for llvm::LoadOp {
         if super::wide::wide_load(e, op, r) {
             return true;
         }
-        let Some(k) = E::mem_kind(&r.res, true) else { return false };
+        let Some(k) = E::mem_kind(e.ir().interners().legacy_type(r.res), true) else { return false };
         let sext = e.load_sext_only(op);
         let Some(p) = e.get(r.addr) else { return false };
         e.mem_fence(r.ordering, r.syncscope.as_ref(), true, false);

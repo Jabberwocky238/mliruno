@@ -11,5 +11,5 @@ pub struct MaskedGatherOp {
     pub pass_thru: Vec<ValueId>,
     #[attr(int = "i32")]
     pub alignment: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

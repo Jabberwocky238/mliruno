@@ -717,11 +717,13 @@ impl LoopUnroll {
             }
             None => {
                 let lim = k_of(&mut b, ApInt::low_bits(u64::MAX, w) / (factor - 1), at);
-                let ovf = b.value(&llvm::ICmpOp { lhs: st, rhs: lim, predicate: P::Ugt, res: mlircontext::Type::I1, ..Default::default() }, at);
+                let h_res = mlircontext::Ty::I1;
+                let ovf = b.value(&llvm::ICmpOp { lhs: st, rhs: lim, predicate: P::Ugt, res: h_res, ..Default::default() }, at);
                 let f1 = k_of(&mut b, factor - 1, at);
-                let mul = b.value(&llvm::MulOp { lhs: st, rhs: f1, res: ty.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&ty);
+                let mul = b.value(&llvm::MulOp { lhs: st, rhs: f1, res: h_res, ..Default::default() }, at);
                 let ones = k_of(&mut b, ApInt::low_bits(u64::MAX, w), at);
-                b.value(&llvm::SelectOp { condition: ovf, true_value: ones, false_value: mul, res: ty.clone(), ..Default::default() }, at)
+                b.value(&llvm::SelectOp { condition: ovf, true_value: ones, false_value: mul, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
             }
         };
         let ssa = b.ssa;
@@ -736,10 +738,14 @@ impl LoopUnroll {
         ssa.op_mut(pt).set_successor(0, mh);
         let mut b = Build::new(ssa, dialects);
         let end = At::End(mh);
-        let c1 = b.value(&llvm::ICmpOp { lhs: margs[k], rhs: n, predicate: P::Ult, res: mlircontext::Type::I1, ..Default::default() }, end);
-        let left = b.value(&llvm::SubOp { lhs: n, rhs: margs[k], res: ty.clone(), ..Default::default() }, end);
-        let c2 = b.value(&llvm::ICmpOp { lhs: left, rhs: m, predicate: P::Ugt, res: mlircontext::Type::I1, ..Default::default() }, end);
-        let ok = b.value(&llvm::AndOp { lhs: c1, rhs: c2, res: mlircontext::Type::I1, ..Default::default() }, end);
+        let h_res = mlircontext::Ty::I1;
+        let c1 = b.value(&llvm::ICmpOp { lhs: margs[k], rhs: n, predicate: P::Ult, res: h_res, ..Default::default() }, end);
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let left = b.value(&llvm::SubOp { lhs: n, rhs: margs[k], res: h_res, ..Default::default() }, end);
+        let h_res = mlircontext::Ty::I1;
+        let c2 = b.value(&llvm::ICmpOp { lhs: left, rhs: m, predicate: P::Ugt, res: h_res, ..Default::default() }, end);
+        let h_res = mlircontext::Ty::I1;
+        let ok = b.value(&llvm::AndOp { lhs: c1, rhs: c2, res: h_res, ..Default::default() }, end);
         b.op(&llvm::CondBrOp { condition: ok, true_dest: mb, true_dest_operands: Vec::new(), false_dest: hb, false_dest_operands: margs.clone(), ..Default::default() }, end);
         let ssa = b.ssa;
         // 主循环体：头与循环体（不含终结符）复制 FACTOR 份首尾相接

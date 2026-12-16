@@ -19,7 +19,7 @@ pub struct GEPOp {
     #[name = "noWrapFlags"]
     #[attr(int = "i32", default = "0")]
     pub no_wrap_flags: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 /// `rawConstantIndices` 里表示"这一位是动态下标"的值
@@ -87,7 +87,7 @@ impl<'a> IRParse<'a> for GEPOp {
         for (v, t) in dynamic_indices.iter().zip(&ins[1..]) {
             p.typed(ssa, *v, t.clone().into_static());
         }
-        let res = outs[0].clone().into_static();
+        let res = ssa.interners().legacy_ty(&outs[0]);
         p.expect(",")?;
         let elem = p.ty()?.into_static();
         let mut op = GEPOp {
@@ -130,7 +130,7 @@ impl IRPrint for GEPOp {
             p.value(self.base),
             indices.join(", "),
             p.attr_dict(&self.__attrs_with_props(&["elem_type", "noWrapFlags", "rawConstantIndices"]), &[]),
-            Signature(&ins, core::slice::from_ref(&self.res)),
+            Signature(&ins, core::slice::from_ref(ssa.interners().legacy_type(self.res))),
         )
     }
 }

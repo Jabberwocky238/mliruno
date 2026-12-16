@@ -266,7 +266,7 @@ impl DivByConstant {
         };
         let shuffle = |b: &mut Build<'_, '_>, v1: ValueId, v2: ValueId, lanes: &[u32], res: &Type<'static>| {
             let mask = Attribute::dense_array(32, &lanes[..]);
-            b.value(&llvm::ShuffleVectorOp { v1, v2, mask, res: res.clone(), ..Default::default() }, at)
+            b.value(&llvm::ShuffleVectorOp { v1, v2, mask, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
         };
         // (x · M) 的高 32 位：两半各自零扩展相乘（umull / umull2），按 32 位道看取奇数道（uzp2），同 LLVM
         // 魔数铺成 128 位的 vector<4xi32> 再取低半（同 x 的两半）：选指令不认 vector<2xi32> 的 poison
@@ -276,31 +276,38 @@ impl DivByConstant {
         let mut prods = Vec::new();
         for lanes in [[0, 1], [2, 3]] {
             let mn = shuffle(&mut b, m4, m4, &lanes, &half_t);
-            let mw = b.value(&llvm::ZExtOp { arg: mn, res: wide.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&wide);
+            let mw = b.value(&llvm::ZExtOp { arg: mn, res: h_res, ..Default::default() }, at);
             let h = shuffle(&mut b, x, x, &lanes, &half_t);
-            let hw = b.value(&llvm::ZExtOp { arg: h, res: wide.clone(), ..Default::default() }, at);
-            let p = b.value(&llvm::MulOp { lhs: hw, rhs: mw, res: wide.clone(), ..Default::default() }, at);
-            prods.push(b.value(&llvm::BitcastOp { arg: p, res: res.clone(), ..Default::default() }, at));
+            let h_res = b.ssa.interners().legacy_ty(&wide);
+            let hw = b.value(&llvm::ZExtOp { arg: h, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&wide);
+            let p = b.value(&llvm::MulOp { lhs: hw, rhs: mw, res: h_res, ..Default::default() }, at);
+            prods.push(b.value(&llvm::BitcastOp { arg: p, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at));
         }
         let t = shuffle(&mut b, prods[0], prods[1], &[1, 3, 5, 7], res);
         let q = if add {
-            let diff = b.value(&llvm::SubOp { lhs: x, rhs: t, res: res.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&res);
+            let diff = b.value(&llvm::SubOp { lhs: x, rhs: t, res: h_res, ..Default::default() }, at);
             let c1 = k(&mut b, res, 1);
-            let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: res.clone(), ..Default::default() }, at);
-            let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: res.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&res);
+            let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&res);
+            let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: h_res, ..Default::default() }, at);
             let cs = k(&mut b, res, u64::from(s - 1));
-            b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: res.clone(), ..Default::default() }, at)
+            b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
         } else if s == 0 {
             t
         } else {
             let cs = k(&mut b, res, u64::from(s));
-            b.value(&llvm::LShrOp { lhs: t, rhs: cs, res: res.clone(), ..Default::default() }, at)
+            b.value(&llvm::LShrOp { lhs: t, rhs: cs, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
         };
         if !rem {
             return Some(q);
         }
-        let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
-        Some(b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at))
+        let h_res = b.ssa.interners().legacy_ty(&res);
+        let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: h_res, ..Default::default() }, at);
+        Some(b.value(&llvm::SubOp { lhs: x, rhs: qd, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at))
     }
 
     /// 位宽 `w`（33..=64）的 `x / d`：魔数乘法的高半经 i128 乘法取（选指令时成 `umulh`）
@@ -311,24 +318,31 @@ impl DivByConstant {
         let k = |b: &mut Build<'_, '_>, v: u128, t: &Type<'static>| {
             b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: t.clone(), ..Default::default() }, at)
         };
-        let x128 = b.value(&llvm::ZExtOp { arg: x, res: i128.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&i128);
+        let x128 = b.value(&llvm::ZExtOp { arg: x, res: h_res, ..Default::default() }, at);
         let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, i128.clone()), res: i128.clone(), ..Default::default() }, cat);
-        let prod = b.value(&llvm::MulOp { lhs: x128, rhs: mc, res: i128.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&i128);
+        let prod = b.value(&llvm::MulOp { lhs: x128, rhs: mc, res: h_res, ..Default::default() }, at);
         let c = k(b, u128::from(w), &i128);
-        let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: c, res: i128.clone(), ..Default::default() }, at);
-        let t = b.value(&llvm::TruncOp { arg: hi, res: ty.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&i128);
+        let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: c, res: h_res, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let t = b.value(&llvm::TruncOp { arg: hi, res: h_res, ..Default::default() }, at);
         if add {
-            let diff = b.value(&llvm::SubOp { lhs: x, rhs: t, res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let diff = b.value(&llvm::SubOp { lhs: x, rhs: t, res: h_res, ..Default::default() }, at);
             let c1 = k(b, 1, ty);
-            let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: ty.clone(), ..Default::default() }, at);
-            let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: h_res, ..Default::default() }, at);
             let cs = k(b, u128::from(s - 1), ty);
-            b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: ty.clone(), ..Default::default() }, at)
+            b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
         } else if s == 0 {
             t
         } else {
             let cs = k(b, u128::from(s), ty);
-            b.value(&llvm::LShrOp { lhs: t, rhs: cs, res: ty.clone(), ..Default::default() }, at)
+            b.value(&llvm::LShrOp { lhs: t, rhs: cs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
         }
     }
 }
@@ -346,55 +360,69 @@ impl DivByConstant {
             // q = (x + ((x >>a (w-1)) >>l (w-k))) >>a k；除数为负再取负
             let kk = ad.trailing_zeros();
             let c1 = k(b, i128::from(w - 1), ty);
-            let sign = b.value(&llvm::AShrOp { lhs: x, rhs: c1, res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let sign = b.value(&llvm::AShrOp { lhs: x, rhs: c1, res: h_res, ..Default::default() }, at);
             let c2 = k(b, i128::from(w - kk), ty);
-            let bias = b.value(&llvm::LShrOp { lhs: sign, rhs: c2, res: ty.clone(), ..Default::default() }, at);
-            let sum = b.value(&llvm::AddOp { lhs: x, rhs: bias, res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let bias = b.value(&llvm::LShrOp { lhs: sign, rhs: c2, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let sum = b.value(&llvm::AddOp { lhs: x, rhs: bias, res: h_res, ..Default::default() }, at);
             let ck = k(b, i128::from(kk), ty);
-            let q = b.value(&llvm::AShrOp { lhs: sum, rhs: ck, res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let q = b.value(&llvm::AShrOp { lhs: sum, rhs: ck, res: h_res, ..Default::default() }, at);
             if d > 0 {
                 return q;
             }
             let z = k(b, 0, ty);
-            return b.value(&llvm::SubOp { lhs: z, rhs: q, res: ty.clone(), ..Default::default() }, at);
+            return b.value(&llvm::SubOp { lhs: z, rhs: q, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
         }
         let (m, s) = smagic(d, w);
         // 乘法高半：位宽 ≤ 32 在 64 位里乘、算术右移 w；更宽的经 i128（魔数也写成 sext 来的，选指令认成 smulh）
         let (t, wt, tty) = if w <= 32 {
             let i64t = Type::int(64);
-            let x64 = b.value(&llvm::SExtOp { arg: x, res: i64t.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i64t);
+            let x64 = b.value(&llvm::SExtOp { arg: x, res: h_res, ..Default::default() }, at);
             let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, i64t.clone()), res: i64t.clone(), ..Default::default() }, cat);
-            let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: i64t.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i64t);
+            let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: h_res, ..Default::default() }, at);
             let cw = k(b, i128::from(w), &i64t);
-            let hi = b.value(&llvm::AShrOp { lhs: prod, rhs: cw, res: i64t.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i64t);
+            let hi = b.value(&llvm::AShrOp { lhs: prod, rhs: cw, res: h_res, ..Default::default() }, at);
             (hi, 64u32, i64t)
         } else {
             let i128t = Type::int(128);
-            let x128 = b.value(&llvm::SExtOp { arg: x, res: i128t.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i128t);
+            let x128 = b.value(&llvm::SExtOp { arg: x, res: h_res, ..Default::default() }, at);
             let m64 = b.value(&llvm::ConstantOp { value: Attribute::of_int((sign_w(m as u64, w)) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, cat);
-            let m128 = b.value(&llvm::SExtOp { arg: m64, res: i128t.clone(), ..Default::default() }, at);
-            let prod = b.value(&llvm::MulOp { lhs: x128, rhs: m128, res: i128t.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i128t);
+            let m128 = b.value(&llvm::SExtOp { arg: m64, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i128t);
+            let prod = b.value(&llvm::MulOp { lhs: x128, rhs: m128, res: h_res, ..Default::default() }, at);
             let cw = k(b, i128::from(w), &i128t);
-            let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: cw, res: i128t.clone(), ..Default::default() }, at);
-            let t = b.value(&llvm::TruncOp { arg: hi, res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&i128t);
+            let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: cw, res: h_res, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let t = b.value(&llvm::TruncOp { arg: hi, res: h_res, ..Default::default() }, at);
             (t, w, ty.clone())
         };
         // 修正在 `tty`（i64，或原位宽）上做：x 也换到那个宽度
-        let xx = if wt == w { x } else { b.value(&llvm::SExtOp { arg: x, res: tty.clone(), ..Default::default() }, at) };
+        let h_res = b.ssa.interners().legacy_ty(&tty);
+        let xx = if wt == w { x } else { b.value(&llvm::SExtOp { arg: x, res: h_res, ..Default::default() }, at) };
         let mut q = t;
         if d > 0 && m < 0 {
-            q = b.value(&llvm::AddOp { lhs: q, rhs: xx, res: tty.clone(), ..Default::default() }, at);
+            q = b.value(&llvm::AddOp { lhs: q, rhs: xx, res: b.ssa.interners().legacy_ty(&tty), ..Default::default() }, at);
         } else if d < 0 && m > 0 {
-            q = b.value(&llvm::SubOp { lhs: q, rhs: xx, res: tty.clone(), ..Default::default() }, at);
+            q = b.value(&llvm::SubOp { lhs: q, rhs: xx, res: b.ssa.interners().legacy_ty(&tty), ..Default::default() }, at);
         }
         if s > 0 {
             let cs = k(b, i128::from(s), &tty);
-            q = b.value(&llvm::AShrOp { lhs: q, rhs: cs, res: tty.clone(), ..Default::default() }, at);
+            q = b.value(&llvm::AShrOp { lhs: q, rhs: cs, res: b.ssa.interners().legacy_ty(&tty), ..Default::default() }, at);
         }
         let cl = k(b, i128::from(wt - 1), &tty);
-        let sign = b.value(&llvm::LShrOp { lhs: q, rhs: cl, res: tty.clone(), ..Default::default() }, at);
-        q = b.value(&llvm::AddOp { lhs: q, rhs: sign, res: tty.clone(), ..Default::default() }, at);
-        if wt == w { q } else { b.value(&llvm::TruncOp { arg: q, res: ty.clone(), ..Default::default() }, at) }
+        let h_res = b.ssa.interners().legacy_ty(&tty);
+        let sign = b.value(&llvm::LShrOp { lhs: q, rhs: cl, res: h_res, ..Default::default() }, at);
+        q = b.value(&llvm::AddOp { lhs: q, rhs: sign, res: b.ssa.interners().legacy_ty(&tty), ..Default::default() }, at);
+        if wt == w { q } else { b.value(&llvm::TruncOp { arg: q, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at) }
     }
 }
 
@@ -421,7 +449,7 @@ impl Pass for DivByConstant {
         for o in ops {
             let Some(first) = ssa.block(entry).first_op() else { break };
             let cat = At::Before(first);
-            if let Some((x, d, res, rem)) = ssa.op(o).get::<llvm::SDivOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), false)).or_else(|| ssa.op(o).get::<llvm::SRemOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), true))) {
+            if let Some((x, d, res, rem)) = ssa.op(o).get::<llvm::SDivOp>().map(|u| (u.lhs, u.rhs, ssa.interners().legacy_type(u.res).clone(), false)).or_else(|| ssa.op(o).get::<llvm::SRemOp>().map(|u| (u.lhs, u.rhs, ssa.interners().legacy_type(u.res).clone(), true))) {
                 let Some(w) = res.scalar_int_width().filter(|&w| (2..=64).contains(&w)) else { continue };
                 let Some(dv) = ssa.const_u64(d) else { continue };
                 let dv = sign_w(dv, w);
@@ -432,8 +460,9 @@ impl Pass for DivByConstant {
                 let at = At::Before(o);
                 let q = Self::signed_quotient(&mut b, x, dv, w, &res, at, cat);
                 let out = if rem {
-                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
-                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                    let h_res = b.ssa.interners().legacy_ty(&res);
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: h_res, ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
                 } else {
                     q
                 };
@@ -443,9 +472,9 @@ impl Pass for DivByConstant {
                 continue;
             }
             let (x, d, res, rem) = if let Some(u) = ssa.op(o).get::<llvm::UDivOp>() {
-                (u.lhs, u.rhs, u.res.clone(), false)
+                (u.lhs, u.rhs, ssa.interners().legacy_type(u.res).clone(), false)
             } else if let Some(u) = ssa.op(o).get::<llvm::URemOp>() {
-                (u.lhs, u.rhs, u.res.clone(), true)
+                (u.lhs, u.rhs, ssa.interners().legacy_type(u.res).clone(), true)
             } else {
                 continue;
             };
@@ -471,17 +500,20 @@ impl Pass for DivByConstant {
                 let k = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, res.clone()), res: res.clone(), ..Default::default() }, at);
                 let xs = if z > 0 {
                     let c = k(&mut b, u64::from(z));
-                    b.value(&llvm::LShrOp { lhs: x, rhs: c, res: res.clone(), ..Default::default() }, at)
+                    b.value(&llvm::LShrOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
                 } else {
                     x
                 };
                 let mc = k(&mut b, m);
-                let prod = b.value(&llvm::MulOp { lhs: xs, rhs: mc, res: res.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&res);
+                let prod = b.value(&llvm::MulOp { lhs: xs, rhs: mc, res: h_res, ..Default::default() }, at);
                 let ct = k(&mut b, u64::from(t));
-                let q = b.value(&llvm::LShrOp { lhs: prod, rhs: ct, res: res.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&res);
+                let q = b.value(&llvm::LShrOp { lhs: prod, rhs: ct, res: h_res, ..Default::default() }, at);
                 let out = if rem {
-                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
-                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                    let h_res = b.ssa.interners().legacy_ty(&res);
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: h_res, ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
                 } else {
                     q
                 };
@@ -499,15 +531,16 @@ impl Pass for DivByConstant {
             // 求商用的被除数（偶数除数先右移，见 udiv_plan）；取余仍用原来的 x
             let xq = if pre > 0 {
                 let c = b.value(&llvm::ConstantOp { value: Attribute::of_int(pre as i128, res.clone()), res: res.clone(), ..Default::default() }, at);
-                b.value(&llvm::LShrOp { lhs: x, rhs: c, res: res.clone(), ..Default::default() }, at)
+                b.value(&llvm::LShrOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
             } else {
                 x
             };
             if w > 32 {
                 let q = Self::wide_quotient(&mut b, xq, m, add, s, w, &res, at, cat);
                 let out = if rem {
-                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
-                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                    let h_res = b.ssa.interners().legacy_ty(&res);
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: h_res, ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
                 } else {
                     q
                 };
@@ -520,26 +553,34 @@ impl Pass for DivByConstant {
                 continue;
             }
             let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
-            let x64 = b.value(&llvm::ZExtOp { arg: xq, res: Type::int(64), ..Default::default() }, at);
+            let h_res = mlircontext::Ty::I64;
+            let x64 = b.value(&llvm::ZExtOp { arg: xq, res: h_res, ..Default::default() }, at);
             let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, cat);
-            let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: Type::int(64), ..Default::default() }, at);
+            let h_res = mlircontext::Ty::I64;
+            let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: h_res, ..Default::default() }, at);
             let q64 = if add {
                 let cw = k64(&mut b, u64::from(w));
-                let t = b.value(&llvm::LShrOp { lhs: prod, rhs: cw, res: Type::int(64), ..Default::default() }, at);
-                let diff = b.value(&llvm::SubOp { lhs: x64, rhs: t, res: Type::int(64), ..Default::default() }, at);
+                let h_res = mlircontext::Ty::I64;
+                let t = b.value(&llvm::LShrOp { lhs: prod, rhs: cw, res: h_res, ..Default::default() }, at);
+                let h_res = mlircontext::Ty::I64;
+                let diff = b.value(&llvm::SubOp { lhs: x64, rhs: t, res: h_res, ..Default::default() }, at);
                 let c1 = k64(&mut b, 1);
-                let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: Type::int(64), ..Default::default() }, at);
-                let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: Type::int(64), ..Default::default() }, at);
+                let h_res = mlircontext::Ty::I64;
+                let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: h_res, ..Default::default() }, at);
+                let h_res = mlircontext::Ty::I64;
+                let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: h_res, ..Default::default() }, at);
                 let cs = k64(&mut b, u64::from(s - 1));
-                b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: Type::int(64), ..Default::default() }, at)
+                b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: mlircontext::Ty::I64, ..Default::default() }, at)
             } else {
                 let cs = k64(&mut b, u64::from(w + s));
-                b.value(&llvm::LShrOp { lhs: prod, rhs: cs, res: Type::int(64), ..Default::default() }, at)
+                b.value(&llvm::LShrOp { lhs: prod, rhs: cs, res: mlircontext::Ty::I64, ..Default::default() }, at)
             };
-            let q = b.value(&llvm::TruncOp { arg: q64, res: res.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&res);
+            let q = b.value(&llvm::TruncOp { arg: q64, res: h_res, ..Default::default() }, at);
             let out = if rem {
-                let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
-                b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                let h_res = b.ssa.interners().legacy_ty(&res);
+                let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: h_res, ..Default::default() }, at);
+                b.value(&llvm::SubOp { lhs: x, rhs: qd, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
             } else {
                 q
             };
@@ -573,12 +614,12 @@ fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &all
         if u128::from(b) << k > u128::from(mask(w)) {
             continue;
         }
-        let res = z.res.clone();
+        let res = ssa.interners().legacy_type(z.res).clone();
         let mut bld = Build::new(ssa, cx.dialects());
         let at = At::Before(o);
-        let wide = bld.value(&llvm::ZExtOp { arg: sh.lhs, res: res.clone(), ..Default::default() }, at);
+        let wide = bld.value(&llvm::ZExtOp { arg: sh.lhs, res: bld.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
         let c = bld.value(&llvm::ConstantOp { value: Attribute::of_int(k as i128, res.clone()), res: res.clone(), ..Default::default() }, at);
-        let n = bld.value(&llvm::ShlOp { lhs: wide, rhs: c, res: res.clone(), ..Default::default() }, at);
+        let n = bld.value(&llvm::ShlOp { lhs: wide, rhs: c, res: bld.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
         let r = ssa.op(o).result(0);
         ssa.value_mut(r).replace_all_uses(n);
         ssa.op_mut(o).erase();

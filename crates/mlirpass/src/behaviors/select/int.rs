@@ -33,7 +33,7 @@ fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U
     }
     let ssa = e.rw().ssa();
     let m = ssa.op(mul).get::<llvm::MulOp>()?;
-    if E::width_of(&m.res) != Some(64) {
+    if E::width_of(ssa.interners().legacy_type(m.res)) != Some(64) {
         return None;
     }
     let part = |v: ValueId| -> Option<U32Src> {
@@ -79,13 +79,13 @@ fn logic_of<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> O
     let d = ssa.value(v).defining_op()?;
     let o = ssa.op(d);
     if let Some(x) = o.get::<llvm::AndOp>() {
-        return (E::width_of(&x.res) == Some(1)).then_some((true, x.lhs, x.rhs));
+        return (E::width_of(ssa.interners().legacy_type(x.res)) == Some(1)).then_some((true, x.lhs, x.rhs));
     }
     if let Some(x) = o.get::<llvm::OrOp>() {
-        return (E::width_of(&x.res) == Some(1)).then_some((false, x.lhs, x.rhs));
+        return (E::width_of(ssa.interners().legacy_type(x.res)) == Some(1)).then_some((false, x.lhs, x.rhs));
     }
     let s = o.get::<llvm::SelectOp>()?;
-    if E::width_of(&s.res) != Some(1) {
+    if E::width_of(ssa.interners().legacy_type(s.res)) != Some(1) {
         return None;
     }
     match (bool_const(ssa, s.true_value), bool_const(ssa, s.false_value)) {
@@ -690,7 +690,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
 }
 
 fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
-    let w = E::width_of(&r.res)?;
+    let w = E::width_of(e.ir().interners().legacy_type(r.res))?;
     let (c, a, b) = (e.get(r.condition)?, e.get(r.true_value)?, e.get(r.false_value)?);
     let flags = e.test(c);
     let v = if E::HighBits::anyext(w) { e.w32().select(flags, E::NE, a, b) } else { e.select(flags, E::NE, a, b) };
@@ -752,8 +752,8 @@ pub(crate) fn splat_scalar(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<V
 pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Option<ValueId> {
     use crate::consts::ConstQuery;
     use llvm::FCmpPredicate as F;
-    let w = match outer.res.element_type() {
-        mlircontext::Type::Integer { width: w @ (32 | 64), .. } => *w,
+    let w = match *ssa.interners().legacy_type(outer.res).element_type() {
+        mlircontext::Type::Integer { width: w @ (32 | 64), .. } => w,
         _ => return None,
     };
     let fcmp = |v: ValueId, p: F| ssa.value(v).defining::<llvm::FCmpOp>().filter(|c| c.predicate == p);
@@ -802,7 +802,7 @@ pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::Select
 
 /// `llvm::SelectOp`（`i128`）
 fn wide_select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
-    if !wide_of::<E>(&r.res) {
+    if !wide_of::<E>(e.ir().interners().legacy_type(r.res)) {
         return false;
     }
     let Some((lo, hi)) = wide::halves(e, r) else { return false };
@@ -829,7 +829,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
                 return true;
             }
         }
-        if FpWidth::of(&r.res).is_some() {
+        if FpWidth::of(e.ir().interners().legacy_type(r.res)).is_some() {
             return fselect(e, op, r);
         }
         let rw = &*e.rw();
@@ -839,7 +839,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
             // 两个值先取好（不改标志），比较紧挨着条件选择
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = icmp(e, &c) else { return false };
-            let v = if E::width_of(&r.res).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
+            let v = if E::width_of(e.ir().interners().legacy_type(r.res)).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
             e.replace(op, &[v]);
             e.rw().erase(d);
             return true;
@@ -850,7 +850,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
         {
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = cond_flags(e, d) else { return false };
-            let v = if E::width_of(&r.res).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
+            let v = if E::width_of(e.ir().interners().legacy_type(r.res)).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
             e.replace(op, &[v]);
             erase_if_dead(e, d);
             return true;
@@ -865,7 +865,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
 
 fn zext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
     let from = e.value_width(r.arg)?;
-    let to = E::width_of(&r.res)?;
+    let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
     // i1 本来就是 0 / 1；更宽的零扩展后在目标位宽的正数范围里（目标总比源宽），符号扩展的约定不破；
     // 零扩展的取数已经是零扩展的
@@ -928,7 +928,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
 
 fn sext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
     let from = e.value_width(r.arg)?;
-    E::width_of(&r.res)?;
+    E::width_of(e.ir().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
     Some(match from {
         1 => e.neg(a),
@@ -970,7 +970,7 @@ fn narrow<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<V
 }
 
 fn trunc<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
-    let to = E::width_of(&r.res)?;
+    let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
     e.value_width(r.arg)?;
     narrow(e, r.arg, to)
 }
@@ -978,7 +978,7 @@ fn trunc<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueI
 /// 从 `i128` 截断：取低半，按约定扩展
 /// `llvm::TruncOp`（`i128`）
 fn wide_trunc<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
-    let Some(w) = E::width_of(&r.res) else { return false };
+    let Some(w) = E::width_of(e.ir().interners().legacy_type(r.res)) else { return false };
     let Some((lo, _)) = e.pair(r.arg) else { return false };
     let v = match w {
         1 => e.and_imm(lo, 1),
@@ -1012,7 +1012,7 @@ impl<'a> Select<'a> for llvm::PtrToIntOp {
         'a: 's,
     {
         let r = self;
-        let Some(to) = E::width_of(&r.res) else { return false };
+        let Some(to) = E::width_of(e.ir().interners().legacy_type(r.res)) else { return false };
         let Some(v) = narrow(e, r.arg, to) else { return false };
         e.replace(op, &[v]);
         true
@@ -2069,7 +2069,7 @@ impl<'a> Select<'a> for arith::CmpI {
         'a: 's,
     {
         let c = self.int_cmp();
-        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
+        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: self.result, ..Default::default() }.select(op, e)
     }
 }
 
@@ -2079,7 +2079,7 @@ impl<'a> Select<'a> for index::CmpOp {
         'a: 's,
     {
         let c = self.int_cmp();
-        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: self.result.clone(), ..Default::default() }.select(op, e)
+        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: e.ir().interners().legacy_ty(&self.result), ..Default::default() }.select(op, e)
     }
 }
 
@@ -2088,7 +2088,7 @@ impl<'a> Select<'a> for arith::Select {
     where
         'a: 's,
     {
-        llvm::SelectOp { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
+        llvm::SelectOp { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result, ..Default::default() }.select(op, e)
     }
 }
 
@@ -2096,11 +2096,12 @@ impl<'a> Select<'a> for arith::Select {
 /// 等宽不用指令
 fn resize<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'static>) -> bool {
     let (Some(from), Some(to)) = (e.value_width(arg), E::width_of(res)) else { return false };
+    let out = e.ir().interners().legacy_ty(res);
     if from > to {
-        return llvm::TruncOp { arg, res: res.clone(), ..Default::default() }.select(op, e);
+        return llvm::TruncOp { arg, res: out, ..Default::default() }.select(op, e);
     }
     if from < to {
-        return if signed { llvm::SExtOp { arg, res: res.clone(), ..Default::default() }.select(op, e) } else { llvm::ZExtOp { arg, res: res.clone(), ..Default::default() }.select(op, e) };
+        return if signed { llvm::SExtOp { arg, res: out, ..Default::default() }.select(op, e) } else { llvm::ZExtOp { arg, res: out, ..Default::default() }.select(op, e) };
     }
     let Some(v) = e.get(arg) else { return false };
     e.replace(op, &[v]);

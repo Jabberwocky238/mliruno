@@ -8,5 +8,5 @@ use super::*;
 pub struct URemOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -13,7 +13,7 @@ pub struct ShuffleVectorOp {
     pub v2: ValueId,
     #[attr(dense = "i32")]
     pub mask: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for ShuffleVectorOp {
@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for ShuffleVectorOp {
         p.typed(ssa, v1, ty.clone());
         p.typed(ssa, v2, ty.clone());
         let res = shuffled(&ty, mask.len());
-        Ok(ShuffleVectorOp { v1, v2, mask: position_attr(&mask, 32), res, attrs })
+        Ok(ShuffleVectorOp { v1, v2, mask: position_attr(&mask, 32), res: ssa.interners().legacy_ty(&res), attrs })
     }
 }
 

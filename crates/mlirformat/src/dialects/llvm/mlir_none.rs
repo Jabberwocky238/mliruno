@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct NoneTokenOp {
     #[dtype(is = token)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -15,7 +15,7 @@ pub struct AllocaOp {
     pub alignment: Option<Attribute<'static>>,
     pub elem_type: Attribute<'static>,
     pub inalloca: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 /// 整数属性是 0
@@ -37,7 +37,7 @@ impl<'a> IRParse<'a> for AllocaOp {
         let ([input], [res]) = (&*f.inputs, &*f.results) else { return p.err("expected trailing function type with one argument and one result") };
         p.typed(ssa, array_size, input.clone());
         let alignment = take(&mut attrs, "alignment").filter(|a| !is_zero(a));
-        Ok(AllocaOp { array_size, alignment, elem_type: Attribute::Type(elem), inalloca, res: res.clone(), attrs })
+        Ok(AllocaOp { array_size, alignment, elem_type: Attribute::Type(elem), inalloca, res: ssa.interners().legacy_ty(res), attrs })
     }
 }
 
@@ -54,7 +54,7 @@ impl IRPrint for AllocaOp {
             p.value(self.array_size),
             p.attr_dict(&dict, &[]),
             ssa.value(self.array_size).ty(),
-            self.res
+            ssa.interners().legacy_type(self.res)
         )
     }
 }

@@ -71,8 +71,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let mut coord = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
     let zero = b.llvm_const_bits(32, (0) as u64, at);
     let one = b.llvm_const_bits(32, (1) as u64, at);
-    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2.clone(), ..Default::default() }, at);
-    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2.clone(), ..Default::default() }, at);
+    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
+    coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
     let ptr = ann.annotate(b, o, blk.ptr, blk.cc.as_ref(), !matches!(kind, Kind::Store(_)), at);
     let mut args = vec![ptr, blk.base[0], blk.base[1], blk.base[2], coord];
     let mut name = String::from("intel_sub_group_2d_block_");
@@ -95,7 +95,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
             n /= 2;
         }
         let num = b.llvm_const_bits(32, (n) as u64, at);
-        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: Attribute::Type(elem.clone().into_static()), res: super::super::LlvmTypes::new(0).ptr(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&super::super::LlvmTypes::new(0).ptr());
+        let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: Attribute::Type(elem.clone().into_static()), res: h_res, ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);
         match &kind {
@@ -135,7 +136,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     }
     match (kind, dst) {
         (Kind::Load(t, _, _), Some(buf)) => {
-            let v = b.value(&llvm::LoadOp { addr: buf, res: t, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&t);
+            let v = b.value(&llvm::LoadOp { addr: buf, res: h_res, ..Default::default() }, at);
             b.ssa.op_mut(o).replace(&[v]);
         }
         _ => b.ssa.op_mut(o).erase(),

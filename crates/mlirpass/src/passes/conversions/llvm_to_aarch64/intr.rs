@@ -77,7 +77,7 @@ impl<'a> Rule<'a> for FAbsBits {
         if !self.x.fabsbits {
             return false;
         }
-        let Some(size) = Class::of(&r.res).and_then(Class::fp) else { return false };
+        let Some(size) = Class::of(rw.ssa().interners().legacy_type(r.res)).and_then(Class::fp) else { return false };
         let bits: u32 = match size {
             FpSize::S => 32,
             FpSize::D => 64,
@@ -174,7 +174,7 @@ impl<'a> Rule<'a> for Pmull64 {
         let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true });
         let p = e.v(&aarch64::Pmull { rn: a, rm: b, rd: aarch64::V1q::default(), ..Default::default() });
         // LLVM 的签名是 `<16 x i8>`（向量放一个 q 寄存器）；`i128` 的放一对 x
-        if !r.results.first().is_some_and(super::emit::is_wide) {
+        if !r.results.first().is_some_and(|&t| super::emit::is_wide(e.rw.ssa().interners().legacy_type(t))) {
             Cast::replace(e.rw, op, &[p]);
             return true;
         }

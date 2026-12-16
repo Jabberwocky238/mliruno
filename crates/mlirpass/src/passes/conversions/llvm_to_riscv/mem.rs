@@ -61,7 +61,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 聚合：逐个叶子取，拼回聚合值（见 `agg.rs`）
-        if let Some(leaves) = agg::leaves_of::<X>(&r.res) {
+        if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().interners().legacy_type(r.res)) {
             if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
                 return false;
             }
@@ -72,7 +72,8 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
                 let Some(xs) = load_scalar(&mut e, lt, addr, *off) else { return false };
                 parts.push(xs);
             }
-            let Some(v) = agg::assemble(rw, op, &r.res, &leaves, &parts) else { return false };
+            let res = rw.ssa().interners().legacy_type(r.res).clone();
+            let Some(v) = agg::assemble(rw, op, &res, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
             return true;
         }

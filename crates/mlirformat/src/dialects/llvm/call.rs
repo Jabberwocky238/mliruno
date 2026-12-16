@@ -58,7 +58,7 @@ pub struct CallOp {
     pub alias_scopes: Option<Attribute<'static>>,
     pub noalias_scopes: Option<Attribute<'static>>,
     pub tbaa: Option<Attribute<'static>>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 /// attr-dict 里不写的 property（单独写出或由签名表示）

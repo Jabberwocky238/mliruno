@@ -228,7 +228,7 @@ impl FuncToLlvm {
                         // 同 MLIR：bare-ptr 返回分配的指针
                         let d = self.arg(&mut b, v, at);
                         let ptr = self.types.ptr_in(self.types.memref_space(&ty).unwrap_or(0));
-                        vals.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&[0]), res: ptr, ..Default::default() }, at));
+                        vals.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&[0]), res: b.ssa.interners().legacy_ty(&ptr), ..Default::default() }, at));
                     } else {
                         vals.push(self.arg(&mut b, v, at));
                     }
@@ -347,7 +347,7 @@ impl FuncToLlvm {
     fn insert_all_into(&self, b: &mut Build<'_, '_>, mut acc: ValueId, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
         let ty = b.ty(acc);
         for (pos, v) in items {
-            acc = b.value(&llvm::InsertValueOp { container: acc, value: v, position: positions(&pos), res: ty.clone(), ..Default::default() }, at);
+            acc = b.value(&llvm::InsertValueOp { container: acc, value: v, position: positions(&pos), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
         }
         acc
     }
@@ -360,7 +360,7 @@ impl FuncToLlvm {
         let mut d = self.insert_all(b, desc_ty.clone(), [(alloc::vec![0], p), (alloc::vec![1], p)], at);
         let set = |b: &mut Build<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
             let v = self.int(b, n, at);
-            b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(&pos), res: desc_ty.clone(), ..Default::default() }, at)
+            b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(&pos), res: b.ssa.interners().legacy_ty(&desc_ty), ..Default::default() }, at)
         };
         d = set(b, d, alloc::vec![2], offset);
         for (i, &n) in sizes.iter().enumerate() {
@@ -379,39 +379,44 @@ impl FuncToLlvm {
         let two = self.int(b, 2, at);
         let index_size = self.int(b, t.index_bytes(), at);
         let pointer_size = self.int(b, t.pointer_bytes(), at);
-        let mul = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::MulOp { lhs, rhs, res: t.index(), ..Default::default() }, at);
-        let add = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::AddOp { lhs, rhs, res: t.index(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&t.index());
+        let mul = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::MulOp { lhs, rhs, res: h_res, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&t.index());
+        let add = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::AddOp { lhs, rhs, res: h_res, ..Default::default() }, at);
         let double_ptr = mul(b, two, pointer_size);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&t.index());
+        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: h_res, ..Default::default() }, at);
         let double_rank = mul(b, two, rank);
         let inc = add(b, double_rank, one);
         let rank_bytes = mul(b, inc, index_size);
         let size = add(b, double_ptr, rank_bytes);
         let memory = if to_dynamic {
             need.insert("malloc");
-            let c = b.op(&self.call_op("malloc", alloc::vec![size], Some(t.ptr())), at);
+            let c = b.op(&self.call_op(b.ssa.interners(), "malloc", alloc::vec![size], Some(t.ptr())), at);
             b.ssa.op(c).result(0)
         } else {
-            b.value(&llvm::AllocaOp { array_size: size, elem_type: Attribute::Type(Type::int(8)), res: t.ptr(), ..Default::default() }, at)
+            b.value(&llvm::AllocaOp { array_size: size, elem_type: Attribute::Type(Type::int(8)), res: b.ssa.interners().legacy_ty(&t.ptr()), ..Default::default() }, at)
         };
-        let source = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[1]), res: t.ptr(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&t.ptr());
+        let source = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[1]), res: h_res, ..Default::default() }, at);
         b.op(&llvm::MemcpyOp { dst: memory, src: source, len: size, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
         if !to_dynamic {
             need.insert("free");
-            b.op(&self.call_op("free", alloc::vec![source], None), at);
+            b.op(&self.call_op(b.ssa.interners(), "free", alloc::vec![source], None), at);
         }
         let desc = b.value(&llvm::PoisonOp { res: t.unranked_descriptor(), ..Default::default() }, at);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&t.index());
+        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: h_res, ..Default::default() }, at);
         self.insert_all_into(b, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)
     }
 
     /// 按名字调用的 `llvm.call`
-    fn call_op(&self, name: &str, callee_operands: Vec<ValueId>, result: Option<Type<'static>>) -> llvm::CallOp {
+    fn call_op(&self, itn: &mlircontext::Interners, name: &str, callee_operands: Vec<ValueId>, result: Option<Type<'static>>) -> llvm::CallOp {
         llvm::CallOp {
             callee_operands,
             callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])),
             op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
-            result: result.into_iter().collect(),
+            result: result.iter().map(|t| itn.legacy_ty(t)).collect(),
             ..Default::default()
         }
     }
@@ -472,7 +477,8 @@ impl FuncToLlvm {
             None => At::End(entry),
         };
         for (a, old, pointee) in by_ref.into_iter().rev() {
-            let v = b.value(&llvm::LoadOp { addr: a, res: pointee, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&pointee);
+            let v = b.value(&llvm::LoadOp { addr: a, res: h_res, ..Default::default() }, at);
             let load = b.ssa.value(v).defining_op();
             let back = b.cast_to(v, &old, at);
             let cast = b.ssa.value(back).defining_op();
@@ -637,20 +643,22 @@ impl FuncToLlvm {
             for (i, o) in orig_in.iter().enumerate() {
                 let a = wargs[i + off];
                 if t.is_unranked_memref(o) {
-                    let loaded = b.value(&llvm::LoadOp { addr: a, res: t.unranked_descriptor(), ..Default::default() }, at);
-                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&[0]), res: t.index(), ..Default::default() }, at));
-                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&[1]), res: t.ptr(), ..Default::default() }, at));
+                    let h_res = b.ssa.interners().legacy_ty(&t.unranked_descriptor());
+                    let loaded = b.value(&llvm::LoadOp { addr: a, res: h_res, ..Default::default() }, at);
+                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&[0]), res: b.ssa.interners().legacy_ty(&t.index()), ..Default::default() }, at));
+                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&[1]), res: b.ssa.interners().legacy_ty(&t.ptr()), ..Default::default() }, at));
                 } else if let Some(rank) = t.memref_rank(o) {
                     let space = t.memref_space(o).unwrap_or(0);
-                    let loaded = b.value(&llvm::LoadOp { addr: a, res: t.descriptor_in(rank, space), ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&t.descriptor_in(rank, space));
+                    let loaded = b.value(&llvm::LoadOp { addr: a, res: h_res, ..Default::default() }, at);
                     for (k, ty) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: ty, ..Default::default() }, at));
+                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at));
                     }
                 } else {
                     args.push(a);
                 }
             }
-            let c = b.op(&self.call_op(&f.sym_name, args, packed.clone()), at);
+            let c = b.op(&self.call_op(b.ssa.interners(), &f.sym_name, args, packed.clone()), at);
             match &struct_result {
                 Some(_) => {
                     let v = b.ssa.op(c).result(0);
@@ -672,7 +680,7 @@ impl FuncToLlvm {
         let mut args = Vec::new();
         if let Some(st) = &struct_result {
             let one = self.int(b, 1, at);
-            args.push(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: t.ptr(), ..Default::default() }, at));
+            args.push(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: b.ssa.interners().legacy_ty(&t.ptr()), ..Default::default() }, at));
         }
         let mut rest = &nargs[..];
         for o in orig_in {
@@ -693,15 +701,17 @@ impl FuncToLlvm {
             rest = &rest[k..];
             let one = self.int(b, 1, at);
             let ty = b.ty(packed_desc);
-            let p = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(ty), res: t.ptr(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&t.ptr());
+            let p = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(ty), res: h_res, ..Default::default() }, at);
             b.op(&llvm::StoreOp { value: packed_desc, addr: p, ..Default::default() }, at);
             args.push(p);
         }
         let first = args.first().copied();
-        let c = b.op(&self.call_op(&name, args, w_results.first().cloned()), at);
+        let c = b.op(&self.call_op(b.ssa.interners(), &name, args, w_results.first().cloned()), at);
         match (&struct_result, first) {
             (Some(st), Some(p)) => {
-                let v = b.value(&llvm::LoadOp { addr: p, res: st.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&st);
+                let v = b.value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
                 b.op(&llvm::ReturnOp { arg: alloc::vec![v], ..Default::default() }, at);
             }
             _ => {
@@ -732,18 +742,18 @@ impl FuncToLlvm {
                     return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref").at(op));
                 }
                 let u = self.arg(b, v, at);
-                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at));
-                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[1]), res: t.ptr(), ..Default::default() }, at));
+                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: b.ssa.interners().legacy_ty(&t.index()), ..Default::default() }, at));
+                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[1]), res: b.ssa.interners().legacy_ty(&t.ptr()), ..Default::default() }, at));
             } else if let Some(rank) = t.memref_rank(&ty) {
                 let space = t.memref_space(&ty).unwrap_or(0);
                 let d = self.arg(b, v, at);
                 if bare {
                     // 同 MLIR `promoteOperands`：bare-ptr 只传对齐指针
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&[1]), res: t.ptr_in(space), ..Default::default() }, at));
+                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&[1]), res: b.ssa.interners().legacy_ty(&t.ptr_in(space)), ..Default::default() }, at));
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: b.ssa.interners().legacy_ty(&ft), ..Default::default() }, at));
                 }
             } else {
                 callee_operands.push(self.arg(b, v, at));
@@ -753,12 +763,13 @@ impl FuncToLlvm {
         let old_tys: Vec<Type<'static>> = olds.iter().map(|&v| b.ty(v)).collect();
         let res_tys: Vec<Type<'static>> = old_tys.iter().map(|ty| self.result_type(pass, ty, bare)).collect::<Result<_, _>>().map_err(|e: PassError| e.at(op))?;
         let packed = t.packed(&res_tys);
+        let h_result = packed.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
         let c = b.op(
             &llvm::CallOp {
                 callee_operands,
                 callee,
                 op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
-                result: packed.clone().into_iter().collect(),
+                result: h_result,
                 ..Default::default()
             },
             at,
@@ -773,7 +784,7 @@ impl FuncToLlvm {
             _ => {
                 let s = b.ssa.op(c).result(0);
                 for (i, ty) in res_tys.iter().enumerate() {
-                    news.push(b.value(&llvm::ExtractValueOp { container: s, position: positions(&[i as i64]), res: ty.clone(), ..Default::default() }, at));
+                    news.push(b.value(&llvm::ExtractValueOp { container: s, position: positions(&[i as i64]), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at));
                 }
             }
         }

@@ -91,7 +91,8 @@ impl Ptx {
             }
             for (i, t) in fields.iter().enumerate() {
                 if m != Mod::Write {
-                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: Attribute::dense_array(64, &[i as i64]), res: t.clone(), ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&t);
+                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: Attribute::dense_array(64, &[i as i64]), res: h_res, ..Default::default() }, at);
                     self.add(x, m);
                 }
                 if m == Mod::ReadWrite {
@@ -173,7 +174,7 @@ impl Ptx {
             constraints: Attribute::Str { lit: Str::from(constraints), ty: None },
             has_side_effects: side,
             asm_dialect: Some(llvm::AsmDialect::Att),
-            res: res_ty,
+            res: res_ty.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect(),
             ..Default::default()
         };
         let n = b.op(&asm, at);
@@ -195,7 +196,10 @@ impl Ptx {
         }
         let st = b.ty(outs[0]);
         let fields = struct_body(&st).unwrap_or_default();
-        let unpacked: Vec<ValueId> = fields.into_iter().enumerate().map(|(i, t)| b.value(&llvm::ExtractValueOp { container: outs[0], position: Attribute::dense_array(64, &[i as i64]), res: t, ..Default::default() }, at)).collect();
+        let unpacked: Vec<ValueId> = fields.into_iter().enumerate().map(|(i, t)| {
+            let h_res = b.ssa.interners().legacy_ty(&t);
+            b.value(&llvm::ExtractValueOp { container: outs[0], position: Attribute::dense_array(64, &[i as i64]), res: h_res, ..Default::default() }, at)
+        }).collect();
         for (k, &v) in rw_vals.iter().enumerate() {
             replace_other_uses(b, v, unpacked[k], n);
         }

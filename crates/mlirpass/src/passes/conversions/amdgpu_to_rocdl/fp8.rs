@@ -53,13 +53,16 @@ fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: &Type<'_>, w
     };
     if src_ty.shaped().is_none() {
         let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
-        return make(rw, op, &llvm::InsertElementOp { vector: v, value: src, position: c0, res: wide.clone(), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&wide);
+        return make(rw, op, &llvm::InsertElementOp { vector: v, value: src, position: c0, res: h_res, ..Default::default() });
     }
     let elem = wide.element_type().clone();
     for i in 0..src_ty.element_count().unwrap_or(0) {
         let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
-        let e = make(rw, op, &llvm::ExtractElementOp { vector: src, position: idx, res: elem.clone(), ..Default::default() });
-        v = make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: idx, res: wide.clone(), ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&elem);
+        let e = make(rw, op, &llvm::ExtractElementOp { vector: src, position: idx, res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&wide);
+        v = make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: idx, res: h_res, ..Default::default() });
     }
     v
 }
@@ -149,8 +152,8 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         } else {
             make(rw, op, &rocdl::CvtPkFp8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: I32, ..Default::default() })
         };
-        let h1 = rw.ssa().interners().legacy_type(r.res).clone();
-        finish(rw, &self.0, op, v, &h1)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        finish(rw, &self.0, op, v, &res)
     }
 }
 
@@ -264,16 +267,20 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         if st.element_count().unwrap_or(0) < 2 {
             let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
             let elem = st.element_type().clone();
-            let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: elem.clone(), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&elem);
+            let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: h_res, ..Default::default() });
             let v2 = Type::vector(&[2], &[], elem);
             let z = make(rw, op, &llvm::ZeroOp { res: v2.clone(), ..Default::default() });
-            src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: v2, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&v2);
+            src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: h_res, ..Default::default() });
         }
         let (a, b) = if w == Wide::F32 {
             let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
             let c1 = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
-            let a = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: F32, ..Default::default() });
-            let b = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c1, res: F32, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&F32);
+            let a = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&F32);
+            let b = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c1, res: h_res, ..Default::default() });
             (a, b)
         } else {
             (src, src)

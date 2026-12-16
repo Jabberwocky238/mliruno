@@ -19,7 +19,7 @@ pub struct CallIntrinsicOp {
     pub op_bundle_tags: Option<Attribute<'static>>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for CallIntrinsicOp {

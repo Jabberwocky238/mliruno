@@ -11,5 +11,5 @@ pub struct CoroSuspendOp {
     #[name = "final"]
     #[dtype(is = i1)]
     pub final_: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

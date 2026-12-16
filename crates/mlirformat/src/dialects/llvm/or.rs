@@ -10,5 +10,5 @@ pub struct OrOp {
     pub rhs: ValueId,
     #[name = "isDisjoint"]
     pub is_disjoint: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

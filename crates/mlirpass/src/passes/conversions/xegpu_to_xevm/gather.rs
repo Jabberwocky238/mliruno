@@ -66,13 +66,15 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let at = At::Before(o);
     let base = base64(b, src, at);
     let addr = add_offset(b, base, off, eb / 8, at);
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_ty(&b.ty(r.source)), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&ptr_ty(&b.ty(r.source)));
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
     let results_ty: Vec<Ty> = vec![b.ssa.interners().legacy_ty(&res)];
     let n = b.op(&scf::If { condition: mask, results: results_ty, ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let else_b = b.ssa.region_mut(regions[1]).add_block();
-    let l = b.op(&llvm::LoadOp { addr: ptr, res: res.clone(), ..Default::default() }, At::End(then_b));
+    let h_res = b.ssa.interners().legacy_ty(&res);
+    let l = b.op(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, At::End(then_b));
     b.ssa.op_mut(l).attrs_mut().extend(with_cc("cache_control", load_cc(&r.l1_hint, &r.l3_hint)));
     let lv = b.ssa.op(l).result(0);
     b.op(&scf::YieldOp { results: vec![lv], ..Default::default() }, At::End(then_b));
@@ -98,7 +100,8 @@ fn store(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::StoreScatterOp
     let at = At::Before(o);
     let base = base64(b, dst, at);
     let addr = add_offset(b, base, off, eb / 8, at);
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_ty(&b.ty(r.dest)), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&ptr_ty(&b.ty(r.dest)));
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
     let n = b.op(&scf::If { condition: mask, results: vec![], ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
@@ -126,7 +129,8 @@ fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp)
         },
     };
     base = add_offset(b, base, off, bytes, at);
-    let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: ptr_ty(&st), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&ptr_ty(&st));
+    let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: h_res, ..Default::default() }, at);
     b.op(&xevm::PrefetchOp { ptr, cache_control: Some(load_cc(&r.l1_hint, &r.l3_hint)), ..Default::default() }, at);
     b.ssa.op_mut(o).erase();
     true

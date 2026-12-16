@@ -94,11 +94,11 @@ impl Acc {
     /// 在 `at` 处建 `lhs OP rhs`（不带溢出标志）
     fn build(self, b: &mut Build<'_, '_>, lhs: ValueId, rhs: ValueId, ty: Type<'static>, at: At) -> ValueId {
         match self {
-            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: ty, ..Default::default() }, at),
-            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
         }
     }
 }

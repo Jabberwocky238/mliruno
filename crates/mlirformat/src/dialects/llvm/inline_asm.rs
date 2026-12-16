@@ -15,5 +15,5 @@ pub struct InlineAsmOp {
     pub tail_call_kind: Option<Attribute<'static>>,
     pub asm_dialect: Option<AsmDialect>,
     pub operand_attrs: Option<Attribute<'static>>,
-    pub res: Vec<Type<'static>>,
+    pub res: Vec<Ty>,
 }

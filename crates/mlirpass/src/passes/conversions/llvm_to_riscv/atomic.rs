@@ -228,7 +228,7 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
 pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };
-    let Some(leaves) = agg::leaves_of::<X>(&r.res) else { return false };
+    let Some(leaves) = agg::leaves_of::<X>(rw.ssa().interners().legacy_type(r.res)) else { return false };
     let (s_aq, s_rl) = bits(r.success_ordering);
     let (f_aq, _) = bits(r.failure_ordering);
     let ord = (s_aq || f_aq, s_rl);
@@ -264,7 +264,7 @@ pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::
             (e.sext(v, w), ok)
         }
     };
-    let ty = r.res.clone().into_static();
+    let ty = e.rw.ssa().interners().legacy_type(r.res).clone();
     let Some(v) = agg::assemble(e.rw, op, &ty, &leaves, &[alloc::vec![old], alloc::vec![ok]]) else { return false };
     rw.replace(op, &[v]);
     true

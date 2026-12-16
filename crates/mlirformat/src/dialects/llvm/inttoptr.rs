@@ -9,5 +9,5 @@ pub struct IntToPtrOp {
     pub arg: ValueId,
     #[attr(dialect = "llvm.dereferenceable")]
     pub dereferenceable: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

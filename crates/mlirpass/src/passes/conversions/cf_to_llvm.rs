@@ -184,12 +184,13 @@ impl CfToLlvm {
         let ptr = self.types.ptr();
         let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: ptr.clone(), ..Default::default() }, at);
         let base = b.ssa.op(addr).result(0);
+        let h_res = b.ssa.interners().legacy_ty(&ptr);
         let gep = b.value(
             &llvm::GEPOp {
                 base,
                 raw_constant_indices: Attribute::dense_array(32, &[0]),
                 elem_type: Attribute::Type(msg_type(&msg)),
-                res: ptr,
+                res: h_res,
                 ..Default::default()
             },
             at,

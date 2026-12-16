@@ -8,5 +8,5 @@ use super::*;
 pub struct ByteSwapOp {
     #[name = "in"]
     pub in_: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

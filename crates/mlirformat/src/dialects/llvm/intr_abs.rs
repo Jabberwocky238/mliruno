@@ -10,5 +10,5 @@ pub struct AbsOp {
     pub in_: ValueId,
     #[attr(int = "i1")]
     pub is_int_min_poison: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -51,7 +51,8 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
     let addr = b.value(&arith::AddI { lhs: base, rhs: off, result: result_ty, ..Default::default() }, at);
-    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: mlirformat::Cursor::fixed_type("!llvm.ptr<3>"), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&mlirformat::Cursor::fixed_type("!llvm.ptr<3>"));
+    let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
     if block_io {
         let n = data_ty.shape().map_or(1, |_| super::lanes(&data_ty));
         let int_ty = vec_of(n, Type::int(eb as u32));
@@ -79,7 +80,8 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     match (data, res) {
         (None, Some(t)) => {
             let lt = c.convert(&t).unwrap_or(t);
-            let v = b.value(&llvm::LoadOp { addr: ptr, res: lt, ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&lt);
+            let v = b.value(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, at);
             Conv::replace(b, o, v);
         }
         (Some(d), _) => {

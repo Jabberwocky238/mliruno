@@ -149,17 +149,17 @@ fn entry_wrapper<'tcx, 's>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenU
     let res = |v: Option<ValueId>| v.expect("op 有结果");
     let global_name = sym_attr(&main_sym);
     let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone(), ..Default::default() }.state()));
-    let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: isz.clone(), ..Default::default() }.state()));
+    let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: b.ssa.interners().legacy_ty(&isz), ..Default::default() }.state()));
     let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8), ..Default::default() }.state()));
     let call = CallOp {
         callee_operands: vec![f, n, argv, s],
         callee: Some(sym_attr(&start_sym)),
         op_bundle_sizes: build::dense_array(32, &[]),
-        result: vec![isz],
+        result: vec![b.ssa.interners().legacy_ty(&isz)],
         ..Default::default()
     };
     let r = res(b.push(e, CallOp::DIALECT, CallOp::NAME, call.state()));
-    let t = res(b.push(e, TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: r, res: i32_, ..Default::default() }.state()));
+    let t = res(b.push(e, TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: r, res: b.ssa.interners().legacy_ty(&i32_), ..Default::default() }.state()));
     b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state());
     Some(())
 }

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct CoroSaveOp {
     pub handle: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

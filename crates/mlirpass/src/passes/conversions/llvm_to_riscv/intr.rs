@@ -181,8 +181,10 @@ impl<'a, X: RvXlen> Rule<'a> for Abs<X> {
 
     fn rewrite(&self, r: &llvm::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if wide::<X>(&res).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let s = e.srai(hi, (xlen - 1) as u8);
             let (l, h) = (e.xor(lo, s), e.xor(hi, s));
@@ -193,7 +195,7 @@ impl<'a, X: RvXlen> Rule<'a> for Abs<X> {
             e.replace_pair(op, lo2, hi2);
             return true;
         }
-        if narrow::<X>(&r.res).is_none() {
+        if narrow::<X>(&res_ty).is_none() {
             return false;
         }
         let Some(a) = e.get(r.in_) else { return false };
@@ -213,8 +215,10 @@ impl<'a, X: RvXlen> Rule<'a> for CtPop<X> {
     type Root = llvm::CtPopOp;
 
     fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if wide::<X>(&res).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (popcount(&mut e, lo), popcount(&mut e, hi));
             let v = e.add(a, b);
@@ -222,7 +226,7 @@ impl<'a, X: RvXlen> Rule<'a> for CtPop<X> {
             e.replace_pair(op, v, z);
             return true;
         }
-        let Some(w) = narrow::<X>(&r.res) else { return false };
+        let Some(w) = narrow::<X>(&res_ty) else { return false };
         let Some(a) = e.get(r.in_) else { return false };
         let x = if w < X::BITS { e.zext(a, w) } else { a };
         let v = popcount(&mut e, x);
@@ -240,8 +244,10 @@ impl<'a, X: RvXlen> Rule<'a> for Ctlz<X> {
 
     fn rewrite(&self, r: &llvm::CountLeadingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if wide::<X>(&res).is_some() {
             // 高半不是 0：高半的；否则 XLEN + 低半的
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (clz(&mut e, hi), clz(&mut e, lo));
@@ -253,7 +259,7 @@ impl<'a, X: RvXlen> Rule<'a> for Ctlz<X> {
             e.replace_pair(op, v, z);
             return true;
         }
-        let Some(w) = narrow::<X>(&r.res) else { return false };
+        let Some(w) = narrow::<X>(&res_ty) else { return false };
         let Some(a) = e.get(r.in_) else { return false };
         let x = if w < xlen { e.zext(a, w) } else { a };
         let n = clz(&mut e, x);
@@ -272,8 +278,10 @@ impl<'a, X: RvXlen> Rule<'a> for Cttz<X> {
 
     fn rewrite(&self, r: &llvm::CountTrailingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if wide::<X>(&res).is_some() {
             // 低半不是 0：低半的；否则 XLEN + 高半的
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (ctz(&mut e, lo), ctz(&mut e, hi));
@@ -285,7 +293,7 @@ impl<'a, X: RvXlen> Rule<'a> for Cttz<X> {
             e.replace_pair(op, v, z);
             return true;
         }
-        let Some(w) = narrow::<X>(&r.res) else { return false };
+        let Some(w) = narrow::<X>(&res_ty) else { return false };
         let Some(a) = e.get(r.in_) else { return false };
         // 窄的：第 w 位放一个 1，0 时得 w
         let x = if w < xlen {
@@ -310,14 +318,16 @@ impl<'a, X: RvXlen> Rule<'a> for Bswap<X> {
 
     fn rewrite(&self, r: &llvm::ByteSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if wide::<X>(&res).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (bswap(&mut e, hi, xlen), bswap(&mut e, lo, xlen));
             e.replace_pair(op, a, b);
             return true;
         }
-        let Some(w) = narrow::<X>(&r.res).filter(|w| w % 8 == 0) else { return false };
+        let Some(w) = narrow::<X>(&res_ty).filter(|w| w % 8 == 0) else { return false };
         let Some(a) = e.get(r.in_) else { return false };
         let v = bswap(&mut e, a, w);
         done(&mut e, op, v)
@@ -334,14 +344,16 @@ impl<'a, X: RvXlen> Rule<'a> for BitReverse<X> {
 
     fn rewrite(&self, r: &llvm::BitReverseOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if wide::<X>(&res).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (bitrev(&mut e, hi), bitrev(&mut e, lo));
             e.replace_pair(op, a, b);
             return true;
         }
-        let Some(w) = narrow::<X>(&r.res) else { return false };
+        let Some(w) = narrow::<X>(&res_ty) else { return false };
         let Some(a) = e.get(r.in_) else { return false };
         let x = bitrev(&mut e, a);
         let v = if w < xlen {
@@ -411,7 +423,8 @@ impl<'a, X: RvXlen> Rule<'a> for Fshl<X> {
     type Root = llvm::FshlOp;
 
     fn rewrite(&self, r: &llvm::FshlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        funnel::<X>(rw, op, true, r.a, r.b, r.c, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        funnel::<X>(rw, op, true, r.a, r.b, r.c, &res)
     }
 }
 
@@ -424,7 +437,8 @@ impl<'a, X: RvXlen> Rule<'a> for Fshr<X> {
     type Root = llvm::FshrOp;
 
     fn rewrite(&self, r: &llvm::FshrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        funnel::<X>(rw, op, false, r.a, r.b, r.c, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        funnel::<X>(rw, op, false, r.a, r.b, r.c, &res)
     }
 }
 
@@ -446,7 +460,7 @@ impl<'a, X: RvXlen> Rule<'a> for FAbs<X> {
     type Root = llvm::FAbsOp;
 
     fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double::<X>(&r.res) else { return false };
+        let Some(d) = double::<X>(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = if d { e.v(&riscv::FsgnjxD { rs1: x, rs2: x, ..Default::default() }) } else { e.v(&riscv::FsgnjxS { rs1: x, rs2: x, ..Default::default() }) };
@@ -463,7 +477,7 @@ impl<'a, X: RvXlen> Rule<'a> for CopySign<X> {
     type Root = llvm::CopySignOp;
 
     fn rewrite(&self, r: &llvm::CopySignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double::<X>(&r.res) else { return false };
+        let Some(d) = double::<X>(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.a), e.get(r.b)) else { return false };
         let v = if d { e.v(&riscv::FsgnjD { rs1: a, rs2: b, ..Default::default() }) } else { e.v(&riscv::FsgnjS { rs1: a, rs2: b, ..Default::default() }) };
@@ -521,7 +535,8 @@ impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
     type Root = llvm::FMulAddOp;
 
     fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmadd::<X>(rw, op, r.a, r.b, r.c, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fmadd::<X>(rw, op, r.a, r.b, r.c, &res)
     }
 }
 
@@ -534,7 +549,8 @@ impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
     type Root = llvm::FMAOp;
 
     fn rewrite(&self, r: &llvm::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmadd::<X>(rw, op, r.a, r.b, r.c, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fmadd::<X>(rw, op, r.a, r.b, r.c, &res)
     }
 }
 
@@ -650,7 +666,7 @@ impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
     type Root = llvm::SqrtOp;
 
     fn rewrite(&self, r: &llvm::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double::<X>(&r.res) else { return false };
+        let Some(d) = double::<X>(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = if d { e.v(&riscv::FsqrtD { rs1: x, ..Default::default() }) } else { e.v(&riscv::FsqrtS { rs1: x, ..Default::default() }) };
@@ -726,7 +742,8 @@ impl<'a, X: RvXlen> Rule<'a> for SAddSat<X> {
     type Root = llvm::SAddSat;
 
     fn rewrite(&self, r: &llvm::SAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule::<X>(rw, op, true, true, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        sat_rule::<X>(rw, op, true, true, r.a, r.b, &res)
     }
 }
 
@@ -739,7 +756,8 @@ impl<'a, X: RvXlen> Rule<'a> for SSubSat<X> {
     type Root = llvm::SSubSat;
 
     fn rewrite(&self, r: &llvm::SSubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule::<X>(rw, op, false, true, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        sat_rule::<X>(rw, op, false, true, r.a, r.b, &res)
     }
 }
 
@@ -752,7 +770,8 @@ impl<'a, X: RvXlen> Rule<'a> for UAddSat<X> {
     type Root = llvm::UAddSat;
 
     fn rewrite(&self, r: &llvm::UAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule::<X>(rw, op, true, false, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        sat_rule::<X>(rw, op, true, false, r.a, r.b, &res)
     }
 }
 
@@ -765,7 +784,8 @@ impl<'a, X: RvXlen> Rule<'a> for USubSat<X> {
     type Root = llvm::USubSat;
 
     fn rewrite(&self, r: &llvm::USubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule::<X>(rw, op, false, false, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        sat_rule::<X>(rw, op, false, false, r.a, r.b, &res)
     }
 }
 

@@ -6,5 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_VectorOf<AnySignlessInteger>(res))
 )]
 pub struct StepVectorOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

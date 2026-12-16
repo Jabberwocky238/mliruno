@@ -85,7 +85,8 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         let pty = t.ptr_in(space);
         let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: pty.clone(), ..Default::default() }, at);
         let zero = Attribute::dense_array(32, &[0]);
-        let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: Attribute::Type(elem), res: pty, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&pty);
+        let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: Attribute::Type(elem), res: h_res, ..Default::default() }, at);
         let ty0 = Cursor::fixed_type(&ty.to_string().replacen("?x", "0x", 1));
         let d = desc.from_static_shape(&mut b, &ty0, p, at);
         let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: vec![ty], ..Default::default() }, at);

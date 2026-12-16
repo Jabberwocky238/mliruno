@@ -120,12 +120,13 @@ impl Lower {
             let fty = self.t.func_type(arg_tys, ret.as_slice());
             b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(String::from(name)), ty: None }, function_type: Attribute::Type(fty), ..Default::default() }, At::End(top));
         }
+        let h_result = ret.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
         let c = b.op(
             &llvm::CallOp {
                 callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])),
                 callee_operands: args,
                 op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
-                result: ret.into_iter().collect(),
+                result: h_result,
                 ..Default::default()
             },
             at,
@@ -219,11 +220,11 @@ impl Lower {
         let shared = b.value(&llvm::ConstantOp { value: Attribute::of_int(i64::from(r.host_shared).into(), Type::int(8)), res: Type::int(8), ..Default::default() }, at);
         let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr()), &[t.index(), t.ptr(), Type::int(8)], alloc::vec![bytes, stream, shared])?;
         if lay.space != 0 {
-            p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: lay.ptr.clone(), ..Default::default() }, at);
+            p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, at);
         }
         let desc = Desc::new(b, t, at).build_with(lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
-        let h1 = b.ssa.interners().legacy_type(r.memref).clone();
-        let m = b.cast_to(desc, &h1, at);
+        let memref = b.ssa.interners().legacy_type(r.memref).clone();
+        let m = b.cast_to(desc, &memref, at);
         if r.async_token.is_none() {
             b.ssa.op_mut(o).replace(&[m]);
         } else {
@@ -285,7 +286,7 @@ impl Lower {
         if lay.space == 0 {
             return p;
         }
-        b.value(&llvm::AddrSpaceCastOp { arg: p, res: self.t.ptr(), ..Default::default() }, at)
+        b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.interners().legacy_ty(&self.t.ptr()), ..Default::default() }, at)
     }
 
     fn memcpy(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
@@ -302,7 +303,8 @@ impl Lower {
         let n = self.num_elements(b, sd, &sl, at);
         let null = self.zero(b, at, sl.ptr.clone());
         let g = Desc::new(b, self.t, at).gep(null, n, &sl.elem);
-        let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: self.t.index(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&self.t.index());
+        let bytes = b.value(&llvm::PtrToIntOp { arg: g, res: h_res, ..Default::default() }, at);
         let src = self.aligned_generic(b, sd, &sl, at);
         let dst = self.aligned_generic(b, dd, &dl, at);
         let stream = r.async_dependencies[0];
@@ -329,7 +331,8 @@ impl Lower {
         }
         let n = self.num_elements(b, dd, &dl, at);
         let it = Type::int(w);
-        let v = b.value(&llvm::BitcastOp { arg: r.value, res: it.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&it);
+        let v = b.value(&llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() }, at);
         let dst = self.aligned_generic(b, dd, &dl, at);
         let stream = r.async_dependencies[0];
         let t = self.t;
@@ -388,7 +391,7 @@ impl Lower {
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: b.ssa.interners().legacy_ty(&ft), ..Default::default() }, at));
                 }
             } else {
                 let ct = t.convert(&ty);

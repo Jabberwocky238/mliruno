@@ -150,8 +150,10 @@ impl<'a> Rule<'a> for Barrier {
     fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if let [named] = r.named_barrier[..] {
             let named = Cast::to(rw, named, &Cursor::fixed_type("!llvm.struct<(i32, i32)>"), op);
-            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: super::super::positions(&[0]), res: I32, ..Default::default() });
-            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: super::super::positions(&[1]), res: I32, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: super::super::positions(&[0]), res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&I32);
+            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: super::super::positions(&[1]), res: h_res, ..Default::default() });
             rw.create(&nvvm::BarrierOp { barrier_id: Some(id), number_of_threads: Some(n), ..Default::default() }, op);
         } else {
             match r.scope.as_ref().map_or("workgroup", word) {
@@ -181,10 +183,13 @@ impl<'a> Rule<'a> for Shuffle {
         let one = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
         let minus1 = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
         let thirty_two = rw.llvm_const_bits(32, (32) as u64, At::Before(op));
-        let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
-        let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: I32, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: h_res, ..Default::default() });
         let mode = word(&r.mode);
-        let clamp = if mode == "up" { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: I32, ..Default::default() }) };
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        let clamp = if mode == "up" { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: h_res, ..Default::default() }) };
         let kind = nvvm_attr(&format!("shfl_kind {}", if mode == "xor" { "bfly" } else { mode }));
         let valid = rw.ssa().op(op).result(1);
         let used = rw.ssa().value(valid).has_uses();
@@ -195,8 +200,9 @@ impl<'a> Rule<'a> for Shuffle {
             &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res, ..Default::default() },
         );
         if used {
-            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[0]), res: ty.clone(), ..Default::default() });
-            let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[1]), res: Type::int(1), ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[0]), res: h_res, ..Default::default() });
+            let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[v, p]);
         } else {
             // valid 没有用处：随便给个值顶上（不会被用到）
@@ -220,7 +226,8 @@ impl<'a> Rule<'a> for Ballot {
         };
         let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
         let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: I32, ..Default::default() });
-        let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: rw.ssa().interners().legacy_type(r.result).clone(), ..Default::default() }) } else { v };
+        let h_res = r.result;
+        let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);
         true
     }

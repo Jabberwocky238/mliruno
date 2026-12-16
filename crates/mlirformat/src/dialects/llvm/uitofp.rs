@@ -9,5 +9,5 @@ pub struct UIToFPOp {
     pub arg: ValueId,
     #[name = "nonNeg"]
     pub non_neg: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -139,7 +139,8 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitcast::<X>(rw, op, r.arg, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        bitcast::<X>(rw, op, r.arg, &res)
     }
 }
 
@@ -237,7 +238,8 @@ impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, &res)
     }
 }
 
@@ -250,7 +252,8 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, &res)
     }
 }
 
@@ -263,7 +266,8 @@ impl<'a, X: RvXlen> Rule<'a> for Maximum<X> {
     type Root = llvm::MaximumOp;
 
     fn rewrite(&self, r: &llvm::MaximumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, MinMax::Imum, true, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fmin_max::<X>(rw, op, MinMax::Imum, true, r.a, r.b, &res)
     }
 }
 
@@ -276,7 +280,8 @@ impl<'a, X: RvXlen> Rule<'a> for Minimum<X> {
     type Root = llvm::MinimumOp;
 
     fn rewrite(&self, r: &llvm::MinimumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max::<X>(rw, op, MinMax::Imum, false, r.a, r.b, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        fmin_max::<X>(rw, op, MinMax::Imum, false, r.a, r.b, &res)
     }
 }
 

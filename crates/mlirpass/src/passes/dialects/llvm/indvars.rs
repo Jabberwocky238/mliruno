@@ -160,7 +160,7 @@ impl IndVarSimplify {
                     } else {
                         let mut bld = Build::new(ssa, cx.dialects());
                         let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
-                        bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty, ..Default::default() }, at)
+                        bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: bld.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
                     };
                     // repl 只用到 a，不用 b：b 的用处全部换掉
                     ssa.value_mut(b).replace_all_uses(repl);
@@ -221,7 +221,7 @@ impl IndVarSimplify {
                                 dynamic_indices: alloc::vec::Vec::new(),
                                 raw_constant_indices: Attribute::dense_array(32, &[d]),
                                 elem_type: Attribute::Type(mlircontext::Type::int(8)),
-                                res: ty,
+                                res: ssa.interners().legacy_ty(&ty),
                                 ..Default::default()
                             };
                             Build::new(ssa, cx.dialects()).value(&g, at)
@@ -263,7 +263,8 @@ impl IndVarSimplify {
                     } else {
                         let Some(pt) = ssa.block(pb).last_op() else { continue };
                         let ty = mlircontext::IntoStatic::into_static(ssa.value(args[j]).ty().clone());
-                        D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
+                        let h_res = ssa.interners().legacy_ty(&ty);
+                        D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: h_res, ..Default::default() }, At::Before(pt)))
                     };
                     let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
@@ -272,9 +273,12 @@ impl IndVarSimplify {
                         D::Const(d) => {
                             let mut bld = Build::new(ssa, cx.dialects());
                             let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
-                            bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
+                            bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: bld.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
                         }
-                        D::Value(dv) => Build::new(ssa, cx.dialects()).value(&llvm::AddOp { lhs: a, rhs: dv, res: ty, ..Default::default() }, at),
+                        D::Value(dv) => {
+                            let h_res = ssa.interners().legacy_ty(&ty);
+                            Build::new(ssa, cx.dialects()).value(&llvm::AddOp { lhs: a, rhs: dv, res: h_res, ..Default::default() }, at)
+                        }
                     };
                     for u in uses {
                         ssa.op_mut(u.op).set_operand(u.index as usize, repl);
@@ -333,7 +337,8 @@ impl IndVarSimplify {
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
                 let mut b = Build::new(ssa, cx.dialects());
                 let k = b.value(&llvm::ConstantOp { value: Attribute::of_int(end as i128, ty.clone()), res: ty, ..Default::default() }, At::Before(term));
-                let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: mlircontext::Type::I1, ..Default::default() }, At::Before(term));
+                let h_res = mlircontext::Ty::I1;
+                let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: h_res, ..Default::default() }, At::Before(term));
                 let old = br.condition;
                 ssa.value_mut(old).replace_uses_if(new, |u| u.op == term);
                 return true;

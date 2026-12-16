@@ -7,7 +7,7 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{index, llvm};
 use mlirformat::{Exec, SsaCfg};
 
@@ -80,31 +80,35 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.at, &llvm::ICmpOp { lhs, rhs, predicate, res: Type::I1, ..Default::default() })
+        Cast::make(self.rw, self.at, &llvm::ICmpOp { lhs, rhs, predicate, res: Ty::I1, ..Default::default() })
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.ty.clone();
-        Cast::make(self.rw, self.at, &llvm::AddOp { lhs, rhs, res, ..Default::default() })
+        let h_res = self.rw.ssa().interners().legacy_ty(&res);
+        Cast::make(self.rw, self.at, &llvm::AddOp { lhs, rhs, res: h_res, ..Default::default() })
     }
 
     fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.ty.clone();
-        Cast::make(self.rw, self.at, &llvm::SubOp { lhs, rhs, res, ..Default::default() })
+        let h_res = self.rw.ssa().interners().legacy_ty(&res);
+        Cast::make(self.rw, self.at, &llvm::SubOp { lhs, rhs, res: h_res, ..Default::default() })
     }
 
     fn sdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.ty.clone();
-        Cast::make(self.rw, self.at, &llvm::SDivOp { lhs, rhs, res, ..Default::default() })
+        let h_res = self.rw.ssa().interners().legacy_ty(&res);
+        Cast::make(self.rw, self.at, &llvm::SDivOp { lhs, rhs, res: h_res, ..Default::default() })
     }
 
     fn select(&mut self, condition: ValueId, t: ValueId, f: ValueId) -> ValueId {
         let res = self.ty.clone();
-        Cast::make(self.rw, self.at, &llvm::SelectOp { condition, true_value: t, false_value: f, res, ..Default::default() })
+        let h_res = self.rw.ssa().interners().legacy_ty(&res);
+        Cast::make(self.rw, self.at, &llvm::SelectOp { condition, true_value: t, false_value: f, res: h_res, ..Default::default() })
     }
 
     fn and1(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.at, &llvm::AndOp { lhs, rhs, res: Type::I1, ..Default::default() })
+        Cast::make(self.rw, self.at, &llvm::AndOp { lhs, rhs, res: Ty::I1, ..Default::default() })
     }
 
     fn done(self, v: ValueId) -> bool {
@@ -142,7 +146,8 @@ impl<'a> Rule<'a> for Mul {
     fn rewrite(&self, r: &index::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::MulOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::MulOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -164,7 +169,8 @@ impl<'a> Rule<'a> for DivU {
     fn rewrite(&self, r: &index::DivUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::UDivOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::UDivOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -175,7 +181,8 @@ impl<'a> Rule<'a> for RemS {
     fn rewrite(&self, r: &index::RemSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::SRemOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::SRemOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -186,7 +193,8 @@ impl<'a> Rule<'a> for RemU {
     fn rewrite(&self, r: &index::RemUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::URemOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::URemOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -197,7 +205,8 @@ impl<'a> Rule<'a> for And {
     fn rewrite(&self, r: &index::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::AndOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::AndOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -208,7 +217,8 @@ impl<'a> Rule<'a> for Or {
     fn rewrite(&self, r: &index::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::OrOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::OrOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -219,7 +229,8 @@ impl<'a> Rule<'a> for XOr {
     fn rewrite(&self, r: &index::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::XOrOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::XOrOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -230,7 +241,8 @@ impl<'a> Rule<'a> for Shl {
     fn rewrite(&self, r: &index::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::ShlOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::ShlOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -241,7 +253,8 @@ impl<'a> Rule<'a> for ShrS {
     fn rewrite(&self, r: &index::ShrSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::AShrOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::AShrOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -252,7 +265,8 @@ impl<'a> Rule<'a> for ShrU {
     fn rewrite(&self, r: &index::ShrUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (lhs, rhs, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::LShrOp { lhs, rhs, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::LShrOp { lhs, rhs, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -263,7 +277,8 @@ impl<'a> Rule<'a> for MaxS {
     fn rewrite(&self, r: &index::MaxSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::SMaxOp { a, b, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::SMaxOp { a, b, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -274,7 +289,8 @@ impl<'a> Rule<'a> for MaxU {
     fn rewrite(&self, r: &index::MaxUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::UMaxOp { a, b, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::UMaxOp { a, b, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -285,7 +301,8 @@ impl<'a> Rule<'a> for MinS {
     fn rewrite(&self, r: &index::MinSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::SMinOp { a, b, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::SMinOp { a, b, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -296,7 +313,8 @@ impl<'a> Rule<'a> for MinU {
     fn rewrite(&self, r: &index::MinUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, &self.0, op);
         let (a, b, res) = (e.arg(r.lhs), e.arg(r.rhs), e.ty.clone());
-        let v = Cast::make(e.rw, op, &llvm::UMinOp { a, b, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let v = Cast::make(e.rw, op, &llvm::UMinOp { a, b, res: h_res, ..Default::default() });
         e.done(v)
     }
 }
@@ -383,12 +401,15 @@ fn cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>
         return true;
     }
     if from > to {
-        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, res, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, res: h_res, ..Default::default() });
     }
     if signed {
-        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res: h_res, ..Default::default() })
     } else {
-        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, res, ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&res);
+        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, res: h_res, ..Default::default() })
     }
 }
 
@@ -426,7 +447,7 @@ impl<'a> Rule<'a> for CeilDivS {
         let neg_q = e.sdiv(neg_n, m);
         let neg = e.sub(zero, neg_q);
         let n_pos = e.icmp(Sgt, n, zero);
-        let same = Cast::make(e.rw, op, &llvm::ICmpOp { lhs: n_pos, rhs: m_pos, predicate: Eq, res: Type::I1, ..Default::default() });
+        let same = Cast::make(e.rw, op, &llvm::ICmpOp { lhs: n_pos, rhs: m_pos, predicate: Eq, res: Ty::I1, ..Default::default() });
         let nonzero = e.icmp(Ne, n, zero);
         let c = e.and1(same, nonzero);
         let v = e.select(c, pos, neg);
@@ -444,7 +465,8 @@ impl<'a> Rule<'a> for CeilDivU {
         let (zero, one) = (e.int(0), e.int(1));
         let dec = e.sub(n, one);
         let res = e.ty.clone();
-        let q = Cast::make(e.rw, op, &llvm::UDivOp { lhs: dec, rhs: m, res, ..Default::default() });
+        let h_res = e.rw.ssa().interners().legacy_ty(&res);
+        let q = Cast::make(e.rw, op, &llvm::UDivOp { lhs: dec, rhs: m, res: h_res, ..Default::default() });
         let inc = e.add(q, one);
         let is_zero = e.icmp(llvm::ICmpPredicate::Eq, n, zero);
         let v = e.select(is_zero, zero, inc);
@@ -468,7 +490,7 @@ impl<'a> Rule<'a> for FloorDivS {
         let neg = e.sub(minus_one, q);
         let pos = e.sdiv(n, m);
         let n_neg = e.icmp(Slt, n, zero);
-        let opposite = Cast::make(e.rw, op, &llvm::ICmpOp { lhs: n_neg, rhs: m_neg, predicate: Ne, res: Type::I1, ..Default::default() });
+        let opposite = Cast::make(e.rw, op, &llvm::ICmpOp { lhs: n_neg, rhs: m_neg, predicate: Ne, res: Ty::I1, ..Default::default() });
         let nonzero = e.icmp(Ne, n, zero);
         let c = e.and1(opposite, nonzero);
         let v = e.select(c, neg, pos);

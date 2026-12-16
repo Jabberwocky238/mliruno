@@ -58,7 +58,7 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     let op = ssa.op(o);
     let used = || op.results().iter().any(|&r| ssa.value(r).has_uses());
     if let Some(l) = op.get::<llvm::LoadOp>() {
-        return UseKind::Load { ty: l.res.clone(), volatile: l.volatile_ || l.ordering.is_some() };
+        return UseKind::Load { ty: ssa.interners().legacy_type(l.res).clone(), volatile: l.volatile_ || l.ordering.is_some() };
     }
     if let Some(s) = op.get::<llvm::StoreOp>() {
         if s.addr == v && s.value != v {

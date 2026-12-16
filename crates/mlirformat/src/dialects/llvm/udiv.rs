@@ -10,5 +10,5 @@ pub struct UDivOp {
     pub rhs: ValueId,
     #[name = "isExact"]
     pub is_exact: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

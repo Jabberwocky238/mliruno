@@ -59,10 +59,14 @@ impl<'a> Rule<'a> for Permlane {
             } else {
                 make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: pair, ..Default::default() })
             };
-            let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[0]), res: vt.clone(), ..Default::default() });
-            let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[1]), res: vt.clone(), ..Default::default() });
-            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: int(1), ..Default::default() });
-            out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: vt, ..Default::default() }));
+            let h_res = rw.ssa().interners().legacy_ty(&vt);
+            let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[0]), res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&vt);
+            let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[1]), res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&int(1));
+            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&vt);
+            out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: h_res, ..Default::default() }));
         }
         let st = rw.ty_of(src);
         let v = compose(rw, op, &out, &st);
@@ -141,7 +145,8 @@ impl<'a> Rule<'a> for Dpp {
             let vec = Type::vector(&[i64::from(32 / vw)], &[], src_int.clone());
             let undef = make(rw, op, &llvm::UndefOp { res: vec.clone(), ..Default::default() });
             let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
-            let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: vec, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&vec);
+            let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: h_res, ..Default::default() });
             bitcast(rw, op, v, llvm_ty.clone())
         };
         let src = widen(rw, src);
@@ -171,7 +176,8 @@ impl<'a> Rule<'a> for Dpp {
         let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: llvm_ty, ..Default::default() };
         let mut res = make(rw, op, &upd);
         if w < 32 {
-            res = make(rw, op, &llvm::TruncOp { arg: res, res: src_int, ..Default::default() });
+            let h_res = rw.ssa().interners().legacy_ty(&src_int);
+            res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
             if float {
                 res = bitcast(rw, op, res, st);
             }

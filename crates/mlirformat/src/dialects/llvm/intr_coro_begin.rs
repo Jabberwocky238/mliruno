@@ -9,5 +9,5 @@ pub struct CoroBeginOp {
     #[dtype(is = token)]
     pub token: ValueId,
     pub mem: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

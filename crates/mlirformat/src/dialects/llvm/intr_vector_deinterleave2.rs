@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct VectorDeinterleave2Op {
     pub vec: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

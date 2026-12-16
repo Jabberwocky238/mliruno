@@ -92,7 +92,7 @@ pub(crate) fn reaching<P: PtrWidth>(
                 && !l.volatile_
                 && l.ordering.is_none()
                 && same(l.addr)
-                && &l.res == ty
+                && ssa.interners().legacy_type(l.res) == ty
             {
                 return Reach::Value(ssa.op(o).result(0));
             }

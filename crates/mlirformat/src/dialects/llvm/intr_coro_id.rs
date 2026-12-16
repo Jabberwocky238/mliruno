@@ -11,5 +11,5 @@ pub struct CoroIdOp {
     pub promise: ValueId,
     pub coroaddr: ValueId,
     pub fnaddrs: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -379,7 +379,8 @@ impl<'a> Rule<'a> for Mfma {
 fn cast_scale(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
     let t = rw.ty_of(v);
     if t.shaped().is_none() {
-        return make(rw, op, &llvm::ZExtOp { arg: v, res: I32, ..Default::default() });
+        let h_res = rw.ssa().interners().legacy_ty(&I32);
+        return make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() });
     }
     let w = if t.element_count() == Some(4) { 32 } else { 64 };
     bitcast(rw, op, v, int(w))

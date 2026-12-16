@@ -10,5 +10,5 @@ pub struct InvariantStartOp {
     #[attr(int = "i64")]
     pub size: Attribute<'static>,
     #[dtype(is = "!llvm.ptr")]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

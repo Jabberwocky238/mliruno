@@ -81,7 +81,8 @@ impl<'a> Select<'a> for llvm::FAddOp {
         'a: 's,
     {
         let r = self;
-        fbinary(e, op, FBin::Add, r.lhs, r.rhs, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fbinary(e, op, FBin::Add, r.lhs, r.rhs, &res)
     }
 }
 
@@ -91,7 +92,8 @@ impl<'a> Select<'a> for llvm::FSubOp {
         'a: 's,
     {
         let r = self;
-        fbinary(e, op, FBin::Sub, r.lhs, r.rhs, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fbinary(e, op, FBin::Sub, r.lhs, r.rhs, &res)
     }
 }
 
@@ -101,7 +103,8 @@ impl<'a> Select<'a> for llvm::FMulOp {
         'a: 's,
     {
         let r = self;
-        fbinary(e, op, FBin::Mul, r.lhs, r.rhs, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fbinary(e, op, FBin::Mul, r.lhs, r.rhs, &res)
     }
 }
 
@@ -111,7 +114,8 @@ impl<'a> Select<'a> for llvm::FDivOp {
         'a: 's,
     {
         let r = self;
-        fbinary(e, op, FBin::Div, r.lhs, r.rhs, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fbinary(e, op, FBin::Div, r.lhs, r.rhs, &res)
     }
 }
 
@@ -122,7 +126,7 @@ impl<'a> Select<'a> for llvm::FNegOp {
         'a: 's,
     {
         let r = self;
-        let Some(fw) = FpWidth::of(&r.res) else { return false };
+        let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(r.res)) else { return false };
         let Some(a) = e.get(r.operand) else { return false };
         let v = e.fneg(fw, a);
         e.replace(op, &[v]);
@@ -163,7 +167,7 @@ impl<'a> Select<'a> for llvm::FCmpOp {
 /// llvm.select（浮点结果）：由 `llvm.select` 的 [`Select`] 转来
 pub(crate) fn fselect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
     {
-        let Some(fw) = FpWidth::of(&r.res) else { return false };
+        let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(r.res)) else { return false };
         // 条件是只当条件用的比较（[`flag_users`]）：跟前重发比较，`fcsel` 直接读标志；目标没有时先算成 0 / 1
         if let Some(d) = e.rw().ssa().value(r.condition).defining_op()
             && flag_users::<E>(e.rw(), d, false)
@@ -194,7 +198,7 @@ impl<'a> Select<'a> for llvm::FRemOp {
     where
         'a: 's,
     {
-        let Some(fw) = FpWidth::of(&self.res) else { return false };
+        let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(self.res)) else { return false };
         let (name, ret) = match fw {
             FpWidth::F64 => ("fmod", Ret::F64),
             FpWidth::F32 => ("fmodf", Ret::F32),
@@ -226,7 +230,8 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
 
 /// `llvm::SIToFPOp`（`i128`）
 fn wide_sitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
-    wide::int_to_fp(e, op, true, r.arg, &r.res)
+    let res = e.ir().interners().legacy_type(r.res).clone();
+    wide::int_to_fp(e, op, true, r.arg, &res)
 }
 
 impl<'a> Select<'a> for llvm::SIToFPOp {
@@ -238,13 +243,15 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
             return true;
         }
         let r = self;
-        int_to_fp(e, op, true, r.arg, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        int_to_fp(e, op, true, r.arg, &res)
     }
 }
 
 /// `llvm::UIToFPOp`（`i128`）
 fn wide_uitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
-    wide::int_to_fp(e, op, false, r.arg, &r.res)
+    let res = e.ir().interners().legacy_type(r.res).clone();
+    wide::int_to_fp(e, op, false, r.arg, &res)
 }
 
 impl<'a> Select<'a> for llvm::UIToFPOp {
@@ -256,7 +263,8 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
             return true;
         }
         let r = self;
-        int_to_fp(e, op, false, r.arg, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        int_to_fp(e, op, false, r.arg, &res)
     }
 }
 
@@ -292,7 +300,8 @@ impl<'a> Select<'a> for llvm::FPToSIOp {
             return true;
         }
         let r = self;
-        fp_to_int(e, op, true, r.arg, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fp_to_int(e, op, true, r.arg, &res)
     }
 }
 
@@ -310,7 +319,8 @@ impl<'a> Select<'a> for llvm::FPToUIOp {
             return true;
         }
         let r = self;
-        fp_to_int(e, op, false, r.arg, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fp_to_int(e, op, false, r.arg, &res)
     }
 }
 
@@ -332,7 +342,8 @@ impl<'a> Select<'a> for llvm::FPExtOp {
         'a: 's,
     {
         let r = self;
-        fp_convert(e, op, r.arg, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fp_convert(e, op, r.arg, &res)
     }
 }
 
@@ -342,7 +353,8 @@ impl<'a> Select<'a> for llvm::FPTruncOp {
         'a: 's,
     {
         let r = self;
-        fp_convert(e, op, r.arg, &r.res)
+        let res = e.ir().interners().legacy_type(r.res).clone();
+        fp_convert(e, op, r.arg, &res)
     }
 }
 
@@ -364,7 +376,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
         'a: 's,
     {
         let r = self;
-        let (Some(from), Some(to)) = (scalar::<E>(e.rw().ssa().value(r.arg).ty()), scalar::<E>(&r.res)) else { return false };
+        let (Some(from), Some(to)) = (scalar::<E>(e.rw().ssa().value(r.arg).ty()), scalar::<E>(e.ir().interners().legacy_type(r.res))) else { return false };
         let Some(a) = e.get(r.arg) else { return false };
         let v = match (from, to) {
             (x, y) if x == y => a,
@@ -483,7 +495,7 @@ impl<'a> Select<'a> for arith::SIToFP {
     where
         'a: 's,
     {
-        llvm::SIToFPOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
+        llvm::SIToFPOp { arg: self.input, res: self.out, ..Default::default() }.select(op, e)
     }
 }
 
@@ -492,7 +504,7 @@ impl<'a> Select<'a> for arith::UIToFP {
     where
         'a: 's,
     {
-        llvm::UIToFPOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
+        llvm::UIToFPOp { arg: self.input, res: self.out, ..Default::default() }.select(op, e)
     }
 }
 
@@ -501,7 +513,7 @@ impl<'a> Select<'a> for arith::FPToSI {
     where
         'a: 's,
     {
-        llvm::FPToSIOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
+        llvm::FPToSIOp { arg: self.input, res: self.out, ..Default::default() }.select(op, e)
     }
 }
 
@@ -510,7 +522,7 @@ impl<'a> Select<'a> for arith::FPToUI {
     where
         'a: 's,
     {
-        llvm::FPToUIOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
+        llvm::FPToUIOp { arg: self.input, res: self.out, ..Default::default() }.select(op, e)
     }
 }
 
@@ -519,7 +531,7 @@ impl<'a> Select<'a> for arith::Bitcast {
     where
         'a: 's,
     {
-        llvm::BitcastOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
+        llvm::BitcastOp { arg: self.input, res: self.out, ..Default::default() }.select(op, e)
     }
 }
 

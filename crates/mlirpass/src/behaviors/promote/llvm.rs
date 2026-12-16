@@ -57,12 +57,13 @@ fn elem_of(ssa: &SsaCfg<'_>, slot: ValueId) -> Option<Type<'static>> {
 impl<'a> SlotAccess<'a> for llvm::LoadOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
         let dl = layout(ssa, op);
-        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl, &self.res, &e, true));
+        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl, ssa.interners().legacy_type(self.res), &e, true));
         (!self.volatile_ && self.addr == slot && ok).then(|| Access::Load(ssa.op(op).result(0)))
     }
 
     fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {
-        Conv { ssa, before: op }.extract(reaching, &self.res)
+        let res = ssa.interners().legacy_type(self.res).clone();
+        Conv { ssa, before: op }.extract(reaching, &res)
     }
 }
 
@@ -273,7 +274,7 @@ impl<'a> Conv<'_, 'a> {
             Some(prev) => prev.arg,
             None => arg,
         };
-        self.put("llvm.bitcast", llvm::BitcastOp { arg, res, ..Default::default() }.state())
+        self.put("llvm.bitcast", llvm::BitcastOp { arg, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state())
     }
 
     fn int_const(&mut self, ty: Type<'static>, v: i128) -> ValueId {
@@ -289,7 +290,7 @@ impl<'a> Conv<'_, 'a> {
         }
         let res = Type::int(self.bits(&t));
         if is_ptr(&t) {
-            return self.put("llvm.ptrtoint", llvm::PtrToIntOp { arg: v, res, ..Default::default() }.state());
+            return self.put("llvm.ptrtoint", llvm::PtrToIntOp { arg: v, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state());
         }
         self.bitcast(v, res)
     }
@@ -301,7 +302,7 @@ impl<'a> Conv<'_, 'a> {
         }
         let res = to.clone().into_static();
         if is_ptr(to) {
-            return self.put("llvm.inttoptr", llvm::IntToPtrOp { arg: v, res, ..Default::default() }.state());
+            return self.put("llvm.inttoptr", llvm::IntToPtrOp { arg: v, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state());
         }
         self.bitcast(v, res)
     }
@@ -313,7 +314,7 @@ impl<'a> Conv<'_, 'a> {
             return v;
         }
         if is_ptr(&t) && is_ptr(to) {
-            return self.put("llvm.addrspacecast", llvm::AddrSpaceCastOp { arg: v, res: to.clone().into_static(), ..Default::default() }.state());
+            return self.put("llvm.addrspacecast", llvm::AddrSpaceCastOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state());
         }
         let i = self.to_int(v);
         self.from_int(i, to)
@@ -330,9 +331,9 @@ impl<'a> Conv<'_, 'a> {
         if big_endian(self.ssa, self.before) {
             let ity = self.ty(x);
             let k = self.int_const(ity.clone(), i128::from(s - t));
-            x = self.put("llvm.lshr", llvm::LShrOp { lhs: x, rhs: k, res: ity, ..Default::default() }.state());
+            x = self.put("llvm.lshr", llvm::LShrOp { lhs: x, rhs: k, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
         }
-        let x = self.put("llvm.trunc", llvm::TruncOp { arg: x, res: Type::int(t), ..Default::default() }.state());
+        let x = self.put("llvm.trunc", llvm::TruncOp { arg: x, res: self.ssa.interners().legacy_ty(&Type::int(t)), ..Default::default() }.state());
         self.from_int(x, to)
     }
 
@@ -347,20 +348,20 @@ impl<'a> Conv<'_, 'a> {
         let def = self.to_int(reaching);
         let ity = self.ty(def);
         let val = self.to_int(v);
-        let mut val = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: ity.clone(), ..Default::default() }.state());
+        let mut val = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
         let big = big_endian(self.ssa, self.before);
         let diff = s - w;
         if big {
             let k = self.int_const(ity.clone(), i128::from(diff));
-            val = self.put("llvm.shl", llvm::ShlOp { lhs: val, rhs: k, res: ity.clone(), ..Default::default() }.state());
+            val = self.put("llvm.shl", llvm::ShlOp { lhs: val, rhs: k, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
         }
         // 保留的位：大端是低 diff 位，小端是写入宽度以上的位；按有符号打印
         let ones = |n: u32| if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
         let mask = if big { ones(diff) } else { !ones(w) & ones(s) };
         let signed = if s < 128 && mask >> (s - 1) & 1 == 1 { (mask | !ones(s)) as i128 } else { mask as i128 };
         let m = self.int_const(ity.clone(), signed);
-        let kept = self.put("llvm.and", llvm::AndOp { lhs: def, rhs: m, res: ity.clone(), ..Default::default() }.state());
-        let all = self.put("llvm.or", llvm::OrOp { lhs: kept, rhs: val, res: ity, ..Default::default() }.state());
+        let kept = self.put("llvm.and", llvm::AndOp { lhs: def, rhs: m, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
+        let all = self.put("llvm.or", llvm::OrOp { lhs: kept, rhs: val, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
         self.from_int(all, &slot)
     }
 }
@@ -393,12 +394,12 @@ impl Conv<'_, '_> {
         } else if w == 8 {
             val
         } else {
-            let mut cur = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: ity.clone(), ..Default::default() }.state());
+            let mut cur = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
             let mut covered = 8;
             while covered < w {
                 let k = self.int_const(ity.clone(), i128::from(covered));
-                let sh = self.put("llvm.shl", llvm::ShlOp { lhs: cur, rhs: k, res: ity.clone(), ..Default::default() }.state());
-                cur = self.put("llvm.or", llvm::OrOp { lhs: cur, rhs: sh, res: ity.clone(), ..Default::default() }.state());
+                let sh = self.put("llvm.shl", llvm::ShlOp { lhs: cur, rhs: k, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
+                cur = self.put("llvm.or", llvm::OrOp { lhs: cur, rhs: sh, res: self.ssa.interners().legacy_ty(&ity), ..Default::default() }.state());
                 covered *= 2;
             }
             cur
@@ -408,7 +409,7 @@ impl Conv<'_, '_> {
 
     /// 从 `src` 读出槽类型的值（`memcpy` 进槽）
     fn load_from(&mut self, src: ValueId, ty: Type<'static>) -> ValueId {
-        self.put("llvm.load", llvm::LoadOp { addr: src, res: ty, ..Default::default() }.state())
+        self.put("llvm.load", llvm::LoadOp { addr: src, res: self.ssa.interners().legacy_ty(&ty), ..Default::default() }.state())
     }
 
     /// 把槽里当前的值存到 `dst`（`memcpy` 出槽）

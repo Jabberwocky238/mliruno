@@ -13,5 +13,5 @@ pub struct PtrAnnotation {
     #[dtype(is = i32)]
     pub line: ValueId,
     pub attr: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

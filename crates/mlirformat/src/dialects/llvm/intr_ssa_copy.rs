@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct SSACopyOp {
     pub operand: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

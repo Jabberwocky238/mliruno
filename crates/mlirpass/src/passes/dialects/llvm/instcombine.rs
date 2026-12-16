@@ -279,7 +279,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
         (Bin::SDiv, x) if x == ones && w > 1 => {
             // x / -1 → 0 - x（`INT_MIN / -1` 本就未定义）
             let z = rw.llvm_const_bits(w, 0, At::Before(op));
-            return rw.replace_with(op, &llvm::SubOp { lhs: z, rhs: lhs, res: res.clone().into_static(), ..Default::default() });
+            return rw.replace_with(op, &llvm::SubOp { lhs: z, rhs: lhs, res: rw.ssa().interners().legacy_ty(&res.clone()), ..Default::default() });
         }
         _ => {}
     }
@@ -287,7 +287,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     // x - C → x + (-C)
     if k == Bin::Sub {
         let n = rw.llvm_const_bits(w, ApInt::low_bits(c.wrapping_neg(), w), At::Before(op));
-        return rw.replace_with(op, &llvm::AddOp { lhs, rhs: n, res: ty, ..Default::default() });
+        return rw.replace_with(op, &llvm::AddOp { lhs, rhs: n, res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
     }
     // 2 的幂：乘 → 左移、无符号除 → 逻辑右移、无符号取余 → 与
     if c.is_power_of_two() && w > 1 {
@@ -295,15 +295,15 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
         match k {
             Bin::Mul => {
                 let n = rw.llvm_const_bits(w, s, At::Before(op));
-                return rw.replace_with(op, &llvm::ShlOp { lhs, rhs: n, res: ty, ..Default::default() });
+                return rw.replace_with(op, &llvm::ShlOp { lhs, rhs: n, res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             }
             Bin::UDiv => {
                 let n = rw.llvm_const_bits(w, s, At::Before(op));
-                return rw.replace_with(op, &llvm::LShrOp { lhs, rhs: n, res: ty, ..Default::default() });
+                return rw.replace_with(op, &llvm::LShrOp { lhs, rhs: n, res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             }
             Bin::URem => {
                 let n = rw.llvm_const_bits(w, c - 1, At::Before(op));
-                return rw.replace_with(op, &llvm::AndOp { lhs, rhs: n, res: ty, ..Default::default() });
+                return rw.replace_with(op, &llvm::AndOp { lhs, rhs: n, res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             }
             _ => {}
         }
@@ -337,7 +337,7 @@ fn zext_byte_load(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId)> {
     let z = ssa.value(v).defining::<llvm::ZExtOp>()?;
     let lo = ssa.value(z.arg).defining_op()?;
     let l = ssa.op(lo).get::<llvm::LoadOp>()?;
-    (l.res.scalar_int_width() == Some(8) && !l.volatile_ && l.ordering.is_none()).then_some((lo, l.addr))
+    (ssa.interners().legacy_type(l.res).scalar_int_width() == Some(8) && !l.volatile_ && l.ordering.is_none()).then_some((lo, l.addr))
 }
 
 /// gep 地址的（基址，下标）：只有一个动态下标、元素一个字节
@@ -416,7 +416,8 @@ impl<'a> Rule<'a> for Add {
     type Root = llvm::AddOp;
 
     fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::Add, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::Add, r.lhs, r.rhs, &res)
     }
 }
 
@@ -428,7 +429,7 @@ impl<'a> Rule<'a> for Sub {
 
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // ptrtoint (p + a) - ptrtoint (p + b) → a - b
-        if let (Some(x), Some(y), Some(w)) = (rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>(), rw.ssa().value(r.rhs).defining::<llvm::PtrToIntOp>(), r.res.scalar_int_width()) {
+        if let (Some(x), Some(y), Some(w)) = (rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>(), rw.ssa().value(r.rhs).defining::<llvm::PtrToIntOp>(), rw.ssa().interners().legacy_type(r.res).scalar_int_width()) {
             let (ba, oa) = crate::alias::decompose(rw.ssa(), x.arg);
             let (bb, ob) = crate::alias::decompose(rw.ssa(), y.arg);
             if ba == bb {
@@ -444,7 +445,8 @@ impl<'a> Rule<'a> for Sub {
                 return to_value(rw, op, a.lhs);
             }
         }
-        binary(rw, op, Bin::Sub, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::Sub, r.lhs, r.rhs, &res)
     }
 }
 
@@ -455,7 +457,8 @@ impl<'a> Rule<'a> for Mul {
     type Root = llvm::MulOp;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::Mul, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::Mul, r.lhs, r.rhs, &res)
     }
 }
 
@@ -478,7 +481,7 @@ impl<'a> Rule<'a> for And {
             && let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, true)
         {
             let rhs = rw.llvm_const_bits(w, k, At::Before(op));
-            return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Sge, res: Type::int(1), ..Default::default() });
+            return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Sge, res: mlircontext::Ty::I1, ..Default::default() });
         }
         // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边
         if let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<llvm::ICmpOp>(), rw.ssa().value(r.rhs).defining::<llvm::ICmpOp>())
@@ -490,16 +493,17 @@ impl<'a> Rule<'a> for And {
         }
         // 区间判断：(x ≥u C1) && (x ≤u C2) → (x - C1) <u (C2 - C1 + 1)（同 LLVM foldAndOfICmps 的区间合并；serde_json 判数字
         // `b'0' <= c && c <= b'9'` 成一次比较）
-        if r.res.scalar_int_width() == Some(1)
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1)
             && let Some((x, lo, hi, w)) = range_of_and(rw.ssa(), r.lhs, r.rhs)
         {
             let ty = rw.ssa().value(x).ty().clone().into_static();
             let lo_c = rw.llvm_const_bits(w, lo, At::Before(op));
-            let d = rw.create_value(&llvm::SubOp { lhs: x, rhs: lo_c, res: ty, ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let d = rw.create_value(&llvm::SubOp { lhs: x, rhs: lo_c, res: h_res, ..Default::default() }, op);
             let n = rw.llvm_const_bits(w, ApInt::low_bits(hi.wrapping_sub(lo).wrapping_add(1), w), At::Before(op));
-            return rw.replace_with(op, &llvm::ICmpOp { lhs: d, rhs: n, predicate: ICmpPredicate::Ult, res: Type::int(1), ..Default::default() });
+            return rw.replace_with(op, &llvm::ICmpOp { lhs: d, rhs: n, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() });
         }
-        if let Some(w) = r.res.scalar_int_width().filter(|&w| w <= 64) {
+        if let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width().filter(|&w| w <= 64) {
             let ssa = rw.ssa();
             let undef = |v: ValueId| ssa.value(v).defining::<llvm::UndefOp>().is_some() || ssa.value(v).defining::<llvm::PoisonOp>().is_some();
             // and undef, x → 0（同 LLVM：undef 取 0）
@@ -525,10 +529,9 @@ impl<'a> Rule<'a> for And {
                 }
                 for (y, z) in [(o.lhs, o.rhs), (o.rhs, o.lhs)] {
                     if maybe_one(ssa, z, w, MAYBE_ONE_DEPTH) & !c & ApInt::low_bits(u64::MAX, w) == 0 && ssa.const_u64(y).is_none() {
-                        let ty = r.res.clone();
                         let cv = if x == r.lhs { r.rhs } else { r.lhs };
-                        let na = rw.create_value(&llvm::AndOp { lhs: y, rhs: cv, res: ty.clone(), ..Default::default() }, op);
-                        return rw.replace_with(op, &llvm::OrOp { lhs: na, rhs: z, res: ty, ..Default::default() });
+                        let na = rw.create_value(&llvm::AndOp { lhs: y, rhs: cv, res: r.res, ..Default::default() }, op);
+                        return rw.replace_with(op, &llvm::OrOp { lhs: na, rhs: z, res: r.res, ..Default::default() });
                     }
                 }
             }
@@ -539,7 +542,7 @@ impl<'a> Rule<'a> for And {
                 if let Some((user, i, y, flip)) = demanded_xor(ssa, x, ApInt::low_bits(c, w), w, DEMANDED_DEPTH) {
                     let v = if flip {
                         let ones = rw.llvm_const_bits(w, ApInt::low_bits(u64::MAX, w), At::Before(user));
-                        rw.create_value(&llvm::XOrOp { lhs: y, rhs: ones, res: r.res.clone(), ..Default::default() }, user)
+                        rw.create_value(&llvm::XOrOp { lhs: y, rhs: ones, res: r.res, ..Default::default() }, user)
                     } else {
                         y
                     };
@@ -548,7 +551,8 @@ impl<'a> Rule<'a> for And {
                 }
             }
         }
-        binary(rw, op, Bin::And, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::And, r.lhs, r.rhs, &res)
     }
 }
 
@@ -863,16 +867,16 @@ impl<'a> Rule<'a> for SplatOfExtract {
         }
         let Some(ext) = ssa.value(ins.value).defining::<llvm::ExtractElementOp>() else { return false };
         let Some(k) = ssa.const_u64(ext.position) else { return false };
-        if ssa.value(ext.vector).ty() != &r.res {
+        if ssa.value(ext.vector).ty() != rw.ssa().interners().legacy_type(r.res) {
             return false;
         }
-        let lanes = crate::alias::fixed_vector(&r.res).map_or(0, |(n, _)| n);
+        let lanes = crate::alias::fixed_vector(rw.ssa().interners().legacy_type(r.res)).map_or(0, |(n, _)| n);
         if k >= lanes {
             return false;
         }
         let mask = Attribute::DenseArray { ty: Type::int(32), values: values.iter().map(|_| k as i64).collect() };
         let v = ext.vector;
-        rw.replace_with(op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: r.res.clone(), ..Default::default() })
+        rw.replace_with(op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: r.res, ..Default::default() })
     }
 }
 
@@ -887,26 +891,27 @@ impl<'a> Rule<'a> for Or {
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 相邻两字节拼成 u16（小端，同 LLVM 的读合并）：zext(load p) | zext(load p+1) << 8 → zext(load i16 p)。
         // deflate find_match 的 read_u16_le：两条 ldrb + orr 成一条 ldurh
-        if let Some(w) = r.res.scalar_int_width().filter(|&w| (16..=64).contains(&w))
+        if let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width().filter(|&w| (16..=64).contains(&w))
             && let Some(addr) = adjacent_bytes(rw.ssa(), op, r.lhs, r.rhs)
         {
             let t16 = Type::int(16);
             let align = Some(Attribute::of_int(1, Type::int(64)));
-            let ld = rw.create_value(&llvm::LoadOp { addr, alignment: align, res: t16, ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&t16);
+            let ld = rw.create_value(&llvm::LoadOp { addr, alignment: align, res: h_res, ..Default::default() }, op);
             if w == 16 {
                 return to_value(rw, op, ld);
             }
-            return rw.replace_with(op, &llvm::ZExtOp { arg: ld, res: r.res.clone().into_static(), ..Default::default() });
+            return rw.replace_with(op, &llvm::ZExtOp { arg: ld, res: r.res, ..Default::default() });
         }
-        if let Some(w) = r.res.scalar_int_width()
+        if let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width()
             && let Some(b) = byte_splat(rw.ssa(), op, w)
         {
             // 同一个字节铺满每个字节位置（[b; 8] 读成 u64，hashbrown 的 h2 组匹配）：一次乘法
             let k = rw.llvm_const_bits(w, ApInt::low_bits(0x0101_0101_0101_0101, w), At::Before(op));
-            return rw.replace_with(op, &llvm::MulOp { lhs: b, rhs: k, res: r.res.clone(), ..Default::default() });
+            return rw.replace_with(op, &llvm::MulOp { lhs: b, rhs: k, res: r.res, ..Default::default() });
         }
         // 提公因式：or(and(a, n), and(b, n)) → and(or(a, b), n)（两个 and 只此一处用；n 是同一个值、或同一个 x 的两个 ~x）
-        if let Some(w) = r.res.scalar_int_width().filter(|&w| w <= 64) {
+        if let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width().filter(|&w| w <= 64) {
             let ssa = rw.ssa();
             let and = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|_| ssa.value(v).uses().len() == 1);
             let same = |p: ValueId, q: ValueId| p == q || not_of(ssa, p, w).is_some_and(|x| not_of(ssa, q, w) == Some(x));
@@ -914,8 +919,9 @@ impl<'a> Rule<'a> for Or {
                 for (an, ao) in [(a.rhs, a.lhs), (a.lhs, a.rhs)] {
                     for (bn, bo) in [(b.rhs, b.lhs), (b.lhs, b.rhs)] {
                         if same(an, bn) && ssa.const_u64(an).is_none() {
-                            let t = rw.create_value(&llvm::OrOp { lhs: ao, rhs: bo, res: r.res.clone(), ..Default::default() }, op);
-                            return rw.replace_with(op, &llvm::AndOp { lhs: t, rhs: an, res: r.res.clone(), ..Default::default() });
+                            let h_res = r.res;
+                            let t = rw.create_value(&llvm::OrOp { lhs: ao, rhs: bo, res: h_res, ..Default::default() }, op);
+                            return rw.replace_with(op, &llvm::AndOp { lhs: t, rhs: an, res: r.res, ..Default::default() });
                         }
                     }
                 }
@@ -931,9 +937,10 @@ impl<'a> Rule<'a> for Or {
             && let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, false)
         {
             let rhs = rw.llvm_const_bits(w, k, At::Before(op));
-            return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Slt, res: Type::int(1), ..Default::default() });
+            return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Slt, res: mlircontext::Ty::I1, ..Default::default() });
         }
-        binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::Or, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1032,7 +1039,7 @@ impl<'a> Rule<'a> for Xor {
     type Root = llvm::XOrOp;
 
     fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() == Some(1) && rw.ssa().const_u64(r.rhs) == Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1) && rw.ssa().const_u64(r.rhs) == Some(1) {
             let ssa = rw.ssa();
             if let Some(def) = ssa.value(r.lhs).defining_op()
                 && let Some(c) = ssa.op(def).get::<llvm::ICmpOp>()
@@ -1057,7 +1064,8 @@ impl<'a> Rule<'a> for Xor {
         {
             return to_value(rw, op, v);
         }
-        binary(rw, op, Bin::Xor, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::Xor, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1118,7 +1126,7 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
         (false, true, true) => pick(P::Sge, P::Uge),
         (true, false, true) => P::Ne,
     };
-    Some(rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs: y, predicate: pred, res: r.res.clone(), ..Default::default() }))
+    Some(rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs: y, predicate: pred, res: r.res, ..Default::default() }))
 }
 
 /// 按位多数（试验中：开关 MLIRUNO_EXP_MAJ）：`(a & b) ^ (a & c) ^ (b & c)`（任意结合、交换）→ `(a & b) | (c & (a | b))`
@@ -1126,7 +1134,7 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
 /// 只此一处用。sha1_smol process 每轮一次
 fn majority_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
     let ssa = rw.ssa();
-    r.res.scalar_int_width()?;
+    rw.ssa().interners().legacy_type(r.res).scalar_int_width()?;
     let single = |v: ValueId| ssa.value(v).uses().len() == 1;
     let pair = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|a| single(v) && a.lhs != a.rhs).map(|a| (a.lhs, a.rhs));
     for (inner, third) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
@@ -1145,10 +1153,13 @@ fn majority_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Optio
             continue;
         }
         let res = r.res.clone();
-        let ab = rw.create_value(&llvm::AndOp { lhs: a, rhs: b, res: res.clone(), ..Default::default() }, op);
-        let aob = rw.create_value(&llvm::OrOp { lhs: a, rhs: b, res: res.clone(), ..Default::default() }, op);
-        let cab = rw.create_value(&llvm::AndOp { lhs: c, rhs: aob, res: res.clone(), ..Default::default() }, op);
-        return Some(rw.create_value(&llvm::OrOp { lhs: ab, rhs: cab, res, ..Default::default() }, op));
+        let h_res = res;
+        let ab = rw.create_value(&llvm::AndOp { lhs: a, rhs: b, res: h_res, ..Default::default() }, op);
+        let h_res = res;
+        let aob = rw.create_value(&llvm::OrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }, op);
+        let h_res = res;
+        let cab = rw.create_value(&llvm::AndOp { lhs: c, rhs: aob, res: h_res, ..Default::default() }, op);
+        return Some(rw.create_value(&llvm::OrOp { lhs: ab, rhs: cab, res: res, ..Default::default() }, op));
     }
     None
 }
@@ -1157,7 +1168,7 @@ fn majority_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Optio
 /// 条数一样，但 and 与 bic 并行、再 orr，依赖链 3 → 2（同 LLVM 的 SHA-1 Ch：and + bic + orr）；里层 and、xor 只此一处用
 fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
     let ssa = rw.ssa();
-    let w = r.res.scalar_int_width().filter(|&w| w <= 64)?;
+    let w = rw.ssa().interners().legacy_type(r.res).scalar_int_width().filter(|&w| w <= 64)?;
     let single = |v: ValueId| ssa.value(v).uses().len() == 1;
     for (d, m) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
         let Some(a) = ssa.value(m).defining::<llvm::AndOp>().filter(|_| single(m)) else { continue };
@@ -1168,11 +1179,14 @@ fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<
                 continue;
             }
             let res = r.res.clone();
-            let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res: res.clone(), ..Default::default() }, op);
+            let h_res = res;
+            let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res: h_res, ..Default::default() }, op);
             let ones = rw.llvm_const_bits(w, ApInt::low_bits(u64::MAX, w), At::Before(op));
-            let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res: res.clone(), ..Default::default() }, op);
-            let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res: res.clone(), ..Default::default() }, op);
-            return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res, ..Default::default() }, op));
+            let h_res = res;
+            let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res: h_res, ..Default::default() }, op);
+            let h_res = res;
+            let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res: h_res, ..Default::default() }, op);
+            return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res: res, ..Default::default() }, op));
         }
     }
     None
@@ -1201,8 +1215,9 @@ fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<Va
     if let (Some(a), Some(b)) = (and(r.lhs), and(r.rhs))
         && let Some((x, y, z)) = common(a, b)
     {
-        let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: res.clone(), ..Default::default() }, op);
-        return Some(rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res, ..Default::default() }, op));
+        let h_res = res;
+        let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: h_res, ..Default::default() }, op);
+        return Some(rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res: res, ..Default::default() }, op));
     }
     // 隔一层：一边是 and，另一边是只此一处用的 xor，它的一边是 and
     for (inner, outer) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
@@ -1211,9 +1226,11 @@ fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<Va
         for (p, q) in [(ix.lhs, ix.rhs), (ix.rhs, ix.lhs)] {
             let Some(a) = and(q) else { continue };
             let Some((x, y, z)) = common(a, b) else { continue };
-            let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: res.clone(), ..Default::default() }, op);
-            let m = rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res: res.clone(), ..Default::default() }, op);
-            return Some(rw.create_value(&llvm::XOrOp { lhs: p, rhs: m, res, ..Default::default() }, op));
+            let h_res = res;
+            let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: h_res, ..Default::default() }, op);
+            let h_res = res;
+            let m = rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res: h_res, ..Default::default() }, op);
+            return Some(rw.create_value(&llvm::XOrOp { lhs: p, rhs: m, res: res, ..Default::default() }, op));
         }
     }
     None
@@ -1226,7 +1243,8 @@ impl<'a> Rule<'a> for Shl {
     type Root = llvm::ShlOp;
 
     fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::Shl, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::Shl, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1246,7 +1264,7 @@ impl<'a> Rule<'a> for LShr {
             && let Some(s) = rw.ssa().value(r.lhs).defining::<llvm::ShlOp>()
             && let (Some(c1), Some(c2)) = (rw.ssa().const_u64(s.rhs), rw.ssa().const_u64(r.rhs))
             && c1 <= c2
-            && let Some((w, _)) = r.res.int_width()
+            && let Some((w, _)) = rw.ssa().interners().legacy_type(r.res).int_width()
             && u64::from(w) > c2
             && let Some(z) = rw.ssa().value(s.lhs).defining::<llvm::ZExtOp>()
             && rw.ssa().value(z.arg).ty().int_width().is_some_and(|(n, _)| u64::from(n) + c1 <= u64::from(w))
@@ -1256,9 +1274,10 @@ impl<'a> Rule<'a> for LShr {
                 return to_value(rw, op, x);
             }
             let k = rw.llvm_const_bits(w, c2 - c1, At::Before(op));
-            return rw.replace_with(op, &llvm::LShrOp { lhs: x, rhs: k, res: r.res.clone(), ..Default::default() });
+            return rw.replace_with(op, &llvm::LShrOp { lhs: x, rhs: k, res: r.res, ..Default::default() });
         }
-        binary(rw, op, Bin::LShr, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::LShr, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1269,7 +1288,8 @@ impl<'a> Rule<'a> for AShr {
     type Root = llvm::AShrOp;
 
     fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::AShr, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::AShr, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1280,7 +1300,8 @@ impl<'a> Rule<'a> for UDiv {
     type Root = llvm::UDivOp;
 
     fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::UDiv, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::UDiv, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1291,7 +1312,8 @@ impl<'a> Rule<'a> for SDiv {
     type Root = llvm::SDivOp;
 
     fn rewrite(&self, r: &llvm::SDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::SDiv, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::SDiv, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1302,7 +1324,8 @@ impl<'a> Rule<'a> for URem {
     type Root = llvm::URemOp;
 
     fn rewrite(&self, r: &llvm::URemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::URem, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::URem, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1313,7 +1336,8 @@ impl<'a> Rule<'a> for SRem {
     type Root = llvm::SRemOp;
 
     fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, Bin::SRem, r.lhs, r.rhs, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        binary(rw, op, Bin::SRem, r.lhs, r.rhs, &res)
     }
 }
 
@@ -1330,7 +1354,7 @@ impl<'a> Rule<'a> for ICmpThreeWay {
     const BENEFIT: u16 = 17;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if let Some(done) = three_way_cmp(rw, op, r)
@@ -1349,7 +1373,7 @@ impl<'a> Rule<'a> for ICmpEdgeRange {
     const BENEFIT: u16 = 16;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         // 块参数与常量的无符号比较：每条入边上送进来的值都被那条边的分支条件限定在同一边时折成常量（同 LLVM 的
@@ -1374,7 +1398,7 @@ impl<'a> Rule<'a> for ICmpSignBit {
     const BENEFIT: u16 = 15;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         // 符号位判断：`(x >>u (W−1)) != 0` → `x <s 0`，`== 0` → `x >=s 0`（同 LLVM；选指令出 tbnz / tbz）。
@@ -1401,7 +1425,7 @@ impl<'a> Rule<'a> for ICmpPtrSameBase {
     const BENEFIT: u16 = 14;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         // 同一基址、常量偏移的两个指针判等
@@ -1424,7 +1448,7 @@ impl<'a> Rule<'a> for ICmpGepZero {
     const BENEFIT: u16 = 13;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         // p == gep inbounds p[n]（元素一个字节）→ n == 0（同 LLVM：inbounds 的偏移不回绕）
@@ -1454,7 +1478,7 @@ impl<'a> Rule<'a> for ICmpConstFold {
     const BENEFIT: u16 = 12;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
@@ -1474,7 +1498,7 @@ impl<'a> Rule<'a> for ICmpSameOperand {
     const BENEFIT: u16 = 11;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
@@ -1496,7 +1520,7 @@ impl<'a> Rule<'a> for ICmpKnownLowZeros {
     const BENEFIT: u16 = 10;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
@@ -1531,7 +1555,7 @@ impl<'a> Rule<'a> for ICmpUSubSatZero {
     const BENEFIT: u16 = 9;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
@@ -1565,7 +1589,7 @@ impl<'a> Rule<'a> for ICmpSelectZero {
     const BENEFIT: u16 = 8;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
@@ -1598,7 +1622,7 @@ impl<'a> Rule<'a> for ICmpConstToRhs {
     const BENEFIT: u16 = 7;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
@@ -1621,7 +1645,7 @@ impl<'a> Rule<'a> for ICmpSelectSplit {
     const BENEFIT: u16 = 6;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
@@ -1630,7 +1654,7 @@ impl<'a> Rule<'a> for ICmpSelectSplit {
         match (ka, kb) {
             (Some(a), Some(b)) => {
                 let (t, f) = (one(rw, a), one(rw, b));
-                return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: t, false_value: f, res: Type::int(1), ..Default::default() });
+                return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: t, false_value: f, res: mlircontext::Ty::I1, ..Default::default() });
             }
             // 只有一臂已知：c && / || 另一臂的比较（c 取反时取反谓词）。c 要是 icmp：与 / 或的两边都是只用一次的新 icmp，
             // 选指令出 cmp + ccmp（5b c7f7f939c），i1 不物化（没有 ccmp 时 hex 反而变长）
@@ -1642,12 +1666,14 @@ impl<'a> Rule<'a> for ICmpSelectSplit {
                 let other = if true_known { sel.false_value } else { sel.true_value };
                 let negate = true_known != a;
                 let pred = if negate { c.predicate.inverse() } else { c.predicate };
-                let cc = rw.create_value(&llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: pred, res: Type::int(1), ..Default::default() }, op);
-                let cmp = rw.create_value(&llvm::ICmpOp { lhs: other, rhs: r.rhs, predicate: r.predicate, res: Type::int(1), ..Default::default() }, op);
+                let h_res = mlircontext::Ty::I1;
+                let cc = rw.create_value(&llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: pred, res: h_res, ..Default::default() }, op);
+                let h_res = mlircontext::Ty::I1;
+                let cmp = rw.create_value(&llvm::ICmpOp { lhs: other, rhs: r.rhs, predicate: r.predicate, res: h_res, ..Default::default() }, op);
                 if a {
-                    return rw.replace_with(op, &llvm::OrOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
+                    return rw.replace_with(op, &llvm::OrOp { lhs: cc, rhs: cmp, res: mlircontext::Ty::I1, ..Default::default() });
                 }
-                return rw.replace_with(op, &llvm::AndOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
+                return rw.replace_with(op, &llvm::AndOp { lhs: cc, rhs: cmp, res: mlircontext::Ty::I1, ..Default::default() });
             }
             _ => {}
         }
@@ -1663,7 +1689,7 @@ impl<'a> Rule<'a> for ICmpSubZero {
     const BENEFIT: u16 = 5;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
@@ -1697,7 +1723,7 @@ impl<'a> Rule<'a> for ICmpAllocaNonZero {
     const BENEFIT: u16 = 4;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
@@ -1726,7 +1752,7 @@ impl<'a> Rule<'a> for ICmpCanonicalizeConst {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
@@ -1775,7 +1801,7 @@ impl<'a> Rule<'a> for ICmpZero {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.res.scalar_int_width() != Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
         if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
@@ -1794,7 +1820,7 @@ impl<'a> Rule<'a> for ICmpZero {
                         return to_value(rw, op, z.arg);
                     }
                     let t = rw.llvm_const_bits(1, 1, At::Before(op));
-                    return rw.replace_with(op, &llvm::XOrOp { lhs: z.arg, rhs: t, res: Type::int(1), ..Default::default() });
+                    return rw.replace_with(op, &llvm::XOrOp { lhs: z.arg, rhs: t, res: mlircontext::Ty::I1, ..Default::default() });
                 }
             }
             _ => {}
@@ -1868,28 +1894,28 @@ impl<'a> Rule<'a> for Select {
             && cmp.lhs == r.true_value
             && let Some(k) = rw.ssa().const_u64(cmp.rhs)
             && (cmp.predicate == ICmpPredicate::Eq || (cmp.predicate == ICmpPredicate::Ule && k == 0))
-            && let Some(w) = r.res.scalar_int_width()
+            && let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width()
             && rw.ssa().const_u64(r.true_value).is_none()
         {
             let kv = rw.llvm_const_bits(w, k, At::Before(op));
             let n = llvm::SelectOp { true_value: kv, ..r.clone() };
             return rw.replace_with(op, &n);
         }
-        if r.res.scalar_int_width() == Some(1) && rw.ssa().value(r.condition).ty().scalar_int_width() == Some(1) {
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1) && rw.ssa().value(r.condition).ty().scalar_int_width() == Some(1) {
             match (rw.ssa().const_u64(r.true_value), rw.ssa().const_u64(r.false_value)) {
                 (Some(1), Some(0)) => return to_value(rw, op, r.condition),
                 (Some(0), Some(1)) => {
                     let t = rw.llvm_const_bits(1, 1, At::Before(op));
-                    return rw.replace_with(op, &llvm::XOrOp { lhs: r.condition, rhs: t, res: Type::int(1), ..Default::default() });
+                    return rw.replace_with(op, &llvm::XOrOp { lhs: r.condition, rhs: t, res: mlircontext::Ty::I1, ..Default::default() });
                 }
                 // 验证中（MLIRUNO_EXP_SELANDOR）：逻辑与 / 或（`&&` / `||` 降成的 select）另一边是比较时改成按位与 / 或（同 LLVM：
                 // 比较没有副作用、不会出错，先算也一样），区间判断（range_of_and）才认得。regex 的 is_ascii_alphanumeric：
                 // `select(x >=u 0x30, x <=u 0x39, false)` 原来出 cmp; cset ls; cmp; csel; and #1 三段
                 (None, Some(0)) if self.x.selandor && rw.ssa().value(r.true_value).defining::<llvm::ICmpOp>().is_some() => {
-                    return rw.replace_with(op, &llvm::AndOp { lhs: r.condition, rhs: r.true_value, res: Type::int(1), ..Default::default() });
+                    return rw.replace_with(op, &llvm::AndOp { lhs: r.condition, rhs: r.true_value, res: mlircontext::Ty::I1, ..Default::default() });
                 }
                 (Some(1), None) if self.x.selandor && rw.ssa().value(r.false_value).defining::<llvm::ICmpOp>().is_some() => {
-                    return rw.replace_with(op, &llvm::OrOp { lhs: r.condition, rhs: r.false_value, res: Type::int(1), ..Default::default() });
+                    return rw.replace_with(op, &llvm::OrOp { lhs: r.condition, rhs: r.false_value, res: mlircontext::Ty::I1, ..Default::default() });
                 }
                 _ => {}
             }
@@ -1934,9 +1960,9 @@ fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: &Type<
     }
     let res = res.clone();
     match k {
-        Cast::Trunc if from > to => rw.replace_with(op, &llvm::TruncOp { arg: x, res, ..Default::default() }),
-        Cast::ZExt if from < to => rw.replace_with(op, &llvm::ZExtOp { arg: x, res, ..Default::default() }),
-        Cast::SExt if from < to => rw.replace_with(op, &llvm::SExtOp { arg: x, res, ..Default::default() }),
+        Cast::Trunc if from > to => rw.replace_with(op, &llvm::TruncOp { arg: x, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+        Cast::ZExt if from < to => rw.replace_with(op, &llvm::ZExtOp { arg: x, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
+        Cast::SExt if from < to => rw.replace_with(op, &llvm::SExtOp { arg: x, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }),
         _ => false,
     }
 }
@@ -2005,27 +2031,29 @@ impl<'a> Rule<'a> for ZExt {
             && let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
             && c.predicate == ICmpPredicate::Slt
             && rw.ssa().const_u64(c.rhs) == Some(0)
-            && let (Some(w), Some(wr)) = (rw.ssa().value(c.lhs).ty().scalar_int_width(), r.res.scalar_int_width())
+            && let (Some(w), Some(wr)) = (rw.ssa().value(c.lhs).ty().scalar_int_width(), rw.ssa().interners().legacy_type(r.res).scalar_int_width())
             && w <= 64
         {
             let ty = rw.ssa().value(c.lhs).ty().clone().into_static();
             let k = rw.llvm_const_bits(w, u64::from(w - 1), At::Before(op));
-            let sh = rw.create_value(&llvm::LShrOp { lhs: c.lhs, rhs: k, res: ty, ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let sh = rw.create_value(&llvm::LShrOp { lhs: c.lhs, rhs: k, res: h_res, ..Default::default() }, op);
             return match wr.cmp(&w) {
                 core::cmp::Ordering::Equal => to_value(rw, op, sh),
                 core::cmp::Ordering::Greater => rw.update(op, &llvm::ZExtOp { arg: sh, ..r.clone() }),
-                core::cmp::Ordering::Less => rw.replace_with(op, &llvm::TruncOp { arg: sh, res: r.res.clone(), ..Default::default() }),
+                core::cmp::Ordering::Less => rw.replace_with(op, &llvm::TruncOp { arg: sh, res: r.res, ..Default::default() }),
             };
         }
         // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
         if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
-            && *rw.ssa().value(t.arg).ty() == r.res
-            && let (Some(wx), Some(wn)) = (r.res.scalar_int_width(), rw.ssa().value(r.arg).ty().scalar_int_width())
+            && *rw.ssa().value(t.arg).ty() == *rw.ssa().interners().legacy_type(r.res)
+            && let (Some(wx), Some(wn)) = (rw.ssa().interners().legacy_type(r.res).scalar_int_width(), rw.ssa().value(r.arg).ty().scalar_int_width())
             && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !ApInt::low_bits(u64::MAX, wn) == 0
         {
             return to_value(rw, op, t.arg);
         }
-        cast(rw, op, Cast::ZExt, r.arg, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        cast(rw, op, Cast::ZExt, r.arg, &res)
     }
 }
 
@@ -2036,7 +2064,8 @@ impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        cast(rw, op, Cast::SExt, r.arg, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        cast(rw, op, Cast::SExt, r.arg, &res)
     }
 }
 
@@ -2057,7 +2086,7 @@ impl<'a> Rule<'a> for Trunc {
         // 验证中（MLIRUNO_EXP_SELANDOR）：trunc 成 i1 的 select，两边都是 i1 的 zext 或常量：在 i1 上选（Rust 的 bool 以 i8
         // 经过 select：regex 的 `select(x >=u lo, zext(x <=u hi), 0) : i8` 再 trunc，之后 Select 才改得成 and）
         if self.x.selandor
-            && r.res.scalar_int_width() == Some(1)
+            && rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1)
             && let Some(sel) = rw.ssa().value(r.arg).defining::<llvm::SelectOp>()
             && rw.ssa().value(sel.condition).ty().scalar_int_width() == Some(1)
         {
@@ -2077,10 +2106,11 @@ impl<'a> Rule<'a> for Trunc {
                     Err(c) => rw.llvm_const_bits(1, c, At::Before(op)),
                 };
                 let (tv, fv) = (get(t), get(f));
-                return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: tv, false_value: fv, res: Type::int(1), ..Default::default() });
+                return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: tv, false_value: fv, res: mlircontext::Ty::I1, ..Default::default() });
             }
         }
-        cast(rw, op, Cast::Trunc, r.arg, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        cast(rw, op, Cast::Trunc, r.arg, &res)
     }
 }
 
@@ -2088,7 +2118,7 @@ impl<'a> Rule<'a> for Trunc {
 /// k ≥ 它），`trunc (x >> k)` 取回 b（b 的宽是结果宽、a 的宽 ≤ k）。SROA 把两个 u32 字段合成 i64 槽后留下的
 /// （sha1 process 每轮一处：orr x, lo, hi, lsl #32 + lsr #32，同 LLVM InstCombine）
 fn trunc_of_pair(ssa: &SsaCfg<'_>, r: &llvm::TruncOp) -> Option<ValueId> {
-    let w = r.res.scalar_int_width()?;
+    let w = ssa.interners().legacy_type(r.res).scalar_int_width()?;
     let (x, s) = match ssa.value(r.arg).defining::<llvm::LShrOp>() {
         Some(sh) => (sh.lhs, ssa.const_u64(sh.rhs)?),
         None => (r.arg, 0),
@@ -2336,24 +2366,24 @@ impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if *rw.ssa().value(r.arg).ty() == r.res {
+        if *rw.ssa().value(r.arg).ty() == *rw.ssa().interners().legacy_type(r.res) {
             return to_value(rw, op, r.arg);
         }
         if let Some(b) = rw.ssa().value(r.arg).defining::<llvm::BitcastOp>()
-            && *rw.ssa().value(b.arg).ty() == r.res
+            && *rw.ssa().value(b.arg).ty() == *rw.ssa().interners().legacy_type(r.res)
         {
             return to_value(rw, op, b.arg);
         }
-        let digits = match (&r.res, rw.ssa().value(r.arg).ty().scalar_int_width()) {
+        let digits = match (rw.ssa().interners().legacy_type(r.res), rw.ssa().value(r.arg).ty().scalar_int_width()) {
             (Type::Float(mlircontext::FloatKind::F64), Some(64)) => 16,
             (Type::Float(mlircontext::FloatKind::F32), Some(32)) => 8,
             _ => return false,
         };
         let Some(bits) = rw.ssa().const_u64(r.arg) else { return false };
-        let Type::Float(kind) = r.res else { return false };
+        let Type::Float(kind) = *rw.ssa().interners().legacy_type(r.res) else { return false };
         let Some(f) = mlircontext::ApFloat::from_bits(kind, bits) else { return false };
-        let value = Attribute::from_float(f, r.res.clone());
-        rw.replace_with(op, &llvm::ConstantOp { value, res: r.res.clone(), ..Default::default() })
+        let value = Attribute::from_float(f, rw.ssa().interners().legacy_type(r.res).clone());
+        rw.replace_with(op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_type(r.res).clone(), ..Default::default() })
     }
 }
 
@@ -2364,7 +2394,7 @@ impl<'a> Rule<'a> for PtrToInt {
     type Root = llvm::PtrToIntOp;
 
     fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = r.res.scalar_int_width() else { return false };
+        let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width() else { return false };
         if rw.ssa().value(r.arg).defining::<llvm::ZeroOp>().is_none() {
             return false;
         }
@@ -2383,7 +2413,7 @@ impl<'a> Rule<'a> for IntToPtr {
     fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(p) = ssa.value(r.arg).defining::<llvm::PtrToIntOp>() else { return false };
-        if ssa.value(r.arg).ty().scalar_int_width() != Some(64) || *ssa.value(p.arg).ty() != r.res || r.dereferenceable.is_some() {
+        if ssa.value(r.arg).ty().scalar_int_width() != Some(64) || *ssa.value(p.arg).ty() != *rw.ssa().interners().legacy_type(r.res) || r.dereferenceable.is_some() {
             return false;
         }
         to_value(rw, op, p.arg)
@@ -2400,7 +2430,7 @@ impl<'a> Rule<'a> for FunnelShift {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = r.res.scalar_int_width() else { return false };
+        let Some(w) = rw.ssa().interners().legacy_type(r.res).scalar_int_width() else { return false };
         let ssa = rw.ssa();
         let shl = |v: ValueId| ssa.value(v).defining::<llvm::ShlOp>().and_then(|s| Some((s.lhs, ssa.const_u64(s.rhs)?)));
         let lshr = |v: ValueId| ssa.value(v).defining::<llvm::LShrOp>().and_then(|s| Some((s.lhs, ssa.const_u64(s.rhs)?)));
@@ -2412,7 +2442,7 @@ impl<'a> Rule<'a> for FunnelShift {
         let Some((x, c)) = pair(r.lhs, r.rhs).or_else(|| pair(r.rhs, r.lhs)) else { return false };
         let res = r.res.clone();
         let amount = rw.llvm_const_bits(w, c, At::Before(op));
-        rw.replace_with(op, &llvm::FshlOp { a: x, b: x, c: amount, res, ..Default::default() })
+        rw.replace_with(op, &llvm::FshlOp { a: x, b: x, c: amount, res: res, ..Default::default() })
     }
 }
 
@@ -2542,7 +2572,7 @@ impl<'a> Rule<'a> for GepNull {
                     return to_value(rw, op, sel.condition);
                 }
                 let t = rw.llvm_const_bits(1, 1, At::Before(op));
-                return rw.replace_with(op, &llvm::XOrOp { lhs: sel.condition, rhs: t, res: Type::int(1), ..Default::default() });
+                return rw.replace_with(op, &llvm::XOrOp { lhs: sel.condition, rhs: t, res: mlircontext::Ty::I1, ..Default::default() });
             }
         }
         let ssa = rw.ssa();
@@ -2553,7 +2583,7 @@ impl<'a> Rule<'a> for GepNull {
         if p == pi.arg {
             return false;
         }
-        let lhs = rw.create_value(&llvm::PtrToIntOp { arg: p, res: pi.res.clone(), ..Default::default() }, op);
+        let lhs = rw.create_value(&llvm::PtrToIntOp { arg: p, res: pi.res, ..Default::default() }, op);
         rw.update(op, &llvm::ICmpOp { lhs, ..r.clone() })
     }
 }

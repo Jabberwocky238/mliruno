@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ThreadlocalAddressOp {
     pub global: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

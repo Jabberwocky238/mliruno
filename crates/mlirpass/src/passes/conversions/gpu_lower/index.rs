@@ -91,9 +91,11 @@ pub(super) fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
 pub(super) fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u32, t: &LlvmTypes) -> ValueId {
     let bits = t.index_bits();
     if bits > from {
-        Cast::make(rw, op, &llvm::SExtOp { arg: v, res: int(bits), ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&int(bits));
+        Cast::make(rw, op, &llvm::SExtOp { arg: v, res: h_res, ..Default::default() })
     } else if bits < from {
-        Cast::make(rw, op, &llvm::TruncOp { arg: v, res: int(bits), ..Default::default() })
+        let h_res = rw.ssa().interners().legacy_ty(&int(bits));
+        Cast::make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
     } else {
         v
     }
@@ -151,7 +153,7 @@ pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize
         callee: Some(Attribute::SymbolRef(vec![Str::from(String::from(name))])),
         callee_operands: vec![c],
         res_attrs,
-        result: vec![I64],
+        result: vec![rw.ssa().interners().legacy_ty(&I64)],
         ..Default::default()
     };
     Cast::make(rw, op, &call)

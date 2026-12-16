@@ -31,7 +31,7 @@ pub struct InvokeOp {
     pub normal_dest: BlockId,
     #[name = "unwindDest"]
     pub unwind_dest: BlockId,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 /// attr-dict 里不写的 property（单独写出或由签名表示）

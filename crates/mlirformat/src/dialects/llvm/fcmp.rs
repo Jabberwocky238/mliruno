@@ -17,7 +17,7 @@ pub struct FCmpOp {
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
     #[dtype(i1 = lhs)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for FCmpOp {
@@ -25,7 +25,7 @@ impl<'a> IRParse<'a> for FCmpOp {
         let (pred, lhs, rhs, mut attrs, res) = parse_cmp(ssa, p)?;
         let Some(predicate) = FCmpPredicate::from_word(pred) else { return p.err(alloc::format!("unknown fcmp predicate \"{pred}\"")) };
         let fastmath_flags = take(&mut attrs, "fastmathFlags");
-        Ok(FCmpOp { lhs, rhs, predicate, fastmath_flags, res, attrs })
+        Ok(FCmpOp { lhs, rhs, predicate, fastmath_flags, res: ssa.interners().legacy_ty(&res), attrs })
     }
 }
 

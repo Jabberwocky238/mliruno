@@ -12,5 +12,5 @@ pub struct FMulAddOp {
     #[name = "fastmathFlags"]
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

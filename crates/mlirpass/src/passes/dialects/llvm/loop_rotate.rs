@@ -214,7 +214,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             let Some(c) = b.ssa.const_u64(a.rhs) else { continue };
             let ty = mlircontext::IntoStatic::into_static(b.ssa.value(q).ty().clone());
             let nc = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((-(c as i64)) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
-            b.value(&llvm::AddOp { lhs: q, rhs: nc, res: ty, ..Default::default() }, at)
+            b.value(&llvm::AddOp { lhs: q, rhs: nc, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
         };
         if ssa.op(user).operands().get(i) == Some(&p) {
             ssa.op_mut(user).set_operand(i, prev);
@@ -283,7 +283,8 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         }
         let mut b = Build::new(ssa, cx.dialects());
         let cv = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(lit as i128, ty.clone()), res: ty, ..Default::default() }, At::Before(ic_op));
-        let nic = b.value(&llvm::ICmpOp { lhs: q, rhs: cv, predicate: ic.predicate, res: mlircontext::Type::int(1), ..Default::default() }, At::Before(ic_op));
+        let h_res = mlircontext::Ty::I1;
+        let nic = b.value(&llvm::ICmpOp { lhs: q, rhs: cv, predicate: ic.predicate, res: h_res, ..Default::default() }, At::Before(ic_op));
         let old = ssa.op(ic_op).result(0);
         ssa.value_mut(old).replace_all_uses(nic);
         ssa.op_mut(ic_op).erase();
@@ -377,12 +378,13 @@ fn carry_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             i0
         } else {
             let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(c1 as i128, ity.clone()), res: ity.clone(), ..Default::default() }, at);
-            b.value(&llvm::AddOp { lhs: i0, rhs: k, res: ity, ..Default::default() }, at)
+            b.value(&llvm::AddOp { lhs: i0, rhs: k, res: b.ssa.interners().legacy_ty(&ity), ..Default::default() }, at)
         };
         let a0 = b.value(&llvm::GEPOp { dynamic_indices: alloc::vec![idx0], ..g }, at);
         let v0 = b.value(&llvm::LoadOp { addr: a0, ..l1.clone() }, at);
         let carried = ssa.op(o2).result(0);
-        let arg = ssa.block_mut(hb).add_arg(l1.res.clone(), None);
+        let arg_ty = ssa.interners().legacy_type(l1.res).clone();
+        let arg = ssa.block_mut(hb).add_arg(arg_ty, None);
         // 前置块的 br、回边的 cond_br 各多送一个
         if let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() {
             br.dest_operands.push(v0);
@@ -433,7 +435,7 @@ fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let at = At::Before(t);
         let mut bld = Build::new(ssa, cx.dialects());
         let kv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(k as i128, ty.clone()), res: ty, ..Default::default() }, at);
-        let c = bld.value(&llvm::ICmpOp { lhs: sw.value, rhs: kv, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Type::int(1), ..Default::default() }, at);
+        let c = bld.value(&llvm::ICmpOp { lhs: sw.value, rhs: kv, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Ty::I1, ..Default::default() }, at);
         bld.op(
             &llvm::CondBrOp {
                 condition: c,
@@ -525,12 +527,13 @@ fn offset_args(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, branches: &Bra
             let at = ssa.block(b).first_op().map_or(At::End(b), At::Before);
             let res = mlircontext::IntoStatic::into_static(ssa.value(xj).ty().clone());
             let mut bld = Build::new(ssa, cx.dialects());
+            let h_res = bld.ssa.interners().legacy_ty(&res);
             bld.value(
                 &llvm::GEPOp {
                     base: xj,
                     raw_constant_indices: mlircontext::Attribute::dense_array(32, &[d]),
                     elem_type: mlircontext::Attribute::Type(mlircontext::Type::int(8)),
-                    res,
+                    res: h_res,
                     ..Default::default()
                 },
                 at,
@@ -690,7 +693,7 @@ fn ptr_iv(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let idx0 = match inv {
             Some(inv) => {
                 let ty = mlircontext::IntoStatic::into_static(b.ssa.value(i0).ty().clone());
-                b.value(&llvm::AddOp { lhs: i0, rhs: inv, res: ty, ..Default::default() }, at)
+                b.value(&llvm::AddOp { lhs: i0, rhs: inv, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
             }
             None => i0,
         };
@@ -821,8 +824,10 @@ fn drop_lockstep(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let Some((pt, lt, hb, kb, b0, i0, bn, n)) = job else { return };
         let ty = mlircontext::IntoStatic::into_static(ssa.value(b0).ty().clone());
         let mut b = Build::new(ssa, cx.dialects());
-        let trips = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: ty.clone(), ..Default::default() }, At::Before(pt));
-        let e = b.value(&llvm::AddOp { lhs: b0, rhs: trips, res: ty, ..Default::default() }, At::Before(pt));
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let trips = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: h_res, ..Default::default() }, At::Before(pt));
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let e = b.value(&llvm::AddOp { lhs: b0, rhs: trips, res: h_res, ..Default::default() }, At::Before(pt));
         // 出口那侧的 b' 换成 e（回边那侧随参数一起去掉）
         let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() else { return };
         if cb.true_dest == hb { cb.false_dest_operands.iter_mut().for_each(|v| if *v == bn { *v = e }) } else { cb.true_dest_operands.iter_mut().for_each(|v| if *v == bn { *v = e }) }
@@ -886,7 +891,8 @@ fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
     for (pt, k, n, i0, add_op, ic_op, exit_true) in todo {
         let ty = mlircontext::IntoStatic::into_static(ssa.value(n).ty().clone());
         let mut b = Build::new(ssa, cx.dialects());
-        let c0 = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: ty.clone(), ..Default::default() }, At::Before(pt));
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let c0 = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: h_res, ..Default::default() }, At::Before(pt));
         let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         br.dest_operands[k] = c0;
         let mut b = Build::new(ssa, cx.dialects());
@@ -914,7 +920,8 @@ fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let Some(ic) = ssa.op(ic_op).get::<llvm::ICmpOp>() else { continue };
         let mut b = Build::new(ssa, cx.dialects());
         let z = cst(&mut b, 0, At::Before(ic_op));
-        let nc = b.value(&llvm::ICmpOp { lhs: q, rhs: z, predicate: ic.predicate, res: mlircontext::Type::int(1), ..Default::default() }, At::Before(ic_op));
+        let h_res = mlircontext::Ty::I1;
+        let nc = b.value(&llvm::ICmpOp { lhs: q, rhs: z, predicate: ic.predicate, res: h_res, ..Default::default() }, At::Before(ic_op));
         let old = ssa.op(ic_op).result(0);
         let users: Vec<(OpId, usize)> = ssa.value(old).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         for (o, i) in users {
@@ -1026,9 +1033,11 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let at = At::Before(pt);
         let mut b = Build::new(ssa, cx.dialects());
         let sh = cst(&mut b, i64::from(k.trailing_zeros()), at);
-        let c0 = b.value(&llvm::LShrOp { lhs: r0, rhs: sh, res: ty.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let c0 = b.value(&llvm::LShrOp { lhs: r0, rhs: sh, res: h_res, ..Default::default() }, at);
         let mk = cst(&mut b, (k - 1) as i64, at);
-        let rem = b.value(&llvm::AndOp { lhs: r0, rhs: mk, res: ty.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let rem = b.value(&llvm::AndOp { lhs: r0, rhs: mk, res: h_res, ..Default::default() }, at);
         let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         br.dest_operands[kk] = c0;
         let mut b = Build::new(ssa, cx.dialects());
@@ -1056,7 +1065,8 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         ssa.op_mut(add_op).set_operand(pos, m1);
         let mut b = Build::new(ssa, cx.dialects());
         let z = cst(&mut b, 0, At::Before(ic_op));
-        let nc = b.value(&llvm::ICmpOp { lhs: q, rhs: z, predicate: llvm::ICmpPredicate::Ne, res: mlircontext::Type::int(1), ..Default::default() }, At::Before(ic_op));
+        let h_res = mlircontext::Ty::I1;
+        let nc = b.value(&llvm::ICmpOp { lhs: q, rhs: z, predicate: llvm::ICmpPredicate::Ne, res: h_res, ..Default::default() }, At::Before(ic_op));
         let old = ssa.op(ic_op).result(0);
         let users: Vec<(OpId, usize)> = ssa.value(old).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         for (o, i) in users {

@@ -10,5 +10,5 @@ pub struct InsertElementOp {
     #[dtype(el = res)]
     pub value: ValueId,
     pub position: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
