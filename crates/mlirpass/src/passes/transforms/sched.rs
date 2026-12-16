@@ -103,7 +103,14 @@ pub(super) struct Model {
 
 impl Model {
     pub(super) fn new(width: u32, pressure: [usize; 2]) -> Self {
-        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read(), out_of_order: false }
+        // 试验开关（验证中，默认关）：MLIRUNO_EXP_SCHED_GPR=<n> 改通用寄存器类的压力上限，MLIRUNO_EXP_SCHED_OOO 所有目标按乱序核排
+        // （riscv xxh3 digest_mid_sized_128 调度后栈写 15 → 42，查是延迟驱动还是上限）
+        let mut pressure = pressure;
+        if let Some(n) = std::env::var("MLIRUNO_EXP_SCHED_GPR").ok().and_then(|s| s.parse().ok()) {
+            pressure[0] = n;
+        }
+        let out_of_order = std::env::var_os("MLIRUNO_EXP_SCHED_OOO").is_some();
+        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read(), out_of_order }
     }
 
     /// 标成乱序执行的核（见 [`Model::out_of_order`] 字段）
