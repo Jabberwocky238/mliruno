@@ -43,7 +43,7 @@ impl<'a> Branch<'a> for cf::CondBr {
 
 /// 后继 0 是默认分支，之后依次是各个分支；分支的操作数平铺，个数记在 `case_operand_segments`
 fn case_range(s: &cf::Switch, case: usize) -> core::ops::Range<usize> {
-    let sizes = s.case_operand_segments.dense_values().unwrap_or_default();
+    let sizes = s.case_operand_segments.ints().unwrap_or_default();
     let at = |k: usize| sizes.iter().take(k).map(|&n| n as usize).sum::<usize>();
     at(case)..at(case + 1)
 }
@@ -60,7 +60,7 @@ impl<'a> Branch<'a> for cf::Switch {
             self.default_operands = vs;
             return;
         }
-        let mut sizes: Vec<usize> = self.case_operand_segments.dense_values().unwrap_or_default().into_iter().map(|n| n as usize).collect();
+        let mut sizes: Vec<usize> = self.case_operand_segments.ints().unwrap_or_default().into_iter().map(|n| n as usize).collect();
         let r = case_range(self, i - 1);
         sizes[i - 1] = vs.len();
         self.case_operands.splice(r, vs);

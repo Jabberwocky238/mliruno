@@ -75,7 +75,7 @@ enum Ix {
 /// 混合的静态 / 动态列表：`statics` 里为 [`Dim::DYNAMIC`] 的依次取 `dynamics`
 fn mixed(statics: &Attribute<'_>, dynamics: &[ValueId]) -> Option<Vec<Ix>> {
     let mut ds = dynamics.iter();
-    statics.dense_values()?.into_iter().map(|s| if s == Dim::DYNAMIC { ds.next().map(|&v| Ix::Val(v)) } else { Some(Ix::Const(s)) }).collect()
+    statics.ints()?.into_iter().map(|s| if s == Dim::DYNAMIC { ds.next().map(|&v| Ix::Val(v)) } else { Some(Ix::Const(s)) }).collect()
 }
 
 /// `base`（元素 0 的地址）+ `Σ ix_i × strides_i × bytes`：返回 (地址寄存器, 访存偏移)。常量部分放得下 12 位时留作偏移，
@@ -281,7 +281,7 @@ impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
         if layout(&r.result).is_none() {
             return false;
         }
-        let Some([to]) = r.static_offsets.dense_values().and_then(|v| <[i64; 1]>::try_from(v).ok()) else { return false };
+        let Some([to]) = r.static_offsets.ints().and_then(|v| <[i64; 1]>::try_from(v).ok()) else { return false };
         if to == Dim::DYNAMIC {
             return false;
         }

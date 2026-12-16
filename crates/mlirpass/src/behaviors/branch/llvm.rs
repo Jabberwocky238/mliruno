@@ -43,7 +43,7 @@ impl<'a> Branch<'a> for llvm::CondBrOp {
 
 /// 后继 0 是默认分支，之后依次是各个分支；分支的操作数平铺，个数记在 `case_operand_segments`
 fn case_range(s: &llvm::SwitchOp, case: usize) -> core::ops::Range<usize> {
-    let sizes = s.case_operand_segments.dense_values().unwrap_or_default();
+    let sizes = s.case_operand_segments.ints().unwrap_or_default();
     let at = |k: usize| sizes.iter().take(k).map(|&n| n as usize).sum::<usize>();
     at(case)..at(case + 1)
 }
@@ -57,7 +57,7 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
 
     fn all_successor_operands(&self, n: usize) -> Vec<Vec<ValueId>> {
         // 分段只解析一次、按段切开（同逐个 successor_operands）
-        let sizes = self.case_operand_segments.dense_values().unwrap_or_default();
+        let sizes = self.case_operand_segments.ints().unwrap_or_default();
         let mut out = Vec::with_capacity(n);
         let mut at = 0usize;
         for i in 0..n {
@@ -77,7 +77,7 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
             self.default_operands = vs;
             return;
         }
-        let mut sizes: Vec<usize> = self.case_operand_segments.dense_values().unwrap_or_default().into_iter().map(|n| n as usize).collect();
+        let mut sizes: Vec<usize> = self.case_operand_segments.ints().unwrap_or_default().into_iter().map(|n| n as usize).collect();
         let r = case_range(self, i - 1);
         sizes[i - 1] = vs.len();
         self.case_operands.splice(r, vs);

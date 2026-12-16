@@ -32,9 +32,9 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         .ops()
         .filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>())
         .map(|g| {
-            let space = g.addr_space.as_ref().and_then(|a| a.int_value()).map_or(0, |v| v as u32);
+            let space = g.addr_space.as_ref().and_then(|a| a.as_i64()).map_or(0, |v| v as u32);
             if g.global_type.to_string().starts_with("!llvm.array<0 x") {
-                let align = g.alignment.as_ref().and_then(|a| a.int_value()).map_or(0, |v| v as i64);
+                let align = g.alignment.as_ref().and_then(|a| a.as_i64()).map_or(0, |v| v as i64);
                 globals.push((g.sym_name.clone(), space, g.global_type.clone(), align));
             }
             g.sym_name.clone()

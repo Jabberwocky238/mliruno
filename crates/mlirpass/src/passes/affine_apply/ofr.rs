@@ -19,7 +19,7 @@ impl Ofr {
 
     /// 同 [`Ofr::mixed`]，静态值是 `array<i64: ..>` 属性
     pub(crate) fn mixed_attr(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Ofr> {
-        Self::mixed(&statics.dense_values().unwrap_or_default(), dynamic)
+        Self::mixed(&statics.ints().unwrap_or_default(), dynamic)
     }
 
     /// 上游 `dispatchIndexOpFoldResults`：拆成动态值与静态数组属性

@@ -138,7 +138,7 @@ impl Lowering<'_, '_, '_> {
     fn values(&mut self, stat: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<ValueId> {
         let mut d = dynamic.iter();
         let mut out = Vec::new();
-        for x in stat.dense_values().unwrap_or_default() {
+        for x in stat.ints().unwrap_or_default() {
             if x == i64::MIN {
                 out.extend(d.next().copied());
             } else {

@@ -950,7 +950,7 @@ impl<'a> Rule<'a> for MaterializeWriteMask {
 // ---------------------------------------------------------------- strided slice
 
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
-    a.int_values().unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// 秩低于目标的 `insert_strided_slice` → `extract` 出同秩的一块、插进去、再 `insert` 回去。MLIR `DecomposeDifferentRankInsertStridedSlice`

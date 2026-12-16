@@ -313,7 +313,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ExtractValu
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (container, position, res): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let c = ssa.value(*container).ty();
         let mut t = c.clone().into_static();
-        for idx in position.dense_values().unwrap_or_default() {
+        for idx in position.ints().unwrap_or_default() {
             let aggregate = t.extended().is_some_and(|e| matches!(&*e.name, "llvm.array" | "llvm.struct"));
             t = match element_type(&t, &[idx]) {
                 Some(x) => x,
@@ -335,7 +335,7 @@ const DYNAMIC_INDEX: i64 = i32::MIN as i64;
 
 impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)> for Gep {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, raw, elem, flags): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        let raw = raw.dense_values().unwrap_or_default();
+        let raw = raw.ints().unwrap_or_default();
         if raw.iter().filter(|&&k| k == DYNAMIC_INDEX).count() != dynamic.len() {
             return Err(String::from("expected as many dynamic indices as specified in 'rawConstantIndices'").into());
         }
@@ -368,7 +368,7 @@ pub struct OperandBundles;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for OperandBundles {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, tags): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        let n = sizes.dense_values().map_or(0, |v| v.len());
+        let n = sizes.ints().map_or(0, |v| v.len());
         let tags: &[Attribute<'static>] = match tags {
             Some(Attribute::Array(xs)) => xs,
             _ => &[],

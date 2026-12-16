@@ -209,7 +209,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'s
 
 /// 上游 `verifyMmaSyncOp`（`mma.sync` 与 `mma.sp.sync` 共用）
 fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), crate::VerifyMsg> {
-    let shape3 = mma_shape.int_values().unwrap_or_default();
+    let shape3 = mma_shape.ints().unwrap_or_default();
     if shape3.len() != 3 {
         return Err(String::from("mmaShape must have exactly 3 elements").into());
     }
@@ -278,7 +278,7 @@ pub struct MmaSparseSync;
 
 impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, selector, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
-        if selector.as_ref().and_then(|x| x.int_value()).unwrap_or(0) > 1 {
+        if selector.as_ref().and_then(|x| x.as_i64()).unwrap_or(0) > 1 {
             return Err(String::from("sparsity selector should be 0 or 1").into());
         }
         mma_sync(ssa, *a, *b, *c, s, *tf32, true)

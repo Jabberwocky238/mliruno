@@ -25,7 +25,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 fn dense(a: Option<&Attribute<'_>>) -> Vec<i64> {
-    a.and_then(Attribute::dense_values).unwrap_or_default()
+    a.and_then(Attribute::ints).unwrap_or_default()
 }
 
 fn is_identity(p: &[i64]) -> bool {

@@ -188,7 +188,7 @@ impl Gen<'_, '_, '_> {
         let out = Ofr::mixed_attr(&x.static_output_shape, &x.output_shape);
         let groups: Vec<Vec<usize>> = match &x.reassociation {
             Attribute::Array(gs) => gs.iter().map(|g| match g {
-                Attribute::Array(ds) => ds.iter().filter_map(|d| d.int_value().map(|k| k as usize)).collect(),
+                Attribute::Array(ds) => ds.iter().filter_map(|d| d.as_i64().map(|k| k as usize)).collect(),
                 _ => Vec::new(),
             }).collect(),
             _ => return,

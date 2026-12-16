@@ -88,7 +88,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         if let Some(&entry) = b.ssa.region(g.body).blocks().first() {
             let args: Vec<ValueId> = b.ssa.block(entry).args().to_vec();
             let n_in = sig.inputs.len();
-            let n_wg = g.workgroup_attributions.as_ref().and_then(|a| a.int_value()).map_or(0, |v| v as usize);
+            let n_wg = g.workgroup_attributions.as_ref().and_then(|a| a.as_i64()).map_or(0, |v| v as usize);
             let at = match b.ssa.block(entry).ops().next() {
                 Some(first) => At::Before(first),
                 None => At::End(entry),
@@ -201,7 +201,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
 fn attribution_align(attrs: &Option<Attribute<'static>>, idx: usize) -> Option<Attribute<'static>> {
     let Some(Attribute::Array(ds)) = attrs else { return None };
     let Some(Attribute::Dict(d)) = ds.get(idx) else { return None };
-    let v = d.iter().find(|a| a.name == "llvm.align")?.value.as_ref()?.int_value()?;
+    let v = d.iter().find(|a| a.name == "llvm.align")?.value.as_ref()?.as_i64().map(i128::from)?;
     Some(Attribute::of_int(v, Type::int(64)))
 }
 

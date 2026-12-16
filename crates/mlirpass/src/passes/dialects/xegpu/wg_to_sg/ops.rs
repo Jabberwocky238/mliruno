@@ -18,7 +18,7 @@ use super::Cx;
 use crate::behaviors::vector_combine;
 
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 fn of(a: Option<&Attribute<'_>>) -> Option<Layout> {
@@ -501,7 +501,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 }
 
 fn chunk_attr(a: Option<&Attribute<'_>>) -> Attribute<'static> {
-    let k = a.and_then(|a| a.int_value()).unwrap_or(1);
+    let k = a.and_then(|a| a.as_i64()).map_or(1, i128::from);
     Attribute::integer(k, Type::int(64))
 }
 

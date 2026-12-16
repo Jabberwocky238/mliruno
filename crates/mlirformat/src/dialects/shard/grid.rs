@@ -16,7 +16,7 @@ pub struct GridOp {
 impl GridOp {
     /// 网格各维的大小（动态为 `Dim::DYNAMIC`）
     pub fn dims(&self) -> Vec<i64> {
-        self.shape.dense_values().unwrap_or_default()
+        self.shape.ints().unwrap_or_default()
     }
 }
 
@@ -53,7 +53,7 @@ impl<'a> IRParse<'a> for GridOp {
 
 impl IRPrint for GridOp {
     fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let dims: Vec<String> = self.shape.dense_values().unwrap_or_default().iter().map(|&d| if d == mlircontext::Dim::DYNAMIC { String::from("?") } else { alloc::format!("{d}") }).collect();
+        let dims: Vec<String> = self.shape.ints().unwrap_or_default().iter().map(|&d| if d == mlircontext::Dim::DYNAMIC { String::from("?") } else { alloc::format!("{d}") }).collect();
         alloc::format!(" {}(shape = {}){}", crate::Printer::symbol_text(&self.sym_name), dims.join("x"), p.attr_dict(&self.attrs, &[]))
     }
 }

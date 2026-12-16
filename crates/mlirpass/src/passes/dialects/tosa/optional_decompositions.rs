@@ -107,7 +107,7 @@ fn pad(rw: &mut Rewriter<'_, '_>, v: ValueId, padding: &[i64], value: ValueId, b
 }
 
 fn ints(a: &Attribute<'_>) -> Option<Vec<i64>> {
-    a.dense_values()
+    a.ints()
 }
 
 /// 除批维外输入、结果都是静态的

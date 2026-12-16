@@ -16,7 +16,7 @@ impl<'a> Rule<'a> for LinearizeAsAffine {
     type Root = affine::LinearizeIndexOp;
 
     fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let statics = x.static_basis.dense_values().unwrap_or_default();
+        let statics = x.static_basis.ints().unwrap_or_default();
         let basis = Ofr::mixed(&statics, &x.dynamic_basis);
         let r = rw.ssa().op(op).result(0);
         let ty = rw.ssa().value(r).ty().owned();

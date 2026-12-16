@@ -35,7 +35,7 @@ impl<'a> Fold<'a> for tensor::DimOp {
         // 不降秩的 tensor.extract_slice 的动态大小
         if let Some(s) = ssa.op(def).get::<tensor::ExtractSliceOp>() {
             let src_rank = ssa.value(s.source).ty().shape()?.len();
-            let sizes = s.static_sizes.dense_values()?;
+            let sizes = s.static_sizes.ints()?;
             if s.result.shape()?.len() == src_rank && sizes.get(i) == Some(&i64::MIN) {
                 let k = sizes[..i].iter().filter(|&&x| x == i64::MIN).count();
                 return Some(alloc::vec![Folded::Value(*s.sizes.get(k)?)]);
@@ -243,7 +243,7 @@ impl<'a> Fold<'a> for tensor::ConcatOp {
 /// 一列切片参数的常量值：静态的直接取，动态的看第 `first` 个起的操作数是不是常量
 fn mixed_ints(stat: &Attribute<'_>, first: usize, c: &[Option<&Attribute<'_>>]) -> Vec<Option<i64>> {
     let mut k = first;
-    stat.dense_values()
+    stat.ints()
         .unwrap_or_default()
         .into_iter()
         .map(|x| {
@@ -352,7 +352,7 @@ impl<'a> Fold<'a> for tensor::GatherOp {
 /// 重排的维分组
 fn groups(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
     let Attribute::Array(gs) = a else { return None };
-    gs.iter().map(Attribute::int_values).collect()
+    gs.iter().map(Attribute::ints).collect()
 }
 
 /// expand / collapse 共用的折叠（MLIR 的 `foldReshapeOp`）：类型不变 → 源；静态结果的张量常量 → 换形状；

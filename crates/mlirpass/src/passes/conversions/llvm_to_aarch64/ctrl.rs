@@ -595,7 +595,7 @@ impl<A: Abi> CallShape<A> {
             let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
             for u in users {
                 let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-                let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+                let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
                 let Some(p) = parts.get(i as usize) else { continue };
                 put(rw, u, p);
             }
@@ -725,7 +725,7 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, p
     let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+        let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
         let Some(&p) = parts.get(i as usize) else { continue };
         Cast::replace(e.rw, u, &[p]);
     }
@@ -756,7 +756,7 @@ fn field0(e: &mut Emit<'_, '_, '_>, mut v: ValueId) -> Option<ValueId> {
             return Some(p);
         }
         let iv = e.rw.ssa().value(v).defining::<llvm::InsertValueOp>()?;
-        if iv.position.dense_values().and_then(|p| p.first().copied()) == Some(0) {
+        if iv.position.ints().and_then(|p| p.first().copied()) == Some(0) {
             return e.get(iv.value);
         }
         v = iv.container;

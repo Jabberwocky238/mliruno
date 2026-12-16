@@ -493,7 +493,7 @@ impl<'a> Fold<'a> for tosa::ArgmaxOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let shape = static_dims(ty_of(ssa, self.input))?;
         static_dims(&self.output)?;
-        let axis = usize::try_from(self.axis.int_value()?).ok()?;
+        let axis = usize::try_from(self.axis.as_i64()?).ok()?;
         let Type::Integer { width, .. } = self.output.element_type() else { return None };
         if *shape.get(axis)? != 1 {
             return None;
@@ -511,7 +511,7 @@ fn reduce(ssa: &SsaCfg<'_>, input: ValueId, axis: &Attribute<'_>, output: &Type<
     if ty != output {
         return None;
     }
-    let axis = usize::try_from(axis.int_value()?).ok()?;
+    let axis = usize::try_from(axis.as_i64()?).ok()?;
     (shape.is_empty() || shape.get(axis) == Some(&1)).then(|| vec![Folded::Value(input)])
 }
 
@@ -620,7 +620,7 @@ impl<'a> Fold<'a> for tosa::ResizeOp {
 impl<'a> Fold<'a> for tosa::ReverseOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let shape = ranked(ty_of(ssa, self.input1))?;
-        let axis = usize::try_from(self.axis.int_value()?).ok()?;
+        let axis = usize::try_from(self.axis.as_i64()?).ok()?;
         let is_splat = elems(c, 0).is_some_and(|k| k.is_splat());
         if !is_splat && shape.get(axis) != Some(&1) {
             return None;
@@ -703,7 +703,7 @@ impl<'a> Fold<'a> for tosa::TransposeOp {
         {
             return Some(vec![splat(&self.output, k.at(0))]);
         }
-        let perms = self.perms.dense_values()?;
+        let perms = self.perms.ints()?;
         if !perms.iter().enumerate().all(|(i, &p)| p == i as i64) {
             return None;
         }
@@ -754,7 +754,7 @@ impl<'a> Fold<'a> for tosa::DimOp {
     /// 静态的维：`dense<n> : tensor<1xindex>`
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let shape = ranked(ty_of(ssa, self.input1))?;
-        let axis = usize::try_from(self.axis.int_value()?).ok()?;
+        let axis = usize::try_from(self.axis.as_i64()?).ok()?;
         let d = *shape.get(axis)?;
         if d == DYNAMIC {
             return None;

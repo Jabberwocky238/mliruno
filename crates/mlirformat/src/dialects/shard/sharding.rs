@@ -30,12 +30,12 @@ impl ShardingOp {
 
     /// `static_halo_sizes` 的值（没有为空）
     pub fn halo_sizes(&self) -> Vec<i64> {
-        self.static_halo_sizes.as_ref().and_then(Attribute::dense_values).unwrap_or_default()
+        self.static_halo_sizes.as_ref().and_then(Attribute::ints).unwrap_or_default()
     }
 
     /// `static_sharded_dims_offsets` 的值（没有为空）
     pub fn sharded_dims_offsets(&self) -> Vec<i64> {
-        self.static_sharded_dims_offsets.as_ref().and_then(Attribute::dense_values).unwrap_or_default()
+        self.static_sharded_dims_offsets.as_ref().and_then(Attribute::ints).unwrap_or_default()
     }
 }
 

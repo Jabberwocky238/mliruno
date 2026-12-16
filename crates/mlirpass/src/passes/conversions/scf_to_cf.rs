@@ -264,7 +264,7 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     // 同 MLIR：转成 i64，免得大的分支值被截断
     let flag_ty = Type::int(64);
     let flag = b.value(&arith::IndexCast { input: s.arg, out: flag_ty, ..Default::default() }, At::End(pre));
-    let values: Vec<i64> = s.cases.dense_values().unwrap_or_default();
+    let values: Vec<i64> = s.cases.ints().unwrap_or_default();
     let case_values = (!values.is_empty()).then(|| {
         let vs: Vec<alloc::string::String> = values.iter().map(|v| alloc::format!("{v}")).collect();
         Attribute::Builtin {
@@ -384,7 +384,7 @@ fn forall_to_parallel(b: &mut Build<'_, '_>, op: OpId, f: &scf::ForallOp) -> Vec
 fn mixed(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
     let mut dyn_it = dynamic.iter();
     let mut out = Vec::new();
-    for v in statics.dense_values().unwrap_or_default() {
+    for v in statics.ints().unwrap_or_default() {
         if v == i64::MIN {
             out.extend(dyn_it.next().copied());
         } else {

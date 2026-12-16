@@ -129,7 +129,7 @@ fn optimized(td: &TensorDesc) -> Option<TensorDesc> {
 /// 描述符的形状与步长（MLIR `getMixedSizes` / `getMixedStrides`）
 fn mixed_sizes(rw: &Rewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<Ofr>, Vec<Ofr>)> {
     if let (Some(shape), Some(strides)) = (&c.const_shape, &c.const_strides) {
-        return Some((mixed(&shape.dense_values()?, &c.shape), mixed(&strides.dense_values()?, &c.strides)));
+        return Some((mixed(&shape.ints()?, &c.shape), mixed(&strides.ints()?, &c.strides)));
     }
     let ty = rw.ssa().value(c.source).ty();
     let (strides, _) = MemRefType::try_from(ty).ok()?.strides_and_offset()?;
@@ -190,7 +190,7 @@ fn extract_users(rw: &Rewriter<'_, '_>, load: OpId) -> Option<Vec<(OpId, usize)>
         .iter()
         .map(|u| {
             let e = rw.ssa().op(u.op).get::<vector::ExtractOp>()?;
-            let pos = e.static_position.dense_values()?;
+            let pos = e.static_position.ints()?;
             match pos[..] {
                 [p] if p != DYNAMIC && e.dynamic_position.is_empty() => Some((u.op, usize::try_from(p).ok()?)),
                 _ => None,
@@ -202,7 +202,7 @@ fn extract_users(rw: &Rewriter<'_, '_>, load: OpId) -> Option<Vec<(OpId, usize)>
 /// 改写一个 `load_nd`（MLIR `XeGPULoadNdDescOpPattern`）
 fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &TensorDesc, desc: ValueId, inner: i64) -> Option<()> {
     let l = rw.ssa().op(op).get::<xegpu::LoadNdOp>()?.clone();
-    let mut offsets = mixed(&l.const_offsets.dense_values()?, &l.offsets);
+    let mut offsets = mixed(&l.const_offsets.ints()?, &l.offsets);
     let n = offsets.len();
     let last = value_of(rw, offsets[n - 1], op);
     offsets[n - 1] = Ofr::V(divide(rw, last, inner, op));
@@ -258,7 +258,7 @@ impl<'a> Rule<'a> for TransposeLoads {
         let loads: Vec<OpId> = rw.ssa().value(desc).uses().iter().map(|u| u.op).collect();
         for &u in &loads {
             let Some(l) = rw.ssa().op(u).get::<xegpu::LoadNdOp>() else { return false };
-            if l.const_offsets.dense_values().is_none_or(|o| o.len() < 2) || (td.array_length() > 1 && extract_users(rw, u).is_none()) {
+            if l.const_offsets.ints().is_none_or(|o| o.len() < 2) || (td.array_length() > 1 && extract_users(rw, u).is_none()) {
                 return false;
             }
         }
@@ -328,7 +328,7 @@ impl<'a> Rule<'a> for SplitReduction2d {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, m: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(dims) = m.reduction_dims.dense_values().filter(|d| d.len() == 2) else { return false };
+        let Some(dims) = m.reduction_dims.ints().filter(|d| d.len() == 2) else { return false };
         let Some(res) = layout_of(rw, rw.ssa().op(op).result(0)).filter(Layout::for_subgroup) else { return false };
         // 先归约不跨 lane 的维（lane 布局为 1）
         let lanes = res.root().lane_layout();

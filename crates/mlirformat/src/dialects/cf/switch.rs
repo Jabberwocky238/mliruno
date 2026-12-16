@@ -133,7 +133,7 @@ impl IRPrint for Switch {
         let mut out = format!(" {} : {}, [", p.value(self.flag), ssa.value(self.flag).ty());
         out.push_str(&p.newline(2));
         out.push_str(&format!("default: {}", print_successor(p, ssa, self.default_destination, &self.default_operands)));
-        let sizes = self.case_operand_segments.dense_values().unwrap_or_default();
+        let sizes = self.case_operand_segments.ints().unwrap_or_default();
         let values = case_values(self.case_values.as_ref(), self.case_destinations.len());
         let mut at = 0;
         for (i, b) in self.case_destinations.iter().enumerate() {

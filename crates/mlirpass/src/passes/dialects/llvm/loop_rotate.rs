@@ -423,7 +423,7 @@ fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let Some(w) = super::instcombine::width(&ty) else { continue };
         let k = if w >= 64 { k } else { (k << (64 - w)) >> (64 - w) };
         // switch 的权重：缺省在前；cond_br：真边（分支）在前
-        let weights = sw.branch_weights.as_ref().and_then(|a| a.dense_values()).filter(|w: &Vec<i64>| w.len() == 2);
+        let weights = sw.branch_weights.as_ref().and_then(|a| a.ints()).filter(|w: &Vec<i64>| w.len() == 2);
         let branch_weights = weights.and_then(|w| mlircontext::NamedAttr::of("branch_weights", mlircontext::Attribute::dense_i32(&[w[1], w[0]])).value);
         let at = At::Before(t);
         let mut bld = Build::new(ssa, cx.dialects());

@@ -517,7 +517,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for TransposePe
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, perms, output): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let it = ssa.value(*input).ty();
         same_elem(it, output, "input", "output")?;
-        let Some(p) = perms.dense_values() else { return Ok(()) };
+        let Some(p) = perms.ints() else { return Ok(()) };
         let (i, o) = (tensor_dims(it).flatten(), tensor_dims(output).flatten());
         if let Some(i) = &i
             && p.len() != i.len()

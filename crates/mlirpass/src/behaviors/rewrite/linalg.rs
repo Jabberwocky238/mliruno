@@ -190,7 +190,7 @@ fn same_constant(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 // ---------------------------------------------------------------- transpose / broadcast
 
 fn dense(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 fn dense_attr(v: &[i64]) -> Attribute<'static> {
@@ -798,9 +798,9 @@ impl<'a> Rule<'a> for FoldFillWithPad {
 
 /// insert_slice 各维的（偏移, 大小, 步长），动态的为 `None`
 fn static_slice(s: &tensor::InsertSliceOp) -> Vec<Option<(i64, i64, i64)>> {
-    let o = s.static_offsets.dense_values().unwrap_or_default();
-    let z = s.static_sizes.dense_values().unwrap_or_default();
-    let t = s.static_strides.dense_values().unwrap_or_default();
+    let o = s.static_offsets.ints().unwrap_or_default();
+    let z = s.static_sizes.ints().unwrap_or_default();
+    let t = s.static_strides.ints().unwrap_or_default();
     o.iter().zip(&z).zip(&t).map(|((&a, &b), &c)| (a != DYNAMIC && b != DYNAMIC && c != DYNAMIC).then_some((a, b, c))).collect()
 }
 

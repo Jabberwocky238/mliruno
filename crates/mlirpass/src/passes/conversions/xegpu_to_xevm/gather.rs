@@ -27,7 +27,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
 
 /// memref 的整数地址空间（不是 0 的才用），否则全局（1）
 fn ptr_ty(t: &Type<'_>) -> Type<'static> {
-    let space = MemRefType::try_from(t).ok().and_then(|m| m.memory_space().and_then(|s| s.int_value())).filter(|&s| s != 0).unwrap_or(1);
+    let space = MemRefType::try_from(t).ok().and_then(|m| m.memory_space().and_then(|s| s.as_i64())).filter(|&s| s != 0).unwrap_or(1);
     mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.ptr<{space}>"))
 }
 
@@ -118,7 +118,7 @@ fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp)
     let st = b.ty(r.source);
     let bytes = match MemRefType::try_from(&st) {
         Ok(m) => bits(m.elem()) / 8,
-        Err(()) => match r.offset_align_byte.as_ref().and_then(|a| a.int_value()) {
+        Err(()) => match r.offset_align_byte.as_ref().and_then(|a| a.as_i64()) {
             Some(n) => n as i64,
             None => return false,
         },

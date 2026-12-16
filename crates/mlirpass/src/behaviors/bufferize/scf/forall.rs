@@ -17,7 +17,7 @@ struct Forall<'f> {
 impl Forall<'_> {
     /// 归纳变量个数
     fn rank(&self) -> usize {
-        self.f.static_upper_bound.dense_values().map_or(0, |v| v.len())
+        self.f.static_upper_bound.ints().map_or(0, |v| v.len())
     }
 
     /// 输出前的操作数个数（下界、上界、步长的动态值）

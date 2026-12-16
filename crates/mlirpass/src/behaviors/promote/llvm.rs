@@ -127,7 +127,7 @@ impl<'a> SlotAccess<'a> for llvm::AddrSpaceCastOp {
 /// 下标全是常量 0 的 `getelementptr` 就是原地址
 impl<'a> SlotAccess<'a> for llvm::GEPOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        let zero = self.dynamic_indices.is_empty() && self.raw_constant_indices.dense_values()?.iter().all(|&i| i == 0);
+        let zero = self.dynamic_indices.is_empty() && self.raw_constant_indices.ints()?.iter().all(|&i| i == 0);
         (self.base == slot && zero).then(|| Access::Forward(ssa.op(op).result(0)))
     }
 }
@@ -434,7 +434,7 @@ impl<'a> SlotAccess<'a> for llvm::MemsetOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemsetInlineOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, self.len.int_value()).then_some(Access::Store(slot))
+        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, self.len.as_i64().map(i128::from)).then_some(Access::Store(slot))
     }
 
     fn stored(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> Option<ValueId> {
@@ -475,7 +475,7 @@ impl<'a> SlotAccess<'a> for llvm::MemcpyOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemcpyInlineOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, self.len.int_value())
+        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, self.len.as_i64().map(i128::from))
     }
 
     fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {

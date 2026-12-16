@@ -547,7 +547,7 @@ fn basis(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at
     let mut dyn_it = dynamic.iter();
     let mut e = Expand::new(b, &[], 0, at);
     statics
-        .dense_values()
+        .ints()
         .unwrap_or_default()
         .into_iter()
         .map(|s| if s == i64::MIN { *dyn_it.next().expect("动态基的个数对得上") } else { e.constant(s) })

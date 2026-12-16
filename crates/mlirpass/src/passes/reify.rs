@@ -134,7 +134,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         }
         // 拼接维是各输入该维之和；其余维取某个输入的静态大小，都动态时取第一个输入的（上游 `ConcatOp::reifyResultShapes`）
         if let Some(x) = o.get::<tensor::ConcatOp>() {
-            let cat = x.dim.int_value()? as usize;
+            let cat = x.dim.as_i64()? as usize;
             if d == cat {
                 let mut xs = Vec::new();
                 for &i in &x.inputs {
@@ -174,7 +174,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         if let Some(x) = o.get::<tosa::TransposeOp>() {
             let perms: Vec<i64> = match &x.perms {
                 Attribute::DenseArray { values, .. } => values.iter().map(|v| v.parse().ok()).collect::<Option<_>>()?,
-                other => other.int_values()?,
+                other => other.ints()?,
             };
             let p = usize::try_from(*perms.get(d)?).ok()?;
             return self.size_of(x.input1, p);

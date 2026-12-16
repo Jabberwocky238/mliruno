@@ -218,7 +218,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let dead = if (matches!(test, Test::Flags(..) | Test::Bit(..)) || zero_test.is_some() || bit_test.is_some()) && !chain { cmp } else { None };
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
-        let weights = r.branch_weights.as_ref().and_then(|a| a.dense_values()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
+        let weights = r.branch_weights.as_ref().and_then(|a| a.ints()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
         if i1bit.is_some_and(|(_, neg, _)| neg) || zero_test.is_some_and(|(_, eq)| eq) || bit_test.is_some_and(|(_, _, set_true, _)| !set_true) {
             branch(e, op, from, test, (r.false_dest, fa), (r.true_dest, ta), weights.map(|(x, y)| (y, x)));
         } else {
@@ -260,7 +260,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
             return false;
         };
-        let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
+        let sizes = r.case_operand_segments.ints().unwrap_or_default();
         if ks.len() != r.case_destinations.len() {
             return false;
         }

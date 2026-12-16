@@ -120,7 +120,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
         if !preserves_static_information(&c.dest, &src_ty) {
             return false;
         }
-        let (Some(src), Some(res), Some(low), Some(high)) = (tensor_shape(&src_ty), tensor_shape(&r.result), r.static_low.dense_values(), r.static_high.dense_values()) else {
+        let (Some(src), Some(res), Some(low), Some(high)) = (tensor_shape(&src_ty), tensor_shape(&r.result), r.static_low.ints(), r.static_high.ints()) else {
             return false;
         };
         let Some(shape) = infer_pad_shape(&src, &low, &high, &res) else { return false };
@@ -281,7 +281,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
         let (Some(input), Some(output)) = (tensor_shape(rw.ssa().value(r.source).ty()), tensor_shape(&r.result)) else {
             return false;
         };
-        let (Some(mut low), Some(mut high)) = (r.static_low.dense_values(), r.static_high.dense_values()) else {
+        let (Some(mut low), Some(mut high)) = (r.static_low.ints(), r.static_high.ints()) else {
             return false;
         };
         if input.len() != output.len() || input.len() != low.len() || input.len() != high.len() {

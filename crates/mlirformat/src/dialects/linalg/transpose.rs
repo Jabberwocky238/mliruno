@@ -64,7 +64,7 @@ impl IRPrint for Transpose {
 /// generalize 用：输入的 map 是置换的逆，输出恒等（MLIR `TransposeOp::getIndexingMaps`）
 impl NamedStructured for Transpose {
     fn parts(&self, _: &SsaCfg<'_>) -> NamedParts<'_> {
-        let perm = dense_values(&self.permutation);
+        let perm = self.permutation.ints().unwrap_or_default();
         let rank = perm.len() as u32;
         let mut results = vec![mlircontext::AffineExpr::Dim(0); perm.len()];
         for (i, &p) in perm.iter().enumerate() {
@@ -77,10 +77,3 @@ impl NamedStructured for Transpose {
     }
 }
 
-/// `array<i64: ..>` 的各个值
-fn dense_values(a: &Attribute<'_>) -> Vec<i64> {
-    match a {
-        Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
-        _ => Vec::new(),
-    }
-}

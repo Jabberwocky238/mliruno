@@ -110,7 +110,7 @@ pub(crate) fn tosa_equalize_ranks(rw: &mut Rewriter<'_, '_>, a: ValueId, b: Valu
 }
 
 fn ints_attr(a: &Attribute<'_>) -> Option<Vec<i64>> {
-    a.dense_values()
+    a.ints()
 }
 
 // ---------------------------------------------------------------- pad 并进池化 / 卷积
@@ -374,7 +374,7 @@ impl<'a> Rule<'a> for SelectNotPredicate {
 // ---------------------------------------------------------------- transpose
 
 fn perms(a: &Attribute<'_>) -> Option<Vec<i64>> {
-    a.dense_values()
+    a.ints()
 }
 
 struct ConsolidateTransposeOptimization;

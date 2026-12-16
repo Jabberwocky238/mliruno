@@ -416,7 +416,7 @@ fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
 
 pub(crate) fn cases(s: &cf::Switch) -> Vec<Case> {
     let values = case_values(s.case_values.as_ref(), s.case_destinations.len());
-    let sizes = s.case_operand_segments.dense_values().unwrap_or_default();
+    let sizes = s.case_operand_segments.ints().unwrap_or_default();
     let mut at = 0;
     let mut out = Vec::with_capacity(s.case_destinations.len());
     for (i, (&dest, value)) in s.case_destinations.iter().zip(values).enumerate() {

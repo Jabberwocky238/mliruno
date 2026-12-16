@@ -271,7 +271,7 @@ pub struct PowerOfTwoAlignment;
 
 impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (alignment,): (&Attribute<'static>,)) -> Result<(), String> {
-        match alignment.int_value().and_then(|v| u32::try_from(v).ok()) {
+        match alignment.as_i64().and_then(|v| u32::try_from(v).ok()) {
             Some(v) if !v.is_power_of_two() => Err(String::from("alignment must be power of 2")),
             _ => Ok(()),
         }
@@ -380,7 +380,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
         let Some((src_strides, src_offset)) = base.strides_and_offset() else {
             return Err(format!("base type '{base_ty}' is not strided"));
         };
-        let (offsets, sizes, strides) = (so.dense_values().unwrap_or_default(), ss.dense_values().unwrap_or_default(), st.dense_values().unwrap_or_default());
+        let (offsets, sizes, strides) = (so.ints().unwrap_or_default(), ss.ints().unwrap_or_default(), st.ints().unwrap_or_default());
         // 期望的结果类型（不降秩）
         let offset = offsets.iter().zip(&src_strides).fold(src_offset, |acc, (o, s)| sat_add(acc, sat_mul(*o, *s)));
         let target_strides: Vec<i64> = src_strides.iter().zip(&strides).map(|(a, b)| sat_mul(*a, *b)).collect();
@@ -429,7 +429,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
             return Err(format!("source element type ('{se}') does not match result element type ('{re}')"));
         }
         let show = |n: i64| if n == Dim::DYNAMIC { String::from("dynamic") } else { format!("{n}") };
-        let (offsets, sizes, strides) = (so.dense_values().unwrap_or_default(), ss.dense_values().unwrap_or_default(), st.dense_values().unwrap_or_default());
+        let (offsets, sizes, strides) = (so.ints().unwrap_or_default(), ss.ints().unwrap_or_default(), st.ints().unwrap_or_default());
         for (i, (&r, &e)) in res.dims().unwrap_or_default().iter().zip(&sizes).enumerate() {
             if r != Dim::DYNAMIC && r != e {
                 return Err(format!("expected result type with size = {} instead of {r} in dim = {i}", show(e)));
@@ -530,7 +530,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'stati
         if expected != *result {
             return Err(format!("expected expanded type to be '{expected}' but found '{result}'"));
         }
-        let statics = static_shape.dense_values().unwrap_or_default();
+        let statics = static_shape.ints().unwrap_or_default();
         if statics.len() != rd.len() {
             return Err(format!("expected number of static shape bounds to be equal to the output rank ({}) but found {} inputs instead", rd.len(), statics.len()));
         }

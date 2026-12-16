@@ -126,7 +126,7 @@ impl CfToLlvm {
         let flag_ty = self.types.convert(b.ssa.value(x.flag).ty());
         let value = b.cast_to(x.flag, &flag_ty, at);
         let default_operands = self.pass_to(b, x.default_destination, &x.default_operands, at);
-        let sizes = x.case_operand_segments.dense_values().unwrap_or_default();
+        let sizes = x.case_operand_segments.ints().unwrap_or_default();
         let mut case_operands = Vec::with_capacity(x.case_operands.len());
         let mut k = 0usize;
         for (i, &d) in x.case_destinations.iter().enumerate() {

@@ -123,7 +123,7 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
     let ssa = rw.ssa();
     let Some(count) = ssa.value(r.member_count).defining_op().and_then(|d| {
         let o = ssa.op(d);
-        o.get::<mlirformat::dialects::arith::Constant>().and_then(|c| c.value.int_value()).or_else(|| o.get::<llvm::ConstantOp>().and_then(|c| c.value.int_value()))
+        o.get::<mlirformat::dialects::arith::Constant>().and_then(|c| c.value.as_i64()).or_else(|| o.get::<llvm::ConstantOp>().and_then(|c| c.value.as_i64()))
     }) else {
         return false;
     };

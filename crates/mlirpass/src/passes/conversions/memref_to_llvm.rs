@@ -1306,7 +1306,7 @@ struct Lazy {
 
 impl Lazy {
     fn new(d: &mut Desc<'_, '_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Self {
-        let statics = statics.dense_values().unwrap_or_default();
+        let statics = statics.ints().unwrap_or_default();
         let mut dyn_it = dynamic.iter();
         let dynamic = statics.iter().map(|&s| if s == Dim::DYNAMIC { dyn_it.next().map(|&v| d.idx(v)) } else { None }).collect();
         Lazy { statics, dynamic }

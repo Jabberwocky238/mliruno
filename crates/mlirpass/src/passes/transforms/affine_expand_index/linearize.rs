@@ -25,7 +25,7 @@ impl<'a> Rule<'a> for LowerLinearize {
             return true;
         }
         let n = x.multi_index.len();
-        let statics = x.static_basis.dense_values().unwrap_or_default();
+        let statics = x.static_basis.ints().unwrap_or_default();
         let statics = if n == statics.len() { &statics[1..] } else { &statics[..] };
         let mut strides = b.strides(&x.dynamic_basis, statics, x.disjoint);
         for s in &mut strides {

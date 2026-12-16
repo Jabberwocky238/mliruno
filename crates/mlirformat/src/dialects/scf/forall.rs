@@ -39,7 +39,7 @@ fn filled(n: usize, v: i64) -> Attribute<'static> {
 /// 混合列表（静态值，`i64::MIN` 处依次取动态值）是否全为 `want`：动态值要是 `arith.constant want`
 fn all_const(ssa: &SsaCfg<'_>, statics: &Attribute<'_>, dynamic: &[ValueId], want: i64) -> bool {
     let mut d = dynamic.iter();
-    statics.dense_values().unwrap_or_default().into_iter().all(|v| {
+    statics.ints().unwrap_or_default().into_iter().all(|v| {
         if v != i64::MIN {
             return v == want;
         }
@@ -98,7 +98,7 @@ impl<'a> IRParse<'a> for ForallOp {
 impl IRPrint for ForallOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
-        let n = self.static_upper_bound.dense_values().map_or(0, |v| v.len());
+        let n = self.static_upper_bound.ints().map_or(0, |v| v.len());
         let (ivs, outs) = entry.split_at(n.min(entry.len()));
         let mut out = format!(" ({}", p.values(ivs));
         let list = |d: &[ValueId], s: &Attribute<'static>| p.index_list(d, s, "(", ")");

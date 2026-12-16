@@ -43,7 +43,7 @@ pub struct BranchWeights;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for BranchWeights {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (weights,): (&Option<Attribute<'static>>,)) -> Result<(), VerifyMsg> {
-        let Some(w) = weights.as_ref().and_then(Attribute::dense_values) else { return Ok(()) };
+        let Some(w) = weights.as_ref().and_then(Attribute::ints) else { return Ok(()) };
         if w.is_empty() {
             return Ok(());
         }

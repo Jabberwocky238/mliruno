@@ -159,7 +159,7 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         if read_map.results.is_empty() || !r.mask.is_empty() || super::transfer_out_of_bounds(&read_map, &r.in_bounds) {
             return false;
         }
-        let Some(perm) = t.permutation.dense_values().and_then(|vs| vs.iter().map(|&i| u32::try_from(i).ok()).collect::<Option<Vec<u32>>>()) else { return false };
+        let Some(perm) = t.permutation.ints().and_then(|vs| vs.iter().map(|&i| u32::try_from(i).ok()).collect::<Option<Vec<u32>>>()) else { return false };
         let pmap = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p)).collect() };
         let new_map = pmap.compose(&read_map);
         source = rw.create_value(&vector::TransferReadOp { permutation_map: Attribute::from(&new_map), vector: result_ty, ..r.clone() }, op);

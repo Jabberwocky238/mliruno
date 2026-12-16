@@ -156,7 +156,7 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
         }
         "llvm.insertvalue" => {
             let ins = ssa.op(op).get::<InsertValueOp>().ok_or("坏的 llvm.insertvalue")?;
-            let pos = ins.position.dense_values().ok_or("坏的 position")?;
+            let pos = ins.position.ints().ok_or("坏的 position")?;
             eval(ssa, ins.container, ty, at, bytes, relocs, layout)?;
             let (off, field) = field_at(ty, &pos, layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
             eval(ssa, ins.value, &field, at + off, bytes, relocs, layout)

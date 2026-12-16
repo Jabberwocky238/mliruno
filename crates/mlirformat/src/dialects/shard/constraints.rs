@@ -12,7 +12,7 @@ pub struct Grid;
 
 impl Constraint<(&Attribute<'static>,)> for Grid {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
-        let dims = shape.dense_values().unwrap_or_default();
+        let dims = shape.ints().unwrap_or_default();
         if dims.is_empty() {
             return Err(String::from("rank of grid is expected to be a positive integer").into());
         }
@@ -61,7 +61,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
             }
             seen.push(a);
         }
-        let len = |x: &Option<Attribute<'static>>| x.as_ref().and_then(Attribute::dense_values).map_or(0, |v| v.len());
+        let len = |x: &Option<Attribute<'static>>| x.as_ref().and_then(Attribute::ints).map_or(0, |v| v.len());
         let (halo, offsets) = (len(halo), len(offsets));
         if halo != 0 && offsets != 0 {
             return Err(String::from("halo sizes and shard offsets are mutually exclusive").into());

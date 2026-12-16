@@ -97,7 +97,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtractValue<X> {
         if Ty::of_xlen::<X::Ptr>(&r.res).is_none_or(|t| is_aggregate(&t)) {
             return false;
         }
-        let Some(pos) = r.position.dense_values() else { return false };
+        let Some(pos) = r.position.ints() else { return false };
         let Some(Some(x)) = leaf_value(rw.ssa(), r.container, &pos) else { return false };
         rw.replace(op, &[x]);
         true

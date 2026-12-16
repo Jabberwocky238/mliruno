@@ -15,7 +15,7 @@ pub struct Constant {
 impl Constant {
     /// 标量整数（或 index）常量的值，按有符号放进 `i64`（放不下为 `None`）
     pub fn as_i64(&self) -> Option<i64> {
-        i64::try_from(self.value.int_value()?).ok()
+        self.value.as_i64()
     }
 }
 

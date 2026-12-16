@@ -20,7 +20,7 @@ impl<'a> Rule<'a> for LowerDelinearize {
             rw.replace(op, &[linear]);
             return true;
         }
-        let statics = x.static_basis.dense_values().unwrap_or_default();
+        let statics = x.static_basis.ints().unwrap_or_default();
         let statics = if n == statics.len() { &statics[1..] } else { &statics[..] };
         let ty = rw.ssa().value(linear).ty().owned();
         let mut b = IndexBuilder::new(rw, op, ty);

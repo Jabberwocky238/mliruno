@@ -27,7 +27,7 @@ pub(super) fn register(t: &mut RuleTable) {
 /// 重排的维分组：`[[0, 1], [2]]`
 pub(super) fn groups(a: &Attribute<'_>) -> Option<Vec<Vec<usize>>> {
     let Attribute::Array(gs) = a else { return None };
-    gs.iter().map(|g| g.int_values()?.into_iter().map(|i| usize::try_from(i).ok()).collect()).collect()
+    gs.iter().map(|g| g.ints()?.into_iter().map(|i| usize::try_from(i).ok()).collect()).collect()
 }
 
 /// 维分组写回属性（与读入的一样，整数不带类型）

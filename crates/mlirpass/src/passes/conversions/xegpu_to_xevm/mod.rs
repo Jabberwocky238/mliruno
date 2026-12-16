@@ -169,7 +169,7 @@ enum Ofr {
 }
 
 fn mixed(statics: Option<&Attribute<'_>>, dynamic: &[ValueId]) -> Vec<Ofr> {
-    let Some(s) = statics.and_then(Attribute::dense_values) else { return dynamic.iter().map(|&v| Ofr::Value(v)).collect() };
+    let Some(s) = statics.and_then(Attribute::ints) else { return dynamic.iter().map(|&v| Ofr::Value(v)).collect() };
     let mut dy = dynamic.iter();
     s.into_iter().map(|x| if x == i64::MIN { dy.next().map_or(Ofr::Const(0), |&v| Ofr::Value(v)) } else { Ofr::Const(x) }).collect()
 }
@@ -268,7 +268,7 @@ impl Conv {
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
     fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &MemRefType<'_, '_>) -> Option<ValueId> {
         let shared = m.memory_space().is_some_and(|s| {
-            s.int_value() == Some(3) || {
+            s.as_i64() == Some(3) || {
                 let s = s.to_string();
                 s.contains("shared") || s.contains("workgroup")
             }

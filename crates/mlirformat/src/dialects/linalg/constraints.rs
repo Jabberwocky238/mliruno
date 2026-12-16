@@ -29,7 +29,7 @@ fn compatible(a: &[i64], b: &[i64]) -> bool {
 }
 
 fn int(a: &Attribute<'_>) -> Option<i64> {
-    a.int_value().and_then(|v| i64::try_from(v).ok())
+    a.as_i64()
 }
 
 /// `linalg.index`：父 op 实现 LinalgOp，维号小于它的循环数（`IndexOp::verify`）。循环数只对 `linalg.generic` 查（取 `iterator_types` 的个数）
@@ -123,14 +123,14 @@ fn pack_unpack(ssa: &SsaCfg<'_>, unpacked: ValueId, packed: ValueId, results: us
     if buffer && results != 0 {
         return Err(VerifyMsg::plain(format!("expected 0 results, got {results}")));
     }
-    let tiles = static_tiles.dense_values().unwrap_or_default();
+    let tiles = static_tiles.ints().unwrap_or_default();
     let _ = inner_tiles;
     if tiles.contains(&0) {
         return Err(VerifyMsg::plain("invalid zero tile factor"));
     }
     let rank = ushape.len();
-    let pos = inner_dims_pos.dense_values().unwrap_or_default();
-    let perm = outer_dims_perm.and_then(Attribute::dense_values).unwrap_or_default();
+    let pos = inner_dims_pos.ints().unwrap_or_default();
+    let perm = outer_dims_perm.and_then(Attribute::ints).unwrap_or_default();
     let invalid = |v: &[i64]| {
         let mut seen = v.to_vec();
         seen.sort_unstable();

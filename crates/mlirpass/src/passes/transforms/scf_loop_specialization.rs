@@ -136,7 +136,7 @@ fn outside(ssa: &SsaCfg<'_>, v: ValueId, lp: OpId) -> bool {
 /// `v` 是正的整数常量
 fn positive_const(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
     let Some(c) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<arith::Constant>()) else { return false };
-    c.value.int_value().is_some_and(|i| i > 0)
+    c.value.as_i64().is_some_and(|i| i > 0)
 }
 
 impl Pass for ForLoopRangeFolding {

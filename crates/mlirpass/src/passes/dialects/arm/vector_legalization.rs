@@ -486,7 +486,7 @@ impl<'a> Rule<'a> for FoldExtractFromSmeMask {
         if shape.iter().filter(|d| matches!(d, Dim::Scalable(_))).count() != 2 || cm.mask_dim_sizes.len() != 3 {
             return false;
         }
-        let pos = x.static_position.dense_values().unwrap_or_default();
+        let pos = x.static_position.ints().unwrap_or_default();
         if pos.len() != 1 {
             return false;
         }
@@ -535,7 +535,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
         if permutation(&read.permutation_map) != Some(true) {
             return false;
         }
-        let Some(perm) = t.permutation.dense_values() else { return false };
+        let Some(perm) = t.permutation.ints() else { return false };
         let perm: Vec<usize> = perm.iter().map(|&p| p as usize).collect();
         let Some(rshape) = read.vector.shape().map(<[Dim]>::to_vec) else { return false };
         let base_ty = rw.ssa().value(read.base).ty().clone().into_static();

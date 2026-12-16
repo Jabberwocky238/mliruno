@@ -11,7 +11,7 @@ use crate::{Constraint, SsaCfg};
 
 /// 整数数组（`array<i64: ..>` 或 `[1, 2]`）
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 fn opt_ints(a: &Option<Attribute<'_>>) -> Vec<i64> {
@@ -464,7 +464,7 @@ pub struct SplitHandle;
 
 impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Vec<Type<'static>>)> for SplitHandle {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (handle, overflow, results): (&ValueId, &Option<Attribute<'static>>, &Vec<Type<'static>>)) -> Result<(), String> {
-        if let Some(o) = overflow.as_ref().and_then(|a| a.int_value())
+        if let Some(o) = overflow.as_ref().and_then(|a| a.as_i64())
             && !(o >= 0 && (o as usize) < results.len())
         {
             return Err(String::from("overflow_result is not a valid result index"));

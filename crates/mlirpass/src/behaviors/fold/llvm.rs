@@ -49,7 +49,7 @@ fn positions(pos: &[i64]) -> Attribute<'static> {
 fn trace(ssa: &SsaCfg<'_>, mut c: ValueId, want: &[i64]) -> Option<Result<ValueId, (ValueId, Vec<i64>)>> {
     let mut want = want.to_vec();
     while let Some(ins) = ssa.value(c).defining::<llvm::InsertValueOp>() {
-        let at = ins.position.dense_values()?;
+        let at = ins.position.ints()?;
         if at == want {
             return Some(Ok(ins.value));
         }
@@ -71,7 +71,7 @@ impl<'a> Fold<'a> for llvm::ExtractValueOp {
         if ssa.value(self.container).defining::<llvm::ExtractValueOp>().is_some() {
             return None;
         }
-        let want = self.position.dense_values()?;
+        let want = self.position.ints()?;
         if let Some(Some(mut a)) = consts.first().map(|c| c.map(|a| a.clone().into_static())) {
             for &p in &want {
                 a = element_at(&a, usize::try_from(p).ok()?)?;
@@ -86,9 +86,9 @@ impl<'a> Fold<'a> for llvm::ExtractValueOp {
 
     /// 取自另一个 `extractvalue` 时并成一个；沿 `insertvalue` 链能跳过一段时改取更早的容器
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let want = self.position.dense_values()?;
+        let want = self.position.ints()?;
         if let Some(prev) = ssa.value(self.container).defining::<llvm::ExtractValueOp>() {
-            let mut pos = prev.position.dense_values()?;
+            let mut pos = prev.position.ints()?;
             pos.extend(want);
             return Some(Self { container: prev.container, position: positions(&pos), ..self.clone() });
         }
@@ -155,7 +155,7 @@ impl<'a> Fold<'a> for llvm::ICmpOp {
 /// 一个常量 0 下标、类型不变的 `getelementptr` 得基址；常量的动态下标原地挪进 `rawConstantIndices`（MLIR `GEPOp::fold`）
 impl<'a> Fold<'a> for llvm::GEPOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let raw = self.raw_constant_indices.dense_values()?;
+        let raw = self.raw_constant_indices.ints()?;
         if ssa.value(self.base).ty() != &self.res || raw.len() != 1 {
             return None;
         }
@@ -164,7 +164,7 @@ impl<'a> Fold<'a> for llvm::GEPOp {
     }
 
     fn fold_in_place(&self, _: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let mut raw = self.raw_constant_indices.dense_values()?;
+        let mut raw = self.raw_constant_indices.ints()?;
         let mut dynamic = Vec::new();
         let mut k = 0;
         let mut changed = false;
@@ -194,7 +194,7 @@ const GEP_DYNAMIC: i64 = i32::MIN as i64;
 impl<'a> Fold<'a> for llvm::ShuffleVectorOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let one = VectorType::try_from(ssa.value(self.v1).ty()).is_ok_and(|v| v.shape().is_some_and(|d| d == [Dim::Static(1)]));
-        (one && self.mask.dense_values()? == [0]).then(|| alloc::vec![Folded::Value(self.v1)])
+        (one && self.mask.ints()? == [0]).then(|| alloc::vec![Folded::Value(self.v1)])
     }
 }
 

@@ -54,7 +54,7 @@ fn mangle(t: &Type<'_>) -> Option<String> {
             }
             out.push_str(&mangle(&s.elem)?);
             if let Some(space) = s.memory_space() {
-                out.push_str(&alloc::format!("as{}", space.int_value()?));
+                out.push_str(&alloc::format!("as{}", space.as_i64()?));
             }
             Some(out)
         }

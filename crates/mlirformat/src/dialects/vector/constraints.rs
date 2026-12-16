@@ -20,7 +20,7 @@ fn rank(ty: &Type<'_>) -> Option<usize> {
 }
 
 fn statics(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// 上游 `isValidPositiveIndexOrPoison`（毒值下标为 -1）

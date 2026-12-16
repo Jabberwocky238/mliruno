@@ -88,7 +88,7 @@ impl<'a> Rule<'a> for CmpXchg {
         let eq = e.setcc(f, EQ);
         for u in users {
             let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-            let v = match x.position.dense_values().and_then(|p| p.first().copied()) {
+            let v = match x.position.ints().and_then(|p| p.first().copied()) {
                 Some(0) => old,
                 Some(1) => eq,
                 _ => continue,

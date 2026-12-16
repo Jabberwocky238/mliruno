@@ -44,7 +44,7 @@ impl State {
 }
 
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 fn drop_inst(a: &Option<Attribute<'static>>) -> Option<Attribute<'static>> {

@@ -258,7 +258,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>)> for IndexedAccess {
 
 /// `static_*` 稠密数组属性的值（不是时为空）
 fn statics(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// 上游 `verifyOffsetSizeAndStrideOp`：`max` 是 offsets / sizes / strides 各自的个数（`getArrayAttrMaxRanks`）
@@ -368,7 +368,7 @@ pub(crate) fn reassociation(a: &Attribute<'_>) -> Vec<Vec<i64>> {
     groups
         .iter()
         .map(|g| match g {
-            Attribute::Array(xs) => xs.iter().filter_map(|x| x.int_value().and_then(|v| i64::try_from(v).ok())).collect(),
+            Attribute::Array(xs) => xs.iter().filter_map(|x| x.as_i64()).collect(),
             _ => Vec::new(),
         })
         .collect()

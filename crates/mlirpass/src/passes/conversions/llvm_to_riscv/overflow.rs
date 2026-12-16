@@ -117,7 +117,7 @@ fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: Va
     };
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        match x.position.dense_values().as_deref() {
+        match x.position.ints().as_deref() {
             Some([0]) => Cast::replace(e.rw, u, &[v]),
             Some([1]) => Cast::replace(e.rw, u, &[flag]),
             _ => {}
@@ -168,7 +168,7 @@ fn with_overflow_wide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lh
     };
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        match x.position.dense_values().as_deref() {
+        match x.position.ints().as_deref() {
             Some([0]) => Cast::replace_many(e.rw, u, &[lo, hi]),
             Some([1]) => Cast::replace(e.rw, u, &[flag]),
             _ => {}
@@ -213,7 +213,7 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
         };
         for u in users {
             let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-            match x.position.dense_values().as_deref() {
+            match x.position.ints().as_deref() {
                 Some([0]) => Cast::replace_many(rw, u, &v),
                 Some([1]) => Cast::replace(rw, u, &[flag]),
                 _ => {}

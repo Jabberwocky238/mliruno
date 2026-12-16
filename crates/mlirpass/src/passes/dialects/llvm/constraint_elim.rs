@@ -220,7 +220,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         let neg = |w: ValueId| -> Option<i128> {
             let d = ssa.value(w).defining_op()?;
             let c = ssa.op(d).get::<llvm::ConstantOp>()?;
-            let n = c.value.int_value()?;
+            let n = c.value.int_at(&mlircontext::Type::int(128)).map(mlircontext::ApInt::signed)?;
             (n < 0).then_some(n)
         };
         for (x, c) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
@@ -573,7 +573,7 @@ fn edge_args(ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::Bloc
 /// `v` 是 `add x, c`（c 为常量）时的（x, c）
 fn add_const(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, i128)> {
     let a = ssa.value(v).defining::<llvm::AddOp>()?;
-    let c = |w: ValueId| -> Option<i128> { ssa.value(w).defining::<llvm::ConstantOp>()?.value.int_value().map(i128::from) };
+    let c = |w: ValueId| -> Option<i128> { ssa.value(w).defining::<llvm::ConstantOp>()?.value.int_at(&mlircontext::Type::int(128)).map(mlircontext::ApInt::signed) };
     c(a.rhs).map(|k| (a.lhs, k)).or_else(|| c(a.lhs).map(|k| (a.rhs, k)))
 }
 

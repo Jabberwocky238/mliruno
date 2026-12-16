@@ -153,7 +153,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         if map.results.is_empty() || !read.mask.is_empty() || out_of_bounds(&map, &read.in_bounds) {
             return false;
         }
-        let Some(perm) = t.permutation.dense_values().or_else(|| t.permutation.int_values()) else { return false };
+        let Some(perm) = t.permutation.ints() else { return false };
         let pm = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
         let new_map = pm.compose(&map);
         let mut v = rw.create_value(&vector::TransferReadOp { vector: result_ty, permutation_map: Attribute::from(&new_map), ..read.clone() }, op);

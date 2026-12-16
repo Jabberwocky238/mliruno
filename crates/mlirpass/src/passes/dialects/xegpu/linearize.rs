@@ -84,7 +84,7 @@ fn flat(ty: &Type<'_>) -> Type<'static> {
 }
 
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// 本 pass 建的 `shape_cast`：(原值, 一维值) 的缓存与建过的 op（最后删掉没用上的）

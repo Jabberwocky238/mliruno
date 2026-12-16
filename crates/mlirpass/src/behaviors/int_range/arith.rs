@@ -67,7 +67,7 @@ impl<'a> InferIntRange<'a> for arith::Constant {
         }
         let r = match &self.value {
             Attribute::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            Attribute::Int { .. } => self.value.int_value().map(|v| ConstantIntRanges::constant(ApInt::new(w, v))),
+            Attribute::Int { .. } => self.value.int_at(&mlircontext::Type::int(w)).map(ConstantIntRanges::constant),
             a => Const::elements_attr(a).and_then(|c| {
                 let n = if c.is_splat() { 1 } else { c.values.len() };
                 let mut out: Option<ConstantIntRanges> = None;

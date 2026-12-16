@@ -581,7 +581,7 @@ fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::Land
     let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+        let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
         let Some(&p) = parts.get(i as usize) else { continue };
         Cast::replace(e.rw, u, &[p]);
     }
@@ -611,7 +611,7 @@ fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, mut v: ValueId) -> Opt
             return Some(p);
         }
         let iv = rw.ssa().value(v).defining::<llvm::InsertValueOp>()?;
-        if iv.position.dense_values().and_then(|p| p.first().copied()) == Some(0) {
+        if iv.position.ints().and_then(|p| p.first().copied()) == Some(0) {
             return Emit::<X>::new(rw, op).get(iv.value);
         }
         v = iv.container;

@@ -24,6 +24,19 @@ impl Attribute<'_> {
         self.int().ok()
     }
 
+    /// 整数列表：`[1, 2]`（整数属性的数组，各元素按 [`Self::as_i64`]）或稠密数组 `array<i64: 1, 2>`（按元素类型读，
+    /// `i1` 的 `true` 为 1）；任一元素读不出时整体为 `None`（不把读不出的元素当 0、也不丢掉它）
+    pub fn ints(&self) -> Option<Vec<i64>> {
+        match self {
+            Attribute::Array(xs) => xs.iter().map(Attribute::as_i64).collect(),
+            Attribute::DenseArray { ty, .. } => {
+                let bool_like = matches!(ty.int_width(), Some((1, _)));
+                self.dense_ints()?.into_iter().map(|x| if bool_like { Some(x.unsigned() as i64) } else { x.as_i64() }).collect()
+            }
+            _ => None,
+        }
+    }
+
     /// 按属性自带的类型读出的整数值（`5 : i32` 按 `i32`；`true` / `false` 按 `i1`）；没有自带类型时为 `None`
     pub fn int_own(&self) -> Option<ApInt> {
         self.int_at(&self.own_type()?)

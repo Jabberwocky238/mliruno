@@ -184,7 +184,7 @@ fn hints(l1: &Option<Attribute<'_>>, l2: &Option<Attribute<'_>>, l3: &Option<Att
 
 /// 偏移个数（动态值 + 静态数组）
 fn offsets_len(offsets: &[ValueId], consts: &Attribute<'_>) -> usize {
-    let s = consts.dense_values().unwrap_or_default();
+    let s = consts.ints().unwrap_or_default();
     if s.is_empty() { offsets.len() } else { s.len() }
 }
 
@@ -196,7 +196,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'stat
         let Some(t) = tdesc(td) else { return Ok(()) };
         let src = ssa.value(*source).ty();
         let memref = src.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef);
-        let n = |vs: &Vec<ValueId>, c: &Option<Attribute<'static>>| c.as_ref().and_then(Attribute::dense_values).map_or(vs.len(), |v| v.len().max(vs.len()));
+        let n = |vs: &Vec<ValueId>, c: &Option<Attribute<'static>>| c.as_ref().and_then(Attribute::ints).map_or(vs.len(), |v| v.len().max(vs.len()));
         // 没给大小 / 步长时取 memref 的
         let (sizes, strs) = if memref && n(shape, cshape) == 0 {
             let r = src.dims().unwrap_or_default().len();
@@ -205,7 +205,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'stat
             (n(shape, cshape), n(strides, cstrides))
         };
         let src_space = match src.shaped() {
-            Some(s) if s.kind == ShapedKind::MemRef => mlircontext::MemRefType::try_from(src).ok().and_then(|m| m.memory_space().and_then(|a| a.int_value())).map_or(0, |v| v as i64),
+            Some(s) if s.kind == ShapedKind::MemRef => mlircontext::MemRefType::try_from(src).ok().and_then(|m| m.memory_space().and_then(|a| a.as_i64())).map_or(0, |v| v as i64),
             _ => 0,
         };
         if src_space != t.memory_space {
@@ -275,7 +275,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &bool, &Option<At
             return Ok(());
         }
         let mut ts = t.shape.clone();
-        if let Some(tr) = transpose.as_ref().and_then(Attribute::dense_values)
+        if let Some(tr) = transpose.as_ref().and_then(Attribute::ints)
             && tr.iter().all(|&s| (s as usize) < ts.len())
         {
             ts = tr.iter().map(|&s| t.shape[s as usize]).collect();
@@ -376,7 +376,7 @@ impl Constraint<(&ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attrib
 
 /// 上游 `isValidContiguity`
 fn contiguity(c: &Option<Attribute<'_>>, offsets: &Type<'_>) -> Result<(), crate::VerifyMsg> {
-    let Some(c) = c.as_ref().and_then(|a| a.int_value()) else { return Ok(()) };
+    let Some(c) = c.as_ref().and_then(|a| a.as_i64()) else { return Ok(()) };
     if !is_vector(offsets) {
         return Err(VerifyMsg::plain(String::from("contiguity requires vector offsets (one per lane).")));
     }
@@ -439,7 +439,7 @@ fn gather_scatter(offsets: &Type<'_>, mask: &Type<'_>, value: &Type<'_>, chunk: 
 /// `xegpu.load` / `xegpu.store`：`LoadGatherOp::verify` / `StoreScatterOp::verify` 共用
 fn gather(ssa: &SsaCfg<'_>, mem: ValueId, offsets: ValueId, mask: ValueId, value: &Type<'_>, chunk: &Option<Attribute<'_>>, hs: (&Option<Attribute<'_>>, &Option<Attribute<'_>>, &Option<Attribute<'_>>), read: bool, layout: &Option<Attribute<'_>>, cont: &Option<Attribute<'_>>) -> Result<(), crate::VerifyMsg> {
     hints(hs.0, hs.1, hs.2, read)?;
-    let chunk = chunk.as_ref().and_then(|a| a.int_value()).map_or(1, |v| v as i64);
+    let chunk = chunk.as_ref().and_then(|a| a.as_i64()).map_or(1, |v| v as i64);
     let m = ssa.value(mem).ty();
     if m.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef) && value.element_type() != m.element_type() {
         return Err(VerifyMsg::plain(String::from("Value should have the same element type as MemRef.")));
@@ -869,7 +869,7 @@ pub struct XeGPU_SlmMemRef;
 impl crate::TypeConstraint for XeGPU_SlmMemRef {
     fn holds(ty: &Type<'_>) -> bool {
         let Some(r) = memref_rank(ty) else { return false };
-        let space = mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.memory_space().and_then(|a| a.int_value()));
+        let space = mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.memory_space().and_then(|a| a.as_i64()));
         (r == 1 || r == 2) && space == Some(3) && ty.dims().is_some_and(|d| d.iter().all(|&x| x >= 0)) && scalar(ty.element_type())
     }
 

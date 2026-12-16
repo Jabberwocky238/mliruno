@@ -434,7 +434,7 @@ pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> 
     let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
     loop {
         if let Some(ins) = rw.ssa().value(v).defining::<llvm::InsertValueOp>() {
-            let pos = ins.position.dense_values()?;
+            let pos = ins.position.ints()?;
             let [i] = pos[..] else { return None };
             let slot = fields.get_mut(usize::try_from(i).ok()?)?;
             if slot.is_none() {
@@ -457,7 +457,7 @@ pub(super) fn leaf_value(ssa: &SsaCfg<'_>, mut v: ValueId, mut path: &[i64]) -> 
             return Some(Some(v));
         }
         if let Some(ins) = ssa.value(v).defining::<llvm::InsertValueOp>() {
-            let pos = ins.position.dense_values()?;
+            let pos = ins.position.ints()?;
             if path.starts_with(&pos) {
                 v = ins.value;
                 path = &path[pos.len()..];

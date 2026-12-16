@@ -59,7 +59,7 @@ impl From<IndexCmpPredicate> for CmpPred {
 
 impl<'a> InferIntRange<'a> for index::ConstantOp {
     fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![self.value.int_value().map(|v| ConstantIntRanges::constant(ApInt::new(INDEX_MAX_WIDTH, v)))]
+        vec![self.value.int_at(&mlircontext::Type::int(INDEX_MAX_WIDTH)).map(ConstantIntRanges::constant)]
     }
 }
 

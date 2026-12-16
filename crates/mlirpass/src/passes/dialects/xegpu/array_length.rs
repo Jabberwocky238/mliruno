@@ -14,7 +14,7 @@ const SUBGROUP_SIZE: i64 = 16;
 
 /// `load_nd` 带非恒等转置
 fn transposing(l: &xegpu::LoadNdOp) -> bool {
-    l.transpose.as_ref().and_then(Attribute::dense_values).is_some_and(|p| p != [0, 1])
+    l.transpose.as_ref().and_then(Attribute::ints).is_some_and(|p| p != [0, 1])
 }
 
 /// lane 布局是转置的（`[n, 1]`，n ≠ 1）：留给转置窥孔
@@ -88,7 +88,7 @@ impl<'a> Rule<'a> for UpdateExtractStridedSlice {
         if td.array_length() <= 1 || td.shape.len() != 2 {
             return false;
         }
-        let (Some(offsets), Some(sizes), Some(strides)) = (s.offsets.int_values(), s.sizes.int_values(), s.strides.int_values()) else { return false };
+        let (Some(offsets), Some(sizes), Some(strides)) = (s.offsets.ints(), s.sizes.ints(), s.strides.ints()) else { return false };
         if offsets.len() != 2 || sizes.len() != 2 || strides.len() != 2 {
             return false;
         }

@@ -57,7 +57,7 @@ const POISON_INDEX: i64 = -1;
 /// `ConstantMaskOp::fold`：全满 → 全真 splat；全 0 → 全假 splat；0 维看唯一的界是否为 1
 impl<'a> Fold<'a> for vector::ConstantMaskOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let bounds = self.mask_dim_sizes.dense_values()?;
+        let bounds = self.mask_dim_sizes.ints()?;
         let shape = self.result.dims()?;
         if shape.is_empty() {
             return filled(bool_scalar(*bounds.first()? == 1), &self.result);
@@ -102,7 +102,7 @@ fn fold_constant_indices(statics: &[i64], dynamics: &[ValueId], c: &[Option<&Att
 /// `InsertOp::fold`
 impl<'a> Fold<'a> for vector::InsertOp {
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let stat = self.static_position.dense_values()?;
+        let stat = self.static_position.ints()?;
         // `insert %v, %d [] : T into T` → `%v`
         if stat.is_empty() && *ssa.value(self.value_to_store).ty() == self.result {
             return value(self.value_to_store);
@@ -149,7 +149,7 @@ impl<'a> Fold<'a> for vector::InsertOp {
     /// 原地：常量的动态下标并进静态下标（`extractInsertFoldConstantOp`）；目标是同一位置的 `insert` 时
     /// 改插进它的目标（`foldInsertUseChain`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let stat = self.static_position.dense_values()?;
+        let stat = self.static_position.ints()?;
         let shape = self.result.dims()?;
         let mut new = self.clone();
         let mut changed = false;
@@ -188,7 +188,7 @@ fn broadcast_like_input(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
 /// `from_elements` 的标量）；改写位置的几条在 `fold_in_place`
 impl<'a> Fold<'a> for vector::ExtractOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let stat = self.static_position.dense_values()?;
+        let stat = self.static_position.ints()?;
         let src_ty = ssa.value(self.source).ty();
         if stat.is_empty() && *src_ty == self.result {
             return value(self.source);
@@ -258,7 +258,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
     /// 原地：常量的动态下标并进静态下标；`extract(extract(x))` 合成一次（全静态时）；
     /// `extract(broadcast(x))` 改从 `x` 取（MLIR `foldExtractFromBroadcast` 的第二种）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let stat = self.static_position.dense_values()?;
+        let stat = self.static_position.ints()?;
         let shape = ssa.value(self.source).ty().dims()?;
         let mut new = self.clone();
         let mut changed = false;
@@ -267,7 +267,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
             new.dynamic_position = rest;
             changed = true;
         }
-        let stat = new.static_position.dense_values()?;
+        let stat = new.static_position.ints()?;
         // `foldExtractOpFromExtractChain`
         if new.dynamic_position.is_empty() && def::<vector::ExtractOp>(ssa, new.source).is_some() {
             let mut global = stat.clone();
@@ -278,7 +278,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
                     ok = false;
                     break;
                 }
-                let mut pos = inner.static_position.dense_values()?;
+                let mut pos = inner.static_position.ints()?;
                 pos.extend(global);
                 global = pos;
                 src = inner.source;
@@ -344,7 +344,7 @@ fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos
     if src.is_empty() || !unit_strides(&s.strides) {
         return None;
     }
-    let mut offsets = s.offsets.int_values()?;
+    let mut offsets = s.offsets.ints()?;
     while let Some(&last) = offsets.last() {
         let i = offsets.len() - 1;
         if last != 0 || dst[i] != src[i] {
@@ -372,7 +372,7 @@ fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp
             return None;
         }
         let diff = dst.len() - src.len();
-        let offsets = ins.offsets.int_values()?;
+        let offsets = ins.offsets.ints()?;
         let mut diffs = Vec::new();
         let mut disjoint = false;
         for (d, &p) in pos.iter().enumerate() {
@@ -420,7 +420,7 @@ fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i
     loop {
         let Some(d) = ssa.value(v).defining_op() else { break };
         if let Some(t) = ssa.op(d).get::<vector::TransposeOp>() {
-            let perm = t.permutation.dense_values()?;
+            let perm = t.permutation.ints()?;
             let mut new = alloc::vec![0; pos.len()];
             for (i, &p) in perm.iter().enumerate() {
                 *new.get_mut(usize::try_from(p).ok()?)? = *pos.get(i)?;
@@ -430,7 +430,7 @@ fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i
             continue;
         }
         let Some(ins) = ssa.op(d).get::<vector::InsertOp>() else { break };
-        let ipos = ins.static_position.dense_values()?;
+        let ipos = ins.static_position.ints()?;
         let ins_static = ins.dynamic_position.is_empty();
         if ins_static && ipos[..] == pos[..erank] {
             return (pos[erank..] == sentinels[..]).then_some(Chain::Value(ins.value_to_store));
@@ -491,7 +491,7 @@ fn extract_from_shuffle<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]
         return None;
     }
     let n = *ssa.value(sh.v1).ty().dims()?.first()?;
-    let idx = *sh.mask.dense_values()?.get(usize::try_from(*pos.first()?).ok()?)?;
+    let idx = *sh.mask.ints()?.get(usize::try_from(*pos.first()?).ok()?)?;
     let (source, p) = if idx < n { (sh.v1, idx) } else { (sh.v2, idx - n) };
     Some(vector::ExtractOp { source, static_position: Attribute::dense_i64(&[p]), ..e.clone() })
 }
@@ -509,7 +509,7 @@ impl<'a> Fold<'a> for vector::Shuffle {
         if t1.is_empty() {
             return None;
         }
-        let mask = self.mask.dense_values()?;
+        let mask = self.mask.ints()?;
         let step = |start: i64, n: i64| mask.len() as i64 == n && mask.iter().enumerate().all(|(i, &m)| m == start + i as i64);
         if step(0, t1[0]) {
             return value(self.v1);
@@ -543,7 +543,7 @@ impl<'a> Fold<'a> for vector::Shuffle {
     /// 是 poison 的操作数：mask 里指向它的下标改成 poison 下标。MLIR `foldShufflePoisonOperandToMask`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let n = *ssa.value(self.v1).ty().dims()?.first()?;
-        let mask = fold_in_place_poison_mask(c, &self.mask.dense_values()?, n)?;
+        let mask = fold_in_place_poison_mask(c, &self.mask.ints()?, n)?;
         Some(Self { mask: Attribute::dense_i64(&mask), ..self.clone() })
     }
 }
@@ -631,7 +631,7 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
 /// `MultiDimReductionOp::fold`：没有归约的维时就是源
 impl<'a> Fold<'a> for vector::MultiDimReductionOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        self.reduction_dims.dense_values()?.is_empty().then(|| value(self.source))?
+        self.reduction_dims.ints()?.is_empty().then(|| value(self.source))?
     }
 }
 
@@ -703,7 +703,7 @@ impl<'a> Fold<'a> for vector::TransposeOp {
             return poisoned_attr();
         }
         let src = ssa.value(self.vector).ty();
-        if *src == self.result && order_preserving(&self.permutation.dense_values()?, src) {
+        if *src == self.result && order_preserving(&self.permutation.ints()?, src) {
             return value(self.vector);
         }
         None
@@ -745,13 +745,13 @@ impl<'a> Fold<'a> for vector::ShapeCastOp {
             return Some(Self { source: sc.source, ..self.clone() });
         }
         let t = ssa.op(d).get::<vector::TransposeOp>()?;
-        order_preserving(&t.permutation.dense_values()?, ssa.value(t.vector).ty()).then(|| Self { source: t.vector, ..self.clone() })
+        order_preserving(&t.permutation.ints()?, ssa.value(t.vector).ty()).then(|| Self { source: t.vector, ..self.clone() })
     }
 }
 
 /// 步长都是 1
 fn unit_strides(strides: &Attribute<'_>) -> bool {
-    strides.int_values().is_some_and(|s| s.iter().all(|&x| x == 1))
+    strides.ints().is_some_and(|s| s.iter().all(|&x| x == 1))
 }
 
 /// `ExtractStridedSliceOp::fold`：同类型取源；splat 常量；非 splat 常量（步长全 1）逐元素取出。插入链在 `fold_in_place`
@@ -773,7 +773,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
         if slice.contains(&0) || k.values.len() as i64 != shape.iter().product::<i64>() {
             return None;
         }
-        let mut offsets = self.offsets.int_values()?;
+        let mut offsets = self.offsets.ints()?;
         offsets.resize(shape.len(), 0);
         // 按字典序枚举切片里的位置，线性化后取源元素（MLIR `foldExtractStridedSliceNonSplatConstant`）
         let mut values = Vec::with_capacity(slice.iter().product::<i64>().max(0) as usize);
@@ -800,14 +800,14 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
     /// （跳过与取出块不相交的插入；部分重叠则不动）。MLIR `foldExtractStridedOpFromInsertChain`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let rank = ssa.value(self.source).ty().dims()?.len();
-        let (offsets, strides, sizes) = (self.offsets.int_values()?, self.strides.int_values()?, self.sizes.int_values()?);
+        let (offsets, strides, sizes) = (self.offsets.ints()?, self.strides.ints()?, self.sizes.ints()?);
         let mut ins = ssa.op(ssa.value(self.source).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
         loop {
             let ins_shape = ssa.value(ins.value_to_store).ty().dims()?;
             if ins_shape.len() != rank {
                 return None;
             }
-            let (ins_offsets, ins_strides) = (ins.offsets.int_values()?, ins.strides.int_values()?);
+            let (ins_offsets, ins_strides) = (ins.offsets.ints()?, ins.strides.ints()?);
             if offsets.len() > ins_offsets.len() {
                 return None;
             }
@@ -840,7 +840,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
 /// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
 pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<bool> {
     if let Some(cm) = def::<vector::ConstantMaskOp>(ssa, m) {
-        let (b, shape) = (cm.mask_dim_sizes.dense_values()?, cm.result.dims()?);
+        let (b, shape) = (cm.mask_dim_sizes.ints()?, cm.result.dims()?);
         if b.iter().zip(&shape).all(|(b, d)| b >= d) {
             return Some(true);
         }

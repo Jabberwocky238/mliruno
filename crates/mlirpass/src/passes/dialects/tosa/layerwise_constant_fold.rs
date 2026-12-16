@@ -116,7 +116,7 @@ impl<'a> Rule<'a> for FoldTranspose {
         if !one_use(rw, t.input1) {
             return false;
         }
-        let Some(perms) = t.perms.dense_values() else { return false };
+        let Some(perms) = t.perms.ints() else { return false };
         let in_shape = rw.ssa().value(t.input1).ty().dims().unwrap_or_default();
         let n: i64 = in_shape.iter().product();
         if input.is_splat() || n == 0 {

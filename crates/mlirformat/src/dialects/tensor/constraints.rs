@@ -28,7 +28,7 @@ fn encoding<'a>(ty: &Type<'a>) -> Vec<Attribute<'a>> {
 }
 
 fn statics(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// `tensor.extract`：下标个数等于秩
@@ -123,7 +123,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat
         if ins.iter().any(|(t, _)| t.element_type() != result.element_type()) {
             return Err(String::from("inputs and result element type must match"));
         }
-        let dim = dim.int_value().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX);
+        let dim = dim.as_i64().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX);
         if dim >= rd.len() {
             return Err(String::from("concatenation dim must be less than the tensor rank"));
         }
@@ -346,7 +346,7 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &
             return Err(String::from("expected InParallelOpInterface parent"));
         };
         if let Some(forall) = ssa.op(parent).parent_op().and_then(|f| ssa.op(f).get::<scf::ForallOp>()) {
-            let rank = forall.static_step.dense_values().map_or(0, |v| v.len());
+            let rank = forall.static_step.ints().map_or(0, |v| v.len());
             let body = ssa.region(forall.region).blocks().first().map_or(&[][..], |b| ssa.block(*b).args());
             if !body.get(rank..).is_some_and(|outs| outs.contains(dest)) {
                 return Err(String::from("may only insert into an output block argument"));

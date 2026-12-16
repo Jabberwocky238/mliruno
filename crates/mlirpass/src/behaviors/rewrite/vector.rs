@@ -127,8 +127,8 @@ impl<'a> Rule<'a> for CreateMaskFolder {
 
 /// `extract_strided_slice` 的（偏移，大小），步长不全为 1 时 `None`（MLIR `hasNonUnitStrides`）
 fn unit_slice(r: &vector::ExtractStridedSliceOp) -> Option<(Vec<i64>, Vec<i64>)> {
-    r.strides.int_values()?.iter().all(|&s| s == 1).then_some(())?;
-    Some((r.offsets.int_values()?, r.sizes.int_values()?))
+    r.strides.ints()?.iter().all(|&s| s == 1).then_some(())?;
+    Some((r.offsets.ints()?, r.sizes.ints()?))
 }
 
 
@@ -207,7 +207,7 @@ impl<'a> Rule<'a> for StridedSliceConstantMaskFolder {
 
     fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = rw.ssa().value(r.source).defining::<vector::ConstantMaskOp>() else { return false };
-        let (Some((offsets, sizes)), Some(bounds)) = (unit_slice(r), mask.mask_dim_sizes.dense_values()) else { return false };
+        let (Some((offsets, sizes)), Some(bounds)) = (unit_slice(r), mask.mask_dim_sizes.ints()) else { return false };
         let mut dims: Vec<i64> = bounds.iter().zip(offsets.iter().zip(&sizes)).map(|(&b, (&o, &s))| ((o + s).min(b) - o).max(0)).collect();
         dims.extend_from_slice(&bounds[dims.len()..]);
         if dims.contains(&0) {
@@ -232,7 +232,7 @@ impl<'a> Rule<'a> for StridedSliceBroadcast {
         let needs_slice = src_dims.iter().enumerate().any(|(i, &d)| d != 1 && d != dst_dims[i + diff]);
         let mut source = b.source;
         if needs_slice {
-            let (Some(offsets), Some(sizes), Some(strides)) = (r.offsets.int_values(), r.sizes.int_values(), r.strides.int_values()) else { return false };
+            let (Some(offsets), Some(sizes), Some(strides)) = (r.offsets.ints(), r.sizes.ints(), r.strides.ints()) else { return false };
             let drop = |v: &[i64]| v[diff.min(v.len())..].to_vec();
             let (mut offsets, mut sizes, strides) = (drop(&offsets), drop(&sizes), drop(&strides));
             for (i, &d) in src_dims.iter().enumerate() {
@@ -333,7 +333,7 @@ impl<'a> Rule<'a> for FoldInsertStridedSliceOfExtract {
 
     fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.value_to_store).defining::<vector::ExtractStridedSliceOp>() else { return false };
-        if e.source != r.dest || e.strides.int_values() != r.strides.int_values() || e.offsets.int_values() != r.offsets.int_values() {
+        if e.source != r.dest || e.strides.ints() != r.strides.ints() || e.offsets.ints() != r.offsets.ints() {
             return false;
         }
         rw.replace(op, &[r.dest]);
@@ -362,7 +362,7 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
             return false;
         }
         let (Ok(dk), Ok(sk)) = (Const::try_from(&da), Const::try_from(&sa)) else { return false };
-        let (Some(offsets), Some(strides)) = (r.offsets.int_values(), r.strides.int_values()) else { return false };
+        let (Some(offsets), Some(strides)) = (r.offsets.ints(), r.strides.ints()) else { return false };
         if !dk.elements || !sk.elements || strides.iter().any(|&s| s != 1) {
             return false;
         }
@@ -428,7 +428,7 @@ impl<'a> Rule<'a> for ShuffleInterleave {
         if t1 != t2 || (n1 * 2) as i64 != res[0] {
             return false;
         }
-        let Some(mask) = r.mask.dense_values() else { return false };
+        let Some(mask) = r.mask.ints() else { return false };
         let half = res[0] / 2;
         if (0..half).any(|i| mask[2 * i as usize] != i || mask[2 * i as usize + 1] != half + i) {
             return false;
@@ -448,7 +448,7 @@ impl<'a> Rule<'a> for Canonicalize0DShuffleOp {
         if rw.ssa().value(r.v1).ty().dims().is_none_or(|d| !d.is_empty()) {
             return false;
         }
-        let Some(mask) = r.mask.dense_values() else { return false };
+        let Some(mask) = r.mask.ints() else { return false };
         if mask.len() != 1 {
             return false;
         }
@@ -465,7 +465,7 @@ impl<'a> Rule<'a> for FoldUnusedShuffleOperand {
     type Root = vector::Shuffle;
 
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(mask) = r.mask.dense_values() else { return false };
+        let Some(mask) = r.mask.ints() else { return false };
         if mask.iter().all(|&m| m == -1) {
             rw.replace_with(op, &ub::PoisonOp { result: r.vector.clone(), ..Default::default() });
             return true;
@@ -573,7 +573,7 @@ impl<'a> Rule<'a> for ExtractOpFromCreateMask {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = rw.ssa().value(r.source).defining::<vector::CreateMaskOp>() else { return false };
-        let (Some(pos), Some(shape)) = (r.static_position.dense_values(), mask.result.dims()) else { return false };
+        let (Some(pos), Some(shape)) = (r.static_position.ints(), mask.result.dims()) else { return false };
         if r.result.shaped().is_none() {
             return false;
         }
@@ -613,7 +613,7 @@ impl<'a> Rule<'a> for ExtractOpFromConstantMask {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = rw.ssa().value(r.source).defining::<vector::ConstantMaskOp>() else { return false };
-        let (Some(pos), Some(bounds), Some(shape)) = (r.static_position.dense_values(), mask.mask_dim_sizes.dense_values(), mask.result.dims()) else { return false };
+        let (Some(pos), Some(bounds), Some(shape)) = (r.static_position.ints(), mask.mask_dim_sizes.ints(), mask.result.dims()) else { return false };
         for (i, &p) in pos.iter().enumerate() {
             if p == i64::MIN {
                 if bounds[i] == shape[i] {
@@ -645,7 +645,7 @@ impl<'a> Rule<'a> for ExtractToShapeCast {
         if r.result.shaped().is_none() || rw.ssa().value(r.source).ty().element_count() != r.result.element_count() {
             return false;
         }
-        if !r.dynamic_position.is_empty() || !r.static_position.dense_values().is_some_and(|p| p.iter().all(|&x| x == 0)) {
+        if !r.dynamic_position.is_empty() || !r.static_position.ints().is_some_and(|p| p.iter().all(|&x| x == 0)) {
             return false;
         }
         rw.replace_with(op, &vector::ShapeCastOp { source: r.source, result: r.result.clone(), ..Default::default() });
@@ -664,7 +664,7 @@ impl<'a> Rule<'a> for FoldExtractFromInsertUnitDim {
         if !r.dynamic_position.is_empty() || !ins.dynamic_position.is_empty() {
             return false;
         }
-        let (Some(ep), Some(ip), Some(shape)) = (r.static_position.dense_values(), ins.static_position.dense_values(), rw.ssa().value(r.source).ty().dims()) else { return false };
+        let (Some(ep), Some(ip), Some(shape)) = (r.static_position.ints(), ins.static_position.ints(), rw.ssa().value(r.source).ty().dims()) else { return false };
         if ep.len() >= ip.len() || ep[..] != ip[..ep.len()] || shape[ep.len()..].iter().any(|&d| d != 1) {
             return false;
         }
@@ -705,7 +705,7 @@ impl<'a> Rule<'a> for ExtractFromFromElements {
         if !r.dynamic_position.is_empty() || r.result.shaped().is_none() || VectorType::try_from(&r.result).is_ok_and(|v| v.is_scalable()) || VectorType::try_from(&fe.dest).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
-        let Some(mut first) = r.static_position.dense_values() else { return false };
+        let Some(mut first) = r.static_position.ints() else { return false };
         first.resize(first.len() + res.len(), 0);
         let (mut flat, mut stride) = (0i64, 1i64);
         for i in (0..input.len()).rev() {
@@ -741,14 +741,14 @@ impl<'a> Rule<'a> for FoldTransposeCreateMask {
     type Root = vector::TransposeOp;
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(perm) = r.permutation.dense_values() else { return false };
+        let Some(perm) = r.permutation.ints() else { return false };
         let permute = |v: &[ValueId]| perm.iter().map(|&p| v[p as usize]).collect::<Vec<_>>();
         if let Some(m) = rw.ssa().value(r.vector).defining::<vector::CreateMaskOp>() {
             rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: permute(&m.mask_dim_sizes), result: r.result.clone(), ..Default::default() });
             return true;
         }
         let Some(m) = rw.ssa().value(r.vector).defining::<vector::ConstantMaskOp>() else { return false };
-        let Some(b) = m.mask_dim_sizes.dense_values() else { return false };
+        let Some(b) = m.mask_dim_sizes.ints() else { return false };
         let nb: Vec<i64> = perm.iter().map(|&p| b[p as usize]).collect();
         rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&nb), result: r.result.clone(), ..Default::default() });
         true
@@ -763,7 +763,7 @@ impl<'a> Rule<'a> for FoldTransposeShapeCast {
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(sc) = rw.ssa().value(r.vector).defining::<vector::ShapeCastOp>() else { return false };
-        if !r.permutation.dense_values().is_some_and(|p| order_preserving(&p, rw.ssa().value(r.vector).ty())) {
+        if !r.permutation.ints().is_some_and(|p| order_preserving(&p, rw.ssa().value(r.vector).ty())) {
             return false;
         }
         rw.replace_with(op, &vector::ShapeCastOp { source: sc.source, result: r.result.clone(), ..Default::default() });
@@ -779,7 +779,7 @@ impl<'a> Rule<'a> for TransposeFolder {
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(parent) = rw.ssa().value(r.vector).defining::<vector::TransposeOp>() else { return false };
-        let (Some(p1), Some(p2)) = (parent.permutation.dense_values(), r.permutation.dense_values()) else { return false };
+        let (Some(p1), Some(p2)) = (parent.permutation.ints(), r.permutation.ints()) else { return false };
         let perm: Vec<i64> = p2.iter().map(|&i| p1[i as usize]).collect();
         rw.replace_with(op, &vector::TransposeOp { vector: parent.vector, permutation: Attribute::dense_i64(&perm), result: r.result.clone(), ..Default::default() });
         true
@@ -807,7 +807,7 @@ impl<'a> Rule<'a> for FoldTransposeFromElements {
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(fe) = rw.ssa().value(r.vector).defining::<vector::FromElementsOp>() else { return false };
-        let (Some(perm), Some(src), Some(dst)) = (r.permutation.dense_values(), fe.dest.dims(), r.result.dims()) else { return false };
+        let (Some(perm), Some(src), Some(dst)) = (r.permutation.ints(), fe.dest.dims(), r.result.dims()) else { return false };
         let rank = src.len();
         let mut inv = alloc::vec![0usize; rank];
         for (i, &p) in perm.iter().enumerate() {
@@ -840,7 +840,7 @@ impl<'a> Rule<'a> for FoldTransposeBroadcast {
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.vector).defining::<vector::BroadcastOp>() else { return false };
         if let Some(input) = rw.ssa().value(b.source).ty().dims() {
-            let (Some(perm), Some(out)) = (r.permutation.dense_values(), r.result.dims()) else { return false };
+            let (Some(perm), Some(out)) = (r.permutation.ints(), r.result.dims()) else { return false };
             let delta = out.len() - input.len();
             let mut low = 0usize;
             for i in 0..input.len() {
@@ -883,7 +883,7 @@ impl<'a> Rule<'a> for ShapeCastCreateMaskFolderTrailingOneDim {
             return true;
         }
         let Some(m) = rw.ssa().value(r.source).defining::<vector::ConstantMaskOp>() else { return false };
-        let Some(b) = m.mask_dim_sizes.dense_values() else { return false };
+        let Some(b) = m.mask_dim_sizes.ints() else { return false };
         if b[keep..].iter().any(|&x| x != 1) {
             return false;
         }
@@ -999,7 +999,7 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
         let mut count = 0;
         let mut pending = Vec::new();
         for ins in &chain {
-            let Some(pos) = ins.static_position.dense_values() else { return false };
+            let Some(pos) = ins.static_position.ints() else { return false };
             if pos.contains(&-1) {
                 return false;
             }
@@ -1074,7 +1074,7 @@ impl<'a> Rule<'a> for FromElementsToShapeCast {
             } else if source != Some(e.source) {
                 return false;
             }
-            let Some(pos) = e.static_position.dense_values() else { return false };
+            let Some(pos) = e.static_position.ints() else { return false };
             if !e.dynamic_position.is_empty() || pos.contains(&i64::MIN) {
                 return false;
             }
@@ -1230,7 +1230,7 @@ impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (Some(shape), Some(red)) = (rw.ssa().value(r.source).ty().shape().map(<[Dim]>::to_vec), r.reduction_dims.dense_values()) else { return false };
+        let (Some(shape), Some(red)) = (rw.ssa().value(r.source).ty().shape().map(<[Dim]>::to_vec), r.reduction_dims.ints()) else { return false };
         if red.iter().any(|&d| shape.get(d as usize) != Some(&Dim::Static(1))) {
             return false;
         }

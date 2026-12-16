@@ -144,7 +144,7 @@ impl<'a> Fold<'a> for memref::DimOp {
             *v.sizes.get(k)?
         } else if let Some(s) = ssa.op(def).get::<memref::SubViewOp>() {
             // 动态的源大小依次对应结果的动态维（丢掉的维大小都是静态 1）
-            let n = s.static_sizes.dense_values()?.iter().filter(|&&x| x == Dim::DYNAMIC).count();
+            let n = s.static_sizes.ints()?.iter().filter(|&&x| x == Dim::DYNAMIC).count();
             if k >= n {
                 return None;
             }
@@ -220,7 +220,7 @@ enum Mixed {
 
 fn mixed(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Option<Vec<Mixed>> {
     let mut it = dynamic.iter();
-    statics.dense_values()?.into_iter().map(|s| if s == Dim::DYNAMIC { it.next().map(|&v| Mixed::Value(v)) } else { Some(Mixed::Static(s)) }).collect()
+    statics.ints()?.into_iter().map(|s| if s == Dim::DYNAMIC { it.next().map(|&v| Mixed::Value(v)) } else { Some(Mixed::Static(s)) }).collect()
 }
 
 impl<'a> Fold<'a> for memref::SubViewOp {
@@ -239,7 +239,7 @@ impl<'a> Fold<'a> for memref::SubViewOp {
         // 动态的偏移 / 步长按常量操作数认（同 MLIR `isZeroInteger` / `isOneInteger`）；操作数次序：源、偏移、大小、步长
         let all = |statics: &Attribute<'_>, first: usize, want: i64| -> Option<bool> {
             let mut k = first;
-            Some(statics.dense_values()?.into_iter().all(|x| {
+            Some(statics.ints()?.into_iter().all(|x| {
                 if x == Dim::DYNAMIC {
                     k += 1;
                     int_at(c, k - 1) == Some(want)
@@ -321,7 +321,7 @@ impl<'a> Fold<'a> for memref::ReinterpretCastOp {
         }
         let res = ssa.value(ssa.op(op).result(0)).ty();
         let static_shape = res.shape()?.iter().all(|d| matches!(d, Dim::Static(_)));
-        let zero_offset = self.static_offsets.dense_values()?.first() == Some(&0);
+        let zero_offset = self.static_offsets.ints()?.first() == Some(&0);
         (static_shape && ssa.value(self.source).ty() == res && zero_offset).then(|| alloc::vec![Folded::Value(self.source)])
     }
 
@@ -347,7 +347,7 @@ impl PrevSource for memref::ReinterpretCastOp {
             return Some(p.source);
         }
         let s = ssa.op(def).get::<memref::SubViewOp>()?;
-        let zero_static = s.static_offsets.dense_values()?.iter().all(|&o| o == 0);
+        let zero_static = s.static_offsets.ints()?.iter().all(|&o| o == 0);
         (zero_static && s.offsets.is_empty()).then_some(s.source)
     }
 }

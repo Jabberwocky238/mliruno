@@ -114,7 +114,7 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
 
 /// `chunk_size`（缺省 1）
 pub(super) fn chunk(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
-    a.and_then(|a| a.int_value()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
+    a.and_then(|a| a.as_i64()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
 }
 
 /// 描述符类型自带的布局
@@ -250,7 +250,7 @@ impl Layouts {
 }
 
 fn ints(a: &mlircontext::Attribute<'_>) -> Vec<i64> {
-    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// 从结果布局推操作数布局

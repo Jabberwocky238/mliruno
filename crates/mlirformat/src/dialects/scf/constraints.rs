@@ -243,7 +243,7 @@ pub struct SwitchCases;
 
 impl Constraint<(&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Type<'static>>)> for SwitchCases {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (cases, default, regions, results): (&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Type<'static>>)) -> Result<(), String> {
-        let values = cases.dense_values().unwrap_or_default();
+        let values = cases.ints().unwrap_or_default();
         if values.len() != regions.len() {
             return Err(format!("has {} case regions but {} case values", regions.len(), values.len()));
         }
@@ -280,7 +280,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>
         if let Some(t) = terminator(ssa, *region).filter(|t| !ssa.op(*t).is::<InParallelOp>()) {
             return Err(format!("expects regions to end with 'scf.forall.in_parallel', found '{}'", ssa.op(t).name()));
         }
-        let rank = static_step.dense_values().map_or(0, |v| v.len());
+        let rank = static_step.ints().map_or(0, |v| v.len());
         if results.len() != outputs.len() {
             return Err(format!("produces {} results, but has only {} outputs", results.len(), outputs.len()));
         }

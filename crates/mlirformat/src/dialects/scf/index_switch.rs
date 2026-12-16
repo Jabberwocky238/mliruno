@@ -53,7 +53,7 @@ impl IRPrint for IndexSwitch {
             out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
         }
         out.push(' ');
-        let values = self.cases.dense_values().unwrap_or_default();
+        let values = self.cases.ints().unwrap_or_default();
         for (v, r) in values.iter().zip(&self.case_regions) {
             out.push_str(&p.newline(0));
             out.push_str(&format!("case {v} "));

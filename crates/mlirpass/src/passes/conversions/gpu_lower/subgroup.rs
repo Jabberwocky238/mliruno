@@ -34,7 +34,7 @@ impl<'a> Rule<'a> for SubgroupId {
 
     fn rewrite(&self, r: &gpu::SubgroupIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let v = if self.1.major >= 12 {
-            let range = r.upper_bound.as_ref().and_then(|a| a.int_value()).and_then(|n| i64::try_from(n).ok()).map(|n| super::index::range(32, 0, n));
+            let range = r.upper_bound.as_ref().and_then(|a| a.as_i64()).and_then(|n| i64::try_from(n).ok()).map(|n| super::index::range(32, 0, n));
             Cast::make(rw, op, &rocdl::WaveIdOp { range, res: I32, ..Default::default() })
         } else {
             let tx = Cast::make(rw, op, &rocdl::ThreadIdXOp { range: id_range(rw, op, false, 0, &None), res: I32, ..Default::default() });

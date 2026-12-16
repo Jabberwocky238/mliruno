@@ -122,7 +122,7 @@ fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, s
 /// 源的秩与归约维
 fn reduction(rw: &Rewriter<'_, '_>, r: &vector::MultiDimReductionOp) -> Option<(usize, Vec<i64>)> {
     let rank = shape(rw.ssa().value(r.source).ty())?.0.len();
-    Some((rank, r.reduction_dims.dense_values()?))
+    Some((rank, r.reduction_dims.ints()?))
 }
 
 // ---------------------------------------------------------------- 规则
@@ -164,7 +164,7 @@ impl<'a> Rule<'a> for Flatten {
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src_ty = rw.ty_of(r.source);
         let Some((d, s)) = shape(&src_ty) else { return false };
-        let Some(red) = r.reduction_dims.dense_values() else { return false };
+        let Some(red) = r.reduction_dims.ints() else { return false };
         let rank = d.len();
         if rank < 2 || s.iter().filter(|&&x| x).count() > 1 {
             return false;
@@ -224,7 +224,7 @@ impl<'a> Rule<'a> for TwoDimToElementWise {
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((d, _)) = shape(rw.ssa().value(r.source).ty()) else { return false };
-        if d.len() != 2 || r.reduction_dims.dense_values().as_deref() != Some(&[0]) {
+        if d.len() != 2 || r.reduction_dims.ints().as_deref() != Some(&[0]) {
             return false;
         }
         let Some(kind) = r.kind.case_of("vector.kind").map(alloc::string::String::from) else { return false };
@@ -249,7 +249,7 @@ impl<'a> Rule<'a> for TwoDimToReduction {
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((d, _)) = shape(rw.ssa().value(r.source).ty()) else { return false };
-        if d.len() != 2 || r.reduction_dims.dense_values().as_deref() != Some(&[1]) {
+        if d.len() != 2 || r.reduction_dims.ints().as_deref() != Some(&[1]) {
             return false;
         }
         let dest = r.dest.clone();
@@ -279,7 +279,7 @@ impl<'a> Rule<'a> for OneDimToReduction {
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((d, _)) = shape(rw.ssa().value(r.source).ty()) else { return false };
-        if d.len() != 1 || r.reduction_dims.dense_values().as_deref() != Some(&[0]) {
+        if d.len() != 1 || r.reduction_dims.ints().as_deref() != Some(&[0]) {
             return false;
         }
         let (root, mask) = root(rw, op);

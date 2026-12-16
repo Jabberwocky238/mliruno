@@ -104,7 +104,7 @@ impl<'a> Rule<'a> for DropLinearizeLeadingZero {
             rw.replace(op, &[lead]);
             return true;
         }
-        let Some(mut basis) = l.static_basis.dense_values() else { return false };
+        let Some(mut basis) = l.static_basis.ints() else { return false };
         let mut dynamic = l.dynamic_basis.clone();
         // 有外界（基与下标一样多）时最外层的基随下标一起去掉
         if basis.len() == l.multi_index.len() {

@@ -15,7 +15,7 @@ pub(super) struct DelinearizeAsAffine;
 impl DelinearizeAsAffine {
     /// 上游 `getEffectiveBasis`：有最外界时去掉它
     fn effective_basis(x: &affine::DelinearizeIndexOp) -> Vec<Ofr> {
-        let statics = x.static_basis.dense_values().unwrap_or_default();
+        let statics = x.static_basis.ints().unwrap_or_default();
         if x.multi_index.len() == statics.len() {
             let dynamic = if statics[0] == i64::MIN { &x.dynamic_basis[1..] } else { &x.dynamic_basis[..] };
             return Ofr::mixed(&statics[1..], dynamic);

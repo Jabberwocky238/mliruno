@@ -202,11 +202,11 @@ fn mem_intr(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, Option<ValueId>, Opti
     if let Some(x) = op.get::<llvm::MemsetOp>() {
         Some((x.dst, None, len(x.len), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemsetInlineOp>() {
-        Some((x.dst, None, x.len.int_value().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, None, x.len.as_i64().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemcpyOp>() {
         Some((x.dst, Some(x.src), len(x.len), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemcpyInlineOp>() {
-        Some((x.dst, Some(x.src), x.len.int_value().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, Some(x.src), x.len.as_i64().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemmoveOp>() {
         Some((x.dst, Some(x.src), len(x.len), (x.is_volatile.as_bool() == Some(true))))
     } else {

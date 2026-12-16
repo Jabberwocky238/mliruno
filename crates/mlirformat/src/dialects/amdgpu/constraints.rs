@@ -11,7 +11,7 @@ use crate::{Constraint, Cursor, SsaCfg};
 
 /// 整数属性的值
 fn int(a: &Attribute<'_>) -> Option<i64> {
-    i64::try_from(a.int_value()?).ok()
+    a.as_i64()
 }
 
 fn opt_int(a: &Option<Attribute<'static>>) -> i64 {
@@ -704,7 +704,7 @@ fn type_params(t: &Type<'_>) -> Vec<Type<'static>> {
 
 /// 稠密数组属性的值
 fn dense(a: &Attribute<'_>) -> Vec<i64> {
-    a.dense_values().unwrap_or_default()
+    a.ints().unwrap_or_default()
 }
 
 /// `make_dma_descriptor` / `make_gather_dma_descriptor`（`verifyDescriptorOp`）

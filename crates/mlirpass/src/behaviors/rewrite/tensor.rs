@@ -456,7 +456,7 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
             return false;
         }
         let mut sizes = mixed(&slice.static_sizes, &slice.sizes);
-        let statics = slice.static_sizes.dense_values().unwrap_or_default();
+        let statics = slice.static_sizes.ints().unwrap_or_default();
         let mask = tensor_shape(&slice.result).and_then(|reduced| rank_reduction_mask(&statics, &reduced, false));
         let mut k = 0;
         for (i, b) in sizes.iter_mut().enumerate() {

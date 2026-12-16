@@ -227,7 +227,7 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
             return all();
         };
         let Some(v) = k.values.first().and_then(|s| s.int()) else { return all() };
-        let cases = self.cases.dense_values().unwrap_or_default();
+        let cases = self.cases.ints().unwrap_or_default();
         match cases.iter().position(|&c| i128::from(c) == v.signed()) {
             Some(i) => smallvec![Successor::Region(1 + i)],
             None => smallvec![Successor::Region(0)]}

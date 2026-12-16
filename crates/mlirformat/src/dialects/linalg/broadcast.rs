@@ -65,17 +65,10 @@ impl IRPrint for Broadcast {
 impl NamedStructured for Broadcast {
     fn parts(&self, ssa: &SsaCfg<'_>) -> NamedParts<'_> {
         let rank = ssa.value(self.init).ty().dims().map_or(0, |d| d.len() as u32);
-        let dims = dense_values(&self.dimensions);
+        let dims = self.dimensions.ints().unwrap_or_default();
         let input = mlircontext::AffineMap { dims: rank, syms: 0, results: (0..rank).filter(|d| !dims.contains(&i64::from(*d))).map(mlircontext::AffineExpr::Dim).collect() };
         let maps = Some(vec![input, mlircontext::AffineMap::identity(rank)]);
         NamedParts { inputs: core::slice::from_ref(&self.input), outputs: core::slice::from_ref(&self.init), maps, region: self.region, result_tensors: &self.result }
     }
 }
 
-/// `array<i64: ..>` 的各个值
-fn dense_values(a: &Attribute<'_>) -> Vec<i64> {
-    match a {
-        Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
-        _ => Vec::new(),
-    }
-}

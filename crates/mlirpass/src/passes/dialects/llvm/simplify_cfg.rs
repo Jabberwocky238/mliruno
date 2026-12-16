@@ -1290,7 +1290,7 @@ struct Case {
 
 /// `branch_weights` 的各项
 fn weights_of(a: &Option<Attribute<'static>>) -> Option<Vec<i64>> {
-    a.as_ref()?.dense_values()
+    a.as_ref()?.ints()
 }
 
 /// 各项都知道时建 `branch_weights`（同 LLVM MD_prof；有一项不知道就不带，宁缺勿错）
@@ -1302,7 +1302,7 @@ fn make_weights(ws: &[Option<i64>]) -> Option<Attribute<'static>> {
 
 fn cases(s: &llvm::SwitchOp) -> Option<Vec<Case>> {
     let values = case_values(&s.case_values)?;
-    let sizes = s.case_operand_segments.dense_values().unwrap_or_default();
+    let sizes = s.case_operand_segments.ints().unwrap_or_default();
     if values.len() != s.case_destinations.len() {
         return None;
     }
