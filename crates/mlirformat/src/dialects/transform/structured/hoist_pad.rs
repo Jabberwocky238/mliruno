@@ -11,5 +11,5 @@ pub struct HoistPadOp {
     pub num_loops: Attribute<'static>,
     #[attr(dense = "i64", default = "array<i64>")]
     pub transpose: Option<Attribute<'static>>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

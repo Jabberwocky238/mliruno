@@ -8,5 +8,5 @@ use super::*;
 pub struct CreateAsyncGroupsOp {
     pub target: ValueId,
     pub bypass_l1: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

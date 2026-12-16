@@ -14,8 +14,8 @@ pub struct TileReductionUsingForallOp {
     #[attr(dense = "i64", default = "array<i64>")]
     pub tile_sizes: Option<Attribute<'static>>,
     pub mapping: Option<Attribute<'static>>,
-    pub fill_op: Vec<Type<'static>>,
-    pub split_op: Type<'static>,
-    pub combining_op: Type<'static>,
-    pub forall_op: Type<'static>,
+    pub fill_op: Vec<Ty>,
+    pub split_op: Ty,
+    pub combining_op: Ty,
+    pub forall_op: Ty,
 }

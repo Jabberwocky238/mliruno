@@ -8,5 +8,5 @@ use super::*;
 pub struct MergeHandlesOp {
     pub handles: Vec<ValueId>,
     pub deduplicate: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

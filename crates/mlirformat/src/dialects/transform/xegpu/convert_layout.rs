@@ -32,7 +32,7 @@ pub struct ConvertLayoutOp {
     #[attr(dense = "i32")]
     pub target_order: Option<Attribute<'static>>,
     #[name = "newConvertOp"]
-    pub new_convert_op: Type<'static>,
+    pub new_convert_op: Ty,
 }
 
 impl<'a> IRParse<'a> for ConvertLayoutOp {

@@ -15,8 +15,8 @@ pub struct PadTilingInterfaceOp {
     #[attr(dense = "i64")]
     pub static_padding_sizes: Option<Attribute<'static>>,
     pub pad_to_multiple_of: bool,
-    pub padded: Type<'static>,
-    pub pad: Type<'static>,
+    pub padded: Ty,
+    pub pad: Ty,
 }
 
 impl<'a> IRParse<'a> for PadTilingInterfaceOp {

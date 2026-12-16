@@ -18,8 +18,8 @@ pub struct TileUsingForallOp {
     #[attr(dense = "i64")]
     pub static_tile_sizes: Option<Attribute<'static>>,
     pub mapping: Option<Attribute<'static>>,
-    pub tiled_op: Type<'static>,
-    pub forall_op: Type<'static>,
+    pub tiled_op: Ty,
+    pub forall_op: Ty,
 }
 
 impl<'a> IRParse<'a> for TileUsingForallOp {

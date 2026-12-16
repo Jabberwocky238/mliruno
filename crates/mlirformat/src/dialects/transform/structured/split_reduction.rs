@@ -14,8 +14,8 @@ pub struct SplitReductionOp {
     pub inner_parallel: bool,
     pub use_scaling_algorithm: bool,
     pub use_alloc: bool,
-    pub init_or_alloc_op: Type<'static>,
-    pub fill_op: Type<'static>,
-    pub split_linalg_op: Type<'static>,
-    pub combining_linalg_op: Type<'static>,
+    pub init_or_alloc_op: Ty,
+    pub fill_op: Ty,
+    pub split_linalg_op: Ty,
+    pub combining_linalg_op: Ty,
 }

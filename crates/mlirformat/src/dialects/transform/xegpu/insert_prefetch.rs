@@ -10,5 +10,5 @@ pub struct InsertPrefetchOp {
     pub dynamic_nb_prefetch: Option<ValueId>,
     #[attr(int = "i64")]
     pub static_nb_prefetch: Option<Attribute<'static>>,
-    pub desc_op: Type<'static>,
+    pub desc_op: Ty,
 }

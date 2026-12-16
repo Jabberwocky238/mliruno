@@ -13,5 +13,5 @@ pub struct GetParentOp {
     pub deduplicate: bool,
     #[attr(int = "i64", default = "1")]
     pub nth_parent: Option<Attribute<'static>>,
-    pub parent: Type<'static>,
+    pub parent: Ty,
 }

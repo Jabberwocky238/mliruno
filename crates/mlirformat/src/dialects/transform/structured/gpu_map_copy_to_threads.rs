@@ -11,6 +11,6 @@ pub struct MapCopyToThreadsOp {
     pub total_num_threads: Attribute<'static>,
     #[attr(int = "i64")]
     pub desired_bit_alignment: Attribute<'static>,
-    pub forall_op: Type<'static>,
-    pub tiled_op: Type<'static>,
+    pub forall_op: Ty,
+    pub tiled_op: Ty,
 }

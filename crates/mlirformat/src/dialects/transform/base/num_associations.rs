@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct NumAssociationsOp {
     pub handle: ValueId,
-    pub num: Type<'static>,
+    pub num: Ty,
 }

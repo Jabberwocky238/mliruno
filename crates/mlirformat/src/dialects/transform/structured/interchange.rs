@@ -11,7 +11,7 @@ pub struct InterchangeOp {
     pub target: ValueId,
     #[attr(dense = "i64")]
     pub iterator_interchange: Option<Attribute<'static>>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }
 
 impl<'a> IRParse<'a> for InterchangeOp {
@@ -43,6 +43,6 @@ impl IRPrint for InterchangeOp {
             _ => String::new(),
         };
         let d = syntax::dict(p, &s, &["iterator_interchange"], &[], false);
-        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(&self.transformed)))
+        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(ssa.interners().legacy_type(self.transformed))))
     }
 }

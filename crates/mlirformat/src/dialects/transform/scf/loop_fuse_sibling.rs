@@ -8,5 +8,5 @@ use super::*;
 pub struct LoopFuseSiblingOp {
     pub target: ValueId,
     pub source: ValueId,
-    pub fused_loop: Type<'static>,
+    pub fused_loop: Ty,
 }

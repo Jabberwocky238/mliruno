@@ -12,5 +12,5 @@ pub struct PipelineSharedMemoryCopiesOp {
     pub peel_epilogue: bool,
     #[attr(default = "suppress")]
     pub failure_propagation_mode: FailurePropagationMode,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -13,7 +13,7 @@ pub struct GetResultOp {
     pub raw_position_list: Attribute<'static>,
     pub is_inverted: bool,
     pub is_all: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for GetResultOp {

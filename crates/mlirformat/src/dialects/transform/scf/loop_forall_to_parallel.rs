@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ForallToParallelOp {
     pub target: ValueId,
-    pub transformed: Vec<Type<'static>>,
+    pub transformed: Vec<Ty>,
 }

@@ -20,8 +20,8 @@ pub struct FuseOp {
     pub inner_tile_alignments: Option<Attribute<'static>>,
     pub apply_cleanup: bool,
     pub use_forall: bool,
-    pub transformed: Type<'static>,
-    pub loops: Vec<Type<'static>>,
+    pub transformed: Ty,
+    pub loops: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for FuseOp {

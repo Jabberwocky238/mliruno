@@ -12,7 +12,7 @@ pub struct PackTransposeOp {
     pub outer_perm: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub inner_perm: Option<Attribute<'static>>,
-    pub packed_op: Type<'static>,
-    pub pack_op: Type<'static>,
-    pub un_pack_op: Type<'static>,
+    pub packed_op: Ty,
+    pub pack_op: Ty,
+    pub un_pack_op: Ty,
 }

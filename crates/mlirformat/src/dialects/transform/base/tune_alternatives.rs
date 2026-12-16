@@ -15,7 +15,7 @@ pub struct TuneAlternativesOp {
     pub selected_region_attr: Option<Attribute<'static>>,
     pub selected_region_param: Option<ValueId>,
     pub alternatives: Vec<RegionId>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for TuneAlternativesOp {
@@ -78,7 +78,7 @@ impl IRPrint for TuneAlternativesOp {
             out.push_str(&format!(" : {}", ssa.value(v).ty()));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         let regions: Vec<String> = self.alternatives.iter().map(|r| p.region_eliding(ctx, ssa, *r, true, "transform.yield")).collect();
         if !regions.is_empty() {

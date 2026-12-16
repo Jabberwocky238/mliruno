@@ -10,7 +10,7 @@ pub struct LowerPackOp {
     #[name = "lowerPadLikeWithInsertSlice"]
     #[attr(default = "true")]
     pub lower_pad_like_with_insert_slice: Option<Attribute<'static>>,
-    pub pad_op: Type<'static>,
-    pub expand_shape_op: Type<'static>,
-    pub transpose_op: Type<'static>,
+    pub pad_op: Ty,
+    pub expand_shape_op: Ty,
+    pub transpose_op: Ty,
 }

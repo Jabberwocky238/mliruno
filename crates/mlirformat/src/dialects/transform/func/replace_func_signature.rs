@@ -13,6 +13,6 @@ pub struct ReplaceFuncSignatureOp {
     #[attr(dense = "i32")]
     pub results_interchange: Attribute<'static>,
     pub adjust_func_calls: bool,
-    pub transformed_module: Type<'static>,
-    pub transformed_function: Type<'static>,
+    pub transformed_module: Ty,
+    pub transformed_function: Ty,
 }

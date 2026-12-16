@@ -11,7 +11,7 @@ pub struct SpecializeOp {
     pub target: ValueId,
     #[attr(default = "false")]
     pub emit_category: Option<Attribute<'static>>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }
 
 impl<'a> IRParse<'a> for SpecializeOp {

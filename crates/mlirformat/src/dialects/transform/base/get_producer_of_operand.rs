@@ -9,5 +9,5 @@ pub struct GetProducerOfOperand {
     pub target: ValueId,
     #[attr(int = "i64")]
     pub operand_number: Attribute<'static>,
-    pub producer: Type<'static>,
+    pub producer: Ty,
 }

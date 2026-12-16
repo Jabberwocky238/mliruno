@@ -13,8 +13,8 @@ pub struct ContinuousTileSizesOp {
     pub dimension: Attribute<'static>,
     #[attr(int = "i64")]
     pub target_size: Attribute<'static>,
-    pub tile_sizes: Type<'static>,
-    pub chunk_sizes: Type<'static>,
+    pub tile_sizes: Ty,
+    pub chunk_sizes: Ty,
 }
 
 impl<'a> IRParse<'a> for ContinuousTileSizesOp {

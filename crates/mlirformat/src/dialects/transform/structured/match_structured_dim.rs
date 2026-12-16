@@ -15,7 +15,7 @@ pub struct MatchStructuredDimOp {
     pub is_all: bool,
     pub parallel: bool,
     pub reduction: bool,
-    pub result: Option<Type<'static>>,
+    pub result: Option<Ty>,
 }
 
 impl<'a> IRParse<'a> for MatchStructuredDimOp {
@@ -40,6 +40,6 @@ impl IRPrint for MatchStructuredDimOp {
         let s = self.state();
         let dims = syntax::show_dims(&self.raw_dim_list, self.is_inverted, self.is_all);
         let d = syntax::dict(p, &s, &["raw_dim_list", "is_inverted", "is_all"], &[], false);
-        format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(ssa.value(self.operand_handle).ty(), self.result.as_slice()))
+        format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(ssa.value(self.operand_handle).ty(), &self.result.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>()))
     }
 }

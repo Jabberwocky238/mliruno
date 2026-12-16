@@ -9,7 +9,7 @@ use super::super::syntax;
 )]
 pub struct MatchStructuredRankOp {
     pub operand_handle: ValueId,
-    pub rank: Type<'static>,
+    pub rank: Ty,
 }
 
 impl<'a> IRParse<'a> for MatchStructuredRankOp {

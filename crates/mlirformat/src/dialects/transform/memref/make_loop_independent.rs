@@ -9,5 +9,5 @@ pub struct MemRefMakeLoopIndependentOp {
     pub target: ValueId,
     #[attr(int = "i64")]
     pub num_loops: Attribute<'static>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

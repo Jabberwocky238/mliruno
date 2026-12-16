@@ -13,7 +13,7 @@ pub struct SequenceOp {
     pub root: Option<ValueId>,
     pub extra_bindings: Vec<ValueId>,
     pub body: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for SequenceOp {
@@ -84,7 +84,7 @@ impl IRPrint for SequenceOp {
             }
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out.push_str(&format!(" failures({})", crate::Cases::word(self.failure_propagation_mode)));
         out.push_str(&syntax::dict(p, &s, &["failure_propagation_mode"], &[], true));

@@ -8,6 +8,6 @@ use super::*;
 pub struct LoopOutlineOp {
     pub target: ValueId,
     pub func_name: Attribute<'static>,
-    pub function: Type<'static>,
-    pub call: Type<'static>,
+    pub function: Ty,
+    pub call: Ty,
 }

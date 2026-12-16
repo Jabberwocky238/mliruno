@@ -9,7 +9,7 @@ use super::super::syntax;
 )]
 pub struct GeneralizeOp {
     pub target: ValueId,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }
 
 impl<'a> IRParse<'a> for GeneralizeOp {

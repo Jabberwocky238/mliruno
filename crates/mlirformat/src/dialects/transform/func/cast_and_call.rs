@@ -13,5 +13,5 @@ pub struct CastAndCallOp {
     pub function_name: Option<Attribute<'static>>,
     pub function: Option<ValueId>,
     pub conversions: RegionId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

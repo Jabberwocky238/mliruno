@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ParamConstantOp {
     pub value: Attribute<'static>,
-    pub param: Type<'static>,
+    pub param: Ty,
 }

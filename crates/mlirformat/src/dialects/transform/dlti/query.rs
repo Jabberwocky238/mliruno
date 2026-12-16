@@ -8,5 +8,5 @@ use super::*;
 pub struct QueryOp {
     pub target: ValueId,
     pub keys: Attribute<'static>,
-    pub associated_attr: Type<'static>,
+    pub associated_attr: Ty,
 }

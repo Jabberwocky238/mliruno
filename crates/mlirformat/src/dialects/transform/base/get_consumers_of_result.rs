@@ -9,5 +9,5 @@ pub struct GetConsumersOfResult {
     pub target: ValueId,
     #[attr(int = "i64")]
     pub result_number: Attribute<'static>,
-    pub consumers: Type<'static>,
+    pub consumers: Ty,
 }

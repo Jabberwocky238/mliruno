@@ -12,8 +12,8 @@ pub struct FuseIntoContainingOp {
     pub containing_op: ValueId,
     #[attr(dense = "i64")]
     pub inner_tile_alignments: Option<Attribute<'static>>,
-    pub fused_op: Type<'static>,
-    pub new_containing_op: Type<'static>,
+    pub fused_op: Ty,
+    pub new_containing_op: Ty,
 }
 
 impl<'a> IRParse<'a> for FuseIntoContainingOp {

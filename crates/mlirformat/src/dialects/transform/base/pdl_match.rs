@@ -8,5 +8,5 @@ use super::*;
 pub struct PDLMatchOp {
     pub root: ValueId,
     pub pattern_name: Attribute<'static>,
-    pub matched: Type<'static>,
+    pub matched: Ty,
 }

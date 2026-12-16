@@ -18,8 +18,8 @@ pub struct TileUsingForOp {
     pub scalable_sizes: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub inner_tile_alignments: Option<Attribute<'static>>,
-    pub tiled_linalg_op: Type<'static>,
-    pub loops: Vec<Type<'static>>,
+    pub tiled_linalg_op: Ty,
+    pub loops: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for TileUsingForOp {

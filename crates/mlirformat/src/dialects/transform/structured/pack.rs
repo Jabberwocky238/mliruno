@@ -12,7 +12,7 @@ pub struct PackOp {
     pub packed_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "array<i64>")]
     pub static_packed_sizes: Option<Attribute<'static>>,
-    pub packed_op: Type<'static>,
+    pub packed_op: Ty,
 }
 
 impl<'a> IRParse<'a> for PackOp {

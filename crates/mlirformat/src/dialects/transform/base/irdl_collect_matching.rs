@@ -8,5 +8,5 @@ use super::*;
 pub struct IRDLCollectMatchingOp {
     pub root: ValueId,
     pub body: RegionId,
-    pub matched: Type<'static>,
+    pub matched: Ty,
 }

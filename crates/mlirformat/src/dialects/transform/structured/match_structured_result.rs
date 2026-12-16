@@ -11,5 +11,5 @@ pub struct MatchStructuredResultOp {
     pub position: Attribute<'static>,
     pub any: bool,
     pub single: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

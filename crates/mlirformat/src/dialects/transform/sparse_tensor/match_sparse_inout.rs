@@ -9,7 +9,7 @@ use super::super::syntax;
 )]
 pub struct MatchSparseInOut {
     pub target: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for MatchSparseInOut {

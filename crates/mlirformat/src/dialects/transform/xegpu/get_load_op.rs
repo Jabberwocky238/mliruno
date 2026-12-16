@@ -8,5 +8,5 @@ use super::*;
 pub struct GetLoadOp {
     pub target: ValueId,
     #[name = "loadNdHandle"]
-    pub load_nd_handle: Type<'static>,
+    pub load_nd_handle: Ty,
 }

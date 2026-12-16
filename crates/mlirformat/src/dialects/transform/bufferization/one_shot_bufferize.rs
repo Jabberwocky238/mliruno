@@ -24,5 +24,5 @@ pub struct OneShotBufferizeOp {
     pub check_parallel_regions: Option<Attribute<'static>>,
     #[attr(default = r#""memref.copy""#)]
     pub memcpy_op: Option<Attribute<'static>>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

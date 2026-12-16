@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct GetDefiningOp {
     pub target: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

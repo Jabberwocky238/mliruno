@@ -10,9 +10,9 @@ pub struct LowerUnPackOp {
     #[name = "lowerUnpadLikeWithExtractSlice"]
     #[attr(default = "true")]
     pub lower_unpad_like_with_extract_slice: Option<Attribute<'static>>,
-    pub empty_op: Type<'static>,
-    pub transpose_op: Type<'static>,
-    pub collapse_shape_op: Type<'static>,
-    pub extract_slice_op: Type<'static>,
-    pub copy_op: Type<'static>,
+    pub empty_op: Ty,
+    pub transpose_op: Ty,
+    pub collapse_shape_op: Ty,
+    pub extract_slice_op: Ty,
+    pub copy_op: Ty,
 }

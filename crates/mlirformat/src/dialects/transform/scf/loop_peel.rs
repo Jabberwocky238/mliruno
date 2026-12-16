@@ -11,6 +11,6 @@ pub struct LoopPeelOp {
     pub peel_front: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub fail_if_already_divisible: Option<Attribute<'static>>,
-    pub peeled_loop: Type<'static>,
-    pub remainder_loop: Type<'static>,
+    pub peeled_loop: Ty,
+    pub remainder_loop: Ty,
 }

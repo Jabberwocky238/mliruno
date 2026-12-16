@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct MatchStructuredNumInitsOp {
     pub operand_handle: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

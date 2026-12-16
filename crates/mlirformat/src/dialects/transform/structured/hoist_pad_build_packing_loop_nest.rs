@@ -11,5 +11,5 @@ pub struct HoistPadBuildPackingLoopNestOp {
     pub loop_: ValueId,
     #[attr(dense = "i64", default = "array<i64>")]
     pub transpose: Option<Attribute<'static>>,
-    pub packing_loop: Type<'static>,
+    pub packing_loop: Ty,
 }

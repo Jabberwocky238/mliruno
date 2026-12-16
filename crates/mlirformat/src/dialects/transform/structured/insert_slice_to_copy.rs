@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct InsertSliceToCopyOp {
     pub target: ValueId,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

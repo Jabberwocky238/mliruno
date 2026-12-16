@@ -13,5 +13,5 @@ pub struct MapNestedForallToThreads {
     pub sync_after_distribute: Option<Attribute<'static>>,
     #[attr(int = "i64", default = "32")]
     pub warp_size: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

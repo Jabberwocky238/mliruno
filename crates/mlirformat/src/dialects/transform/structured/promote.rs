@@ -20,7 +20,7 @@ pub struct PromoteOp {
     pub mapping: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }
 
 impl<'a> IRParse<'a> for PromoteOp {

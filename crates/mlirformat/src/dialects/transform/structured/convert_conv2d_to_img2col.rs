@@ -7,6 +7,6 @@ use super::*;
 )]
 pub struct ConvertConv2DToImg2ColOp {
     pub target: ValueId,
-    pub img2col_tensor: Type<'static>,
-    pub transformed: Type<'static>,
+    pub img2col_tensor: Ty,
+    pub transformed: Ty,
 }

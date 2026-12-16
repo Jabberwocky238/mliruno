@@ -12,5 +12,5 @@ pub struct MatchOp {
     pub op_attrs: Option<Attribute<'static>>,
     pub filter_result_type: Option<Attribute<'static>>,
     pub filter_operand_types: Option<Attribute<'static>>,
-    pub results: Type<'static>,
+    pub results: Ty,
 }

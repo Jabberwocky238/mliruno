@@ -15,9 +15,9 @@ pub struct MultiTileSizesOp {
     pub target_size: Attribute<'static>,
     #[attr(int = "i64", default = "1")]
     pub divisor: Option<Attribute<'static>>,
-    pub low_size: Type<'static>,
-    pub high_size: Type<'static>,
-    pub split_point: Type<'static>,
+    pub low_size: Ty,
+    pub high_size: Ty,
+    pub split_point: Ty,
 }
 
 impl<'a> IRParse<'a> for MultiTileSizesOp {

@@ -9,5 +9,5 @@ pub struct KnobOp {
     pub name: Attribute<'static>,
     pub options: Attribute<'static>,
     pub selected: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

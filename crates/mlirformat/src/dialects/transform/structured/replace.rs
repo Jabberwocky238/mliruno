@@ -10,7 +10,7 @@ use super::super::syntax;
 pub struct ReplaceOp {
     pub target: ValueId,
     pub body_region: RegionId,
-    pub replacement: Type<'static>,
+    pub replacement: Ty,
 }
 
 impl<'a> IRParse<'a> for ReplaceOp {
@@ -36,6 +36,6 @@ impl IRPrint for ReplaceOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let d = syntax::dict(p, &s, &[], &[], true);
-        format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(&self.replacement)))
+        format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(ssa.interners().legacy_type(self.replacement))))
     }
 }

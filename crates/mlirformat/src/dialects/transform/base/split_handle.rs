@@ -13,5 +13,5 @@ pub struct SplitHandleOp {
     pub fail_on_payload_too_small: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub overflow_result: Option<Attribute<'static>>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

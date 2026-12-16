@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ConvertToLoopsOp {
     pub target: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

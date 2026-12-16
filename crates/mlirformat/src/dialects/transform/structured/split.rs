@@ -15,7 +15,7 @@ pub struct SplitOp {
     #[attr(int = "i64")]
     pub static_chunk_sizes: Attribute<'static>,
     pub multiway: bool,
-    pub split_list: Type<'static>,
+    pub split_list: Ty,
 }
 
 impl<'a> IRParse<'a> for SplitOp {

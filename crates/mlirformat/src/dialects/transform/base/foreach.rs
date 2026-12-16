@@ -10,5 +10,5 @@ pub struct ForeachOp {
     pub targets: Vec<ValueId>,
     pub with_zip_shortest: bool,
     pub body: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

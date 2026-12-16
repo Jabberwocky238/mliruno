@@ -13,5 +13,5 @@ pub struct VectorizeChildrenAndApplyPatternsOp {
     pub flatten_1d_depthwise_conv: bool,
     pub disable_multi_reduction_to_contract_patterns: bool,
     pub disable_transfer_permutation_map_lowering_patterns: bool,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

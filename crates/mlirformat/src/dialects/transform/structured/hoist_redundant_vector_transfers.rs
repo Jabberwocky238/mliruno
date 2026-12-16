@@ -8,5 +8,5 @@ use super::*;
 pub struct HoistRedundantVectorTransfersOp {
     pub target: ValueId,
     pub verify_non_zero_trip: bool,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

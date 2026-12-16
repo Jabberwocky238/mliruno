@@ -10,5 +10,5 @@ pub struct MemRefMultiBufferOp {
     #[attr(int = "i64")]
     pub factor: Attribute<'static>,
     pub skip_analysis: bool,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

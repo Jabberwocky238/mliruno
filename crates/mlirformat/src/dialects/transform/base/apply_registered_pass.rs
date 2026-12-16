@@ -13,7 +13,7 @@ pub struct ApplyRegisteredPassOp {
     #[attr(default = "{}")]
     pub options: Option<Attribute<'static>>,
     pub dynamic_options: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for ApplyRegisteredPassOp {

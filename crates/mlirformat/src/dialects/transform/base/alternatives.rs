@@ -9,5 +9,5 @@ use super::*;
 pub struct AlternativesOp {
     pub scope: Option<ValueId>,
     pub alternatives: Vec<RegionId>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

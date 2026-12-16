@@ -11,5 +11,5 @@ pub struct LoopPipelineOp {
     pub iteration_interval: Option<Attribute<'static>>,
     #[attr(int = "i64", default = "10")]
     pub read_latency: Option<Attribute<'static>>,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

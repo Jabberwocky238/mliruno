@@ -8,5 +8,5 @@ use super::*;
 pub struct ConstrainParamsOp {
     pub params: Vec<ValueId>,
     pub body: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

@@ -9,5 +9,5 @@ pub struct PromoteTensorOp {
     pub tensor: ValueId,
     pub memory_space: Option<Attribute<'static>>,
     #[dtype(eq = tensor)]
-    pub promoted: Type<'static>,
+    pub promoted: Ty,
 }

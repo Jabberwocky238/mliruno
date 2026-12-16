@@ -11,8 +11,8 @@ pub struct TileReductionUsingForOp {
     pub reduction_dims: Option<Attribute<'static>>,
     #[attr(default = "[]")]
     pub tile_sizes: Option<Attribute<'static>>,
-    pub fill_op: Vec<Type<'static>>,
-    pub split_op: Type<'static>,
-    pub combining_op: Type<'static>,
-    pub for_op: Type<'static>,
+    pub fill_op: Vec<Ty>,
+    pub split_op: Ty,
+    pub combining_op: Ty,
+    pub for_op: Ty,
 }

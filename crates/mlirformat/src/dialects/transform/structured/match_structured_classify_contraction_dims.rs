@@ -7,8 +7,8 @@ use super::*;
 )]
 pub struct MatchStructuredClassifyContractionDimsOp {
     pub operand_handle: ValueId,
-    pub batch: Type<'static>,
-    pub m: Type<'static>,
-    pub n: Type<'static>,
-    pub k: Type<'static>,
+    pub batch: Ty,
+    pub m: Ty,
+    pub n: Ty,
+    pub k: Ty,
 }

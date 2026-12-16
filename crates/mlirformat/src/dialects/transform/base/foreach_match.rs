@@ -15,8 +15,8 @@ pub struct ForeachMatchOp {
     pub flatten_results: bool,
     pub matchers: Attribute<'static>,
     pub actions: Attribute<'static>,
-    pub updated: Type<'static>,
-    pub forwarded_outputs: Vec<Type<'static>>,
+    pub updated: Ty,
+    pub forwarded_outputs: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for ForeachMatchOp {

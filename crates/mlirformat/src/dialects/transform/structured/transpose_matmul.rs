@@ -10,5 +10,5 @@ pub struct TransposeMatmulOp {
     #[name = "inputToTranspose"]
     #[attr(default = "lhs")]
     pub input_to_transpose: TransposeMatmulInput,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

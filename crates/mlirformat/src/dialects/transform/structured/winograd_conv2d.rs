@@ -8,5 +8,5 @@ use super::*;
 pub struct WinogradConv2DOp {
     pub target: ValueId,
     pub fmr: WinogradConv2DFmr,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

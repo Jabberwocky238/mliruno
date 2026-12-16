@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{Attribute, Context, OpId, RegionId, Traits, Ty, Type, ValueId};
 
 use crate::{Constraint, SsaCfg};
 
@@ -102,8 +102,9 @@ impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool)> for MatchStru
 /// `transform.match.structured.input` / `.init`：`verifyStructuredOperandOp` + `verifyTransformMatchDimsOp`
 pub struct MatchStructuredOperand;
 
-impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool, &Option<Type<'static>>)> for MatchStructuredOperand {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (raw, inverted, all, perm, projected, result): (&Attribute<'static>, &bool, &bool, &bool, &bool, &Option<Type<'static>>)) -> Result<(), String> {
+impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool, &Option<Ty>)> for MatchStructuredOperand {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (raw, inverted, all, perm, projected, result): (&Attribute<'static>, &bool, &bool, &bool, &bool, &Option<Ty>)) -> Result<(), String> {
+        let result = &result.as_ref().map(|&t| ssa.interners().legacy_type(t).clone());
         if *perm && *projected {
             return Err(String::from("permutation and projected_permutation are mutually exclusive"));
         }
@@ -312,8 +313,9 @@ impl Constraint<(&Option<ValueId>, &Attribute<'static>)> for Split {
 /// `transform.structured.tile_using_for`：`TileUsingForOp::verify`
 pub struct TileUsingFor;
 
-impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Vec<Type<'static>>)> for TileUsingFor {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, statics, scalable, alignments, loops): (&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Vec<Type<'static>>)) -> Result<(), String> {
+impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Vec<Ty>)> for TileUsingFor {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dynamic, statics, scalable, alignments, loops): (&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Vec<Ty>)) -> Result<(), String> {
+        let loops = &loops.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         let st = opt_ints(statics);
         let sizes = if st.is_empty() { dynamic.len() } else { st.len() };
         let sc = opt_ints(scalable).len();
@@ -462,8 +464,9 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for ForeachMatch {
 /// `transform.split_handle`：`SplitHandleOp::verify`
 pub struct SplitHandle;
 
-impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Vec<Type<'static>>)> for SplitHandle {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (handle, overflow, results): (&ValueId, &Option<Attribute<'static>>, &Vec<Type<'static>>)) -> Result<(), String> {
+impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Vec<Ty>)> for SplitHandle {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (handle, overflow, results): (&ValueId, &Option<Attribute<'static>>, &Vec<Ty>)) -> Result<(), String> {
+        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if let Some(o) = overflow.as_ref().and_then(|a| a.as_i64())
             && !(o >= 0 && (o as usize) < results.len())
         {

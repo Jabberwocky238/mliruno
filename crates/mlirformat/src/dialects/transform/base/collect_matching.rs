@@ -8,5 +8,5 @@ use super::*;
 pub struct CollectMatchingOp {
     pub root: ValueId,
     pub matcher: Attribute<'static>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct DecomposeOp {
     pub target: ValueId,
-    pub transformed: Type<'static>,
+    pub transformed: Ty,
 }

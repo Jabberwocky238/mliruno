@@ -9,5 +9,5 @@ pub struct ReplicateOp {
     pub pattern: ValueId,
     pub handles: Vec<ValueId>,
     #[dtype(eq = handles)]
-    pub replicated: Vec<Type<'static>>,
+    pub replicated: Vec<Ty>,
 }

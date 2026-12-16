@@ -8,5 +8,5 @@ use super::*;
 pub struct GetTypeOp {
     pub value: ValueId,
     pub elemental: bool,
-    pub type_param: Type<'static>,
+    pub type_param: Ty,
 }

@@ -23,9 +23,9 @@ pub struct PadOp {
     #[attr(default = r#""bufferization.materialize_in_destination""#)]
     pub copy_back_op: Option<Attribute<'static>>,
     pub use_prescribed_tensor_shapes: bool,
-    pub padded: Type<'static>,
-    pub pad: Type<'static>,
-    pub copy: Type<'static>,
+    pub padded: Ty,
+    pub pad: Ty,
+    pub copy: Ty,
 }
 
 impl<'a> IRParse<'a> for PadOp {

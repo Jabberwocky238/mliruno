@@ -16,7 +16,7 @@ pub struct PackGreedilyOp {
     pub matmul_padded_sizes_next_multiple_of: Attribute<'static>,
     #[attr(dense = "i64", default = "array<i64>")]
     pub matmul_inner_dims_order: Attribute<'static>,
-    pub packed_op: Type<'static>,
+    pub packed_op: Ty,
 }
 
 impl<'a> IRParse<'a> for PackGreedilyOp {
