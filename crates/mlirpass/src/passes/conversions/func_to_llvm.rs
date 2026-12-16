@@ -129,15 +129,6 @@ fn by_val_ref<'t>(f: &'t func::FuncOp, i: usize) -> Option<&'t Type<'static>> {
     })
 }
 
-/// 描述符第 `k` 项（展开后）的位置：0..=2 是指针与偏移，之后依次是各维大小、各维步长
-fn field_pos(k: usize, rank: usize) -> Vec<i64> {
-    match k {
-        0..=2 => alloc::vec![k as i64],
-        _ if k < 3 + rank => alloc::vec![3, (k - 3) as i64],
-        _ => alloc::vec![4, (k - 3 - rank) as i64],
-    }
-}
-
 /// 同 MLIR `MemRefDescriptor::pack` 的放入顺序（展开后的下标）：两个指针、偏移，再各维交替大小、步长
 fn pack_order(rank: usize) -> impl Iterator<Item = usize> {
     (0..3).chain((0..rank).flat_map(move |i| [3 + i, 3 + rank + i]))
@@ -468,7 +459,7 @@ impl FuncToLlvm {
             } else {
                 let rank = t.memref_rank(&old).unwrap_or(0);
                 let space = t.memref_space(&old).unwrap_or(0);
-                self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|k| (field_pos(k, rank), news[k])), at)
+                self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|k| (LlvmTypes::descriptor_field_pos(k, rank), news[k])), at)
             };
             let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: alloc::vec![old], ..Default::default() }, at);
             b.ssa.value_mut(*a).replace_all_uses(back);
@@ -653,7 +644,7 @@ impl FuncToLlvm {
                     let space = t.memref_space(o).unwrap_or(0);
                     let loaded = b.value(&llvm::LoadOp { addr: a, res: t.descriptor_in(rank, space), ..Default::default() }, at);
                     for (k, ty) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&field_pos(k, rank)), res: ty, ..Default::default() }, at));
+                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: ty, ..Default::default() }, at));
                     }
                 } else {
                     args.push(a);
@@ -697,7 +688,7 @@ impl FuncToLlvm {
                 let rank = t.memref_rank(o).unwrap_or(0);
                 let space = t.memref_space(o).unwrap_or(0);
                 let k = 3 + 2 * rank;
-                (self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|j| (field_pos(j, rank), rest[j])), at), k)
+                (self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|j| (LlvmTypes::descriptor_field_pos(j, rank), rest[j])), at), k)
             };
             rest = &rest[k..];
             let one = self.int(b, 1, at);
@@ -752,7 +743,7 @@ impl FuncToLlvm {
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
                 }
             } else {
                 callee_operands.push(self.arg(b, v, at));

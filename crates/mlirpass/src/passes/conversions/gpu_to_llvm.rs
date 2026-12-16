@@ -100,15 +100,6 @@ struct Lower {
     intersperse: bool,
 }
 
-/// 描述符第 `k` 个字段的位置（两个指针、偏移，再各维大小、各维步长）
-fn field_pos(k: usize, rank: usize) -> Vec<i64> {
-    match k {
-        0..=2 => alloc::vec![k as i64],
-        _ if k < 3 + rank => alloc::vec![3, (k - 3) as i64],
-        _ => alloc::vec![4, (k - 3 - rank) as i64],
-    }
-}
-
 /// `op` 所在模块的顶层块
 fn module_block(ssa: &SsaCfg<'_>, op: OpId) -> Option<BlockId> {
     let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<builtin::ModuleOp>())?;
@@ -396,7 +387,7 @@ impl Lower {
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    args.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&LlvmTypes::descriptor_field_pos(k, rank)), res: ft, ..Default::default() }, at));
                 }
             } else {
                 let ct = t.convert(&ty);

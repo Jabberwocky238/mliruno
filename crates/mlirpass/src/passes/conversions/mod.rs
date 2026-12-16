@@ -336,6 +336,15 @@ impl LlvmTypes {
         mlirformat::Cursor::fixed_type(&text)
     }
 
+    /// 描述符展开后第 `k` 项在结构体里的位置：0..=2 是两个指针与偏移，之后依次是各维大小、各维步长
+    pub(super) fn descriptor_field_pos(k: usize, rank: usize) -> Vec<i64> {
+        match k {
+            0..=2 => alloc::vec![k as i64],
+            _ if k < 3 + rank => alloc::vec![3, (k - 3) as i64],
+            _ => alloc::vec![4, (k - 3 - rank) as i64],
+        }
+    }
+
     /// 描述符展开成标量时各项的类型（函数签名里 memref 参数这样传）
     pub fn descriptor_fields(&self, rank: usize) -> Vec<Type<'static>> {
         self.descriptor_fields_in(rank, 0)
