@@ -418,7 +418,24 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
                 in_cycle = 0;
                 continue;
             }
-            *now.iter().min().expect("非空")
+            // 都加压：先发最快能让某个减压的 op 就绪的（同 LLVM GenericScheduler 超压时朝减压的候选走）——那个 op 的前驱里除
+            // 它之外还没发的最少；同样近的先发加压少的，再按原次序。原来按原次序发最早的：向量化后原次序是扩展全在前、累加全在后，
+            // 一路加压（kern::ops::sext_zext 16 个累加器 + 二十多个扩展中间值同时活着，溢出 6 个累加器，环里 12 条 ldr / str q）
+            let total = |d: [i64; 2]| (0..2).filter(|&c| over(c)).map(|c| d[c]).sum::<i64>();
+            let near = |i: usize| -> usize {
+                succs[i]
+                    .iter()
+                    .filter(|&&(s, _)| s != last && !done[s] && total(grows(s)) < 0)
+                    .map(|&(s, _)| {
+                        let mut from: Vec<usize> = preds[s].iter().map(|e| e.from).filter(|&j| j != s && j != i && !done[j]).collect();
+                        from.sort_unstable();
+                        from.dedup();
+                        from.len()
+                    })
+                    .min()
+                    .unwrap_or(usize::MAX)
+            };
+            *now.iter().min_by_key(|&&i| (near(i), total(grows(i)), i)).expect("非空")
         } else {
             let partner = if cluster {
                 last_load.and_then(|l| near[l].as_ref()).and_then(|(sz, [_, before, after])| {
