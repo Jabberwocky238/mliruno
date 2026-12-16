@@ -221,6 +221,8 @@ pub(super) struct Prog {
     vregs: BTreeMap<ValueId, VReg>,
     /// 各 vreg 最好放的寄存器（[`copy_hints`]）
     prefer: Vec<Option<PReg>>,
+    /// 各 vreg 是不是可重算的值（试验开关 `MLIRUNO_EXP_REMAT`，见 [`super::regalloc::Func::remat_chain`]）
+    cheap: Vec<bool>,
     /// 原来是虚拟寄存器的结果
     virtual_defs: Vec<ValueId>,
     /// 各块的相对频率（[`Prog::block_freqs`]），给活跃区间加权
@@ -228,12 +230,13 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
+    /// `cheap`：可重算的值（[`Function::remat_cheap`]）
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, cheap: &BTreeSet<ValueId>) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let hints = def_hints(ssa, region, isa, regs, branches);
-        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), prefer: Vec::new(), virtual_defs: Vec::new(), freq: Vec::new() };
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), prefer: Vec::new(), cheap: Vec::new(), virtual_defs: Vec::new(), freq: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
             let mut params = Vec::new();
@@ -365,6 +368,7 @@ impl Prog {
         p.freq = p.block_freqs(ssa, roles);
         let prefer = copy_hints(ssa, region, isa, regs);
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
+        p.cheap = p.values.iter().map(|v| cheap.contains(v)).collect();
         Ok(p)
     }
 
@@ -523,6 +527,10 @@ impl Function for Prog {
 
     fn reg_hint(&self, vreg: VReg) -> Option<PReg> {
         self.prefer.get(vreg.vreg()).copied().flatten()
+    }
+
+    fn remat_cheap(&self, vreg: VReg) -> bool {
+        self.cheap.get(vreg.vreg()).copied().unwrap_or(false)
     }
 
     fn block_freq(&self, block: Block) -> f32 {

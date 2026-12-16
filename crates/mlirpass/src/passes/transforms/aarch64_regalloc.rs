@@ -1517,15 +1517,18 @@ impl Isa for Aarch64 {
         })
     }
 
-    /// `adrp` + `add :lo12:sym`（表地址）：两条都不读别的寄存器，直接在 `rd` 里重算
-    fn remat_into(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, def: OpId, rd: u8) -> Option<ValueId> {
-        let a = cx.ssa.op(def).get::<aarch64::AddImm>()?;
-        if !matches!(a.imm, Lo12::Symbol(_)) || a.lsl12 {
-            return None;
+    /// `adrp`、`add :lo12:sym`（读 `adrp`，表地址）、`orr` 立即数读零寄存器（装常量）：不读会变的寄存器
+    fn remat_op(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        if ssa.op(op).is::<aarch64::Adrp>() {
+            return true;
         }
-        let p = cx.ssa.value(a.rn).defining::<aarch64::Adrp>()?;
-        let page = cx.val(c, &aarch64::Adrp { rd: Gpr::x(rd), target: p.target.clone() });
-        Some(cx.val(c, &aarch64::AddImm { rn: page, rd: Gpr::x(rd), imm: a.imm.clone(), lsl12: false }))
+        if let Some(a) = ssa.op(op).get::<aarch64::AddImm>() {
+            return matches!(a.imm, Lo12::Symbol(_)) && !a.lsl12 && ssa.value(a.rn).defining::<aarch64::Adrp>().is_some();
+        }
+        if let Some(o) = ssa.op(op).get::<aarch64::OrrImm>() {
+            return Gpr::try_from(ssa.value(o.rn).ty()).is_ok_and(|g| g.num == Some(31));
+        }
+        false
     }
 
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {

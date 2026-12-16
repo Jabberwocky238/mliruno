@@ -352,6 +352,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 total = total + range_data.uses_spill_weight();
             }
 
+            // 整个 bundle 都是可重算的值：溢出了在用处重算，代价打折，先让给读回要访存的值
+            let ranges = &self.ctx.bundles[bundle].ranges;
+            if !ranges.is_empty() && ranges.iter().all(|e| self.func.remat_cheap(self.vreg(self.ctx.ranges[e.index].vreg))) {
+                total = SpillWeight::from_f32(total.to_f32() * crate::REMAT_SPILL_FACTOR);
+            }
+
             if self.ctx.bundles[bundle].prio > 0 {
                 let final_weight = (total.to_f32() as u32) / self.ctx.bundles[bundle].prio;
                 trace!(

@@ -229,10 +229,11 @@ pub(super) trait Isa {
     /// 通用寄存器 `rd = base + v`（`base` 是 sp 或帧指针等；`v` 可为负，可放不进立即数）
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
 
-    /// 溢出的值由不读别的寄存器的指令算出（aarch64 的 `adrp` + `add :lo12:` 表地址）时，在 `rd` 里重算一份代替读栈槽
-    /// （`MLIRUNO_EXP_REMATRELOAD`）；算不出给 `None`
-    fn remat_into(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _def: OpId, _rd: u8) -> Option<ValueId> {
-        None
+    /// `op` 除了常量（[`MachineOp::remat`]）之外也能在别处原样重算：不读寄存器，或只读同一条重算链上的值、永不改变的
+    /// 寄存器（零寄存器）。aarch64：`adrp`、`add :lo12:sym`（读 `adrp`）、`orr` 立即数读零寄存器（试验开关
+    /// `MLIRUNO_EXP_REMAT`，见 [`Func::remat_chain`]）
+    fn remat_op(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> bool {
+        false
     }
 
     /// 后变址（读写后基址加常量，如 aarch64 的 `str x, [x1], #16`）的增量；不是后变址给 `None`
@@ -449,9 +450,9 @@ pub(super) struct Exp {
     arg_redirect: bool,
     /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
     remat_pred: bool,
-    /// `MLIRUNO_EXP_REMATRELOAD`：读回溢出的表地址时改成重算（[`Isa::remat_into`]；deflate decompress_fast 里 adrp 表地址
-    /// 溢出进栈、环里每圈读回）
-    remat_reload: bool,
+    /// `MLIRUNO_EXP_REMAT`：可重算的值（常量、表地址：一两条不访存的指令，[`Func::remat_chain`]）告诉 unoalloc 溢出代价
+    /// 低（[`unoalloc::Function::remat_cheap`]），读回溢出的它们时在用处重算、不读栈槽。顶替 REMATRELOAD（只管 adrp 表地址）
+    remat: bool,
     /// `MLIRUNO_EXP_REMATLOOP2`：REMATLOOP 不要求循环前已经过调用——没有调用的函数里，"基址 + 常量"在不含调用的循环外也
     /// 算一次（只在环里活），不从入口一直活到环里（deflate decompress_fast 的 x19 + 0x200 / 0xa00 两个表基址溢出进栈）
     remat_loop2: bool,
@@ -488,7 +489,7 @@ impl Exp {
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
-            remat_reload: on("MLIRUNO_EXP_REMATRELOAD"),
+            remat: on("MLIRUNO_EXP_REMAT"),
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
@@ -579,7 +580,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry);
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
+        let cheap: BTreeSet<ValueId> = if self.exp.remat {
+            self.ops().into_iter().filter(|&o| self.ssa().op(o).results().len() == 1 && self.remat_chain(o).is_some()).map(|o| self.ssa().op(o).result(0)).collect()
+        } else {
+            BTreeSet::new()
+        };
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &cheap)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: self.exp.call_split, split_loops: self.exp.loop_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
@@ -1392,6 +1398,57 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 self.erase_chain(d);
             }
         }
+    }
+
+    /// 可重算的值 `d`（结果）的重算链（定义次序，最后是 `d`）：每条都是常量（[`MachineOp::remat`]）或 [`Isa::remat_op`]，
+    /// 读的值要么在链上，要么由 [`Isa::remat_op`] 担保（零寄存器）；至多两条（再长的重算代价比读一次栈槽大）
+    fn remat_chain(&self, d: OpId) -> Option<Vec<OpId>> {
+        let roles = self.isa.roles();
+        let ssa = self.ssa();
+        let ok = |o: OpId| ssa.op(o).results().len() == 1 && (roles.remat(ssa, o) || self.isa.remat_op(ssa, o));
+        if !ok(d) {
+            return None;
+        }
+        let mut chain = vec![d];
+        let mut i = 0;
+        while i < chain.len() {
+            let o = chain[i];
+            i += 1;
+            for &x in ssa.op(o).operands() {
+                match ssa.value(x).defining_op() {
+                    Some(p) if ok(p) => chain.push(p),
+                    _ if self.isa.remat_op(ssa, o) => {}
+                    _ => return None,
+                }
+            }
+            if chain.len() > 2 {
+                return None;
+            }
+        }
+        chain.reverse();
+        Some(chain)
+    }
+
+    /// 在 `c` 处把可重算的 `d`（[`Self::remat_chain`]）重算进物理寄存器 `rd`，代替读栈槽；链上各条的结果都放 `rd`
+    fn remat_into(&mut self, c: &mut Cursor, d: OpId, rd: u8) -> Option<ValueId> {
+        let chain = self.remat_chain(d)?;
+        let mut map = Mapping::default();
+        let mut last = None;
+        for o in chain {
+            let r = self.ssa().op(o).result(0);
+            let ty = self.isa.assign(self.ssa().value(r).ty(), rd);
+            let x = self.cx.ssa.op_mut(o).clone_op(&mut map);
+            self.cx.ssa.op_mut(x).insert(c.at);
+            if let At::Start(_) | At::After(_) = c.at {
+                c.at = At::After(x);
+            }
+            let nr = self.ssa().op(x).result(0);
+            let t = self.ssa().interners().legacy_ty(&ty);
+            self.cx.ssa.value_mut(nr).set_ty(t);
+            map.map_value(r, nr);
+            last = Some(nr);
+        }
+        last
     }
 
     /// 有调用的函数：返回地址（进入时的返回地址寄存器）在入口存进自己的栈槽，每个返回之前读回返回地址寄存器
@@ -2272,10 +2329,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     _ => Some(v),
                 });
                 let v = widest.ok_or_else(|| format!("栈槽 {s} 里没有值"))?;
-                let remat = if self.exp.remat_reload && held.vregs.len() == 1
+                let remat = if self.exp.remat && held.vregs.len() == 1
                     && let Some(d) = self.ssa().value(v).defining_op()
                 {
-                    self.isa.remat_into(&mut self.cx, c, d, n)
+                    self.remat_into(c, d, n)
                 } else {
                     None
                 };
