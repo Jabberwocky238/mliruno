@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, Str, Ty, ValueId};
+use mlircontext::{BlockId, OpId, Operation, RegionId, Str, Ty, ValueId};
 
 use super::at::At;
 use super::block_ops::BlockOps;
@@ -86,6 +86,19 @@ impl<'s, 'a> BlockRef<&'s SsaCfg<'a>> {
     pub fn ops(self) -> BlockOps<'s, 'a> {
         let b = self.id;
         BlockOps { ssa: self.ssa, at: self.ssa.block_data(b).first }
+    }
+
+    /// 同 [`Self::ops`]，每个 op 连同它的 [`Operation`]：每步只取一次节点（`for o in ops() { ssa.op(o).. }` 要取两次）
+    #[inline]
+    pub fn op_data(self) -> impl Iterator<Item = (OpId, &'s Operation<'a>)> + 's {
+        let ssa = self.ssa;
+        let mut at = ssa.block_data(self.id).first;
+        core::iter::from_fn(move || {
+            let o = at?;
+            let n = ssa.node(o);
+            at = n.links.next;
+            Some((o, &n.op))
+        })
     }
 
     /// 在所属 region 里是第几个块（不在 region 里为 0）；O(1)，序号由块表的各种改动就地维护

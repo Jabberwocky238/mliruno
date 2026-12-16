@@ -55,18 +55,20 @@ fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>) -> Vec<RegionId> {
 
 /// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）。多数 region 只有一个块，不分配
 fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> SmallVec<[BlockId; 2]> {
-    let succ = |b: BlockId, i: usize| ssa.block(b).last_op().and_then(|t| ssa.op(t).successors().get(i).copied());
-    if succ(entry, 0).is_none() {
+    // 各块的后继取一次、放在栈里（原来每看一个后继都重取块与末尾 op 的节点）
+    let succs = |b: BlockId| -> &[BlockId] { ssa.block(b).last_op().map_or(&[], |t| ssa.op(t).successors()) };
+    let first = succs(entry);
+    if first.is_empty() {
         return smallvec![entry];
     }
     let mut seen = IdSet::from_iter([entry]);
     let mut out = SmallVec::new();
-    let mut stack = vec![(entry, 0usize)];
-    while let Some(&mut (b, ref mut i)) = stack.last_mut() {
-        if let Some(s) = succ(b, *i) {
+    let mut stack = vec![(entry, 0usize, first)];
+    while let Some(&mut (b, ref mut i, ss)) = stack.last_mut() {
+        if let Some(&s) = ss.get(*i) {
             *i += 1;
             if seen.insert(s) {
-                stack.push((s, 0));
+                stack.push((s, 0, succs(s)));
             }
         } else {
             out.push(b);
@@ -90,8 +92,8 @@ fn insert(work: &mut Vec<RegionId>, r: RegionId) {
 
 /// 块 `b` 里各 op 的 region 放进 `work`（`skip` 中的 op 不进入）
 fn push_nested(ssa: &SsaCfg<'_>, b: BlockId, skip: &IdSet<OpId>, work: &mut Vec<RegionId>) {
-    for o in ssa.block(b).ops() {
-        let rs = ssa.op(o).regions();
+    for (o, d) in ssa.block(b).op_data() {
+        let rs = d.regions();
         if !rs.is_empty() && !skip.contains(&o) {
             work.extend_from_slice(rs);
         }
@@ -226,20 +228,20 @@ impl Simplifier<'_> {
         while let Some(r) = regions_todo.pop() {
             let Some(&entry) = ssa.region(r).blocks().first() else { continue };
             for b in post_order(ssa, entry) {
-                for o in ssa.block(b).ops() {
+                for (o, d) in ssa.block(b).op_data() {
                     if !self.skip.contains(&o) {
-                        regions_todo.extend(ssa.op(o).regions().iter().copied());
+                        regions_todo.extend(d.regions().iter().copied());
                     }
-                    if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
+                    if self.ctx.has_trait(d, Traits::IS_TERMINATOR) {
                         live.ops.insert(o);
-                        let operands = ssa.op(o).operands();
+                        let operands = d.operands();
                         let branch = self.behaviors.branch();
                         let passed = if branch.is_branch(ssa, o) { branch.all_operands(ssa, o) } else { None };
                         match passed {
                             // 分支：传给后继的那几处等块参数活了再算，其余用处现在就活
                             Some(all_vs) => {
                                 let mut via: HashMap<ValueId, usize> = HashMap::new();
-                                for (&s, vs) in ssa.op(o).successors().iter().zip(&all_vs) {
+                                for (&s, vs) in d.successors().iter().zip(&all_vs) {
                                     let args = ssa.block(s).args();
                                     for (k, &x) in vs.iter().enumerate() {
                                         if let Some(&a) = args.get(k) {
@@ -259,7 +261,7 @@ impl Simplifier<'_> {
                                 initial.extend(operands.iter().copied());
                                 // 不知道传给后继什么（不是分支）：后继的块参数都活
                                 if !branch.is_branch(ssa, o) {
-                                    for &s in ssa.op(o).successors() {
+                                    for &s in d.successors() {
                                         initial.extend(ssa.block(s).args().iter().copied());
                                     }
                                 }
@@ -472,8 +474,8 @@ impl Equivalence {
     fn new(ssa: &SsaCfg<'_>, block: BlockId) -> Self {
         let mut at = ssa.block(block).args().len();
         let mut order = IdMap::default();
-        for o in ssa.block(block).ops() {
-            let n = ssa.op(o).results().len();
+        for (o, d) in ssa.block(block).op_data() {
+            let n = d.results().len();
             if n > 0 {
                 order.insert(o, at);
                 at += n;
