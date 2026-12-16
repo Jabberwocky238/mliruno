@@ -30,5 +30,5 @@ pub struct ScaledMFMAOp {
     #[attr(int = "i32")]
     pub scales_idx_b: Attribute<'static>,
     #[name = "destD"]
-    pub dest_d: Type<'static>,
+    pub dest_d: Ty,
 }

@@ -106,9 +106,9 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
             src = widen(rw, op, src, &st, &v4i8, false);
         }
         let src = bitcast(rw, op, src, I32);
-        let res = self.0.convert(&r.res);
+        let res = self.0.convert(rw.ssa().interners().legacy_type(r.res));
         let idx = r.index.as_i64().unwrap_or(0);
-        let v = match (r.res.shaped().is_some(), bf8) {
+        let v = match (rw.ssa().interners().legacy_type(r.res).shaped().is_some(), bf8) {
             (true, true) => make(rw, op, &rocdl::CvtPkF32Bf8Op { src, word_sel: i1(idx != 0), res, ..Default::default() }),
             (true, false) => make(rw, op, &rocdl::CvtPkF32Fp8Op { src, word_sel: i1(idx != 0), res, ..Default::default() }),
             (false, true) => make(rw, op, &rocdl::CvtF32Bf8Op { src_a: src, byte_sel: i32_attr(idx), res, ..Default::default() }),
@@ -129,7 +129,7 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         if !has_fp8(self.1) {
             return false;
         }
-        let Some(k) = r.res.elem_float_kind() else { return false };
+        let Some(k) = rw.ssa().interners().legacy_type(r.res).elem_float_kind() else { return false };
         let (bf8, fp8) = (is_bf8(self.1, k), is_fp8(self.1, k));
         if !bf8 && !fp8 {
             return false;
@@ -149,7 +149,8 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         } else {
             make(rw, op, &rocdl::CvtPkFp8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: I32, ..Default::default() })
         };
-        finish(rw, &self.0, op, v, &r.res)
+        let h1 = rw.ssa().interners().legacy_type(r.res).clone();
+        finish(rw, &self.0, op, v, &h1)
     }
 }
 
@@ -163,7 +164,7 @@ impl<'a> Rule<'a> for PackedStochRoundFp8 {
         if !has_fp8(self.1) {
             return false;
         }
-        let Some(k) = r.res.elem_float_kind() else { return false };
+        let Some(k) = rw.ssa().interners().legacy_type(r.res).elem_float_kind() else { return false };
         let (bf8, fp8) = (is_bf8(self.1, k), is_fp8(self.1, k));
         if !bf8 && !fp8 {
             return false;
@@ -177,7 +178,8 @@ impl<'a> Rule<'a> for PackedStochRoundFp8 {
         } else {
             make(rw, op, &rocdl::CvtSrFp8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: I32, ..Default::default() })
         };
-        finish(rw, &self.0, op, v, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        finish(rw, &self.0, op, v, &res)
     }
 }
 
@@ -209,7 +211,7 @@ impl<'a> Rule<'a> for ScaledExtPacked {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let (Some(k), Some(w)) = (st.elem_float_kind(), wide(&r.res)) else { return false };
+        let (Some(k), Some(w)) = (st.elem_float_kind(), wide(rw.ssa().interners().legacy_type(r.res))) else { return false };
         let packed = match k {
             FloatKind::F8E5M2 | FloatKind::F8E4M3FN => Type::vector(&[4], &[], int(8)),
             FloatKind::F4E2M1FN => Type::vector(&[8], &[], int(4)),
@@ -221,7 +223,7 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         }
         let src = bitcast(rw, op, src, I32);
         let scale = Cast::operand(rw, &self.0, r.scale, op);
-        let res = self.0.convert(&r.res);
+        let res = self.0.convert(rw.ssa().interners().legacy_type(r.res));
         let idx = r.index.as_i64().unwrap_or(0);
         let (b, i) = (i1(idx != 0), i32_attr(idx));
         let v = match (k, w) {
@@ -251,7 +253,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let (Some(k), Some(w)) = (r.res.elem_float_kind(), wide(&st)) else { return false };
+        let (Some(k), Some(w)) = (rw.ssa().interners().legacy_type(r.res).elem_float_kind(), wide(&st)) else { return false };
         if !matches!(k, FloatKind::F8E5M2 | FloatKind::F8E4M3FN | FloatKind::F4E2M1FN) {
             return false;
         }
@@ -290,7 +292,8 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
             (_, Wide::F16) => make(rw, op, &rocdl::CvtScaleF32PkFp4F16Op { old_vdst: old, src, scale, dst_sel_index: is, res, ..Default::default() }),
             (_, Wide::Bf16) => make(rw, op, &rocdl::CvtScaleF32PkFp4Bf16Op { old_vdst: old, src, scale, dst_sel_index: is, res, ..Default::default() }),
         };
-        finish(rw, &self.0, op, v, &r.res)
+        let res = rw.ssa().interners().legacy_type(r.res).clone();
+        finish(rw, &self.0, op, v, &res)
     }
 }
 
@@ -314,7 +317,7 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let (Some(k), Some(w)) = (st.elem_float_kind(), wide(&r.res)) else { return false };
+        let (Some(k), Some(w)) = (st.elem_float_kind(), wide(rw.ssa().interners().legacy_type(r.res))) else { return false };
         let (packed, bits) = match k {
             FloatKind::F4E2M1FN => (I32, 4),
             FloatKind::F8E4M3FN | FloatKind::F8E5M2 => (Type::vector(&[2], &[], I32), 8),
@@ -326,7 +329,7 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
         let scale = bitcast(rw, op, scale, I32);
         let src = Cast::operand(rw, &self.0, r.source, op);
         let src = bitcast(rw, op, src, packed);
-        let res = self.0.convert(&r.res);
+        let res = self.0.convert(rw.ssa().interners().legacy_type(r.res));
         let s = i32_attr(sel);
         let v = match (k, w) {
             (FloatKind::F4E2M1FN, Wide::F16) => make(rw, op, &rocdl::CvtPkScalePk8F16Fp4Op { src, scale, scale_sel: s, res, ..Default::default() }),

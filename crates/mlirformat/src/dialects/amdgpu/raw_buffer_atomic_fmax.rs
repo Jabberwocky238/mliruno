@@ -20,5 +20,5 @@ pub struct RawBufferAtomicFmaxOp {
     #[dtype(is = i32)]
     pub sgpr_offset: Option<ValueId>,
     #[name = "oldValue"]
-    pub old_value: Type<'static>,
+    pub old_value: Ty,
 }

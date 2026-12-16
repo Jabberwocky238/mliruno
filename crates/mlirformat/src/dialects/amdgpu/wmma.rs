@@ -28,5 +28,5 @@ pub struct WMMAOp {
     pub unsigned_b: bool,
     pub clamp: bool,
     #[name = "destD"]
-    pub dest_d: Type<'static>,
+    pub dest_d: Ty,
 }

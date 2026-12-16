@@ -32,5 +32,5 @@ pub struct SparseWMMAOp {
     pub clamp: bool,
     pub wave64: bool,
     #[name = "destD"]
-    pub dest_d: Type<'static>,
+    pub dest_d: Ty,
 }

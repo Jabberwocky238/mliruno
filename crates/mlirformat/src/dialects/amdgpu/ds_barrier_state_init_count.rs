@@ -9,5 +9,5 @@ use super::*;
 pub struct DsBarrierStateInitCountOp {
     #[dtype(stripped = "!amdgpu.ds_barrier_state")]
     pub state: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

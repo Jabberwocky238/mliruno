@@ -15,5 +15,5 @@ pub struct PackedStochRoundFp8Op {
     #[attr(int = "i32")]
     pub store_index: Attribute<'static>,
     pub existing: Option<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

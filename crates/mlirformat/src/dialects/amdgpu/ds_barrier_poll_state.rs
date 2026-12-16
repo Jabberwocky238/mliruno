@@ -11,5 +11,5 @@ pub struct DsBarrierPollStateOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[dtype(stripped = "!amdgpu.ds_barrier_state")]
-    pub out: Type<'static>,
+    pub out: Ty,
 }

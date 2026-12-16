@@ -50,7 +50,7 @@ impl<'a> Rule<'a> for TransposeLoad {
         if mty.element_type().bit_width().is_none_or(|w| w < 8) {
             return false;
         }
-        let (Some(n), Some(w)) = (r.result.element_count(), r.result.element_type().bit_width()) else { return false };
+        let (Some(n), Some(w)) = (rw.ssa().interners().legacy_type(r.result).element_count(), rw.ssa().interners().legacy_type(r.result).element_type().bit_width()) else { return false };
         let new = c >= GFX1250;
         let expect = match (w, new) {
             (4 | 6, _) => 16,
@@ -63,7 +63,7 @@ impl<'a> Rule<'a> for TransposeLoad {
             return false;
         }
         let Some(ptr) = element_ptr(rw, &self.0, r.src, &r.src_indices, 0, op) else { return false };
-        let res = tr_result(&self.0, &r.result, n, w);
+        let res = tr_result(&self.0, rw.ssa().interners().legacy_type(r.result), n, w);
         let v = match (w, new) {
             (4, true) => make(rw, op, &rocdl::DsLoadTr4B64Op { ptr, res, ..Default::default() }),
             (6, true) => make(rw, op, &rocdl::DsLoadTr6B96Op { ptr, res, ..Default::default() }),
@@ -74,7 +74,8 @@ impl<'a> Rule<'a> for TransposeLoad {
             (8, false) => make(rw, op, &rocdl::DsReadTr8B64Op { ptr, res, ..Default::default() }),
             (_, false) => make(rw, op, &rocdl::DsReadTr16B64Op { ptr, res, ..Default::default() }),
         };
-        finish(rw, &self.0, op, v, &r.result)
+        let h2 = rw.ssa().interners().legacy_type(r.result).clone();
+        finish(rw, &self.0, op, v, &h2)
     }
 }
 
@@ -89,20 +90,21 @@ impl<'a> Rule<'a> for GlobalTransposeLoad {
         if c < GFX1200 {
             return false;
         }
-        let (Some(n), Some(w)) = (r.result.element_count(), r.result.element_type().bit_width()) else { return false };
+        let (Some(n), Some(w)) = (rw.ssa().interners().legacy_type(r.result).element_count(), rw.ssa().interners().legacy_type(r.result).element_type().bit_width()) else { return false };
         if matches!(w, 4 | 6) && c < GFX1250 || !matches!(w, 4 | 6 | 8 | 16) {
             return false;
         }
         // inbounds（3）| nuw（4）
         let Some(ptr) = element_ptr(rw, &self.0, r.src, &r.src_indices, 7, op) else { return false };
-        let res = tr_result(&self.0, &r.result, n, w);
+        let res = tr_result(&self.0, rw.ssa().interners().legacy_type(r.result), n, w);
         let v = match w {
             4 => make(rw, op, &rocdl::GlobalLoadTr4B64Op { ptr, res, ..Default::default() }),
             6 => make(rw, op, &rocdl::GlobalLoadTr6B96Op { ptr, res, ..Default::default() }),
             8 => make(rw, op, &rocdl::GlobalLoadTr8B64Op { ptr, res, ..Default::default() }),
             _ => make(rw, op, &rocdl::GlobalLoadTr8B128Op { ptr, res, ..Default::default() }),
         };
-        finish(rw, &self.0, op, v, &r.result)
+        let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+        finish(rw, &self.0, op, v, &h1)
     }
 }
 

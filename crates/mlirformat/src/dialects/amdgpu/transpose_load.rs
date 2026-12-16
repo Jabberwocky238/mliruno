@@ -11,5 +11,5 @@ pub struct TransposeLoadOp {
     #[name = "srcIndices"]
     #[dtype(is = index)]
     pub src_indices: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

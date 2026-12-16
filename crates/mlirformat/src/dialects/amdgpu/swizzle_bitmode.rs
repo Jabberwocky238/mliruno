@@ -14,5 +14,5 @@ pub struct SwizzleBitModeOp {
     pub or_mask: Attribute<'static>,
     #[attr(int = "i32")]
     pub xor_mask: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

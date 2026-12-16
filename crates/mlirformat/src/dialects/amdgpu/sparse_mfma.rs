@@ -26,5 +26,5 @@ pub struct SparseMFMAOp {
     #[attr(int = "i32", default = "0")]
     pub abid: Option<Attribute<'static>>,
     #[name = "destD"]
-    pub dest_d: Type<'static>,
+    pub dest_d: Ty,
 }

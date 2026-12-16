@@ -3,7 +3,7 @@
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 use mlirformat::OverflowFlags;
 
@@ -149,7 +149,7 @@ impl<'a> Rule<'a> for FatRawBufferCast {
         let t = &self.0;
         let mty = rw.ty_of(r.source);
         let Some(lay) = Layout::of(t, &mty) else { return false };
-        let Some(res_ty) = t.memref_descriptor(&r.result) else { return false };
+        let Some(res_ty) = t.memref_descriptor(rw.ssa().interners().legacy_type(r.result)) else { return false };
         let d = Cast::operand(rw, t, r.source, op);
         let bc = bounds_check(&r.bounds_check);
         let records = match r.valid_bytes {
@@ -194,7 +194,7 @@ struct Parts {
     /// cmpswap 的比较值
     cmp: Option<ValueId>,
     /// 结果类型（load、原子操作的旧值）
-    result: Option<Type<'static>>,
+    result: Option<Ty>,
 }
 
 /// 对应的 `rocdl.raw.ptr.buffer.*`
@@ -222,7 +222,7 @@ fn index_offset(a: &Option<Attribute<'_>>) -> i64 {
 impl RawBufferOp for amdgpu::RawBufferLoadOp {
     const KIND: Kind = Kind::Load;
     fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: None, cmp: None, result: Some(self.value.clone()) }
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: None, cmp: None, result: Some(self.value) }
     }
 }
 
@@ -236,28 +236,28 @@ impl RawBufferOp for amdgpu::RawBufferStoreOp {
 impl RawBufferOp for amdgpu::RawBufferAtomicFaddOp {
     const KIND: Kind = Kind::Fadd;
     fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value.clone()) }
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicFmaxOp {
     const KIND: Kind = Kind::Fmax;
     fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value.clone()) }
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicSmaxOp {
     const KIND: Kind = Kind::Smax;
     fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value.clone()) }
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicUminOp {
     const KIND: Kind = Kind::Umin;
     fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value.clone()) }
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
@@ -294,7 +294,7 @@ where
         let p = r.parts();
         let wanted = match (p.store, &p.result) {
             (Some(s), _) => rw.ty_of(s),
-            (None, Some(r)) => r.clone(),
+            (None, Some(r)) => rw.ssa().interners().legacy_type(*r).clone(),
             (None, None) => return false,
         };
         let llvm_wanted = t.convert(&wanted);

@@ -36,5 +36,5 @@ pub struct MFMAOp {
     #[name = "negateC"]
     pub negate_c: bool,
     #[name = "destD"]
-    pub dest_d: Type<'static>,
+    pub dest_d: Ty,
 }

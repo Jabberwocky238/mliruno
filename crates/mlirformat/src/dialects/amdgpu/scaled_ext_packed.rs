@@ -12,5 +12,5 @@ pub struct ScaledExtPackedOp {
     pub scale: ValueId,
     #[attr(int = "i32")]
     pub index: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

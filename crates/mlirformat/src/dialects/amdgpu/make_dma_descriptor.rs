@@ -26,5 +26,5 @@ pub struct MakeDmaDescriptorOp {
     pub global_increment: Option<ValueId>,
     pub lds_increment: Option<ValueId>,
     pub iteration_count: Option<ValueId>,
-    pub desc: Type<'static>,
+    pub desc: Ty,
 }

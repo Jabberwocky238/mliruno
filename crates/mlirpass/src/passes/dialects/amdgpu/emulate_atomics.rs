@@ -99,7 +99,7 @@ enum Kind {
 fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
     let ty = b.ty(p.data);
     let load = b.value(
-        &amdgpu::RawBufferLoadOp { memref: p.memref, indices: p.indices.clone(), bounds_check: p.bounds_check.clone(), index_offset: p.index_offset.clone(), sgpr_offset: p.sgpr_offset, value: ty.clone(), attrs: p.attrs.clone(), ..Default::default() },
+        &amdgpu::RawBufferLoadOp { memref: p.memref, indices: p.indices.clone(), bounds_check: p.bounds_check.clone(), index_offset: p.index_offset.clone(), sgpr_offset: p.sgpr_offset, value: b.ssa.interners().legacy_ty(&ty), attrs: p.attrs.clone(), ..Default::default() },
         At::Before(op),
     );
     let current = b.ssa.op(op).parent_block().expect("op 在块里");
@@ -115,7 +115,7 @@ fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
         Kind::MaximumF => b.value(&arith::MaximumF { lhs: p.data, rhs: prev, result: ty.clone(), ..Default::default() }, At::End(lp)),
     };
     let res = b.value(
-        &amdgpu::RawBufferAtomicCmpswapOp { src: operated, cmp: prev, memref: p.memref, indices: p.indices, bounds_check: p.bounds_check, index_offset: p.index_offset, sgpr_offset: p.sgpr_offset, value: ty.clone(), attrs: p.attrs, ..Default::default() },
+        &amdgpu::RawBufferAtomicCmpswapOp { src: operated, cmp: prev, memref: p.memref, indices: p.indices, bounds_check: p.bounds_check, index_offset: p.index_offset, sgpr_offset: p.sgpr_offset, value: b.ssa.interners().legacy_ty(&ty), attrs: p.attrs, ..Default::default() },
         At::End(lp),
     );
     // 按位比较：向量先摊成一个整数，浮点先 bitcast 成同宽整数（MLIR 同，次序也同）

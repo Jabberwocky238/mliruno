@@ -16,5 +16,5 @@ pub struct PackedTrunc2xFp8Op {
     #[attr(int = "i32")]
     pub word_index: Attribute<'static>,
     pub existing: Option<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -18,5 +18,5 @@ pub struct ScaledExtPackedMatrixOp {
     #[name = "firstScaleByte"]
     #[attr(int = "i32")]
     pub first_scale_byte: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

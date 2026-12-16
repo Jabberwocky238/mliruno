@@ -178,7 +178,8 @@ impl<'a> Rule<'a> for ExtFp8 {
         let out_ty = r.out.clone();
         let out_elem = out_ty.element_type().clone();
         let Some(in_dims) = in_dims else {
-            let f = rw.create_value(&amdgpu::ExtPackedFp8Op { source: r.input, index: Attribute::integer(0, I32), res: F32, ..Default::default() }, op);
+            let res_ty = rw.ssa().interners().legacy_ty(&F32);
+            let f = rw.create_value(&amdgpu::ExtPackedFp8Op { source: r.input, index: Attribute::integer(0, I32), res: res_ty, ..Default::default() }, op);
             let v = cast_f32_to(rw, &out_elem, f, op);
             rw.replace(op, &[v]);
             return true;
@@ -204,11 +205,13 @@ impl<'a> Rule<'a> for ExtFp8 {
             let part = slice(rw, input, &[i], &[elems], &in_elem, op);
             for j in (0..elems).step_by(2) {
                 if i + j + 1 < n {
-                    let fs = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: Attribute::integer((j / 2) as i128, I32), res: pair.clone(), ..Default::default() }, op);
+                    let res_ty = rw.ssa().interners().legacy_ty(&pair);
+                    let fs = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: Attribute::integer((j / 2) as i128, I32), res: res_ty, ..Default::default() }, op);
                     let v = cast_f32_to(rw, &vec1(2, &out_elem), fs, op);
                     result = insert_slice(rw, v, result, &[i + j], op);
                 } else {
-                    let f = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: Attribute::integer((j / 2 * 2) as i128, I32), res: F32, ..Default::default() }, op);
+                    let res_ty = rw.ssa().interners().legacy_ty(&F32);
+                    let f = rw.create_value(&amdgpu::ExtPackedFp8Op { source: part, index: Attribute::integer((j / 2 * 2) as i128, I32), res: res_ty, ..Default::default() }, op);
                     let v = cast_f32_to(rw, &out_elem, f, op);
                     result = insert(rw, v, result, &[i + j], flat.clone(), op);
                 }
@@ -279,7 +282,8 @@ impl<'a> Rule<'a> for TruncFp8 {
         let in_dims = vector_dims(&in_ty);
         let Some(in_dims) = in_dims else {
             let f = cast_to_f32(rw, input, op);
-            let t = rw.create_value(&amdgpu::PackedTrunc2xFp8Op { source_a: f, word_index: Attribute::integer(0, I32), res: packed, ..Default::default() }, op);
+            let res_ty = rw.ssa().interners().legacy_ty(&packed);
+            let t = rw.create_value(&amdgpu::PackedTrunc2xFp8Op { source_a: f, word_index: Attribute::integer(0, I32), res: res_ty, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -307,7 +311,7 @@ impl<'a> Rule<'a> for TruncFp8 {
                 } else {
                     None
                 };
-                let t = amdgpu::PackedTrunc2xFp8Op { source_a: a, source_b: b, word_index: Attribute::integer((j / 2) as i128, I32), existing: this, res: packed.clone(), ..Default::default() };
+                let t = amdgpu::PackedTrunc2xFp8Op { source_a: a, source_b: b, word_index: Attribute::integer((j / 2) as i128, I32), existing: this, res: rw.ssa().interners().legacy_ty(&packed), ..Default::default() };
                 this = Some(rw.create_value(&t, op));
             }
             let mut this = this.expect("至少一个元素");
@@ -453,7 +457,8 @@ impl<'a> Rule<'a> for ScalingExt {
         let pair = vec1(2, &out_elem);
         if !out_vec {
             let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vec1(1, &in_elem), ..Default::default() }, op);
-            let e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: cast, scale, index: Attribute::integer(0, I32), res: pair, ..Default::default() }, op);
+            let res_ty = rw.ssa().interners().legacy_ty(&pair);
+            let e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: cast, scale, index: Attribute::integer(0, I32), res: res_ty, ..Default::default() }, op);
             let v = extract(rw, e, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -473,7 +478,8 @@ impl<'a> Rule<'a> for ScalingExt {
                 let mut j = 0;
                 while j < w {
                     let ow = 2.min(w - j);
-                    let mut e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: part, scale: uniform, index: Attribute::integer((j / 2) as i128, I32), res: pair.clone(), ..Default::default() }, op);
+                    let res_ty = rw.ssa().interners().legacy_ty(&pair);
+                    let mut e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: part, scale: uniform, index: Attribute::integer((j / 2) as i128, I32), res: res_ty, ..Default::default() }, op);
                     if ow < 2 {
                         e = slice(rw, e, &[0], &[ow], &out_elem, op);
                     }
@@ -510,7 +516,8 @@ impl<'a> Rule<'a> for ScalingTrunc {
         let packed = vec1(out_width, &out_elem);
         if !out_vec {
             let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vec1(1, &in_elem), ..Default::default() }, op);
-            let t = rw.create_value(&amdgpu::PackedScaledTruncOp { source: cast, scale, index: Attribute::integer(0, I32), res: packed, ..Default::default() }, op);
+            let res_ty = rw.ssa().interners().legacy_ty(&packed);
+            let t = rw.create_value(&amdgpu::PackedScaledTruncOp { source: cast, scale, index: Attribute::integer(0, I32), res: res_ty, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
             rw.replace(op, &[v]);
             return true;
@@ -528,14 +535,14 @@ impl<'a> Rule<'a> for ScalingTrunc {
                 let ow = out_width.min(size - i);
                 let mut t = if ow <= 2 {
                     let part = slice(rw, flat, &[i], &[ow], &in_elem, op);
-                    rw.create_value(&amdgpu::PackedScaledTruncOp { source: part, scale: uniform, index: Attribute::integer(0, I32), res: packed.clone(), ..Default::default() }, op)
+                    rw.create_value(&amdgpu::PackedScaledTruncOp { source: part, scale: uniform, index: Attribute::integer(0, I32), res: rw.ssa().interners().legacy_ty(&packed), ..Default::default() }, op)
                 } else {
                     let mut t = rw.create_value(&vector::BroadcastOp { source: zero_s, vector: packed.clone(), ..Default::default() }, op);
                     let mut j = 0;
                     while j < ow {
                         let iw = 2.min(ow - j);
                         let part = slice(rw, flat, &[i + j], &[iw], &in_elem, op);
-                        let st = amdgpu::PackedScaledTruncOp { source: part, scale: uniform, index: Attribute::integer((j / 2) as i128, I32), existing: Some(t), res: packed.clone(), ..Default::default() };
+                        let st = amdgpu::PackedScaledTruncOp { source: part, scale: uniform, index: Attribute::integer((j / 2) as i128, I32), existing: Some(t), res: rw.ssa().interners().legacy_ty(&packed), ..Default::default() };
                         t = rw.create_value(&st, op);
                         j += 2;
                     }

@@ -88,7 +88,8 @@ impl<'a> Rule<'a> for OobLoad {
     type Root = amdgpu::RawBufferLoadOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &l.value)
+        let h6 = rw.ssa().interners().legacy_type(l.value).clone();
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h6)
     }
 }
 
@@ -98,7 +99,8 @@ impl<'a> Rule<'a> for OobAtomicFadd {
     type Root = amdgpu::RawBufferAtomicFaddOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFaddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &l.old_value)
+        let h5 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h5)
     }
 }
 
@@ -108,7 +110,8 @@ impl<'a> Rule<'a> for OobAtomicFmax {
     type Root = amdgpu::RawBufferAtomicFmaxOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicFmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &l.old_value)
+        let h4 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h4)
     }
 }
 
@@ -118,7 +121,8 @@ impl<'a> Rule<'a> for OobAtomicSmax {
     type Root = amdgpu::RawBufferAtomicSmaxOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicSmaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &l.old_value)
+        let h3 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h3)
     }
 }
 
@@ -128,7 +132,8 @@ impl<'a> Rule<'a> for OobAtomicUmin {
     type Root = amdgpu::RawBufferAtomicUminOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicUminOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &l.old_value)
+        let h2 = rw.ssa().interners().legacy_type(l.old_value).clone();
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h2)
     }
 }
 
@@ -138,7 +143,8 @@ impl<'a> Rule<'a> for OobAtomicCmpswap {
     type Root = amdgpu::RawBufferAtomicCmpswapOp;
 
     fn rewrite(&self, l: &amdgpu::RawBufferAtomicCmpswapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &l.value)
+        let h1 = rw.ssa().interners().legacy_type(l.value).clone();
+        out_of_bounds(rw.ssa(), l.memref, &l.indices, l.bounds_check.as_ref(), l.index_offset.as_ref(), l.sgpr_offset) && zero(rw, op, &h1)
     }
 }
 

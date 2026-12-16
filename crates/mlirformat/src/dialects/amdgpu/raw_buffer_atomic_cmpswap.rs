@@ -20,5 +20,5 @@ pub struct RawBufferAtomicCmpswapOp {
     #[name = "sgprOffset"]
     #[dtype(is = i32)]
     pub sgpr_offset: Option<ValueId>,
-    pub value: Type<'static>,
+    pub value: Ty,
 }

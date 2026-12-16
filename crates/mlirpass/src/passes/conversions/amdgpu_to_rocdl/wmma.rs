@@ -89,7 +89,7 @@ impl<'a> Rule<'a> for Dot {
         let b = Cast::operand(rw, t, r.source_b, op);
         let b = pack_vector(rw, op, b);
         let cv = Cast::operand(rw, t, r.dest_c, op);
-        let res = t.convert(&r.dest_d);
+        let res = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
         let clamp = flag(r.clamp);
         let v = if is(&ae, FloatKind::F16) && is(&be, FloatKind::F16) {
             if is(&dest, FloatKind::F32) && dot10(c) {
@@ -239,7 +239,7 @@ impl<'a> Rule<'a> for Wmma {
             return false;
         };
 
-        let out = t.convert(&r.dest_d);
+        let out = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
         let raw_out = bf16_to_i16(&out).unwrap_or_else(|| out.clone());
         let mut a = Cast::operand(rw, t, r.source_a, op);
         if let Some(i) = bf16_to_i16(&rw.ty_of(a)) {

@@ -19,5 +19,5 @@ pub struct DPPOp {
     pub bank_mask: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub bound_ctrl: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -61,7 +61,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
             results.push(None);
         } else {
             let cast_res = rw.ssa().op(cast_op).result(0);
-            if m.base_buffer == rw.ssa().interners().legacy_ty(&cast.result) {
+            if m.base_buffer == rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(cast.result)) {
                 results.push(Some(cast_res));
             } else {
                 let rc = memref::ReinterpretCastOp {

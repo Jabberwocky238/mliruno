@@ -12,5 +12,5 @@ pub struct DsBarrierArriveOp {
     pub indices: Vec<ValueId>,
     pub count: ValueId,
     #[dtype(stripped = "!amdgpu.ds_barrier_state")]
-    pub out: Type<'static>,
+    pub out: Ty,
 }

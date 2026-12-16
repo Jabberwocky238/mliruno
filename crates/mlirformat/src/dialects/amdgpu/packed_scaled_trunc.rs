@@ -13,5 +13,5 @@ pub struct PackedScaledTruncOp {
     #[attr(int = "i32")]
     pub index: Attribute<'static>,
     pub existing: Option<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

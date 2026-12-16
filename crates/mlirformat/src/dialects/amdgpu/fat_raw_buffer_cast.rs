@@ -19,5 +19,5 @@ pub struct FatRawBufferCastOp {
     pub bounds_check: Option<Attribute<'static>>,
     #[name = "resetOffset"]
     pub reset_offset: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

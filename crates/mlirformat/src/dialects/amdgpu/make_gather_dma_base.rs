@@ -11,5 +11,5 @@ pub struct MakeGatherDmaBaseOp {
     pub global_indices: Vec<ValueId>,
     pub lds: ValueId,
     pub lds_indices: Vec<ValueId>,
-    pub base: Type<'static>,
+    pub base: Ty,
 }

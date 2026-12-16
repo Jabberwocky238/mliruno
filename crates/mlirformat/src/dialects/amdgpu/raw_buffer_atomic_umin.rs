@@ -21,5 +21,5 @@ pub struct RawBufferAtomicUminOp {
     pub sgpr_offset: Option<ValueId>,
     #[name = "oldValue"]
     #[dtype(is = i32)]
-    pub old_value: Type<'static>,
+    pub old_value: Ty,
 }

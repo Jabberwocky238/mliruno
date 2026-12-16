@@ -28,5 +28,5 @@ pub struct ScaledWMMAOp {
     #[attr(int = "i32")]
     pub b_first_scale_lane: Attribute<'static>,
     #[name = "destD"]
-    pub dest_d: Type<'static>,
+    pub dest_d: Ty,
 }

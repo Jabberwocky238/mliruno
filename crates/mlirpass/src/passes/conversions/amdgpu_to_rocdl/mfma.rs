@@ -314,8 +314,8 @@ impl<'a> Rule<'a> for Mfma {
             return false;
         }
         let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
-        let dt = elem(&r.dest_d);
-        let out = t.convert(&r.dest_d);
+        let dt = elem(rw.ssa().interners().legacy_type(r.dest_d));
+        let out = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
         let out_i = if out.shaped().is_some() && is(out.element_type(), FloatKind::BF16) {
             Type::vector(&[out.element_count().unwrap_or(0) as i64], &[], int(16))
         } else {
@@ -397,9 +397,9 @@ impl<'a> Rule<'a> for ScaledMfma {
             return false;
         }
         let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
-        let dt = elem(&r.dest_d);
+        let dt = elem(rw.ssa().interners().legacy_type(r.dest_d));
         let Some((name, fa, fb)) = scaled_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), 1, &at, &bt, &dt) else { return false };
-        let out = t.convert(&r.dest_d);
+        let out = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
         let a = Cast::operand(rw, t, r.source_a, op);
         let a = pack_small(rw, op, a, true);
         let b = Cast::operand(rw, t, r.source_b, op);
