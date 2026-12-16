@@ -6,8 +6,9 @@
 //! 作为分支实参传给后继块参数的，算在分支所在的块。使用在不含常量所在块的循环里时，副本退到循环外（循环头的直接支配者），
 //! 不在循环里每圈重算（相当于 LLVM 的 MachineLICM 把物化提出循环）。只用在本块的不动；复制后原来的没人用了就删掉。
 //! 浮点常量池的读（[`pool_load`]）同样按块复制。
-//! 一个循环要提出去的常量超过 [`HOIST_LIMIT`] 个时，便宜的整数常量（两条指令以内生成）不提、就地复制到用处
-//! （同 LLVM MachineLICM 看寄存器压力：sha256 的 64 个轮常量全提到循环外就全溢出到栈上、每次读回来）。
+//! 一个循环要提出去的常量超过 [`HOIST_LIMIT`] 个时，64 位以内的整数常量不提、就地复制到用处（同 LLVM：MachineLICM 看
+//! 寄存器压力，`MOVi64imm` 不论几条指令都可重新物化：sha256 的 64 个、sha512 的 80 个轮常量全提到循环外就全溢出到栈上、
+//! 每次读回来；LLVM 的 compress512 环里就地拼 80 个 64 位常量，环外一个不留）。
 
 use alloc::vec::Vec;
 
@@ -22,19 +23,11 @@ use crate::{Pass, PassCx, PassError};
 /// 一个循环至多提出这么多个常量（超过时便宜的不提，见模块说明）
 const HOIST_LIMIT: usize = 8;
 
-/// 两条指令以内生成的整数常量（mov / movn + 一条 movk：高 32 位全 0 或全 1，或本身不超过 32 位）
-fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+/// 64 位以内的整数常量（mov / movn + 至多三条 movk；同 LLVM `MOVi64imm` 可重新物化）
+fn reg_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    if !matches!(c.value, mlircontext::Attribute::Int { .. }) {
-        return false;
-    }
-    let Some(w) = ssa.interners().legacy_type(c.res).scalar_int_width() else { return false };
-    if w <= 32 {
-        return true;
-    }
-    let Some(v) = c.value.as_i64() else { return false };
-    let hi = (v as u64) >> 32;
-    hi == 0 || hi == 0xffff_ffff
+    matches!(c.value, mlircontext::Attribute::Int { .. })
+        && ssa.interners().legacy_type(c.res).scalar_int_width().is_some_and(|w| w <= 64)
 }
 
 /// 绝对值小于 4096 的整数常量
@@ -169,8 +162,8 @@ impl Pass for RematerializeConstants {
                 }
             }
             for c in consts {
-                // 便宜的整数常量在提出太多常量的循环里就地复制
-                let stay_in = cheap_int(ssa, c);
+                // 整数常量在提出太多常量的循环里就地复制
+                let stay_in = reg_int(ssa, c);
                 let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
                 let res = ssa.op(c).result(0);
                 // 每个使用放副本的块：使用所在的块，在不含 home 的循环里时退到循环头的直接支配者
