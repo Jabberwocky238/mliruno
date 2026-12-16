@@ -440,9 +440,6 @@ impl State {
 pub(super) struct Exp {
     /// `MLIRUNO_EXP_LOOPSPLIT`：交给 unoalloc 的 RegallocOptions（按循环切分活跃区间）
     loop_split: bool,
-    /// `MLIRUNO_EXP_COLDSPLIT`：跨冷调用的值不拿被调者保存的寄存器，在冷调用处拆开（unoalloc 的
-    /// RegallocOptions::split_cold_calls；冷热用 BLOCKFREQ 的块频率）
-    cold_split: bool,
     /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
     cmp_narrow: bool,
     /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
@@ -469,9 +466,6 @@ pub(super) struct Exp {
     /// （`[x29, #-k]`）改成相对序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29（同 LLVM 叶函数；libm log1p 的
     /// force_eval 每次调用多 str x29 / add x29 / ldr x29 三条）。函数体里不改 sp（不支持动态 alloca），所以 sp 相对偏移不变
     leaf_nofp: bool,
-    /// `MLIRUNO_EXP_SHRINKWRAP`：序言 / 尾声挪到真正用到帧的那段（同 LLVM 的 shrink-wrapping，[`Func::shrink_wrap`]）：
-    /// 入口先判断、早早返回的快路径不存取被调用者保存寄存器、不调 sp（serde_json skip_to_escape 入口存 9 个寄存器）
-    shrink_wrap: bool,
     /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
     /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
     rebase_out: bool,
@@ -495,7 +489,6 @@ impl Exp {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
             loop_split: on("MLIRUNO_EXP_LOOPSPLIT"),
-            cold_split: on("MLIRUNO_EXP_COLDSPLIT"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
@@ -505,7 +498,6 @@ impl Exp {
             edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
-            shrink_wrap: on("MLIRUNO_EXP_SHRINKWRAP"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
             iv_merge: on("MLIRUNO_EXP_IVMERGE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
@@ -598,7 +590,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
-        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split, split_cold_calls: self.exp.cold_split };
+        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
@@ -656,10 +648,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         };
         let fp_slot = if drop_fp { None } else { fp.map(|_| self.new_slot()) };
         let n = frame_size(self.used);
-        // 序言放在哪个块（缺省入口；SHRINKWRAP 时是用到帧的块的公共支配块），以及要拆帧的返回所在的块
-        let wrap = if self.exp.shrink_wrap && n != 0 && !drop_fp { self.shrink_wrap(&regs, entry, &saves, fp) } else { None };
-        let prologue_at = wrap.as_ref().map_or(entry, |w| w.0);
-        let mut c = Cursor { at: At::Start(prologue_at) };
+        let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
             self.cx.ssa.value_mut(self.sp1).define(sp_in);
             self.sp1 = sp_in;
@@ -696,13 +685,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             at.extend(fp_slot.map(|slot| (RegClass::Int, regs.fp, slot - cfa)));
             at.extend(regs.lr.zip(self.ra_slot).map(|(lr, slot)| (RegClass::Int, lr, slot - cfa)));
             self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
-            // 序言挪走了：入口里存返回地址的那条跟着挪到序言之后（它以序言之后的 sp 为基址）
-            if wrap.is_some()
-                && let Some(st) = self.ra_store
-                && self.ssa().op(st).parent_block() == Some(entry)
-            {
-                self.cx.ssa.op_mut(st).move_to(c.at);
-            }
         }
         if drop_fp && let Some(fp) = fp {
             let sp1 = self.sp1;
@@ -714,7 +696,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
-        self.ret_fixups(&regs, n, &saves, fp_slot, wrap.as_ref().map(|w| &w.1));
+        self.ret_fixups(&regs, n, &saves, fp_slot);
         self.sink_cold_edges();
         self.sink_edge_copies();
         self.thread_jumps();
@@ -1237,8 +1219,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 返回前：返回地址拷进返回地址寄存器（它可能在要恢复的寄存器里），恢复被调用者保存寄存器、帧指针、sp（帧大小 `n`）
-    /// `wrapped`：序言挪走时，要拆帧的返回所在的块（不在里面的返回走的是没建帧的快路径）
-    fn ret_fixups(&mut self, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>, wrapped: Option<&BTreeSet<BlockId>>) {
+    fn ret_fixups(&mut self, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>) {
         let sp1 = self.sp1;
         let roles = self.isa.roles();
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
@@ -1246,7 +1227,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             // 尾调用只在有返回地址寄存器的目标上认（x86 的返回没有返回地址 operand，void 函数的 ret 一个 operand 都没有）
             let tail = regs.lr.and_then(|_| self.tail_call_of(r));
             let mut c = Cursor { at: At::Before(r) };
-            let unframed = wrapped.is_some_and(|w| self.ssa().op(r).parent_block().is_none_or(|b| !w.contains(&b)));
             if let Some(lr_reg) = regs.lr {
                 let target = self.ssa().op(r).operand(0);
                 if self.isa.reg_of(self.ssa().value(target).ty()) != Some((RegClass::Int, Some(lr_reg))) {
@@ -1254,7 +1234,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     self.cx.ssa.op_mut(r).set_operand(0, lr);
                 }
             }
-            let mut i = if unframed { saves.len() } else { 0 };
+            let mut i = 0;
             while i < saves.len() {
                 let (class, reg, slot) = saves[i];
                 let ty = phys(self.isa, regs, class, reg);
@@ -1269,11 +1249,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                 }
             }
-            if let Some(slot) = fp_slot.filter(|_| !unframed) {
+            if let Some(slot) = fp_slot {
                 let ty = phys(self.isa, regs, RegClass::Int, regs.fp);
                 self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, regs.fp);
             }
-            if n != 0 && !unframed {
+            if n != 0 {
                 self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.sp);
             }
             // 尾调用：栈帧拆完之后跳到被调函数，删掉调用与返回
@@ -1286,133 +1266,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 self.cx.ssa.op_mut(call).erase();
             }
         }
-    }
-
-    /// SHRINKWRAP：序言挪到哪个块、哪些返回要拆帧。用到帧的块（调用、溢出槽 / 帧对象 / 帧指针、保存的被调用者保存寄存器）的
-    /// 公共支配块 `s` 不是入口、不在循环里；从 `s` 走得到的返回都被 `s` 支配（快路径的返回走不到 `s`）。入口里只许有把
-    /// 入口值拷进保存的寄存器的拷贝（参数拷进 x19 之类），且 `s` 是入口唯一的后继之一、只有入口一个前驱：这些拷贝挪到 `s`
-    /// 开头（源寄存器在入口里之后没被改写）。快路径返回的返回地址改回进入时的那个（不再从栈槽读回）。做不了给 `None`，不改 IR
-    fn shrink_wrap(&mut self, regs: &RegFile, entry: BlockId, saves: &[(RegClass, u8, i64)], fp: Option<ValueId>) -> Option<(BlockId, BTreeSet<BlockId>)> {
-        let lr = regs.lr?;
-        let roles = self.isa.roles();
-        let blocks = self.ssa().region(self.region).blocks().to_vec();
-        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let succs: Vec<Vec<usize>> = blocks
-            .iter()
-            .map(|&b| self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
-            .collect();
-        let dom = moremath::DomTree::new(&succs[..], 0);
-        let saved: BTreeSet<(RegClass, u8)> = saves.iter().map(|&(c, r, _)| (c, r)).collect();
-        let sp1 = self.sp1;
-        let ra_loads: BTreeSet<OpId> = self.ra_loads.iter().copied().collect();
-        // `o` 用到帧：调用、读写溢出槽 / 帧对象（以序言之后的 sp 或帧指针为 operand）、读写保存的被调用者保存寄存器、
-        // 改写返回地址寄存器（返回地址存进了栈槽，分配可以把它当普通寄存器用：kern udiv_var 的环里 `sub x30, x1, x11`，
-        // 快路径的返回还读进入时的 x30 就跳飞了）
-        let needs = |ssa: &SsaCfg<'_>, o: OpId| -> bool {
-            if ra_loads.contains(&o) || Some(o) == self.ra_store {
-                return false;
-            }
-            if roles.is_call(ssa, o) {
-                return true;
-            }
-            let op = ssa.op(o);
-            op.operands().iter().any(|&v| v == sp1 || Some(v) == fp)
-                || op.operands().iter().chain(op.results()).any(|&v| self.isa.reg_of(ssa.value(v).ty()).is_some_and(|(c, n)| n.is_some_and(|n| saved.contains(&(c, n)))))
-                || op.results().iter().any(|&v| self.isa.reg_of(ssa.value(v).ty()) == Some((RegClass::Int, Some(lr))))
-        };
-        // 入口里用到帧的 op：只许是拷进保存的寄存器的拷贝
-        let mut sink: Vec<OpId> = Vec::new();
-        for o in self.ssa().block(entry).ops().collect::<Vec<_>>() {
-            if !needs(self.ssa(), o) {
-                continue;
-            }
-            let src = roles.copy_src(self.ssa(), o)?;
-            if roles.is_call(self.ssa(), o) || self.isa.reg_of(self.ssa().value(src).ty()).is_some_and(|(c, n)| n.is_some_and(|n| saved.contains(&(c, n)))) {
-                return None;
-            }
-            sink.push(o);
-        }
-        let mut need: Vec<usize> = Vec::new();
-        for (k, &b) in blocks.iter().enumerate() {
-            if k != 0 && self.ssa().block(b).ops().any(|o| needs(self.ssa(), o)) {
-                need.push(k);
-            }
-        }
-        let first = *need.first()?;
-        // 公共支配块：沿直接支配块往上走，直到支配另一个
-        let nca = |mut a: usize, b: usize| -> Option<usize> {
-            while !dom.dominates(a, b) {
-                a = dom.idom(a)?;
-            }
-            Some(a)
-        };
-        let mut s = first;
-        for &b in &need {
-            s = nca(s, b)?;
-        }
-        if s == 0 || !dom.reachable(s) {
-            return None;
-        }
-        let sb = blocks[s];
-        if self.natural_loops().iter().any(|(_, body)| body.contains(&sb)) {
-            return None;
-        }
-        // 入口里的拷贝挪到 `s`：`s` 是入口的后继、只有入口一个前驱；源寄存器在入口里拷贝之后没被改写
-        if !sink.is_empty() {
-            if !succs[0].contains(&s) || self.ssa().block(sb).preds().len() != 1 {
-                return None;
-            }
-            let ops: Vec<OpId> = self.ssa().block(entry).ops().collect();
-            for &o in &sink {
-                let src = roles.copy_src(self.ssa(), o)?;
-                let reg = self.isa.reg_of(self.ssa().value(src).ty())?;
-                let at = ops.iter().position(|&x| x == o)?;
-                if ops[at + 1..].iter().any(|&x| self.ssa().op(x).results().iter().any(|&r| self.isa.reg_of(self.ssa().value(r).ty()) == Some(reg))) {
-                    return None;
-                }
-            }
-        }
-        // 从 `s` 走得到的返回都被 `s` 支配
-        let mut reach = vec![false; blocks.len()];
-        let mut work = vec![s];
-        while let Some(k) = work.pop() {
-            if !reach[k] {
-                reach[k] = true;
-                work.extend(succs[k].iter().copied());
-            }
-        }
-        let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
-        let mut framed: BTreeSet<BlockId> = BTreeSet::new();
-        for &r in &rets {
-            let k = index[&self.ssa().op(r).parent_block()?];
-            if dom.dominates(s, k) {
-                framed.insert(blocks[k]);
-            } else if reach[k] {
-                return None;
-            }
-        }
-        // 改 IR：拷贝挪到 `s` 开头（原次序），快路径返回的返回地址用进入时的那个
-        for &o in sink.iter().rev() {
-            self.cx.ssa.op_mut(o).move_to(At::Start(sb));
-        }
-        let lr_in = self.live_in(regs, entry, RegClass::Int, lr);
-        for &r in &rets {
-            let b = self.ssa().op(r).parent_block()?;
-            if framed.contains(&b) {
-                continue;
-            }
-            let ra = self.ssa().op(r).operand(0);
-            if let Some(d) = self.ssa().value(ra).defining_op()
-                && ra_loads.contains(&d)
-            {
-                self.cx.ssa.op_mut(r).set_operand(0, lr_in);
-                if !self.ssa().value(ra).has_uses() {
-                    self.cx.ssa.op_mut(d).erase();
-                    self.ra_loads.retain(|&x| x != d);
-                }
-            }
-        }
-        Some((sb, framed))
     }
 
     /// 返回 `r` 能改成尾调用（同 LLVM 的 sibling call）：本函数没有栈上实参与帧对象，`r` 前面紧挨着一个调用（中间至多是

@@ -1687,7 +1687,6 @@ pub fn run<F: Function>(
         Algorithm::Ion => {
             let mut ctx = Ctx::default();
             ctx.split_loops = options.split_loops;
-            ctx.split_cold_calls = options.split_cold_calls;
             ion::run(func, env, &mut ctx, options.validate_ssa)?;
             Ok(ctx.output)
         }
@@ -1714,14 +1713,7 @@ pub struct RegallocOptions {
     /// Ion：bundle 要拆时，先沿它使用最多的环（比 bundle 覆盖的最浅处深的连续块，可以含调用）的边界拆：环里那段单独拿寄存器
     /// （跨调用就拿被调者保存的），不因为环外的冲突整段溢出（试验，默认关）
     pub split_loops: bool,
-
-    /// Ion：跨冷调用（所在块频率低于 [`COLD_CALL_FREQ`]）的 bundle 不拿被调者保存的寄存器，在冷调用处拆开、调用两边溢出
-    /// （同 LLVM greedy 首次用 CSR 的代价对冷块里的拆分代价），被调者保存的留给热路径上跨调用的值（试验，默认关）
-    pub split_cold_calls: bool,
 }
-
-/// 冷调用的块频率上限（[`Function::block_freq`]，相对最内层循环头）：低于它的块里的调用算冷
-pub const COLD_CALL_FREQ: f32 = 0.01;
 
 pub(crate) trait VecExt<T> {
     /// Fills `self` with `value` up to `len` and return the mutable slice to the values.
