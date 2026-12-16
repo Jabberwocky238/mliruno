@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, ValueId};
 
-use super::jump::{Fields, Form, Kind};
+use super::jump::{Form, JumpInsn, Kind};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 落空
@@ -24,11 +24,15 @@ pub struct Fallthrough {
     pub dest_args: Vec<ValueId>,
 }
 
-const FORM: Form = Form { op: "x86.fallthrough", kind: Kind::Fallthrough, short: false };
+impl JumpInsn for Fallthrough {
+    const FORM: Form = Form { op: "x86.fallthrough", kind: Kind::Fallthrough, short: false };
 
-impl Fallthrough {
-    fn fields(&self) -> Fields {
-        Fields { dest: self.dest, dest_args: self.dest_args.clone(), ..Fields::default() }
+    fn dest(&self) -> BlockId {
+        self.dest
+    }
+
+    fn build(_flags: ValueId, _cond: u8, dest: BlockId, _fall: BlockId) -> Self {
+        Self { dest: dest, dest_args: Vec::new(), ..Self::default() }
     }
 }
 
@@ -36,13 +40,13 @@ impl<'a> AsmParse<'a> for Fallthrough {
     const MNEMONICS: &'static [&'static str] = &[];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(|f| Self { dest: f.dest, dest_args: f.dest_args, ..Self::default() })
+        Self::jump_asm_parse(ssa, p)
     }
 }
 
 impl AsmPrint for Fallthrough {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, pr)
+        self.jump_asm_print(ssa, pr)
     }
 }
 

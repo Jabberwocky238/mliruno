@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, ValueId};
 
-use super::jump::{Fields, Form, Kind};
+use super::jump::{Form, JumpInsn, Kind};
 use super::sdm::{Args, Decoded, SdmOp};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
@@ -31,27 +31,29 @@ pub struct Xbegin {
     pub fall_args: Vec<ValueId>,
 }
 
-const FORM: Form = Form { op: "x86.xbegin", kind: Kind::Xbegin, short: false };
+impl JumpInsn for Xbegin {
+    const FORM: Form = Form { op: "x86.xbegin", kind: Kind::Xbegin, short: false };
 
-impl From<Fields> for Xbegin {
-    fn from(f: Fields) -> Self {
-        Self { dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args, ..Self::default() }
+    fn dest(&self) -> BlockId {
+        self.dest
     }
-}
 
-impl Xbegin {
-    fn fields(&self) -> Fields {
-        Fields { dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone(), ..Fields::default() }
+    fn fall(&self) -> BlockId {
+        self.fall
+    }
+
+    fn build(_flags: ValueId, _cond: u8, dest: BlockId, fall: BlockId) -> Self {
+        Self { dest: dest, dest_args: Vec::new(), fall: fall, fall_args: Vec::new(), ..Self::default() }
     }
 }
 
 impl<'a> SdmOp<'a> for Xbegin {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        FORM.args(&self.fields(), ssa)
+        self.jump_args(ssa)
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.from_sdm(d, ssa, p).map(Self::from)
+        Self::jump_from_sdm(d, ssa, p)
     }
 }
 
@@ -59,13 +61,13 @@ impl<'a> AsmParse<'a> for Xbegin {
     const MNEMONICS: &'static [&'static str] = &["xbegin"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        Self::jump_asm_parse(ssa, p)
     }
 }
 
 impl AsmPrint for Xbegin {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, pr)
+        self.jump_asm_print(ssa, pr)
     }
 }
 
