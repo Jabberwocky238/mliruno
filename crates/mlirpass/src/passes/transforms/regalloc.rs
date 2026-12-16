@@ -1726,7 +1726,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     // 每条边要两条以上，比原来一条搬运还多
                     // （operand 只读零寄存器——入口块参数——的也算一条，如 `fmov s, wzr`）
                     let single = self.ssa().op(d).operands().iter().all(|&x| self.ssa().value(x).defining_op().is_none());
-                    if !roles.remat(self.ssa(), d) || !single || self.ssa().value(v).uses().len() < 2 {
+                    let cheap = roles.remat(self.ssa(), d) || self.isa.remat_op(self.ssa(), d);
+                    if !cheap || !single || self.ssa().value(v).uses().len() < 2 {
                         continue;
                     }
                     new[i] = self.remat_before(d, t);
@@ -1740,7 +1741,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 重装之后原来的常量可能没人用了：删掉（链从尾往头删）
         for b in self.ssa().region(self.region).blocks().to_vec() {
             for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
-                if roles.remat(self.ssa(), o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
+                if (roles.remat(self.ssa(), o) || self.isa.remat_op(self.ssa(), o)) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
                     self.cx.ssa.op_mut(o).erase();
                 }
             }
@@ -1764,7 +1765,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 let Some(d) = self.ssa().value(s).defining_op() else { continue };
                 let single = self.ssa().op(d).operands().iter().all(|&x| self.ssa().value(x).defining_op().is_none());
-                if !roles.remat(self.ssa(), d) || !single || self.ssa().value(s).uses().len() < 2 {
+                let cheap = roles.remat(self.ssa(), d) || self.isa.remat_op(self.ssa(), d);
+                if !cheap || !single || self.ssa().value(s).uses().len() < 2 {
                     continue;
                 }
                 let Some(i) = self.ssa().op(c).operands().iter().position(|&x| x == s) else { continue };
@@ -1775,7 +1777,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 没人用了的原常量删掉
         for b in self.ssa().region(self.region).blocks().to_vec() {
             for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
-                if roles.remat(self.ssa(), o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
+                if (roles.remat(self.ssa(), o) || self.isa.remat_op(self.ssa(), o)) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
                     self.cx.ssa.op_mut(o).erase();
                 }
             }
