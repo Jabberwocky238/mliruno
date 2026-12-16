@@ -10,7 +10,7 @@
 //!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
 use crate::passes::RvXlen;
-use mlircontext::{OpId, ValueId};
+use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
@@ -181,9 +181,9 @@ pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, 
     true
 }
 
-/// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`FpWidth::literal_bits`](crate::behaviors::FpWidth::literal_bits)）
-pub(super) fn const_bits(lit: &str, fw: FpWidth) -> Option<i64> {
-    let b = fw.literal_bits(lit)?;
+/// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`FpWidth::const_bits`](crate::behaviors::FpWidth::const_bits)）
+pub(super) fn const_bits(a: &Attribute<'_>, fw: FpWidth) -> Option<i64> {
+    let b = fw.const_bits(a)?;
     Some(match fw {
         FpWidth::F64 => b,
         FpWidth::F32 => i64::from(b as i32),

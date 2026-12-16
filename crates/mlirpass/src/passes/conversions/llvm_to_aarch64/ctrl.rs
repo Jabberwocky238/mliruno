@@ -95,7 +95,7 @@ pub(super) fn split_conditions(rw: &mut Rewriter<'_, '_>, f: OpId, on: bool) {
                 && i1(x.lhs)
             {
                 // `xor c, true`（任一边是常量 true）
-                let is_true = |v: ValueId| ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|k| matches!(&k.value, Attribute::Bool(true)) || matches!(&k.value, Attribute::Int { lit, .. } if lit.trim() == "1" || lit.trim() == "-1" || lit.trim() == "true"));
+                let is_true = |v: ValueId| ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|k| k.value.as_i64().map_or(k.value.as_bool() == Some(true), |x| x == 1 || x == -1));
                 if is_true(x.rhs) {
                     todo = Some((b, t, br, d, 2, x.lhs, x.lhs));
                 } else if is_true(x.lhs) {

@@ -1,6 +1,6 @@
 //! complex 方言的折叠与常量物化（MLIR `ComplexOps.cpp`）：`complex.constant` 的值是 `[实部, 虚部]` 两个元素的数组。
 
-use mlircontext::{ApFloat, Attribute, FloatKind, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{Attribute, FloatKind, IntoStatic, OpId, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::complex;
 
@@ -34,13 +34,10 @@ fn part_type(a: &Attribute<'_>) -> Option<Type<'static>> {
 
 /// 浮点字面量的值（只用来判 0 / 1 / NaN）：十进制直接读，十六进制位模式（解析成 `Int` 变体）按类型解释（f80 / f128 读不出）
 fn float(a: &Attribute<'_>) -> Option<f64> {
-    let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = a else { return None };
-    match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
-        Some(hex) => {
-            let Type::Float(kind) = part_type(a)? else { return None };
-            Some(ApFloat::from_bits(kind, u64::from_str_radix(hex, 16).ok()?)?.to_f64())
-        }
-        None => lit.parse().ok()}
+    if !matches!(a, Attribute::Float { .. } | Attribute::Int { .. }) {
+        return None;
+    }
+    Some(a.float_at(&part_type(a)?)?.to_f64())
 }
 
 /// 复数常量的 (实部, 虚部)

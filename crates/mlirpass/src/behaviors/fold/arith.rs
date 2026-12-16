@@ -59,10 +59,18 @@ fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApInt> {
     scalar_at(c, i)?.int()
 }
 
+/// 整数 / 浮点标量常量按它的类型读出的值（浮点类型按浮点读，含 `0x` 位型；其余按整数读）
+fn literal_scalar(a: &Attribute<'_>, ty: &Type<'_>) -> Option<Scalar> {
+    match ty {
+        Type::Float(_) => a.float_at(ty).map(Scalar::Float),
+        _ => a.int_at(ty).map(Scalar::Int),
+    }
+}
+
 /// 第 `i` 个操作数是常量（标量或 splat）时的值；标量直接解析，不做出 [`Const`]（不分配）
 fn scalar_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<Scalar> {
     match (*c.get(i)?)? {
-        Attribute::Int { lit, ty: Some(ty) } | Attribute::Float { lit, ty: Some(ty) } => Scalar::parse(lit, ty),
+        x @ (Attribute::Int { ty: Some(ty), .. } | Attribute::Float { ty: Some(ty), .. }) => literal_scalar(x, ty),
         a => splat(&Const::try_from(a).ok()?),
     }
 }
@@ -70,7 +78,7 @@ fn scalar_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<Scalar> {
 /// 第 `i` 个操作数是标量字面量（整数、浮点）时的值与类型；直接解析，不做出 [`Const`]（不分配）
 fn literal_at<'c>(c: &[Option<&'c Attribute<'_>>], i: usize) -> Option<(Scalar, &'c Type<'c>)> {
     match (*c.get(i)?)? {
-        Attribute::Int { lit, ty: Some(ty) } | Attribute::Float { lit, ty: Some(ty) } => Some((Scalar::parse(lit, ty)?, ty)),
+        x @ (Attribute::Int { ty: Some(ty), .. } | Attribute::Float { ty: Some(ty), .. }) => Some((literal_scalar(x, ty)?, ty)),
         _ => None,
     }
 }

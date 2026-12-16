@@ -75,8 +75,7 @@ fn cast_bound(ssa: &SsaCfg<'_>, c: ValueId) -> bool {
 fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, FpWidth)> {
     let c = ssa.op(op).get::<llvm::ConstantOp>()?;
     let fw = FpWidth::of(&c.res)?;
-    let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = &c.value else { return None };
-    let bits = fw.literal_bits(lit)?.cast_unsigned();
+    let bits = fw.const_bits(&c.value)?.cast_unsigned();
     Some((if fw == FpWidth::F64 { bits } else { bits & 0xffff_ffff }, fw))
 }
 

@@ -6,7 +6,7 @@
 //!   结果按约定补符号扩展（`i1` 取最低位）；
 //! - `fcmp` 的两个条件（如 x86 的 `oeq` = e 且 np、aarch64 的 `one` = mi 或 gt）各取一次再相与 / 相或；只要一个条件、
 //!   且只被同块的 `cond_br` 用一次的留给 `cond_br`（[`fcmp_single`]）；
-//! - 浮点常量的原文换成位（[`FpWidth::literal_bits`]），位经通用寄存器搬进浮点寄存器。
+//! - 浮点常量的原文换成位（[`FpWidth::const_bits`]），位经通用寄存器搬进浮点寄存器。
 
 use alloc::string::String;
 
@@ -43,17 +43,13 @@ impl FpWidth {
         }
     }
 
-    /// 浮点常量的原文换成位（`1.5`、`-0.0`、`0x7FC00000`）
-    pub(crate) fn literal_bits(self, lit: &str) -> Option<i64> {
-        let lit = lit.trim();
-        if let Some(h) = lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
-            return Some(u64::from_str_radix(h, 16).ok()?.cast_signed());
-        }
-        let x: f64 = lit.parse().ok()?;
-        Some(match self {
-            Self::F64 => x.to_bits().cast_signed(),
-            Self::F32 => i64::from((x as f32).to_bits()),
-        })
+    /// 浮点常量属性的位（`f32` 为低 32 位、零扩展）：十进制、`0x` 位型写法都按本宽度读（经 [`Attribute::float_at`]，不拆字面量）
+    pub(crate) fn const_bits(self, a: &Attribute<'_>) -> Option<i64> {
+        let kind = match self {
+            Self::F64 => FloatKind::F64,
+            Self::F32 => FloatKind::F32,
+        };
+        Some(a.float_at(&Type::Float(kind))?.bits.cast_signed())
     }
 }
 
@@ -390,8 +386,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 pub(crate) fn fconst<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
     {
         let Some(fw) = FpWidth::of(&r.res) else { return false };
-        let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = &r.value else { return false };
-        let Some(bits) = fw.literal_bits(lit) else { return false };
+        let Some(bits) = fw.const_bits(&r.value) else { return false };
         let v = e.fbits(fw, bits);
         e.replace(op, &[v]);
         true

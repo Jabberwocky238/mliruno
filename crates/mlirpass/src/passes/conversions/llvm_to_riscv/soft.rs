@@ -447,12 +447,14 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::Float { lit, .. } = &r.value else { return false };
+        if !matches!(r.value, Attribute::Float { .. }) {
+            return false;
+        }
         let w = match &r.res {
             Type::Integer { width: w @ (32 | 64), .. } => *w,
             _ => return false,
         };
-        let Some(bits) = super::float::const_bits(lit, if w == 64 { crate::behaviors::FpWidth::F64 } else { crate::behaviors::FpWidth::F32 }) else { return false };
+        let Some(bits) = super::float::const_bits(&r.value, if w == 64 { crate::behaviors::FpWidth::F64 } else { crate::behaviors::FpWidth::F32 }) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         if w > X::BITS {
             let lo = e.li(i64::from(bits as i32));

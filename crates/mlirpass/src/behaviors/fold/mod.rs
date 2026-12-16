@@ -41,7 +41,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OpId, OperationState, Scalar, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
 use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
@@ -371,10 +371,7 @@ impl FoldTable {
     pub fn scalar_int_of(&self, ctx: &Context, ssa: &SsaCfg<'_>, v: ValueId) -> Option<ApInt> {
         let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
         match &*a {
-            Attribute::Int { lit, ty: Some(ty) } => {
-                ty.int_width()?;
-                Scalar::parse(lit, ty)?.int()
-            }
+            x @ Attribute::Int { ty: Some(ty), .. } => x.int_at(ty),
             a => Const::try_from(a).ok()?.scalar_int(),
         }
     }

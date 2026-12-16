@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, Extended, OpId, Scalar, Str, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
@@ -39,8 +39,10 @@ impl SwitchToTable {
 /// 常量的字面量（整数或浮点；`dense<[..]>` 里的写法）
 fn literal(ssa: &SsaCfg<'_>, v: ValueId) -> Option<String> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
+    let ty = &c.res;
     match &c.value {
-        Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => Some(String::from(lit.trim())),
+        a @ Attribute::Int { .. } => Some(Scalar::Int(a.int_at(ty)?).print(ty)),
+        a @ Attribute::Float { .. } => Some(Scalar::Float(a.float_at(ty)?).print(ty)),
         Attribute::Bool(b) => Some(String::from(if *b { "1" } else { "0" })),
         _ => None,
     }

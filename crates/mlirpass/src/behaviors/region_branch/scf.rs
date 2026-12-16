@@ -4,7 +4,7 @@ use alloc::borrow::Cow;
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{Attribute, Const, OpId, Scalar, Type, ValueId};
+use mlircontext::{Attribute, Const, OpId, Type, ValueId};
 use mlirformat::{OverflowFlags, SsaCfg};
 use mlirformat::dialects::{arith, scf};
 
@@ -50,9 +50,9 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &SsaCfg<'a>, konst: &dyn Fn(ValueId) -> Op
         Bound::Value(v) => {
             let a = konst(v)?;
             // 整数字面量直接解析，不做出 `Const`（不分配）
-            if let Attribute::Int { lit, ty: Some(ty) } = &*a {
+            if let x @ Attribute::Int { ty: Some(ty), .. } = &*a {
                 ty.element_type().int_width()?;
-                return Some(Scalar::parse(lit, ty)?.int()?.unsigned() & mask);
+                return Some(x.int_at(ty)?.unsigned() & mask);
             }
             let k = Const::try_from(&*a).ok()?;
             k.ty.element_type().int_width()?;
