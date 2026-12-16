@@ -35,6 +35,8 @@ mod globals;
 mod module;
 mod target;
 
+use crate::build::ModuleIr;
+
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,26 +65,28 @@ struct Ongoing {
     outputs: Arc<OutputFilenames>,
 }
 
-/// 一个要出目标文件 / `.ll` 的模块：CGU 或分配器垫片的文本与输出路径（不含 `TyCtxt` 的东西，可交给别的线程）
-struct Job {
+/// 一个要出目标文件 / `.ll` 的模块：CGU 或分配器垫片直接建好的 IR 与输出路径（不含 `TyCtxt` 的东西，可交给别的线程）
+struct Job<'s> {
     /// CGU 的序号（分配器垫片排最后）：结果按它排序
     idx: usize,
     name: String,
     kind: ModuleKind,
-    text: String,
+    /// 建好的模块；发射时取走
+    module: Option<ModuleIr<'s>>,
     ir: Option<PathBuf>,
     obj: Option<PathBuf>,
 }
 
-impl Job {
-    /// 读入 → pass → 发射；`--emit=llvm-ir` 时另按 custom 形式打印
-    fn run(&self, machine: Option<&target::Machine>, exec: &ThreadMulti, own_sections: bool) -> Result<(), String> {
+impl Job<'_> {
+    /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
+    fn run(&mut self, machine: Option<&target::Machine>, exec: &ThreadMulti, own_sections: bool) -> Result<(), String> {
+        let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
-            let printed = module::validate(&self.text, exec)?;
+            let printed = m.print(exec);
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
-        if let (Some(m), Some(path)) = (machine, &self.obj) {
-            m.object(&self.text, path, exec, own_sections)?;
+        if let (Some(machine), Some(path)) = (machine, &self.obj) {
+            machine.object(m, path, exec, own_sections)?;
         }
         Ok(())
     }
@@ -152,13 +156,13 @@ impl CodegenBackend for MlirunoBackend {
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
         // 整个后端共用的线程池：缺省按 CPU 数；`MLIRUNO_THREADS=n` 指定线程数（对比单 / 多线程的产物与编译时间用）
         let exec = std::env::var("MLIRUNO_THREADS").ok().and_then(|s| s.parse::<usize>().ok()).and_then(core::num::NonZeroUsize::new).map_or_else(ThreadMulti::default, ThreadMulti::from);
-        let job = |idx: usize, name: String, kind: ModuleKind, text: String| Job {
+        let job = |idx: usize, name: String, kind: ModuleKind, module: ModuleIr<'_>| Job {
             idx,
             ir: (want_ir && kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, &name)),
             obj: machine.is_some().then(|| outputs.temp_path_for_cgu(OutputType::Object, &name)),
             name,
             kind,
-            text,
+            module: Some(module),
         };
         // 两段重叠：本线程（rustc 多线程模式下是 rustc 的线程池）用 `TyCtxt` 逐个生成 CGU 文本，生成一个就交出一个；
         // 同时 `exec.threads()` 个消费线程取走文本，做读入 → pass → 发射（不碰 `TyCtxt`，内部用同一个池）。
@@ -205,7 +209,7 @@ impl CodegenBackend for MlirunoBackend {
                             }
                             // SAFETY: p 由 `put` 的 Box::into_raw 得来；swap 换成空指针，只有这一个线程拿到它
                             let job = *unsafe { Box::from_raw(p) };
-                            if let Some(job) = job {
+                            if let Some(mut job) = job {
                                 let result = job.run(machine, exec, own_sections);
                                 out.push((job, result));
                             }
@@ -226,17 +230,16 @@ impl CodegenBackend for MlirunoBackend {
                 let _produced = Produced(&produced);
                 // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
                 let put_ = IntoDynSyncSend(&put);
-                let exec_ = IntoDynSyncSend(&exec);
                 // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
                 let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
                 par_for_each_in(&units[..], |&(idx, cgu)| {
-                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind, *exec_).map(|text| job(idx, cgu.name().to_string(), ModuleKind::Regular, text)));
+                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind).map(|m| job(idx, cgu.name().to_string(), ModuleKind::Regular, m)));
                 });
                 if let Some(kind) = allocator_kind {
                     // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
                     let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
                     let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-                    put(units.len(), Some(job(units.len(), name, ModuleKind::Allocator, allocator::module_text(tcx, &methods, &exec))));
+                    put(units.len(), Some(job(units.len(), name, ModuleKind::Allocator, allocator::module_ir(tcx, &methods))));
                 }
             }
             for h in handles {
@@ -254,11 +257,10 @@ impl CodegenBackend for MlirunoBackend {
         done.sort_by_key(|(job, _)| job.idx);
         let mut modules = Vec::new();
         let mut allocator_module = None;
-        for (Job { name, kind, text, ir, obj, .. }, result) in done {
+        for (Job { name, kind, ir, obj, .. }, result) in done {
+            // 出错时的 IR 由发射端写在目标文件旁的 `.failed.mlir`（见 Machine::object）
             if let Err(e) = result {
-                let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
-                let _ = std::fs::write(&dump, &text);
-                tcx.dcx().fatal(format!("mliruno: `{name}`: {e}（输入已写到 {}）", dump.display()));
+                tcx.dcx().fatal(format!("mliruno: `{name}`: {e}"));
             }
             let module = CompiledModule {
                 name,

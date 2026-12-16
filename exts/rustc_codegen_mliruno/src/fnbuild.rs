@@ -1,9 +1,6 @@
-//! R39：按函数直接建 op 的 MIR 翻译（新路径）。op 一律用 `llvm::XxxOp { .. }.state()` 建在这个函数自己的 SsaCfg 里，
-//! 值是 [`ValueId`]、类型是 [`Type`]。函数里只要有还没覆盖的构造就返回 [`Uncovered`]，整个函数退回 function.rs 的
-//! 文本翻译（[`FnCx`](crate::function::FnCx)）；覆盖面逐步扩大，全部覆盖时同一提交删掉文本路径。
-//!
-//! 生成的 IR 必须与文本路径逐 op 相同（同样的 op、同样的次序、同样的块），产物才逐字节不变：每段都照着
-//! function.rs 里对应的那段写，注释里写明对应谁。
+//! MIR → llvm 方言：按函数直接建 op（R39）。op 一律用 `llvm::XxxOp { .. }.state()` 建在这个函数自己的部分
+//! （从模块派生的 SsaCfg，见 [`Built`]）里，值是 [`ValueId`]、类型是 [`Type`]；函数间可并行。
+//! 注释里的"同 function.rs 的 …"指 R39 之前拼文本的旧实现（已删），产物与它逐字节相同。
 
 use rustc_abi::{BackendRepr, FieldIdx, Primitive, Scalar, Size, TagEncoding, VariantIdx, Variants};
 use rustc_middle::mir::interpret::Scalar as ConstScalar;
@@ -11,7 +8,7 @@ use rustc_middle::mir::{self, BasicBlock, BinOp, Body, Local, Operand, Place, Rv
 use rustc_middle::ty::layout::{HasTypingEnv, LayoutOf, TyAndLayout};
 use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 
-use mliruno::context::{ApFloat, ApInt, Attribute, FloatKind, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
+use mliruno::context::{ApFloat, ApInt, Attribute, FloatKind, BlockId, Const, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
     FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
@@ -27,9 +24,13 @@ use mliruno::format::{At, SsaCfg};
 use crate::build;
 use crate::cx::Cx;
 use crate::function::{GP_POOL, Reg, cold_blocks, constraint, foreign_abi, is_empty_template, named, spell, unsize_pointees};
-use crate::globals::{Target, Unit, func_decl, symbol_ref};
 
-/// 函数里有新路径还没覆盖的构造：整个函数改走文本翻译
+/// 不支持的构造：源码位置与说明（报给 rustc 的诊断）
+pub(crate) struct Unsupported(pub(crate) rustc_span::Span, pub(crate) String);
+use crate::build::Built;
+use crate::globals::{FnDecl, Target, Unit, sym_attr};
+
+/// 翻译里遇到不支持的构造（由 [`translate`] 换成带源码位置的 [`Unsupported`]）
 pub(crate) struct Uncovered;
 
 type C<T> = Result<T, Uncovered>;
@@ -118,15 +119,15 @@ struct FnB<'s, 'tcx, 'u> {
     cold: Vec<bool>,
 }
 
-/// 翻译一个函数（同 function.rs 的 `FnCx::translate`）；有没覆盖的构造时返回 [`Uncovered`]。
+/// 翻译一个函数，建在 `part`（从模块派生的一部分）里；有不支持的构造时报 [`Unsupported`]（带当时的源码位置）。
 /// `indnoalias` / `move_arg`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG（建 CGU 时读一次）。
-/// `unit`：本函数的局部 Unit（返回 [`Uncovered`] 时调用方丢掉它，文本翻译另用一个新的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instance<'tcx>, unit: &mut Unit<'tcx>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool) -> C<SsaCfg<'s>> {
+/// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
-    // 先看整个函数体都覆盖了没有，没覆盖就不动手（不留半个函数）
+    // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
     let reachable = mir::traversal::mono_reachable_as_bitset(mir, cx.tcx, instance);
-    let ssa = SsaCfg::new(ctx);
+    let ssa = part.ssa;
     let mut b = FnB {
         cx,
         instance,
@@ -149,13 +150,10 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instanc
         locals: vec![None; mir.local_decls.len()],
         cold: cold_blocks(cx.tcx, mir),
     };
-    for (bb, data) in mir.basic_blocks.iter_enumerated() {
-        if reachable.contains(bb) {
-            b.covered(data)?;
-        }
+    match b.function(symbol, internal, &reachable) {
+        Ok(()) => Ok(Built { ssa: b.ssa }),
+        Err(Uncovered) => Err(Unsupported(b.si.span, String::from("这里的构造"))),
     }
-    b.function(symbol, internal, &reachable)?;
-    Ok(b.ssa)
 }
 
 impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
@@ -188,110 +186,6 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
 
     fn mem_ty(&self, s: Scalar) -> C<Type<'static>> {
         self.cx.mem_ty(s).ok_or(Uncovered)
-    }
-
-    // ---------- 覆盖检查 ----------
-
-    /// 这个块用到的构造新路径都覆盖了（与下面的翻译一一对应：这里放行的，翻译时都不会再遇到没覆盖的）
-    fn covered(&self, data: &mir::BasicBlockData<'tcx>) -> C<()> {
-        for stmt in &data.statements {
-            match &stmt.kind {
-                StatementKind::Assign(a) => {
-                    let (dest, rv) = &**a;
-                    self.plain(*dest)?;
-                    self.covered_rvalue(rv)?;
-                }
-                StatementKind::Intrinsic(i) if matches!(&**i, mir::NonDivergingIntrinsic::Assume(_)) => {}
-                StatementKind::SetDiscriminant { place, .. } => self.plain(**place)?,
-                StatementKind::Intrinsic(_) => {}
-                _ => {}
-            }
-        }
-        match &data.terminator.kind {
-            TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. } | TerminatorKind::Unreachable | TerminatorKind::CoroutineDrop => Ok(()),
-            TerminatorKind::Return => self.covered_ret(),
-            TerminatorKind::Call { args, .. } => {
-                for a in args {
-                    self.covered_operand(&a.node)?;
-                }
-                Ok(())
-            }
-            TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) | TerminatorKind::Drop { .. } | TerminatorKind::InlineAsm { .. } => Ok(()),
-            TerminatorKind::Assert { cond, .. } => self.covered_operand(cond),
-            TerminatorKind::SwitchInt { discr, .. } => {
-                self.covered_operand(discr)?;
-                let ty = self.operand_ty(discr);
-                if ty.is_bool() {
-                    return Ok(());
-                }
-                match self.repr(self.layout(ty)) {
-                    Repr::Scalar(s) if matches!(s.primitive(), Primitive::Int(..)) => Ok(()),
-                    _ => Err(Uncovered),
-                }
-            }
-            _ => Err(Uncovered),
-        }
-    }
-
-    /// 位置：投影在翻译时逐个判断（没覆盖的那种投影返回 [`Uncovered`]）
-    fn plain(&self, _p: Place<'tcx>) -> C<()> {
-        Ok(())
-    }
-
-    fn covered_rvalue(&self, rv: &Rvalue<'tcx>) -> C<()> {
-        match rv {
-            Rvalue::Use(op, _) => self.covered_operand(op),
-            Rvalue::CopyForDeref(p) | Rvalue::Discriminant(p) => self.plain(*p),
-            Rvalue::Aggregate(_, ops) => {
-                for op in ops {
-                    self.covered_operand(op)?;
-                }
-                Ok(())
-            }
-            Rvalue::UnaryOp(_, op) | Rvalue::WrapUnsafeBinder(op, _) | Rvalue::Repeat(op, _) => self.covered_operand(op),
-            Rvalue::ThreadLocalRef(_) => Ok(()),
-            Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => self.plain(*p),
-            Rvalue::Cast(kind, op, _) => {
-                use rustc_middle::mir::CastKind as K;
-                match kind {
-                    K::IntToInt | K::PtrToPtr | K::FnPtrToPtr | K::Subtype | K::BoxDerefTransmute | K::Transmute | K::PointerExposeProvenance | K::PointerWithExposedProvenance => {
-                        self.covered_operand(op)
-                    }
-                    K::IntToFloat | K::FloatToInt | K::FloatToFloat | K::PointerCoercion(..) => self.covered_operand(op),
-                }
-            }
-            Rvalue::BinaryOp(op, ab) => {
-                self.covered_operand(&ab.0)?;
-                self.covered_operand(&ab.1)?;
-                let lty = self.operand_ty(&ab.0);
-                use BinOp::*;
-                if let Repr::Pair(..) = self.repr(self.layout(lty)) {
-                    return if matches!(op, Eq | Ne | Lt | Le | Gt | Ge) { Ok(()) } else { Err(Uncovered) };
-                }
-                let Repr::Scalar(_) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
-                match op {
-                    Add | AddUnchecked | Sub | SubUnchecked | Mul | MulUnchecked | Div | Rem | BitXor | BitAnd | BitOr | Shl | ShlUnchecked | Shr | ShrUnchecked | Eq | Ne | Lt | Le | Gt | Ge | Cmp => Ok(()),
-                    AddWithOverflow | SubWithOverflow | MulWithOverflow | Offset => Ok(()),
-                }
-            }
-            _ => Err(Uncovered),
-        }
-    }
-
-    fn covered_operand(&self, op: &Operand<'tcx>) -> C<()> {
-        match op {
-            Operand::Copy(p) | Operand::Move(p) => self.plain(*p),
-            Operand::RuntimeChecks(_) => Ok(()),
-            // 常量的各种形式在翻译时判断（[`FnB::const_value`]）
-            Operand::Constant(_) => Ok(()),
-        }
-    }
-
-    fn covered_ret(&self) -> C<()> {
-        let l = self.layout(self.local_ty(mir::RETURN_PLACE));
-        match self.repr(l) {
-            Repr::Zst | Repr::Mem | Repr::Scalar(_) | Repr::Pair(..) => Ok(()),
-        }
     }
 
     fn operand_ty(&self, op: &Operand<'tcx>) -> Ty<'tcx> {
@@ -1706,11 +1600,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
 
     // ---------- 调用与展开（同 function.rs 的 call / emit_call / landing / landing_pads） ----------
 
-    /// 同 function.rs 的 `declare`：本函数用到的外部函数声明（声明还是文本，与旧路径共用 Unit 的声明表）
+    /// 本函数用到的外部函数的声明（先记先得）
     fn declare(&mut self, sym: &str, params: &[Type<'static>], ret: Option<&Type<'static>>) {
         if !self.unit.decls.contains_key(sym) {
-            let params: Vec<String> = params.iter().map(ToString::to_string).collect();
-            self.unit.decls.insert(sym.to_string(), func_decl(sym, &params, ret.map(ToString::to_string).as_deref()));
+            self.unit.decls.insert(sym.to_string(), FnDecl { params: params.to_vec(), ret: ret.cloned() });
         }
     }
 
@@ -3507,10 +3400,6 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     }
 }
 
-/// 符号引用属性（`@sym`，不是裸标识符时带引号，同 symbol_ref）
-fn sym_attr(sym: &str) -> Attribute<'static> {
-    Attribute::SymbolRef(vec![Str::from(symbol_ref(sym)[1..].to_string())])
-}
 
 /// 落地块得到的异常：（异常对象指针, 选择子）（同 function.rs 的 `EH_TY`）
 fn eh_ty() -> Type<'static> {

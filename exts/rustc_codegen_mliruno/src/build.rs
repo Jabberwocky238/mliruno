@@ -1,30 +1,58 @@
-//! R39 过渡期：已改成直接建 op 的 IsolatedFromAbove 单位（目前是全局量）建在这里的 SsaCfg 里，
-//! 组装 CGU 时打印成 custom 文本拼进 CGU 文本（还没改的部分照旧手拼）。全部改完后整个模块直接建、
-//! 交给 [`Machine::object`](crate::target::Machine)，这里的打印和 target.rs 的整体读入一起删掉。
+//! 直接建 op（R39）：一个 CGU 的模块（[`ModuleIr`]）与从它派生的各部分（[`Built`]：全局量、声明、各函数、入口包装）。
+//! op 一律由调用点的 `llvm::XxxOp { .. }.state()` 建，这里只收 `OperationState`。各部分在自己派生的 SsaCfg 里建
+//! （函数可并行），最后按次序并回模块体（`SsaCfg::fork` / `absorb`）。
 
 use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, Extended, OpId, OperationState, Scalar, Str, Type, ValueId};
-use mliruno::format::dialects::builtin::BuiltinDialect;
+use mliruno::format::dialects::builtin::{BuiltinDialect, ModuleOp};
 use mliruno::format::dialects::llvm::LlvmDialect;
-use mliruno::format::{At, Dialects, Exec, PrintFlags, SsaCfg};
+use mliruno::format::{At, Dialects, SsaCfg};
 
-/// 一个 CGU 已建好的单位
-pub(crate) struct Built<'a> {
-    ctx: Context,
-    dialects: Dialects,
-    ssa: SsaCfg<'a>,
+/// 一个 CGU 的模块：上下文（类型驻留表在里面，随模块交给发射端）、IR、`builtin.module` 及其体块
+pub(crate) struct ModuleIr<'a> {
+    pub(crate) ctx: Context,
+    pub(crate) ssa: SsaCfg<'a>,
+    pub(crate) module: OpId,
+    pub(crate) body: BlockId,
 }
 
-impl<'a> Built<'a> {
+impl<'a> ModuleIr<'a> {
     pub(crate) fn new() -> Self {
+        let ctx = Context::new();
+        let mut ssa = SsaCfg::new(&ctx);
+        let top = ssa.top();
+        let module = ssa.create(format!("{}.{}", <ModuleOp as mliruno::context::Op>::DIALECT, <ModuleOp as mliruno::context::Op>::NAME), mliruno::context::Op::state(&ModuleOp::default()));
+        ssa.op_mut(module).insert(At::End(top));
+        let r = ssa.op(module).region(0);
+        let body = ssa.region_mut(r).add_block();
+        ModuleIr { ctx, ssa, module, body }
+    }
+
+    /// 派生一个空的部分：ids 与模块及其他部分不重
+    pub(crate) fn part(&self) -> Built<'a> {
+        Built { ssa: self.ssa.fork() }
+    }
+
+    /// 把一个部分的顶层 op 依次接到模块体末尾
+    pub(crate) fn absorb(&mut self, part: Built<'a>) {
+        self.ssa.absorb(part.ssa, self.body);
+    }
+
+    /// `--emit=llvm-ir`：按 custom 形式打印整个模块（同原来读入文本再打印的 `validate`）
+    pub(crate) fn print(&mut self, exec: &dyn mliruno::format::Exec) -> String {
         let mut dialects = Dialects::new();
         dialects.add(BuiltinDialect::all());
         dialects.add(LlvmDialect::all());
-        let mut ctx = Context::new();
-        dialects.declare_traits(&mut ctx);
-        let ssa = SsaCfg::new(&ctx);
-        Built { ctx, dialects, ssa }
+        dialects.declare_traits(&mut self.ctx);
+        dialects.print(&self.ctx, &self.ssa, false, exec)
     }
+}
 
+/// 模块的一个部分（全局量、声明、一个函数、入口包装）：从 [`ModuleIr::part`] 派生的 SsaCfg
+pub(crate) struct Built<'a> {
+    pub(crate) ssa: SsaCfg<'a>,
+}
+
+impl<'a> Built<'a> {
     /// 在顶层末尾建一个 op（`dialect` / `name` 是 `XxxOp::DIALECT` / `XxxOp::NAME`，`state` 由调用点的
     /// `llvm::XxxOp { .. }.state()` 给出）；它的 region 都是空的
     pub(crate) fn top(&mut self, dialect: &'static str, name: &'static str, state: OperationState<'a>) -> OpId {
@@ -38,9 +66,11 @@ impl<'a> Built<'a> {
         self.ssa.op(op).results().first().copied()
     }
 
-    /// 建 op：完整名字是 `方言.短名`（宏给的 `NAME` 不带方言前缀），登记的 op 编号按名字查好
+    /// 建 op：完整名字是 `方言.短名`（宏给的 `NAME` 不带方言前缀）；op 编号在 `Machine::object` 里整模块 `stamp_kinds` 时设
     fn at(&mut self, at: At, dialect: &'static str, name: &'static str, state: OperationState<'a>) -> OpId {
-        self.dialects.create_state(&mut self.ssa, format!("{dialect}.{name}"), state, at)
+        let op = self.ssa.create(format!("{dialect}.{name}"), state);
+        self.ssa.op_mut(op).insert(at);
+        op
     }
 
     /// `block` 末尾加一个类型为 `ty` 的块参数
@@ -53,26 +83,6 @@ impl<'a> Built<'a> {
     pub(crate) fn add_block(&mut self, op: OpId, i: usize) -> BlockId {
         let r = self.ssa.op(op).region(i);
         self.ssa.region_mut(r).add_block()
-    }
-
-    /// 建 op 用的上下文（函数各自的 SsaCfg 也从它建，见 fnbuild）
-    pub(crate) fn ctx(&self) -> &Context {
-        &self.ctx
-    }
-
-    /// 顶层各 op 的 custom 文本（不带别名定义，可直接拼进 `module { .. }` 里）
-    pub(crate) fn print(&self, exec: &dyn Exec) -> String {
-        self.print_other(&self.ssa, exec)
-    }
-
-    /// 同 [`print`](Self::print)，打印另一个同上下文建的 SsaCfg（fnbuild 建好的函数）
-    pub(crate) fn print_other(&self, ssa: &SsaCfg<'_>, exec: &dyn Exec) -> String {
-        let flags = PrintFlags { local_scope: true, ..PrintFlags::default() };
-        let mut out = self.dialects.print_with(&self.ctx, ssa, &flags, exec);
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out
     }
 }
 

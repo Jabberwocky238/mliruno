@@ -7,11 +7,10 @@ use rustc_middle::ty::TyCtxt;
 use rustc_symbol_mangling::mangle_internal_symbol;
 
 use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
-use mliruno::format::Exec;
 use mliruno::format::dialects::llvm::{CallOp, LLVMFuncOp, ReturnOp};
 
-use crate::build::{self, Built};
-use crate::globals::symbol_ref;
+use crate::build::{self, ModuleIr};
+use crate::globals::sym_attr;
 
 /// `llvm.func`：符号、形参与返回类型（`void` 为 `None`）；外部链接
 fn func(sym: &str, params: &[Type<'static>], ret: Option<&Type<'static>>) -> LLVMFuncOp {
@@ -22,11 +21,12 @@ fn func(sym: &str, params: &[Type<'static>], ret: Option<&Type<'static>>) -> LLV
     }
 }
 
-/// 垫片模块的 llvm 方言文本（各 op 用 #[mlir::op] 结构体建、打印；R39 过渡期仍以文本交给后面）
-pub(crate) fn module_text(tcx: TyCtxt<'_>, methods: &[AllocatorMethod], exec: &dyn Exec) -> String {
+/// 垫片模块（各 op 用 #[mlir::op] 结构体直接建）
+pub(crate) fn module_ir<'s>(tcx: TyCtxt<'_>, methods: &[AllocatorMethod]) -> ModuleIr<'s> {
     let usize = Type::int(tcx.data_layout.pointer_size().bits() as u32);
     let ptr = build::ptr();
-    let mut b = Built::new();
+    let mut m = ModuleIr::new();
+    let mut b = m.part();
     for m in methods {
         let mut params = Vec::new();
         for input in m.inputs {
@@ -53,7 +53,7 @@ pub(crate) fn module_text(tcx: TyCtxt<'_>, methods: &[AllocatorMethod], exec: &d
         let args: Vec<ValueId> = params.iter().map(|t| b.arg(e, t.clone())).collect();
         let call = CallOp {
             callee_operands: args,
-            callee: Some(Attribute::SymbolRef(vec![Str::from(symbol_ref(&to)[1..].to_string())])),
+            callee: Some(sym_attr(&to)),
             op_bundle_sizes: build::dense_array(32, &[]),
             result: ret.clone().into_iter().collect(),
             ..Default::default()
@@ -67,5 +67,6 @@ pub(crate) fn module_text(tcx: TyCtxt<'_>, methods: &[AllocatorMethod], exec: &d
     let f = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&unstable, &[], None).state());
     let e = b.add_block(f, 0);
     b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp::default().state());
-    format!("module {{\n{}}}\n", b.print(exec))
+    m.absorb(b);
+    m
 }

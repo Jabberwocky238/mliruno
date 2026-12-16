@@ -12,8 +12,8 @@ use rustc_middle::ty::{self, Instance, TypingEnv};
 use rustc_span::def_id::DefId;
 
 use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
-use mliruno::format::Exec;
-use mliruno::format::dialects::llvm::{AddressOfOp, ConstantOp, GEPOp, GlobalOp, InsertValueOp, IntToPtrOp, ReturnOp, UndefOp};
+use mliruno::context::OpId;
+use mliruno::format::dialects::llvm::{AddressOfOp, ConstantOp, GEPOp, GlobalOp, InsertValueOp, IntToPtrOp, LLVMFuncOp, ReturnOp, UndefOp};
 
 use rustc_data_structures::marker::IntoDynSyncSend;
 
@@ -29,13 +29,19 @@ pub(crate) enum Target {
     Dangling(u64),
 }
 
+/// 外部函数的声明：形参与返回类型（`void` 为 `None`）
+pub(crate) struct FnDecl {
+    pub(crate) params: Vec<Type<'static>>,
+    pub(crate) ret: Option<Type<'static>>,
+}
+
 pub(crate) struct Unit<'tcx> {
     cx: Cx<'tcx>,
-    /// 外部函数声明：符号 → 文本
-    pub(crate) decls: BTreeMap<String, String>,
-    /// 外部静态量声明：符号 → 文本
-    static_decls: BTreeMap<String, String>,
-    /// 全局量定义（直接建成 op，组装时打印，见 [`Built`]）
+    /// 外部函数声明：符号 → 形参与返回类型
+    pub(crate) decls: BTreeMap<String, FnDecl>,
+    /// 外部静态量声明：符号 → （字节数, 是否线程局部）
+    static_decls: BTreeMap<String, (u64, bool)>,
+    /// 全局量定义（CGU 的 Unit 才有：从模块派生的一部分，见 [`Built`]）
     built: IntoDynSyncSend<Option<Built<'tcx>>>,
     /// 匿名内存（含虚表）→ 符号
     names: HashMap<AllocId, String>,
@@ -49,17 +55,22 @@ pub(crate) struct Unit<'tcx> {
     prefix: Option<String>,
 }
 
+/// 占位名 `__mliruno_ph<k>x` 的 `k`
+fn placeholder(s: &str) -> Option<usize> {
+    s.strip_prefix(PLACEHOLDER)?.strip_suffix('x')?.parse().ok()
+}
+
 /// 局部 Unit 里匿名内存的占位名 `__mliruno_ph<k>x`（`k` 是命名的先后；末尾的 `x` 使 `ph1x` 不是 `ph12x` 的一段）
 const PLACEHOLDER: &str = "__mliruno_ph";
 
 impl<'tcx> Unit<'tcx> {
-    pub(crate) fn new(cx: Cx<'tcx>, cgu: &str) -> Self {
+    pub(crate) fn new(cx: Cx<'tcx>, cgu: &str, globals: Built<'tcx>) -> Self {
         let prefix = Some(cgu.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect());
         Unit {
             cx,
             decls: BTreeMap::new(),
             static_decls: BTreeMap::new(),
-            built: IntoDynSyncSend(None),
+            built: IntoDynSyncSend(Some(globals)),
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
@@ -83,9 +94,9 @@ impl<'tcx> Unit<'tcx> {
         }
     }
 
-    /// 并入一个函数的局部 Unit，返回换好名字的函数文本。按函数在 CGU 里的顺序调用：
+    /// 并入一个函数的局部 Unit，并把函数 `f` 里引用的匿名内存的占位名换成 CGU 里的名字。按函数在 CGU 里的顺序调用：
     /// 匿名内存按函数里首次引用的先后在这里重新命名，与整个 CGU 串行翻译时的名字、顺序都相同
-    pub(crate) fn absorb(&mut self, local: Unit<'tcx>, text: &str) -> String {
+    pub(crate) fn absorb(&mut self, local: Unit<'tcx>, f: &mut Built<'tcx>) {
         debug_assert!(local.prefix.is_none());
         let names: Vec<String> = local.pending.into_iter().map(|(_, id, alloc)| self.anon(id, alloc)).collect();
         for (sym, d) in local.decls {
@@ -96,27 +107,23 @@ impl<'tcx> Unit<'tcx> {
         }
         self.defined.extend(local.defined);
         if names.is_empty() {
-            return text.to_string();
+            return;
         }
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(i) = rest.find(PLACEHOLDER) {
-            out.push_str(&rest[..i]);
-            let tail = &rest[i + PLACEHOLDER.len()..];
-            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-            match (tail[..digits].parse::<usize>(), tail.as_bytes().get(digits)) {
-                (Ok(k), Some(b'x')) if k < names.len() => {
-                    out.push_str(&names[k]);
-                    rest = &tail[digits + 1..];
-                }
-                _ => {
-                    out.push_str(PLACEHOLDER);
-                    rest = tail;
-                }
-            }
+        // 引用匿名内存的只有 addressof：在原处换成用正式名字的新 op（属性不能就地改），结果的使用者跟着换
+        let ssa = &mut f.ssa;
+        let tops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let ops: Vec<OpId> = tops.into_iter().flat_map(|t| ssa.op(t).preorder().collect::<Vec<_>>()).collect();
+        for o in ops {
+            let Some(a) = ssa.op(o).get::<AddressOfOp>() else { continue };
+            let Attribute::SymbolRef(path) = &a.global_name else { continue };
+            let Some(k) = path.first().and_then(|p| placeholder(p)) else { continue };
+            let Some(name) = names.get(k) else { continue };
+            let new = ssa.create(format!("{}.{}", AddressOfOp::DIALECT, AddressOfOp::NAME), AddressOfOp { global_name: sym_attr(name), res: a.res.clone(), ..Default::default() }.state());
+            ssa.op_mut(new).insert(mliruno::format::At::Before(o));
+            let (old, now) = (ssa.op(o).result(0), ssa.op(new).result(0));
+            ssa.value_mut(old).replace_all_uses(now);
+            ssa.op_mut(o).erase();
         }
-        out.push_str(rest);
-        out
     }
 
     /// 指针的去向；需要的全局量 / 声明顺手记下
@@ -169,18 +176,12 @@ impl<'tcx> Unit<'tcx> {
     /// 静态量的符号；不在本 CGU 定义的先记一条外部声明
     fn static_symbol(&mut self, def_id: DefId) -> Result<String, String> {
         let tcx = self.cx.tcx;
-        let tls = if tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::THREAD_LOCAL) { ", thread_local_" } else { "" };
+        let tls = tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::THREAD_LOCAL);
         let sym = tcx.symbol_name(Instance::mono(tcx, def_id)).name.to_string();
         if !self.static_decls.contains_key(&sym) {
             let ty = tcx.type_of(def_id).instantiate_identity().skip_norm_wip();
             let size = self.cx.size_of(ty).max(1);
-            self.static_decls.insert(
-                sym.clone(),
-                format!(
-                    "\"llvm.mlir.global\"() <{{global_type = !llvm.array<{size} x i8>, linkage = #llvm.linkage<external>, sym_name = {}{tls}}}> ({{\n}}) : () -> ()\n",
-                    quote(&sym)
-                ),
-            );
+            self.static_decls.insert(sym.clone(), (size, tls));
         }
         Ok(sym)
     }
@@ -204,9 +205,7 @@ impl<'tcx> Unit<'tcx> {
             .cx
             .lower_sig(abi.args.iter().map(|a| a.layout), abi.ret.layout)
             .ok_or_else(|| format!("`{instance}` 的签名"))?;
-        // R39 过渡：声明还是文本（与调用一起改成建 op）
-        let params: Vec<String> = params.iter().map(ToString::to_string).collect();
-        self.decls.insert(sym.clone(), func_decl(&sym, &params, ret.map(|t| t.to_string()).as_deref()));
+        self.decls.insert(sym.clone(), FnDecl { params, ret });
         Ok(sym)
     }
 
@@ -252,7 +251,7 @@ impl<'tcx> Unit<'tcx> {
         };
         if ptrs.is_empty() {
             let op = if len == 0 { global(build::bytes(1), Some(build::dense_bytes(&[0]))) } else { global(build::bytes(len), Some(build::dense_bytes(&bytes))) };
-            self.built.get_or_insert_with(Built::new).top(GlobalOp::DIALECT, GlobalOp::NAME, op.state());
+            self.built.as_mut().expect("CGU 的 Unit 才生成全局量").top(GlobalOp::DIALECT, GlobalOp::NAME, op.state());
             return Ok(());
         }
         // 带指针：切成字节段与指针交替的 packed 结构体
@@ -289,7 +288,7 @@ impl<'tcx> Unit<'tcx> {
                 targets.push((self.target(id)?, addend));
             }
         }
-        let built = self.built.get_or_insert_with(Built::new);
+        let built = self.built.as_mut().expect("CGU 的 Unit 才生成全局量");
         let g = built.top(GlobalOp::DIALECT, GlobalOp::NAME, global(ty.clone(), None).state());
         let b = built.add_block(g, 0);
         let res = |v: Option<ValueId>| v.expect("op 有结果");
@@ -333,18 +332,39 @@ impl<'tcx> Unit<'tcx> {
     }
 
     /// 生成所有待生成的匿名内存（生成过程中可能又引出新的），返回全部全局量与声明的文本
-    pub(crate) fn finish(mut self, exec: &dyn Exec) -> Result<(String, Vec<String>), String> {
+    pub(crate) fn finish(mut self, mut decls: Built<'tcx>) -> Result<(Built<'tcx>, Built<'tcx>, HashSet<String>), String> {
         while let Some((name, _, alloc)) = self.pending.pop() {
             let constant = alloc.inner().mutability.is_not();
             self.global(&name, alloc, constant, true, false)?;
         }
-        let mut decls = Vec::new();
-        for (sym, d) in self.decls.iter().chain(self.static_decls.iter()) {
+        // 本 CGU 没定义的才声明：函数（按符号排序）在前，静态量在后
+        let mut declared = HashSet::new();
+        for (sym, d) in &self.decls {
             if !self.defined.contains(sym) {
-                decls.push(d.clone());
+                let f = LLVMFuncOp {
+                    sym_name: Attribute::Str { lit: Str::from(sym.clone()), ty: None },
+                    function_type: Attribute::Type(build::func_type(&d.params, d.ret.as_ref())),
+                    ..Default::default()
+                };
+                decls.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state());
+                declared.insert(sym.clone());
             }
         }
-        Ok((self.built.0.map(|b| b.print(exec)).unwrap_or_default(), decls))
+        for (sym, &(size, tls)) in &self.static_decls {
+            if !self.defined.contains(sym) {
+                let g = GlobalOp {
+                    global_type: build::bytes(size as usize),
+                    sym_name: escape(sym),
+                    linkage: build::dialect_attr("llvm.linkage", "external"),
+                    thread_local_: tls,
+                    ..Default::default()
+                };
+                decls.top(GlobalOp::DIALECT, GlobalOp::NAME, g.state());
+                declared.insert(sym.clone());
+            }
+        }
+        let globals = self.built.0.take().expect("CGU 的 Unit 有全局量那一部分");
+        Ok((globals, decls, declared))
     }
 }
 
@@ -359,6 +379,11 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// 符号引用属性（`@sym`，不是裸标识符时带引号）
+pub(crate) fn sym_attr(sym: &str) -> Attribute<'static> {
+    Attribute::SymbolRef(vec![Str::from(symbol_ref(sym)[1..].to_string())])
+}
+
 /// 符号引用：合法的裸标识符直接用，否则加引号
 pub(crate) fn symbol_ref(sym: &str) -> String {
     let bare = sym.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -366,32 +391,3 @@ pub(crate) fn symbol_ref(sym: &str) -> String {
     if bare { format!("@{sym}") } else { format!("@{}", quote(sym)) }
 }
 
-/// `llvm.func` 只有通用形式：`"llvm.func"() <{属性}> (区域) : () -> ()`，这里给出区域之前的部分
-/// `sret`：第一个参数是放结果的地址，带 `llvm.sret`（结果的字节数；AArch64 等按它放进专门的寄存器）
-pub(crate) fn func_head(sym: &str, params: &[String], ret: Option<&str>, internal: bool, sret: Option<u64>) -> String {
-    func_head_with(sym, params, ret, internal, sret, "")
-}
-
-/// 同 [`func_head`]，另带若干性质（如 `no_inline, `，各以 `, ` 结尾）
-pub(crate) fn func_head_with(sym: &str, params: &[String], ret: Option<&str>, internal: bool, sret: Option<u64>, extra: &str) -> String {
-    let linkage = if internal { ", linkage = #llvm.linkage<internal>" } else { "" };
-    let attrs = sret.map(|n| format!("{}, ", sret_attrs(params.len(), n))).unwrap_or_default();
-    format!(
-        "\"llvm.func\"() <{{{attrs}{extra}function_type = !llvm.func<{} ({})>{linkage}, sym_name = {}}}>",
-        ret.unwrap_or("void"),
-        params.join(", "),
-        quote(sym)
-    )
-}
-
-/// 函数声明（空区域）
-pub(crate) fn func_decl(sym: &str, params: &[String], ret: Option<&str>) -> String {
-    format!("{} ({{\n}}) : () -> ()\n", func_head(sym, params, ret, false, None))
-}
-
-/// `n` 个参数的 `arg_attrs`，第一个带 `llvm.sret`（结果 `size` 字节）
-pub(crate) fn sret_attrs(n: usize, size: u64) -> String {
-    let mut ds = vec![format!("{{llvm.sret = !llvm.array<{size} x i8>}}")];
-    ds.extend(std::iter::repeat_n("{}".to_string(), n.saturating_sub(1)));
-    format!("arg_attrs = [{}]", ds.join(", "))
-}

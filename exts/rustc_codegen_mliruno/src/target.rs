@@ -10,6 +10,8 @@ use rustc_session::Session;
 use rustc_target::spec::Arch;
 
 use mliruno::context::Context;
+
+use crate::build::ModuleIr;
 use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::func::FuncDialect;
@@ -324,13 +326,14 @@ impl Machine {
         Ok(())
     }
 
-    /// 一个 CGU 的 llvm 方言文本（`module { .. }`）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
+    /// 一个 CGU 直接建好的模块（R39，不再经文本）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
     /// `own_sections`：每个函数、每个全局量各自成节（rustc 的 `function_sections`），链接时 `--gc-sections` 才删得掉没用到的
-    pub(crate) fn object(&self, text: &str, path: &Path, exec: &ThreadMulti, own_sections: bool) -> Result<(), String> {
+    pub(crate) fn object(&self, m: ModuleIr<'_>, path: &Path, exec: &ThreadMulti, own_sections: bool) -> Result<(), String> {
         let dialects = self.dialects();
-        let mut ctx = Context::new();
+        let ModuleIr { mut ctx, mut ssa, module, .. } = m;
+        // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表登记 trait、补上编号，pass 才查得到 trait
         dialects.declare_traits(&mut ctx);
-        let mut ssa = dialects.parse(&ctx, text, exec).map_err(|e| format!("后端生成的 IR 不合法: {e}"))?;
+        dialects.stamp_kinds(&mut ssa, module);
         self.run_passes(&dialects, &ctx, &mut ssa, path, exec).map_err(|e| {
             // 出错那一刻的 IR（各 pass 已做到的地方）写到目标文件旁的 `.failed.mlir`，查错时静态读
             let failed = path.with_extension("failed.mlir");
