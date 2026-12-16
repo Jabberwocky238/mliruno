@@ -40,8 +40,8 @@ impl Slice {
             SliceDim::Static(n) => (n != Dim::DYNAMIC).then_some(n),
             SliceDim::Value(v) => {
                 let c = ssa.value(v).defining::<arith::Constant>()?;
-                match c.value {
-                    Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+                match &c.value {
+                    a @ Attribute::Int { .. } => a.as_i64(),
                     _ => None,
                 }
             }

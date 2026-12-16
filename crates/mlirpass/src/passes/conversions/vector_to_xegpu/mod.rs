@@ -143,7 +143,7 @@ fn shared_memory(ty: &Type<'_>) -> bool {
     let Ok(m) = MemRefType::try_from(ty) else { return false };
     match m.memory_space() {
         None => false,
-        Some(Attribute::Int { lit, .. }) => lit.trim() == "3",
+        Some(a @ Attribute::Int { .. }) => a.as_i64() == Some(3),
         Some(Attribute::Extended { ext, .. }) => {
             let body = ext.body.as_deref().unwrap_or("");
             matches!((&*ext.name, body.trim()), ("xegpu.memory_space", "<slm>") | ("xevm.addr_space", "<shared>") | ("gpu.address_space", "<workgroup>"))

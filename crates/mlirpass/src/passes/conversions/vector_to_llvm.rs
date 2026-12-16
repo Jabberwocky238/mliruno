@@ -382,8 +382,8 @@ fn pref_align(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
 
 /// 对齐：显式给了用它，否则（同 MLIR `getVectorToLLVMAlignment`）用向量类型或 memref 元素类型的首选对齐
 fn alignment(t: &LlvmTypes, explicit: &Option<Attribute<'_>>, vty: &Type<'_>, mty: &Type<'_>, use_vector: bool) -> Option<u64> {
-    if let Some(Attribute::Int { lit, .. }) = explicit
-        && let Ok(a) = lit.parse::<u64>()
+    if let Some(x @ Attribute::Int { .. }) = explicit
+        && let Some(a) = x.as_i64().and_then(|v| u64::try_from(v).ok())
         && a != 0
     {
         return Some(a);
@@ -1126,7 +1126,7 @@ impl<'a> Rule<'a> for CompressStore {
 
 fn explicit_align(a: &Option<Attribute<'_>>) -> Option<i64> {
     match a {
-        Some(Attribute::Int { lit, .. }) => lit.parse().ok(),
+        Some(a @ Attribute::Int { .. }) => a.as_i64(),
         _ => None,
     }
 }

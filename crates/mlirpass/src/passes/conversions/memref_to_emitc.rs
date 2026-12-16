@@ -121,7 +121,7 @@ fn elem_of(t: &Type<'_>) -> Option<Type<'static>> {
 
 fn alignment(a: &Option<Attribute<'_>>) -> Option<i64> {
     match a {
-        Some(Attribute::Int { lit, .. }) => lit.parse().ok(),
+        Some(a @ Attribute::Int { .. }) => a.as_i64(),
         _ => None,
     }
 }

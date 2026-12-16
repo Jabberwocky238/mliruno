@@ -38,7 +38,7 @@ impl NvgpuOptimizeSharedMemory {
 fn shared(ty: &Type<'_>) -> bool {
     let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
     match s.memory_space() {
-        Some(Attribute::Int { lit, .. }) => lit.trim() == "3",
+        Some(a @ Attribute::Int { .. }) => a.as_i64() == Some(3),
         Some(a) => alloc::format!("{a}") == "#gpu.address_space<workgroup>",
         None => false,
     }

@@ -288,7 +288,7 @@ impl LlvmTypes {
         let s = MemRefType::try_from(ty).ok()?.shaped();
         match s.memory_space() {
             None => Some(0),
-            Some(Attribute::Int { lit, ty: None | Some(Type::Index | Type::Integer { signedness: mlircontext::Signedness::Signless, .. }) }) => lit.parse().ok(),
+            Some(a @ Attribute::Int { ty: None | Some(Type::Index | Type::Integer { signedness: mlircontext::Signedness::Signless, .. }), .. }) => a.as_i64().and_then(|v| u32::try_from(v).ok()),
             Some(Attribute::Extended { ext, .. }) => self.dialect_space(ext),
             Some(_) => None,
         }

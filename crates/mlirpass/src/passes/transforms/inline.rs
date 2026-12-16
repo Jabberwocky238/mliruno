@@ -1216,7 +1216,7 @@ fn arg_has(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> bool {
 
 fn int_of(a: &Attribute<'_>) -> Option<u64> {
     match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        a @ Attribute::Int { .. } => a.as_i64().and_then(|v| u64::try_from(v).ok()),
         _ => None,
     }
 }

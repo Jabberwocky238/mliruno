@@ -221,7 +221,7 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
         let Some(dims) = a.memref.dims() else { continue };
         let Some(count) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { continue };
         let align = match &a.alignment {
-            Some(Attribute::Int { lit, .. }) => lit.parse::<u64>().unwrap_or(1).max(bytes),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(bytes),
             _ => bytes,
         };
         let mut e = Emit::<X>::new(rw, op);

@@ -179,8 +179,10 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
             .iter()
             .map(|&v| {
                 let c = b.ssa.op(b.ssa.value(v).defining_op()?).get::<arith::Constant>()?;
-                let Attribute::Int { lit, .. } = &c.value else { return None };
-                lit.trim().parse().ok()
+                if !matches!(c.value, Attribute::Int { .. }) {
+                    return None;
+                }
+                c.value.as_i64()
             })
             .collect();
         Self { b, operands: operands.to_vec(), dims, at, consts }
@@ -407,7 +409,7 @@ fn bounds(b: &mut Build<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]),
 /// 整数数组属性 `[1, 2]`（`steps`、`reductions`）
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
     match a {
-        Attribute::Array(xs) => xs.iter().filter_map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
+        Attribute::Array(xs) => xs.iter().filter_map(Attribute::as_i64).collect(),
         _ => Vec::new(),
     }
 }

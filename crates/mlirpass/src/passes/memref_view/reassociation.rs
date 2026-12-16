@@ -14,7 +14,7 @@ impl Reassociation {
         let groups = groups
             .iter()
             .map(|g| match g {
-                Attribute::Array(xs) => xs.iter().map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
+                Attribute::Array(xs) => xs.iter().map(|x| x.as_i64().and_then(|v| v.try_into().ok())).collect(),
                 _ => None,
             })
             .collect::<Option<Vec<Vec<usize>>>>()?;

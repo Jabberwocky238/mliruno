@@ -422,7 +422,7 @@ fn arg_int(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> Option<u64> {
     let Some(Attribute::Array(all)) = attrs else { return None };
     let Some(Attribute::Dict(d)) = all.get(i) else { return None };
     match d.iter().find(|n| &*n.name == name)?.value.as_ref()? {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        a @ Attribute::Int { .. } => a.as_i64().and_then(|v| u64::try_from(v).ok()),
         _ => None,
     }
 }

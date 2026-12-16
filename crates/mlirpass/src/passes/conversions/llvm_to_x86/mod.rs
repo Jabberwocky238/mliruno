@@ -134,7 +134,7 @@ fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         let base = ssa.value(i.vector);
         (base.defining::<llvm::PoisonOp>().is_some() || base.defining::<llvm::UndefOp>().is_some() || base.defining::<llvm::ZeroOp>().is_some())
             && ssa.value(i.value).defining::<llvm::ConstantOp>().is_some()
-            && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| matches!(&c.value, mlircontext::Attribute::Int { lit, .. } if lit.trim() == "0"))
+            && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| (matches!(&c.value, mlircontext::Attribute::Int { .. }) && c.value.as_i64() == Some(0)))
     };
     if op.get::<llvm::InsertElementOp>().is_some() {
         return seed(op.result(0));

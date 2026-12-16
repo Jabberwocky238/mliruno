@@ -263,7 +263,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     fn is_zero(&self, v: ValueId) -> bool {
-        self.rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| matches!(&c.value, Attribute::Int { lit, .. } if lit.parse::<i64>() == Ok(0)))
+        self.rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| (matches!(&c.value, Attribute::Int { .. }) && c.value.as_i64() == Some(0)))
     }
 
     /// 上游 `quantizeValue` / `dequantizeValue`

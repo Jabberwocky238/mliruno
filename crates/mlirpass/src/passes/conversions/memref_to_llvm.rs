@@ -665,7 +665,7 @@ impl MemRefToLlvm {
                 return None;
             }
             let attr_align = x.alignment.as_ref().and_then(|a| match a {
-                Attribute::Int { lit, .. } => lit.parse::<i64>().ok(),
+                a @ Attribute::Int { .. } => a.as_i64(),
                 _ => None,
             });
             if self.aligned_alloc {
@@ -920,7 +920,7 @@ impl MemRefToLlvm {
             let ptr = d.address(m, &lay, &[]);
             let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Type::I1, ..Default::default() }, d.at);
             let align: i64 = match &x.alignment {
-                Attribute::Int { lit, .. } => lit.parse().ok()?,
+                a @ Attribute::Int { .. } => a.as_i64()?,
                 _ => return None,
             };
             let align = d.int(align);
@@ -1293,7 +1293,7 @@ fn const_index(ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
         _ => return None,
     };
     match &a {
-        Attribute::Int { lit, .. } => lit.parse().ok(),
+        a @ Attribute::Int { .. } => a.as_i64().and_then(|v| usize::try_from(v).ok()),
         _ => None,
     }
 }

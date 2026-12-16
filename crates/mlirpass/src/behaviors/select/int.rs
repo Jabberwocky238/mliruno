@@ -68,7 +68,7 @@ fn bool_const(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<bool> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
     match &c.value {
         mlircontext::Attribute::Bool(b) => Some(*b),
-        mlircontext::Attribute::Int { lit, .. } => Some(lit.as_ref() == "true" || lit.parse::<i64>().is_ok_and(|k| k != 0)),
+        a @ mlircontext::Attribute::Int { .. } => Some(a.as_bool().unwrap_or(false)),
         _ => None,
     }
 }
@@ -201,7 +201,7 @@ pub(crate) fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
     let is_true = |v: ValueId| {
         ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
             mlircontext::Attribute::Bool(b) => *b,
-            mlircontext::Attribute::Int { lit, .. } => lit.as_ref() == "true" || lit.parse::<i64>().is_ok_and(|k| k != 0),
+            a @ mlircontext::Attribute::Int { .. } => a.as_bool().unwrap_or(false),
             _ => false,
         })
     };

@@ -480,8 +480,10 @@ impl<'a, X: RvXlen> Rule<'a> for IsFpClass<X> {
 
     fn rewrite(&self, r: &llvm::IsFPClass, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(d) = double::<X>(rw.ssa().value(r.in_).ty()) else { return false };
-        let Attribute::Int { lit, .. } = &r.bit else { return false };
-        let Some(test) = super::super::llvm_lower::parse_int(lit) else { return false };
+        if !matches!(r.bit, Attribute::Int { .. }) {
+            return false;
+        }
+        let Some(test) = r.bit.as_i64() else { return false };
         // LLVM 的位：0 sNaN、1 qNaN、2 −∞、3 −正规、4 −次正规、5 −0、6 +0、7 +次正规、8 +正规、9 +∞
         // fclass 的位：0 −∞、1 −正规、2 −次正规、3 −0、4 +0、5 +次正规、6 +正规、7 +∞、8 sNaN、9 qNaN
         const TO_FCLASS: [u32; 10] = [8, 9, 0, 1, 2, 3, 4, 5, 6, 7];
@@ -545,7 +547,7 @@ fn libc<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: &str,
                 None => return false,
             },
             Ok(v) => v,
-            Err(Attribute::Int { lit, .. }) => match super::super::llvm_lower::parse_int(lit) {
+            Err(a @ Attribute::Int { .. }) => match a.as_i64() {
                 Some(n) => e.li(n),
                 None => return false,
             },

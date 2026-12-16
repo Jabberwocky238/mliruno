@@ -196,7 +196,7 @@ impl Emit<'_, '_, '_> {
 
 fn attr_i64(a: &Attribute<'_>) -> Option<i64> {
     match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        a @ Attribute::Int { .. } => a.as_i64(),
         _ => None,
     }
 }

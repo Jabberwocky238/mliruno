@@ -17,7 +17,7 @@ impl ViewTypes {
         let Attribute::Array(gs) = a else { return None };
         gs.iter()
             .map(|g| match g {
-                Attribute::Array(xs) => xs.iter().map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
+                Attribute::Array(xs) => xs.iter().map(|x| x.as_i64().and_then(|v| usize::try_from(v).ok())).collect(),
                 _ => None,
             })
             .collect()

@@ -20,7 +20,7 @@ use super::{Access, Allocation,  SlotAccess};
 fn is_one(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
     let Some(def) = ssa.value(v).defining_op() else { return false };
     let Some(c) = ssa.op(def).get::<llvm::ConstantOp>() else { return false };
-    matches!(&c.value, Attribute::Int { lit, .. } if lit.trim() == "1")
+    matches!(&c.value, Attribute::Int { .. }) && c.value.as_i64() == Some(1)
 }
 
 impl<'a> Allocation<'a> for llvm::AllocaOp {
