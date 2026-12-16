@@ -1,18 +1,18 @@
 [package]
 name = "mlirpass"
-version = "0.20.10"
+version = "0.20.11"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "MIT"
 
 [dependencies]
-mlirformat = "=0.16.9"
-mlircontext = "=0.4.5"
-moremath = { version = "=0.2.6", features = ["alloc"] }
+mlirformat = "=0.16.10"
+mlircontext = "=0.4.6"
+moremath = { version = "=0.2.7", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
-unoalloc = { version = "=0.1.0", default-features = false }
+unoalloc = { version = "=0.1.1", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.6", features = ["std"] }
+moremath = { version = "=0.2.7", features = ["std"] }

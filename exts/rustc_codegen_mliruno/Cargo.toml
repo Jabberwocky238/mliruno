@@ -13,7 +13,7 @@ publish = false
 crate-type = ["dylib"]
 
 [dependencies]
-mliruno = "=0.3.10"
+mliruno = "=0.3.11"
 
 [workspace]
 

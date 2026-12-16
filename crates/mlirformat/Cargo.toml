@@ -1,16 +1,16 @@
 [package]
 name = "mlirformat"
-version = "0.16.9"
+version = "0.16.10"
 edition = "2024"
 description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 SsaCfg"
 license = "MIT"
 
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
-mlircontext = "=0.4.5"
-mlirformat-macros = "=0.16.5"
-moremath = { version = "=0.2.6", features = ["alloc"] }
+mlircontext = "=0.4.6"
+mlirformat-macros = "=0.16.6"
+moremath = { version = "=0.2.7", features = ["alloc"] }
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.6", features = ["std"] }
+moremath = { version = "=0.2.7", features = ["std"] }
