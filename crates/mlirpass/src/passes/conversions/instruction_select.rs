@@ -23,6 +23,14 @@ pub trait SelectTarget: Send + Sync {
     /// pass 名
     fn name(&self) -> &str;
 
+    /// 向量寄存器的位宽（0：没有向量，缺省）
+    fn vector_bits() -> u32
+    where
+        Self: Sized,
+    {
+        0
+    }
+
     /// 道宽 `lane` 位（`float` 是浮点道）的向量运算 `op` 选得出来（前端据此决定出向量还是逐道展开；缺省没有向量）
     fn vector_op(_op: VecOp, _lane: u32, _float: bool) -> bool
     where
@@ -82,6 +90,11 @@ pub struct InstructionSelect<T> {
 }
 
 impl<T: SelectTarget> InstructionSelect<T> {
+    /// 见 [`SelectTarget::vector_bits`]
+    pub fn vector_bits() -> u32 {
+        T::vector_bits()
+    }
+
     /// 见 [`SelectTarget::vector_op`]
     pub fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
         T::vector_op(op, lane, float)

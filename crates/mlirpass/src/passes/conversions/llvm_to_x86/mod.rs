@@ -71,6 +71,10 @@ impl InstructionSelect<X86Select> {
 }
 
 impl SelectTarget for X86Select {
+    fn vector_bits() -> u32 {
+        <isel::X86 as crate::behaviors::IselTarget>::VECTOR_BITS
+    }
+
     fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
         <isel::X86 as crate::behaviors::IselTarget>::vector_op(op, lane, float)
     }

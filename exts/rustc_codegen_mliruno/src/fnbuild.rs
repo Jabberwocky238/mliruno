@@ -2888,7 +2888,8 @@ or rax, rdx"), ty: None },
         Ok(())
     }
 
-    /// `n` 道 `t`（标量 `s`）的向量运算 `op` 出成向量：整 64 / 128 位、读写与 `op` 目标都选得出来（问选指令的
+    /// `n` 道 `t`（标量 `s`）的向量运算 `op` 出成向量：总宽是目标向量宽度的一半或整数倍（更宽的分段做，见
+    /// [`FnB::vloads`]）、读写与 `op` 目标都选得出来（问选指令的
     /// [`vector_op`](mliruno::pass::LlvmToX86)，不列目标名单）；否则逐道展开
     fn vec_op(&self, op: VecOp, n: u64, s: Scalar, t: &Type<'static>) -> bool {
         use mliruno::context::FloatKind as F;
@@ -2901,7 +2902,8 @@ or rax, rdx"), ty: None },
             _ => return false,
         };
         let bits = n * s.size(&self.cx).bits();
-        if !(bits == 128 || (bits == 64 && lane < 64)) {
+        let vb = self.vector_bits();
+        if vb == 0 || bits == 0 || !(bits % vb == 0 || (bits * 2 == vb && u64::from(lane) < bits)) {
             return false;
         }
         let has = |op: VecOp, lane: u32| match self.cx.tcx.sess.target.arch {
@@ -2914,9 +2916,46 @@ or rax, rdx"), ty: None },
         has(VecOp::Load, lane) && has(VecOp::Store, lane) && (has(op, lane) || (op == VecOp::Mul && lane == 64 && has(VecOp::MulWide { signed: false }, 32)))
     }
 
-    /// 同 function.rs 的 `neon_lanes`
+    /// 目标向量寄存器的位宽（没有向量的为 0）
+    fn vector_bits(&self) -> u64 {
+        use mliruno::pass::{LlvmToAarch64, LlvmToRiscv, LlvmToX86};
+        use rustc_target::spec::Arch;
+        u64::from(match self.cx.tcx.sess.target.arch {
+            Arch::AArch64 => LlvmToAarch64::vector_bits(),
+            Arch::X86_64 => LlvmToX86::vector_bits(),
+            Arch::RiscV32 | Arch::RiscV64 => <LlvmToRiscv>::vector_bits(),
+            _ => 0,
+        })
+    }
+
+    /// 一个向量寄存器放得下几道 `s`（[`FnB::vec_op`] 答是之后才用）
     fn neon_lanes(&self, s: Scalar) -> u64 {
-        128 / s.size(&self.cx).bits()
+        self.vector_bits() / s.size(&self.cx).bits()
+    }
+
+    /// `n` 道的向量按目标宽度分段读：每段一个整向量，低位的段在前；放得进一个寄存器的就是一段（[`FnB::vload`]）
+    fn vloads(&mut self, addr: ValueId, n: u64, s: Scalar, t: &Type<'static>) -> Vec<ValueId> {
+        let w = self.neon_lanes(s);
+        if n <= w {
+            return vec![self.vload(addr, n, s, t)];
+        }
+        let step = w * s.size(&self.cx).bytes();
+        (0..n / w)
+            .map(|i| {
+                let a = self.gep_in(self.cur, addr, i * step);
+                self.vload(a, w, s, t)
+            })
+            .collect()
+    }
+
+    /// 把各段（同 [`FnB::vloads`] 的分法）写回 `addr`
+    fn vstores(&mut self, segs: &[ValueId], addr: ValueId, n: u64, s: Scalar) {
+        let w = self.neon_lanes(s);
+        let step = w * s.size(&self.cx).bytes();
+        for (i, &v) in segs.iter().enumerate() {
+            let a = self.gep_in(self.cur, addr, i as u64 * step);
+            self.vstore(v, a, n.min(w), s);
+        }
     }
 
     fn vec_ty(n: u64, t: &Type<'static>) -> Type<'static> {
@@ -3128,7 +3167,8 @@ or rax, rdx"), ty: None },
                     let v = self.val(InsertElementOp::DIALECT, InsertElementOp::NAME, InsertElementOp { vector: p, value: x, position: c, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
                     let mask = vec![0; w as usize];
                     let sp = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
-                    self.vstore(sp, d, n, s);
+                    let k = n.div_ceil(w) as usize;
+                    self.vstores(&vec![sp; k], d, n, s);
                     return Ok(true);
                 }
                 out(self, vec![x; n as usize])
@@ -3218,18 +3258,22 @@ or rax, rdx"), ty: None },
                 if same_width && vop.is_some_and(|v| self.vec_op(v, n, s, &t)) {
                     let w = self.neon_lanes(s);
                     let vt = Self::vec_ty(w, &t);
-                    let va = self.vload(a, n, s, &t);
-                    let vb = self.vload(b, n, s, &t);
-                    let (r, rs) = match (cmp_of, dscalar) {
-                        (Some(c), Some(ds)) => {
-                            let dt = self.mem_ty(ds)?;
-                            let c = compare(self, c, va, vb, Self::vec_ty(w, &i1));
-                            (self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &dt)), ..Default::default() }.state()), ds)
-                        }
-                        _ => (arith(self, op.ok_or_else(Uncovered::any)?, va, vb, vt), s),
-                    };
+                    let (va, vb) = (self.vloads(a, n, s, &t), self.vloads(b, n, s, &t));
+                    let mut segs = Vec::with_capacity(va.len());
+                    let mut rs = s;
+                    for (va, vb) in va.into_iter().zip(vb) {
+                        segs.push(match (cmp_of, dscalar) {
+                            (Some(c), Some(ds)) => {
+                                rs = ds;
+                                let dt = self.mem_ty(ds)?;
+                                let c = compare(self, c, va, vb, Self::vec_ty(w, &i1));
+                                self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &dt)), ..Default::default() }.state())
+                            }
+                            _ => arith(self, op.ok_or_else(Uncovered::any)?, va, vb, vt.clone()),
+                        });
+                    }
                     if let Some(d) = daddr {
-                        self.vstore(r, d, n, rs);
+                        self.vstores(&segs, d, n, rs);
                     }
                     return Ok(true);
                 }
@@ -3257,15 +3301,17 @@ or rax, rdx"), ty: None },
                 let float = et.is_floating_point();
                 if name == "simd_neg" && self.vec_op(if float { VecOp::FNeg } else { VecOp::Sub }, n, s, &t) {
                     let vt = Self::vec_ty(self.neon_lanes(s), &t);
-                    let x = self.vload(a, n, s, &t);
-                    let r = if float {
-                        self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: x, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state())
-                    } else {
-                        let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: vt.clone(), ..Default::default() }.state());
-                        self.bin(Bin::Sub, z, x, vt)
-                    };
+                    let mut segs = self.vloads(a, n, s, &t);
+                    for x in &mut segs {
+                        *x = if float {
+                            self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: *x, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state())
+                        } else {
+                            let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: vt.clone(), ..Default::default() }.state());
+                            self.bin(Bin::Sub, z, *x, vt.clone())
+                        };
+                    }
                     if let Some(d) = daddr {
-                        self.vstore(r, d, n, s);
+                        self.vstores(&segs, d, n, s);
                     }
                     return Ok(true);
                 }
@@ -3294,14 +3340,17 @@ or rax, rdx"), ty: None },
                 if self.vec_op(VecOp::ICmp, n, ms, &mt) && self.vec_op(VecOp::Select, n, s, &t) && ms.size(&self.cx) == s.size(&self.cx) {
                     let w = self.neon_lanes(s);
                     let (mvt, vt) = (Self::vec_ty(w, &mt), Self::vec_ty(w, &t));
-                    let k = self.vload(m, n, ms, &mt);
-                    let x = self.vload(a, n, s, &t);
-                    let y = self.vload(b, n, s, &t);
+                    let k = self.vloads(m, n, ms, &mt);
+                    let x = self.vloads(a, n, s, &t);
+                    let y = self.vloads(b, n, s, &t);
                     let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: mvt, ..Default::default() }.state());
-                    let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: k, rhs: z, predicate: P::Ne, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state());
-                    let r = self.select(c, x, y, vt);
+                    let mut segs = Vec::with_capacity(k.len());
+                    for ((k, x), y) in k.into_iter().zip(x).zip(y) {
+                        let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: k, rhs: z, predicate: P::Ne, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state());
+                        segs.push(self.select(c, x, y, vt.clone()));
+                    }
                     if let Some(d) = daddr {
-                        self.vstore(r, d, n, s);
+                        self.vstores(&segs, d, n, s);
                     }
                     return Ok(true);
                 }
@@ -3325,13 +3374,25 @@ or rax, rdx"), ty: None },
                     // 各道的符号位：`icmp slt v, 0` 再 `bitcast <w x i1>` 成 `i<w>`（同 LLVM 的 movmsk 形式）；64 位向量读进来
                     // 高半是 0，多出的位也是 0
                     let w = self.neon_lanes(s);
-                    let v = self.vload(a, n, s, &t);
+                    let segs = self.vloads(a, n, s, &t);
                     let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: Self::vec_ty(w, &t), ..Default::default() }.state());
-                    let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: v, rhs: z, predicate: P::Slt, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state());
                     let mt = Type::int(w as u32);
-                    let m = self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: c, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state());
-                    let r = if u64::from(dw) == w { m } else { self.int_resize(m, &mt, &dt, false) };
-                    self.store(V::Imm(r), daddr, dl)?;
+                    // 分段的：第 i 段的掩码左移 i·w 位拼起来
+                    let mut acc: Option<ValueId> = None;
+                    for (i, v) in segs.into_iter().enumerate() {
+                        let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: v, rhs: z, predicate: P::Slt, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state());
+                        let m = self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: c, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state());
+                        let m = if u64::from(dw) == w { m } else { self.int_resize(m, &mt, &dt, false) };
+                        acc = Some(match acc {
+                            None => m,
+                            Some(lo) => {
+                                let k = self.int_const(&dt, i128::from(i as u64 * w));
+                                let hi = self.bin(Bin::Shl, m, k, dt.clone());
+                                self.bin(Bin::Or, lo, hi, dt.clone())
+                            }
+                        });
+                    }
+                    self.store(V::Imm(acc.ok_or_else(Uncovered::any)?), daddr, dl)?;
                     return Ok(true);
                 }
                 let zero = self.int_const(&t, 0);
@@ -3424,7 +3485,7 @@ or rax, rdx"), ty: None },
                 let (b, _, _, _) = self.simd_arg(&args[1].node, true)?;
                 let t = self.mem_ty(s)?;
                 let (m, _) = dl.ty.simd_size_and_type(tcx);
-                if self.vec_op(VecOp::Shuffle, n, s, &t) && self.vec_op(VecOp::Shuffle, m, s, &t) && let Some(idx) = self.const_u32s(&args[2].node) {
+                if n.max(m) <= self.neon_lanes(s).max(1) && self.vec_op(VecOp::Shuffle, n, s, &t) && self.vec_op(VecOp::Shuffle, m, s, &t) && let Some(idx) = self.const_u32s(&args[2].node) {
                     let w = self.neon_lanes(s);
                     let va = self.vload(a, n, s, &t);
                     let vb = self.vload(b, n, s, &t);

@@ -90,6 +90,10 @@ impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
 }
 
 impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
+    fn vector_bits() -> u32 {
+        <isel::Aarch64 as crate::behaviors::IselTarget>::VECTOR_BITS
+    }
+
     fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
         <isel::Aarch64 as crate::behaviors::IselTarget>::vector_op(op, lane, float)
     }
