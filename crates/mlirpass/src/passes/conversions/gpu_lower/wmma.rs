@@ -40,27 +40,23 @@ struct Mma {
 
 impl Mma {
     fn of(ty: &Type<'_>) -> Option<Self> {
-        let s = ty.to_string();
-        let body = s.strip_prefix("!gpu.mma_matrix<")?.strip_suffix('>')?;
-        let (shape, op) = body.split_once(',')?;
-        let mut it = shape.trim().split('x');
-        let rows = it.next()?.parse().ok()?;
-        let cols = it.next()?.parse().ok()?;
-        let elem = it.next()?;
-        let frag = match op.trim().trim_matches('"') {
+        use mlircontext::Signedness::{Signed, Signless, Unsigned};
+        let m = gpu::MmaMatrix::of(ty)?;
+        let [rows, cols] = m.shape[..] else { return None };
+        let frag = match m.operand.as_str() {
             "AOp" => "a",
             "BOp" => "b",
             "COp" => "c",
             _ => return None,
         };
-        let eltype = match elem {
-            "f16" => "f16",
-            "f32" if frag == "c" => "f32",
-            "f32" => "tf32",
-            "f64" => "f64",
-            "si8" => "s8",
-            "ui8" => "u8",
-            "i32" => "s32",
+        let eltype = match m.elem {
+            Type::Float(FloatKind::F16) => "f16",
+            Type::Float(FloatKind::F32) if frag == "c" => "f32",
+            Type::Float(FloatKind::F32) => "tf32",
+            Type::Float(FloatKind::F64) => "f64",
+            Type::Integer { signedness: Signed, width: 8 } => "s8",
+            Type::Integer { signedness: Unsigned, width: 8 } => "u8",
+            Type::Integer { signedness: Signless, width: 32 } => "s32",
             _ => return None,
         };
         Some(Self { rows, cols, eltype, frag })

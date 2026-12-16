@@ -143,11 +143,7 @@ impl Constraint<(&Vec<ValueId>,)> for GpuReturn {
 
 /// `!gpu.mma_matrix<.., "XOp">` 的操作数种类
 fn mma_operand(t: &Type<'_>) -> Option<String> {
-    let Type::Extended(e) = t else { return None };
-    let b = e.body.as_deref()?;
-    let s = b.find('"')? + 1;
-    let n = b[s..].find('"')?;
-    Some(String::from(&b[s..s + n]))
+    super::MmaMatrix::of(t).map(|m| m.operand)
 }
 
 /// 最内维步长为 1（上游 `isLastDimUnitStride`；无秩、取不到步长的不算）
