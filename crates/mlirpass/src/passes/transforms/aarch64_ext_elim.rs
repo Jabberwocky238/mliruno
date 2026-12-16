@@ -38,6 +38,7 @@ struct Exp {
     ccmp: bool,
     csinc: bool,
     postreb: bool,
+    inssplit: bool,
 }
 
 impl Exp {
@@ -55,6 +56,7 @@ impl Exp {
             ccmp: on("MLIRUNO_EXP_CCMP"),
             csinc: on("MLIRUNO_EXP_CSINC"),
             postreb: on("MLIRUNO_EXP_POSTREB"),
+            inssplit: on("MLIRUNO_EXP_INSSPLIT"),
         }
     }
 }
@@ -93,6 +95,10 @@ impl Pass for Aarch64ExtElim {
             // 试验开关（验证中，默认关）
             if self.exp.tstand {
                 tst_and(ssa, region, cx.dialects());
+            }
+            // 试验开关（验证中，默认关，MLIRUNO_EXP_INSSPLIT）
+            if self.exp.inssplit {
+                split_ins_chains(ssa, region, cx.dialects());
             }
             post_index(ssa, region, cx.dialects(), self.exp.postreb);
             // 试验开关（验证中，默认关）
@@ -243,6 +249,78 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
         v = a.rn;
     }
     v
+}
+
+/// 逐道插入链（`ins v.b[i], v.b[j]` / `ins v.h[i], v.h[j]`，每一环的结果只给下一环当被插的向量，同一块里）有 8 环以上时
+/// 按插入的道分成低半、高半两条从同一个起点出发的链，最后 `ins v.d[1], v'.d[1]` 拼起来：多一条，依赖链从 n 环降到约 n / 2 + 1。
+/// 洗牌下降把十几个源的道逐个收进一个向量时整条串成一线（op_struct_aos 每圈 16 道的 `mov v9.b[k]`，每条都等上一条）
+#[inline(never)]
+fn split_ins_chains(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::UImm;
+    use mlirformat::dialects::aarch64::{InsLaneB, InsLaneD, InsLaneH, VLaneD};
+    // （被插的向量，源，换的道，取的道，道数）
+    fn get(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, ValueId, u32, u32, u32)> {
+        if let Some(x) = ssa.op(o).get::<InsLaneB>() {
+            return Some((x.acc, x.rn, x.index.0, x.from.0, 16));
+        }
+        let x = ssa.op(o).get::<InsLaneH>()?;
+        Some((x.acc, x.rn, x.index.0, x.from.0, 8))
+    }
+    for b in ssa.region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for &end in &ops {
+            if !ssa.op(end).exists() {
+                continue;
+            }
+            let Some((_, _, _, _, n)) = get(ssa, end) else { continue };
+            let r = ssa.op(end).result(0);
+            // 链尾：结果不再被同类插入当被插的向量
+            if ssa.value(r).uses().iter().any(|u| get(ssa, u.op).is_some_and(|g| g.0 == r && g.4 == n)) {
+                continue;
+            }
+            let mut chain = alloc::vec![end];
+            let mut cur = end;
+            while let Some((acc, ..)) = get(ssa, cur)
+                && let Some(d) = ssa.value(acc).defining_op()
+                && ssa.op(d).parent_block() == Some(b)
+                && ssa.value(acc).uses().len() == 1
+                && get(ssa, d).is_some_and(|g| g.4 == n)
+            {
+                chain.push(d);
+                cur = d;
+            }
+            if chain.len() < 8 {
+                continue;
+            }
+            chain.reverse();
+            let Some((base, ..)) = get(ssa, chain[0]) else { continue };
+            let (lo, hi): (Vec<OpId>, Vec<OpId>) = chain.iter().partition(|&&o| get(ssa, o).is_some_and(|g| g.2 < n / 2));
+            if lo.is_empty() || hi.is_empty() {
+                continue;
+            }
+            let mut halves = [base, base];
+            for (k, part) in [lo, hi].iter().enumerate() {
+                for &o in part {
+                    let Some((_, rn, i, j, _)) = get(ssa, o) else { continue };
+                    let acc = halves[k];
+                    let x = if n == 16 {
+                        let rd = ssa.op(o).get::<InsLaneB>().map(|x| x.rd).unwrap_or_default();
+                        dialects.create_op(ssa, &InsLaneB { acc, rn, index: UImm::<4>(i), from: UImm::<4>(j), rd, ..Default::default() }, mlirformat::At::Before(end))
+                    } else {
+                        let rd = ssa.op(o).get::<InsLaneH>().map(|x| x.rd).unwrap_or_default();
+                        dialects.create_op(ssa, &InsLaneH { acc, rn, index: UImm::<3>(i), from: UImm::<3>(j), rd, ..Default::default() }, mlirformat::At::Before(end))
+                    };
+                    halves[k] = ssa.op(x).result(0);
+                }
+            }
+            let m = dialects.create_op(ssa, &InsLaneD { acc: halves[0], rn: halves[1], index: UImm::<1>(1), from: UImm::<1>(1), rd: VLaneD::default(), ..Default::default() }, mlirformat::At::Before(end));
+            let mv = ssa.op(m).result(0);
+            ssa.value_mut(r).replace_all_uses(mv);
+            for &o in chain.iter().rev() {
+                ssa.op_mut(o).erase();
+            }
+        }
+    }
 }
 
 /// 同一块里 `cmp a, #k`（`subs zr, a, #k`）与 `r = sub a, #k`（同宽、同一移位）：合成 `subs r, a, #k`——标志与原比较一模一样
