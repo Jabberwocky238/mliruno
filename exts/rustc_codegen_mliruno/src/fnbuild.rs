@@ -13,7 +13,7 @@ use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 
 use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
-    AShrOp, AddOp, AllocaOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, PtrToIntOp, SelectOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -23,7 +23,7 @@ use mliruno::format::{At, SsaCfg};
 use crate::build;
 use crate::cx::Cx;
 use crate::function::{cold_blocks, foreign_abi};
-use crate::globals::{Unit, func_decl, symbol_ref};
+use crate::globals::{Target, Unit, func_decl, symbol_ref};
 
 /// 函数里有新路径还没覆盖的构造：整个函数改走文本翻译
 pub(crate) struct Uncovered;
@@ -93,6 +93,8 @@ struct FnB<'s, 'tcx, 'u> {
     pads: Vec<(BlockId, Result<usize, bool>)>,
     /// 落地块拿到的异常的存放处（同 `FnCx::eh_slot`）
     eh_slot: Option<(ValueId, ValueId)>,
+    /// 当前语句 / 终结符的源信息（求 panic 的调用位置用；同 `FnCx::si`）
+    si: mir::SourceInfo,
     /// 入口块（alloca 与形参落地）
     entry: BlockId,
     /// MIR 基本块对应的块
@@ -128,6 +130,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instanc
         pad: None,
         pads: Vec::new(),
         eh_slot: None,
+        si: mir::SourceInfo::outermost(mir.span),
         entry: BlockId::default(),
         blocks: Vec::new(),
         cur: BlockId::default(),
@@ -200,7 +203,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 Ok(())
             }
-            TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) => Ok(()),
+            TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) | TerminatorKind::Drop { .. } => Ok(()),
+            TerminatorKind::Assert { cond, .. } => self.covered_operand(cond),
             TerminatorKind::SwitchInt { discr, .. } => {
                 self.covered_operand(discr)?;
                 let ty = self.operand_ty(discr);
@@ -226,6 +230,15 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Rvalue::Use(op, _) => self.covered_operand(op),
             Rvalue::CopyForDeref(p) => self.plain(*p),
             Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => self.plain(*p),
+            Rvalue::Cast(kind, op, _) => {
+                use rustc_middle::mir::CastKind as K;
+                match kind {
+                    K::IntToInt | K::PtrToPtr | K::FnPtrToPtr | K::Subtype | K::BoxDerefTransmute | K::Transmute | K::PointerExposeProvenance | K::PointerWithExposedProvenance => {
+                        self.covered_operand(op)
+                    }
+                    K::IntToFloat | K::FloatToInt | K::FloatToFloat | K::PointerCoercion(..) => Err(Uncovered),
+                }
+            }
             Rvalue::BinaryOp(op, ab) => {
                 self.covered_operand(&ab.0)?;
                 self.covered_operand(&ab.1)?;
@@ -237,7 +250,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 use BinOp::*;
                 match op {
                     Add | AddUnchecked | Sub | SubUnchecked | Mul | MulUnchecked | Div | Rem | BitXor | BitAnd | BitOr | Shl | ShlUnchecked | Shr | ShrUnchecked | Eq | Ne | Lt | Le | Gt | Ge | Cmp => Ok(()),
-                    AddWithOverflow | SubWithOverflow | MulWithOverflow | Offset => Err(Uncovered),
+                    AddWithOverflow | SubWithOverflow | MulWithOverflow => Ok(()),
+                    Offset => Err(Uncovered),
                 }
             }
             _ => Err(Uncovered),
@@ -248,20 +262,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         match op {
             Operand::Copy(p) | Operand::Move(p) => self.plain(*p),
             Operand::RuntimeChecks(_) => Ok(()),
-            // 函数项（被调用者）是零大小的常量
-            Operand::Constant(c) if self.layout(self.mono(c.const_).ty()).is_zst() => Ok(()),
-            Operand::Constant(c) => {
-                let cv = self.mono(c.const_);
-                let l = self.layout(cv.ty());
-                if l.is_zst() {
-                    return Ok(());
-                }
-                let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else { return Err(Uncovered) };
-                match (val, self.repr(l)) {
-                    (mir::ConstValue::Scalar(ConstScalar::Int(_)), Repr::Scalar(s)) if !matches!(s.primitive(), Primitive::Float(_)) => Ok(()),
-                    _ => Err(Uncovered),
-                }
-            }
+            // 常量的各种形式在翻译时判断（[`FnB::const_value`]）
+            Operand::Constant(_) => Ok(()),
         }
     }
 
@@ -403,8 +405,17 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
 
     /// 同 function.rs 的 `place`：ZST 没有地址
     fn place(&mut self, p: Place<'tcx>) -> C<(Option<ValueId>, TyAndLayout<'tcx>)> {
-        let (pv, l) = self.place_addr(p)?;
-        Ok((if l.is_zst() { None } else { pv.addr }, l))
+        let (pv, l) = self.place_pv(p)?;
+        Ok((pv.addr, l))
+    }
+
+    /// 同 [`place`](Self::place)，连同元数据
+    fn place_pv(&mut self, p: Place<'tcx>) -> C<(Pv, TyAndLayout<'tcx>)> {
+        let (mut pv, l) = self.place_addr(p)?;
+        if l.is_zst() {
+            pv.addr = None;
+        }
+        Ok((pv, l))
     }
 
     /// 同 function.rs 的 `place_addr`：位置的地址与元数据，ZST 也保留地址
@@ -604,7 +615,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let pads = self.unwind
             && self.mir.basic_blocks.iter_enumerated().any(|(bb, d)| {
                 reachable.contains(bb)
-                    && matches!(&d.terminator.kind, TerminatorKind::Call { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. })
+                    && matches!(
+                        &d.terminator.kind,
+                        TerminatorKind::Call { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. }
+                            | TerminatorKind::Drop { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. }
+                            | TerminatorKind::Assert { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. }
+                    )
             });
         // 同 function.rs：有 eh_personality 语言项用它的符号，没有时用外部的 `rust_eh_personality`
         let personality_sym = pads.then(|| match self.cx.tcx.lang_items().eh_personality() {
@@ -674,8 +690,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 continue;
             }
             for stmt in &data.statements {
+                self.si = stmt.source_info;
                 self.statement(&stmt.kind)?;
             }
+            self.si = data.terminator.source_info;
             self.terminator(&data.terminator.kind)?;
         }
         self.landing_pads();
@@ -734,17 +752,79 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         }
     }
 
-    /// 同 function.rs 的 `constant` / `const_value`（只到标量整数）
+    /// 同 function.rs 的 `constant`
     fn constant(&mut self, c: &mir::ConstOperand<'tcx>) -> C<V> {
         let cv = self.mono(c.const_);
-        let l = self.layout(cv.ty());
-        if l.is_zst() {
+        let ty = cv.ty();
+        if self.layout(ty).is_zst() {
             return Ok(V::Zst);
         }
         let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else { return Err(Uncovered) };
+        self.const_value(val, ty)
+    }
+
+    /// 同 function.rs 的 `const_value`
+    fn const_value(&mut self, val: mir::ConstValue, ty: Ty<'tcx>) -> C<V> {
+        use mir::ConstValue as K;
+        let l = self.layout(ty);
+        if l.is_zst() {
+            return Ok(V::Zst);
+        }
         match (val, self.repr(l)) {
-            (mir::ConstValue::Scalar(ConstScalar::Int(i)), Repr::Scalar(s)) => Ok(V::Imm(self.scalar_const(s, i.to_bits(i.size()))?)),
+            (K::Scalar(ConstScalar::Int(i)), Repr::Scalar(s)) => Ok(V::Imm(self.scalar_const(s, i.to_bits(i.size()))?)),
+            (K::Indirect { alloc_id, offset }, Repr::Scalar(s)) => Ok(V::Imm(self.alloc_scalar(alloc_id, offset, s)?)),
+            (K::Indirect { alloc_id, offset }, Repr::Pair(a, b, off)) => {
+                let x = self.alloc_scalar(alloc_id, offset, a)?;
+                let y = self.alloc_scalar(alloc_id, offset + off, b)?;
+                Ok(V::Pair(x, y))
+            }
+            (K::Scalar(ConstScalar::Ptr(ptr, _)), Repr::Scalar(_)) => {
+                let (prov, off) = ptr.prov_and_relative_offset();
+                Ok(V::Imm(self.global_ptr(prov.alloc_id(), off.bytes())?))
+            }
+            (K::Slice { alloc_id, meta }, Repr::Pair(_, b, _)) => {
+                let p = self.global_ptr(alloc_id, 0)?;
+                let m = self.scalar_const(b, u128::from(meta))?;
+                Ok(V::Pair(p, m))
+            }
+            (K::Indirect { alloc_id, offset }, Repr::Mem) => Ok(V::Mem(self.global_ptr(alloc_id, offset.bytes())?)),
             _ => Err(Uncovered),
+        }
+    }
+
+    /// 同 function.rs 的 `alloc_scalar`：全局分配里的一个标量
+    fn alloc_scalar(&mut self, id: rustc_middle::mir::interpret::AllocId, at: Size, s: Scalar) -> C<ValueId> {
+        use rustc_middle::mir::interpret::{AllocError, alloc_range};
+        let alloc = self.cx.tcx.global_alloc(id).unwrap_memory();
+        let size = s.size(&self.cx);
+        let is_ptr = matches!(s.primitive(), Primitive::Pointer(_));
+        match alloc.inner().read_scalar(&self.cx, alloc_range(at, size), is_ptr) {
+            Ok(ConstScalar::Int(i)) => self.scalar_const(s, i.to_bits(size)),
+            Ok(ConstScalar::Ptr(ptr, _)) => {
+                let (prov, off) = ptr.prov_and_relative_offset();
+                self.global_ptr(prov.alloc_id(), off.bytes())
+            }
+            Err(AllocError::InvalidUninitBytes(_)) => {
+                let t = self.imm_ty(s)?;
+                Ok(self.val(PoisonOp::NAME, PoisonOp { res: t, ..Default::default() }.state()))
+            }
+            Err(_) => Err(Uncovered),
+        }
+    }
+
+    /// 同 function.rs 的 `global_ptr`：指向全局分配 `id` 偏移 `off` 处的指针
+    fn global_ptr(&mut self, id: rustc_middle::mir::interpret::AllocId, off: u64) -> C<ValueId> {
+        match self.unit.target(id) {
+            Ok(Target::Symbol(name)) => {
+                let base = self.val(AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: build::ptr(), ..Default::default() }.state());
+                Ok(self.gep_in(self.cur, base, off))
+            }
+            Ok(Target::Dangling(align)) => {
+                let isz = self.cx.isize_ty();
+                let n = self.int_const(&isz, i128::from(align.max(1) + off));
+                Ok(self.val(IntToPtrOp::NAME, IntToPtrOp { arg: n, res: build::ptr(), ..Default::default() }.state()))
+            }
+            Err(_) => Err(Uncovered),
         }
     }
 
@@ -801,6 +881,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 })
             }
             Rvalue::BinaryOp(op, ab) => self.binary(*op, &ab.0, &ab.1, dest),
+            Rvalue::Cast(kind, op, ty) => self.cast(*kind, op, self.mono(*ty), dest),
             _ => Err(Uncovered),
         }
     }
@@ -913,7 +994,137 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let l = self.val(ZExtOp::NAME, ZExtOp { arg: l, res: rt.clone(), ..Default::default() }.state());
                 self.bin(Bin::Sub, g, l, rt)
             }
-            AddWithOverflow | SubWithOverflow | MulWithOverflow | Offset => return Err(Uncovered),
+            AddWithOverflow | SubWithOverflow | MulWithOverflow => {
+                let w = ls.size(&self.cx).bits();
+                return Ok(self.with_overflow(op, signed, x, y, t, w));
+            }
+            Offset => return Err(Uncovered),
+        }))
+    }
+
+    fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId, res: Type<'static>) -> ValueId {
+        self.val(SelectOp::NAME, SelectOp { condition, true_value, false_value, res, ..Default::default() }.state())
+    }
+
+    /// 同 function.rs 的 `with_overflow`：（结果, 是否溢出）
+    fn with_overflow(&mut self, op: BinOp, signed: bool, x: ValueId, y: ValueId, t: Type<'static>, w: u64) -> V {
+        use ICmpPredicate as P;
+        let i1 = Type::int(1);
+        let (r, o) = match op {
+            BinOp::AddWithOverflow | BinOp::SubWithOverflow => {
+                let add = matches!(op, BinOp::AddWithOverflow);
+                let r = self.bin(if add { Bin::Add } else { Bin::Sub }, x, y, t.clone());
+                let o = if !signed {
+                    // 无符号：加法结果比 x 小；减法 x < y
+                    if add { self.icmp(P::Ult, r, x) } else { self.icmp(P::Ult, x, y) }
+                } else {
+                    // 有符号：加法 ((x^r) & (y^r)) < 0；减法 ((x^y) & (x^r)) < 0
+                    let a = self.bin(Bin::Xor, x, r, t.clone());
+                    let b = if add { self.bin(Bin::Xor, y, r, t.clone()) } else { self.bin(Bin::Xor, x, y, t.clone()) };
+                    let m = self.bin(Bin::And, a, b, t.clone());
+                    let z = self.int_const(&t, 0);
+                    self.icmp(P::Slt, m, z)
+                };
+                (r, o)
+            }
+            _ if w <= 32 => {
+                // 乘法：在两倍宽度里算，看高半部分
+                let wt = Type::int((w * 2) as u32);
+                let ext = |this: &mut Self, v: ValueId, res: Type<'static>| {
+                    if signed {
+                        this.val(SExtOp::NAME, SExtOp { arg: v, res, ..Default::default() }.state())
+                    } else {
+                        this.val(ZExtOp::NAME, ZExtOp { arg: v, res, ..Default::default() }.state())
+                    }
+                };
+                let xa = ext(self, x, wt.clone());
+                let ya = ext(self, y, wt.clone());
+                let p = self.bin(Bin::Mul, xa, ya, wt.clone());
+                let r = self.val(TruncOp::NAME, TruncOp { arg: p, res: t.clone(), ..Default::default() }.state());
+                let back = ext(self, r, wt);
+                let o = self.icmp(P::Ne, back, p);
+                (r, o)
+            }
+            _ => {
+                // 64 / 128 位乘法：y ≠ 0 时用除法验算 r / y == x；有符号另判 MIN * -1
+                let r = self.bin(Bin::Mul, x, y, t.clone());
+                let zero = self.int_const(&t, 0);
+                let one = self.int_const(&t, 1);
+                let y0 = self.icmp(P::Eq, y, zero);
+                let o = if !signed {
+                    let d = self.select(y0, one, y, t.clone());
+                    let q = self.bin(Bin::UDiv, r, d, t.clone());
+                    let ne = self.icmp(P::Ne, q, x);
+                    let nz = self.icmp(P::Ne, y, zero);
+                    self.bin(Bin::And, ne, nz, i1)
+                } else {
+                    let m1 = self.int_const(&t, -1);
+                    let min = self.int_const(&t, if w == 128 { i128::MIN } else { i128::from(i64::MIN) >> (64 - w) });
+                    let ym1 = self.icmp(P::Eq, y, m1);
+                    let bad = self.bin(Bin::Or, y0, ym1, i1.clone());
+                    let d = self.select(bad, one, y, t.clone());
+                    let q = self.bin(Bin::SDiv, r, d, t.clone());
+                    let ne = self.icmp(P::Ne, q, x);
+                    let nz = self.icmp(P::Ne, y, zero);
+                    let general = self.bin(Bin::And, ne, nz, i1.clone());
+                    let xmin = self.icmp(P::Eq, x, min);
+                    self.select(ym1, xmin, general, i1)
+                };
+                (r, o)
+            }
+        };
+        V::Pair(r, o)
+    }
+
+    /// 同 function.rs 的 `cast`（浮点的转换与指针强转还没覆盖）
+    fn cast(&mut self, kind: rustc_middle::mir::CastKind, op: &Operand<'tcx>, to: Ty<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
+        use rustc_middle::mir::CastKind as K;
+        let _ = to;
+        let from = self.operand_ty(op);
+        if let K::PointerCoercion(..) = kind {
+            return Err(Uncovered);
+        }
+        let v = self.operand(op)?;
+        // 表示不同的 transmute：经一块栈内存中转，按源布局写、按目标布局读
+        if kind == K::Transmute {
+            let fl = self.layout(from);
+            let same = match (self.repr(fl), self.repr(dest)) {
+                (Repr::Scalar(_), Repr::Scalar(_)) | (Repr::Zst, Repr::Zst) | (Repr::Mem, Repr::Mem) => true,
+                (Repr::Pair(..), Repr::Pair(..)) => fl.size == dest.size,
+                _ => false,
+            };
+            if !same {
+                let size = fl.size.bytes().max(dest.size.bytes()).max(1);
+                let align = fl.align.bytes().max(dest.align.bytes());
+                let slot = self.alloca_of(Type::int(8), size, align);
+                self.store(v, Some(slot), fl)?;
+                return self.load(Some(slot), dest);
+            }
+        }
+        let V::Imm(x) = v else {
+            return match kind {
+                K::PtrToPtr | K::Transmute | K::Subtype | K::BoxDerefTransmute => match (v, self.repr(dest)) {
+                    // 胖指针转瘦指针：丢掉元数据
+                    (V::Pair(p, _), Repr::Scalar(_)) => Ok(V::Imm(p)),
+                    (v, _) => Ok(v),
+                },
+                _ => Err(Uncovered),
+            };
+        };
+        let Repr::Scalar(fs) = self.repr(self.layout(from)) else { return Err(Uncovered) };
+        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+        let (ft, tt) = (self.imm_ty(fs)?, self.imm_ty(ds)?);
+        let ptr = build::ptr();
+        Ok(V::Imm(match kind {
+            K::IntToInt => self.int_resize(x, &ft, &tt, from.is_signed()),
+            K::PointerExposeProvenance => self.val(PtrToIntOp::NAME, PtrToIntOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::PointerWithExposedProvenance => self.val(IntToPtrOp::NAME, IntToPtrOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::PtrToPtr | K::FnPtrToPtr | K::Subtype | K::BoxDerefTransmute => x,
+            K::Transmute if ft == tt => x,
+            K::Transmute if ft == ptr => self.val(PtrToIntOp::NAME, PtrToIntOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::Transmute if tt == ptr => self.val(IntToPtrOp::NAME, IntToPtrOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::Transmute => self.val(BitcastOp::NAME, BitcastOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::IntToFloat | K::FloatToInt | K::FloatToFloat | K::PointerCoercion(..) => return Err(Uncovered),
         }))
     }
 
@@ -939,6 +1150,25 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             TerminatorKind::UnwindTerminate(reason) if self.unwind => self.terminate(matches!(reason, mir::UnwindTerminateReason::InCleanup)),
             TerminatorKind::Unreachable | TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) | TerminatorKind::CoroutineDrop => {
                 self.push(UnreachableOp::NAME, UnreachableOp::default().state());
+            }
+            TerminatorKind::Drop { place, target, unwind, .. } => {
+                self.pad = self.landing(unwind);
+                self.drop(*place, *target)?;
+                self.pad = None;
+                self.br(*target);
+            }
+            TerminatorKind::Assert { cond, expected, target, msg, unwind } => {
+                let c = self.imm(cond)?;
+                let fail = self.split();
+                let t = self.blocks[target.as_usize()];
+                let (yes, no) = if *expected { (t, fail) } else { (fail, t) };
+                // 断言失败那边冷（同 function.rs）
+                let br = CondBrOp { condition: c, branch_weights: weights(!*expected, *expected), true_dest: yes, false_dest: no, ..Default::default() };
+                self.push(CondBrOp::NAME, br.state());
+                self.cur = fail;
+                self.pad = self.landing(unwind);
+                self.assert_failed(msg)?;
+                self.pad = None;
             }
             TerminatorKind::Call { func, args, destination, target, unwind, .. } => {
                 self.pad = self.landing(unwind);
@@ -1071,13 +1301,18 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             && matches!(l.size.bytes(), 8 | 16)
     }
 
+    /// 紧接着当前块插一个新块（文本路径里写在当前位置的标签：`^cont` / `^assert` / `^dropcall`）
+    fn split(&mut self) -> BlockId {
+        let at = self.ssa.region(self.region).blocks().iter().position(|b| *b == self.cur).expect("当前块在函数体里");
+        self.ssa.region_mut(self.region).insert_block(at + 1)
+    }
+
     /// 同 function.rs 的 `emit_call`：有落地块时发 `llvm.invoke`，正常出口是紧接着当前块的新块
     fn emit_call(&mut self, c: CallOp) -> Option<ValueId> {
         let Some(lp) = self.pad.take() else {
             return self.push(CallOp::NAME, c.state());
         };
-        let at = self.ssa.region(self.region).blocks().iter().position(|b| *b == self.cur).expect("当前块在函数体里");
-        let cont = self.ssa.region_mut(self.region).insert_block(at + 1);
+        let cont = self.split();
         let inv = InvokeOp {
             callee_operands: c.callee_operands,
             callee: c.callee,
@@ -1205,6 +1440,87 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             let _ = rt;
             self.store(v, daddr, dl)?;
         }
+        Ok(())
+    }
+
+    /// 同 function.rs 的 Drop 终结符（调析构的部分）
+    fn drop(&mut self, place: Place<'tcx>, target: BasicBlock) -> C<()> {
+        let tcx = self.cx.tcx;
+        let ty = self.mono(place.ty(self.mir, tcx).ty);
+        let inst = Instance::resolve_drop_glue(tcx, ty);
+        if !ty.needs_drop(tcx, self.cx.typing_env()) {
+            // 不需要析构：什么也不做
+        } else if let ty::Dynamic(..) = ty.kind() {
+            // trait 对象：虚表第 0 项是 drop_in_place，空指针表示不需要（判空后才调）
+            let (pv, _) = self.place_pv(place)?;
+            let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered) };
+            let a = self.gep_in(self.cur, vtable, 0);
+            let f = self.val(LoadOp::NAME, LoadOp { addr: a, res: build::ptr(), ..Default::default() }.state());
+            let null = self.val(ZeroOp::NAME, ZeroOp { res: build::ptr(), ..Default::default() }.state());
+            let none = self.icmp(ICmpPredicate::Eq, f, null);
+            let call_bb = self.split();
+            let t = self.blocks[target.as_usize()];
+            self.push(CondBrOp::NAME, CondBrOp { condition: none, true_dest: t, false_dest: call_bb, ..Default::default() }.state());
+            self.cur = call_bb;
+            let c = CallOp { callee_operands: vec![f, data], op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
+            self.emit_call(c);
+        } else if !matches!(inst.def, ty::InstanceKind::Shim(ty::ShimKind::DropGlue(_, None))) {
+            let (pv, _) = self.place_pv(place)?;
+            let (args, tys) = match (pv.addr, pv.meta) {
+                (Some(a), Some(m)) => (vec![a, m], vec![build::ptr(), self.cx.isize_ty()]),
+                (Some(a), None) => (vec![a], vec![build::ptr()]),
+                (None, _) => (vec![], vec![]),
+            };
+            let sym = tcx.symbol_name(inst).name.to_string();
+            self.declare(&sym, &tys, None);
+            let c = CallOp { callee_operands: args, callee: Some(sym_attr(&sym)), op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
+            self.emit_call(c);
+        }
+        Ok(())
+    }
+
+    /// 同 function.rs 的 `caller_location`（本函数不是 `#[track_caller]`：那种整个没覆盖）
+    fn caller_location(&mut self) -> C<ValueId> {
+        let tcx = self.cx.tcx;
+        let span = match self.mir.caller_location_span(self.si, None, tcx, Err::<ValueId, rustc_span::Span>) {
+            Ok(p) => return Ok(p),
+            Err(span) => span,
+        };
+        let cv = tcx.span_as_caller_location(span);
+        match self.const_value(cv, tcx.caller_location_ty())? {
+            V::Imm(p) => Ok(p),
+            _ => Err(Uncovered),
+        }
+    }
+
+    /// 同 function.rs 的 `assert_failed`：调 panic 语言项（带调用位置），不返回
+    fn assert_failed(&mut self, msg: &mir::AssertMessage<'tcx>) -> C<()> {
+        use rustc_attr_ir::LangItem;
+        use rustc_middle::mir::AssertKind;
+        let isz = self.cx.isize_ty();
+        let loc = self.caller_location()?;
+        let ptr = build::ptr();
+        let (item, vals, tys) = match msg {
+            AssertKind::BoundsCheck { len, index } => {
+                let (i, n) = (self.imm(index)?, self.imm(len)?);
+                (LangItem::PanicBoundsCheck, vec![i, n, loc], vec![isz.clone(), isz, ptr])
+            }
+            AssertKind::MisalignedPointerDereference { required, found } => {
+                let (r, f) = (self.imm(required)?, self.imm(found)?);
+                (LangItem::PanicMisalignedPointerDereference, vec![r, f, loc], vec![isz.clone(), isz, ptr])
+            }
+            AssertKind::InvalidEnumConstruction(source) => {
+                let v = self.imm(source)?;
+                (LangItem::PanicInvalidEnumConstruction, vec![v, loc], vec![Type::int(128), ptr])
+            }
+            _ => (msg.panic_function(), vec![loc], vec![ptr]),
+        };
+        let def_id = self.cx.tcx.require_lang_item(item, rustc_span::DUMMY_SP);
+        let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
+        self.declare(&sym, &tys, None);
+        let c = CallOp { callee_operands: vals, callee: Some(sym_attr(&sym)), op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
+        self.emit_call(c);
+        self.push(UnreachableOp::NAME, UnreachableOp::default().state());
         Ok(())
     }
 
