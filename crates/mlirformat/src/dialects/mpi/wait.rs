@@ -10,5 +10,5 @@ pub struct WaitOp {
     #[dtype(stripped = "!mpi.request")]
     pub req: ValueId,
     #[dtype(stripped = "!mpi.retval")]
-    pub retval: Option<Type<'static>>,
+    pub retval: Option<Ty>,
 }

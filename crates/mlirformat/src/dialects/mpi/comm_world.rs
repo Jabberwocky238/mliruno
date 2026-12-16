@@ -7,5 +7,5 @@ use super::*;
     traits(AnyTypeOf<MPI_Comm>(comm))
 )]
 pub struct CommWorldOp {
-    pub comm: Type<'static>,
+    pub comm: Ty,
 }

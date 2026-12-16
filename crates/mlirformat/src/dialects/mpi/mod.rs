@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
+use mlircontext::{Attribute, Context, IntoStatic, RegionId, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
@@ -102,18 +102,21 @@ pub use send::SendOp;
 pub use wait::WaitOp;
 
 /// `type(results)`：可选的 `!mpi.retval` 在前，再一个必有结果的类型
-fn parse_results<'a>(p: &mut Cursor<'_, 'a>) -> Result<(Vec<Type<'static>>, Type<'static>), ParseError> {
-    let first = p.ty()?.into_static();
+fn parse_results<'a>(p: &mut Cursor<'_, 'a>, ssa: &SsaCfg<'a>) -> Result<(Vec<Ty>, Ty), ParseError> {
+    let itn = ssa.interners();
+    let first = itn.legacy_ty(&p.ty()?);
     if p.eat(",") {
-        let second = p.ty()?.into_static();
+        let second = itn.legacy_ty(&p.ty()?);
         return Ok((alloc::vec![first], second));
     }
     Ok((Vec::new(), first))
 }
 
-fn print_results(retval: &[Type<'static>], last: &Type<'static>) -> String {
+fn print_results(ssa: &SsaCfg<'_>, retval: &[Ty], last: Ty) -> String {
+    let itn = ssa.interners();
+    let last = itn.legacy_type(last);
     match retval {
-        [r] => alloc::format!("{r}, {last}"),
+        [r] => alloc::format!("{}, {last}", itn.legacy_type(*r)),
         _ => alloc::format!("{last}"),
     }
 }

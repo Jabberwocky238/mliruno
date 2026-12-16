@@ -139,15 +139,15 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
             let checks = |t: TokenStream| quote!(#(<#cs as ::mliruno::format::TypeConstraint>::check(#what, __i, #variadic, #t)?;)*);
             each.push(match f.arity {
                 Arity::One => {
-                    let c = checks(if operand { quote!(ssa.value(self.#id).ty()) } else { quote!(&self.#id) });
+                    let c = checks(if operand { quote!(ssa.value(self.#id).ty()) } else { f.type_ref(quote!(self.#id)) });
                     quote!({ #c __i += 1; })
                 }
                 Arity::Optional => {
-                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(__x) });
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else if f.handle { quote!(ssa.interners().legacy_type(*__x)) } else { quote!(__x) });
                     quote!(if let ::core::option::Option::Some(__x) = &self.#id { #c __i += 1; })
                 }
                 Arity::Variadic => {
-                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(__x) });
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else if f.handle { quote!(ssa.interners().legacy_type(*__x)) } else { quote!(__x) });
                     quote!(for __x in &self.#id { #c __i += 1; })
                 }
             });
@@ -164,7 +164,7 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
         }
         let f = results.iter().find(|f| f.ident == *id).filter(|f| f.arity == Arity::One)?;
         let i = &f.ident;
-        Some(quote!(&self.#i))
+        Some(f.type_ref(quote!(self.#i)))
     };
     // trait 位的检查要全部操作数、结果的类型，用到时建一次
     let mut types_built = false;
@@ -346,10 +346,15 @@ fn op_types(operands: &[&Field], results: &[&Field]) -> TokenStream {
     });
     let push_result = results.iter().map(|f| {
         let i = &f.ident;
-        match f.arity {
-            Arity::One => quote!(__types.results.push(&self.#i);),
-            Arity::Optional => quote!(if let ::core::option::Option::Some(__t) = &self.#i { __types.results.push(__t); }),
-            Arity::Variadic => quote!(for __t in &self.#i { __types.results.push(__t); }),
+        match (f.arity, f.handle) {
+            (Arity::One, _) => {
+                let t = f.type_ref(quote!(self.#i));
+                quote!(__types.results.push(#t);)
+            }
+            (Arity::Optional, false) => quote!(if let ::core::option::Option::Some(__t) = &self.#i { __types.results.push(__t); }),
+            (Arity::Optional, true) => quote!(if let ::core::option::Option::Some(__t) = self.#i { __types.results.push(ssa.interners().legacy_type(__t)); }),
+            (Arity::Variadic, false) => quote!(for __t in &self.#i { __types.results.push(__t); }),
+            (Arity::Variadic, true) => quote!(for &__t in &self.#i { __types.results.push(ssa.interners().legacy_type(__t)); }),
         }
     });
     quote! {

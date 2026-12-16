@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct InitOp {
     #[dtype(stripped = "!mpi.retval")]
-    pub retval: Option<Type<'static>>,
+    pub retval: Option<Ty>,
 }

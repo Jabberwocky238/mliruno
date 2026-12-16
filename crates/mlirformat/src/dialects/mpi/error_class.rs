@@ -9,5 +9,5 @@ use super::*;
 pub struct ErrorClassOp {
     #[dtype(stripped = "!mpi.retval")]
     pub val: ValueId,
-    pub errclass: Type<'static>,
+    pub errclass: Ty,
 }

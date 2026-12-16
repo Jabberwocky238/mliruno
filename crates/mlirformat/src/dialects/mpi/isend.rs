@@ -12,8 +12,8 @@ pub struct ISendOp {
     pub dest: ValueId,
     pub comm: ValueId,
     /// 可选的 `!mpi.retval`（0 或 1 个）
-    pub retval: Vec<Type<'static>>,
-    pub req: Type<'static>,
+    pub retval: Vec<Ty>,
+    pub req: Ty,
 }
 
 impl<'a> IRParse<'a> for ISendOp {
@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for ISendOp {
             p.typed(ssa, v, t);
         }
         p.expect("->")?;
-        let (retval, req) = parse_results(p)?;
+        let (retval, req) = parse_results(p, ssa)?;
         Ok(ISendOp { ref_, tag, dest, comm, retval, req, attrs })
     }
 }
@@ -37,6 +37,6 @@ impl<'a> IRParse<'a> for ISendOp {
 impl IRPrint for ISendOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let ops: Vec<String> = [self.ref_, self.tag, self.dest, self.comm].iter().map(|&v| p.value(v)).collect();
-        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(&self.attrs, &[]), alloc::format!("{} -> ", [alloc::format!("{}", ssa.value(self.ref_).ty()), alloc::format!("{}", ssa.value(self.tag).ty()), alloc::format!("{}", ssa.value(self.dest).ty())].join(", ")), print_results(&self.retval, &self.req))
+        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(&self.attrs, &[]), alloc::format!("{} -> ", [alloc::format!("{}", ssa.value(self.ref_).ty()), alloc::format!("{}", ssa.value(self.tag).ty()), alloc::format!("{}", ssa.value(self.dest).ty())].join(", ")), print_results(ssa, &self.retval, self.req))
     }
 }

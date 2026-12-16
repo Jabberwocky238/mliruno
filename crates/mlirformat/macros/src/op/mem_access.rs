@@ -93,7 +93,8 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                         quote!(::mliruno::format::AccessSize::Type(::mliruno::context::IntoStatic::into_static(ssa.value(self.#what).ty().clone())))
                     }
                     Some(f) if matches!(f.role, Role::Result { .. }) && f.arity == Arity::One && !f.reg => {
-                        quote!(::mliruno::format::AccessSize::Type(::core::clone::Clone::clone(&self.#what)))
+                        let t = f.type_ref(quote!(self.#what));
+                        quote!(::mliruno::format::AccessSize::Type(::core::clone::Clone::clone(#t)))
                     }
                     _ => return Err(Error::new(what.span(), format!("{c}: `{what}` 要是单个 operand 或结果字段"))),
                 }

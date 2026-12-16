@@ -12,5 +12,5 @@ pub struct ReduceScatterBlockOp {
     pub op: MPI_ReductionOpEnum,
     pub comm: ValueId,
     #[dtype(stripped = "!mpi.retval")]
-    pub retval: Option<Type<'static>>,
+    pub retval: Option<Ty>,
 }

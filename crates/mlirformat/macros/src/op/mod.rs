@@ -178,6 +178,8 @@ pub struct Field {
     pub arity: Arity,
     /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
     pub reg: bool,
+    /// 结果字段存驻留句柄 `Ty`（T45 S3b；否则存结构化的 `Type`）
+    pub handle: bool,
     /// 条件隐式寄存器 operand（`#[dtype(reg = R, when = f)]`，字段为 `Option<ValueId>`）：字段 `f` 的
     /// `mlirformat::ImpliesReg` 为真时才有，读汇编 / 机器码时接上寄存器 `R` 的当前值；不出现在 asmfmt / mcfmt 里
     pub when: Option<Ident>,
@@ -185,6 +187,18 @@ pub struct Field {
     pub slot: usize,
     /// `#[dtype(stripped = "!llvm.ptr")]`：`type($x)` 省掉这个方言前缀（MLIR 里约束是具体方言类型时）
     pub stripped: Option<String>,
+}
+
+impl Field {
+    /// 结果字段的一个类型值 `place`（字段本身或其中一项）当 `&Type` 用：存句柄的经驻留表取（生成代码里要有 `ssa`）
+    pub fn type_ref(&self, place: TokenStream) -> TokenStream {
+        if self.handle { quote!(ssa.interners().legacy_type(#place)) } else { quote!(&#place) }
+    }
+
+    /// 把 `Type` 值 `e` 变成这个字段的一项：存句柄的驻留（生成代码里要有 `ssa`）
+    pub fn type_val(&self, e: TokenStream) -> TokenStream {
+        if self.handle { quote!(ssa.interners().legacy_ty(&(#e))) } else { e }
+    }
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -363,7 +377,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 return Err(Error::new_spanned(a, "一个字段只能有一个角色"));
             }
             if when.is_some() {
-                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, when, slot: usize::MAX, stripped: stripped.clone() });
+                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, handle: false, when, slot: usize::MAX, stripped: stripped.clone() });
             }
             continue;
         }
@@ -387,14 +401,14 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             if arity_of(&f.ty).0 != Arity::One {
                 return Err(Error::new_spanned(&ident, "寄存器 operand 只能是单个"));
             }
-            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
+            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, handle: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
         }
         if let Some(Role::Result { infer: Some(rule) }) = &role {
             fixed.push((ident.clone(), rule.clone()));
         } else if role.is_some() {
             return Err(Error::new_spanned(&ident, "operand 只能带 #[dtype(..)]"));
         }
-        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
+        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, handle: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
     }
     // 结果：`Type` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
@@ -409,11 +423,12 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     };
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
     let arity = if matches!(role, Role::Prop { .. }) { Arity::One } else { arity };
-    let reg = matches!(role, Role::Result { .. }) && last_segment(inner).as_deref() != Some("Type");
+    let handle = matches!(role, Role::Result { .. }) && last_segment(inner).as_deref() == Some("Ty");
+    let reg = matches!(role, Role::Result { .. }) && !matches!(last_segment(inner).as_deref(), Some("Type" | "Ty"));
     if reg && arity != Arity::One {
         return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
     }
-    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, when: None, slot: usize::MAX, stripped: stripped.clone() })
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, handle, when: None, slot: usize::MAX, stripped: stripped.clone() })
 }
 
 /// 按 traits 把 operand 与结果分成“类型相同”的组（MLIR 的 `SameOperandsAndResultType`、`SameTypeOperands`、
@@ -489,7 +504,7 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
                     Arity::Optional => syn::parse_quote!(::core::option::Option<::mliruno::context::Type<'static>>),
                     Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mliruno::context::Type<'static>>),
                 };
-                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None, slot: usize::MAX, stripped: None });
+                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, handle: false, when: None, slot: usize::MAX, stripped: None });
                 var
             }
         };
@@ -538,7 +553,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             let t = last_segment(arity_of(&f.ty).1);
             let has = |m: &str| f.attrs.iter().any(|a| a.path().is_ident(m));
             // `Type` 字段；或带 `#[dtype]` 的寄存器类型字段（`#[dtype] pub rd: Gpr`）
-            (t.as_deref() == Some("Type") && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Type" | "ValueId")))
+            (matches!(t.as_deref(), Some("Type" | "Ty")) && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Type" | "Ty" | "ValueId")))
         })
         .filter_map(|f| f.ident.clone())
         .collect();
@@ -657,6 +672,9 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
                     ("results", Arity::One) if f.reg => quote!(<#ty as ::mliruno::format::Reg>::from_type(itn.legacy_type(#list[#at]))?),
+                    ("results", Arity::One) if f.handle => quote!(#list[#at]),
+                    ("results", Arity::Optional) if f.handle => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| #list[i])),
+                    ("results", Arity::Variadic) if f.handle => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
                     ("results", Arity::One) => quote!(itn.legacy_type(#list[#at]).clone()),
                     ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| itn.legacy_type(#list[i]).clone())),
                     ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| itn.legacy_type(t).clone()).collect()),

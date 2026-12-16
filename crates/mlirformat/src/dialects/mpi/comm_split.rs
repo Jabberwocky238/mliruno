@@ -10,8 +10,8 @@ pub struct CommSplitOp {
     pub color: ValueId,
     pub key: ValueId,
     /// 可选的 `!mpi.retval`（0 或 1 个）
-    pub retval: Vec<Type<'static>>,
-    pub newcomm: Type<'static>,
+    pub retval: Vec<Ty>,
+    pub newcomm: Ty,
 }
 
 impl<'a> IRParse<'a> for CommSplitOp {
@@ -19,14 +19,14 @@ impl<'a> IRParse<'a> for CommSplitOp {
         let [comm, color, key] = parse_operands(p, ssa, 3)?[..] else { return p.err("operand count") };
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        let (retval, newcomm) = parse_results(p)?;
+        let (retval, newcomm) = parse_results(p, ssa)?;
         Ok(CommSplitOp { comm, color, key, retval, newcomm, attrs })
     }
 }
 
 impl IRPrint for CommSplitOp {
-    fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let ops: Vec<String> = [self.comm, self.color, self.key].iter().map(|&v| p.value(v)).collect();
-        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(&self.attrs, &[]), "", print_results(&self.retval, &self.newcomm))
+        alloc::format!("({}){} : {}{}", ops.join(", "), p.attr_dict(&self.attrs, &[]), "", print_results(ssa, &self.retval, self.newcomm))
     }
 }

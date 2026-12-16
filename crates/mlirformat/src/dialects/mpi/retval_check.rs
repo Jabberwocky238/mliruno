@@ -10,5 +10,5 @@ pub struct RetvalCheckOp {
     pub val: ValueId,
     #[attr(dialect = "mpi.errclass")]
     pub errclass: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
