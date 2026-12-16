@@ -256,7 +256,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     /// 没拿到提示寄存器、分到了 `alloc` 时（LLVM RAGreedy::tryAssign 的 canEvictHintInterference）：提示寄存器上的干涉
-    /// `conflicts` 都能挪走（不是固定的、自己不以这个寄存器为提示，且都放得进本段让出的寄存器）时，把它们
+    /// `conflicts` 都能挪走（不是固定的，且都放得进本段让出的寄存器）时，把它们
     /// 换到别的寄存器、本段改拿提示寄存器——错过提示就要在
     /// 各处多拷贝（json Value::serialize 的返回值块参数：11 个前驱各 `add x1, x0`、出口 `add x0, x1`，因为 x0 先被一个
     /// 权重更低、没有提示的段按遍历次序拿走）。返回最终的分配
@@ -267,10 +267,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // 纯交换不让谁溢出，不比权重（同 LLVM tryHintRecoloring 只看拷贝代价）：干涉方不是固定的、自己不以这个寄存器为提示
         // 就行（regex search：%10 穿过内环，内环里 x26 给了调用实参那个更热的值，%10 的内环段只好换到 x20，入环 / 出环
         // 各倒一次，约 4.2M 条；那个值换到 x20 就一条都不用）
-        let evictable = conflicts.iter().all(|&b| {
-            let d = &self.ctx.bundles[b];
-            !d.cached_fixed() && self.ctx.spillsets[d.spillset].hint != hint
-        });
+        // 不看干涉方 spillset 的提示：分配成功时它被改写成刚分到的寄存器，对占着提示寄存器的段几乎总等于它，用来判断就从不换位
+        // （4c718b57e 在 search 上没起作用的原因）。同组段因此被拆开的，分配完后由重新着色（rejoin_split_siblings）再合
+        let evictable = conflicts.iter().all(|&b| !self.ctx.bundles[b].cached_fixed());
         if !evictable {
             return alloc;
         }

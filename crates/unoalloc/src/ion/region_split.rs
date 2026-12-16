@@ -554,7 +554,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                             }
                             _ => break,
                         };
-                    if self.swap_into(b, target, orig, &conflicts, &members, &mut scratch) {
+                    if self.swap_into(b, target, orig, &conflicts, &members, &groups, &mut scratch) {
                         swapped.extend(conflicts.iter().copied());
                         moved += 1;
                     } else {
@@ -671,7 +671,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     /// 重新着色时让干涉方换位（同 LLVM tryHintRecoloring）：已拆下的 `b` 要去 `target`，那里被 `conflicts` 占着；它们都不是
-    /// 固定的、不是同组的段、自己不以 `target` 为提示、放得进 `b` 让出的 `orig` 时，把它们换到 `orig`、`b` 放进 `target`，
+    /// 固定的、不是本组的段、自己组里没有别的段也在 `target`、放得进 `b` 让出的 `orig` 时，把它们换到 `orig`、`b` 放进 `target`，
     /// 返回 true。否则恢复原样（`conflicts` 留在 `target`，`b` 仍拆着）返回 false。regex search：%10 穿过内环，内环里的段
     /// 先分到 x20，x26 后来给了一次读回的临时段，入环 / 出环各倒一次（约 4.2M 条）；临时段换到 x20 就一条都不用
     fn swap_into(
@@ -681,13 +681,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         orig: PReg,
         conflicts: &[LiveBundleIndex],
         members: &[LiveBundleIndex],
+        groups: &[(u32, LiveBundleIndex)],
         scratch: &mut super::LiveBundleVec,
     ) -> bool {
+        // 干涉方同组（同 spillset）的别的段也在 target 里时不换：换走会把那组拆开、段间又要拷贝。不看 spillset 的提示——
+        // 分配成功时提示被改写成刚分到的寄存器，对占着 target 的段几乎总是 target，用它判断换位就从不发生
+        let grouped_in_target = |env: &Self, c: LiveBundleIndex| {
+            let ss = env.ctx.bundles[c].spillset.index() as u32;
+            let lo = groups.partition_point(|g| g.0 < ss);
+            groups[lo..].iter().take_while(|g| g.0 == ss).any(|&(_, o)| o != c && env.ctx.bundles[o].allocation.as_reg() == Some(target))
+        };
         let ok = conflicts.iter().all(|&c| {
             let d = &self.ctx.bundles[c];
             !d.cached_fixed()
                 && !members.contains(&c)
-                && self.ctx.spillsets[d.spillset].hint != target
+                && !grouped_in_target(self, c)
                 && match self.compute_requirement(c) {
                     Ok(crate::ion::requirement::Requirement::Any | crate::ion::requirement::Requirement::Register) => true,
                     Ok(crate::ion::requirement::Requirement::Limit(l)) => orig.hw_enc() < l,
