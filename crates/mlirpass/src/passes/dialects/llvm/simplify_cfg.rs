@@ -464,8 +464,10 @@ fn thread_const(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operand
 fn thread_const_wide(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
-    let defined = pure_defs(ssa, succ, t)?;
+    // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
+    // 先后不影响结果；大块上每条边都先整块扫一遍很贵（regex_lite instcombine 里 thread_const_wide 自身 6.6%）
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let defined = pure_defs(ssa, succ, t)?;
     // 循环头判断要从入口走一遍，放在便宜的检查之后（都是纯判断，先后不影响结果）
     if loop_header(ssa, memo, succ) {
         return None;
@@ -496,8 +498,10 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
     let ssa = rw.ssa();
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
-    let defined = pure_defs(ssa, succ, t)?;
+    // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
+    // 先后不影响结果；大块上每条边都先整块扫一遍很贵（regex_lite instcombine 里 thread_const_wide 自身 6.6%）
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let defined = pure_defs(ssa, succ, t)?;
     let (k, dest) = if c & 1 == 1 { (0, cb.true_dest) } else { (1, cb.false_dest) };
     let memo = rw.dom_memo();
     if dest == succ || cb.true_dest == cb.false_dest || ssa.block(dest).preds().len() != 1 || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
