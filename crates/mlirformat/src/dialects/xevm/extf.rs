@@ -12,5 +12,5 @@ pub struct ExtfOp {
     pub src_etype: Attribute<'static>,
     #[attr(dialect = "xevm<ext_dst_etype")]
     pub dst_etype: Attribute<'static>,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

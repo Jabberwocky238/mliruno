@@ -56,7 +56,7 @@ fn i32t() -> Type<'static> {
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: int(&r.v_blocks), cc: r.cache_control.clone() };
-        (blk, Kind::Load(r.res.clone(), flag(&r.pack_register), flag(&r.transpose)))
+        (blk, Kind::Load(b.ssa.interners().legacy_type(r.res).clone(), flag(&r.pack_register), flag(&r.transpose)))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStore2dOp>() {
         let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: 1, cc: r.cache_control.clone() };
         (blk, Kind::Store(r.stored_val))

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct WorkitemIdXOp {
     pub range: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

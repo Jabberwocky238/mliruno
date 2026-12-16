@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct GridDimZOp {
     pub range: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

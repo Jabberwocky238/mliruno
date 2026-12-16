@@ -27,5 +27,5 @@ pub struct BlockLoad2dOp {
     pub pack_register: Attribute<'static>,
     #[attr(dialect = "xevm.load_cache_control")]
     pub cache_control: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

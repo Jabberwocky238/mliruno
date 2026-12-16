@@ -10,5 +10,5 @@ pub struct BlockLoadOp {
     pub ptr: ValueId,
     #[attr(dialect = "xevm.load_cache_control")]
     pub cache_control: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct SubgroupIdOp {
     pub range: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

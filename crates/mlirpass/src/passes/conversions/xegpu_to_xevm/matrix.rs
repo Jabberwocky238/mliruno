@@ -55,7 +55,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         let vec_ty = if data_ty.shape().is_some() { data_ty.clone() } else { vec_of(1, data_ty.clone()) };
         match data {
             None => {
-                let mut v = b.value(&xevm::BlockLoadOp { ptr, res: int_ty.clone(), ..Default::default() }, at);
+                let mut v = b.value(&xevm::BlockLoadOp { ptr, res: b.ssa.interners().legacy_ty(&int_ty), ..Default::default() }, at);
                 if int_ty != vec_ty {
                     v = b.value(&mlirformat::dialects::vector::BitCastOp { source: v, result: vec_ty, ..Default::default() }, at);
                 }

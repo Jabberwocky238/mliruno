@@ -950,11 +950,21 @@ impl Gen<'_> {
         }
         let target = self.type_target(self.field(&ns[0])?)?;
         let id = self.at(&target.ident);
+        let conv = Self::conv(target);
         Ok(match target.arity {
-            Arity::Variadic => quote!(#id = #list.iter().cloned().map(::mliruno::context::IntoStatic::into_static).collect();),
-            Arity::Optional => quote!(#id = #list.first().cloned().map(::mliruno::context::IntoStatic::into_static);),
-            Arity::One => quote!(#id = #list.first().cloned().map(::mliruno::context::IntoStatic::into_static).unwrap_or_default();),
+            Arity::Variadic => quote!(#id = #list.iter().map(#conv).collect();),
+            Arity::Optional => quote!(#id = #list.first().map(#conv);),
+            Arity::One => quote!(#id = #list.first().map(#conv).unwrap_or_default();),
         })
+    }
+
+    /// 读到的 `&Type` 变成字段的元素：存句柄的结果字段驻留，其余转成 `'static`
+    fn conv(target: &Field) -> TokenStream {
+        if target.handle {
+            quote!(|t| ssa.interners().legacy_ty(t))
+        } else {
+            quote!(|t| ::mliruno::context::IntoStatic::into_static(::core::clone::Clone::clone(t)))
+        }
     }
 
     /// 一边有多个分组（`functional-type($source $shape, $result)`）：按顺序分，单个分组各取一个，
@@ -975,7 +985,8 @@ impl Gen<'_> {
                     Arity::Optional => quote!(usize::from(__op.#oid.is_some())),
                     Arity::Variadic => quote!(__op.#oid.len()),
                 };
-                let take = quote!(__list.iter().skip(__at).take(__n).cloned().map(::mliruno::context::IntoStatic::into_static));
+                let conv = Self::conv(t);
+                let take = quote!(__list.iter().skip(__at).take(__n).map(#conv));
                 out.extend(match t.arity {
                     Arity::Variadic => quote! { let __n = #n; #id = #take.collect(); __at += __n; },
                     Arity::Optional => quote! { let __n = #n; #id = #take.next(); __at += __n; },
@@ -1000,13 +1011,14 @@ impl Gen<'_> {
         };
         for t in targets {
             let id = self.at(&t.ident);
+            let conv = Self::conv(t);
             out.extend(match t.arity {
                 Arity::Variadic => quote! {
-                    #id = __list.iter().skip(__at).take(__rest).cloned().map(::mliruno::context::IntoStatic::into_static).collect();
+                    #id = __list.iter().skip(__at).take(__rest).map(#conv).collect();
                     __at += __rest;
                 },
                 _ => quote! {
-                    #id = __list.get(__at).cloned().map(::mliruno::context::IntoStatic::into_static).unwrap_or_default();
+                    #id = __list.get(__at).map(#conv).unwrap_or_default();
                     __at += 1;
                 },
             });

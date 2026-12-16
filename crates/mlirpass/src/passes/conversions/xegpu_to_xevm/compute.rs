@@ -103,7 +103,7 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     let flat = vec_of(lanes(&ct), ct.element_type().clone());
     let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: flat.clone(), ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(&ct), pa, pb, pc, pd) else { return false };
-    let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: flat.clone(), ..Default::default() }, at);
+    let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: b.ssa.interners().legacy_ty(&flat), ..Default::default() }, at);
     if flat != ct {
         v = b.value(&vector::ShapeCastOp { source: v, result: res, ..Default::default() }, at);
     }
@@ -143,7 +143,7 @@ fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) ->
     let ct = b.ty(acc);
     let (Some(pc), Some(pd)) = (precision(ct.element_type()), precision(res.element_type())) else { return false };
     let Some((shape, types)) = mma_attrs(lanes(&ct), pa, pb, pc, pd) else { return false };
-    let v = b.value(&xevm::MMAMxOp { a, b: bv, scale_a: sa, scale_b: sb, c: Some(acc), shape, types, d: res, ..Default::default() }, at);
+    let v = b.value(&xevm::MMAMxOp { a, b: bv, scale_a: sa, scale_b: sb, c: Some(acc), shape, types, d: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
     Conv::replace(b, o, v);
     true
 }
@@ -182,7 +182,7 @@ fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
     let src = c.operand(b, r.input);
     let src = pack4(b, src, at);
     let Some(res) = c.convert(&dt) else { return false };
-    let v = b.value(&xevm::ExtfOp { src, src_etype: ext("xevm", &format!("<ext_src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<ext_dst_etype dst_etype = {de}>")), dst: res, ..Default::default() }, at);
+    let v = b.value(&xevm::ExtfOp { src, src_etype: ext("xevm", &format!("<ext_src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<ext_dst_etype dst_etype = {de}>")), dst: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
     Conv::replace(b, o, v);
     true
 }
@@ -197,7 +197,7 @@ fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bo
     let at = At::Before(o);
     let src = c.operand(b, r.input);
     let packed = vec_of(lanes(&dt) * bits(dt.element_type()) / 8, Type::int(8));
-    let mut v = b.value(&xevm::TruncfOp { src, src_etype: ext("xevm", &format!("<src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<dst_etype dst_etype = {de}>")), dst: packed.clone(), ..Default::default() }, at);
+    let mut v = b.value(&xevm::TruncfOp { src, src_etype: ext("xevm", &format!("<src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<dst_etype dst_etype = {de}>")), dst: b.ssa.interners().legacy_ty(&packed), ..Default::default() }, at);
     let Some(res) = c.convert(&dt) else { return false };
     if res != packed {
         v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);

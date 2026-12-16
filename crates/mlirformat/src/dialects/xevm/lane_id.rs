@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct LaneIdOp {
     pub range: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

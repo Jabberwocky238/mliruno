@@ -16,5 +16,5 @@ pub struct MMAMxOp {
     pub shape: Attribute<'static>,
     #[attr(dialect = "xevm.mma_types")]
     pub types: Attribute<'static>,
-    pub d: Type<'static>,
+    pub d: Ty,
 }

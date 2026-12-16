@@ -55,8 +55,9 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId) -> bool {
 
 fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId> {
     let (se, de) = (etype(&r.src_etype)?, etype(&r.dst_etype)?);
+    let dst = b.ssa.interners().legacy_type(r.dst).clone();
     let st = b.ty(r.src);
-    if st.shape().is_none() || lanes(&st) != 16 || r.dst.shape().is_none() {
+    if st.shape().is_none() || lanes(&st) != 16 || dst.shape().is_none() {
         return None;
     }
     let at = At::Before(o);
@@ -81,7 +82,7 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         let mut comb = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
         comb = b.value(&llvm::InsertElementOp { vector: comb, value: first, position: c[0], res: v2.clone(), ..Default::default() }, at);
         comb = b.value(&llvm::InsertElementOp { vector: comb, value: second, position: c[1], res: v2, ..Default::default() }, at);
-        return Some(bitcast(b, comb, r.dst.clone(), at));
+        return Some(bitcast(b, comb, dst.clone(), at));
     }
     if se == "bf16" {
         src = bitcast(b, src, vec_of(16, Type::int(16)), at);
@@ -94,24 +95,25 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         "f8" => "__builtin_IB_hftohf8_16",
         _ => return None,
     };
-    call(b, o, name, r.dst.clone(), &[src])
+    call(b, o, name, dst.clone(), &[src])
 }
 
 fn extf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::ExtfOp) -> Option<ValueId> {
     let (se, de) = (etype(&r.src_etype)?, etype(&r.dst_etype)?);
+    let dst = b.ssa.interners().legacy_type(r.dst).clone();
     let st = b.ty(r.src);
-    if st.shape().is_none() || r.dst.shape().is_none() {
+    if st.shape().is_none() || dst.shape().is_none() {
         return None;
     }
     let at = At::Before(o);
     if se == "e2m1" {
-        if lanes(&st) != 8 || lanes(&r.dst) != 16 {
+        if lanes(&st) != 8 || lanes(&dst) != 16 {
             return None;
         }
         let idx = b.llvm_const_bits(32, (if de == "f16" { 7 } else { 5 }) as u64, at);
         let lut = call(b, o, "__builtin_IB_shfl_idx4_lut", vec_of(16, Type::int(32)), &[idx])?;
         let packed = call(b, o, "__builtin_IB_shfl_idx4_to_fp16_8_packed", vec_of(8, Type::int(32)), &[lut, r.src])?;
-        return Some(bitcast(b, packed, r.dst.clone(), at));
+        return Some(bitcast(b, packed, dst.clone(), at));
     }
     if lanes(&st) != 16 {
         return None;
@@ -124,7 +126,7 @@ fn extf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::ExtfOp) -> Option<ValueId> {
     let name = mangle("convert_float16", &[b.ty(h)], &[]);
     let f = call(b, o, &name, vec_of(16, Type::Float(FloatKind::F32)), &[h])?;
     let i = call(b, o, "__builtin_IB_ftobf_16", vec_of(16, Type::int(16)), &[f])?;
-    Some(bitcast(b, i, r.dst.clone(), at))
+    Some(bitcast(b, i, dst.clone(), at))
 }
 
 /// IGC 内建函数名里的元素类型（同上游 `builtinElemType`）

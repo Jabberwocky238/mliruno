@@ -21,7 +21,7 @@ fn space(t: &Type<'_>) -> u32 {
 /// 换掉了就返回 `true`
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let (ptr, val, ty, cc) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoadOp>() {
-        (r.ptr, None, r.res.clone(), r.cache_control.clone())
+        (r.ptr, None, b.ssa.interners().legacy_type(r.res).clone(), r.cache_control.clone())
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStoreOp>() {
         (r.ptr, Some(r.val), b.ty(r.val), r.cache_control.clone())
     } else {

@@ -185,7 +185,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                 let flat = vec_of(lanes(&res), res.element_type().clone());
                 let loaded = encode(&flat, if vnni { Type::int(32) } else { Type::int(ebits as u32) });
                 let v = b.value(
-                    &xevm::BlockLoad2dOp { ptr, base_width: wb, base_height: h, base_pitch: pb, x: off_w, y: off_h, elem_size_in_bits: Attribute::of_int(i128::from(ebits), Type::int(32)), tile_width: Attribute::of_int(i128::from(tile_w), Type::int(32)), tile_height: Attribute::of_int(i128::from(tile_h), Type::int(32)), v_blocks: Attribute::of_int(i128::from(td.array_len), Type::int(32)), transpose: Attribute::Bool(transpose), pack_register: Attribute::Bool(vnni), cache_control: Some(cc), res: loaded.clone(), ..Default::default() },
+                    &xevm::BlockLoad2dOp { ptr, base_width: wb, base_height: h, base_pitch: pb, x: off_w, y: off_h, elem_size_in_bits: Attribute::of_int(i128::from(ebits), Type::int(32)), tile_width: Attribute::of_int(i128::from(tile_w), Type::int(32)), tile_height: Attribute::of_int(i128::from(tile_h), Type::int(32)), v_blocks: Attribute::of_int(i128::from(td.array_len), Type::int(32)), transpose: Attribute::Bool(transpose), pack_register: Attribute::Bool(vnni), cache_control: Some(cc), res: b.ssa.interners().legacy_ty(&loaded), ..Default::default() },
                     at,
                 );
                 let v = b.value(&vector::BitCastOp { source: v, result: encode(&loaded, res.element_type().clone()), ..Default::default() }, at);
@@ -223,7 +223,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
         }
         Kind::Load { res, cc, .. } => {
             let loaded = encode(&res, Type::int(ebits as u32));
-            let mut v = b.value(&xevm::BlockLoadOp { ptr, cache_control: Some(cc), res: loaded.clone(), ..Default::default() }, at);
+            let mut v = b.value(&xevm::BlockLoadOp { ptr, cache_control: Some(cc), res: b.ssa.interners().legacy_ty(&loaded), ..Default::default() }, at);
             if loaded != res {
                 v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);
             }
