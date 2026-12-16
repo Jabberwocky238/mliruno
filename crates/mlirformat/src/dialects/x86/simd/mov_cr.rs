@@ -39,7 +39,7 @@ impl<'a> SdmInsn<'a> for MovCr {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.mov_cr")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.mov_cr")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), sreg: v.sreg, enc: v.enc, ..Self::default() })
     }

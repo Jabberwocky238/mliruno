@@ -3,11 +3,13 @@
 //! 目标是符号的留在 [`McOut`] 里交给 mlirtarget 成为重定位。目标是某条 op（[`Target::Op`]，如 RISC-V
 //! `%pcrel_lo` 指向配对的 `auipc`）的，整段编码后换成那条指令在输出里的偏移（[`Target::Here`]），也交给 mlirtarget。
 
+use alloc::sync::Arc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId};
 
+use crate::dialects::x86::SdmTable;
 use crate::PrintError;
 
 /// fixup 种类：由方言定义编号与含义，与输出格式（ELF / Mach-O / COFF）无关。
@@ -64,6 +66,8 @@ pub struct McOut<'d> {
     falls_to: Option<BlockId>,
     /// 编码所用的方言集合：op 据此查别的 op 是否注册（如 riscv 的压缩形式）
     dialects: Option<&'d crate::Dialects>,
+    /// 当前 op 的 x86 编码表（[`Dialects`](crate::Dialects) 分派时设上）
+    sdm: Option<Arc<SdmTable>>,
     /// 各 op 的开头（整段编码时登记，换算 [`Target::Op`] 用）
     starts: Vec<(OpId, usize)>,
 }
@@ -77,6 +81,16 @@ impl<'d> McOut<'d> {
     /// 按方言集合 `ds` 编码
     pub fn with_dialects(ds: &'d crate::Dialects) -> Self {
         Self { dialects: Some(ds), ..Self::default() }
+    }
+
+    /// 当前 op 的 x86 编码表
+    pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
+        self.sdm.clone()
+    }
+
+    /// 设当前 op 的 x86 编码表（分派时；单测取注册的表设上）
+    pub(crate) fn set_sdm(&mut self, t: Option<Arc<SdmTable>>) {
+        self.sdm = t;
     }
 
     /// 方言 `ns` 的机器模式（[`Dialect::mode`](crate::Dialect::mode)；不知道方言集合时为 0）

@@ -27,7 +27,7 @@ impl<'a> SdmInsn<'a> for Sysenter {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.sysenter")?;
+        bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.sysenter")?;
         Ok(Self::default())
     }
 }

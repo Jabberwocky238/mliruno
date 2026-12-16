@@ -39,7 +39,7 @@ impl<'a> SdmInsn<'a> for PhsubdXx {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.phsubd_xx")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.phsubd_xx")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), ..Self::default() })

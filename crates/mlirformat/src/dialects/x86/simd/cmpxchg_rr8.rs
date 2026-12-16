@@ -50,7 +50,7 @@ impl<'a> SdmInsn<'a> for CmpxchgRr8 {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.cmpxchg_rr8")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.cmpxchg_rr8")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), al: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), al_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })

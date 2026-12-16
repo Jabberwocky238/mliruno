@@ -37,7 +37,7 @@ impl<'a> SdmInsn<'a> for Monitor32 {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.monitor_32")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.monitor_32")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { eax: u.next().unwrap_or_default(), ecx: u.next().unwrap_or_default(), edx: u.next().unwrap_or_default(), ..Self::default() })
     }

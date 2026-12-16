@@ -145,13 +145,13 @@ impl MCPrint for Vp2IntersectOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<Vp2IntersectOp>(&[
+        check_asm_mc_plain::<Vp2IntersectOp>(&[
             ("vp2intersectd k0, zmm1, zmm2", &[0x62, 0xF2, 0x77, 0x48, 0x68, 0xC2]),
             ("vp2intersectq k2, zmm1, zmm2", &[0x62, 0xF2, 0xF7, 0x48, 0x68, 0xD2]),
             ("vp2intersectd k6, ymm1, ymm2", &[0x62, 0xF2, 0x77, 0x28, 0x68, 0xF2]),
@@ -160,6 +160,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<Vp2IntersectOp>(&["vp2intersectd k1, zmm1, zmm2", "vp2intersectd k0, zmm1, ymm2"]);
+        rejects_asm_plain::<Vp2IntersectOp>(&["vp2intersectd k1, zmm1, zmm2", "vp2intersectd k0, zmm1, ymm2"]);
     }
 }

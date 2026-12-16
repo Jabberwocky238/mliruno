@@ -34,7 +34,7 @@ impl<'a> SdmInsn<'a> for RetfI {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.retf_i")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.retf_i")?;
         Ok(Self { imm: v.imm, enc: v.enc, ..Self::default() })
     }
 }

@@ -41,7 +41,7 @@ impl<'a> SdmInsn<'a> for MovYm {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.mov_ym")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.mov_ym")?;
         Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), sreg: v.sreg, ..Self::default() })
     }
 }

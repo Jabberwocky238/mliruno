@@ -36,7 +36,7 @@ impl<'a> SdmInsn<'a> for OutIf32 {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.out_if32")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.out_if32")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { eax: u.next().unwrap_or_default(), imm: v.imm, ..Self::default() })
     }

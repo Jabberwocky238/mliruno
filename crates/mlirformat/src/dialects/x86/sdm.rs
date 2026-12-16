@@ -28,7 +28,10 @@ use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::vex::{Raw, decode as vex_decode};
 use super::vreg::{Kreg, Mmx, Tmm, Vreg};
-use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
+use mlircontext::Context;
+
+pub(super) use super::sdm_parse::{SdmSrc, SdmTable};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
 /// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,26 +384,26 @@ pub(super) struct Ext {
 }
 
 /// SDM 一行：Opcode 列与 Op/En
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Row {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Row {
     /// 操作位宽（8 / 16 / 32 / 64；0：不分位宽）
     pub(super) size: u8,
     /// opcode 之前的前缀（`F0`、`66`、`F2`、`F3`）
-    pub(super) prefix: &'static [u8],
+    pub(super) prefix: Vec<u8>,
     /// REX.W
     pub(super) w: bool,
-    pub(super) opcode: &'static [u8],
+    pub(super) opcode: Vec<u8>,
     pub(super) plus: Plus,
     pub(super) reg: RegField,
     pub(super) imm: ImmKind,
     /// Op/En：各操作数的位置（按汇编里的顺序）
-    pub(super) en: &'static [Slot],
+    pub(super) en: Vec<Slot>,
     /// VEX / EVEX 的字段（传统编码为 [`LEGACY`]）
     pub(super) vx: Vx,
     /// Instruction 列：助记符（没写为空）
-    pub(super) mnemonic: &'static str,
+    pub(super) mnemonic: String,
     /// Instruction 列：各操作数的种类（没写为空，汇编由 op 自己读写）
-    pub(super) ops: &'static [Opnd],
+    pub(super) ops: Vec<Opnd>,
     /// Instruction 列的修饰（[`MASK`] [`ZERO`] [`ER`] [`SAE`]）
     pub(super) deco: u16,
     /// 操作数宽度属性：16 / 32（16 位模式里 `66` 的有无据此翻转：16 不出、32 出）；0：与宽度无关
@@ -575,12 +578,18 @@ pub(super) struct Decoded {
 
 /// 读入时跟踪寄存器（汇编与机器码两种游标）
 pub(super) trait Track {
+    /// 当前 op 的编码表（注册时解析、分派时设上）
+    fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable>;
     fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId;
     fn def_reg(&mut self, unit: Option<u32>);
     fn fail<T>(&self, msg: String) -> Result<T, ParseError>;
 }
 
 impl Track for AsmCursor<'_> {
+    fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
+        AsmCursor::sdm_rows(self)
+    }
+
     fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId {
         AsmCursor::read_reg(self, ssa, unit, ty)
     }
@@ -595,6 +604,10 @@ impl Track for AsmCursor<'_> {
 }
 
 impl Track for McCursor<'_> {
+    fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
+        McCursor::sdm_rows(self)
+    }
+
     fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId {
         McCursor::read_reg(self, ssa, unit, ty)
     }
@@ -902,7 +915,7 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         b.extend(prefix[lock..].iter().filter(|x| **x != 0x67));
     } else if r.en.contains(&Slot::Str) {
         // 串指令：`rep` / `repne`、`67`、源的段超越、`66`（同 llvm-mc：`F3 67 64 66 A5`）
-        let strs: Vec<&MemPhys> = a.ops.iter().zip(r.en).filter(|(_, s)| **s == Slot::Str).filter_map(|(x, _)| if let Arg::Mem(m) = x { Some(m) } else { None }).collect();
+        let strs: Vec<&MemPhys> = a.ops.iter().zip(&r.en).filter(|(_, s)| **s == Slot::Str).filter_map(|(x, _)| if let Arg::Mem(m) = x { Some(m) } else { None }).collect();
         let first = strs.first().copied();
         if strs.iter().any(|m| (m.a32, m.a16) != first.map_or((false, false), |f| (f.a32, f.a16))) {
             return Err(PrintError::new(format!("{op}: 串指令的两个操作数地址宽度须相同")));
@@ -912,7 +925,7 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         if first.is_some_and(|m| m.addr_prefix(mode)) {
             b.push(0x67);
         }
-        let src = r.en.iter().zip(r.ops).zip(&a.ops).find_map(|((s, c), x)| match (s, c, x) {
+        let src = r.en.iter().zip(&r.ops).zip(&a.ops).find_map(|((s, c), x)| match (s, c, x) {
             // 缺省的 `ds:` 不出前缀（同 llvm-mc）
             (Slot::Str, Opnd::Str(_, false), Arg::Mem(m)) if m.seg != Some(3) => m.seg_prefix(),
             _ => None,
@@ -949,11 +962,11 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     // 8 位操作用到 spl / bpl / sil / dil：没有别的位也要 REX
     // 带 Instruction 列的行按种类看哪些是 8 位寄存器
     let byte_reg = |i: usize| if r.ops.is_empty() { a.size == 8 } else { r.ops.get(i) == Some(&Opnd::R(8)) };
-    let rex8 = a.ops.iter().zip(r.en).enumerate().any(|(i, (x, s))| byte_reg(i) && matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
+    let rex8 = a.ops.iter().zip(&r.en).enumerate().any(|(i, (x, s))| byte_reg(i) && matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
     let bits = u8::from(r.w) << 3 | (reg >> 3 & 1) << 2 | (x >> 3 & 1) << 1 | (bb >> 3 & 1);
     // APX 的扩展寄存器（16..32 号）：REX2（`D5`，带 R4 / X4 / B4，M0 代替 `0F`）
     let hi = (reg >> 4 & 1) << 2 | (x >> 4 & 1) << 1 | (bb >> 4 & 1);
-    let mut opcode = r.opcode;
+    let mut opcode: &[u8] = &r.opcode;
     if hi != 0 || r.deco & REX2 != 0 {
         if a.mode.no_rex() {
             return Err(PrintError::new(format!("{op}: 32 位模式没有 r16..r31")));
@@ -1130,7 +1143,7 @@ fn rex2_map_of(r: &Row) -> Option<u8> {
     if r.deco & REX2 != 0 {
         return Some(u8::from(r.opcode.first() == Some(&0x0F)));
     }
-    rex2_map(r.opcode)
+    rex2_map(&r.opcode)
 }
 
 /// 编码：取一行（见 [`choose`]）写出
@@ -1183,7 +1196,7 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
         return None;
     }
     // rex：低 4 位 W R X B，第 4..6 位 B4 X4 R4（REX2）
-    let mut opcode = r.opcode;
+    let mut opcode: &[u8] = &r.opcode;
     let rex = match b.get(at) {
         // 32 位模式里 40..4F 是 inc / dec
         Some(&x) if x & 0xF0 == 0x40 && !no_rex && r.deco & REX2 == 0 => {
@@ -1461,7 +1474,7 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         let len = if notrack { len - 1 } else { len };
         if let Some(s) = seg {
             // r/m 的内存，或串指令的源
-            let at = r.en.iter().position(|x| matches!(x, Slot::Rm | Slot::Moffs)).or_else(|| r.en.iter().zip(r.ops).position(|(x, c)| *x == Slot::Str && matches!(c, Opnd::Str(_, false))));
+            let at = r.en.iter().position(|x| matches!(x, Slot::Rm | Slot::Moffs)).or_else(|| r.en.iter().zip(&r.ops).position(|(x, c)| *x == Slot::Str && matches!(c, Opnd::Str(_, false))));
             let Some(Arg::Mem(m)) = at.and_then(|k| ops.get_mut(k)) else { continue };
             m.seg = Some(s);
         }
@@ -1779,7 +1792,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         // 谓词写在助记符里：立即数补在 Op/En 的立即数位置
         let mut ops = given.clone();
         if r.mnemonic != mn {
-            let (Some(v), Some(at)) = (r.cc.alias(mn, r.mnemonic), r.en.iter().position(|s| *s == Slot::Imm)) else { continue };
+            let (Some(v), Some(at)) = (r.cc.alias(mn, &r.mnemonic), r.en.iter().position(|s| *s == Slot::Imm)) else { continue };
             if at > ops.len() {
                 continue;
             }
@@ -1788,13 +1801,13 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         if r.ops.len() != ops.len() {
             continue;
         }
-        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, Some(*rc), x, false) && lit_fits(*rc, *c, x));
+        let ok = ops.iter().zip(&r.ops).zip(&r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, Some(*rc), x, false) && lit_fits(*rc, *c, x));
         if !ok || !deco_fits(r, &e, mem) {
             continue;
         }
         let cls = ops
             .iter()
-            .zip(r.ops)
+            .zip(&r.ops)
             .map(|((c, _), rc)| match (c, rc) {
                 (Opnd::M(0), Opnd::M(n) | Opnd::MB(n, _)) => Opnd::M(*n),
                 (Opnd::M(0), Opnd::VM(e, _)) => Opnd::M(u16::from(*e)),
@@ -1862,7 +1875,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
     let imm_at = r.en.iter().position(|s| *s == Slot::Imm);
     // 谓词能写进助记符就写进去，不写立即数
     let alias = match imm_at.and_then(|k| a.ops.get(k)) {
-        Some(Arg::Imm(v)) => r.cc.spell(r.mnemonic, *v),
+        Some(Arg::Imm(v)) => r.cc.spell(&r.mnemonic, *v),
         _ => None,
     };
     let mut parts: Vec<String> = Vec::new();
@@ -1917,22 +1930,24 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
         }
         _ => String::new(),
     };
-    Ok(format!("{prefix}{} {dfv}{}", alias.as_deref().unwrap_or(r.mnemonic), parts.join(", ")).trim_end().into())
+    Ok(format!("{prefix}{} {dfv}{}", alias.as_deref().unwrap_or(&r.mnemonic), parts.join(", ")).trim_end().into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const fn row(opcode: &'static [u8], reg: RegField, imm: ImmKind, en: &'static [Slot]) -> Row {
-        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, osz: 32, n: 0, cc: Cc::None, suffix: None }
+    fn row(opcode: &[u8], reg: RegField, imm: ImmKind, en: &[Slot]) -> Row {
+        Row { size: 32, prefix: Vec::new(), w: false, opcode: opcode.to_vec(), plus: Plus::None, reg, imm, en: en.to_vec(), vx: LEGACY, mnemonic: String::new(), ops: Vec::new(), deco: 0, osz: 32, n: 0, cc: Cc::None, suffix: None }
     }
 
-    const ADD: [Row; 3] = [
-        row(&[0x05], RegField::None, ImmKind::Id, &[Slot::Acc, Slot::Imm]),
-        row(&[0x81], RegField::Digit(0), ImmKind::Id, &[Slot::Rm, Slot::Imm]),
-        row(&[0x83], RegField::Digit(0), ImmKind::Ib, &[Slot::Rm, Slot::Imm]),
-    ];
+    fn add() -> [Row; 3] {
+        [
+            row(&[0x05], RegField::None, ImmKind::Id, &[Slot::Acc, Slot::Imm]),
+            row(&[0x81], RegField::Digit(0), ImmKind::Id, &[Slot::Rm, Slot::Imm]),
+            row(&[0x83], RegField::Digit(0), ImmKind::Ib, &[Slot::Rm, Slot::Imm]),
+        ]
+    }
 
     fn args(r: u8, v: i64) -> Args {
         Args { size: 32, ops: alloc::vec![Arg::Reg(r), Arg::Imm(v)], ..Args::default() }
@@ -1940,9 +1955,95 @@ mod tests {
 
     #[test]
     fn shortest() {
-        assert_eq!(choose(&ADD, &args(0, 1), "t"), Ok(2));
-        assert_eq!(choose(&ADD, &args(0, 1000), "t"), Ok(0));
-        assert_eq!(choose(&ADD, &args(1, 1000), "t"), Ok(1));
-        assert_eq!(bytes(&ADD[1], &args(9, 1000), "t").map(|b| b.0), Ok(alloc::vec![0x41, 0x81, 0xC1, 0xE8, 0x03, 0, 0]));
+        let add = add();
+        assert_eq!(choose(&add, &args(0, 1), "t"), Ok(2));
+        assert_eq!(choose(&add, &args(0, 1000), "t"), Ok(0));
+        assert_eq!(choose(&add, &args(1, 1000), "t"), Ok(1));
+        assert_eq!(bytes(&add[1], &args(9, 1000), "t").map(|b| b.0), Ok(alloc::vec![0x41, 0x81, 0xC1, 0xE8, 0x03, 0, 0]));
+    }
+}
+
+/// 带 `op_en` 的 op 的编码串：op 宏原样给出（不在编译期解析），注册时 [`X86::register_sdm`](super::X86::register_sdm) 解析一次
+pub(super) trait SdmSource {
+    const SDM_SRC: SdmSrc;
+}
+
+const NO_TABLE: &str = "x86 编码表没有设上：SDM 形式的 op 须经注册的方言读写（分派时设表）";
+
+impl AsmPrinter {
+    /// 当前 op 的编码表（注册时解析、分派时设上）
+    pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
+        self.sdm().expect(NO_TABLE)
+    }
+}
+
+impl AsmCursor<'_> {
+    /// 当前 op 的编码表（注册时解析、分派时设上）
+    pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
+        self.sdm().expect(NO_TABLE)
+    }
+}
+
+impl McCursor<'_> {
+    /// 当前 op 的编码表（注册时解析、分派时设上）
+    pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
+        self.sdm().expect(NO_TABLE)
+    }
+}
+
+impl McOut<'_> {
+    /// 当前 op 的编码表（注册时解析、分派时设上）
+    pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
+        self.sdm().expect(NO_TABLE)
+    }
+}
+
+// 带 Instruction 列的 op（SdmInsn）同时是 SdmOp：机器码读写对两种一样
+impl<'a, T: SdmInsn<'a>> SdmOp<'a> for T {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        <T as SdmInsn<'a>>::sdm_args(self, ssa)
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        <T as SdmInsn<'a>>::from_sdm(d, ssa, p)
+    }
+}
+
+// 机器码读写：按编码表解码 / 编码，字段转换由 op 的 SdmOp 给出。判定模式在编码表里（注册时算好），常量为空
+impl<'a, T: SdmOp<'a>> MCParse<'a> for T {
+    const MATCH: &'static [(u64, u64)] = &[];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let t = p.sdm_rows();
+        let d = decode(&t, p, t.op)?;
+        p.advance(d.len);
+        <T as SdmOp<'a>>::from_sdm(d, ssa, p)
+    }
+}
+
+impl<T: for<'a> SdmOp<'a>> MCPrint for T {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let a = <T as SdmOp<'_>>::sdm_args(self, ssa)?;
+        let t = out.sdm_rows();
+        encode(&t, &a, out, t.op)
+    }
+}
+
+// 汇编读写（带 Instruction 列的 op）：助记符在编码表里（注册时算好），常量为空
+impl<'a, T: SdmInsn<'a>> AsmParse<'a> for T {
+    const MNEMONICS: &'static [&'static str] = &[];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        let t = p.sdm_rows();
+        let d = asm_parse(&t, p, t.op)?;
+        <T as SdmInsn<'a>>::from_sdm(d, ssa, p)
+    }
+}
+
+impl<T: for<'a> SdmInsn<'a>> AsmPrint for T {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        let a = <T as SdmInsn<'_>>::sdm_args(self, ssa)?;
+        let t = p.sdm_rows();
+        asm_print(&t, &a, p, t.op)
     }
 }

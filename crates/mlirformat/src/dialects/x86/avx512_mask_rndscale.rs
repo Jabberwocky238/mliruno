@@ -165,13 +165,13 @@ impl MCPrint for MaskRndScaleOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<MaskRndScaleOp>(&[
+        check_asm_mc_plain::<MaskRndScaleOp>(&[
             ("vrndscaleps zmm0 {k1}, zmm1, 9", &[0x62, 0xF3, 0x7D, 0x49, 0x08, 0xC1, 0x09]),
             ("vrndscaleps zmm0 {k1}, zmm1, {sae}, 9", &[0x62, 0xF3, 0x7D, 0x19, 0x08, 0xC1, 0x09]),
             ("vrndscalepd zmm0 {k2}, zmm1, 4", &[0x62, 0xF3, 0xFD, 0x4A, 0x09, 0xC1, 0x04]),
@@ -181,6 +181,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<MaskRndScaleOp>(&["vrndscaleps zmm0 {k1} {z}, zmm1, 9", "vrndscaleps zmm0, zmm1, 256", "vrndscaleps ymm0, ymm1, {sae}, 9"]);
+        rejects_asm_plain::<MaskRndScaleOp>(&["vrndscaleps zmm0 {k1} {z}, zmm1, 9", "vrndscaleps zmm0, zmm1, 256", "vrndscaleps ymm0, ymm1, {sae}, 9"]);
     }
 }

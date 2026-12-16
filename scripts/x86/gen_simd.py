@@ -987,7 +987,7 @@ def rust_op(name, rows):
         fields.append("mask_out: t.next().and_then(|x| Kreg::from_type(x).ok()).unwrap_or_default()")
     # 字段都不取读到的值（只写条件标志的 `clac`）：不绑 `v`
     uses_v = ul or defs or idefs or any("v." in f for f in fields)
-    lines.insert(bind_at, '        %sbind(Self::SDM, ROLES, FLAGS, d, ssa, p, "%s")?;' % ("let v = " if uses_v else "", full))
+    lines.insert(bind_at, '        %sbind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "%s")?;' % ("let v = " if uses_v else "", full))
     lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields) if fields else "        Ok(Self::default())")
     lines.append("    }")
     lines.append("}")
@@ -1148,7 +1148,7 @@ def main():
         for _, ident in chunk:
             mod.append("    d.register_op::<%s>();" % ident)
             mod.append("    d.register_asm::<%s>();" % ident)
-            mod.append("    d.register_mc::<%s>();" % ident)
+            mod.append("    d.register_sdm::<%s>();" % ident)
         mod.append("}")
     files["mod.rs"] = "\n".join(mod) + "\n"
     out = a.out or OUT

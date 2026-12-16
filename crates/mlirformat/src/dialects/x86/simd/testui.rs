@@ -33,7 +33,7 @@ impl<'a> SdmInsn<'a> for Testui {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.testui")?;
+        bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.testui")?;
         Ok(Self { eflags: Eflags, ..Self::default() })
     }
 }

@@ -45,7 +45,7 @@ impl<'a> SdmInsn<'a> for LwpinsRri {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.lwpins_rri")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.lwpins_rri")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), imm: v.imm, enc: v.enc, eflags: Eflags, ..Self::default() })
     }

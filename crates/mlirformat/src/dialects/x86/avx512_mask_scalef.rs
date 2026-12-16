@@ -167,13 +167,13 @@ impl MCPrint for MaskScaleFOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<MaskScaleFOp>(&[
+        check_asm_mc_plain::<MaskScaleFOp>(&[
             ("vscalefps zmm0 {k1}, zmm1, zmm2", &[0x62, 0xF2, 0x75, 0x49, 0x2C, 0xC2]),
             ("vscalefps zmm0 {k1}, zmm1, zmm2, {rn-sae}", &[0x62, 0xF2, 0x75, 0x19, 0x2C, 0xC2]),
             ("vscalefpd zmm0 {k1}, zmm1, zmm2, {rz-sae}", &[0x62, 0xF2, 0xF5, 0x79, 0x2C, 0xC2]),
@@ -182,6 +182,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<MaskScaleFOp>(&["vscalefps zmm0 {k1} {z}, zmm1, zmm2", "vscalefps ymm0, ymm1, ymm2, {rn-sae}", "vscalefps zmm0, zmm1, zmm2, {rx-sae}"]);
+        rejects_asm_plain::<MaskScaleFOp>(&["vscalefps zmm0 {k1} {z}, zmm1, zmm2", "vscalefps ymm0, ymm1, ymm2, {rn-sae}", "vscalefps zmm0, zmm1, zmm2, {rx-sae}"]);
     }
 }

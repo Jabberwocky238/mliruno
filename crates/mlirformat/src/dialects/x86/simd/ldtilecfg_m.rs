@@ -69,7 +69,7 @@ impl<'a> SdmInsn<'a> for LdtilecfgM {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.ldtilecfg_m")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.ldtilecfg_m")?;
         let mut t = v.defs.iter();
         Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, tmm0_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm1_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm2_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm3_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm4_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm5_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm6_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), tmm7_out: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

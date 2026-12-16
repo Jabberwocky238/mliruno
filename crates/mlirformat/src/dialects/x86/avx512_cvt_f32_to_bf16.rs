@@ -86,13 +86,13 @@ impl MCPrint for CvtPackedF32ToBF16Op {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<CvtPackedF32ToBF16Op>(&[
+        check_asm_mc_plain::<CvtPackedF32ToBF16Op>(&[
             ("vcvtneps2bf16 xmm0, ymm1", &[0x62, 0xF2, 0x7E, 0x28, 0x72, 0xC1]),
             ("vcvtneps2bf16 ymm20, zmm21", &[0x62, 0xA2, 0x7E, 0x48, 0x72, 0xE5]),
         ]);
@@ -100,6 +100,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<CvtPackedF32ToBF16Op>(&["vcvtneps2bf16 ymm0, ymm1"]);
+        rejects_asm_plain::<CvtPackedF32ToBF16Op>(&["vcvtneps2bf16 ymm0, ymm1"]);
     }
 }

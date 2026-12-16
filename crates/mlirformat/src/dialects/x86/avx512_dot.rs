@@ -88,13 +88,13 @@ impl MCPrint for DotBF16Op {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<DotBF16Op>(&[
+        check_asm_mc_plain::<DotBF16Op>(&[
             ("vdpbf16ps zmm0, zmm1, zmm2", &[0x62, 0xF2, 0x76, 0x48, 0x52, 0xC2]),
             ("vdpbf16ps ymm16, ymm17, ymm31", &[0x62, 0x82, 0x76, 0x20, 0x52, 0xC7]),
             ("vdpbf16ps xmm3, xmm4, xmm5", &[0x62, 0xF2, 0x5E, 0x08, 0x52, 0xDD]),
@@ -103,6 +103,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<DotBF16Op>(&["vdpbf16ps zmm0, ymm1, zmm2"]);
+        rejects_asm_plain::<DotBF16Op>(&["vdpbf16ps zmm0, ymm1, zmm2"]);
     }
 }

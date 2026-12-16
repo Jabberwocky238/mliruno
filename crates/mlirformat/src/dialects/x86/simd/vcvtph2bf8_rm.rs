@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for Vcvtph2bf8Rm {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vcvtph2bf8_rm")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.vcvtph2bf8_rm")?;
         let mut t = v.defs.iter();
         Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), bcst: v.bcst, msize: v.msize, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

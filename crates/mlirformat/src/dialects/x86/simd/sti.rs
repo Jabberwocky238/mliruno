@@ -37,7 +37,7 @@ impl<'a> SdmInsn<'a> for Sti {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.sti")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.sti")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { flags: u.next().unwrap_or_default(), eflags: Eflags, ..Self::default() })
     }

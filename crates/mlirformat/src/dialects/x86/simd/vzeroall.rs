@@ -78,7 +78,7 @@ impl<'a> SdmInsn<'a> for Vzeroall {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vzeroall")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.vzeroall")?;
         let mut t = v.defs.iter();
         Ok(Self { ymm0_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm1_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm2_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm3_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm4_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm5_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm6_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm7_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm8_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm9_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm10_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm11_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm12_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm13_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm14_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ymm15_out: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

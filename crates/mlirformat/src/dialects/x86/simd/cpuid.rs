@@ -48,7 +48,7 @@ impl<'a> SdmInsn<'a> for Cpuid {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.cpuid")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.cpuid")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { eax: u.next().unwrap_or_default(), ecx: u.next().unwrap_or_default(), eax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ebx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ecx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), edx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })

@@ -37,7 +37,7 @@ impl<'a> SdmInsn<'a> for Rdmsrlist {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.rdmsrlist")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.rdmsrlist")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { rsi: u.next().unwrap_or_default(), rdi: u.next().unwrap_or_default(), rcx: u.next().unwrap_or_default(), ..Self::default() })
     }

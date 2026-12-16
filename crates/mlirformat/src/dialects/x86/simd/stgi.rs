@@ -27,7 +27,7 @@ impl<'a> SdmInsn<'a> for Stgi {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.stgi")?;
+        bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.stgi")?;
         Ok(Self::default())
     }
 }

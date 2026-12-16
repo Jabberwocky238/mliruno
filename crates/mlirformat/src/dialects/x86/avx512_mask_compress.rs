@@ -138,13 +138,13 @@ impl MCPrint for MaskCompressOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<MaskCompressOp>(&[
+        check_asm_mc_plain::<MaskCompressOp>(&[
             ("vcompressps zmm0 {k1}, zmm1", &[0x62, 0xF2, 0x7D, 0x49, 0x8A, 0xC8]),
             ("vcompressps zmm0 {k1} {z}, zmm1", &[0x62, 0xF2, 0x7D, 0xC9, 0x8A, 0xC8]),
             ("vcompresspd zmm2 {k3}, zmm17", &[0x62, 0xE2, 0xFD, 0x4B, 0x8A, 0xCA]),
@@ -156,6 +156,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<MaskCompressOp>(&["vcompressps zmm0 {z}, zmm1", "vcompressps zmm0 {k1}, ymm1", "vcompressps zmm0 {k0}, zmm1"]);
+        rejects_asm_plain::<MaskCompressOp>(&["vcompressps zmm0 {z}, zmm1", "vcompressps zmm0 {k1}, ymm1", "vcompressps zmm0 {k0}, zmm1"]);
     }
 }

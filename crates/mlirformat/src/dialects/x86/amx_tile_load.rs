@@ -95,13 +95,13 @@ impl MCPrint for TileLoadOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<TileLoadOp>(&[
+        check_asm_mc_plain::<TileLoadOp>(&[
             ("tileloadd tmm1, [rax + rcx]", &[0xC4, 0xE2, 0x7B, 0x4B, 0x0C, 0x08]),
             ("tileloadd tmm3, [r8 + r9]", &[0xC4, 0x82, 0x7B, 0x4B, 0x1C, 0x08]),
         ]);
@@ -109,6 +109,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<TileLoadOp>(&["tileloadd tmm1, [rax]", "tileloadd tmm1, [rax + rcx*2]", "tileloadd tmm1, [eax + ecx]"]);
+        rejects_asm_plain::<TileLoadOp>(&["tileloadd tmm1, [rax]", "tileloadd tmm1, [rax + rcx*2]", "tileloadd tmm1, [eax + ecx]"]);
     }
 }

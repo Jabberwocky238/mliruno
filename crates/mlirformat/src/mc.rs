@@ -4,11 +4,13 @@
 //! op 建好后它的结果成为所写寄存器的当前值。
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::Arc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, OpId, RegionId, Traits, Type, ValueId};
 
+use crate::dialects::x86::SdmTable;
 use crate::fixup::{McOut, Target};
 use crate::flow::Flow;
 use crate::{At, Dialects, ParseError, PrintError, SsaCfg};
@@ -60,12 +62,14 @@ pub struct McCursor<'s> {
     targets: Targets,
     /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
     mode: u32,
+    /// 当前 op 的 x86 编码表（[`Dialects`](crate::Dialects) 分派时设上）
+    sdm: Option<Arc<SdmTable>>,
 }
 
 impl<'s> McCursor<'s> {
     /// 读 `src` 里的单条指令，落在块 `block`
     pub fn new(src: &'s [u8], block: BlockId) -> Self {
-        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), mode: 0 }
+        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), mode: 0, sdm: None }
     }
 
     /// 同 [`new`](Self::new)，按机器模式 `mode` 读
@@ -76,6 +80,16 @@ impl<'s> McCursor<'s> {
     /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
     pub fn mode(&self) -> u32 {
         self.mode
+    }
+
+    /// 当前 op 的 x86 编码表
+    pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
+        self.sdm.clone()
+    }
+
+    /// 设当前 op 的 x86 编码表（分派时；单测取注册的表设上）
+    pub(crate) fn set_sdm(&mut self, t: Option<Arc<SdmTable>>) {
+        self.sdm = t;
     }
 
 
@@ -170,6 +184,7 @@ fn decode_one<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg
     for kind in dialects.by_word(ns, word) {
         p.reset(start);
         let mc = dialects.mc(kind).expect("判定表只收有机器码读写的 op");
+        p.set_sdm(dialects.sdm(kind));
         match (mc.parse)(ctx, ssa, p) {
             Ok(mut state) => {
                 state.kind = Some(kind);
@@ -200,7 +215,7 @@ impl Dialects {
         let sr = scratch.create_region();
         let sb = scratch.region_mut(sr).add_block();
         let mode = self.mode(ns);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), mode };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), mode, sdm: None };
         let mut starts = BTreeSet::new();
         let mut cuts = BTreeSet::new();
         while !p.done() {
@@ -224,7 +239,7 @@ impl Dialects {
         };
         let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
         blocks.insert(0, entry);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), mode };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), mode, sdm: None };
         let mut ops = Vec::new();
         while !p.done() {
             let start = p.pos();
@@ -273,10 +288,9 @@ impl Dialects {
             let mut falls = None;
             for op in ssa.block(b).ops() {
                 let o = ssa.op(op).data();
-                let mc = self
-                    .kind_of_op(o)
-                    .and_then(|k| self.mc(k))
-                    .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
+                let kind = self.kind_of_op(o);
+                let mc = kind.and_then(|k| self.mc(k)).ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
+                out.set_sdm(kind.and_then(|k| self.sdm(k)));
                 out.begin(op);
                 (mc.print)(o, ctx, ssa, &mut out)?;
                 falls = out.end();

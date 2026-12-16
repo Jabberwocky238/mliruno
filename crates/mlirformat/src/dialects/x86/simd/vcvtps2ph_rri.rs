@@ -54,7 +54,7 @@ impl<'a> SdmInsn<'a> for Vcvtps2phRri {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vcvtps2ph_rri")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.vcvtps2ph_rri")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { src1: u.next().unwrap_or_default(), imm: v.imm, mask: v.mask, merge: v.merge, zero: v.zero, rc: v.rc, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })

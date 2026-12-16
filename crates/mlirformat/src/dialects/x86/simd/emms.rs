@@ -62,7 +62,7 @@ impl<'a> SdmInsn<'a> for Emms {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.emms")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.emms")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { x87: u.next().unwrap_or_default(), mm0_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm1_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm2_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm3_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm4_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm5_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm6_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), mm7_out: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), x87_out: t.next().and_then(|x| X87::from_type(x).ok()).unwrap_or_default(), ..Self::default() })

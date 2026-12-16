@@ -115,13 +115,13 @@ impl MCPrint for TileStoreOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<TileStoreOp>(&[
+        check_asm_mc_plain::<TileStoreOp>(&[
             ("tilestored [rsi + rdi], tmm2", &[0xC4, 0xE2, 0x7A, 0x4B, 0x14, 0x3E]),
             ("tilestored [r8 + r9], tmm3", &[0xC4, 0x82, 0x7A, 0x4B, 0x1C, 0x08]),
         ]);
@@ -129,6 +129,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<TileStoreOp>(&["tilestored [rax], tmm1", "tilestored [rax + rcx], xmm1", "tilestored [eax + ecx], tmm1"]);
+        rejects_asm_plain::<TileStoreOp>(&["tilestored [rax], tmm1", "tilestored [rax + rcx], xmm1", "tilestored [eax + ecx], tmm1"]);
     }
 }

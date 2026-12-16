@@ -37,7 +37,7 @@ impl<'a> SdmInsn<'a> for MaskmovqRr32 {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.maskmovq_rr32")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.maskmovq_rr32")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), edi: u.next().unwrap_or_default(), ..Self::default() })
     }

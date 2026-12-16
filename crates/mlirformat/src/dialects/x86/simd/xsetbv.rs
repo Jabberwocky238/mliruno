@@ -37,7 +37,7 @@ impl<'a> SdmInsn<'a> for Xsetbv {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.xsetbv")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.xsetbv")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { edx: u.next().unwrap_or_default(), eax: u.next().unwrap_or_default(), ecx: u.next().unwrap_or_default(), ..Self::default() })
     }

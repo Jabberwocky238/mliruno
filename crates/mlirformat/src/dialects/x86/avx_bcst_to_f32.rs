@@ -118,13 +118,13 @@ impl MCPrint for BcstToPackedF32Op {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<BcstToPackedF32Op>(&[
+        check_asm_mc_plain::<BcstToPackedF32Op>(&[
             ("vbcstnebf162ps ymm1, word ptr [rax]", &[0xC4, 0xE2, 0x7E, 0xB1, 0x08]),
             ("vbcstnesh2ps xmm2, word ptr [r9]", &[0xC4, 0xC2, 0x79, 0xB1, 0x11]),
         ]);
@@ -132,6 +132,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<BcstToPackedF32Op>(&["vbcstnebf162ps ymm1, [rax]", "vbcstnebf162ps ymm1, word ptr [eax]", "vbcstnebf162ps zmm1, word ptr [rax]"]);
+        rejects_asm_plain::<BcstToPackedF32Op>(&["vbcstnebf162ps ymm1, [rax]", "vbcstnebf162ps ymm1, word ptr [eax]", "vbcstnebf162ps zmm1, word ptr [rax]"]);
     }
 }

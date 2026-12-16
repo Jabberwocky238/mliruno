@@ -51,7 +51,7 @@ impl<'a> SdmInsn<'a> for VfpclasssdRmi {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vfpclasssd_rmi")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.vfpclasssd_rmi")?;
         let mut t = v.defs.iter();
         Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), imm: v.imm, mask: v.mask, merge: v.merge, dst: t.next().and_then(|x| Kreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

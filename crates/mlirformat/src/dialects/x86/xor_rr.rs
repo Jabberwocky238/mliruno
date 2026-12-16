@@ -66,13 +66,14 @@ impl<'a> AsmParse<'a> for XorRr {
     const MNEMONICS: &'static [&'static str] = &["xor"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p, Self::SDM).map(Self::from)
+        let rows = p.sdm_rows();
+        FORM.asm_parse(ssa, p, &rows).map(Self::from)
     }
 }
 
 impl AsmPrint for XorRr {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, Self::SDM)
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa, &p.sdm_rows())
     }
 }
 

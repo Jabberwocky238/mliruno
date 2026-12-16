@@ -87,13 +87,13 @@ impl MCPrint for DotOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<DotOp>(&[
+        check_asm_mc_plain::<DotOp>(&[
             ("vdpps ymm0, ymm1, ymm2, 255", &[0xC4, 0xE3, 0x75, 0x40, 0xC2, 0xFF]),
             ("vdpps ymm10, ymm11, ymm12, 255", &[0xC4, 0x43, 0x25, 0x40, 0xD4, 0xFF]),
         ]);
@@ -101,6 +101,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<DotOp>(&["vdpps ymm0, ymm1, ymm2, 1", "vdpps ymm0, ymm1, ymm2"]);
+        rejects_asm_plain::<DotOp>(&["vdpps ymm0, ymm1, ymm2, 1", "vdpps ymm0, ymm1, ymm2"]);
     }
 }

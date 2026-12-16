@@ -39,7 +39,7 @@ impl<'a> SdmInsn<'a> for Rdtscp {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.rdtscp")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.rdtscp")?;
         let mut t = v.defs.iter();
         Ok(Self { rax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), rcx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), rdx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

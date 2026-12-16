@@ -36,7 +36,7 @@ impl<'a> SdmInsn<'a> for MovRy64 {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.mov_ry64")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.mov_ry64")?;
         let mut t = v.defs.iter();
         Ok(Self { sreg: v.sreg, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

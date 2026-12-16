@@ -11,6 +11,7 @@
 //! - 机器码：每个方言一张按固定位分桶的判定表，一个字只比较桶内的几项。
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ use std::collections::HashMap;
 use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot, Traits, ValueId};
 use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
+
+use crate::dialects::x86::SdmTable;
 
 use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, VerifyMsg};
 
@@ -275,6 +278,8 @@ struct Entry {
 #[derive(Default)]
 pub struct OpTable {
     table: FnTable<&'static str, Entry>,
+    /// x86 SDM 形式 op 的编码表（[`X86::register_sdm`](crate::dialects::x86::X86::register_sdm) 注册时解析），按 op 名
+    sdm: HashMap<&'static str, SdmTable>,
 }
 
 impl OpTable {
@@ -303,6 +308,12 @@ impl OpTable {
                 self.table.insert(k, e);
             }
         }
+        self.sdm.retain(|k, _| keep(k));
+    }
+
+    /// 登记已注册的 `name` 的 x86 编码表
+    pub(crate) fn set_sdm(&mut self, name: &'static str, t: SdmTable) {
+        self.sdm.insert(name, t);
     }
 
     /// 改已注册的 `name` 的记录（位置不变）
@@ -386,6 +397,7 @@ pub trait Dialect {
         let r: &'static OpRecord = const { &OpRecord::of::<T>() };
         assert_eq!(r.dialect, Self::NAMESPACE, "op {}.{} 不属于方言 {}", r.dialect, r.name, Self::NAMESPACE);
         self.ops_mut().table.insert(r.name, Entry { ir: r, asm: None, mc: None });
+        self.ops_mut().sdm.remove(r.name);
     }
 
     /// 给已注册的 op `T` 加上汇编读写。
@@ -545,7 +557,7 @@ impl McPrefixes {
 /// 一个方言的汇编 / 机器码查找表
 #[derive(Debug, Default)]
 struct Machine {
-    mnemonics: HashMap<&'static str, SmallVec<[u32; 4]>>,
+    mnemonics: HashMap<Box<str>, SmallVec<[u32; 4]>>,
     decoder: Decoder,
     fixups: Option<Box<dyn Fixups>>,
     /// [`Dialect::mode`]
@@ -572,6 +584,8 @@ pub struct Dialects {
     machines: HashMap<&'static str, Machine>,
     /// 插件方言 ⇒ 宿主机器（[`Dialect::machine`]；不在表里的方言自成一台）
     homes: HashMap<&'static str, &'static str>,
+    /// x86 SDM 形式 op 的编码表，按编号（读写时设到游标 / 打印器上）
+    sdm: HashMap<u32, Arc<SdmTable>>,
 }
 
 impl core::fmt::Debug for Dialects {
@@ -593,7 +607,7 @@ impl Dialects {
     /// 加入方言 `d`（取走它已注册的 op）。同名 op 以后加入的为准。
     pub fn add<D: Dialect>(&mut self, mut d: D) {
         self.aliases.extend_from_slice(D::aliases());
-        let table = core::mem::take(d.ops_mut());
+        let mut table = core::mem::take(d.ops_mut());
         let mut patterns = Vec::new();
         let fixups = d.fixups();
         let home = D::machine();
@@ -612,13 +626,25 @@ impl Dialects {
         }
         for (_, _, &e) in table.table.iter() {
             let kind = self.ops.insert((e.ir.dialect, e.ir.name), e) as u32;
+            // x86 SDM 形式的 op：助记符、判定模式在注册时解析的编码表里（常量为空）
+            let sdm = table.sdm.remove(e.ir.name).map(Arc::new);
             if let Some(asm) = e.asm {
-                for &m in asm.mnemonics {
-                    machine.mnemonics.entry(m).or_default().push(kind);
+                let own = sdm.iter().flat_map(|t| t.mnemonics.iter().map(String::as_str));
+                for m in asm.mnemonics.iter().copied().chain(own) {
+                    machine.mnemonics.entry(Box::from(m)).or_default().push(kind);
                 }
             }
             if let Some(mc) = e.mc {
-                patterns.extend(mc.patterns.iter().map(|&(mask, bits)| (mask, bits, kind)));
+                let own = sdm.iter().flat_map(|t| t.patterns.iter());
+                patterns.extend(mc.patterns.iter().chain(own).map(|&(mask, bits)| (mask, bits, kind)));
+            }
+            match sdm {
+                Some(t) => {
+                    self.sdm.insert(kind, t);
+                }
+                None => {
+                    self.sdm.remove(&kind);
+                }
             }
         }
         if !patterns.is_empty() {
@@ -731,6 +757,11 @@ impl Dialects {
     /// 编号 `kind` 的机器码读写
     pub fn mc(&self, kind: u32) -> Option<&'static McFns> {
         self.ops.at(kind as usize)?.mc
+    }
+
+    /// 编号 `kind` 的 x86 编码表（SDM 形式的 op；读写时设到游标 / 打印器上）
+    pub(crate) fn sdm(&self, kind: u32) -> Option<Arc<SdmTable>> {
+        self.sdm.get(&kind).cloned()
     }
 
     /// 方言 `ns`（的宿主）一条空操作指令的机器码（[`Dialect::mc_nop`]）；没有时为空

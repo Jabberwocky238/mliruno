@@ -55,7 +55,7 @@ impl<'a> SdmInsn<'a> for Pconfig {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.pconfig")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.pconfig")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { rax: u.next().unwrap_or_default(), rbx: u.next().unwrap_or_default(), rcx: u.next().unwrap_or_default(), rdx: u.next().unwrap_or_default(), rax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), rbx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), rcx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), rdx_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })

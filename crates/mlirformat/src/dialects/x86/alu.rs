@@ -94,9 +94,9 @@ impl Form {
     /// `lock` 的写法：编码时会取的那行（`rows` 里最短的）前面加 `F0` 的那行
     fn lock_variant(&self, f: &Fields, ssa: &SsaCfg<'_>, rows: &[Row]) -> Result<EncVariant, PrintError> {
         let a = self.args(f, ssa)?;
-        let r = rows[choose(rows, &a, self.op)?];
+        let r = &rows[choose(rows, &a, self.op)?];
         rows.iter()
-            .position(|x| x.prefix.first() == Some(&0xF0) && Row { prefix: &x.prefix[1..], ..*x } == r)
+            .position(|x| x.prefix.first() == Some(&0xF0) && Row { prefix: x.prefix[1..].to_vec(), ..x.clone() } == *r)
             .and_then(|k| u8::try_from(k + 1).ok())
             .map(EncVariant)
             .ok_or_else(|| PrintError::new(format!("{}: 没有 lock 的写法", self.op)))

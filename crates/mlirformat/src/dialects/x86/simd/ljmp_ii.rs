@@ -37,7 +37,7 @@ impl<'a> SdmInsn<'a> for LjmpIi {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.ljmp_ii")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.ljmp_ii")?;
         Ok(Self { imm: v.imm, imm2: v.imm2, enc: v.enc, ..Self::default() })
     }
 }

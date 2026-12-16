@@ -111,13 +111,13 @@ impl MCPrint for TileMulIOp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc_plain, rejects_asm_plain};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<TileMulIOp>(&[
+        check_asm_mc_plain::<TileMulIOp>(&[
             ("tdpbssd tmm0, tmm1, tmm2", &[0xC4, 0xE2, 0x6B, 0x5E, 0xC1]),
             ("tdpbsud tmm3, tmm4, tmm5", &[0xC4, 0xE2, 0x52, 0x5E, 0xDC]),
             ("tdpbusd tmm6, tmm7, tmm0", &[0xC4, 0xE2, 0x79, 0x5E, 0xF7]),
@@ -127,6 +127,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<TileMulIOp>(&["tdpbssd tmm0, tmm1", "tdpbssd tmm0, tmm1, xmm2", "tdpbsdd tmm0, tmm1, tmm2"]);
+        rejects_asm_plain::<TileMulIOp>(&["tdpbssd tmm0, tmm1", "tdpbssd tmm0, tmm1, xmm2", "tdpbsdd tmm0, tmm1, tmm2"]);
     }
 }
