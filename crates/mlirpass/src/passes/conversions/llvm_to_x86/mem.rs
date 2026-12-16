@@ -150,7 +150,7 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(Attribute::Int { lit, .. }) => lit.parse::<u64>().unwrap_or(1).max(t.align()),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(t.align()),
             _ => t.align(),
         }
         .max(1);
