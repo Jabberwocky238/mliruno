@@ -53,6 +53,8 @@ struct Exp {
     selident: bool,
     /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
     inssplat: bool,
+    /// MLIRUNO_EXP_ZEXTBIT（见 [`ZExt`]）
+    zextbit: bool,
 }
 
 impl Exp {
@@ -77,6 +79,7 @@ impl Exp {
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
             selident: on("MLIRUNO_EXP_SELIDENT"),
             inssplat: on("MLIRUNO_EXP_INSSPLAT"),
+            zextbit: on("MLIRUNO_EXP_ZEXTBIT"),
         }
     }
 }
@@ -2099,6 +2102,32 @@ impl<'a> Rule<'a> for ZExt {
                 core::cmp::Ordering::Greater => rw.update(op, &llvm::ZExtOp { arg: sh, ..r.clone() }),
                 core::cmp::Ordering::Less => rw.replace_with(op, &llvm::TruncOp { arg: sh, res: r.res, ..Default::default() }),
             };
+        }
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_ZEXTBIT）：zext (icmp ne (x & 2^k), 0) → (zext x >> k) & 1（eq 再 ^ 1）——判一位再
+        // 扩展就是那一位本身（同 LLVM）。hashbrown 的 growth_left -= special_is_empty(ctrl) 原来是 and / cmp / cset 三条
+        // （kern::map 里两处），成一条 and（k > 0 时 ubfx）
+        if self.x.zextbit
+            && let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
+            && matches!(c.predicate, ICmpPredicate::Ne | ICmpPredicate::Eq)
+            && rw.ssa().const_u64(c.rhs) == Some(0)
+            && let Some(a) = rw.ssa().value(c.lhs).defining::<llvm::AndOp>()
+            && let Some(m) = rw.ssa().const_u64(a.rhs).filter(|m| m.is_power_of_two())
+            && let (Some(w), Some(wr)) = (rw.ssa().value(a.lhs).ty().scalar_int_width(), rw.ssa().interners().legacy_type(r.res).scalar_int_width())
+            && w <= wr
+            && wr <= 64
+        {
+            let k = m.trailing_zeros();
+            let x = if w < wr { rw.create_value(&llvm::ZExtOp { arg: a.lhs, res: r.res, ..Default::default() }, op) } else { a.lhs };
+            let sh = if k > 0 {
+                let kk = rw.llvm_const_bits(wr, u64::from(k), At::Before(op));
+                rw.create_value(&llvm::LShrOp { lhs: x, rhs: kk, res: r.res, ..Default::default() }, op)
+            } else {
+                x
+            };
+            let one = rw.llvm_const_bits(wr, 1, At::Before(op));
+            let bit = rw.create_value(&llvm::AndOp { lhs: sh, rhs: one, res: r.res, ..Default::default() }, op);
+            let v = if c.predicate == ICmpPredicate::Eq { rw.create_value(&llvm::XOrOp { lhs: bit, rhs: one, res: r.res, ..Default::default() }, op) } else { bit };
+            return to_value(rw, op, v);
         }
         // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
         if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
