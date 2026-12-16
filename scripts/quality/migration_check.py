@@ -58,6 +58,8 @@ CHECKS = [
      [r"blocks\w*(\(\))?\.iter\(\)\.position\("]),
     ("V9", "E16 旧支配树 Dominators（全换 moremath::DomTree 后应为 0）", PASS_DIRS,
      [r"\bDominators\b"]),
+    ("W1", "用户 12-15：禁止使用锁（可用原子量）：Mutex / RwLock / Condvar", ["crates", "exts/rustc_codegen_mliruno/src", "src"],
+     [r"\b(Mutex|RwLock|Condvar)\b"]),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里

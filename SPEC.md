@@ -1916,6 +1916,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - J24：按地址宽 `_32/_64` 拆、格式相同的 12 对（invlpgb、vmrun、vmload、monitor[x]、clzero、invlpga、maskmovdqu）进类型参数 `X86<Bits..>`；J25：simd/ 里约 2188 个标量 / APX / 系统指令挪出；J26：顶层 alu/jump/mov/stack/ctrl 手写 Fields 影子结构体交宏生成；K27：gpu_type!/shape_type!/tosa_type!、any_of_tuple! 重复宏体去重。待派。
 - E16（用户派 bc9850）：支配树在 moremath 里实现成独立数据结构，替换各套；E15 块序号线性查找 → 1f / 73 / 43 / 5b；E17、F18/F19、G20 → 43（先出方案）；H21 → 5b；I22 单测稍后点名。
 - `src/main/uno-opt.rs` 帮助文本里 3 处"（regalloc2）"改 unoalloc（原主人 d7 已不在，随下一次改该文件的人顺手做）。
+- W1 禁止使用锁（用户 12-15，可用原子量）：`migration_check.py` W1 数 Mutex / RwLock / Condvar，基线 3，全在 exts/rustc_codegen_mliruno/src/lib.rs:38/164/165（CGU 消费线程取任务 / 收结果）→ 73，改成原子量（例如原子下标分派 + 按序号写回的结果槽），归 0。
 - unoalloc 清理（用户 12-15 允许）：unoalloc 是 regalloc2 的 fork，允许大规模删除其中没用的功能、fuzzing / checker / serialize、上游残留的抽象；产物逐字节不变或量出更快。→ 6e0c4d。
   - 12-15 本轮完成：九刀累计约 −3420 行（末两刀 543f31c72 支配树只在 debug 校验里算、f3438b5fb 删空 std feature），unoalloc 零警告，产物不变。保留不删：Stack / Any 约束、Limit、Reuse、固定寄存器（通用分配库应有的能力，fastalloc 内部也生成 Stack 约束，删了与"动态寄存器数 / 长度 / 类型"通用化相反）；trace! / trace-log（调试用、默认关）；ion / fastalloc 主体（mlirpass 全会走到）。
 - mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
@@ -1962,7 +1963,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 1. 句柄（mlircontext）：`Ty(u32)`、`Attr(u32)`、`Sym(u32)`（符号名、字符串属性、loc 文件名），都是 `Copy + Eq + Hash`，**不实现 Ord**（防止按编号排序进产物）。op 名不另设句柄，用已有的 `kind`。
 2. 驻留表 `Interner`（mlircontext，普通值，不是全局）：
    - `Context` 持 `Arc<Interner>`；`SsaCfg::new(&ctx)` 克隆这个 `Arc`，`fork()` 共享同一个，并行 fork 建的句柄天然一致，absorb 不用重映射。
-   - 并发：按哈希分 16 片，每片 `Mutex<HashMap<TypeData, u32>>`；数据存在只追加、不搬家的分块数组里，读不加锁。unsafe 只在这一个文件。
+   - 并发：用户 12-15：**禁止使用锁，可用原子量**。写入（查重 + 分配编号）也不用 Mutex / RwLock，只用原子量做无锁结构（例如开放寻址哈希表，槽位 AtomicU32 / AtomicU64 CAS 占位；数据放只追加、不搬家的分块数组，块指针 AtomicPtr 发布、长度原子计数）；读不加锁。扩容、同时驻留同一类型时谁的编号胜出、内存序由 6e0c4d 改方案后补进这里。unsafe 只在这一个文件。
    - 预置常用类型到固定编号：`Ty::NONE`=0（op 结构体 `Default` 照旧能用）、`I1 / I8 / I16 / I32 / I64 / INDEX / F16 / BF16 / F32 / F64`。
    - 接口：`ctx.ty(TypeData) -> Ty`（驻留）、`ctx.ty_data(Ty) -> &TypeData`（查）；`SsaCfg` 转调同名方法，pass 不用多传参数。
 3. 数据：现在的 `Type<'a>` 改名 `TypeData`，子类型存 `Ty`、字符串存 `Sym`，不再有 `'a`；Attribute 同理（`AttrData`，T43 之后）。
