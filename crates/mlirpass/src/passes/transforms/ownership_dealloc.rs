@@ -699,7 +699,7 @@ impl Dealloc<'_, '_, '_> {
             x.results.extend(i1());
             self.rw.create(&x, o)
         } else if let (Some(mut x), true) = (ssa.op(o).get::<func::Call>(), operands.is_empty()) {
-            x.results.extend(vec![Type::I1; n]);
+            x.results.extend(i1());
             self.rw.create(&x, o)
         } else {
             return Err(self.fail(o, "cannot append ownership operands / results to this operation"));

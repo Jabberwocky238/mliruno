@@ -180,7 +180,8 @@ impl<'a> Bufferize<'a> for func::Call {
             }
             operands.push(buffer);
         }
-        b.replace_with(op, &func::Call { operands, results: types, ..self.clone() });
+        let results = types.iter().map(|t| b.ssa().interners().legacy_ty(t)).collect();
+        b.replace_with(op, &func::Call { operands, results, ..self.clone() });
         Ok(())
     }
 }

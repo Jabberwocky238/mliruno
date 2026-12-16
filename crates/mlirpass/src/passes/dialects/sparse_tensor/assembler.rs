@@ -150,7 +150,8 @@ impl SparseAssembler {
             }
         }
         let callee = Attribute::SymbolRef(alloc::vec![Str::from(internal)]);
-        let call = b.op(&func::Call { callee, operands: call_args, results: ft.results.clone(), ..Default::default() }, At::End(blk));
+        let results_ty: Vec<Ty> = (&ft.results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+        let call = b.op(&func::Call { callee, operands: call_args, results: results_ty, ..Default::default() }, At::End(blk));
         let results = b.ssa.op(call).results().to_vec();
         // 出去：稀疏结果拆成各数组
         let mut out = Vec::new();

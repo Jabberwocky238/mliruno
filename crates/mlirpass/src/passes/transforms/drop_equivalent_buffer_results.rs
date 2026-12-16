@@ -8,7 +8,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FunctionType, OpId, Type, ValueId};
+use mlircontext::{Attribute, FunctionType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{func, memref};
 use mlirformat::{Exec, SsaCfg, SymbolVisibility};
 
@@ -135,7 +135,8 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         }
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands: call.operands.clone(), results: results.clone(), ..Default::default() }, c);
+            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+            let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands: call.operands.clone(), results: results_ty, ..Default::default() }, c);
             let new_results = self.ssa().op(new).results().to_vec();
             let old_results = self.ssa().op(c).results().to_vec();
             let mut next = new_results.into_iter();

@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, ShapedKind, Signedness, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, ShapedKind, Signedness, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
 use mlirformat::dialects::{builtin, func, memref, vector};
 use mlirformat::{At, Exec, SsaCfg};
@@ -686,8 +686,9 @@ impl Emu<'_, '_, '_> {
         }
         if let Some(c) = op.get::<func::Call>() {
             let operands: Vec<ValueId> = c.operands.iter().map(|&v| self.adapt(v)).collect();
-            let results: Vec<Type<'static>> = c.results.iter().map(|t| self.conv(t)).collect::<Option<_>>()?;
-            let n = self.rw.create_at(&func::Call { operands, results, ..c }, self.at);
+            let results: Vec<Type<'static>> = c.results.iter().map(|t| self.conv(self.rw.ssa().interners().legacy_type(*t))).collect::<Option<_>>()?;
+            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+            let n = self.rw.create_at(&func::Call { operands, results: results_ty, ..c }, self.at);
             return Some(Done::Replace(self.rw.ssa().op(n).results().to_vec()));
         }
         if let Some(x) = op.get::<memref::AllocOp>() {

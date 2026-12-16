@@ -179,14 +179,14 @@ impl Run<'_, '_, '_> {
             if ft.results.len() != call.results.len() {
                 return Err(String::from("incorrect number of results for callee"));
             }
-            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, b)| a != b) {
+            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| a != self.ssa.interners().legacy_type(b)) {
                 return Err(format!("result type mismatch at index {i}"));
             }
         } else if let Some(c) = o.get::<func::Constant>() {
             let name = Self::leaf(&c.value);
             let f = self.lookup(op, &name).and_then(|f| self.ssa.op(f).get::<func::FuncOp>());
             let Some(f) = f else { return Err(format!("reference to undefined function '{name}'")) };
-            if f.function_type != c.result {
+            if &f.function_type != self.ssa.interners().legacy_type(c.result) {
                 return Err(String::from("reference to function with mismatched type"));
             }
         } else if let Some(g) = o.get::<memref::GetGlobalOp>() {

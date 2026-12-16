@@ -401,7 +401,8 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
     let rty = mlircontext::IntoStatic::into_static(rw.ssa().value(rw.ssa().op(o).results()[0]).ty().clone());
     let callee = Attribute::SymbolRef(vec![Str::from(String::from(name))]);
     let Some(shape) = rty.shaped().and_then(|s| s.shape.clone()) else {
-        let c = rw.create(&func::Call { callee, operands, results: fty.results.clone(), ..Default::default() }, o);
+        let results_ty: Vec<Ty> = (&fty.results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let c = rw.create(&func::Call { callee, operands, results: results_ty, ..Default::default() }, o);
         let r = rw.ssa().op(c).results().to_vec();
         rw.replace(o, &r);
         return;
@@ -426,7 +427,8 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
             .zip(&fty.inputs)
             .map(|(&v, t)| rw.create_value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: t.clone(), ..Default::default() }, o))
             .collect();
-        let c = rw.create(&func::Call { callee: callee.clone(), operands: scalars, results: fty.results.clone(), ..Default::default() }, o);
+        let results_ty: Vec<Ty> = (&fty.results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let c = rw.create(&func::Call { callee: callee.clone(), operands: scalars, results: results_ty, ..Default::default() }, o);
         let s = rw.ssa().op(c).results()[0];
         acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rty.clone(), ..Default::default() }, o);
     }

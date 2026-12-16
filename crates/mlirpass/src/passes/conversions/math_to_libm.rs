@@ -193,7 +193,7 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: &Type<'static>, operands: &[Val
         &func::Call {
             callee: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]),
             operands: operands.to_vec(),
-            results: alloc::vec![ty.clone()],
+            results: alloc::vec![b.ssa.interners().legacy_ty(&ty)],
             ..Default::default()
         },
         at,

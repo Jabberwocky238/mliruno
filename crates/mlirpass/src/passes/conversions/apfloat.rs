@@ -224,7 +224,8 @@ impl Lower<'_, '_, '_> {
     }
 
     fn call(&mut self, name: &str, args: Vec<ValueId>, result: Type<'static>) -> ValueId {
-        let c = func::Call { callee: Attribute::SymbolRef(vec![Str::from(String::from(name))]), operands: args, results: vec![result], ..Default::default() };
+        let results = vec![self.rw.ssa().interners().legacy_ty(&result)];
+        let c = func::Call { callee: Attribute::SymbolRef(vec![Str::from(String::from(name))]), operands: args, results, ..Default::default() };
         let o = self.rw.create_at(&c, self.at);
         self.v(o)
     }

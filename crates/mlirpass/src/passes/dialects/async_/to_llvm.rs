@@ -187,6 +187,7 @@ impl<'c> Conv<'c> {
     }
 
     fn call(&self, ssa: &mut SsaCfg<'_>, callee: &str, operands: Vec<ValueId>, results: Vec<Type<'static>>, at: At) -> OpId {
+        let results = results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         self.b(ssa).op(&func::Call { callee: sym(callee), operands, results, ..Default::default() }, at)
     }
 

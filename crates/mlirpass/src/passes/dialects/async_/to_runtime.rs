@@ -202,7 +202,8 @@ impl<'c> Lowering<'c> {
         self.build(ssa).op(&async_::CoroSuspendOp { state, suspend_dest: coro.suspend, resume_dest: dest, cleanup_dest: destroy, ..Default::default() }, at);
         ssa.op_mut(br).erase();
         // 原处换成调用
-        let call = self.build(ssa).op(&func::Call { callee: Attribute::SymbolRef(alloc::vec![Str::from(name)]), operands: inputs, results: output_types, ..Default::default() }, At::Before(exec));
+        let results = output_types.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+        let call = self.build(ssa).op(&func::Call { callee: Attribute::SymbolRef(alloc::vec![Str::from(name)]), operands: inputs, results, ..Default::default() }, At::Before(exec));
         let rs = ssa.op(call).results().to_vec();
         ssa.op_mut(exec).replace(&rs);
     }
@@ -475,7 +476,8 @@ impl Pass for AsyncFuncToAsyncRuntime {
                 continue;
             }
             if let Some(c) = ssa.op(op).get::<async_::CallOp>() {
-                let call = l.build(ssa).op(&func::Call { callee: c.callee.clone(), operands: c.operands.clone(), results: c.results.clone(), ..Default::default() }, At::Before(op));
+                let results = c.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+                let call = l.build(ssa).op(&func::Call { callee: c.callee.clone(), operands: c.operands.clone(), results, ..Default::default() }, At::Before(op));
                 let rs = ssa.op(call).results().to_vec();
                 ssa.op_mut(op).replace(&rs);
             } else if let Some(r) = ssa.op(op).get::<async_::ReturnOp>() {

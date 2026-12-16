@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct Constant {
     pub value: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

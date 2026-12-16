@@ -11,5 +11,5 @@ pub struct Call {
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
     pub no_inline: bool,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

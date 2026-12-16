@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, RegionId, Type, ValueId};
+use mlircontext::{Context, OpId, RegionId, Ty, Type, ValueId};
 
 use super::FuncOp;
 use crate::{Constraint, SsaCfg, VerifyMsg};
@@ -33,13 +33,13 @@ impl Constraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
 /// `func.call_indirect`：被调函数类型的参数、结果同实参、结果（ODS 的两条 `PredOpTrait`）
 pub struct CalleeTypes;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<Type<'static>>)> for CalleeTypes {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (callee, args, results): (&ValueId, &Vec<ValueId>, &Vec<Type<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<Ty>)> for CalleeTypes {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (callee, args, results): (&ValueId, &Vec<ValueId>, &Vec<Ty>)) -> Result<(), crate::VerifyMsg> {
         let Some(ft) = ssa.value(*callee).ty().function() else { return Ok(()) };
         if ft.inputs.len() != args.len() || ft.inputs.iter().zip(args).any(|(t, v)| ssa.value(*v).ty() != t) {
             return Err(String::from("failed to verify that callee input types match argument types").into());
         }
-        if ft.results != *results {
+        if ft.results.len() != results.len() || ft.results.iter().zip(results).any(|(t, &r)| t != ssa.interners().legacy_type(r)) {
             return Err(String::from("failed to verify that callee result types match result types").into());
         }
         Ok(())

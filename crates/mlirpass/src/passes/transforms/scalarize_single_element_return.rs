@@ -9,7 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, FunctionType, OpId, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, FunctionType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, func, tensor};
 use mlirformat::{At, Exec, SsaCfg, SymbolVisibility};
 
@@ -203,7 +203,8 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: &Type<
     rw.update(f, &fo);
     for &c in calls {
         let Some(call) = rw.ssa().op(c).get::<func::Call>() else { continue };
-        let new = rw.create(&func::Call { results: vec![elem.clone()], ..call }, c);
+        let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&elem)];
+        let new = rw.create(&func::Call { results: results_ty, ..call }, c);
         let old = rw.ssa().op(c).result(0);
         if rw.ssa().value(old).has_uses() {
             let s = rw.ssa().op(new).result(0);

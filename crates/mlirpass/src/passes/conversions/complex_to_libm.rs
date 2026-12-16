@@ -92,7 +92,8 @@ impl Pass for ComplexToLibm {
                 let sig = FunctionType { inputs, results: vec![res.clone()] };
                 rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: Type::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));
             }
-            let call = func::Call { callee: Attribute::SymbolRef(vec![Str::from(name)]), operands, results: vec![res], ..Default::default() };
+            let results = vec![rw.ssa().interners().legacy_ty(&res)];
+            let call = func::Call { callee: Attribute::SymbolRef(vec![Str::from(name)]), operands, results, ..Default::default() };
             rw.replace_with(o, &call);
         }
         Ok(())

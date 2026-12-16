@@ -177,7 +177,7 @@ impl FuncToEmitC {
         if c.results.len() > 1 && self.lower_to_cpp {
             return;
         }
-        let Some(results) = c.results.iter().map(|t| self.types.convert(t)).collect::<Option<Vec<_>>>() else { return };
+        let Some(results) = c.results.iter().map(|t| self.types.convert(b.ssa.interners().legacy_type(*t))).collect::<Option<Vec<_>>>() else { return };
         if results.iter().any(is_array) {
             return;
         }

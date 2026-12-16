@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FunctionType, MemRefType, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, FunctionType, MemRefType, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{func, memref};
 use mlirformat::{Def, Exec, SsaCfg, SymbolVisibility};
 
@@ -233,8 +233,9 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         }
         let mut operands = call.operands.clone();
         operands.extend(outs);
-        let results = kept.iter().map(|&r| self.ssa().value(r).ty().owned()).collect();
-        let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands, results, ..Default::default() }, c);
+        let results: Vec<Type<'static>> = kept.iter().map(|&r| self.ssa().value(r).ty().owned()).collect();
+        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands, results: results_ty, ..Default::default() }, c);
         let news = self.ssa().op(new).results().to_vec();
         for (&o, &n) in kept.iter().zip(&news) {
             self.rw.replace_all_uses(o, n);

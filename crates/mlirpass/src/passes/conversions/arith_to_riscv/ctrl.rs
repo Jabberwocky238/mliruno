@@ -10,7 +10,7 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId};
+use mlircontext::{Attribute, OpId, Type};
 use mlirformat::At;
 use mlirformat::dialects::{cf, func, riscv};
 
@@ -86,7 +86,8 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     fn rewrite(&self, r: &func::Call, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.callee else { return false };
         let Some(name) = path.last() else { return false };
-        lower_call(rw, op, self.cc, Ok(String::from(&**name)), &r.operands, &r.results)
+        let results: Vec<Type<'static>> = r.results.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        lower_call(rw, op, self.cc, Ok(String::from(&**name)), &r.operands, &results)
     }
 }
 
@@ -99,7 +100,8 @@ impl<'a, X: RvXlen> Rule<'a> for CallIndirect<X> {
     type Root = func::CallIndirect;
 
     fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        lower_call(rw, op, self.cc, Err(r.callee), &r.callee_operands, &r.results)
+        let results: Vec<Type<'static>> = r.results.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
+        lower_call(rw, op, self.cc, Err(r.callee), &r.callee_operands, &results)
     }
 }
 

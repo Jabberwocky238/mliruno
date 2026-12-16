@@ -1,7 +1,7 @@
 //! func 方言（自旧 mliruno 搬入，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Type, ValueId};
+use mlircontext::{Attribute, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
