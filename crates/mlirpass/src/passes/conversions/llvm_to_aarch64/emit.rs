@@ -1617,6 +1617,11 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
         let mut e = self.view::<Full>();
         let x = e.get(v)?;
+        // 窄下标的高位不定义：按 LLVM 语义符号扩展到 64 位（`sxtw` 由 `add_lsl` 折成 `add x, x, w, sxtw #s`）
+        let x = match Self::width_of(e.rw.ssa().value(v).ty()) {
+            Some(w) if w < 64 => e.sext(x, w),
+            _ => x,
+        };
         Some(match scale {
             s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
             s => {
