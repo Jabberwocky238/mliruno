@@ -392,8 +392,8 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
         let Some(kind) = kind else { continue };
         let operands = ssa.op(o).operands().to_vec();
         let Some(&r) = ssa.op(o).results().first() else { continue };
-        let res = ssa.value(r).ty().owned();
-        if !operands.iter().all(|&v| supported(ssa.value(v).ty())) || !supported(&res) {
+        let res = cx.ctx().interners().legacy_type(ssa.value(r).ty_id());
+        if !operands.iter().all(|&v| supported(ssa.value(v).ty())) || !supported(res) {
             continue;
         }
         let mut l = Lower { rw: &mut rw, module: root, at: At::Before(o) };
@@ -422,7 +422,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
                 let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest: l.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, l.at);
                 l.v(f)
             }
-            None => l.scalar(&kind, &operands, &res),
+            None => l.scalar(&kind, &operands, res),
         };
         rw.replace(o, &[repl]);
     }

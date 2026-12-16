@@ -175,9 +175,9 @@ fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, 
             Some((_, src)) => {
                 let from = Sharding::of(ssa, src.sharding).unwrap_or_default();
                 let to = Sharding::of(ssa, s.sharding).unwrap_or_default();
-                let unsharded = ssa.value(src.src).ty().clone();
+                let unsharded = cx.ctx().interners().legacy_type(ssa.value(src.src).ty_id());
                 let sharded = p.mapped(s.src);
-                p.reshard(sharded, &unsharded, &from, &to).map_err(|m| fail(op, m))?
+                p.reshard(sharded, unsharded, &from, &to).map_err(|m| fail(op, m))?
             }
         };
         p.map_value(r, target);

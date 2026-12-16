@@ -1138,11 +1138,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 Role::Iv(_) if i == self.exit.iv && cnt.is_some() => entry.push(cnt.expect("刚判过").0),
                 Role::Iv(_) | Role::Ord(..) => entry.push(self.init[i]),
                 Role::Red(kind, ..) => {
-                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
+                    let ty = cx.ctx().interners().legacy_type(b.ssa.value(a).ty_id());
                     let w = wv(b.ssa, a).unwrap_or(64);
-                    let vt = vector_ty(&ty, self.sub_lanes(w));
+                    let vt = vector_ty(ty, self.sub_lanes(w));
                     let id = identity(kind, w);
-                    let idv = splat_const(&mut b, &ty, &vt, id, w, ck);
+                    let idv = splat_const(&mut b, ty, &vt, id, w, ck);
                     // 第 0 套的第 0 道放原初值
                     let first = if self.vf == 1 {
                         self.init[i]
@@ -1186,8 +1186,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 Role::Iv(_) if i == self.exit.iv && cnt.is_some() => {
                     let c = vargs[i][0];
                     let ty_id = b.ssa.value(c).ty_id();
-                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(c).ty().clone());
-                    let one = int_const(&mut b, &ty, 1, bt);
+                    let ty = cx.ctx().interners().legacy_type(b.ssa.value(c).ty_id());
+                    let one = int_const(&mut b, ty, 1, bt);
                     let n = b.value(&llvm::SubOp { lhs: c, rhs: one, res: ty_id, ..Default::default() }, bt);
                     next_iv[i] = Some(n);
                     back.push(n);
@@ -1197,8 +1197,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     let n = match step {
                         Step::Int(s) => {
                             let ty_id = b.ssa.value(a).ty_id();
-                            let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
-                            let c = int_const(&mut b, &ty, s.wrapping_mul(k as i64), bt);
+                            let ty = cx.ctx().interners().legacy_type(b.ssa.value(a).ty_id());
+                            let c = int_const(&mut b, ty, s.wrapping_mul(k as i64), bt);
                             b.value(&llvm::AddOp { lhs: iv, rhs: c, res: ty_id, ..Default::default() }, bt)
                         }
                         Step::Ptr(s) => byte_gep(&mut b, iv, s.wrapping_mul(k as i64), bt),
@@ -1243,8 +1243,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         }
         let iv_next = next_iv[self.exit.iv].expect("出口的归纳变量");
         let again = if cnt.is_some() {
-            let ty = mlircontext::IntoStatic::into_static(b.ssa.value(iv_next).ty().clone());
-            let zero = int_const(&mut b, &ty, 0, bt);
+            let ty = cx.ctx().interners().legacy_type(b.ssa.value(iv_next).ty_id());
+            let zero = int_const(&mut b, ty, 0, bt);
             b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ne, lhs: iv_next, rhs: zero, res: mlircontext::Ty::I1, ..Default::default() }, bt)
         } else {
             self.enough(&mut b, iv_next, k, bt)
@@ -1259,8 +1259,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 // 计数器：原归纳变量做到的值 = 初值 ± n·K·|步长|（左移；n·K 圈都做完了）
                 Role::Iv(_) if i == self.exit.iv && let Some((n, sh, up)) = cnt => {
                     let ty_id = b.ssa.value(a).ty_id();
-                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
-                    let c = int_const(&mut b, &ty, i64::from(sh), tt);
+                    let ty = cx.ctx().interners().legacy_type(b.ssa.value(a).ty_id());
+                    let c = int_const(&mut b, ty, i64::from(sh), tt);
                     let off = b.value(&llvm::ShlOp { lhs: n, rhs: c, res: ty_id, ..Default::default() }, tt);
                     let end = if up {
                         b.value(&llvm::AddOp { lhs: self.init[i], rhs: off, res: ty_id, ..Default::default() }, tt)
