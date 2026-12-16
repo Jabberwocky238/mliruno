@@ -38,28 +38,6 @@ const fn bits(o: AtomicOrdering) -> (bool, bool) {
     }
 }
 
-/// llvm.fence
-struct Fence;
-
-impl<'a> Rule<'a> for Fence {
-    type Root = llvm::FenceOp;
-
-    fn rewrite(&self, r: &llvm::FenceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        const R: u8 = 2;
-        const W: u8 = 1;
-        if !single_thread(r.syncscope.as_ref()) {
-            let (pred, succ) = match r.ordering {
-                AtomicOrdering::Acquire => (R, R | W),
-                AtomicOrdering::Release => (R | W, W),
-                _ => (R | W, R | W),
-            };
-            rw.create(&riscv::Fence { pred, succ }, op);
-        }
-        rw.erase(op);
-        true
-    }
-}
-
 /// 原子操作的宽度：字（`lr.w` / `amo*.w`）、双字（RV64）、比字窄（`w` 位，在所在的字里掩码操作）
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Width {
@@ -149,35 +127,27 @@ fn extreme<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, field: ValueId, v: ValueId, s
     pick(e, take_v, v, field)
 }
 
-/// llvm.atomicrmw
-struct AtomicRmw<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for AtomicRmw<X> {
-    type Root = llvm::AtomicRMWOp;
-
-    fn rewrite(&self, r: &llvm::AtomicRMWOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
-        let Some(width) = Width::of::<X>(w) else { return false };
-        let bin = r.bin_op;
-        if !matches!(
-            bin,
-            AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub | AtomicBinOp::And | AtomicBinOp::Nand | AtomicBinOp::Or | AtomicBinOp::Xor | AtomicBinOp::Max | AtomicBinOp::Min | AtomicBinOp::Umax | AtomicBinOp::Umin
-        ) {
-            return false;
-        }
-        let ord = bits(r.ordering);
-        let mut e = Emit::<X>::new(rw, op);
-        let (Some(ptr), Some(val)) = (e.get(r.ptr), e.get(r.val)) else { return false };
-        let v = match width {
-            Width::Narrow(w) => narrow(&mut e, bin, ord, ptr, val, w),
-            Width::Word | Width::Double => word(&mut e, bin, ord, ptr, val, width == Width::Double),
-        };
-        let Some(v) = v else { return false };
-        Cast::replace(e.rw, op, &[v]);
-        true
+/// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
+pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+    let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
+    let Some(width) = Width::of::<X>(w) else { return false };
+    let bin = r.bin_op;
+    if !matches!(
+        bin,
+        AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub | AtomicBinOp::And | AtomicBinOp::Nand | AtomicBinOp::Or | AtomicBinOp::Xor | AtomicBinOp::Max | AtomicBinOp::Min | AtomicBinOp::Umax | AtomicBinOp::Umin
+    ) {
+        return false;
     }
+    let ord = bits(r.ordering);
+    let mut e = Emit::<X>::new(rw, op);
+    let (Some(ptr), Some(val)) = (e.get(r.ptr), e.get(r.val)) else { return false };
+    let v = match width {
+        Width::Narrow(w) => narrow(&mut e, bin, ord, ptr, val, w),
+        Width::Word | Width::Double => word(&mut e, bin, ord, ptr, val, width == Width::Double),
+    };
+    let Some(v) = v else { return false };
+    Cast::replace(e.rw, op, &[v]);
+    true
 }
 
 /// 字 / 双字的 `atomicrmw`：有 AMO 的一条，`nand` 用 LR/SC 循环
@@ -259,61 +229,49 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
     Some(e.sext(v, w))
 }
 
-/// llvm.cmpxchg：结果 {旧值, 是否相等}
-struct CmpXchg<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
+/// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
+pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+    let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
+    let Some(width) = Width::of::<X>(w) else { return false };
+    let Some(leaves) = agg::leaves_of::<X>(&r.res) else { return false };
+    let (s_aq, s_rl) = bits(r.success_ordering);
+    let (f_aq, _) = bits(r.failure_ordering);
+    let ord = (s_aq || f_aq, s_rl);
+    let mut e = Emit::<X>::new(rw, op);
+    let (Some(ptr), Some(cmp), Some(new)) = (e.get(r.ptr), e.get(r.cmp), e.get(r.val)) else { return false };
+    let (old, ok) = match width {
+        Width::Word | Width::Double => {
+            let double = width == Width::Double;
+            let Some(old) = llsc(&mut e, ptr, double, ord, Some(&|_, old| (old, cmp)), &|_, _| new) else { return false };
+            let d = e.xor(old, cmp);
+            (old, e.seqz(d))
+        }
+        Width::Narrow(w) => {
+            let (aligned, shift, mask) = locate(&mut e, ptr, w);
+            let c = e.zext(cmp, w);
+            let want = e.sll(c, shift);
+            let n = e.zext(new, w);
+            let put = e.sll(n, shift);
+            let Some(word) = llsc(
+                &mut e,
+                aligned,
+                false,
+                ord,
+                Some(&|l, old| (l.and(old, mask), want)),
+                &|l, old| insert(l, old, put, mask),
+            ) else {
+                return false;
+            };
+            let got = e.and(word, mask);
+            let d = e.xor(got, want);
+            let ok = e.seqz(d);
+            let v = e.srl(word, shift);
+            (e.sext(v, w), ok)
+        }
+    };
+    let ty = r.res.clone().into_static();
+    let Some(v) = agg::assemble(e.rw, op, &ty, &leaves, &[alloc::vec![old], alloc::vec![ok]]) else { return false };
+    rw.replace(op, &[v]);
+    true
 }
 
-impl<'a, X: RvXlen> Rule<'a> for CmpXchg<X> {
-    type Root = llvm::AtomicCmpXchgOp;
-
-    fn rewrite(&self, r: &llvm::AtomicCmpXchgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
-        let Some(width) = Width::of::<X>(w) else { return false };
-        let Some(leaves) = agg::leaves_of::<X>(&r.res) else { return false };
-        let (s_aq, s_rl) = bits(r.success_ordering);
-        let (f_aq, _) = bits(r.failure_ordering);
-        let ord = (s_aq || f_aq, s_rl);
-        let mut e = Emit::<X>::new(rw, op);
-        let (Some(ptr), Some(cmp), Some(new)) = (e.get(r.ptr), e.get(r.cmp), e.get(r.val)) else { return false };
-        let (old, ok) = match width {
-            Width::Word | Width::Double => {
-                let double = width == Width::Double;
-                let Some(old) = llsc(&mut e, ptr, double, ord, Some(&|_, old| (old, cmp)), &|_, _| new) else { return false };
-                let d = e.xor(old, cmp);
-                (old, e.seqz(d))
-            }
-            Width::Narrow(w) => {
-                let (aligned, shift, mask) = locate(&mut e, ptr, w);
-                let c = e.zext(cmp, w);
-                let want = e.sll(c, shift);
-                let n = e.zext(new, w);
-                let put = e.sll(n, shift);
-                let Some(word) = llsc(
-                    &mut e,
-                    aligned,
-                    false,
-                    ord,
-                    Some(&|l, old| (l.and(old, mask), want)),
-                    &|l, old| insert(l, old, put, mask),
-                ) else {
-                    return false;
-                };
-                let got = e.and(word, mask);
-                let d = e.xor(got, want);
-                let ok = e.seqz(d);
-                let v = e.srl(word, shift);
-                (e.sext(v, w), ok)
-            }
-        };
-        let ty = r.res.clone().into_static();
-        let Some(v) = agg::assemble(e.rw, op, &ty, &leaves, &[alloc::vec![old], alloc::vec![ok]]) else { return false };
-        rw.replace(op, &[v]);
-        true
-    }
-}
-
-/// 登记本文件的规则
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(Fence).add(AtomicRmw::<X> { _x: core::marker::PhantomData }).add(CmpXchg::<X> { _x: core::marker::PhantomData });
-}

@@ -134,6 +134,46 @@ impl<'a> Select<'a> for llvm::AddressOfOp {
     }
 }
 
+/// llvm.fence：单线程作用域（`atomic_signal_fence`）不出指令，否则目标的屏障
+impl<'a> Select<'a> for llvm::FenceOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let single = matches!(&self.syncscope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread");
+        if !single {
+            e.atomic_fence(self.ordering);
+        }
+        e.rw().erase(op);
+        true
+    }
+}
+
+/// llvm.atomicrmw：目标做不了的运算不转
+impl<'a> Select<'a> for llvm::AtomicRMWOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        E::rmw_supported(self.bin_op) && e.atomic_rmw(op, self)
+    }
+}
+
+/// llvm.cmpxchg
+impl<'a> Select<'a> for llvm::AtomicCmpXchgOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        e.cmpxchg(op, self)
+    }
+}
+
+/// 原子操作的公共选法登记（fence、atomicrmw、cmpxchg）
+pub(crate) fn register_atomic<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::FenceOp>::new(target)).add(SelectRule::<T, llvm::AtomicRMWOp>::new(target)).add(SelectRule::<T, llvm::AtomicCmpXchgOp>::new(target));
+}
+
 /// 访存的公共选法登记（getelementptr、load、store、addressof）
 pub(crate) fn register_mem<T: IselTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::GEPOp>::new(target)).add(SelectRule::<T, llvm::LoadOp>::new(target)).add(SelectRule::<T, llvm::StoreOp>::new(target)).add(SelectRule::<T, llvm::AddressOfOp>::new(target));

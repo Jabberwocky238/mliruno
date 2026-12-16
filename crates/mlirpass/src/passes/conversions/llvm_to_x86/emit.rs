@@ -20,7 +20,7 @@ use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
-use super::super::llvm_lower::{Ty, normalize};
+use super::super::llvm_lower::Ty;
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器
@@ -612,6 +612,24 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     type MemKind = Class;
     type Addr = (ValueId, x86::Addr);
+
+    fn atomic_fence(&mut self, o: mlirformat::dialects::llvm::AtomicOrdering) {
+        let _ = o;
+        self.op(&x86::Mfence::default());
+    }
+
+    fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool {
+        use mlirformat::dialects::llvm::AtomicBinOp as B;
+        matches!(bin, B::Xchg | B::Add | B::Sub)
+    }
+
+    fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool {
+        super::atomic::atomic_rmw(&mut *self.rw, op, r)
+    }
+
+    fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool {
+        super::atomic::cmpxchg(&mut *self.rw, op, r)
+    }
 
     fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
         super::mem::mem_kind(t)

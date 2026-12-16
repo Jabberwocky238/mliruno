@@ -46,100 +46,56 @@ fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, w: u32) -> ValueId {
     if w < 64 { e.sext(v, w) } else { e.mv_to(v, XV) }
 }
 
-/// llvm.cmpxchg
-struct CmpXchg;
+/// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
+pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+    let Some((w, s)) = int_size(rw, r.cmp) else { return false };
+    let mut e = Emit::new(rw, op);
+    let Some(users) = e.cmpxchg_users(op) else { return false };
+    let (Some(want), Some(new), Some(p)) = (e.get(r.cmp), e.get(r.val), e.get(r.ptr)) else { return false };
+    let a = e.mv_to(want, rax(s));
+    // `lock` 前缀的那一行（第 2 行）
+    let lock = EncVariant(2);
+    let (base, index, addr) = (Some(p), None, at(0));
+    let x = match s {
+        Size::B => e.op(&x86::CmpxchgMr8 { src1: new, al: a, base, index, addr, enc: lock, al_out: rax(s), ..Default::default() }),
+        Size::W => e.op(&x86::CmpxchgMr16 { src1: new, ax: a, base, index, addr, enc: lock, ax_out: rax(s), ..Default::default() }),
+        Size::D => e.op(&x86::CmpxchgMr32 { src1: new, eax: a, base, index, addr, enc: lock, eax_out: rax(s), ..Default::default() }),
+        Size::Q => e.op(&x86::CmpxchgMr64 { src1: new, rax: a, base, index, addr, enc: lock, rax_out: rax(s), ..Default::default() }),
+    };
+    let (old, zf) = (e.rw.ssa().op(x).result(0), e.rw.ssa().op(x).result(1));
+    // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
+    let eq = e.setcc(zf, CC_E);
+    let old = widen(&mut e, old, w);
+    e.deliver_cmpxchg(op, users, old, eq);
+    e.rw.erase(op);
+    true
+}
 
-impl<'a> Rule<'a> for CmpXchg {
-    type Root = llvm::AtomicCmpXchgOp;
-
-    fn rewrite(&self, r: &llvm::AtomicCmpXchgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((w, s)) = int_size(rw, r.cmp) else { return false };
-        let res = rw.ssa().op(op).result(0);
-        let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
-        if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let (Some(want), Some(new), Some(p)) = (e.get(r.cmp), e.get(r.val), e.get(r.ptr)) else { return false };
-        let a = e.mv_to(want, rax(s));
-        // `lock` 前缀的那一行（第 2 行）
-        let lock = EncVariant(2);
-        let (base, index, addr) = (Some(p), None, at(0));
-        let x = match s {
-            Size::B => e.op(&x86::CmpxchgMr8 { src1: new, al: a, base, index, addr, enc: lock, al_out: rax(s), ..Default::default() }),
-            Size::W => e.op(&x86::CmpxchgMr16 { src1: new, ax: a, base, index, addr, enc: lock, ax_out: rax(s), ..Default::default() }),
-            Size::D => e.op(&x86::CmpxchgMr32 { src1: new, eax: a, base, index, addr, enc: lock, eax_out: rax(s), ..Default::default() }),
-            Size::Q => e.op(&x86::CmpxchgMr64 { src1: new, rax: a, base, index, addr, enc: lock, rax_out: rax(s), ..Default::default() }),
-        };
-        let (old, zf) = (e.rw.ssa().op(x).result(0), e.rw.ssa().op(x).result(1));
-        // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
-        let eq = e.setcc(zf, CC_E);
-        let old = widen(&mut e, old, w);
-        for u in users {
-            let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-            let v = match x.position.ints().and_then(|p| p.first().copied()) {
-                Some(0) => old,
-                Some(1) => eq,
-                _ => continue,
+/// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
+pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+    let Some((w, s)) = int_size(rw, r.val) else { return false };
+    if !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let (Some(x), Some(p)) = (e.get(r.val), e.get(r.ptr)) else { return false };
+    let (base, index, addr) = (Some(p), None, at(0));
+    let old = match r.bin_op {
+        AtomicBinOp::Xchg => e.v(&x86::XchgMr { src1: x, base, index, addr, dst: sized(s), ..Default::default() }),
+        _ => {
+            let x = if r.bin_op == AtomicBinOp::Sub { e.neg(x) } else { x };
+            // `lock xadd` 那一行：各位宽依次 m16、m32、m64、m8，各自不带锁、带锁两行
+            let row: u8 = match s {
+                Size::W => 1,
+                Size::D => 3,
+                Size::Q => 5,
+                Size::B => 7,
             };
-            Cast::replace(e.rw, u, &[v]);
+            e.v(&x86::XaddMr { src1: x, base, index, addr, enc: EncVariant(row + 1), dst: sized(s), ..Default::default() })
         }
-        e.rw.erase(op);
-        true
-    }
+    };
+    let old = widen(&mut e, old, w);
+    Cast::replace(e.rw, op, &[old]);
+    true
 }
 
-/// llvm.atomicrmw
-struct AtomicRmw;
-
-impl<'a> Rule<'a> for AtomicRmw {
-    type Root = llvm::AtomicRMWOp;
-
-    fn rewrite(&self, r: &llvm::AtomicRMWOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((w, s)) = int_size(rw, r.val) else { return false };
-        if !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let (Some(x), Some(p)) = (e.get(r.val), e.get(r.ptr)) else { return false };
-        let (base, index, addr) = (Some(p), None, at(0));
-        let old = match r.bin_op {
-            AtomicBinOp::Xchg => e.v(&x86::XchgMr { src1: x, base, index, addr, dst: sized(s), ..Default::default() }),
-            _ => {
-                let x = if r.bin_op == AtomicBinOp::Sub { e.neg(x) } else { x };
-                // `lock xadd` 那一行：各位宽依次 m16、m32、m64、m8，各自不带锁、带锁两行
-                let row: u8 = match s {
-                    Size::W => 1,
-                    Size::D => 3,
-                    Size::Q => 5,
-                    Size::B => 7,
-                };
-                e.v(&x86::XaddMr { src1: x, base, index, addr, enc: EncVariant(row + 1), dst: sized(s), ..Default::default() })
-            }
-        };
-        let old = widen(&mut e, old, w);
-        Cast::replace(e.rw, op, &[old]);
-        true
-    }
-}
-
-/// llvm.fence
-struct Fence;
-
-impl<'a> Rule<'a> for Fence {
-    type Root = llvm::FenceOp;
-
-    fn rewrite(&self, r: &llvm::FenceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let single = matches!(&r.syncscope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread");
-        let mut e = Emit::new(rw, op);
-        if !single {
-            e.op(&x86::Mfence::default());
-        }
-        e.rw.erase(op);
-        true
-    }
-}
-
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(CmpXchg).add(AtomicRmw).add(Fence);
-}

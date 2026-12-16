@@ -16,7 +16,7 @@ use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::Ty;
 use super::emit::{Class, Emit, VV, XV, at, is_mask};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::Rewriter;
 
 /// 32 位虚拟通用寄存器（`pextrw` 的结果）
 const XD: x86::Gpr = x86::Gpr { size: Size::D, num: None };

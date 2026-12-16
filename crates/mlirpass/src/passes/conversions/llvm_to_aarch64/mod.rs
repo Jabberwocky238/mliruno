@@ -81,7 +81,7 @@ impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
         crate::behaviors::register_intr(&mut rules, isel::Aarch64 { x });
         intr::register(&mut rules, x);
         crate::behaviors::register_rotate(&mut rules, isel::Aarch64 { x });
-        atomic::register(&mut rules, x);
+        crate::behaviors::register_atomic(&mut rules, isel::Aarch64 { x });
         asm::register(&mut rules, x);
         crate::behaviors::register_mem(&mut rules, isel::Aarch64 { x });
         vec::register(&mut rules, x);

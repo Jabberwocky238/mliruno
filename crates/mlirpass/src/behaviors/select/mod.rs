@@ -30,7 +30,7 @@ use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use ctrl::{register as register_ctrl, register_cf};
-pub(crate) use mem::register_mem;
+pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use ctrl::{next_block, three_way_part};
 
@@ -579,6 +579,31 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// `op`（llvm.mlir.addressof）留给目标自己的规则（aarch64：只给 `threadlocal.address` 用的线程局部量，走 TLS 序列）
     fn addr_of_skip(&self, _op: OpId) -> bool {
         false
+    }
+    /// 原子屏障（`llvm.fence`，非单线程作用域）
+    fn atomic_fence(&mut self, o: AtomicOrdering);
+    /// 目标做得了的 `atomicrmw` 运算
+    fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool;
+    /// `atomicrmw` / `cmpxchg` 整条（目标原语；`cmpxchg` 的结果由目标交付，aarch64 / x86 用 [`Isel::deliver_cmpxchg`]）
+    fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool;
+    fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool;
+    /// `cmpxchg` 的结果只给 `extractvalue` 用时，这些使用者
+    fn cmpxchg_users(&self, op: OpId) -> Option<Vec<OpId>> {
+        let ssa = self.ir();
+        let users: Vec<OpId> = ssa.value(ssa.op(op).result(0)).uses().iter().map(|u| u.op).collect();
+        users.iter().all(|&u| ssa.op(u).is::<mlirformat::dialects::llvm::ExtractValueOp>()).then_some(users)
+    }
+    /// 把 `cmpxchg` 的 `extractvalue` 使用者换成旧值（第 0 项）/ 成功位（第 1 项）（`cmpxchg` 本身由调用方删）
+    fn deliver_cmpxchg(&mut self, op: OpId, users: Vec<OpId>, old: ValueId, ok: ValueId) {
+        for u in users {
+            let Some(x) = self.ir().op(u).get::<mlirformat::dialects::llvm::ExtractValueOp>() else { continue };
+            let v = match x.position.ints().and_then(|p| p.first().copied()) {
+                Some(0) => old,
+                Some(1) => ok,
+                _ => continue,
+            };
+            self.replace(u, &[v]);
+        }
     }
     /// 原子序 `o`（作用域 `scope`）的读（`load`）/ 写之前（`after` 为假）/ 之后要的屏障
     fn mem_fence(&mut self, o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool, after: bool);

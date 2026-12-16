@@ -20,7 +20,7 @@ use super::ctrl::{Aapcs64, Conv, emit_call};
 use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use super::super::Cast;
-use super::super::llvm_lower::{Ty, normalize};
+use super::super::llvm_lower::Ty;
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器
@@ -1488,6 +1488,24 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     type MemKind = Class;
     type Addr = super::mem::MemAddr;
+
+    fn atomic_fence(&mut self, o: mlirformat::dialects::llvm::AtomicOrdering) {
+        let _ = o;
+        super::mem::dmb(&mut self.view::<Full>());
+    }
+
+    fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool {
+        use mlirformat::dialects::llvm::AtomicBinOp as B;
+        matches!(bin, B::Xchg | B::Add | B::Sub | B::And | B::Or | B::Xor)
+    }
+
+    fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool {
+        super::atomic::atomic_rmw(&mut *self.rw, self.x, op, r)
+    }
+
+    fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool {
+        super::atomic::cmpxchg(&mut *self.rw, self.x, op, r)
+    }
 
     fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
         super::mem::mem_kind(t)

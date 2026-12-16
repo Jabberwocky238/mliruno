@@ -613,6 +613,31 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     type MemKind = Class;
     type Addr = (ValueId, Lo12);
 
+    fn atomic_fence(&mut self, o: mlirformat::dialects::llvm::AtomicOrdering) {
+        use mlirformat::dialects::llvm::AtomicOrdering as O;
+        const R: u8 = 2;
+        const W: u8 = 1;
+        let (pred, succ) = match o {
+            O::Acquire => (R, R | W),
+            O::Release => (R | W, W),
+            _ => (R | W, R | W),
+        };
+        self.e.op(&riscv::Fence { pred, succ });
+    }
+
+    fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool {
+        use mlirformat::dialects::llvm::AtomicBinOp as B;
+        matches!(bin, B::Xchg | B::Add | B::Sub | B::And | B::Nand | B::Or | B::Xor | B::Max | B::Min | B::Umax | B::Umin)
+    }
+
+    fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool {
+        super::atomic::atomic_rmw::<X>(&mut *self.e.rw, op, r)
+    }
+
+    fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool {
+        super::atomic::cmpxchg::<X>(&mut *self.e.rw, op, r)
+    }
+
     fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
         super::mem::mem_kind::<X>(t)
     }

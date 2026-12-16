@@ -16,7 +16,7 @@ use mlirformat::dialects::riscv::{self, Lo12};
 use super::super::Cast;
 use super::abi::frame_depth;
 use super::agg;
-use super::emit::{Class, Emit, fits12, symbol_name};
+use super::emit::{Class, Emit, fits12};
 use super::super::llvm_lower::Ty;
 use crate::{Rewriter, Rule, RuleTable};
 

@@ -49,114 +49,64 @@ fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
     Some((c, n))
 }
 
-/// llvm.cmpxchg
-struct CmpXchg {
-    x: IselExp,
-}
-
-impl<'a> Rule<'a> for CmpXchg {
-    type Root = llvm::AtomicCmpXchgOp;
-
-    fn rewrite(&self, r: &llvm::AtomicCmpXchgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((c, n)) = int_bytes(rw, r.cmp) else { return false };
-        let res = rw.ssa().op(op).result(0);
-        let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
-        if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
-            return false;
+/// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
+pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: IselExp, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+    let Some((c, n)) = int_bytes(rw, r.cmp) else { return false };
+    // 失败序是 acquire 而成功序只有 release 时取两者之和
+    let o = match (r.success_ordering, r.failure_ordering) {
+        (AtomicOrdering::Release, AtomicOrdering::Acquire | AtomicOrdering::SeqCst) => AtomicOrdering::AcqRel,
+        (s, _) => s,
+    };
+    let name = format!("__aarch64_cas{n}_{}", suffix(o));
+    let mut e = Emit::new(rw, op, x);
+    let Some(users) = e.cmpxchg_users(op) else { return false };
+    let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
+        return false;
+    };
+    let Some(want) = e.get(r.cmp) else { return false };
+    // 高位不定义的约定：32 位用 W 比较，更窄的两边先零扩展
+    let w = n * 8;
+    let f = match w {
+        8 | 16 => {
+            let (a, b) = (e.zext(old, w), e.zext(want, w));
+            e.cmp(a, b)
         }
-        // 失败序是 acquire 而成功序只有 release 时取两者之和
-        let o = match (r.success_ordering, r.failure_ordering) {
-            (AtomicOrdering::Release, AtomicOrdering::Acquire | AtomicOrdering::SeqCst) => AtomicOrdering::AcqRel,
-            (s, _) => s,
-        };
-        let name = format!("__aarch64_cas{n}_{}", suffix(o));
-        let mut e = Emit::new(rw, op, self.x);
-        let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
-            return false;
-        };
-        let Some(want) = e.get(r.cmp) else { return false };
-        // 高位不定义的约定：32 位用 W 比较，更窄的两边先零扩展
-        let w = n * 8;
-        let f = match w {
-            8 | 16 => {
-                let (a, b) = (e.zext(old, w), e.zext(want, w));
-                e.cmp(a, b)
-            }
-            32 => e.w32().cmp(old, want),
-            _ => e.cmp(old, want),
-        };
-        let eq = e.setcc(f, EQ);
-        for u in users {
-            let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-            let v = match x.position.ints().and_then(|p| p.first().copied()) {
-                Some(0) => old,
-                Some(1) => eq,
-                _ => continue,
-            };
-            Cast::replace(e.rw, u, &[v]);
+        32 => e.w32().cmp(old, want),
+        _ => e.cmp(old, want),
+    };
+    let eq = e.setcc(f, EQ);
+    e.deliver_cmpxchg(op, users, old, eq);
+    e.rw.erase(op);
+    true
+}
+
+/// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
+pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, x: IselExp, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+    let Some((c, n)) = int_bytes(rw, r.val) else { return false };
+    let base = match r.bin_op {
+        AtomicBinOp::Xchg => "swp",
+        AtomicBinOp::Add | AtomicBinOp::Sub => "ldadd",
+        AtomicBinOp::And => "ldclr",
+        AtomicBinOp::Or => "ldset",
+        AtomicBinOp::Xor => "ldeor",
+        _ => return false,
+    };
+    let name = format!("__aarch64_{base}{n}_{}", suffix(r.ordering));
+    let mut e = Emit::new(rw, op, x);
+    let Some(x) = e.get(r.val) else { return false };
+    let arg = match r.bin_op {
+        AtomicBinOp::Sub => e.neg(x),
+        AtomicBinOp::And => {
+            let ones = e.li(-1);
+            e.xor(x, ones)
         }
-        e.rw.erase(op);
-        true
-    }
+        _ => x,
+    };
+    let Some(p) = e.get(r.ptr) else { return false };
+    let Some(old) = emit_call_regs(&mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
+        return false;
+    };
+    Cast::replace(e.rw, op, &[old]);
+    true
 }
 
-/// llvm.atomicrmw
-struct AtomicRmw {
-    x: IselExp,
-}
-
-impl<'a> Rule<'a> for AtomicRmw {
-    type Root = llvm::AtomicRMWOp;
-
-    fn rewrite(&self, r: &llvm::AtomicRMWOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((c, n)) = int_bytes(rw, r.val) else { return false };
-        let base = match r.bin_op {
-            AtomicBinOp::Xchg => "swp",
-            AtomicBinOp::Add | AtomicBinOp::Sub => "ldadd",
-            AtomicBinOp::And => "ldclr",
-            AtomicBinOp::Or => "ldset",
-            AtomicBinOp::Xor => "ldeor",
-            _ => return false,
-        };
-        let name = format!("__aarch64_{base}{n}_{}", suffix(r.ordering));
-        let mut e = Emit::new(rw, op, self.x);
-        let Some(x) = e.get(r.val) else { return false };
-        let arg = match r.bin_op {
-            AtomicBinOp::Sub => e.neg(x),
-            AtomicBinOp::And => {
-                let ones = e.li(-1);
-                e.xor(x, ones)
-            }
-            _ => x,
-        };
-        let Some(p) = e.get(r.ptr) else { return false };
-        let Some(old) = emit_call_regs(&mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
-            return false;
-        };
-        Cast::replace(e.rw, op, &[old]);
-        true
-    }
-}
-
-/// llvm.fence
-struct Fence {
-    x: IselExp,
-}
-
-impl<'a> Rule<'a> for Fence {
-    type Root = llvm::FenceOp;
-
-    fn rewrite(&self, r: &llvm::FenceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let single = matches!(&r.syncscope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread");
-        let mut e = Emit::new(rw, op, self.x);
-        if !single {
-            dmb(&mut e);
-        }
-        e.rw.erase(op);
-        true
-    }
-}
-
-pub(super) fn register(t: &mut RuleTable, x: IselExp) {
-    t.add(CmpXchg { x }).add(AtomicRmw { x }).add(Fence { x });
-}

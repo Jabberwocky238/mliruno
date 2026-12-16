@@ -126,7 +126,7 @@ impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {
         int::register::<X>(&mut rules);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);
-        atomic::register::<X>(&mut rules);
+        crate::behaviors::register_atomic(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
         mem::register::<X>(&mut rules);
         ctrl::register(&mut rules, cc);
         agg::register::<X>(&mut rules);

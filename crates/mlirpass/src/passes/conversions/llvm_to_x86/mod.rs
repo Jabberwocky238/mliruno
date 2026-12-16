@@ -60,7 +60,7 @@ impl InstructionSelect<X86Select> {
         crate::behaviors::register_mem(&mut rules, isel::X86);
         intr::register(&mut rules);
         crate::behaviors::register_rotate(&mut rules, isel::X86);
-        atomic::register(&mut rules);
+        crate::behaviors::register_atomic(&mut rules, isel::X86);
         vec::register(&mut rules);
         Self::with_rules(X86Select, rules)
     }
