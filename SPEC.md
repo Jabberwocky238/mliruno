@@ -1145,6 +1145,25 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
     - 比较类型只许比句柄 `ValueRef::ty_id()`（U7 的正则继续抓 `.ty() ==`）；`ty() -> &Type` 只用来看结构，只借用。
     - 建 op、改类型、加块参数都传句柄；不再新增 `.ty().clone()`。
     - `set_ty` / `add_arg` / `insert_arg` / `forward` / `set_result_type` / `set_arg_type` 只收 `Ty`（7724f286b）。
+- S5 属性驻留（设计稿，6e0c4d，待统筹定）：
+  - 动机（rel-prof-1216d，单线程 regex_lite）：`PropValue::from_attr` 累计 7.8%、`Operation::groups` 4.7%、`Operation::prop` 2.5% + memcmp 2.1%（按名字找属性）、别名层为读一两个字段整个 `get::<GEPOp>()` 约 6%；`Type::clone` 自身只剩 0.6%，S4 剩下的 U6 改为碰到再改。
+  - 存储：
+    - `Attr(u32)` 句柄已有；`Interners` 加一张属性表（同类型表：先以结构化 `Attribute<'static>` 驻留，`legacy_attr(Attr) -> &Attribute`、`legacy_attr_id(&Attribute) -> Attr`）。`Attribute` 只派生了 `PartialEq`：浮点已存位（`FloatBits`），补派生 `Eq` / `Hash`（或手写按位的哈希），NaN 按位相等，与驻留的"相等 ⇔ 同句柄"一致。
+    - `Operation` 的 properties 与可丢弃属性都改存 `(Sym, Attr)`：名字是驻留的字符串句柄，比名字比 4 字节。properties 按 op 宏的槽位次序存（`Op::SLOTS` 里属性槽的序号），宏生成的 `from_op` / `state` 按序号直接取放，不再按名字找；按名字的 `prop(name)` 留给通用路径（解析、打印、未登记的 op），先把名字驻留成 `Sym` 再比。
+    - `operandSegmentSizes` / `resultSegmentSizes` 不再当属性存：读入时就转成 `Operation` 已有的 `group_sizes`，`groups()` 不再按名字找属性；打印通用格式时由 `group_sizes` 写回（产物文本不变）。
+  - op 结构体字段：
+    - 存原样属性的字段（`Attribute<'static>` / `Option<Attribute<'static>>`）改存 `Attr` / `Option<Attr>`，`from_op` 只拷 4 字节；读结构经 `itn.legacy_attr(a)`，同 S3 的类型。
+    - 解码成 Rust 值的字段（`bool`、枚举 `Cases`、`String`、`OverflowFlags`、机器方言的立即数等）照旧解码，但 `PropValue::from_attr(Option<Attr>, &Interners, &Slot)` 改收句柄。热的几种（`bool`、枚举）以后可按句柄缓存解码结果，这一步不做。
+    - `PropValue::to_attr` 改出 `Attr`（`state(itn)` 手上已有驻留表）。
+  - 别名层的 GEP：`decompose` / `uses_of` / `loc_at` 只读基址、常量下标、元素类型，改用按槽位序号取单个字段的读法（`Operation` 上按序号取 property），不 `get` 整个结构体；同理 `CondBr` 读条件和两个去向。
+  - 并发：属性表与类型表同一个无锁 `Interner`，不加锁；编号不进产物次序。
+  - 分步（每步都编得过，产物逐字节不变）：
+    - S5a 属性表与 `Attr` API、`Attribute` 的 `Eq` / `Hash`；`group_sizes` 取代 segment 属性（读入时转、打印时写回）。
+    - S5b `Operation` 存 `(Sym, Attr)`，properties 按槽位次序；`prop(name)` / `attrs()` 的公开签名换成句柄，调用处跟着改（mlirpass 里直接读属性的约 200 处，脚本 + 编译报错逐个改）。
+    - S5c `PropValue` 改收 / 出句柄；宏生成的 `from_op` / `state` 按槽位序号取放。
+    - S5d 方言 op 的 `Attribute` 字段改 `Attr`（同 S3b，按方言分批）；别名层、simplify_cfg 的按字段读法。
+  - 待定：S5b 是否顺带把名字 `Str<'a>` 换成 `Sym`（S7 的一部分，`'a` 留到 S7 再删）；properties 未登记的 op（解析出的通用格式）是否也按名字排序存，以便二分。
+
 - 验收：U6–U8 归 0 或进白名单，`<'static>` 只剩白名单。
 
 #### 12.24.5 编译时间记录
