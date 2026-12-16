@@ -198,7 +198,7 @@ impl Lower {
     }
 
     fn zero(&self, b: &mut Build<'_, '_>, at: At, ty: Type<'static>) -> ValueId {
-        b.value(&llvm::ZeroOp { res: ty, ..Default::default() }, at)
+        b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
     }
 
     fn alloc(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
@@ -217,7 +217,8 @@ impl Lower {
         };
         let null = self.zero(b, at, t.ptr());
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
-        let shared = b.value(&llvm::ConstantOp { value: Attribute::of_int(i64::from(r.host_shared).into(), Type::int(8)), res: Type::int(8), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&Type::int(8));
+        let shared = b.value(&llvm::ConstantOp { value: Attribute::of_int(i64::from(r.host_shared).into(), Type::int(8)), res: h_res, ..Default::default() }, at);
         let mut p = self.call(b, o, at, "mgpuMemAlloc", Some(t.ptr()), &[t.index(), t.ptr(), Type::int(8)], alloc::vec![bytes, stream, shared])?;
         if lay.space != 0 {
             p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, at);

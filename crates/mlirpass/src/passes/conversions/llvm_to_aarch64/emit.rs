@@ -839,7 +839,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
     fn const_wide(&self, v: ValueId) -> Option<i128> {
         let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        if !is_wide(&c.res) {
+        if !is_wide(self.rw.ssa().interners().legacy_type(c.res)) {
             return None;
         }
         if !matches!(c.value, mlircontext::Attribute::Int { .. }) {

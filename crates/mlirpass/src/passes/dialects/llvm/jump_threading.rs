@@ -506,7 +506,7 @@ impl Updater<'_> {
             if let Some(p) = self.poison {
                 return p;
             }
-            let ty = mlircontext::IntoStatic::into_static(ssa.value(self.x).ty().clone());
+            let ty = ssa.interners().legacy_ty(ssa.value(self.x).ty());
             let entry = self.cfg.blocks[0];
             let p = Build::new(ssa, self.cx.dialects()).value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
             self.poison = Some(p);

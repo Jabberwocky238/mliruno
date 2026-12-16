@@ -28,7 +28,7 @@ fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     if !matches!(c.value, mlircontext::Attribute::Int { .. }) {
         return false;
     }
-    let Some(w) = c.res.scalar_int_width() else { return false };
+    let Some(w) = ssa.interners().legacy_type(c.res).scalar_int_width() else { return false };
     if w <= 32 {
         return true;
     }

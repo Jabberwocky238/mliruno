@@ -248,7 +248,8 @@ impl FuncToLlvm {
                 self.call(pass, &mut b, o, None, Some(c.callee), &c.callee_operands, self.bare_ptr, &mut need)?;
             } else if let Some(c) = b.ssa.op(o).get::<func::Constant>() {
                 let res = self.types.ptr();
-                let v = b.value(&llvm::AddressOfOp { global_name: c.value.clone(), res, ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&res);
+                let v = b.value(&llvm::AddressOfOp { global_name: c.value.clone(), res: h_res, ..Default::default() }, at);
                 let old = b.ty(b.ssa.op(o).result(0));
                 let v = b.cast_to(v, &old, at);
                 b.ssa.op_mut(o).replace(&[v]);
@@ -292,7 +293,7 @@ impl FuncToLlvm {
 
     fn int(&self, b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
         let res = self.types.index();
-        b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res, ..Default::default() }, at)
+        b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
     }
 
     /// 签名里的一个参数类型：有秩 memref 展开成描述符各项（bare-ptr 时为一个指针），无秩 memref 为（秩、指针）
@@ -339,7 +340,8 @@ impl FuncToLlvm {
 
     /// `poison` 后依次 `insertvalue`
     fn insert_all(&self, b: &mut Build<'_, '_>, ty: Type<'static>, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
-        let acc = b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let acc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
         self.insert_all_into(b, acc, items, at)
     }
 
@@ -404,7 +406,8 @@ impl FuncToLlvm {
             need.insert("free");
             b.op(&self.call_op(b.ssa.interners(), "free", alloc::vec![source], None), at);
         }
-        let desc = b.value(&llvm::PoisonOp { res: t.unranked_descriptor(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&t.unranked_descriptor());
+        let desc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
         let h_res = b.ssa.interners().legacy_ty(&t.index());
         let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: h_res, ..Default::default() }, at);
         self.insert_all_into(b, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)

@@ -8,5 +8,5 @@ use super::*;
 pub struct MetadataAsValueOp {
     pub metadata: Attribute<'static>,
     #[dtype(is = "!llvm.metadata")]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

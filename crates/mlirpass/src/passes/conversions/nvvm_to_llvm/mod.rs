@@ -187,7 +187,7 @@ fn shape_dim(a: &Attribute<'_>, key: &str) -> i64 {
 }
 
 fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(32)), res: Type::int(32), ..Default::default() }, At::Before(o))
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(32)), res: b.ssa.interners().legacy_ty(&Type::int(32)), ..Default::default() }, At::Before(o))
 }
 
 /// wgmma.mma_async：自己编号占位符（同上游 `WgmmaMmaAsyncOp::getPtx` / `getAsmValues`）

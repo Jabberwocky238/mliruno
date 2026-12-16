@@ -192,12 +192,14 @@ impl<'c> Conv<'c> {
     }
 
     fn llvm_const(&self, ssa: &mut SsaCfg<'_>, value: Attribute<'static>, res: Type<'static>, at: At) -> ValueId {
-        self.b(ssa).value(&llvm::ConstantOp { value, res, ..Default::default() }, at)
+        let h4 = ssa.interners().legacy_ty(&res);
+        self.b(ssa).value(&llvm::ConstantOp { value, res: h4, ..Default::default() }, at)
     }
 
     fn resume_ptr(&self, ssa: &mut SsaCfg<'_>, at: At) -> ValueId {
         self.resume_fn(ssa);
-        self.b(ssa).value(&llvm::AddressOfOp { global_name: sym(RESUME), res: ptr(), ..Default::default() }, at)
+        let h3 = ssa.interners().legacy_ty(&ptr());
+        self.b(ssa).value(&llvm::AddressOfOp { global_name: sym(RESUME), res: h3, ..Default::default() }, at)
     }
 
     /// 走 LLVM 类型转换器的操作数（上游 `ConvertOpToLLVMPattern` 的 adaptor）：类型要变时接 `unrealized_conversion_cast`
@@ -222,7 +224,8 @@ impl<'c> Conv<'c> {
         let ty_of = |ssa: &SsaCfg<'_>, v: ValueId| kind(ssa.value(v).ty());
         if ssa.op(op).is::<async_::CoroIdOp>() {
             let c0 = self.llvm_const(ssa, Attribute::of_int(0, Type::int(32)), Type::int(32), at);
-            let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(), ..Default::default() }, at);
+            let h2 = ssa.interners().legacy_ty(&ptr());
+            let null = self.b(ssa).value(&llvm::ZeroOp { res: h2, ..Default::default() }, at);
             let h_res = ssa.interners().legacy_ty(&token());
             let v = self.b(ssa).value(&llvm::CoroIdOp { align: c0, promise: null, coroaddr: null, fnaddrs: null, res: h_res, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
@@ -294,7 +297,8 @@ impl<'c> Conv<'c> {
                 // 值的字节数：`ptrtoint (gep null[1])`
                 let inner = value_inner(ssa.interners().legacy_type(c.result)).unwrap_or(Type::int(8));
                 let stored = self.types.convert(&inner);
-                let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(), ..Default::default() }, at);
+                let h1 = ssa.interners().legacy_ty(&ptr());
+                let null = self.b(ssa).value(&llvm::ZeroOp { res: h1, ..Default::default() }, at);
                 let h_res = ssa.interners().legacy_ty(&ptr());
                 let gep = self.b(ssa).value(
                     &llvm::GEPOp {

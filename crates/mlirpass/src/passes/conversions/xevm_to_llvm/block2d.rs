@@ -68,7 +68,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     };
     let at = At::Before(o);
     let v2 = Type::vector(&[2], &[], i32t());
-    let mut coord = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&v2);
+    let mut coord = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, at);
     let zero = b.llvm_const_bits(32, (0) as u64, at);
     let one = b.llvm_const_bits(32, (1) as u64, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);

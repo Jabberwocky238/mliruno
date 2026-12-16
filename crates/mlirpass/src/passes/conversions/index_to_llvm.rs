@@ -76,7 +76,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn int(&mut self, v: i64) -> ValueId {
         let res = self.ty.clone();
-        Cast::make(self.rw, self.at, &llvm::ConstantOp { value: Attribute::of_int(v as i128, res.clone()), res, ..Default::default() })
+        Cast::make(self.rw, self.at, &llvm::ConstantOp { value: Attribute::of_int(v as i128, res.clone()), res: self.rw.ssa().interners().legacy_ty(&res), ..Default::default() })
     }
 
     fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -366,7 +366,7 @@ impl<'a> Rule<'a> for Constant {
             }
             None => self.0.convert_attr(&r.value),
         };
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() })
     }
 }
 
@@ -375,7 +375,7 @@ struct BoolConstant(LlvmTypes);
 impl<'a> Rule<'a> for BoolConstant {
     type Root = index::BoolConstantOp;
     fn rewrite(&self, r: &index::BoolConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: self.0.convert_attr(&r.value), res: Type::I1, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: self.0.convert_attr(&r.value), res: Ty::I1, ..Default::default() })
     }
 }
 

@@ -218,7 +218,8 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
             let w = ty.scalar_int_width().unwrap_or(64);
             let id = k.identity(w);
             let value = if w == 1 { Attribute::Bool(id & 1 == 1) } else { Attribute::of_int(id as i128, ty.clone()) };
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: ty.clone(), ..Default::default() }, At::End(new_entry));
+            let h1 = ssa.interners().legacy_ty(&ty);
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: h1, ..Default::default() }, At::End(new_entry));
             init.push(c);
             Some((k, ssa.block_mut(entry).add_arg(ty.clone(), None), ty.clone()))
         }

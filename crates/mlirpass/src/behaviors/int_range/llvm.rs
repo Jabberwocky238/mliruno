@@ -56,8 +56,8 @@ impl From<ICmpPredicate> for CmpPred {
 
 /// 整数 / `i1` 常量
 impl<'a> InferIntRange<'a> for llvm::ConstantOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(&self.res);
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        let w = ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.res));
         if w == 0 {
             return vec![None];
         }

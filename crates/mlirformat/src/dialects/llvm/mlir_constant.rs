@@ -7,7 +7,7 @@ use super::*;
 )]
 pub struct ConstantOp {
     pub value: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl crate::ConstantLike<'_> for ConstantOp {

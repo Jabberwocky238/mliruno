@@ -50,7 +50,7 @@ impl<'a> Rule<'a> for Poison {
     type Root = ub::PoisonOp;
 
     fn rewrite(&self, r: &ub::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::PoisonOp { res: self.0.convert(rw.ssa().interners().legacy_type(r.result)), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 

@@ -143,7 +143,7 @@ impl<'a> Rule<'a> for Dpp {
                 v = bitcast(rw, op, v, src_int.clone());
             }
             let vec = Type::vector(&[i64::from(32 / vw)], &[], src_int.clone());
-            let undef = make(rw, op, &llvm::UndefOp { res: vec.clone(), ..Default::default() });
+            let undef = make(rw, op, &llvm::UndefOp { res: rw.ssa().interners().legacy_ty(&vec), ..Default::default() });
             let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
             let h_res = rw.ssa().interners().legacy_ty(&vec);
             let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: h_res, ..Default::default() });

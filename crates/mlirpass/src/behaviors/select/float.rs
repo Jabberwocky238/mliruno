@@ -397,7 +397,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 /// llvm.mlir.constant（浮点）：浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
 pub(crate) fn fconst<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
     {
-        let Some(fw) = FpWidth::of(&r.res) else { return false };
+        let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(r.res)) else { return false };
         let Some(bits) = fw.const_bits(&r.value) else { return false };
         let v = e.fbits(fw, bits);
         e.replace(op, &[v]);

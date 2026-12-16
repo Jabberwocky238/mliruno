@@ -93,7 +93,8 @@ impl Pass for IndVarSimplify {
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
                 let ty = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: ty, ..Default::default() }, At::Before(o));
+                let h3 = ssa.interners().legacy_ty(&ty);
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: h3, ..Default::default() }, At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }
@@ -159,7 +160,8 @@ impl IndVarSimplify {
                         args[i]
                     } else {
                         let mut bld = Build::new(ssa, cx.dialects());
-                        let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
+                        let h2 = bld.ssa.interners().legacy_ty(&ty);
+                        let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: h2, ..Default::default() }, at);
                         bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: bld.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
                     };
                     // repl 只用到 a，不用 b：b 的用处全部换掉
@@ -272,7 +274,8 @@ impl IndVarSimplify {
                         D::Const(0) => a,
                         D::Const(d) => {
                             let mut bld = Build::new(ssa, cx.dialects());
-                            let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
+                            let h1 = bld.ssa.interners().legacy_ty(&ty);
+                            let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: h1, ..Default::default() }, at);
                             bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: bld.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
                         }
                         D::Value(dv) => {
@@ -336,7 +339,8 @@ impl IndVarSimplify {
                 let ty = mlircontext::IntoStatic::into_static(ssa.value(i).ty().clone());
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
                 let mut b = Build::new(ssa, cx.dialects());
-                let k = b.value(&llvm::ConstantOp { value: Attribute::of_int(end as i128, ty.clone()), res: ty, ..Default::default() }, At::Before(term));
+                let h_res = b.ssa.interners().legacy_ty(&ty);
+                let k = b.value(&llvm::ConstantOp { value: Attribute::of_int(end as i128, ty.clone()), res: h_res, ..Default::default() }, At::Before(term));
                 let h_res = mlircontext::Ty::I1;
                 let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: h_res, ..Default::default() }, At::Before(term));
                 let old = br.condition;

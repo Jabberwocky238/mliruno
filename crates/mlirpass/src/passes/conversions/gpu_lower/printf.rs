@@ -112,7 +112,7 @@ fn call(b: &mut Build<'_, '_>, name: &str, args: Vec<ValueId>, ret: Type<'static
 }
 
 fn constant(b: &mut Build<'_, '_>, v: i64, bits: u32, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), i(bits)), res: i(bits), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), i(bits)), res: b.ssa.interners().legacy_ty(&i(bits)), ..Default::default() }, at)
 }
 
 pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, runtime: Runtime, v: Vendor) {
@@ -150,7 +150,8 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                 let fty = Cursor::fixed_type("!llvm.func<i32 (ptr<4>, ...)>");
                 md.declare(&mut b, "printf", fty.clone());
                 let (name, n) = md.string(&mut b, &text, 4);
-                let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: ptr.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&ptr);
+                let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
                 let start = gep0(&mut b, addr, n, ptr, at);
                 let mut args = vec![start];
                 args.extend(p.args.iter().copied());
@@ -179,7 +180,8 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                 let zero64 = constant(&mut b, 0, 64, at);
                 let mut desc = call(&mut b, "__ockl_printf_begin", vec![zero64], i64t.clone(), at);
                 let (name, n) = md.string(&mut b, &text, 0);
-                let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: t.ptr(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&t.ptr());
+                let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
                 let start = gep0(&mut b, addr, n, t.ptr(), at);
                 let len = constant(&mut b, n as i64, 64, at);
                 let one = constant(&mut b, 1, 32, at);
@@ -219,7 +221,8 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
     let ptr = t.ptr();
     md.declare(b, "vprintf", t.func_type(&[ptr.clone(), ptr.clone()], &[i(32)]));
     let (name, n) = md.string(b, text, 0);
-    let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: ptr.clone(), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&ptr);
+    let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
     let start = gep0(b, addr, n, ptr.clone(), at);
     let mut vals = Vec::new();
     for &a in args {
@@ -232,7 +235,8 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
     }
     let tys: Vec<String> = vals.iter().map(|&v| b.ty(v).to_string()).collect();
     let st = Cursor::fixed_type(&format!("!llvm.struct<({})>", tys.join(", ")));
-    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: i(64), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&i(64));
+    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: h_res, ..Default::default() }, at);
     let h_res = b.ssa.interners().legacy_ty(&ptr);
     let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: h_res, ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {

@@ -669,7 +669,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let ptr_ty = mlircontext::IntoStatic::into_static(ssa.value(slot).ty().clone());
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
-        let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::int(64)), res: Type::int(64), ..Default::default() }, here);
+        let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+        let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::int(64)), res: h_res, ..Default::default() }, here);
         for p in &mut parts {
             let len = p.end - p.start;
             let t = p.ty.clone().unwrap_or_else(|| mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{len} x i8>")));
@@ -806,7 +807,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         let (ours, _) = inside(&mut b, p, s, at);
                         let n = int64(&mut b, (e - s) as i64, at);
                         let byte = match val {
-                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Type::int(8)), res: Type::int(8), ..Default::default() }, at),
+                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Type::int(8)), res: b.ssa.interners().legacy_ty(&Type::int(8)), ..Default::default() }, at),
                             Fill::Value(x) => *x,
                         };
                         b.op(&llvm::MemsetOp { dst: ours, val: byte, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
@@ -838,7 +839,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
 /// `w` 位（≤ 128）整数常量，值按 `w` 位截断后按有符号写出
 fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
     let x = if w < 128 { ((v << (128 - w)) as i128) >> (128 - w) } else { v as i128 };
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(x as i128, Type::int(w)), res: Type::int(w), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(x as i128, Type::int(w)), res: b.ssa.interners().legacy_ty(&Type::int(w)), ..Default::default() }, at)
 }
 
 /// 加宽的整数分区值 `v` 里第 `at_byte` 字节起的 `n` 字节（小端：右移再截断）
@@ -968,7 +969,7 @@ fn in_cycle(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
 
 /// `i64` 常量
 fn int64(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: b.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() }, at)
 }
 
 /// 指针 `p` 加 `d` 字节
@@ -1024,7 +1025,7 @@ fn convert<P: PtrWidth>(b: &mut Build<'_, '_>, v: ValueId, from: &Type<'static>,
 fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, at: At) -> Option<ValueId> {
     let size = type_size::<P>(t)?;
     match kind::<P>(t)? {
-        Kind::Ptr | Kind::Vec => (c == 0).then(|| b.value(&llvm::ZeroOp { res: t.clone(), ..Default::default() }, at)),
+        Kind::Ptr | Kind::Vec => (c == 0).then(|| b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)),
         k => {
             if size > 8 && c != 0 && c != 0xff {
                 return None;
@@ -1042,7 +1043,8 @@ fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, at: At) -
                 if w < 64 { ((x << (64 - w)) as i64) >> (64 - w) } else { x as i64 }
             };
             let int = Type::int(w);
-            let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(x), int.clone()), res: int.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&int);
+            let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(x), int.clone()), res: h_res, ..Default::default() }, at);
             Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at) })
         }
     }

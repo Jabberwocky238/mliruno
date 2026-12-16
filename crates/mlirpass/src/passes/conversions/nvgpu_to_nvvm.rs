@@ -178,7 +178,7 @@ impl Em<'_, '_, '_> {
     }
 
     fn c64(&mut self, v: i64) -> ValueId {
-        self.put(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(64)), res: Type::int(64), ..Default::default() })
+        self.put(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(64)), res: self.b.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() })
     }
 
     fn bc(&mut self, v: ValueId, res: Type<'static>) -> ValueId {
@@ -186,7 +186,7 @@ impl Em<'_, '_, '_> {
     }
 
     fn undef(&mut self, res: Type<'static>) -> ValueId {
-        self.put(&llvm::UndefOp { res, ..Default::default() })
+        self.put(&llvm::UndefOp { res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() })
     }
 
     /// `vec[idx]`（下标常量先建）

@@ -41,8 +41,8 @@ fn literal(ssa: &SsaCfg<'_>, v: ValueId) -> Option<String> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
     let ty = &c.res;
     match &c.value {
-        a @ Attribute::Int { .. } => Some(Scalar::Int(a.int_at(ty)?).print(ty)),
-        a @ Attribute::Float { .. } => Some(Scalar::Float(a.float_at(ty)?).print(ty)),
+        a @ Attribute::Int { .. } => Some(Scalar::Int(a.int_at(ssa.interners().legacy_type(*ty))?).print(ssa.interners().legacy_type(*ty))),
+        a @ Attribute::Float { .. } => Some(Scalar::Float(a.float_at(ssa.interners().legacy_type(*ty))?).print(ssa.interners().legacy_type(*ty))),
         Attribute::Bool(b) => Some(String::from(if *b { "1" } else { "0" })),
         _ => None,
     }
@@ -178,7 +178,7 @@ impl Pass for SwitchToTable {
                 let at = At::Before(sw);
                 let mut b = Build::new(ssa, cx.dialects());
                 let xty = b.ty(x);
-                let int = |b: &mut Build<'_, '_>, v: i64, t: &Type<'static>| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: t.clone(), ..Default::default() }, at);
+                let int = |b: &mut Build<'_, '_>, v: i64, t: &Type<'static>| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: b.ssa.interners().legacy_ty(t), ..Default::default() }, at);
                 let idx = if lo == 0 {
                     x
                 } else {
@@ -237,7 +237,8 @@ impl Pass for SwitchToTable {
                         At::Before(f),
                     );
                     let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr");
-                    let g = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: ptr.clone(), ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&ptr);
+                    let g = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
                     let h_res = b.ssa.interners().legacy_ty(&ptr);
                     let p = b.value(
                         &llvm::GEPOp {

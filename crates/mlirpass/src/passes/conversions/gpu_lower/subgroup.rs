@@ -159,7 +159,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
 /// [`decompose`] 的反操作（MLIR `composeValueImpl`）
 fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, dst: &Type<'static>) -> ValueId {
     if let Some(ms) = members(dst) {
-        let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: dst.clone(), ..Default::default() });
+        let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&dst), ..Default::default() });
         for (i, m) in ms.iter().enumerate() {
             let f = compose(rw, op, src, k, m);
             let h_res = rw.ssa().interners().legacy_ty(&dst);
@@ -196,7 +196,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, 
     }
     let n = db.div_ceil(fb);
     let vt = Type::vector(&[i64::from(n)], &[], ft);
-    let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
+    let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&vt), ..Default::default() });
     for i in 0..n {
         let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
         let h_res = rw.ssa().interners().legacy_ty(&vt);
@@ -322,7 +322,7 @@ impl<'a> Rule<'a> for Shuffle {
             let v2 = mlirformat::Cursor::fixed_type("vector<2xi32>");
             let h_res = rw.ssa().interners().legacy_ty(&v2);
             let x = Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: h_res, ..Default::default() });
-            let mut acc = Cast::make(rw, op, &llvm::PoisonOp { res: v2.clone(), ..Default::default() });
+            let mut acc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&v2), ..Default::default() });
             let mut parts = Vec::new();
             for i in 0..2 {
                 let idx = rw.llvm_const_bits(32, (i) as u64, At::Before(op));

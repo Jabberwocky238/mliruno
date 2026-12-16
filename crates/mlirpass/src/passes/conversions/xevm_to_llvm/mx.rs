@@ -83,7 +83,8 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         let h_res = mlircontext::Ty::I32;
         let second = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: h_res, ..Default::default() }, at);
         let v2 = vec_of(2, Type::int(32));
-        let mut comb = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&v2);
+        let mut comb = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, at);
         comb = b.value(&llvm::InsertElementOp { vector: comb, value: first, position: c[0], res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
         comb = b.value(&llvm::InsertElementOp { vector: comb, value: second, position: c[1], res: b.ssa.interners().legacy_ty(&v2), ..Default::default() }, at);
         return Some(bitcast(b, comb, dst.clone(), at));

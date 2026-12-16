@@ -41,7 +41,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
     let call = match dim {
         Some(d) => {
             let i32t = Type::int(32);
-            let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(d.into(), i32t.clone()), res: i32t.clone(), ..Default::default() }, At::Before(o));
+            let h_res = b.ssa.interners().legacy_ty(&i32t);
+            let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(d.into(), i32t.clone()), res: h_res, ..Default::default() }, At::Before(o));
             device_call(b, o, &mangle(base, &[i32t.clone()], &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
         }
         None => device_call(b, o, &mangle(base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),

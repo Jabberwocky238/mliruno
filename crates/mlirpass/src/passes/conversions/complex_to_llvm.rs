@@ -139,7 +139,8 @@ impl Emit<'_, '_, '_> {
     fn constant(&mut self, lit: &str) -> ValueId {
         let ty = self.ty.clone();
         let value = mlircontext::Scalar::parse(lit, &ty).expect("浮点字面量").into_attr(ty.clone());
-        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: ty, ..Default::default() })
+        let h_res = self.rw.ssa().interners().legacy_ty(&ty);
+        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: h_res, ..Default::default() })
     }
 }
 
@@ -165,7 +166,7 @@ fn types_of(t: &LlvmTypes, ty: &Type<'_>) -> Option<(Type<'static>, Type<'static
 
 /// 拼复数结构体并替换 `op`（同 MLIR `ComplexStructBuilder::poison` + `setReal` + `setImaginary`）
 fn pack(rw: &mut Rewriter<'_, '_>, st: &Type<'static>, re: ValueId, im: ValueId, op: OpId) -> bool {
-    let p = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+    let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
     let h_res = rw.ssa().interners().legacy_ty(&st);
     let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(&[0]), res: h_res, ..Default::default() });
     let h_res = rw.ssa().interners().legacy_ty(&st);
@@ -199,7 +200,7 @@ struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = complex::ConstantOp;
     fn rewrite(&self, r: &complex::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: self.0.convert(rw.ssa().interners().legacy_type(r.complex)), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.complex))), ..Default::default() })
     }
 }
 
@@ -255,7 +256,7 @@ impl<'a> Rule<'a> for Add {
     fn rewrite(&self, r: &complex::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let result = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let re = e.fadd(a, c);
         let im = e.fadd(b, d);
@@ -269,7 +270,7 @@ impl<'a> Rule<'a> for Sub {
     fn rewrite(&self, r: &complex::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let result = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(((a, b, c, d), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let re = e.fsub(a, c);
         let im = e.fsub(b, d);
@@ -289,7 +290,7 @@ impl<'a> Rule<'a> for Mul {
     fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let result = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let (re, im) = if contract(&r.fastmath) {
             let ii = e.fmul(lim, rim);
@@ -317,7 +318,7 @@ impl<'a> Rule<'a> for Div {
     fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let result = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(((lre, lim, rre, rim), elem, st)) = binary(rw, &self.0, r.lhs, r.rhs, &result, op) else { return false };
-        let p = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+        let p = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
         let mut e = Emit::new(rw, op, elem, &r.fastmath);
         let (re, im) = match self.1 {
             ComplexRange::Basic | ComplexRange::None => algebraic(&mut e, lre, lim, rre, rim),

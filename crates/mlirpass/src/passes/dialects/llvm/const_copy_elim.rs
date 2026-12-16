@@ -119,7 +119,7 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
         let (base, off) = decompose(ssa, ld.addr);
         let Some(g) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
         let Some(f) = table.get(&g).and_then(|fs| fs.iter().find(|(x, _)| *x == off)).map(|(_, f)| f.clone()) else { continue };
-        let a = llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]), res: ssa.interners().legacy_type(ld.res).clone(), ..Default::default() };
+        let a = llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]), res: ssa.interners().legacy_ty(&ssa.interners().legacy_type(ld.res)), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&a, At::Before(o));
         ssa.value_mut(ssa.op(o).result(0)).replace_all_uses(new);
         ssa.op_mut(o).erase();
@@ -232,7 +232,8 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
         if !res.all(|r| r == first) {
             continue;
         }
-        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(first), res: Type::int(1), ..Default::default() }, At::Before(o));
+        let h1 = ssa.interners().legacy_ty(&Type::int(1));
+        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(first), res: h1, ..Default::default() }, At::Before(o));
         let r = ssa.op(o).result(0);
         ssa.value_mut(r).replace_all_uses(k1);
         ssa.op_mut(o).erase();

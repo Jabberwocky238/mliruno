@@ -74,7 +74,7 @@ fn cast_bound(ssa: &SsaCfg<'_>, c: ValueId) -> bool {
 /// 常量 op 的（位型, 宽度）；不是 `f32` / `f64` 常量为 `None`
 fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, FpWidth)> {
     let c = ssa.op(op).get::<llvm::ConstantOp>()?;
-    let fw = FpWidth::of(&c.res)?;
+    let fw = FpWidth::of(ssa.interners().legacy_type(c.res))?;
     let bits = fw.const_bits(&c.value)?.cast_unsigned();
     Some((if fw == FpWidth::F64 { bits } else { bits & 0xffff_ffff }, fw))
 }
@@ -143,7 +143,8 @@ impl Pass for FloatConstantPool {
                 let base = match bases.iter().find(|(x, _)| *x == blk) {
                     Some(&(_, v)) => v,
                     None => {
-                        let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), res: ptr.clone(), ..Default::default() }, at);
+                        let h_res = b.ssa.interners().legacy_ty(&ptr);
+                        let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), res: h_res, ..Default::default() }, at);
                         bases.push((blk, v));
                         v
                     }

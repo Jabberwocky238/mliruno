@@ -6,5 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect, LLVM_Type(res), Zero(res))
 )]
 pub struct ZeroOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

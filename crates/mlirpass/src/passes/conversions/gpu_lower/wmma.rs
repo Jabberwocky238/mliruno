@@ -184,7 +184,7 @@ impl<'a> Rule<'a> for Load {
         let Some(t) = Mma::of(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let (Some((m, n, k)), Some(res)) = (mnk(&t), t.llvm()) else { return false };
         let Some(ptr) = element_ptr(rw, &self.0, r.src_memref, &r.indices, 0, op) else { return false };
-        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: I32, ..Default::default() });
+        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
         let v = Cast::make(
             rw,
             op,
@@ -219,7 +219,7 @@ impl<'a> Rule<'a> for Store {
         let mut args = Vec::new();
         unpack(rw, src, op, &mut args);
         let Some(ptr) = element_ptr(rw, &self.0, r.dst_memref, &r.indices, 0, op) else { return false };
-        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: I32, ..Default::default() });
+        let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
         rw.create(
             &nvvm::WMMAStoreOp {
                 ptr,
@@ -291,15 +291,15 @@ impl<'a> Rule<'a> for Constant {
         };
         let ft = field_type(&st);
         if let Some(lanes) = VectorType::try_from(&ft).ok().and_then(|_| ft.static_shape()?.first().copied()) {
-            let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ft.clone(), ..Default::default() });
+            let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&ft), ..Default::default() });
             for i in 0..lanes {
-                let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(i), res: I32, ..Default::default() });
+                let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(i), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
                 let h_res = rw.ssa().interners().legacy_ty(&ft);
                 v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: cst, position: idx, res: h_res, ..Default::default() });
             }
             cst = v;
         }
-        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
         for i in 0..n {
             let h_res = rw.ssa().interners().legacy_ty(&st);
             m = Cast::make(rw, op, &llvm::InsertValueOp { container: m, value: cst, position: positions(&[i as i64]), res: h_res, ..Default::default() });
@@ -339,7 +339,7 @@ fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: 
             let h_res = rw.ssa().interners().legacy_ty(&i1);
             let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: h_res, ..Default::default() });
             let Type::Float(kind @ (FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) = et else { return None };
-            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::from_float(ApFloat::nan(kind), et), res: ty.clone(), ..Default::default() });
+            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::from_float(ApFloat::nan(kind), et), res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             let h_res = rw.ssa().interners().legacy_ty(&ty);
             Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: h_res, ..Default::default() })
         }
@@ -365,7 +365,7 @@ impl<'a> Rule<'a> for Elementwise {
             return true;
         };
         let ft = field_type(&st);
-        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
+        let mut m = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&st), ..Default::default() });
         for i in 0..n {
             let h_res = rw.ssa().interners().legacy_ty(&ft);
             let parts: Vec<ValueId> = args.iter().map(|&a| Cast::make(rw, op, &llvm::ExtractValueOp { container: a, position: positions(&[i as i64]), res: h_res, ..Default::default() })).collect();

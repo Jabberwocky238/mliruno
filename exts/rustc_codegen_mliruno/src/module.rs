@@ -148,9 +148,9 @@ fn entry_wrapper<'tcx, 's>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenU
     let argv = b.arg(e, ptr.clone());
     let res = |v: Option<ValueId>| v.expect("op 有结果");
     let global_name = sym_attr(&main_sym);
-    let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone(), ..Default::default() }.state()));
+    let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: b.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state()));
     let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: b.ssa.interners().legacy_ty(&isz), ..Default::default() }.state()));
-    let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8), ..Default::default() }.state()));
+    let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: b.ssa.interners().legacy_ty(&Type::int(8)), ..Default::default() }.state()));
     let call = CallOp {
         callee_operands: vec![f, n, argv, s],
         callee: Some(sym_attr(&start_sym)),

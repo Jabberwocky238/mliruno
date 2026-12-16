@@ -186,7 +186,8 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
                 },
                 At::Start(top),
             );
-            let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(gname)]), res: t.ptr(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&t.ptr());
+            let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(gname)]), res: h_res, ..Default::default() }, at);
             let h_res = b.ssa.interners().legacy_ty(&t.ptr());
             let g = b.value(
                 &llvm::GEPOp {
@@ -518,7 +519,7 @@ impl<'a> Rule<'a> for Shuffle {
         }
         let Some(v1_dim) = vshape(&v1_ty).and_then(|(d, _)| d.first().copied()) else { return false };
         let Some(elem) = sub_type(t, rw.ssa().interners().legacy_type(r.vector), 1) else { return false };
-        let mut ins = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty.clone(), ..Default::default() });
+        let mut ins = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
         for (k, &m) in mask.iter().enumerate() {
             let (src, p) = if m >= v1_dim { (v2, m - v1_dim) } else { (v1, m) };
             let e = extract_one(rw, t, src, &elem, rk, p, op);
@@ -723,7 +724,7 @@ impl<'a> Rule<'a> for Broadcast {
         let llvm_ty = t.convert(rw.ssa().interners().legacy_type(r.vector));
         let zero_mask = |w: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..w).map(|_| 0).collect() };
         if dims.len() <= 1 {
-            let poison = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty.clone(), ..Default::default() });
+            let poison = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
             let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
             let h_res = rw.ssa().interners().legacy_ty(&llvm_ty);
             let v = Cast::make(rw, op, &llvm::InsertElementOp { vector: poison, value: source, position: zero, res: h_res, ..Default::default() });
@@ -743,8 +744,8 @@ impl<'a> Rule<'a> for Broadcast {
             return true;
         }
         let Some(row) = sub_type(t, rw.ssa().interners().legacy_type(r.vector), dims.len() - 1) else { return false };
-        let mut desc = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty.clone(), ..Default::default() });
-        let vdesc = Cast::make(rw, op, &llvm::PoisonOp { res: row.clone(), ..Default::default() });
+        let mut desc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
+        let vdesc = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&row), ..Default::default() });
         let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
         let h_res = rw.ssa().interners().legacy_ty(&row);
         let mut v = Cast::make(rw, op, &llvm::InsertElementOp { vector: vdesc, value: source, position: zero, res: h_res, ..Default::default() });
@@ -818,7 +819,7 @@ impl<'a> Rule<'a> for Deinterleave {
         let n = src_dims[0];
         let mk = |odd: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..n).filter(|i| i % 2 == odd).collect() };
         // 同 MLIR：poison 用原（未转换的）源类型；一维向量转换前后相同
-        let poison = Cast::make(rw, op, &llvm::PoisonOp { res: src_ty, ..Default::default() });
+        let poison = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&src_ty), ..Default::default() });
         let h_res = rw.ssa().interners().legacy_ty(&res);
         let even = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: mk(0), res: h_res, ..Default::default() });
         let h_res = rw.ssa().interners().legacy_ty(&res);
@@ -838,7 +839,7 @@ impl<'a> Rule<'a> for FromElements {
         }
         let elems: Vec<ValueId> = r.elements.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let ty = t.convert(rw.ssa().interners().legacy_type(r.dest));
-        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ty.clone(), ..Default::default() });
+        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         for (i, &e) in elems.iter().enumerate() {
             // 同 MLIR：`LLVM::ConstantOp::create(.., llvmIndexType, idx)` 是 `iN` 类型的整数属性
             let c = LlvmConst::new(rw, op).int(&t.index(), i as i64);
@@ -888,7 +889,7 @@ impl<'a> Rule<'a> for TypeCast {
         let d = Cast::operand(rw, t, r.memref, op);
         let ty = t.convert(rw.ssa().interners().legacy_type(r.result));
         let i64t = Type::int(64);
-        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ty.clone(), ..Default::default() });
+        let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         let h_res = rw.ssa().interners().legacy_ty(&src.ptr);
         let allocated = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(&[0]), res: h_res, ..Default::default() });
         let h_res = rw.ssa().interners().legacy_ty(&ty);
@@ -899,7 +900,7 @@ impl<'a> Rule<'a> for TypeCast {
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: aligned, position: positions(&[1]), res: h_res, ..Default::default() });
         let idx = |rw: &mut Rewriter<'_, '_>, n: i64| {
             let value = Attribute::of_int(n as i128, Type::Index);
-            Cast::make(rw, op, &llvm::ConstantOp { value, res: i64t.clone(), ..Default::default() })
+            Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&i64t), ..Default::default() })
         };
         let zero = idx(rw, 0);
         let h_res = rw.ssa().interners().legacy_ty(&ty);
@@ -1264,7 +1265,7 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, n: Neutral, op: OpId) 
 
 fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, v: i128, op: OpId) -> ValueId {
     let value = Attribute::of_int(v as i128, ty.clone());
-    Cast::make(rw, op, &llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
+    Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
 }
 
 struct Reduction(LlvmTypes, bool);
@@ -1443,7 +1444,7 @@ impl<'a> Rule<'a> for MaskedReduction {
                     _ => "3.40282347E+38",
                 };
                 let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{lit}>")), ty: Some(vty.clone()) };
-                let n = Cast::make(rw, op, &llvm::ConstantOp { value, res: vty.clone(), ..Default::default() });
+                let n = Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
                 let h_res = rw.ssa().interners().legacy_ty(&vty);
                 let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: h_res, ..Default::default() });
                 let red_v = if kind == "maximumf" {

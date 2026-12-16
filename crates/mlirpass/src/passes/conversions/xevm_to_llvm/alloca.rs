@@ -32,7 +32,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
         ..Default::default()
     };
     b.op(&g, At::Start(top));
-    let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: ptr, ..Default::default() }, At::Before(o));
+    let h_res = b.ssa.interners().legacy_ty(&ptr);
+    let v = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, At::Before(o));
     b.ssa.op_mut(o).replace(&[v]);
     true
 }

@@ -166,7 +166,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
     }
     let n = db.div_ceil(fb);
     let vt = Type::vector(&[i64::from(n)], &[], ft);
-    let mut res = make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
+    let mut res = make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&vt), ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
         let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
         let h_res = rw.ssa().interners().legacy_ty(&vt);

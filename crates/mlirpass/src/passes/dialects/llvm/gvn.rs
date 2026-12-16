@@ -798,7 +798,8 @@ const JOIN_UP: usize = 32;
                 Attribute::of_int(k as i128, mlircontext::IntoStatic::into_static(ty.clone()))
             };
             let mut b = Build::new(ssa, self.cx.dialects());
-            let c = b.value(&llvm::ConstantOp { value, res: mlircontext::IntoStatic::into_static(ty), ..Default::default() }, At::Start(tb));
+            let h_res = b.ssa.interners().legacy_ty(&mlircontext::IntoStatic::into_static(ty));
+            let c = b.value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, At::Start(tb));
             let at = |ssa: &SsaCfg<'_>, o: OpId| o != ssa.value(c).defining_op().expect("constant") && dominated(ssa, o);
             let uses: Vec<_> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| at(ssa, o)).collect();
             ssa.value_mut(v).replace_uses_if(c, |u| uses.contains(&u.op));

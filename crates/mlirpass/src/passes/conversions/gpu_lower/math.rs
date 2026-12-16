@@ -259,9 +259,11 @@ pub(super) fn lower_lib(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &Ll
             let Some(&[Dim::Static(n)]) = ty.shape() else { continue };
             let elem = ty.element_type().clone().into_static();
             let Some((name, promote)) = fs.pick(&elem, fast) else { continue };
-            let mut acc = b.value(&llvm::PoisonOp { res: ty.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let mut acc = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
             for i in 0..n {
-                let idx = b.value(&llvm::ConstantOp { value: Attribute::of_int(i.into(), t.index()), res: t.index(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&t.index());
+                let idx = b.value(&llvm::ConstantOp { value: Attribute::of_int(i.into(), t.index()), res: h_res, ..Default::default() }, at);
                 let scalars: Vec<ValueId> = operands
                     .iter()
                     .map(|&v| if VectorType::try_from(&b.ty(v)).is_ok() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: b.ssa.interners().legacy_ty(&elem), ..Default::default() }, at) } else { v })

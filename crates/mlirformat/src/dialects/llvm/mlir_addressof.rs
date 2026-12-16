@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct AddressOfOp {
     pub global_name: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

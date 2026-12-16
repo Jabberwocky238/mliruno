@@ -90,7 +90,7 @@ impl Annotator {
                 name
             }
         };
-        Some(b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: ptr1(), ..Default::default() }, at))
+        Some(b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: b.ssa.interners().legacy_ty(&ptr1()), ..Default::default() }, at))
     }
 
     /// 按缓存控制 `cc` 给 `ptr` 套注解；无须注解时原样返回
@@ -104,8 +104,10 @@ impl Annotator {
             }
         }
         let Some(file) = self.string(b, op, "", ".str.file", at) else { return ptr };
-        let line = b.value(&llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(32)), res: Type::int(32), ..Default::default() }, at);
-        let null = b.value(&llvm::ZeroOp { res: ptr1(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&Type::int(32));
+        let line = b.value(&llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(32)), res: h_res, ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ptr1());
+        let null = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);
         let ty = b.ty(ptr);
         let mut cur = ptr;
         for p in payloads {

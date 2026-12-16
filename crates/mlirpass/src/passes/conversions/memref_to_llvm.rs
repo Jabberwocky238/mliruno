@@ -193,7 +193,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 同 MLIR `createIndexAttrConstant`：`llvm.mlir.constant(v : index) : iN`
     pub(super) fn int(&mut self, v: i64) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res, ..Default::default() }, self.at)
+        self.b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     pub(super) fn get(&mut self, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
@@ -338,7 +338,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 无秩描述符 `{rank, p}`
     fn pack_unranked(&mut self, rank: ValueId, p: ValueId) -> ValueId {
         let ty = self.t.unranked_descriptor();
-        let mut u = self.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, self.at);
+        let h_res = self.b.ssa.interners().legacy_ty(&ty);
+        let mut u = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
         u = self.set(u, &[0], rank);
         self.set(u, &[1], p)
     }
@@ -456,7 +457,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn build_with(&mut self, rank: usize, space: u32, allocated: ValueId, aligned: ValueId, offset: Option<ValueId>, sizes: &[ValueId], strides: &[ValueId]) -> ValueId {
         let ty = self.t.descriptor_in(rank, space);
-        let mut d = self.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, self.at);
+        let h_res = self.b.ssa.interners().legacy_ty(&ty);
+        let mut d = self.b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, self.at);
         d = self.set(d, &[0], allocated);
         d = self.set(d, &[1], aligned);
         let offset = match offset {
@@ -523,7 +525,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     fn poison(&mut self) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::PoisonOp { res, ..Default::default() }, self.at)
+        self.b.value(&llvm::PoisonOp { res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
     }
 
     /// `getelementptr 对齐指针[偏移]`（偏移从描述符取）
@@ -538,14 +540,16 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     fn unranked(&mut self, d: ValueId, rank: usize) -> ValueId {
         // 同 MLIR `MemRefCopyOpLowering` 的 makeUnranked：秩常量的属性是 i64
         let res = self.t.index();
-        let r = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(rank as i128, Type::int(64)), res, ..Default::default() }, self.at);
+        let h_res = self.b.ssa.interners().legacy_ty(&res);
+        let r = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(rank as i128, Type::int(64)), res: h_res, ..Default::default() }, self.at);
         let ptr = self.promote_one(d);
         self.pack_unranked(r, ptr)
     }
 
     /// 同 MLIR `promoteOneMemRefDescriptor`：`alloca`（个数为 `i64` 的 1）+ `store`
     fn promote_one(&mut self, v: ValueId) -> ValueId {
-        let one = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: Type::int(64), ..Default::default() }, self.at);
+        let h_res = self.b.ssa.interners().legacy_ty(&Type::int(64));
+        let one = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: h_res, ..Default::default() }, self.at);
         self.promote(v, one)
     }
 
@@ -560,7 +564,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 一个 `elem` 的字节数，同 MLIR `getSizeInBytes`：`ptrtoint(getelementptr null[1])`
     fn elem_bytes(&mut self, elem: &Type<'static>) -> ValueId {
-        let null = self.b.value(&llvm::ZeroOp { res: self.t.ptr(), ..Default::default() }, self.at);
+        let h_res = self.b.ssa.interners().legacy_ty(&self.t.ptr());
+        let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
         let g = self.gep_const(null, &[1], elem);
         let res = self.t.index();
         self.b.value(&llvm::PtrToIntOp { arg: g, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
@@ -581,7 +586,8 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// `n` 个 `elem` 的字节数：`ptrtoint(getelementptr null[n])`
     pub(super) fn bytes(&mut self, n: ValueId, elem: &Type<'static>) -> ValueId {
         let ptr = self.t.ptr();
-        let null = self.b.value(&llvm::ZeroOp { res: ptr, ..Default::default() }, self.at);
+        let h_res = self.b.ssa.interners().legacy_ty(&ptr);
+        let null = self.b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, self.at);
         let g = self.gep(null, n, elem);
         let res = self.t.index();
         self.b.value(&llvm::PtrToIntOp { arg: g, res: self.b.ssa.interners().legacy_ty(&res), ..Default::default() }, self.at)
@@ -876,7 +882,7 @@ impl MemRefToLlvm {
             let sizes = Lazy::new(d, &x.static_sizes, &x.sizes);
             let strides = Lazy::new(d, &x.static_strides, &x.strides);
             let ty = t.descriptor_in(out.sizes.len(), out.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let (allocated, aligned) = d.two_pointers(x.source)?;
             v = d.set(v, &[0], allocated);
             v = d.set(v, &[1], aligned);
@@ -926,7 +932,7 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::AssumeAlignmentOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let ptr = d.address(m, &lay, &[]);
-            let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Type::I1, ..Default::default() }, d.at);
+            let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Ty::I1, ..Default::default() }, d.at);
             let align: i64 = match &x.alignment {
                 a @ Attribute::Int { .. } => a.as_i64()?,
                 _ => return None,
@@ -1022,7 +1028,7 @@ impl MemRefToLlvm {
                     let (m, lay) = d.desc(v)?;
                     ptrs.push(d.address(m, &lay, &[]));
                 }
-                let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Type::I1, ..Default::default() }, d.at);
+                let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Ty::I1, ..Default::default() }, d.at);
                 for i in 0..ptrs.len() - 1 {
                     for j in i + 1..ptrs.len() {
                         d.b.op(
@@ -1052,7 +1058,7 @@ impl MemRefToLlvm {
             }
             // 建 op 顺序同上游：poison，再逐个取出、放入（各维交替大小、步长）
             let ty = t.descriptor_in(lay.sizes.len(), lay.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let allocated = d.get(m, &[0], lay.ptr.clone());
             v = d.set(v, &[0], allocated);
             let aligned = d.get(m, &[1], lay.ptr.clone());
@@ -1080,7 +1086,7 @@ impl MemRefToLlvm {
             let dynamic: Vec<ValueId> = x.sizes.iter().map(|&v| d.idx(v)).collect();
             let rank = out.sizes.len();
             let ty = t.descriptor_in(rank, out.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let allocated = d.get(m, &[0], src.ptr.clone());
             v = d.set(v, &[0], allocated);
             let aligned = d.get(m, &[1], src.ptr.clone());
@@ -1126,7 +1132,7 @@ impl MemRefToLlvm {
             // （动态大小由 `memref.load` 从形状 memref 读，即按 load 的降级：gep 带 `inbounds|nuw`）
             let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
             let ty = t.descriptor_in(out.sizes.len(), out.space);
-            let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
+            let mut v = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
             let (allocated, aligned) = d.two_pointers(x.source)?;
             v = d.set(v, &[0], allocated);
             v = d.set(v, &[1], aligned);
@@ -1200,11 +1206,11 @@ impl MemRefToLlvm {
             let (sizes, strides, total) = d.shape(&lay, &[]);
             d.bytes(total, &lay.elem);
             let array = global_type(&lay)?;
-            let p = d.b.value(&llvm::AddressOfOp { global_name: x.name.clone(), res: lay.ptr.clone(), ..Default::default() }, d.at);
+            let p = d.b.value(&llvm::AddressOfOp { global_name: x.name.clone(), res: d.b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, d.at);
             let zeros: Vec<i32> = alloc::vec![0; lay.sizes.len() + 1];
             let aligned = d.gep_const(p, &zeros, &array);
             let int_ptr = Type::int(t.pointer_bytes() as u32 * 8);
-            let beef = d.b.value(&llvm::ConstantOp { value: Attribute::of_int(3735928559, Type::Index), res: int_ptr, ..Default::default() }, d.at);
+            let beef = d.b.value(&llvm::ConstantOp { value: Attribute::of_int(3735928559, Type::Index), res: d.b.ssa.interners().legacy_ty(&int_ptr), ..Default::default() }, d.at);
             let allocated = d.b.value(&llvm::IntToPtrOp { arg: beef, res: d.b.ssa.interners().legacy_ty(&lay.ptr), ..Default::default() }, d.at);
             let v = d.build_with(lay.sizes.len(), lay.space, allocated, aligned, None, &sizes, &strides);
             self.finish(d, o, v);
@@ -1253,7 +1259,7 @@ impl MemRefToLlvm {
             if uninitialized {
                 let r = d.b.ssa.op(g).region(0);
                 let blk = d.b.ssa.region_mut(r).add_block();
-                let u = d.b.value(&llvm::UndefOp { res: global_type, ..Default::default() }, At::End(blk));
+                let u = d.b.value(&llvm::UndefOp { res: d.b.ssa.interners().legacy_ty(&global_type), ..Default::default() }, At::End(blk));
                 d.b.op(&llvm::ReturnOp { arg: alloc::vec![u], ..Default::default() }, At::End(blk));
             }
             return Some(true);
@@ -1483,7 +1489,7 @@ impl MemRefToLlvm {
         let rank = d.get(u, &[0], t.index());
         let src = d.get(u, &[1], t.ptr());
         let ty = t.unranked_descriptor();
-        let mut result = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
+        let mut result = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
         result = d.set(result, &[0], rank);
         let size = d.descriptor_bytes(result);
         let mem = d.alloca_bytes(size);
@@ -1518,7 +1524,7 @@ impl MemRefToLlvm {
         let space = t.memref_space(d.b.ssa.interners().legacy_type(x.result))?;
         let rank = d.get(sh, &[3, 0], t.index());
         let ty = t.unranked_descriptor();
-        let mut target = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
+        let mut target = d.b.value(&llvm::PoisonOp { res: d.b.ssa.interners().legacy_ty(&ty), ..Default::default() }, d.at);
         target = d.set(target, &[0], rank);
         let size = d.descriptor_bytes(target);
         let mem = d.alloca_bytes(size);

@@ -481,7 +481,8 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
 fn remove_blocking(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId) -> bool {
     if let Some(d) = ssa.op(o).get::<llvm::DbgValueOp>() {
         let ty = mlircontext::IntoStatic::into_static(ssa.value(d.value).ty().clone());
-        let u = Build::new(ssa, cx.dialects()).value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(o));
+        let h2 = ssa.interners().legacy_ty(&ty);
+        let u = Build::new(ssa, cx.dialects()).value(&llvm::UndefOp { res: h2, ..Default::default() }, At::Before(o));
         ssa.op_mut(o).set_operand(0, u);
         return false;
     }
@@ -551,7 +552,8 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
             let n = (len - covered).min(size);
             if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
                 let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));
+                let h1 = ssa.interners().legacy_ty(&lt);
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: h1, ..Default::default() }, At::Before(o));
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
                 let lt = match &m.len {
@@ -579,11 +581,13 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
         let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));
+            let h_res = ssa.interners().legacy_ty(&lt);
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: h_res, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));
+            let h_res = ssa.interners().legacy_ty(&lt);
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: h_res, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
             let lt = match &m.len {

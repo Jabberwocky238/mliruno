@@ -1110,12 +1110,12 @@ impl<'a> Rule<'a> for VConstant {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((lane, _)) = lanes(&r.res) else { return false };
+        let Some((lane, _)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let mut e = Emit::new(rw, op, self.x);
         let res = e.rw.ssa().op(op).result(0);
         let Some(mut ls) = const_lanes(&e, res, lane) else { return false };
         // `i1` 向量：每道 0 / 1 展开成全 0 / 全 1
-        if is_mask(&r.res) {
+        if is_mask(e.rw.ssa().interners().legacy_type(r.res)) {
             ls.iter_mut().for_each(|x| *x = if *x & 1 == 1 { u128::MAX } else { 0 });
         }
         let v = const128(&mut e, pack(lane, &ls));
@@ -1147,7 +1147,8 @@ impl<'a> Rule<'a> for VZero<llvm::ZeroOp> {
     type Root = llvm::ZeroOp;
 
     fn rewrite(&self, r: &llvm::ZeroOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        vzero(rw, op, &r.res, self.1)
+        let h3 = rw.ssa().interners().legacy_type(r.res).clone();
+        vzero(rw, op, &h3, self.1)
     }
 }
 
@@ -1155,7 +1156,8 @@ impl<'a> Rule<'a> for VZero<llvm::PoisonOp> {
     type Root = llvm::PoisonOp;
 
     fn rewrite(&self, r: &llvm::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        vzero(rw, op, &r.res, self.1)
+        let h2 = rw.ssa().interners().legacy_type(r.res).clone();
+        vzero(rw, op, &h2, self.1)
     }
 }
 
@@ -1163,7 +1165,8 @@ impl<'a> Rule<'a> for VZero<llvm::UndefOp> {
     type Root = llvm::UndefOp;
 
     fn rewrite(&self, r: &llvm::UndefOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        vzero(rw, op, &r.res, self.1)
+        let h1 = rw.ssa().interners().legacy_type(r.res).clone();
+        vzero(rw, op, &h1, self.1)
     }
 }
 

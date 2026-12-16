@@ -86,7 +86,8 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
 
 fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Annotator) {
     let at = At::Before(o);
-    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1.into(), Type::int(64)), res: Type::int(64), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1.into(), Type::int(64)), res: h_res, ..Default::default() }, at);
     let ptr = ann.annotate(b, o, r.ptr, r.cache_control.as_ref(), true, at);
     let args = vec![ptr, one];
     let tys: Vec<Type<'static>> = args.iter().map(|&a| b.ty(a)).collect();

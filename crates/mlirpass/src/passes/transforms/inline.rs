@@ -1106,7 +1106,8 @@ impl Inline {
                         let at = ssa.block(post).first_op().map_or(At::End(post), At::Before);
                         let sty = mlircontext::IntoStatic::into_static(ty);
                         let mut b = Build::new(ssa, cx.dialects());
-                        let mut acc = b.value(&llvm::UndefOp { res: sty.clone(), ..Default::default() }, at);
+                        let h_res = b.ssa.interners().legacy_ty(&sty);
+                        let mut acc = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, at);
                         for (i, &a) in args.iter().enumerate() {
                             let position = Attribute::dense_array(64, &[i]);
                             acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position, res: b.ssa.interners().legacy_ty(&sty), ..Default::default() }, at);
@@ -1644,12 +1645,12 @@ fn handle_byval(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, entry: mlircon
     let align = b.align.max(b.abi);
     let loc = value_loc(ssa, arg);
     let ptr = mlircontext::IntoStatic::into_static(ssa.value(arg).ty().clone());
-    let one = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(1), res: Type::int(64), ..Default::default() }, At::Start(entry));
+    let one = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(1), res: mlircontext::Ty::I64, ..Default::default() }, At::Start(entry));
     let h_res = ssa.interners().legacy_ty(&ptr);
     let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(align)), elem_type: Attribute::Type(b.elem.clone()), res: h_res, ..Default::default() };
     let one_op = ssa.value(one).defining_op().expect("constant");
     let copy = Build::new(ssa, cx.dialects()).value(&alloca, At::After(one_op));
-    let size = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(b.size), res: Type::int(64), ..Default::default() }, At::Before(call));
+    let size = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(b.size), res: mlircontext::Ty::I64, ..Default::default() }, At::Before(call));
     let attrs = Attribute::Array(alloc::vec![Attribute::Dict(alloc::vec![NamedAttr { name: Str::from("llvm.align"), value: Some(i64_attr(align)) }])]);
     let memcpy = llvm::MemcpyOp { dst: copy, src: arg, len: size, is_volatile: Attribute::Bool(false), arg_attrs: Some(attrs), ..Default::default() };
     let m = Build::new(ssa, cx.dialects()).op(&memcpy, At::Before(call));

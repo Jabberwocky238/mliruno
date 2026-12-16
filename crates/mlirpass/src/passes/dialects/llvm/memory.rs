@@ -111,7 +111,8 @@ impl<'a> Rule<'a> for HeapWriteOnly {
         }
         for (o, ne) in cmps {
             let res = rw.ssa().op(o).result(0);
-            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Bool(ne), res: Type::int(1), ..Default::default() }, o);
+            let h_res = rw.ssa().interners().legacy_ty(&Type::int(1));
+            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Bool(ne), res: h_res, ..Default::default() }, o);
             rw.replace_all_uses(res, k);
             rw.erase(o);
         }
@@ -823,7 +824,8 @@ impl<'a> Rule<'a> for StoreForward {
                 x = rw.create_value(&llvm::ZExtOp { arg: x, res: ty, ..Default::default() }, op);
             }
             if off > 0 {
-                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, rw.ssa().interners().legacy_type(ty).clone()), res: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() }, op);
+                let h_res = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(ty));
+                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, rw.ssa().interners().legacy_type(ty).clone()), res: h_res, ..Default::default() }, op);
                 x = rw.create_value(&llvm::ShlOp { lhs: x, rhs: sh, res: ty, ..Default::default() }, op);
             }
             acc = Some(match acc {

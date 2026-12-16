@@ -153,12 +153,14 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
     let init = rw.ssa().op(g).get::<llvm::GlobalOp>().map(|x| x.initializer);
     if let Some(reg) = init {
         let b = rw.add_block(reg);
-        let p = rw.create_at(&llvm::PoisonOp { res: target, ..Default::default() }, mlirformat::At::End(b));
+        let h_res = rw.ssa().interners().legacy_ty(&target);
+        let p = rw.create_at(&llvm::PoisonOp { res: h_res, ..Default::default() }, mlirformat::At::End(b));
         let pv = rw.ssa().op(p).result(0);
         rw.create_at(&llvm::ReturnOp { arg: alloc::vec![pv], ..Default::default() }, mlirformat::At::End(b));
     }
     let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr<3>");
-    let addr = rw.create_value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: ptr, ..Default::default() }, op);
+    let h_res = rw.ssa().interners().legacy_ty(&ptr);
+    let addr = rw.create_value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: h_res, ..Default::default() }, op);
     rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: Attribute::of_int(i128::from(count as i64), Type::int(32)), ..Default::default() }, op);
     rw.replace(op, &[addr]);
     true

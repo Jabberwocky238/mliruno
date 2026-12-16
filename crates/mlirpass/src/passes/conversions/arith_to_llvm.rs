@@ -120,7 +120,7 @@ impl<'a> Rule<'a> for Constant {
             return false;
         }
         // 属性原样搬（`42 : index` 留着 index，同 MLIR 的 `oneToOneRewrite`），只转结果类型
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: self.0.convert(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: rw.ssa().interners().legacy_ty(&self.0.convert(&r.result)), ..Default::default() })
     }
 }
 
@@ -1037,7 +1037,7 @@ impl Expand<'_, '_, '_> {
             Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{v}>")), ty: Some(self.ty.clone()) },
             _ => Attribute::of_int(v as i128, self.ty.clone()),
         };
-        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: self.ty.clone(), ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: self.rw.ssa().interners().legacy_ty(&self.ty), ..Default::default() })
     }
 
     fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -1192,7 +1192,7 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
     let prod = Cast::make(rw, op, &llvm::MulOp { lhs: wa, rhs: wb, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() });
     let h_res = rw.ssa().interners().legacy_ty(&ty);
     let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() });
-    let shift = Cast::make(rw, op, &llvm::ConstantOp { value: shift_attr, res: wide.clone(), ..Default::default() });
+    let shift = Cast::make(rw, op, &llvm::ConstantOp { value: shift_attr, res: rw.ssa().interners().legacy_ty(&wide), ..Default::default() });
     let h_res = rw.ssa().interners().legacy_ty(&wide);
     let hi_wide = Cast::make(rw, op, &llvm::LShrOp { lhs: prod, rhs: shift, is_exact: false, res: h_res, ..Default::default() });
     let h_res = rw.ssa().interners().legacy_ty(&ty);

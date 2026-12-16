@@ -515,7 +515,8 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
     let arrays: Vec<ValueId> = operands.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
     let res_array = t.convert(&res_ty);
     let res_row = nd_row(t, &res_ty);
-    let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: res_array.clone(), ..Default::default() });
+    let h_res = rw.ssa().interners().legacy_ty(&res_array);
+    let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: h_res, ..Default::default() });
     let total: i64 = lead.iter().product();
     for k in 0..total {
         // 行主序的第 k 个位置

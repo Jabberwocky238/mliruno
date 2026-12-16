@@ -182,7 +182,8 @@ impl CfToLlvm {
         let fail = b.ssa.region_mut(region).insert_block(i);
         let at = At::End(fail);
         let ptr = self.types.ptr();
-        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: ptr.clone(), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&ptr);
+        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: h_res, ..Default::default() }, at);
         let base = b.ssa.op(addr).result(0);
         let h_res = b.ssa.interners().legacy_ty(&ptr);
         let gep = b.value(
@@ -265,7 +266,8 @@ impl CfToLlvm {
                 At::Start(top),
             );
             let old = b.ssa.op(addr).result(0);
-            let v = b.value(&llvm::AddressOfOp { global_name: symbol(&name), res: self.types.ptr(), ..Default::default() }, At::Before(addr));
+            let h_res = b.ssa.interners().legacy_ty(&self.types.ptr());
+            let v = b.value(&llvm::AddressOfOp { global_name: symbol(&name), res: h_res, ..Default::default() }, At::Before(addr));
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(addr).erase();
         }

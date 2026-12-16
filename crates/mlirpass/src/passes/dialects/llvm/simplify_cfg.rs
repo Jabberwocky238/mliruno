@@ -1434,7 +1434,8 @@ impl<'a> Rule<'a> for Switch {
             && !on_own_args(ssa, op, r.value)
         {
             let ty = ssa.value(r.value).ty().clone().into_static();
-            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((c.value) as i128, ty.clone()), res: ty, ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((c.value) as i128, ty.clone()), res: h_res, ..Default::default() }, op);
             let h_res = mlircontext::Ty::I1;
             let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() }, op);
             let n = llvm::CondBrOp { condition: cmp, branch_weights: make_weights(&[c.weight, dw]), true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };

@@ -42,7 +42,7 @@ pub(crate) trait IrBuild<'a> {
             let signed = if w >= 64 { low as i64 } else { ((low << (64 - w)) as i64) >> (64 - w) };
             Attribute::of_int(i128::from(signed), ty.clone())
         };
-        self.new_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
+        self.new_value(&llvm::ConstantOp { value, res: self.ir().interners().legacy_ty(&ty), ..Default::default() }, at)
     }
 }
 

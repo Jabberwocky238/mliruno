@@ -352,7 +352,8 @@ impl<'a> Rule<'a> for TruncF16 {
         }
         let out_elem = out_ty.element_type().clone();
         let pair = vec1(2, &out_elem);
-        let poison = |rw: &mut Rewriter<'_, '_>| rw.create_value(&llvm::PoisonOp { res: F32, ..Default::default() }, op);
+        let h_res = rw.ssa().interners().legacy_ty(&F32);
+        let poison = |rw: &mut Rewriter<'_, '_>| rw.create_value(&llvm::PoisonOp { res: h_res, ..Default::default() }, op);
         let Some(in_dims) = vector_dims(&in_ty) else {
             let b = poison(rw);
             let h_res = rw.ssa().interners().legacy_ty(&pair);

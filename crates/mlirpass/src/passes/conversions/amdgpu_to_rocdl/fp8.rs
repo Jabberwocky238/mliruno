@@ -47,9 +47,9 @@ fn is_fp8(c: Chipset, k: FloatKind) -> bool {
 /// 把 `src`（原类型 `src_ty`，标量或向量）逐元素放进 `base` 类型 `wide` 的长向量
 fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: &Type<'_>, wide: &Type<'static>, zero: bool) -> ValueId {
     let mut v = if zero {
-        make(rw, op, &llvm::ZeroOp { res: wide.clone(), ..Default::default() })
+        make(rw, op, &llvm::ZeroOp { res: rw.ssa().interners().legacy_ty(&wide), ..Default::default() })
     } else {
-        make(rw, op, &llvm::UndefOp { res: wide.clone(), ..Default::default() })
+        make(rw, op, &llvm::UndefOp { res: rw.ssa().interners().legacy_ty(&wide), ..Default::default() })
     };
     if src_ty.shaped().is_none() {
         let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
@@ -74,8 +74,8 @@ fn existing(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, e: Option<Va
             let e = Cast::operand(rw, types, e, op);
             bitcast(rw, op, e, to.clone())
         }
-        None if zero => make(rw, op, &llvm::ZeroOp { res: to.clone(), ..Default::default() }),
-        None => make(rw, op, &llvm::UndefOp { res: to.clone(), ..Default::default() }),
+        None if zero => make(rw, op, &llvm::ZeroOp { res: rw.ssa().interners().legacy_ty(&to), ..Default::default() }),
+        None => make(rw, op, &llvm::UndefOp { res: rw.ssa().interners().legacy_ty(&to), ..Default::default() }),
     }
 }
 
@@ -142,7 +142,7 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
             Some(b) => Cast::operand(rw, &self.0, b, op),
             None => {
                 let at = rw.ty_of(a);
-                make(rw, op, &llvm::UndefOp { res: at, ..Default::default() })
+                make(rw, op, &llvm::UndefOp { res: rw.ssa().interners().legacy_ty(&at), ..Default::default() })
             }
         };
         let old = existing(rw, &self.0, op, r.existing, &I32, false);
@@ -270,7 +270,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
             let h_res = rw.ssa().interners().legacy_ty(&elem);
             let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: h_res, ..Default::default() });
             let v2 = Type::vector(&[2], &[], elem);
-            let z = make(rw, op, &llvm::ZeroOp { res: v2.clone(), ..Default::default() });
+            let z = make(rw, op, &llvm::ZeroOp { res: rw.ssa().interners().legacy_ty(&v2), ..Default::default() });
             let h_res = rw.ssa().interners().legacy_ty(&v2);
             src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: h_res, ..Default::default() });
         }

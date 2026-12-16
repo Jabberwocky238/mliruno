@@ -393,7 +393,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 2^64 回绕），再按 [`Isel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
     fn const_int(&self, v: ValueId) -> Option<i64> {
         let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        let w = Self::width_of(&c.res)?;
+        let w = Self::width_of(self.ir().interners().legacy_type(c.res))?;
         let raw = c.value.int_at(&Type::int(64))?.signed() as i64;
         Some(crate::passes::normalize(raw, w))
     }

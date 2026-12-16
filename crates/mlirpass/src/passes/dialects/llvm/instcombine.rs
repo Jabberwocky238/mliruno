@@ -220,7 +220,8 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
         let ty = res.clone().into_static();
         let k128 = |rw: &mut Rewriter<'_, '_>, v: u128| {
             let value = Attribute::of_int((v.cast_signed()) as i128, ty.clone());
-            let c = rw.create_value(&llvm::ConstantOp { value, res: ty.clone(), ..Default::default() }, op);
+            let h_res = rw.ssa().interners().legacy_ty(&ty);
+            let c = rw.create_value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, op);
             rw.replace(op, &[c]);
             true
         };
@@ -2383,7 +2384,7 @@ impl<'a> Rule<'a> for Bitcast {
         let Type::Float(kind) = *rw.ssa().interners().legacy_type(r.res) else { return false };
         let Some(f) = mlircontext::ApFloat::from_bits(kind, bits) else { return false };
         let value = Attribute::from_float(f, rw.ssa().interners().legacy_type(r.res).clone());
-        rw.replace_with(op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_type(r.res).clone(), ..Default::default() })
+        rw.replace_with(op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.res)), ..Default::default() })
     }
 }
 

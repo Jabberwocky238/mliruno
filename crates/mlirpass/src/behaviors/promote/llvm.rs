@@ -39,7 +39,7 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
 
     fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, elem: &Type<'static>) -> Option<ValueId> {
         // 同上游 `LLVM::AllocaOp::getDefaultValue`：没写过就读到 `llvm.mlir.undef`
-        let u = llvm::UndefOp { res: elem.clone(), ..Default::default() };
+        let u = llvm::UndefOp { res: ssa.interners().legacy_ty(&elem), ..Default::default() };
         let op = ssa.create("llvm.mlir.undef", mlircontext::Op::state(&u));
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).result(0))
@@ -279,7 +279,7 @@ impl<'a> Conv<'_, 'a> {
 
     fn int_const(&mut self, ty: Type<'static>, v: i128) -> ValueId {
         let value = Attribute::of_int(v, ty.clone());
-        self.put("llvm.mlir.constant", llvm::ConstantOp { value, res: ty, ..Default::default() }.state())
+        self.put("llvm.mlir.constant", llvm::ConstantOp { value, res: self.ssa.interners().legacy_ty(&ty), ..Default::default() }.state())
     }
 
     /// 同宽整数（整数原样；指针 `ptrtoint`；其余 `bitcast`）（MLIR `castToSameSizedInt`）

@@ -44,7 +44,8 @@ fn position(path: &[i64]) -> Attribute<'static> {
 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前
 pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'static>, leaves: &[Leaf], parts: &[Vec<ValueId>]) -> Option<ValueId> {
-    let undef = rw.create(&llvm::UndefOp { res: ty.clone(), ..Default::default() }, before);
+    let h_res = rw.ssa().interners().legacy_ty(&ty);
+    let undef = rw.create(&llvm::UndefOp { res: h_res, ..Default::default() }, before);
     let mut cur = rw.ssa().op(undef).result(0);
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
         let lty = lt.ir()?;
@@ -74,7 +75,8 @@ pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext
             i += 1;
             continue;
         };
-        let mut cur = b.value(&llvm::UndefOp { res: ty.clone(), ..Default::default() }, At::Before(first));
+        let h_res = b.ssa.interners().legacy_ty(&ty);
+        let mut cur = b.value(&llvm::UndefOp { res: h_res, ..Default::default() }, At::Before(first));
         for (k, (path, lt, _)) in leaves.iter().enumerate() {
             let x = b.ssa.block_mut(entry).insert_arg(i + 1 + k, lt.ir()?, None);
             cur = b.value(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::Before(first));

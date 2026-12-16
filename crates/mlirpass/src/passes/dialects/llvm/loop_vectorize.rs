@@ -826,7 +826,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 let vt = vector_ty(&ty, l);
                 let lanes: Vec<String> = (0..l).map(|j| alloc::format!("{}", wrap((first + i128::from(j)) * i128::from(s)))).collect();
                 let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", lanes.join(", "))), ty: Some(vt.clone()) };
-                let offs = b.value(&llvm::ConstantOp { value, res: vt.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&vt);
+                let offs = b.value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, at);
                 let sp = splat(b, base, &vt, at);
                 out.push(b.value(&llvm::AddOp { lhs: sp, rhs: offs, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at));
             }
@@ -1083,7 +1084,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let mut vecs = Vec::with_capacity(self.ic as usize);
         for xs in out.chunks(self.vf as usize) {
             // 从全 0 起拼：第 0 道成 `fmov d, x`，不依赖寄存器的旧值
-            let mut v = b.value(&llvm::ZeroOp { res: vt.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&vt);
+            let mut v = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);
             for (j, &value) in xs.iter().enumerate() {
                 let position = int_const(b, &Type::int(64), j as i64, at);
                 v = b.value(&llvm::InsertElementOp { vector: v, value, position, res: h_res, ..Default::default() }, at);
@@ -1328,11 +1330,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let hi = b.value(&llvm::AddOp { lhs: lo, rhs: span, res: h_res, ..Default::default() }, at);
             Some((lo, hi))
         };
-        let mut ok = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Type::int(1), ..Default::default() }, at);
+        let h_res = b.ssa.interners().legacy_ty(&Type::int(1));
+        let mut ok = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: h_res, ..Default::default() }, at);
         for &(st, m) in &self.checks {
             let (Some((l1, h1)), Some((l2, h2))) = (range(b, st), range(b, m)) else {
                 // 算不出就当重叠（不进向量循环）
-                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: Type::int(1), ..Default::default() }, at);
+                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: b.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }, at);
             };
             let h_res = mlircontext::Ty::I1;
             let c1 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h1, rhs: l2, res: h_res, ..Default::default() }, at);
@@ -1375,7 +1378,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let down = s < 0 && matches!(self.exit.pred, P::Uge | P::Ugt);
             let pred = self.exit.pred;
             if up || down {
-                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: Type::int(1), ..Default::default() };
+                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: b.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() };
                 let t = match b.ssa.const_u64(bi) {
                     Some(bc) if up => match bc.checked_sub(c) {
                         Some(t) => Some(int_const(b, &ty, t as i64, at)),
@@ -1627,7 +1630,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 for q in 0..ic as i64 {
                     let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
                     for t in 0..sub as i64 {
-                        let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
+                        let h_res = b.ssa.interners().legacy_ty(&vt);
+                        let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
                         for j in 0..l as i64 {
                             let addr = byte_gep(b, a0, (t * l as i64 + j) * step, at);
                             let h_res = b.ssa.interners().legacy_ty(&ty);
@@ -1966,7 +1970,7 @@ pub(super) fn vector_ty(t: &Type<'_>, vf: u64) -> Type<'static> {
 
 /// `ty` 型整数常量（按无符号的位给）
 fn int_const(b: &mut Build<'_, '_>, ty: &Type<'static>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, ty.clone()), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
 }
 
 /// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）
@@ -1974,7 +1978,8 @@ pub(super) fn splat(b: &mut Build<'_, '_>, s: ValueId, vt: &Type<'static>, at: A
     if crate::alias::fixed_vector(vt).is_none() {
         return s;
     }
-    let p = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
+    let h_res = b.ssa.interners().legacy_ty(&vt);
+    let p = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
     let zero = int_const(b, &Type::int(64), 0, at);
     let h_res = b.ssa.interners().legacy_ty(&vt);
     let v = b.value(&llvm::InsertElementOp { vector: p, value: s, position: zero, res: h_res, ..Default::default() }, at);
@@ -1986,7 +1991,7 @@ pub(super) fn splat(b: &mut Build<'_, '_>, s: ValueId, vt: &Type<'static>, at: A
 /// 各道都是 `c`（`w` 位）的 `vt` 向量：全 0 用 llvm.mlir.zero，否则铺满
 fn splat_const(b: &mut Build<'_, '_>, ty: &Type<'static>, vt: &Type<'static>, c: u64, w: u32, at: At) -> ValueId {
     if c == 0 && crate::alias::fixed_vector(vt).is_some() {
-        return b.value(&llvm::ZeroOp { res: vt.clone(), ..Default::default() }, at);
+        return b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at);
     }
     let x = if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
     let s = int_const(b, ty, x, at);

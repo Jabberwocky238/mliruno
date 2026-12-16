@@ -120,7 +120,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
             let Attribute::SymbolRef(path) = &a.global_name else { continue };
             let Some(k) = path.first().and_then(|p| placeholder(p)) else { continue };
             let Some(name) = names.get(k) else { continue };
-            let new = ssa.create(format!("{}.{}", AddressOfOp::DIALECT, AddressOfOp::NAME), AddressOfOp { global_name: sym_attr(name), res: a.res.clone(), ..Default::default() }.state());
+            let new = ssa.create(format!("{}.{}", AddressOfOp::DIALECT, AddressOfOp::NAME), AddressOfOp { global_name: sym_attr(name), res: a.res, ..Default::default() }.state());
             ssa.op_mut(new).insert(mliruno::format::At::Before(o));
             let (old, now) = (ssa.op(o).result(0), ssa.op(new).result(0));
             ssa.value_mut(old).replace_all_uses(now);
@@ -294,18 +294,18 @@ impl<'tcx, 's> Unit<'tcx, 's> {
         let g = built.top(GlobalOp::DIALECT, GlobalOp::NAME, global(ty.clone(), None).state());
         let b = built.add_block(g, 0);
         let res = |v: Option<ValueId>| v.expect("op 有结果");
-        let mut acc = res(built.push(b, UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: ty.clone(), ..Default::default() }.state()));
+        let mut acc = res(built.push(b, UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: built.ssa.interners().legacy_ty(&ty), ..Default::default() }.state()));
         let mut targets = targets.into_iter();
         for (i, p) in pieces.iter().enumerate() {
             let v = match *p {
                 Piece::Bytes(s, e) => {
-                    let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: elems[i].clone(), ..Default::default() };
+                    let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: built.ssa.interners().legacy_ty(&elems[i]), ..Default::default() };
                     res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()))
                 }
                 Piece::Ptr(..) => match targets.next().expect("每个指针一个去向") {
                     (Target::Symbol(name), addend) => {
                         let global_name = Attribute::SymbolRef(vec![Str::from(symbol_ref(&name)[1..].to_string())]);
-                        let base = res(built.push(b, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: build::ptr(), ..Default::default() }.state()));
+                        let base = res(built.push(b, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()));
                         if addend == 0 {
                             base
                         } else {
@@ -320,7 +320,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
                         }
                     }
                     (Target::Dangling(align), addend) => {
-                        let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: Type::int(64), ..Default::default() };
+                        let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: built.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() };
                         let c = res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()));
                         res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()))
                     }

@@ -261,7 +261,8 @@ impl DivByConstant {
         let half_t = Type::vector(&[2], &[], elem.clone());
         let wide = Type::vector(&[2], &[], Type::int(64));
         let k = |b: &mut Build<'_, '_>, vt: &Type<'static>, v: u64| {
-            let c = b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, elem.clone()), res: elem.clone(), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&elem);
+            let c = b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, elem.clone()), res: h_res, ..Default::default() }, at);
             super::loop_vectorize::splat(b, c, vt, at)
         };
         let shuffle = |b: &mut Build<'_, '_>, v1: ValueId, v2: ValueId, lanes: &[u32], res: &Type<'static>| {
@@ -316,11 +317,12 @@ impl DivByConstant {
     fn wide_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, m: u64, add: bool, s: u32, w: u32, ty: &Type<'static>, at: At, cat: At) -> mlircontext::ValueId {
         let i128 = Type::int(128);
         let k = |b: &mut Build<'_, '_>, v: u128, t: &Type<'static>| {
-            b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: t.clone(), ..Default::default() }, at)
+            b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)
         };
         let h_res = b.ssa.interners().legacy_ty(&i128);
         let x128 = b.value(&llvm::ZExtOp { arg: x, res: h_res, ..Default::default() }, at);
-        let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, i128.clone()), res: i128.clone(), ..Default::default() }, cat);
+        let h_res = b.ssa.interners().legacy_ty(&i128);
+        let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, i128.clone()), res: h_res, ..Default::default() }, cat);
         let h_res = b.ssa.interners().legacy_ty(&i128);
         let prod = b.value(&llvm::MulOp { lhs: x128, rhs: mc, res: h_res, ..Default::default() }, at);
         let c = k(b, u128::from(w), &i128);
@@ -353,7 +355,7 @@ impl DivByConstant {
     /// 魔数乘数建在 `cat`（函数入口），同 [`Self::wide_quotient`]
     fn signed_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, d: i64, w: u32, ty: &Type<'static>, at: At, cat: At) -> mlircontext::ValueId {
         let k = |b: &mut Build<'_, '_>, v: i128, t: &Type<'static>| {
-            b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: t.clone(), ..Default::default() }, at)
+            b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)
         };
         let ad = d.unsigned_abs();
         if ad.is_power_of_two() {
@@ -382,7 +384,8 @@ impl DivByConstant {
             let i64t = Type::int(64);
             let h_res = b.ssa.interners().legacy_ty(&i64t);
             let x64 = b.value(&llvm::SExtOp { arg: x, res: h_res, ..Default::default() }, at);
-            let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, i64t.clone()), res: i64t.clone(), ..Default::default() }, cat);
+            let h_res = b.ssa.interners().legacy_ty(&i64t);
+            let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, i64t.clone()), res: h_res, ..Default::default() }, cat);
             let h_res = b.ssa.interners().legacy_ty(&i64t);
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: h_res, ..Default::default() }, at);
             let cw = k(b, i128::from(w), &i64t);
@@ -393,7 +396,8 @@ impl DivByConstant {
             let i128t = Type::int(128);
             let h_res = b.ssa.interners().legacy_ty(&i128t);
             let x128 = b.value(&llvm::SExtOp { arg: x, res: h_res, ..Default::default() }, at);
-            let m64 = b.value(&llvm::ConstantOp { value: Attribute::of_int((sign_w(m as u64, w)) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, cat);
+            let h_res = b.ssa.interners().legacy_ty(&ty);
+            let m64 = b.value(&llvm::ConstantOp { value: Attribute::of_int((sign_w(m as u64, w)) as i128, ty.clone()), res: h_res, ..Default::default() }, cat);
             let h_res = b.ssa.interners().legacy_ty(&i128t);
             let m128 = b.value(&llvm::SExtOp { arg: m64, res: h_res, ..Default::default() }, at);
             let h_res = b.ssa.interners().legacy_ty(&i128t);
@@ -497,7 +501,8 @@ impl Pass for DivByConstant {
             if let Some((z, m, t)) = bound.and_then(|bv| small_magic(dv, bv, w)) {
                 let mut b = Build::new(ssa, cx.dialects());
                 let at = At::Before(o);
-                let k = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, res.clone()), res: res.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&res);
+                let k = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, res.clone()), res: h_res, ..Default::default() }, at);
                 let xs = if z > 0 {
                     let c = k(&mut b, u64::from(z));
                     b.value(&llvm::LShrOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
@@ -530,7 +535,8 @@ impl Pass for DivByConstant {
             let at = At::Before(o);
             // 求商用的被除数（偶数除数先右移，见 udiv_plan）；取余仍用原来的 x
             let xq = if pre > 0 {
-                let c = b.value(&llvm::ConstantOp { value: Attribute::of_int(pre as i128, res.clone()), res: res.clone(), ..Default::default() }, at);
+                let h_res = b.ssa.interners().legacy_ty(&res);
+                let c = b.value(&llvm::ConstantOp { value: Attribute::of_int(pre as i128, res.clone()), res: h_res, ..Default::default() }, at);
                 b.value(&llvm::LShrOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at)
             } else {
                 x
@@ -552,10 +558,12 @@ impl Pass for DivByConstant {
                 ssa.op_mut(o).erase();
                 continue;
             }
-            let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
+            let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+            let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
             let h_res = mlircontext::Ty::I64;
             let x64 = b.value(&llvm::ZExtOp { arg: xq, res: h_res, ..Default::default() }, at);
-            let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, cat);
+            let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+            let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, Type::int(64)), res: h_res, ..Default::default() }, cat);
             let h_res = mlircontext::Ty::I64;
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: h_res, ..Default::default() }, at);
             let q64 = if add {
@@ -618,7 +626,7 @@ fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &all
         let mut bld = Build::new(ssa, cx.dialects());
         let at = At::Before(o);
         let wide = bld.value(&llvm::ZExtOp { arg: sh.lhs, res: bld.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
-        let c = bld.value(&llvm::ConstantOp { value: Attribute::of_int(k as i128, res.clone()), res: res.clone(), ..Default::default() }, at);
+        let c = bld.value(&llvm::ConstantOp { value: Attribute::of_int(k as i128, res.clone()), res: z.res, ..Default::default() }, at);
         let n = bld.value(&llvm::ShlOp { lhs: wide, rhs: c, res: bld.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
         let r = ssa.op(o).result(0);
         ssa.value_mut(r).replace_all_uses(n);

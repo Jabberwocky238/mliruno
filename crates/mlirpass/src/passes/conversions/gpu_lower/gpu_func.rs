@@ -121,13 +121,15 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                         At::Before(o),
                     );
                     let pty = t.ptr_in(WORKGROUP_SPACE);
-                    let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(gname)]), res: pty.clone(), ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&pty);
+                    let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(gname)]), res: h_res, ..Default::default() }, at);
                     let zero = Attribute::dense_array(32, &[0, 0]);
                     b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: Attribute::Type(arr), res: b.ssa.interners().legacy_ty(&pty), ..Default::default() }, at)
                 } else {
                     let idx = i - n_in - n_wg;
                     let i64t = Type::int(64);
-                    let count = b.value(&llvm::ConstantOp { value: Attribute::of_int(n.into(), i64t.clone()), res: i64t, ..Default::default() }, at);
+                    let h_res = b.ssa.interners().legacy_ty(&i64t);
+                    let count = b.value(&llvm::ConstantOp { value: Attribute::of_int(n.into(), i64t.clone()), res: h_res, ..Default::default() }, at);
                     let align = attribution_align(&g.private_attrib_attrs, idx);
                     b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: Attribute::Type(elem), res: b.ssa.interners().legacy_ty(&t.ptr_in(private_space)), ..Default::default() }, at)
                 };

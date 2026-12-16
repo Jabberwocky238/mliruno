@@ -1066,7 +1066,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if E::width_of(&r.res).is_none() {
+        if E::width_of(rw.ssa().interners().legacy_type(r.res)).is_none() {
             return fconst(e, op, r);
         }
         let res = rw.ssa().op(op).result(0);
@@ -1087,10 +1087,11 @@ fn wide_zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
 }
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
-fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
+fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: Ty) -> bool {
     if wide_zero(e, op) {
         return true;
     }
+    let ty = &e.ir().interners().legacy_type(ty).clone();
     if E::width_of(ty).is_none() {
         return fzero(e, op, ty);
     }
@@ -1105,7 +1106,7 @@ impl<'a> Select<'a> for llvm::ZeroOp {
         'a: 's,
     {
         let r = self;
-        zero(e, op, &r.res)
+        zero(e, op, r.res)
     }
 }
 
@@ -1115,7 +1116,7 @@ impl<'a> Select<'a> for llvm::PoisonOp {
         'a: 's,
     {
         let r = self;
-        zero(e, op, &r.res)
+        zero(e, op, r.res)
     }
 }
 
@@ -1125,7 +1126,7 @@ impl<'a> Select<'a> for llvm::UndefOp {
         'a: 's,
     {
         let r = self;
-        zero(e, op, &r.res)
+        zero(e, op, r.res)
     }
 }
 
@@ -2184,7 +2185,7 @@ impl<'a> Select<'a> for arith::Constant {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: self.result.clone(), ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value.clone(), res: e.ir().interners().legacy_ty(&self.result), ..Default::default() }.select(op, e)
     }
 }
 
@@ -2193,7 +2194,7 @@ impl<'a> Select<'a> for index::ConstantOp {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value.clone(), res: self.result, ..Default::default() }.select(op, e)
     }
 }
 
@@ -2202,7 +2203,7 @@ impl<'a> Select<'a> for index::BoolConstantOp {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value.clone(), res: self.result, ..Default::default() }.select(op, e)
     }
 }
 

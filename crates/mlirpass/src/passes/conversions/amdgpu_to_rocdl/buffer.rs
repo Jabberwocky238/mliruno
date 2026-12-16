@@ -176,7 +176,7 @@ impl<'a> Rule<'a> for FatRawBufferCast {
         let shape = (rank > 0).then(|| (extract(rw, op, d, &[3], arr.clone()), extract(rw, op, d, &[4], arr)));
         let swizzle = r.cache_swizzle_stride.map(|s| Cast::operand(rw, t, s, op));
         let fat = make_rsrc(rw, t, base, records, bc, self.1, swizzle, 7, op);
-        let mut v = make(rw, op, &llvm::PoisonOp { res: res_ty.clone(), ..Default::default() });
+        let mut v = make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&res_ty), ..Default::default() });
         let set = |rw: &mut Rewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
             let h_res = rw.ssa().interners().legacy_ty(&res_ty);
             make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(&[p]), res: h_res, ..Default::default() })

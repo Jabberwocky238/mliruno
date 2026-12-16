@@ -236,15 +236,15 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         let (value, ty) = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
             (c.value, c.res)
         } else if let Some(c) = ssa.value(v).defining::<arith::Constant>() {
-            (c.value, c.result)
+            (c.value, ssa.interners().legacy_ty(&c.result))
         } else if let Some(c) = ssa.value(v).defining::<index::ConstantOp>() {
-            (c.value, ssa.interners().legacy_type(c.result).clone())
+            (c.value, c.result)
         } else if let Some(c) = ssa.value(v).defining::<index::BoolConstantOp>() {
-            (c.value, ssa.interners().legacy_type(c.result).clone())
+            (c.value, c.result)
         } else {
             return None;
         };
-        let w = self.class(&ty)?.width()?;
+        let w = self.class(ssa.interners().legacy_type(ty))?.width()?;
         // 先按 64 位读（负数、超出 i64 的无符号写法都按 2^64 回绕），再按位宽规范化
         let raw = value.int_at(&mlircontext::Type::int(64))?.signed() as i64;
         Some(normalize(raw, w))

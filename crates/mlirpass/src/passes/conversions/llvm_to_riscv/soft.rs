@@ -461,7 +461,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
         if !matches!(r.value, Attribute::Float { .. }) {
             return false;
         }
-        let w = match &r.res {
+        let w = match rw.ssa().interners().legacy_type(r.res) {
             Type::Integer { width: w @ (32 | 64), .. } => *w,
             _ => return false,
         };

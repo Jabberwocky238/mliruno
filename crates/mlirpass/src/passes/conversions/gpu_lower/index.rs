@@ -140,9 +140,9 @@ impl<'a> Rule<'a> for BlockId {
 /// 调 ockl 取块 / 网格大小（上游 `getKnownOrOcklDim`）；`block`：块大小，没有上界时也给 `[1, 1025)`
 pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
     if let Some(n) = known(rw, op, !block, d) {
-        return Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(n.into(), I64), res: I64, ..Default::default() });
+        return Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(n.into(), I64), res: rw.ssa().interners().legacy_ty(&I64), ..Default::default() });
     }
-    let c = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((d as i64).into(), I32), res: I32, ..Default::default() });
+    let c = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((d as i64).into(), I32), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
     let range = match (ub, block) {
         (Some(n), _) => Some(range(64, 1, n + 1)),
         (None, true) => Some(range(64, 1, MAX_THREADS_PER_BLOCK_DIM + 1)),
@@ -187,8 +187,8 @@ impl<'a> Rule<'a> for GridDim {
 
 /// `mbcnt.lo(-1, 0)` 再 `mbcnt.hi(-1, ·)`（上游 `getLaneId`）
 pub(super) fn lane_id(rw: &mut Rewriter<'_, '_>, op: OpId) -> ValueId {
-    let zero = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), I32), res: I32, ..Default::default() });
-    let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((-1i64).into(), I32), res: I32, ..Default::default() });
+    let zero = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), I32), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
+    let minus1 = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((-1i64).into(), I32), res: rw.ssa().interners().legacy_ty(&I32), ..Default::default() });
     let attrs = |hi: i64| res_attrs(vec![NamedAttr { name: Str::from("llvm.noundef"), value: None }, NamedAttr { name: Str::from("llvm.range"), value: Some(range(32, 0, hi)) }]);
     let lo = Cast::make(rw, op, &rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(attrs(32)), res: Ty::I32, ..Default::default() });
     Cast::make(rw, op, &rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(attrs(64)), res: Ty::I32, ..Default::default() })
