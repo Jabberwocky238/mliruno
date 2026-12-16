@@ -1376,6 +1376,25 @@ fn ext_attr(text: &str) -> Attribute<'static> {
     Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from(String::from(name)), body: (!body.is_empty()).then(|| Str::from(String::from(body))), params: Vec::new() }), ty: None }
 }
 
+/// 属性 `x` 里的 `distinct[N]` 按 `map` 换成新编号，结果为 `#name<..>` 形式的方言属性（同 `ext_attr(remap_distinct(x 的文本))`）。
+/// 已经是 `Extended`（名字里没有 `#`、`<`、`distinct[`，体以 `<` 开头，不带类型）时直接改体：打印出来就是 `#` + 名字 + 体，
+/// 结果逐字相同，省掉整个属性打印成文本再拆（统筹采样 regex_lite release 的 inline 里 alias_scopes 23%，其中打印、拼串、
+/// 拆回属性占了大半）
+fn remap_attr(x: &Attribute<'static>, map: &mut BTreeMap<i64, i64>, next: &mut i64) -> Attribute<'static> {
+    if let Attribute::Extended { ext, ty: None } = x
+        && ext.params.is_empty()
+        && let Some(body) = &ext.body
+        && body.starts_with('<')
+        && !ext.name.starts_with('#')
+        && !ext.name.contains('<')
+        && !ext.name.contains("distinct[")
+    {
+        let body = remap_distinct(body, map, next);
+        return Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: ext.name.clone(), body: Some(Str::from(body)), params: Vec::new() }), ty: None };
+    }
+    ext_attr(&remap_distinct(&alloc::format!("{x}"), map, next))
+}
+
 /// 文本里的 `distinct[N]` 按 `map` 换成新编号（没见过的从 `next` 起分配）
 fn remap_distinct(text: &str, map: &mut BTreeMap<i64, i64>, next: &mut i64) -> String {
     let mut out = String::new();
@@ -1423,7 +1442,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
     let mut map: BTreeMap<i64, i64> = BTreeMap::new();
     let clone_list = |a: &Option<Attribute<'static>>, map: &mut BTreeMap<i64, i64>, next: &mut i64| -> Option<Attribute<'static>> {
         let Some(Attribute::Array(xs)) = a else { return a.clone() };
-        Some(Attribute::Array(xs.iter().map(|x| ext_attr(&remap_distinct(&alloc::format!("{x}"), map, next))).collect()))
+        Some(Attribute::Array(xs.iter().map(|x| remap_attr(x, map, next)).collect()))
     };
     for &o in &inlined {
         if let Some((sc, na, _)) = alias_info(ssa, o) {
@@ -1432,7 +1451,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
                 set_alias_info(ssa, o, sc, na);
             }
         } else if let Some(mut d) = ssa.op(o).get::<llvm::NoAliasScopeDeclOp>() {
-            d.scope = ext_attr(&remap_distinct(&alloc::format!("{}", d.scope), &mut map, &mut next));
+            d.scope = remap_attr(&d.scope, &mut map, &mut next);
             ssa.op_mut(o).update(&d).expect("同一个 op");
         }
     }
