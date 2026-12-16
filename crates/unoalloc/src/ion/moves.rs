@@ -281,6 +281,17 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             // `blockparam_outs`, which are sorted by (block, vreg),
             // to fill in allocations.
             let mut prev = PrevBuffer::new(blockparam_in_idx);
+            // slot_once：定义所在的块（块参数没有带 StartsAtDef 的区间，不做），与已经装着本值的溢出槽
+            let def_block = if self.ctx.slot_once {
+                self.vregs[vreg]
+                    .ranges
+                    .iter()
+                    .find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef))
+                    .map(|e| self.cfginfo.insn_block[e.range.from.inst().index()])
+            } else {
+                None
+            };
+            let mut slot_valid: Option<Allocation> = None;
             for range_idx in 0..self.vregs[vreg].ranges.len() {
                 let entry = self.vregs[vreg].ranges[range_idx];
                 let alloc = self.get_alloc_for_range(entry.index);
@@ -293,6 +304,10 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     alloc,
                 );
                 debug_assert!(alloc != Allocation::none());
+                // 定义直接落在溢出槽里：槽从定义起就装着本值
+                if def_block.is_some() && alloc.is_stack() && self.ranges[entry.index].has_flag(LiveRangeFlag::StartsAtDef) {
+                    slot_valid = Some(alloc);
+                }
 
 
                 prev.advance(entry);
@@ -334,13 +349,20 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                             vreg.index()
                         );
                         debug_assert_eq!(range.from.pos(), InstPosition::Before);
-                        inserted_moves.push(
-                            range.from,
-                            InsertMovePrio::Regular,
-                            prev_alloc,
-                            alloc,
-                            self.vreg(vreg),
-                        );
+                        let to_slot = prev_alloc.is_reg() && alloc.is_stack();
+                        if !(to_slot && slot_valid == Some(alloc)) {
+                            inserted_moves.push(
+                                range.from,
+                                InsertMovePrio::Regular,
+                                prev_alloc,
+                                alloc,
+                                self.vreg(vreg),
+                            );
+                            // 定义块里定义之后的第一次存：此后到处都经过它
+                            if to_slot && def_block == Some(self.cfginfo.insn_block[range.from.inst().index()]) {
+                                slot_valid = Some(alloc);
+                            }
+                        }
                     }
                 }
 
@@ -535,6 +557,10 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         dest.to
                     );
 
+                    // 槽里已装着本值：块边上从寄存器存回同一个槽省掉
+                    if src.is_reg() && slot_valid == Some(dest.alloc) {
+                        continue;
+                    }
                     let (pos, prio) = choose_move_location(self, dest.from, dest.to);
                     inserted_moves.push(pos, prio, src, dest.alloc, vreg);
                 }
