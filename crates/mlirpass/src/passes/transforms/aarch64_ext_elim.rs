@@ -76,6 +76,7 @@ impl Pass for Aarch64ExtElim {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+        // 各步是 #[inline(never)] 的独立函数：每步只在这里调一次，全内联进 run 时单个函数 97 KB，拖慢 mliruno 自身的 release 编译
         let (table, branches) = (BitsTable::aarch64(), BranchTable::machine());
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
@@ -143,6 +144,7 @@ fn replaceable(ssa: &SsaCfg<'_>, r: ValueId, src: ValueId) -> bool {
 
 /// 一遍：先按已知位删、合并扩展链（都不改值本身），有改动就返回（下一遍重算）；
 /// 没有时再按所需位删（会改高位，已知位由此过时，所以放在最后）。有改动返回 `true`
+#[inline(never)]
 fn round(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable, branches: &BranchTable) -> bool {
     let ops: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
     let known = table.known(ssa, region, branches);
@@ -194,6 +196,7 @@ fn round(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable, branches: &B
 /// 常量 0（`movz #0`，虚拟寄存器）作 operand、而那个位置的 31 号是零寄存器时，直接读零寄存器（入口块里不是第一个的
 /// `!aarch64.x<31>` 参数），`movz` 没人用就删：条件选择的两个源、移位寄存器形式的加减与按位运算的两个源、乘加的三个源、
 /// 存数的数据（基址那个位置的 31 号是 sp，不换）。skip_to_escape 的 `movz x19, #0` 占着寄存器活全程，只给 csel / subs 用
+#[inline(never)]
 fn zero_operands(ssa: &mut SsaCfg<'_>, region: RegionId) {
     let blocks = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
@@ -296,6 +299,7 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
 /// 同一块里 `cmp a, #k`（`subs zr, a, #k`）与 `r = sub a, #k`（同宽、同一移位）：合成 `subs r, a, #k`——标志与原比较一模一样
 /// （同一个减法）。比较在前、或减法的结果只在比较之后用时放在比较处；否则放在减法处，要求两者之间不写标志。bsearch 等倒数循环的
 /// `sub x8, x3, #4; cmp x3, #4; b.ne`（LLVM 一条 `subs`）
+#[inline(never)]
 fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, subscmpx: bool) {
     use mlirformat::dialects::aarch64::{SubImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
@@ -373,6 +377,7 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
 /// `r = and a, #imm` …… `cmp r, #0`（`subs zr, r, #0` 或 `subs zr, r, zr`），标志只给看 Z / N 的条件码（eq / ne / mi / pl /
 /// ge / lt / gt / le：V 两边都是 0，C 不同）用：比较换成 `tst a, #imm`（`ands zr, a, #imm`），`and` 没人用了就删。ryu format64
 /// 的 128 位变量移位每次都 `cmp x12, xzr`（`x12 = x5 & 64`），三处比较各换一条 `tst`，省掉 `and` 和它占的寄存器
+#[inline(never)]
 fn tst_and(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AndImm, AndsImm, BCond, Csel, Csinc, Csinv, Csneg, SubsImm, SubsShift};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
@@ -433,6 +438,7 @@ fn tst_and(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialec
 /// `sub r, a, #k`（或 `add`）…… `cmp r, #0`，标志只给看 Z / N 的条件码（eq / ne / mi / pl）用，`r` 在两者之间没人用：
 /// 把减法挪到比较跟前合成 `subs r, a, #k`（Z、N 与 `cmp r, #0` 相同，C、V 不同所以只认这几种条件码；中间隔着调用
 /// 也行，调用不读写 `r`），同 LLVM 循环计数 `adds; b.ne`
+#[inline(never)]
 fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AddsImm, BCond, Csel, Csinc, SubImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
@@ -495,6 +501,7 @@ fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
 /// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
 /// 与 `a` 放同一个寄存器（[`super::machine::MachineOp::tied_defs`]）。只给这两条用，所以中间没有别的读 `a`
+#[inline(never)]
 fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, rebase: bool) {
     use mlirformat::dialects::aarch64 as a64;
     // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
@@ -697,6 +704,7 @@ impl RegionDom {
 /// 相邻的读成簇）
 /// 每条入边都传同一个值、且那个值定义在入口块（支配全函数）的块参数：使用改读那个值（帧对象的地址经块参数传进循环时，
 /// 循环里的读写才认得出基址是 `sub v, sp_in, #off`，见 [`frame_base_fold`]；kern::map 的 HashMap 槽）。参数本身留着、没人用
+#[inline(never)]
 fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable) {
     let blocks = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
@@ -742,6 +750,7 @@ fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchT
 /// （同 LLVM 的 frame index + 常量偏移）。选指令的 FRAMEOFF 只管经 `address` 的读写；成块存储（HashMap 初始化的 4 条 `str`）、
 /// 16 字节的读等直接以帧对象为基址，留下 `sub xN, x29, #0x48; ldr / ldp [xN]`（kern::map）。分配后的配对再把相邻的配成
 /// `ldp` / `stp [x29, …]`；这里不出 `sp` 基址的 `ldp`（分配器只认 `ldr` / `str` 那样用 `sp`）
+#[inline(never)]
 fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{DataKind, DataReg, FpSize, Ldr, Str, SubImm};
     let bytes = |k: DataKind| -> i64 {
@@ -795,6 +804,7 @@ fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat
     }
 }
 
+#[inline(never)]
 fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
     use mlirformat::dialects::aarch64 as a64;
     use mlirformat::AccessKind;
@@ -894,6 +904,7 @@ fn flags_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<ValueId> {
 /// 最后一个读者之前、用到它们结果的纯运算）挪到 `c2` 最后一个读者之后，`c2` 的读者改读 `c1` 的标志、删掉 `c2`
 /// （同 LLVM 把读同一个标志的 op 排在一起；调度保持 NZCV 的先后，不会再排回去）。u128 按变量移位要测 `s & 64`、给几个
 /// `csel` 用（ryu format64）
+#[inline(never)]
 fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
     for b in ssa.region(region).blocks().to_vec() {
         'again: loop {
@@ -977,6 +988,7 @@ fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
 /// 同 LLVM 的 `cmp; b.hs`。只在比较与分支同块、中间不写标志时（直接读原标志）；`cset` 没人用了就删。分支前重算比较
 /// 不划算（`cset; cbz` 换成 `cmp; b.cond` 一样多，比较的操作数还要活得更久；展开的循环里同一个 `cset` 给八处入口
 /// 用时反而每处多一条）
+#[inline(never)]
 fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{BCond, Cbnz, Cbz, Cond, Csinc};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
@@ -1015,6 +1027,7 @@ fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Di
 /// op，比较的标志只给同块里看 eq / ne 的条件选择、条件跳转用：它们改用 `cset` 读的那份标志（ne → cc，eq → !cc），比较删掉；
 /// `r` 没人用了 `cset` 也删。b64 internal_decode 分块循环开头的 `cmp x7, #0; cset x6, ne; cmp x6, xzr; csel … ne` ×4、ryu
 /// format64 入口的 `cset; cmp x0, xzr; csel`（同 LLVM 直接用原来的标志）
+#[inline(never)]
 fn cset_retest(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{BCond, Cond, Csel, Csinc, Csinv, Csneg, SubsImm, SubsShift};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
@@ -1102,6 +1115,7 @@ fn cset_retest(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Di
 
 /// `csel r, x, y, c` 其中 `y = x + 1`（`add y, x, #1`，只给这里用）：`csinc r, x, x, c`（成立取 x，否则 x + 1）；
 /// 反过来 `x = y + 1` 时 `csinc r, y, y, !c`（同 LLVM 的 `cinc`，fcmp 里 `if x > m {..} else { s += 1 }`）
+#[inline(never)]
 fn csel_inc_to_csinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{Cond, Csel, Csinc};
     // `v` 是只给 `user` 用的 `add v, base, #1`：base
@@ -1139,6 +1153,7 @@ fn csel_inc_to_csinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
     }
 }
 
+#[inline(never)]
 fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AddShift, Csinc};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
@@ -1185,6 +1200,7 @@ fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirforma
 }
 
 /// 同一块里相邻两次一样的比较（中间没有别的写标志的 op）：后面的结果都换成前面的、删掉后面的
+#[inline(never)]
 fn merge_flags(ssa: &mut SsaCfg<'_>, region: RegionId) {
     for b in ssa.region(region).blocks().to_vec() {
         let mut last: Option<OpId> = None;
@@ -1227,6 +1243,7 @@ fn erase_const_chain(ssa: &mut SsaCfg<'_>, o: OpId, table: &BitsTable) {
 }
 
 /// 同一块里同值、同类型的常量物化合成一份：链的最后一条（结果给常量链以外的 op 用）按值查，后面的改用前面的
+#[inline(never)]
 fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
     for b in ssa.region(region).blocks().to_vec() {
         let mut seen: Vec<(u64, ValueId)> = Vec::new();
@@ -1255,6 +1272,7 @@ fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
 /// 的 and-of-compares → ccmp 链）。`csinc r, xzr, xzr, k` 的值是 ¬k；ccmp 在 ¬k1 成立时做第二个比较，否则把标志设成让 k2 成立的
 /// 值，所以最后 k2 成立当且仅当原来 `a == 0`。只认：两个 cset、and、cmp2 的标志都只有这一个使用者；cmp2 是结果不用的 `subs`
 /// 立即数（大于 31 的先 movz 进寄存器）或不移位的寄存器形式；cmp1 到 cbz 之间除 cmp2 外没有写标志的 op。`MLIRUNO_EXP_CCMP`
+#[inline(never)]
 fn ccmp_chain(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AndShift, BCond, Cbnz, Cbz, CcmpImm, CcmpReg, Cond, Csinc, Movz, SubsImm, SubsShift};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
@@ -1405,6 +1423,7 @@ fn const_reg(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, k: u32, wide
     ssa.op(m).result(0)
 }
 
+#[inline(never)]
 fn ccmp_tree(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AndShift, BCond, Cbnz, Cbz, CcmpImm, CcmpReg, Cond, Csinc, Movz, SubsImm, SubsShift};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));

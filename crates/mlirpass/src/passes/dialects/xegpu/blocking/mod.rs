@@ -80,6 +80,7 @@ fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> O
     (!inst.is_empty() && inst != dims && inst.len() == dims.len() && dims.iter().zip(&inst).all(|(d, t)| *t > 0 && d % t == 0)).then_some(Split::Vector(inst))
 }
 
+#[inline(never)]
 fn plan(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ops: &[OpId], results: &mut Vec<(OpId, usize, Layout)>) -> Vec<(OpId, Plan)> {
     let mut ls = Layouts::default();
     let mut out = Vec::new();
@@ -150,6 +151,7 @@ fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]
 }
 
 /// 拆 `scf.if`：新建结果拆开的 `scf.if`，两个区域整个搬过去，旧结果按分块记下（`scf.yield` 之后再改）
+#[inline(never)]
 fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
     let Some(f) = rw.ssa().op(op).get::<scf::If>() else { return false };
     let olds = rw.ssa().op(op).results().to_vec();
@@ -177,6 +179,7 @@ fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op
 }
 
 /// 拆循环：新建带拆开的初值的 `scf.for`，循环体整个搬过去，块参数补上新的，旧块参数与旧结果的使用按分块记下
+#[inline(never)]
 fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
     let Some(f) = rw.ssa().op(op).get::<scf::For>() else { return false };
     let mut inits = Vec::new();
@@ -242,6 +245,7 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
 }
 
 /// 已拆循环的 `scf.yield`：操作数换成各块
+#[inline(never)]
 fn split_yield(rw: &mut Rewriter<'_, '_>, st: &State, l: &Loop, y: OpId) -> bool {
     let Some(old) = rw.ssa().op(y).get::<scf::YieldOp>() else { return false };
     let mut vs = Vec::new();
@@ -266,6 +270,7 @@ fn split_yield(rw: &mut Rewriter<'_, '_>, st: &State, l: &Loop, y: OpId) -> bool
 
 /// 没展开的使用者还要整个值的，拼回去；删掉展开过的原 op 与旧块参数
 /// 返回拼回整值时新建的 0 常量
+#[inline(never)]
 fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
     let mut zeros = Vec::new();
     for (v, t, pieces) in &st.vecs {
@@ -313,6 +318,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
 }
 
 /// 剩下的 op 上布局去掉 `inst_data`（MLIR `dropInstDataOnAttrs`）
+#[inline(never)]
 fn drop_inst_data(rw: &mut Rewriter<'_, '_>, root: OpId) {
     let ops: Vec<OpId> = rw.ssa().op(root).preorder().skip(1).collect();
     let drop = |a: &Option<mlircontext::Attribute<'static>>| a.as_ref().and_then(Layout::of_attr).and_then(|l| l.drop_inst_data()).map(|l| l.attr());

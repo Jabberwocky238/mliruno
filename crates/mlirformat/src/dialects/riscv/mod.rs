@@ -826,6 +826,16 @@ pub struct Riscv<X: Xlen = Rv64> {
 impl<X: Xlen> Riscv<X> {
     /// RV32 与 RV64 共有的 op
     fn register_base(&mut self) {
+        // 分成几个 #[inline(never)] 的小函数：一百多个 op 的 register_op / asm / mc 全内联进一个函数时单个函数 64 KB（Rv32 / Rv64
+        // 各一份），拖慢 mliruno 自身的 release 编译（同 x86::simd::register）
+        self.register_base_0();
+        self.register_base_1();
+        self.register_base_2();
+        self.register_base_3();
+    }
+
+    #[inline(never)]
+    fn register_base_0(&mut self) {
         self.register_op::<Add>();
         self.register_asm::<Add>();
         self.register_mc::<Add>();
@@ -922,6 +932,10 @@ impl<X: Xlen> Riscv<X> {
         self.register_op::<Sw>();
         self.register_asm::<Sw>();
         self.register_mc::<Sw>();
+    }
+
+    #[inline(never)]
+    fn register_base_1(&mut self) {
         self.register_op::<Lui>();
         self.register_asm::<Lui>();
         self.register_mc::<Lui>();
@@ -1018,6 +1032,10 @@ impl<X: Xlen> Riscv<X> {
         self.register_op::<Fsd>();
         self.register_asm::<Fsd>();
         self.register_mc::<Fsd>();
+    }
+
+    #[inline(never)]
+    fn register_base_2(&mut self) {
         self.register_op::<FaddS>();
         self.register_asm::<FaddS>();
         self.register_mc::<FaddS>();
@@ -1114,6 +1132,10 @@ impl<X: Xlen> Riscv<X> {
         self.register_op::<FsgnjxD>();
         self.register_asm::<FsgnjxD>();
         self.register_mc::<FsgnjxD>();
+    }
+
+    #[inline(never)]
+    fn register_base_3(&mut self) {
         self.register_op::<FminD>();
         self.register_asm::<FminD>();
         self.register_mc::<FminD>();

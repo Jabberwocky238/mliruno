@@ -210,6 +210,7 @@ fn nd_tiles(rw: &mut Rewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[O
 }
 
 /// `create_nd_tdesc`：两维的换成块形状的描述符；有批维（源是 memref）时每批先 `memref.subview` 再建
+#[inline(never)]
 pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
     let Some(shape) = TensorDesc::parse(&c.tensor_desc).map(|d| d.shape) else { return false };
@@ -250,6 +251,7 @@ fn desc_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
 }
 
 /// `load_nd` 逐块读
+#[inline(never)]
 pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, l.tensor_desc), st.desc(l.tensor_desc)) else { return false };
@@ -269,6 +271,7 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
 }
 
 /// `store_nd` 逐块写
+#[inline(never)]
 pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, s.tensor_desc), st.desc(s.tensor_desc)) else { return false };
@@ -289,6 +292,7 @@ pub(super) fn store_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile
 }
 
 /// `prefetch_nd` 逐块预取
+#[inline(never)]
 pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(p) = rw.ssa().op(op).get::<xegpu::PrefetchNdOp>() else { return false };
     let (Some(shape), Some(descs)) = (desc_shape(rw, p.tensor_desc), st.desc(p.tensor_desc)) else { return false };
@@ -304,6 +308,7 @@ pub(super) fn prefetch_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 }
 
 /// `dpas` 按 `[批.., M, K, N]` 分块：每个 (批, i, j) 沿 K 累加（MLIR `UnrollDpasOp`）
+#[inline(never)]
 pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(d) = rw.ssa().op(op).get::<xegpu::DpasOp>() else { return false };
     if tile.len() < 3 {
@@ -359,6 +364,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
 }
 
 /// 逐元素 op：每块切出各向量操作数、克隆一份、拼进整值（MLIR `UnrollElementwisePattern`）
+#[inline(never)]
 pub(super) fn elementwise(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let res = rw.ssa().op(op).result(0);
     let res_ty = rw.ty_of(res);
@@ -414,6 +420,7 @@ fn kind_name(a: &Attribute<'_>) -> Option<alloc::string::String> {
 }
 
 /// `multi_reduction`：保留维逐块；每块先把归约维上的各块按 `kind` 合并，再对一块做归约（MLIR `UnrollMultiReductionOp`）
+#[inline(never)]
 pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(m) = rw.ssa().op(op).get::<vector::MultiDimReductionOp>() else { return false };
     let Some(src) = fixed_dims(&rw.ty_of(m.source)) else { return false };
@@ -471,6 +478,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
 }
 
 /// `transpose`：结果逐块，取源里对应的（按排列换位的）一块转置（MLIR `UnrollTransposePattern`）
+#[inline(never)]
 pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(t) = rw.ssa().op(op).get::<vector::TransposeOp>() else { return false };
     let Some(res) = fixed_dims(&t.result) else { return false };
@@ -500,6 +508,7 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
 }
 
 /// `broadcast`：结果逐块，标量直接广播；向量源取对应块（源里大小 1 的维取整维）再广播（MLIR `UnrollBroadcastPattern`）
+#[inline(never)]
 pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(b) = rw.ssa().op(op).get::<vector::BroadcastOp>() else { return false };
     let Some(res) = fixed_dims(&b.vector) else { return false };
@@ -561,6 +570,7 @@ fn chunk_attr(c: i64) -> Attribute<'static> {
 }
 
 /// `xegpu.load`（gather）逐块（MLIR `UnrollLoadGatherOp`）
+#[inline(never)]
 pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
     let chunk = super::super::recover::chunk(l.chunk_size.as_ref());
@@ -578,6 +588,7 @@ pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 }
 
 /// `xegpu.store`（scatter）逐块（MLIR `UnrollStoreScatterOp`）
+#[inline(never)]
 pub(super) fn store_scatter(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreScatterOp>() else { return false };
     let chunk = super::super::recover::chunk(s.chunk_size.as_ref());
@@ -605,6 +616,7 @@ fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId
 }
 
 /// `load_matrix` 逐块
+#[inline(never)]
 pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
     let Some(shape) = fixed_dims(&l.res) else { return false };
@@ -625,6 +637,7 @@ pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 }
 
 /// `store_matrix` 逐块
+#[inline(never)]
 pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
     let Some(shape) = fixed_dims(&rw.ty_of(s.data)) else { return false };
@@ -640,6 +653,7 @@ pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, 
 }
 
 /// `create_mask`：每块的各维大小为 `min(max(原大小 - 起点, 0), 块大小)`（MLIR `UnrollCreateMaskPattern`）
+#[inline(never)]
 pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<vector::CreateMaskOp>() else { return false };
     let Some(shape) = fixed_dims(&c.result) else { return false };
@@ -668,6 +682,7 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 }
 
 /// `constant_mask`：每块的各维大小静态算出（MLIR `UnrollConstantMaskPattern`）
+#[inline(never)]
 pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<vector::ConstantMaskOp>() else { return false };
     let Some(shape) = fixed_dims(&c.result) else { return false };
@@ -689,6 +704,7 @@ pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
 }
 
 /// `step`：一个块大小的 `step`，各块加上起点（MLIR `UnrollStepPattern`）
+#[inline(never)]
 pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<vector::StepOp>() else { return false };
     let Some(shape) = fixed_dims(&s.result) else { return false };
@@ -713,6 +729,7 @@ pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
 }
 
 /// `convert_layout`：标量直接用源；两边去掉 `inst_data` 后布局不同才逐块转换，否则就是源（MLIR `UnrollConvertLayoutOp`）
+#[inline(never)]
 pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
     let res = rw.ssa().op(op).result(0);
@@ -742,6 +759,7 @@ pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId
 }
 
 /// `dpas_mx` 按 `[批.., M, K, N, S]` 分块，同 `dpas`，另带两个缩放（MLIR `UnrollDpasMxOp`）
+#[inline(never)]
 pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(d) = rw.ssa().op(op).get::<xegpu::DpasMxOp>() else { return false };
     if tile.len() < 4 {
