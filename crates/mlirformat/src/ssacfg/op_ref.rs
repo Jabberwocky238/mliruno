@@ -292,7 +292,10 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         }
         match next {
             Some(n) => self.ssa.set_links(n, |l| l.prev = Some(op)),
-            None => self.ssa.block_data_mut(block).last = Some(op),
+            None => {
+                self.ssa.block_data_mut(block).last = Some(op);
+                self.ssa.cfg_changed();
+            }
         }
         self.ssa.block_data_mut(block).len += 1;
     }
@@ -308,7 +311,10 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         }
         match l.next {
             Some(n) => self.ssa.set_links(n, |x| x.prev = l.prev),
-            None => self.ssa.block_data_mut(block).last = l.prev,
+            None => {
+                self.ssa.block_data_mut(block).last = l.prev;
+                self.ssa.cfg_changed();
+            }
         }
         self.ssa.block_data_mut(block).len -= 1;
         self.ssa.set_links(op, |x| *x = Links::default());
@@ -528,7 +534,8 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         let n = &mut self.ssa.node_mut(op).op;
         *n.operands_mut() = operands;
         n.set_group_sizes(Part::Operands, st.operand_groups.iter().copied());
-        if !successors.is_empty() || !n.successors().is_empty() {
+        let cfg = !successors.is_empty() || !n.successors().is_empty();
+        if cfg {
             *n.successors_mut() = successors;
         }
         n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
@@ -544,6 +551,9 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         for (v, ty) in results.into_iter().zip(st.results) {
             let ty = ty.intern(&self.ssa.interners);
             self.ssa.value_mut(v).set_ty(ty);
+        }
+        if cfg {
+            self.ssa.cfg_changed();
         }
         Ok(())
     }
@@ -606,6 +616,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         }
         self.ssa.block_data_mut(b).preds.push(u);
         self.ssa.node_mut(op).op.successors_mut()[i] = b;
+        self.ssa.cfg_changed();
     }
 
     /// Splits the block of `op` before it: `op` and the ops after it go to a new block, right

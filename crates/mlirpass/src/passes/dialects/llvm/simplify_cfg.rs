@@ -20,7 +20,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{Def, SsaCfg};
 
 use super::super::super::conversions::case_values;
-use crate::behaviors::{uniform_block_args, DomMemo};
+use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -754,51 +754,18 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     Some((nb, Vec::new()))
 }
 
-/// `b` 是循环头：有回边进来，即某个前驱被 `b` 支配（从入口块出发、不经过 `b` 走不到它）；走太远判不了时当作是
+/// `b` 是循环头（见 [`DomFacts::loop_header`]，建支配关系时一并算好）；没有驱动给的缓存时现建一份
 fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
-    let preds: HashSet<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
-    if preds.contains(&b) {
-        return true;
-    }
-    let Some(entry) = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) else { return true };
-    if entry == b {
-        return !preds.is_empty();
-    }
-    // 有驱动给的支配关系缓存时按支配树算，结果同下面的遍历：不经过 b 从入口走得到的块 = 可达块去掉 b 的支配子树
-    // （b 不可达时就是全部可达块）；遍历超过上限返回真 ⇔ 这些块超过上限（遍历会走完它们，与次序无关）；
-    // 有前驱不在其中（不可达，或被 b 支配）→ 回边。大函数上省掉每次一遍从入口的遍历（regex parse_inner 的 instcombine）
-    if let Some(m) = memo
-        && let Some(r) = ssa.block(b).parent()
-        && let Some(f) = m.get(ssa, r)
-        && let Some(&bi) = f.index.get(&b)
-    {
-        let b_reach = f.pre[bi] != usize::MAX;
-        let size = f.reach - if b_reach { f.post[bi] - f.pre[bi] } else { 0 };
-        if size > MAX_WALK * 4 {
-            return true;
+    let Some(r) = ssa.block(b).parent() else { return true };
+    let own;
+    let memo = match memo {
+        Some(m) => m,
+        None => {
+            own = DomMemo::default();
+            &own
         }
-        let in_walk = |p: &BlockId| {
-            let Some(&pi) = f.index.get(p) else { return false };
-            f.pre[pi] != usize::MAX && !(b_reach && f.pre[bi] <= f.pre[pi] && f.pre[pi] < f.post[bi])
-        };
-        return preds.iter().any(|p| !in_walk(p));
-    }
-    // 不经过 b 从入口走得到的块
-    let mut seen: HashSet<BlockId> = HashSet::new();
-    let mut work = alloc::vec![entry];
-    while let Some(x) = work.pop() {
-        if x == b || !seen.insert(x) {
-            continue;
-        }
-        if seen.len() > MAX_WALK * 4 {
-            return true;
-        }
-        if let Some(l) = ssa.block(x).last_op() {
-            work.extend(ssa.op(l).successors().iter().copied());
-        }
-    }
-    // 有前驱走不到 → 它被 b 支配 → 那条边是回边
-    preds.iter().any(|p| !seen.contains(p))
+    };
+    memo.get(ssa, r).and_then(|f| f.loop_header(b)).unwrap_or(true)
 }
 
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向

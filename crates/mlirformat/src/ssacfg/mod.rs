@@ -82,6 +82,8 @@ pub struct SsaCfg<'a> {
     resources: Vec<Resource<'a>>,
     /// 驻留表：来自建它的 [`Context`]，fork / 借出的子 IR 共享同一份
     interners: Interners,
+    /// 控制流版本：块表、块的末尾 op、后继可能变了时加一（见 [`Self::cfg_version`]）
+    cfg_ver: u64,
 }
 
 impl fmt::Debug for SsaCfg<'_> {
@@ -100,9 +102,21 @@ impl<'a> SsaCfg<'a> {
 
     fn in_segment(segs: Arc<AtomicU32>, interners: Interners) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
-        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), root: None, resources: Vec::new(), interners };
+        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), root: None, resources: Vec::new(), interners, cfg_ver: 0 };
         s.top = s.new_block(None);
         s
+    }
+
+    /// 控制流版本：哪个 region 的块表或次序、哪个块的末尾 op、哪个 op 的后继可能变了，就比之前大（宁多不漏）。
+    /// 支配关系等只由这些决定的分析记下它，下次版本相同就照用，不必逐块核对
+    #[inline]
+    pub fn cfg_version(&self) -> u64 {
+        self.cfg_ver
+    }
+
+    #[inline]
+    fn cfg_changed(&mut self) {
+        self.cfg_ver += 1;
     }
 
     /// 驻留表（来自建它的 [`Context`]）
@@ -268,6 +282,7 @@ impl<'a> SsaCfg<'a> {
 
     /// Takes away `ops` (an op and what is in its regions, detached, its uses dropped)
     fn take_ops(&mut self, ops: &[OpId]) {
+        self.cfg_changed();
         for &o in ops {
             let n = self.ops.take(o).expect("an erased op");
             for v in n.op.results().iter().copied() {
@@ -451,8 +466,10 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    /// 只用来改块表：版本跟着变
     #[inline]
     fn region_data_mut(&mut self, r: RegionId) -> &mut RegionData {
+        self.cfg_changed();
         match self.regions.get_mut(r) {
             Some(d) => d,
             None => panic!("no region {r:?}"),
@@ -654,6 +671,7 @@ impl<'a> SsaCfg<'a> {
         child.blocks.put_many(cblocks);
         child.regions.put_many(cregions);
         let links = child.node(op).links;
+        self.cfg_changed();
         child.node_mut(op).links = Links::default();
         child.root = Some(op);
         self.lent.push((op, links));
@@ -676,6 +694,7 @@ impl<'a> SsaCfg<'a> {
             return Err(SsaError::NotLent);
         }
         let (_, links) = self.lent.remove(at);
+        self.cfg_changed();
         let SsaCfg { ops, values, mut blocks, regions, top, resources, .. } = child;
         // 顶块先取走：它的段里常就只有它，取走后整行为空，不再并进来
         blocks.take(top);

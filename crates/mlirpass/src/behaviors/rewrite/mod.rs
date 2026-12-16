@@ -114,7 +114,7 @@ pub struct Rewriter<'s, 'a> {
 
 /// 某个 region 的支配关系（块按 region 里的次序编号，只看从入口走得到的块）：先序区间 `[pre, post)`，a 支配 b ⇔
 /// `pre[a] <= pre[b] < post[a]`；不可达的块 `pre` 为 `usize::MAX`。`reach` 是从入口走得到的块数。
-/// `blocks` / `succ` / `succ_end` 记下算的时候的控制流（各块与各块终结符的后继），复用前拿来核对（见 [`DomMemo::get`]）
+/// `version` 记下算的时候 IR 的控制流版本，复用前比一下（见 [`DomMemo::get`]）
 #[derive(Debug, Clone)]
 pub(crate) struct DomFacts {
     pub(crate) region: RegionId,
@@ -123,12 +123,18 @@ pub(crate) struct DomFacts {
     pub(crate) post: Vec<usize>,
     pub(crate) reach: usize,
     blocks: Vec<BlockId>,
-    /// 各块终结符的后继依次排开；第 i 块的是 `succ[succ_end[i - 1]..succ_end[i]]`
-    succ: Vec<BlockId>,
-    succ_end: Vec<usize>,
+    /// 算的时候 IR 的控制流版本（[`SsaCfg::cfg_version`]）：版本没变就照样对
+    version: u64,
     /// 按序号的后继 / 前驱（不在本 region 的后继不算；可能有重复边）
     pub(crate) succs: Vec<Vec<usize>>,
     pub(crate) preds: Vec<Vec<usize>>,
+    /// 按序号：是循环头（见 [`Self::loop_header`]）
+    loop_heads: Vec<bool>,
+    /// debug 构建核对用：算的时候各块终结符的后继依次排开，第 i 块的是 `succ[succ_end[i - 1]..succ_end[i]]`
+    #[cfg(debug_assertions)]
+    succ: Vec<BlockId>,
+    #[cfg(debug_assertions)]
+    succ_end: Vec<usize>,
 }
 
 impl DomFacts {
@@ -173,10 +179,61 @@ impl DomFacts {
                 preds[x].push(v);
             }
         }
-        Some(DomFacts { region: r, index, pre, post, reach: t, blocks, succ, succ_end, succs, preds })
+        let mut f = DomFacts {
+            region: r,
+            index,
+            pre,
+            post,
+            reach: t,
+            blocks,
+            version: ssa.cfg_version(),
+            succs,
+            preds,
+            loop_heads: Vec::new(),
+            #[cfg(debug_assertions)]
+            succ,
+            #[cfg(debug_assertions)]
+            succ_end,
+        };
+        f.loop_heads = (0..n).map(|i| f.compute_loop_header(ssa, i)).collect();
+        Some(f)
     }
 
-    /// 控制流还与算的时候一样（块与次序、各块终结符的后继逐个相同）：支配关系只由这些定，一样就照样对
+    /// 第 `i` 块是循环头：有回边进来，即某个前驱块被它支配（从入口出发、不经过它走不到）；自环、入口块有前驱也算。
+    /// 不经过它从入口走得到的块超过 [`Self::LOOP_WALK`] 个时当作是（照原来遍历的截断，判断结果逐个相同）。
+    /// 前驱按 op 的后继用处数（不只终结符），与原来的遍历一致
+    fn compute_loop_header(&self, ssa: &SsaCfg<'_>, bi: usize) -> bool {
+        let b = self.blocks[bi];
+        let preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+        if preds.contains(&b) {
+            return true;
+        }
+        if bi == 0 {
+            return !preds.is_empty();
+        }
+        // 不经过 b 从入口走得到的块 = 可达块去掉 b 的支配子树（b 不可达时就是全部可达块）
+        let b_reach = self.pre[bi] != usize::MAX;
+        let size = self.reach - if b_reach { self.post[bi] - self.pre[bi] } else { 0 };
+        if size > Self::LOOP_WALK {
+            return true;
+        }
+        let in_walk = |p: &BlockId| {
+            let Some(&pi) = self.index.get(p) else { return false };
+            self.pre[pi] != usize::MAX && !(b_reach && self.pre[bi] <= self.pre[pi] && self.pre[pi] < self.post[bi])
+        };
+        preds.iter().any(|p| !in_walk(p))
+    }
+
+    /// 判循环头时不经过它从入口走得到的块数上限，超过就当作是
+    pub(crate) const LOOP_WALK: usize = 1024;
+
+    /// `b` 是这个 region 的循环头（见 [`Self::compute_loop_header`]）；不在这个 region 的块为 `None`
+    pub(crate) fn loop_header(&self, b: BlockId) -> Option<bool> {
+        self.index.get(&b).map(|&i| self.loop_heads[i])
+    }
+
+    /// debug 构建核对：控制流（块与次序、各块终结符的后继）与算的时候一样
+    #[cfg(debug_assertions)]
     fn matches(&self, ssa: &SsaCfg<'_>) -> bool {
         let blocks = ssa.region(self.region).blocks();
         if blocks != self.blocks.as_slice() {
@@ -208,32 +265,27 @@ impl DomFacts {
     }
 }
 
-/// 两次改动 IR 之间共用的支配关系缓存：由重写驱动持有，凡是改了 IR（规则改写成功、折叠、删 op、区域化简……）就
-/// [`DomMemo::clear`]；规则在改 IR 之前查询（规则匹配不上时不改 IR），所以查到的总是当前 IR 的。
-/// 编译速度：多数改写不动控制流，作废后下次用时先按记下的控制流逐个核对（块数 + 边数次比较，不分配），一样就接着用，
-/// 不一样才重算（原来每改一次 IR 就丢掉、下次查询重建支配树：regex parse_inner 的 instcombine 里 dom_facts / DomTree::new
-/// 合计约一成）
+/// 重写驱动持有的支配关系缓存：记下算的时候 IR 的控制流版本（[`SsaCfg::cfg_version`]），版本没变就照用，变了才重算。
+/// 编译速度：多数改写不动控制流，命中只比一个整数（原来每次改 IR 都作废、下次查询逐块核对后继，O(块数)，
+/// regex_lite 的 canonicalize 里 DomMemo::get 累计 9.4%）
 #[derive(Debug, Default)]
 pub(crate) struct DomMemo {
     slot: core::cell::RefCell<Option<DomFacts>>,
-    /// 改过 IR、还没核对过
-    stale: core::cell::Cell<bool>,
 }
 
 impl DomMemo {
-    /// IR 改过了：下次用前核对
-    pub(crate) fn clear(&self) {
-        self.stale.set(true);
-    }
-
-    /// region `r` 的支配关系：缓存的是这个 region 的、且（改过 IR 时）控制流核对一样就用，否则现算、存下
+    /// region `r` 的支配关系：缓存的是这个 region 的、且 IR 的控制流版本没变就用，否则现算、存下
     pub(crate) fn get(&self, ssa: &SsaCfg<'_>, r: RegionId) -> Option<core::cell::Ref<'_, DomFacts>> {
-        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r && (!self.stale.get() || f.matches(ssa)));
+        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r && f.version == ssa.cfg_version());
+        // 版本没变而控制流变了：有改控制流的入口漏了加版本（见 SsaCfg::cfg_version）
+        #[cfg(debug_assertions)]
+        if hit {
+            assert!(self.slot.borrow().as_ref().is_some_and(|f| f.matches(ssa)), "控制流变了而 cfg_version 没变");
+        }
         if !hit {
             let f = DomFacts::build(ssa, r)?;
             *self.slot.borrow_mut() = Some(f);
         }
-        self.stale.set(false);
         core::cell::Ref::filter_map(self.slot.borrow(), Option::as_ref).ok()
     }
 }

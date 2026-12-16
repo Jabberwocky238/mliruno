@@ -57,6 +57,7 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
         let d = self.ssa.region_data(r);
         assert!(d.parent.is_none() && d.blocks.is_empty(), "dropping a region on an op, or with blocks");
         self.ssa.regions.take(r);
+        self.ssa.cfg_changed();
     }
 
     /// A new block at the end of `r`

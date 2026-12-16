@@ -93,11 +93,15 @@ CHECKS = [
      ['(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))(\\.as_str\\(\\))?\\s*(==|!=|\\.(starts_with|ends_with|contains)\\()|match\\s+(alloc::)?(format!\\("\\{[a-z_.]*\\}"\\)|[a-z_.]+\\.to_string\\(\\))\\.as_str\\(\\)|matches!\\([^,]*(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))\\.as_str\\(\\)']),
     ("H21b", "H21 两步写法：先打印成文本，12 行内再对文本 strip_prefix / split / contains …；只许变少", ["crates/mlirpass/src"], h21b),
     ("X2", "registry.rs 每 op 无条件单态化的包装（FnSetOf 里 ::<T>，钩子常量 .is_some() 有条件的不计）；只许变少", ["crates/mlirformat/src/registry.rs"], x2),
+    ("X3", "ssacfg 以外改后继 successors_mut()：控制流只许经 SsaCfg 的接口改（它维护控制流版本 cfg_version，支配缓存靠它判断失效）；基线 0", ["crates", "exts/rustc_codegen_mliruno/src", "src"],
+     [r"\.successors_mut\(\)"]),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
 # (编号, 文件相对路径)：确认不是旧写法的命中
 ALLOW = {
+    ("X3", "crates/mlirformat/src/ssacfg/mod.rs"),  # SsaCfg 自己：建 op 时填后继，版本在插入块末尾时加
+    ("X3", "crates/mlirformat/src/ssacfg/op_ref.rs"),  # SsaCfg 自己：update / set_successor，改后继时版本加一
     ("H21", "crates/mlirpass/src/passes/transforms/riscv_sched.rs"),  # 单测里断言错误文本，不是判类型
     ("U1", "crates/mlirpass/src/passes/dialects/llvm/constraint_elim.rs"),  # Lin::konst 是线性式构造器，不是常量小工具（统筹 12-15）
     ("U1", "crates/mlirpass/src/passes/transforms/sccp.rs"),  # konst 查格里推出的常量，不是"定义它的是常量 op"
