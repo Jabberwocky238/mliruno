@@ -141,6 +141,12 @@ impl ElfSection {
         self.size
     }
 
+    /// `sh_offset`
+    #[inline]
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
     /// `sh_addralign`，原样（可能为 0）
     #[inline]
     pub fn align(&self) -> u64 {
@@ -159,6 +165,18 @@ impl ElfSymbol {
     #[inline]
     pub fn value(&self) -> u64 {
         self.value
+    }
+
+    /// `st_size`
+    #[inline]
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// `STT_*`
+    #[inline]
+    pub fn kind(&self) -> u8 {
+        self.kind
     }
 
     /// 在本文件里有定义
