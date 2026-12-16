@@ -662,6 +662,22 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 self.bytes.insert(o, (f - lo, hi - lo));
             }
         }
+        // 整块读比逐道拼还贵的字段改回逐道拼（同 LLVM 在交错访问组与逐道读之间按代价取低的）：块多、要挑的块也多时
+        // shufflevector 比逐道放还多。struct_aos（每元素 12 字节的 u32 与 u8）：u32 整块 20、u8 18，逐道拼各 16；
+        // 不改回的话 gather_pays 按整块算判成不划算，整个循环退成只交错
+        let dear: Vec<OpId> = self
+            .bytes
+            .keys()
+            .copied()
+            .filter(|&o| {
+                let w = lane_of(ssa, ssa.op(o).result(0)).map_or(0, |x| x.0);
+                let (chunks, shuffles) = self.byte_cost(o, w);
+                (chunks.div_ceil(2) + shuffles) * self.sub(w) > self.vf
+            })
+            .collect();
+        for o in dear {
+            self.bytes.remove(&o);
+        }
     }
 
     /// 字节整块读的一组：VF 道要读的 16 字节块数与一个字段要的 shufflevector 次数（[`Plan::bytes`]）
