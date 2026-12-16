@@ -81,7 +81,7 @@ pub(crate) fn tosa_const_shape(rw: &mut Rewriter<'_, '_>, values: &[i64], before
     let ty = Type::tensor(&[values.len() as i64], Type::Index);
     let k = Const { ty, values: values.iter().map(|&v| Scalar::Int(mlircontext::ApInt::new(64, i128::from(v)))).collect(), elements: true };
     let values_attr = if values.len() > 1 && values.iter().all(|&v| v == values[0]) { Const::splat(k.at(0), k.ty.clone()) } else { k };
-    let op = tosa::ConstShapeOp { values: Attribute::from(values_attr).into_static(), output: shape_type(values.len()), ..Default::default() };
+    let op = tosa::ConstShapeOp { values: Attribute::from(values_attr).into_static(), output: rw.ssa().interners().legacy_ty(&shape_type(values.len())), ..Default::default() };
     rw.create_value(&op, before)
 }
 

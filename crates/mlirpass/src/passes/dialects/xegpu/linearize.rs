@@ -313,10 +313,11 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         return true;
     }
     if let Some(p) = op.get::<ub::PoisonOp>() {
-        if !linearizable(&p.result) {
+        if !linearizable(rw.ssa().interners().legacy_type(p.result)) {
             return false;
         }
-        let lin = rw.create_value(&ub::PoisonOp { result: flat(&p.result), ..p.clone() }, o);
+        let h_result = rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(p.result)));
+        let lin = rw.create_value(&ub::PoisonOp { result: h_result, ..p.clone() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -440,7 +441,8 @@ fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueI
     for k in 0..8 {
         out[k + 8] = sh(rw, u[k], u[k + 8], shuffle_128x4(0xdd));
     }
-    let mut res = rw.create_value(&ub::PoisonOp { result: src_ty.clone(), ..Default::default() }, op);
+    let h_result = rw.ssa().interners().legacy_ty(&src_ty);
+    let mut res = rw.create_value(&ub::PoisonOp { result: h_result, ..Default::default() }, op);
     for (i, v) in out.into_iter().enumerate() {
         res = rw.create_value(&vector::InsertOp { value_to_store: v, dest: res, static_position: Attribute::dense_i64(&[i as i64]), result: rw.ssa().interners().legacy_ty(&src_ty), ..Default::default() }, op);
     }

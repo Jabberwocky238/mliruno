@@ -238,9 +238,9 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         } else if let Some(c) = ssa.value(v).defining::<arith::Constant>() {
             (c.value, c.result)
         } else if let Some(c) = ssa.value(v).defining::<index::ConstantOp>() {
-            (c.value, c.result)
+            (c.value, ssa.interners().legacy_type(c.result).clone())
         } else if let Some(c) = ssa.value(v).defining::<index::BoolConstantOp>() {
-            (c.value, c.result)
+            (c.value, ssa.interners().legacy_type(c.result).clone())
         } else {
             return None;
         };

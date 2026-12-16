@@ -9,7 +9,7 @@ use super::*;
 pub struct BoolConstantOp {
     pub value: Attribute<'static>,
     #[dtype(is = i1)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `index::BoolConstantOp::getAsmResultNames`：`%true` / `%false`

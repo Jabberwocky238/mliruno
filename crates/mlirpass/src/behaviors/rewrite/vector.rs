@@ -476,7 +476,8 @@ impl<'a> Rule<'a> for FoldUnusedShuffleOperand {
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = r.mask.ints() else { return false };
         if mask.iter().all(|&m| m == -1) {
-            rw.replace_with(op, &ub::PoisonOp { result: rw.ssa().interners().legacy_type(r.vector).clone(), ..Default::default() });
+            let h_result = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.vector));
+            rw.replace_with(op, &ub::PoisonOp { result: h_result, ..Default::default() });
             return true;
         }
         let n1 = rw.ssa().value(r.v1).ty().dims().map_or(1, |d| d.first().copied().unwrap_or(1));
@@ -487,7 +488,8 @@ impl<'a> Rule<'a> for FoldUnusedShuffleOperand {
                 continue;
             }
             let ty = rw.ssa().value(v).ty().clone().into_static();
-            let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, op);
+            let h_result = rw.ssa().interners().legacy_ty(&ty);
+            let p = rw.create(&ub::PoisonOp { result: h_result, ..Default::default() }, op);
             let p = rw.ssa().op(p).result(0);
             rw.set_operand(op, i, p);
             return true;

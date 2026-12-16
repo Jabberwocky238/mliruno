@@ -226,7 +226,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             return *v;
         }
         let at = At::Start(self.front());
-        let v = self.b.value(&ub::PoisonOp { result: ty.clone(), ..Default::default() }, at);
+        let h_result = self.b.ssa.interners().legacy_ty(&ty);
+        let v = self.b.value(&ub::PoisonOp { result: h_result, ..Default::default() }, at);
         self.undef.push((ty, v));
         v
     }
@@ -572,7 +573,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         } else {
             // 没有出口：造一个不可达的 `func.return`（结果都是 poison），并入返回出口
             // poison 就地建在出口块里（上游直接调接口的 `getUndefValue`，不走入口处的缓存）
-            let ops: Vec<ValueId> = self.results.iter().map(|t| self.b.value(&ub::PoisonOp { result: t.clone(), ..Default::default() }, At::End(exit))).collect();
+            let ops: Vec<ValueId> = self.results.iter().map(|t| { let result = self.b.ssa.interners().legacy_ty(t); self.b.value(&ub::PoisonOp { result, ..Default::default() }, At::End(exit)) }).collect();
             let ret = self.b.op(&func::Return { operands: ops, ..Default::default() }, At::End(exit));
             self.combine_exit(ret);
         }

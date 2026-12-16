@@ -903,21 +903,21 @@ fn is_elements(value: &Attribute<'_>) -> bool {
 }
 
 impl<'a> Materialize<'a> for tosa::ConstShapeOp {
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(ty);
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(h);
         if !is_shape_type(ty) || !is_elements(value) {
             return None;
         }
-        Some(Self { values: value.clone(), output: ty.clone(), ..Default::default() })
+        Some(Self { values: value.clone(), output: h, ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for tosa::ConstOp {
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(ty);
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(h);
         if is_shape_type(ty) || !is_elements(value) {
             return None;
         }
-        Some(Self { values: value.clone(), output: ty.clone(), ..Default::default() })
+        Some(Self { values: value.clone(), output: h, ..Default::default() })
     }
 }

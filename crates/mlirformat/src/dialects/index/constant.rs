@@ -10,7 +10,7 @@ pub struct ConstantOp {
     #[attr(int = "index")]
     pub value: Attribute<'static>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `index::ConstantOp::getAsmResultNames`：`%idx<值>`

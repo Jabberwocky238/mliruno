@@ -199,7 +199,7 @@ struct Constant(LlvmTypes);
 impl<'a> Rule<'a> for Constant {
     type Root = complex::ConstantOp;
     fn rewrite(&self, r: &complex::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: self.0.convert(&r.complex), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: self.0.convert(rw.ssa().interners().legacy_type(r.complex)), ..Default::default() })
     }
 }
 

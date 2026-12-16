@@ -71,7 +71,7 @@ fn splat_const(rw: &mut Rewriter<'_, '_>, shape: &[i64], elem: &Type<'static>, a
         _ => return None,
     };
     let values = Attribute::from(Const::splat(s, Type::tensor(shape, attr_elem.clone()))).into_static();
-    Some(rw.create_value(&tosa::ConstOp { values, output: rw.ssa().interners().legacy_type(rw.ssa().interners().legacy_ty(&Type::tensor(shape, elem.clone()))).clone(), ..Default::default() }, before))
+    Some(rw.create_value(&tosa::ConstOp { values, output: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(rw.ssa().interners().legacy_ty(&Type::tensor(shape, elem.clone())))), ..Default::default() }, before))
 }
 
 /// 一元素的填充值常量（`createPadConstTensor`）：类型取 `src` 的元素类型，值用其存储类型

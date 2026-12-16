@@ -28,14 +28,13 @@ impl<'a> Fold<'a> for ub::PoisonOp {
 
 impl<'a> Materialize<'a> for ub::PoisonOp {
     /// 只物化 poison；`#ub.poison` 是缺省值，不写出来
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(ty);
+    fn materialize(_: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
         if !value.is_poison() {
             return None;
         }
         Some(Self {
             value: (*value != poison()).then(|| value.clone()),
-            result: ty.clone(),
+            result: ty,
             ..Default::default()
         })
     }

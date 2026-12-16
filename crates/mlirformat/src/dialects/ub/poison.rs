@@ -10,5 +10,5 @@ use super::*;
 pub struct PoisonOp {
     #[attr(default = "#ub.poison")]
     pub value: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

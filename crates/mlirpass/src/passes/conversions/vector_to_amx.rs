@@ -327,7 +327,8 @@ impl<'a> Rule<'a> for ContractionToAmx {
         let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
-        let pad = e.rw.create_value(&ub::PoisonOp { result: elem.clone(), ..Default::default() }, op);
+        let h1 = e.rw.ssa().interners().legacy_ty(&elem);
+        let pad = e.rw.create_value(&ub::PoisonOp { result: h1, ..Default::default() }, op);
         let id = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0), AffineExpr::Dim(1)] };
         let r = vector::TransferReadOp {
             base: buf,

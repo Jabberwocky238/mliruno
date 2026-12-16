@@ -50,7 +50,8 @@ impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
     }
 
     pub(super) fn poison(&mut self) -> ValueId {
-        let o = self.rw.create(&ub::PoisonOp { result: self.ty.clone(), ..Default::default() }, self.before);
+        let h_result = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let o = self.rw.create(&ub::PoisonOp { result: h_result, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
     }
 

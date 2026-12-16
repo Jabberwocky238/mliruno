@@ -2193,7 +2193,7 @@ impl<'a> Select<'a> for index::ConstantOp {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: self.result.clone(), ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value.clone(), res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -2202,7 +2202,7 @@ impl<'a> Select<'a> for index::BoolConstantOp {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: self.result.clone(), ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value.clone(), res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
     }
 }
 

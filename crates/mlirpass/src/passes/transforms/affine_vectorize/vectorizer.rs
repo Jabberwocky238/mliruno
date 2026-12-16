@@ -312,7 +312,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let elem = mty.element_type().owned();
         let vty = self.vec_type(&elem);
         let in_bounds = self.in_bounds(&perm, &mty);
-        let padding = self.put_value(&ub::PoisonOp { result: elem, ..Default::default() });
+        let padding = self.put_value(&ub::PoisonOp { result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() });
         let n = self.put(&vector::TransferReadOp { base: l.memref, indices, padding, permutation_map: Attribute::from(&perm), in_bounds, vector: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
         self.register_op(o, n);
         true

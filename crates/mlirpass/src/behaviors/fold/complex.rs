@@ -65,14 +65,14 @@ impl<'a> Fold<'a> for complex::ConstantOp {
 
 impl<'a> Materialize<'a> for complex::ConstantOp {
     /// `isBuildableWith`：类型是 complex，值是两个元素的数组，元素类型都是 complex 的元素类型
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(ty);
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(h);
         let Type::Complex(elem) = ty else { return None };
         let Attribute::Array(parts) = value else { return None };
         let elem = (**elem).clone().into_static();
         (parts.len() == 2 && parts.iter().all(|p| part_type(p).as_ref() == Some(&elem))).then(|| Self {
             value: value.clone(),
-            complex: ty.clone(),
+            complex: h,
             ..Default::default()
         })
     }

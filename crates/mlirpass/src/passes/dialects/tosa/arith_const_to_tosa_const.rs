@@ -63,6 +63,6 @@ impl<'a> Rule<'a> for ArithConstantToTosaConst {
         if *ty != r.result {
             return false;
         }
-        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: rw.ssa().interners().legacy_type(rw.ssa().interners().legacy_ty(&r.result)).clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(rw.ssa().interners().legacy_ty(&r.result))), ..Default::default() })
     }
 }

@@ -106,7 +106,7 @@ fn insert(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], at:
 }
 
 fn poison(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, at: OpId) -> ValueId {
-    value(rw, &ub::PoisonOp { result: ty.clone(), ..Default::default() }, at)
+    value(rw, &ub::PoisonOp { result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, at)
 }
 
 fn broadcast(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, source: ValueId, at: OpId) -> ValueId {

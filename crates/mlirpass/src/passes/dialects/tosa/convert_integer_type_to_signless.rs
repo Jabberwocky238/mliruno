@@ -52,7 +52,7 @@ impl Pass for TosaConvertIntegerTypeToSignless {
                 let _ = ssa.op_mut(op).update(&func::FuncOp { function_type, ..f });
             }
             if let Some(c) = ssa.op(op).get::<tosa::ConstOp>()
-                && let Some(ty) = signless(&c.output)
+                && let Some(ty) = signless(ssa.interners().legacy_type(c.output))
             {
                 let values = match Const::elements_attr(&c.values) {
                     Some(k) => match signless(&k.ty) {
@@ -61,7 +61,8 @@ impl Pass for TosaConvertIntegerTypeToSignless {
                     },
                     None => c.values.clone(),
                 };
-                let _ = ssa.op_mut(op).update(&tosa::ConstOp { values, output: ty, ..c });
+                let h1 = ssa.interners().legacy_ty(&ty);
+                let _ = ssa.op_mut(op).update(&tosa::ConstOp { values, output: h1, ..c });
             }
             let mut values: Vec<_> = ssa.op(op).results().to_vec();
             for &r in ssa.op(op).regions() {

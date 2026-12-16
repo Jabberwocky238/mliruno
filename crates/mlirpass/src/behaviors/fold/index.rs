@@ -476,15 +476,15 @@ impl<'a> Fold<'a> for index::CmpOp {
 
 impl<'a> Materialize<'a> for index::BoolConstantOp {
     /// 只物化 `i1` 的布尔值
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(ty);
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(h);
         let Attribute::Bool(_) = value else { return None };
         if !matches!(ty, Type::Integer { width: 1, .. }) {
             return None;
         }
         Some(Self {
             value: value.clone(),
-            result: ty.clone(),
+            result: h,
             ..Default::default()
         })
     }
@@ -492,14 +492,14 @@ impl<'a> Materialize<'a> for index::BoolConstantOp {
 
 impl<'a> Materialize<'a> for index::ConstantOp {
     /// 只物化 `index` 类型的整数
-    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
-        let ty = ssa.interners().legacy_type(ty);
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, h: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(h);
         if !matches!(value, Attribute::Int { ty: Some(Type::Index), .. }) || !matches!(ty, Type::Index) {
             return None;
         }
         Some(Self {
             value: value.clone(),
-            result: Type::Index,
+            result: h,
             ..Default::default()
         })
     }

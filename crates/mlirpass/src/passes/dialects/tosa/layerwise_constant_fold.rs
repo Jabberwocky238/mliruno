@@ -72,7 +72,7 @@ fn dense(ty: &Type<'static>, values: Vec<Scalar>) -> Const<'static> {
 
 /// 新建 `tosa.const` 替换 `op`
 fn replace_with_const(rw: &mut Rewriter<'_, '_>, op: OpId, value: Const<'static>, ty: Type<'static>) -> bool {
-    rw.replace_with(op, &tosa::ConstOp { values: Attribute::from(value), output: ty, ..Default::default() })
+    rw.replace_with(op, &tosa::ConstOp { values: Attribute::from(value), output: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
 }
 
 fn one_use(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
