@@ -1974,6 +1974,8 @@ llvm.func @f(%n: i64, %c: i1) {
         assert!(!got.contains("llvm.mlir.zero"), "{got}");
     }
 
+    /// 跳转线程（FoldCondBranchOnValueKnownInPredecessor）：c 为假时汇合块的条件已知为真（常量 1 截成 i1），c 为真时是
+    /// trunc (zext d) = d；两条去向又共用出口，合成一个分支：只有 c && !d 时返回 y（同 LLVM FoldBranchToCommonDest）
     #[test]
     fn thread_known_condition() {
         let src = r#"llvm.func @f(%c: i1, %d: i1, %x: i64, %y: i64) -> i64 {
@@ -1992,12 +1994,13 @@ llvm.func @f(%n: i64, %c: i1) {
 }
 "#;
         let want = r#"llvm.func @f(%arg0: i1, %arg1: i1, %arg2: i64, %arg3: i64) -> i64 {
-  llvm.cond_br %arg0, ^bb1, ^bb2
+  %0 = llvm.mlir.constant(true) : i1
+  %1 = llvm.xor %arg1, %0 : i1
+  %2 = llvm.and %arg0, %1 : i1
+  llvm.cond_br %2, ^bb2, ^bb1
 ^bb1:  // pred: ^bb0
-  llvm.cond_br %arg1, ^bb2, ^bb3
-^bb2:  // 2 preds: ^bb0, ^bb1
   llvm.return %arg2 : i64
-^bb3:  // pred: ^bb1
+^bb2:  // pred: ^bb0
   llvm.return %arg3 : i64
 }
 "#;
