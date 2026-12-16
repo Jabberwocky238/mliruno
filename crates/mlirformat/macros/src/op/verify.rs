@@ -193,7 +193,9 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                         return Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`")));
                     }
                 }
-                stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(&self.#fields,)*)).map_err(::core::convert::Into::<::mliruno::format::VerifyMsg>::into)?;));
+                // 存句柄的结果字段经驻留表取出 `&Type` 再交给约束
+                let args: Vec<TokenStream> = fields.iter().map(|id| s.by_ident(id).map_or_else(|| quote!(&self.#id), |f| f.type_ref(quote!(self.#id)))).collect();
+                stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(#args,)*)).map_err(::core::convert::Into::<::mliruno::format::VerifyMsg>::into)?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {
                 let no_terminator = items.iter().any(|(t, _, a)| a.is_none() && t == "NoTerminator");

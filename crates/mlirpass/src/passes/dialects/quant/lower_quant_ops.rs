@@ -445,11 +445,13 @@ impl<'a> Lower<'_, '_, 'a> {
         let res_ty = self.ty(result);
         if self.quantize {
             let Some(r) = self.quantized(&q, input) else { return false };
-            let s = self.val(&quant::StorageCastOp { input: r, result: res_ty, ..Default::default() });
+            let result = self.rw.ssa().interners().legacy_ty(&res_ty);
+            let s = self.val(&quant::StorageCastOp { input: r, result, ..Default::default() });
             self.rw.replace(o, &[s]);
         } else {
             let st = with_elem(&qty, &q.storage());
-            let stored = self.val(&quant::StorageCastOp { input, result: st, ..Default::default() });
+            let result = self.rw.ssa().interners().legacy_ty(&st);
+            let stored = self.val(&quant::StorageCastOp { input, result, ..Default::default() });
             let Some(r) = self.quantized(&q, stored) else { return false };
             self.rw.replace(o, &[r]);
         }
