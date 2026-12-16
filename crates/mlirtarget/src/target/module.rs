@@ -8,10 +8,10 @@ use mlirformat::{Dialects, SsaCfg};
 /// 一个模块的输入：方言、上下文、IR 与模块体（模块的块，或 `ssa.top()`）
 #[derive(Clone, Copy)]
 pub struct Module<'i, 'a> {
-    pub dialects: &'i Dialects,
-    pub ctx: &'i Context,
-    pub ssa: &'i SsaCfg<'a>,
-    pub body: BlockId,
+    pub(crate) dialects: &'i Dialects,
+    pub(crate) ctx: &'i Context,
+    pub(crate) ssa: &'i SsaCfg<'a>,
+    pub(crate) body: BlockId,
 }
 
 impl<'i, 'a> Module<'i, 'a> {

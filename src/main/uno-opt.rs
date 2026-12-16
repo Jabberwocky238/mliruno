@@ -1768,7 +1768,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
 /// 管线跑完的 IR 写成机器码：顶层的 `builtin.module` 先拆平，再经 `ElfObject`（`.o`）或 `AsmText`（`.s`）写进内存
 fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
     flatten_modules(ssa);
-    let module = Module { dialects, ctx, ssa, body: ssa.top() };
+    let module = Module::new(dialects, ctx, ssa, ssa.top());
     let mut out = Memory::new();
     let r = match emit {
         Emit::Object => ElfObject::new(machine.writer(), &ObjectBuilder::new(), module).emit(&mut out, exec),
