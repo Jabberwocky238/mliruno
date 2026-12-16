@@ -35,7 +35,8 @@ mod target;
 
 use std::any::Any;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
 use rustc_codegen_ssa::back::write::produce_final_output_artifacts;
 use rustc_codegen_ssa::traits::CodegenBackend;
@@ -159,48 +160,94 @@ impl CodegenBackend for MlirunoBackend {
         };
         // 两段重叠：本线程（rustc 多线程模式下是 rustc 的线程池）用 `TyCtxt` 逐个生成 CGU 文本，生成一个就交出一个；
         // 同时 `exec.threads()` 个消费线程取走文本，做读入 → pass → 发射（不碰 `TyCtxt`，内部用同一个池）。
-        // 同时在做的 CGU 至多这么多个；结果带着 CGU 的序号，最后按序号排好再报错、收集
-        let (tx, rx) = mpsc::channel::<Job>();
-        let rx = Mutex::new(rx);
-        let done = Mutex::new(Vec::new());
+        // 同时在做的 CGU 至多这么多个；结果带着 CGU 的序号，最后按序号排好再报错、收集。
+        // 不用锁（只用原子量）：每个任务一个槽，生成端按序号放进去（没有文本的 CGU 放 None），消费线程用 fetch_add 依次领序号，
+        // 槽还空就让出 CPU 等；结果留在各消费线程自己的 Vec 里，join 时取回
+        let allocator_kind = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx).filter(|_| machine.is_some());
+        let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
+        let n_jobs = units.len() + usize::from(allocator_kind.is_some());
+        let slots: Vec<AtomicPtr<Option<Job>>> = (0..n_jobs).map(|_| AtomicPtr::new(core::ptr::null_mut())).collect();
+        let next = AtomicUsize::new(0);
+        // 生成端结束（含 panic）：之后还空的槽当作没有任务，消费线程不再等
+        let produced = AtomicBool::new(false);
+        let put = |idx: usize, j: Option<Job>| {
+            let old = slots[idx].swap(Box::into_raw(Box::new(j)), Ordering::Release);
+            debug_assert!(old.is_null(), "一个序号只放一次");
+        };
+        let mut done: Vec<(Job, Result<(), String>)> = Vec::new();
         std::thread::scope(|s| {
+            let mut handles = Vec::new();
             for _ in 0..exec.threads() {
-                let (rx, done, exec, machine) = (&rx, &done, &exec, machine.as_ref());
+                let (slots, next, produced, exec, machine) = (&slots, &next, &produced, &exec, machine.as_ref());
                 // 栈留大（只占虚拟地址）：读入、pass 在大函数、深嵌套的 IR 上有递归，缺省的 2 MiB 会溢出（macOS 上表现为 SIGBUS）
-                std::thread::Builder::new()
+                let h = std::thread::Builder::new()
                     .stack_size(CONSUMER_STACK)
                     .spawn_scoped(s, move || {
-                        loop {
-                            let Ok(job) = rx.lock().map_err(drop).and_then(|r| r.recv().map_err(drop)) else { break };
-                            let result = job.run(machine, exec, own_sections);
-                            if let Ok(mut d) = done.lock() {
-                                d.push((job, result));
+                        let mut out = Vec::new();
+                        while let Some(slot) = slots.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            let mut spins = 0u32;
+                            let p = loop {
+                                let p = slot.swap(core::ptr::null_mut(), Ordering::Acquire);
+                                if !p.is_null() || produced.load(Ordering::Acquire) {
+                                    break p;
+                                }
+                                spins += 1;
+                                if spins < 64 {
+                                    std::thread::yield_now();
+                                } else {
+                                    std::thread::sleep(std::time::Duration::from_micros(200));
+                                }
+                            };
+                            if p.is_null() {
+                                continue;
+                            }
+                            // SAFETY: p 由 `put` 的 Box::into_raw 得来；swap 换成空指针，只有这一个线程拿到它
+                            let job = *unsafe { Box::from_raw(p) };
+                            if let Some(job) = job {
+                                let result = job.run(machine, exec, own_sections);
+                                out.push((job, result));
                             }
                         }
+                        out
                     })
                     .expect("起消费线程");
+                handles.push(h);
             }
-            let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
-            // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
-            let sender = IntoDynSyncSend(&tx);
-            // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
-            let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
-            par_for_each_in(&units[..], |&(idx, cgu)| {
-                if let Some(text) = module::codegen_cgu(tcx, cgu.name(), unwind) {
-                    let _ = sender.send(job(idx, cgu.name().to_string(), ModuleKind::Regular, text));
-                }
-            });
-            if let Some(kind) = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx)
-                && machine.is_some()
             {
-                // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
-                let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
-                let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-                let _ = tx.send(job(units.len(), name, ModuleKind::Allocator, allocator::module_text(tcx, &methods)));
+                /// 生成端结束时（正常或 panic）置位
+                struct Produced<'p>(&'p AtomicBool);
+                impl Drop for Produced<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(true, Ordering::Release);
+                    }
+                }
+                let _produced = Produced(&produced);
+                // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
+                let put_ = IntoDynSyncSend(&put);
+                // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
+                let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
+                par_for_each_in(&units[..], |&(idx, cgu)| {
+                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind).map(|text| job(idx, cgu.name().to_string(), ModuleKind::Regular, text)));
+                });
+                if let Some(kind) = allocator_kind {
+                    // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
+                    let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
+                    let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
+                    put(units.len(), Some(job(units.len(), name, ModuleKind::Allocator, allocator::module_text(tcx, &methods))));
+                }
             }
-            drop(tx);
+            for h in handles {
+                done.extend(h.join().expect("消费线程"));
+            }
         });
-        let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+        // 万一有没领走的（不会发生）：释放
+        for slot in &slots {
+            let p = slot.swap(core::ptr::null_mut(), Ordering::Acquire);
+            if !p.is_null() {
+                // SAFETY: 同上，由 Box::into_raw 得来且只取一次
+                drop(unsafe { Box::from_raw(p) });
+            }
+        }
         done.sort_by_key(|(job, _)| job.idx);
         let mut modules = Vec::new();
         let mut allocator_module = None;
