@@ -376,6 +376,17 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 let new_at_old = live_at(from_vreg, self.cfginfo.block_entry[to_block.index()]);
                 self.ctx.output.coalesce[4] += u32::from(old_at_new);
                 self.ctx.output.coalesce[5] += u32::from(new_at_old);
+                // 这一对 vreg 自己的区间不相交：冲突来自先合进两边 bundle 的别的成员（组间冲突）
+                let pair = self.vregs[from_vreg].ranges.iter().any(|a| self.vregs[to_vreg].ranges.iter().any(|b| a.range.overlaps(&b.range)));
+                if !pair {
+                    self.ctx.output.coalesce[6] += 1;
+                    // 实参的 bundle 里已有同一个块（to_block）的另一个块参数
+                    let sibling = self.bundles[from_bundle].ranges.iter().any(|e| {
+                        let w = self.ranges[e.index].vreg;
+                        w != to_vreg && self.vregs[w].blockparam == to_block
+                    });
+                    self.ctx.output.coalesce[7] += u32::from(sibling);
+                }
             }
         }
 

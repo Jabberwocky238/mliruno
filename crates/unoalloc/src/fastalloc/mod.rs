@@ -1678,6 +1678,6 @@ pub fn run<F: Function, M: Machine>(
         allocs: env.allocs.allocs,
         inst_alloc_offsets: env.allocs.inst_alloc_offsets,
         num_spillslots: env.state.stack.num_spillslots as usize,
-        coalesce: [0; 6],
+        coalesce: [0; 8],
     })
 }
