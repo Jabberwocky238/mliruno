@@ -51,46 +51,8 @@ const INLINE_COPY_BYTES: u64 = 64;
 /// 常量长度 `len` 的小复制：全部先读再全部写（重叠的 memmove 也对），替换 `op`；不是小常量返回 `false`
 fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
     let Some(n) = e.rw().ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
-    // 验证中（MLIRUNO_EXP_COPYQ）：16..=128 字节按 16 字节读写（aarch64 的 ldr / str q，同 llc 的 MaxStoresPerMemcpy = 16、
-    // 用 q 寄存器）；不是 16 的倍数时最后一块从 `n - 16` 处、与前一块重叠。regex PikeVM::search 的 mem::swap(96 字节)
-    let q = e.exp().copyq;
-    let limit = if q { 2 * INLINE_COPY_BYTES } else { INLINE_COPY_BYTES };
-    if n == 0 || n > limit || volatile.as_bool() != Some(false) {
+    if n == 0 || n > INLINE_COPY_BYTES || volatile.as_bool() != Some(false) {
         return false;
-    }
-    if q && n >= 16 {
-        let mut offs: alloc::vec::Vec<i32> = (0..n / 16).map(|i| (i * 16) as i32).collect();
-        if n % 16 != 0 {
-            offs.push((n - 16) as i32);
-        }
-        if let (Some(s), Some(d)) = (e.get(src), e.get(dst)) {
-            let mut words = alloc::vec::Vec::with_capacity(offs.len());
-            let mut ok = true;
-            for &o in &offs {
-                match E::narrow_kind(16) {
-                    Some(k) => {
-                        let a = e.addr_imm(s, o);
-                        words.push(e.load(k, &a, false));
-                    }
-                    None => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if ok {
-                let k = E::narrow_kind(16).expect("读得了就写得了");
-                for (&o, v) in offs.iter().zip(words) {
-                    let a = e.addr_imm(d, o);
-                    e.store(k, &a, v);
-                }
-                e.rw().erase(op);
-                return true;
-            }
-        }
-        if n > INLINE_COPY_BYTES {
-            return false;
-        }
     }
     // 不到 8 字节（试验开关，验证中，默认关）：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个
     // 从 `n - 宽度` 处读写、与第一个重叠（同 LLVM；json 里 6 字节的 `memcpy` 调用一次 7.7M 条）
