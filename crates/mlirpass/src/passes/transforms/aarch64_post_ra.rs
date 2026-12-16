@@ -23,11 +23,10 @@ pub struct Aarch64PostRa {
     fl: Flags,
 }
 
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / COPYCHAIN / LDPSKIP / QPOST
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPSKIP / QPOST
 #[derive(Clone, Copy)]
 struct Flags {
     deadslot: bool,
-    copychain: bool,
     ldpskip: bool,
     qpost: bool,
 }
@@ -35,7 +34,7 @@ struct Flags {
 impl Default for Aarch64PostRa {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), copychain: on("MLIRUNO_EXP_COPYCHAIN"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
     }
 }
 
@@ -60,11 +59,7 @@ impl Pass for Aarch64PostRa {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31, self.fl.copychain);
-            // COPYCHAIN：再做一遍：第一遍删掉的死拷贝（`x22 ← x11` 紧接着被 `x22 ← x26` 盖掉）之后，`x26 ← x22; x22 ← x26` 才认得出
-            if self.fl.copychain {
-                machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31, true);
-            }
+            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31);
         }
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };

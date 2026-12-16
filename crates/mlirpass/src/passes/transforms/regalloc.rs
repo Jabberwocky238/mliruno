@@ -472,9 +472,6 @@ pub(super) struct Exp {
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
-    /// `MLIRUNO_EXP_REMATDEPTH`：重算（常量 [`Func::remat`]、`base + 常量` [`Func::remat_offsets`]）不放进比原定义更深的
-    /// 循环（同 LLVM）：那里的用处照用原值；不含调用的循环在唯一进入前驱里算一份（前驱不比原定义深时）
-    remat_depth: bool,
     /// `MLIRUNO_EXP_EDGESINK`：只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]；ryu 写数字环里新指针
     /// x8 = x1 - 4 先于用旧 x1 的 sturh 算，新旧同时活着要拷贝）
     edge_arg_sink: bool,
@@ -497,7 +494,6 @@ impl Exp {
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
-            remat_depth: on("MLIRUNO_EXP_REMATDEPTH"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
         }
     }
@@ -700,24 +696,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 各自然循环的（头，块）：同一个头的每条回边各算一个（`Loop::latch_body`，循环识别与 llvm 层共用 [`loops`]）
-    /// 各块的循环层数：含它的自然循环（同一个头的回边合并）个数（[`Exp::remat_depth`]；关着时为空）
-    fn loop_depths(&self) -> BTreeMap<BlockId, u32> {
-        let mut depth: BTreeMap<BlockId, u32> = BTreeMap::new();
-        if !self.exp.remat_depth {
-            return depth;
-        }
-        let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-        for (h, l) in self.natural_loops() {
-            by_head.entry(h).or_default().extend(l);
-        }
-        for l in by_head.into_values() {
-            for b in l {
-                *depth.entry(b).or_default() += 1;
-            }
-        }
-        depth
-    }
-
     fn natural_loops(&self) -> Vec<(BlockId, BTreeSet<BlockId>)> {
         let Some(cfg) = Cfg::new(self.ssa(), self.region) else { return Vec::new() };
         let mut out = Vec::new();
@@ -1349,8 +1327,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
             })
             .collect();
-        let depth = self.loop_depths();
-        let depth_of = |b: Option<BlockId>| b.and_then(|b| depth.get(&b).copied()).unwrap_or(0);
         for d in roots {
             let v = self.ssa().op(d).result(0);
             let home = self.ssa().op(d).parent_block();
@@ -1366,10 +1342,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             for &b in &blocks {
                 let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
                 if !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
-                    continue;
-                }
-                // 比原定义深的循环里不重算，照用原值
-                if self.exp.remat_depth && depth_of(Some(b)) > depth_of(home) {
                     continue;
                 }
                 // 块入口时 `v` 能不能直接用：本块（`d` 之后才有）或从不经过调用
@@ -1569,9 +1541,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             .collect();
         // 不含调用的循环（同一个头的回边合并）：（头，块，唯一进入前驱）
         let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
-        let depth = self.loop_depths();
-        let depth_of = |b: Option<BlockId>| b.and_then(|b| depth.get(&b).copied()).unwrap_or(0);
-        if self.exp.remat_off_loop || self.exp.remat_loop2 || self.exp.remat_depth {
+        if self.exp.remat_off_loop || self.exp.remat_loop2 {
             let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
             for (h, l) in self.natural_loops() {
                 by_head.entry(h).or_default().extend(l);
@@ -1612,9 +1582,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 skip.extend(l.iter().copied());
                 let Some(p) = *pre else { continue };
-                if self.exp.remat_depth && depth_of(Some(p)) > depth_of(home) {
-                    continue;
-                }
                 if !self.exp.remat_loop2 && !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
                     continue;
                 }
@@ -1637,10 +1604,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             for &b in &blocks {
                 if Some(b) == home || skip.contains(&b) || !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
-                    continue;
-                }
-                // 比原定义深的循环里不重算，照用原值
-                if self.exp.remat_depth && depth_of(Some(b)) > depth_of(home) {
                     continue;
                 }
                 let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
