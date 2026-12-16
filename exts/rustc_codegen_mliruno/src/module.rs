@@ -41,7 +41,8 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &Th
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
     // R39：先试按函数直接建 op（fnbuild），有没覆盖的构造再整个函数走文本翻译；两个开关建 CGU 时读一次
-    let exp = std::env::var_os("MLIRUNO_EXP_INDNOALIAS").is_some() || std::env::var_os("MLIRUNO_EXP_MOVEARG").is_some();
+    let indnoalias = std::env::var_os("MLIRUNO_EXP_INDNOALIAS").is_some();
+    let move_arg = std::env::var_os("MLIRUNO_EXP_MOVEARG").is_some();
     let stats = std::env::var_os("MLIRUNO_R39_STATS").is_some();
     let fns = Built::new();
     let fns_ = IntoDynSyncSend(&fns);
@@ -53,7 +54,7 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &Th
         let sym = tcx.symbol_name(instance).name.to_string();
         let internal = data.linkage == Linkage::Internal;
         let mut local = Unit::local(cx);
-        if let Ok(ssa) = fnbuild::translate(cx, fns_.ctx(), instance, &mut local, &sym, internal, unwind, exp) {
+        if let Ok(ssa) = fnbuild::translate(cx, fns_.ctx(), instance, &mut local, &sym, internal, unwind, indnoalias, move_arg) {
             return Some((sym, Ok((Body::Ops(IntoDynSyncSend(ssa)), local))));
         }
         let mut local = Unit::local(cx);

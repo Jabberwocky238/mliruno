@@ -101,6 +101,11 @@ struct FnB<'s, 'tcx, 'u> {
     si: mir::SourceInfo,
     /// `#[track_caller]` 函数的隐式最后一个形参（同 `FnCx::caller_location`）
     caller_location: Option<ValueId>,
+    /// 本函数是外部调用约定（同 `FnCx::self_foreign`）
+    foreign: bool,
+    /// 试验开关（同 function.rs 里读环境变量的两处）
+    indnoalias: bool,
+    move_arg: bool,
     /// 入口块（alloca 与形参落地）
     entry: BlockId,
     /// MIR 基本块对应的块
@@ -112,16 +117,11 @@ struct FnB<'s, 'tcx, 'u> {
 }
 
 /// 翻译一个函数（同 function.rs 的 `FnCx::translate`）；有没覆盖的构造时返回 [`Uncovered`]。
-/// `exp`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG 开着（建 CGU 时读一次）——新路径还没覆盖它们。
+/// `indnoalias` / `move_arg`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（返回 [`Uncovered`] 时调用方丢掉它，文本翻译另用一个新的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instance<'tcx>, unit: &mut Unit<'tcx>, symbol: &str, internal: bool, unwind: bool, exp: bool) -> C<SsaCfg<'s>> {
-    if exp {
-        return Err(Uncovered);
-    }
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instance<'tcx>, unit: &mut Unit<'tcx>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool) -> C<SsaCfg<'s>> {
     let mir = cx.tcx.instance_mir(instance.def);
-    if foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env())) {
-        return Err(Uncovered);
-    }
+    let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 先看整个函数体都覆盖了没有，没覆盖就不动手（不留半个函数）
     let reachable = mir::traversal::mono_reachable_as_bitset(mir, cx.tcx, instance);
     let ssa = SsaCfg::new(ctx);
@@ -138,6 +138,9 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instanc
         eh_slot: None,
         si: mir::SourceInfo::outermost(mir.span),
         caller_location: None,
+        foreign,
+        indnoalias,
+        move_arg,
         entry: BlockId::default(),
         blocks: Vec::new(),
         cur: BlockId::default(),
@@ -608,12 +611,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Repr::Zst => None,
             Repr::Scalar(s) => Some(self.imm_ty(s)?),
             Repr::Pair(a, b, _) => Some(build::pair(&self.imm_ty(a)?, &self.imm_ty(b)?)),
+            Repr::Mem if self.foreign && self.c_vec(ret) => Some(self.c_vec_ty(ret)?),
             Repr::Mem => {
                 params.push((build::ptr(), Some(vec![NamedAttr { name: Str::from("llvm.sret"), value: Some(Attribute::Type(build::bytes(ret.size.bytes() as usize))) }])));
                 None
             }
         };
-        let sret = matches!(self.repr(ret), Repr::Mem);
+        // 外部调用约定的短向量在寄存器里返回（`ret_ty` 有值），不经 sret
+        let sret = matches!(self.repr(ret), Repr::Mem) && ret_ty.is_none();
         // 各形参在 `params` 里的位置（Scalar 一个、Pair 两个、Mem 一个、Zst 没有）
         let mut arg_at = Vec::new();
         for local in self.mir.args_iter() {
@@ -647,7 +652,22 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     params.push((self.imm_ty(a)?, d));
                     params.push((self.imm_ty(b)?, None));
                 }
-                Repr::Mem => params.push((build::ptr(), None)),
+                Repr::Mem if self.foreign && self.c_vec(l) => params.push((self.c_vec_ty(l)?, None)),
+                Repr::Mem => {
+                    // MLIRUNO_EXP_INDNOALIAS：按内存传的形参标 noalias（同 function.rs）
+                    let d = (self.indnoalias && l.size.bytes() > 0).then(|| {
+                        let flag = |name: &'static str| NamedAttr { name: Str::from(name), value: None };
+                        vec![
+                            flag("llvm.noalias"),
+                            flag("llvm.nonnull"),
+                            flag("llvm.noundef"),
+                            NamedAttr { name: Str::from("llvm.align"), value: Some(build::int_attr(i128::from(l.align.bytes()), 64)) },
+                            NamedAttr { name: Str::from("llvm.dereferenceable"), value: Some(build::int_attr(i128::from(l.size.bytes()), 64)) },
+                        ]
+                    });
+                    any_attrs |= d.is_some();
+                    params.push((build::ptr(), d));
+                }
             }
         }
         let track_caller = self.instance.def.requires_caller_location(self.cx.tcx);
@@ -756,6 +776,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     self.store_scalar_in(self.entry, args[at], addr, a)?;
                     let hi = self.gep_in(self.entry, addr, off.bytes());
                     self.store_scalar_in(self.entry, args[at + 1], hi, b)?;
+                }
+                Repr::Mem if self.foreign && self.c_vec(l) => {
+                    // 外部调用约定的短向量：按值在向量寄存器里传进来，存进本地变量
+                    let addr = self.alloca_local(local, l);
+                    self.push_in(self.entry, StoreOp::NAME, StoreOp { value: args[at], addr, ..Default::default() }.state());
                 }
                 Repr::Mem => self.locals[local.as_usize()] = Some(args[at]),
             }
@@ -1738,6 +1763,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             && matches!(l.size.bytes(), 8 | 16)
     }
 
+    /// 同 function.rs 的 `c_vec`：短向量的 llvm 向量类型
+    fn c_vec_ty(&self, l: TyAndLayout<'tcx>) -> C<Type<'static>> {
+        let BackendRepr::SimdVector { element, count } = l.backend_repr else { return Err(Uncovered) };
+        let t = self.imm_ty(element)?;
+        Ok(Type::vector(&[count as i64], &[false], t))
+    }
+
     /// 紧接着当前块插一个新块（文本路径里写在当前位置的标签：`^cont` / `^assert` / `^dropcall`）
     fn split(&mut self) -> BlockId {
         let at = self.ssa.region(self.region).blocks().iter().position(|b| *b == self.cur).expect("当前块在函数体里");
@@ -1825,15 +1857,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         };
         let (daddr, dl) = self.place(dest)?;
         let callee_foreign = foreign_abi(self.cx, fty);
-        if callee_foreign && matches!(self.repr(dl), Repr::Mem) && self.c_vec(dl) {
-            return Err(Uncovered);
-        }
+        let vec_ret = callee_foreign && matches!(self.repr(dl), Repr::Mem) && self.c_vec(dl);
         let mut vals = Vec::new();
         let mut tys = Vec::new();
         let ret_ty = match self.repr(dl) {
             Repr::Zst => None,
             Repr::Scalar(s) => Some(self.imm_ty(s)?),
             Repr::Pair(a, b, _) => Some(build::pair(&self.imm_ty(a)?, &self.imm_ty(b)?)),
+            Repr::Mem if vec_ret => Some(self.c_vec_ty(dl)?),
             Repr::Mem => {
                 vals.push(daddr.expect("非 ZST 有地址"));
                 tys.push(build::ptr());
@@ -1843,6 +1874,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         // rust-call：最后一个实参是元组，拆成各字段分别传（同 function.rs）
         let rust_call = matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && fty.fn_sig(tcx).abi() == rustc_abi::ExternAbi::RustCall;
         let mut items = Vec::with_capacity(args.len());
+        // MLIRUNO_EXP_MOVEARG：Move 的整个本地变量（不是目标本身）直接传地址（同 function.rs）
+        let mut direct: Vec<bool> = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let l = self.layout(self.operand_ty(&a.node));
             let v = match self_override.take() {
@@ -1850,8 +1883,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 _ => self.operand(&a.node)?,
             };
             if rust_call && i + 1 == args.len() {
-                items.extend(self.untuple(v, l)?);
+                let parts = self.untuple(v, l)?;
+                direct.extend(parts.iter().map(|_| false));
+                items.extend(parts);
             } else {
+                direct.push(self.move_arg && matches!(&a.node, Operand::Move(p) if p.as_local().is_some_and(|x| x != dest.local)));
                 items.push((v, l));
             }
         }
@@ -1874,7 +1910,16 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     tys.push(self.imm_ty(sa)?);
                     tys.push(self.imm_ty(sb)?);
                 }
-                (V::Mem(_), _) if callee_foreign && self.c_vec(l) => return Err(Uncovered),
+                (V::Mem(src), _) if callee_foreign && self.c_vec(l) => {
+                    let vt = self.c_vec_ty(l)?;
+                    let v = self.val(LoadOp::NAME, LoadOp { addr: src, res: vt.clone(), ..Default::default() }.state());
+                    vals.push(v);
+                    tys.push(vt);
+                }
+                (V::Mem(src), _) if direct[i] => {
+                    vals.push(src);
+                    tys.push(build::ptr());
+                }
                 (V::Mem(src), _) => {
                     // 被调用方拥有实参：传一份拷贝
                     let tmp = self.alloca_of(Type::int(8), l.size.bytes().max(1), l.align.bytes());
@@ -1893,7 +1938,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             self.declare(sym, &tys, ret_ty.as_ref());
         }
         // 结果经首个实参的地址返回：标上 `llvm.sret`（同 sret_attrs）
-        let arg_attrs = matches!(self.repr(dl), Repr::Mem).then(|| {
+        let arg_attrs = (matches!(self.repr(dl), Repr::Mem) && !vec_ret).then(|| {
             let mut ds = vec![Attribute::Dict(vec![NamedAttr { name: Str::from("llvm.sret"), value: Some(Attribute::Type(build::bytes(dl.size.bytes() as usize))) }])];
             ds.extend(std::iter::repeat_n(Attribute::Dict(Vec::new()), vals.len().saturating_sub(1)));
             Attribute::Array(ds)
@@ -1910,6 +1955,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let r = self.emit_call(c);
         if let Some(rt) = ret_ty {
             let r = r.expect("有结果的调用");
+            if vec_ret {
+                // 短向量结果在向量寄存器里：直接存到目标
+                let addr = daddr.expect("非 ZST 有地址");
+                self.push(StoreOp::NAME, StoreOp { value: r, addr, ..Default::default() }.state());
+                return Ok(());
+            }
             let v = match self.repr(dl) {
                 Repr::Pair(a, b, _) => {
                     let (ta, tb) = (self.imm_ty(a)?, self.imm_ty(b)?);
@@ -2564,6 +2615,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn ret(&mut self) -> C<()> {
         let l = self.layout(self.local_ty(mir::RETURN_PLACE));
         match self.repr(l) {
+            Repr::Mem if self.foreign && self.c_vec(l) => {
+                let addr = self.locals[0].expect("返回值有地址");
+                let vt = self.c_vec_ty(l)?;
+                let v = self.val(LoadOp::NAME, LoadOp { addr, res: vt, ..Default::default() }.state());
+                self.push(ReturnOp::NAME, ReturnOp { arg: vec![v], ..Default::default() }.state());
+            }
             Repr::Zst | Repr::Mem => {
                 self.push(ReturnOp::NAME, ReturnOp::default().state());
             }
