@@ -1688,7 +1688,6 @@ pub fn run<F: Function>(
             let mut ctx = Ctx::default();
             ctx.split_calls = options.split_calls;
             ctx.split_loops = options.split_loops;
-            ctx.slot_once = options.slot_once;
             ion::run(func, env, &mut ctx, options.validate_ssa)?;
             Ok(ctx.output)
         }
@@ -1719,11 +1718,6 @@ pub struct RegallocOptions {
     /// Ion：bundle 要拆时，先沿它使用最多的环（比 bundle 覆盖的最浅处深的连续块，可以含调用）的边界拆：环里那段单独拿寄存器
     /// （跨调用就拿被调者保存的），不因为环外的冲突整段溢出（试验，默认关）
     pub split_loops: bool,
-
-    /// Ion：一个值的溢出槽一旦装上了它（定义直接落在槽里，或定义所在的块里定义之后存过一次），之后从寄存器存回同一个槽的
-    /// 搬运都省掉（同 LLVM 定义后溢出一次、之后只读回）。SSA 里值只定义一次，同一个槽在它活着时不会装别的值；定义块里那次存
-    /// 在离开定义块前一定执行过，之后任何一处都经过它（试验，默认关）
-    pub slot_once: bool,
 }
 
 pub(crate) trait VecExt<T> {

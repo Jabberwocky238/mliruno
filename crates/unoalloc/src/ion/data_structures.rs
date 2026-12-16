@@ -533,8 +533,6 @@ pub struct Ctx {
     pub(crate) split_calls: bool,
     /// [`crate::RegallocOptions::split_loops`]
     pub(crate) split_loops: bool,
-    /// [`crate::RegallocOptions::slot_once`]
-    pub(crate) slot_once: bool,
     /// 各块里有没有调用（有 clobber 的指令）；只在 `split_calls` 时算
     pub(crate) block_calls: Vec<bool>,
     pub(crate) scratch_vreg_ranges: Vec<LiveRangeIndex>,
@@ -602,7 +600,6 @@ impl Default for Ctx {
             scratch_bundle: Default::default(),
             split_calls: false,
             split_loops: false,
-            slot_once: false,
             block_calls: Default::default(),
             scratch_vreg_ranges: Default::default(),
             scratch_spillset_pool: Default::default(),

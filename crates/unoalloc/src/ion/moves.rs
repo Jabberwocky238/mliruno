@@ -281,16 +281,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             // `blockparam_outs`, which are sorted by (block, vreg),
             // to fill in allocations.
             let mut prev = PrevBuffer::new(blockparam_in_idx);
-            // slot_once：定义所在的块（块参数没有带 StartsAtDef 的区间，不做），与已经装着本值的溢出槽
-            let def_block = if self.ctx.slot_once {
-                self.vregs[vreg]
-                    .ranges
-                    .iter()
-                    .find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef))
-                    .map(|e| self.cfginfo.insn_block[e.range.from.inst().index()])
-            } else {
-                None
-            };
+            // 溢出槽装上本值之后不再从寄存器存回（同 LLVM 定义后溢出一次、之后只读回）：SSA 里值只定义一次；定义块里定义之后
+            // 那次存在离开定义块前一定执行，之后任何一处都经过它；槽在本值活着时不会装别的值（溢出集的区间是它全部活跃段的并，
+            // 同槽的别的溢出集区间不相交；同一溢出集里别的值与它活跃区间不相交）。定义所在的块（块参数没有带 StartsAtDef 的
+            // 区间，不做）与已经装着本值的溢出槽
+            let def_block = self.vregs[vreg]
+                .ranges
+                .iter()
+                .find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef))
+                .map(|e| self.cfginfo.insn_block[e.range.from.inst().index()]);
             let mut slot_valid: Option<Allocation> = None;
             for range_idx in 0..self.vregs[vreg].ranges.len() {
                 let entry = self.vregs[vreg].ranges[range_idx];
