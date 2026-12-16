@@ -23,6 +23,9 @@ use super::super::Cast;
 use super::super::llvm_lower::Ty;
 use crate::Rewriter;
 
+/// 试验开关 MLIRUNO_EXP_RORBLK：一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）
+const RORBLK_MIN: usize = 16;
+
 /// 64 位虚拟通用寄存器
 pub(super) const XV: Gpr = Gpr { wide: true, num: None };
 
@@ -357,8 +360,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// 同 [`Self::shifted`]，再加循环右移（`ror` 即 `extr x, x, x, #r`，shift 字段 3）：`and` / `orr` / `eor` 用，`add` / `sub` 没有
-    /// `other`：按位运算的另一个操作数
-    fn shifted_logic(&self, v: ValueId, other: ValueId) -> Option<(ValueId, u8, u8)> {
+    fn shifted_logic(&self, v: ValueId) -> Option<(ValueId, u8, u8)> {
         if let Some(s) = self.shifted(v) {
             return Some(s);
         }
@@ -368,16 +370,25 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if !(val.uses().len() == 1 && x.rn == x.rm && x.lsb != 0 && x.rd.num.is_none() && x.rd.wide == (W::BITS == 64)) {
             return None;
         }
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_RORDEP；取代 NOROR 的一律不折）：被循环移位的值比另一个操作数"晚"（在本块里、
-        // 定义在另一个操作数之后）时不折——移位操作数的那一路多一拍，它正在依赖链上（sha1 每轮 `eor w2, w13, w2, ror #2` 的 b
-        // 刚算出来）；被移位的是早就有的值、另一个操作数才是刚算出来的时照折，省一条（siphash `add x20, x20, x16;
-        // eor x16, x20, x16, ror #51` 移的是旧的 v1）。统筹 A/B：NOROR 一律不折时 sha1/256/512 各 −4%、sip +6%
-        if self.x.rordep {
-            let cur = ssa.op(val.defining_op()?).parent_block();
-            let here = |w: ValueId| ssa.value(w).defining_op().filter(|&d| ssa.op(d).parent_block() == cur);
-            if let Some(dr) = here(x.rn)
-                && here(other).is_none_or(|d| ssa.op(d).is_before(dr))
-            {
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_RORBLK）：本块里循环移位（已选成的 extr x, x, x 与还没选的 llvm fshl / fshr 同源）
+        // 不少于 RORBLK_MIN 条时不折。按块数是吞吐受限的便宜近似：带 ror 移位操作数的逻辑运算在 Apple 核上能发的端口少，sha1/256/512
+        // 整轮展开的大块里几十上百条，拆成单独的 ror 发得更快（NOROR 一律不折时各 −4%）；siphash 每块几条、串行延迟受限，折进去省一条
+        // （NOROR 时 sip +6%、op_dyn_calls +3.5%，超 1.1× 的线）。原 RORDEP（按定义先后）分不开这两种，已删
+        if self.x.rorblk {
+            let blk = ssa.op(val.defining_op()?).parent_block()?;
+            let rotates = ssa
+                .block(blk)
+                .ops()
+                .filter(|&o| {
+                    let op = ssa.op(o);
+                    if let Some(e) = op.get::<aarch64::Extr>() {
+                        return e.rn == e.rm && e.lsb != 0;
+                    }
+                    (op.is::<mlirformat::dialects::llvm::FshlOp>() || op.is::<mlirformat::dialects::llvm::FshrOp>()) && op.operands().first() == op.operands().get(1)
+                })
+                .take(RORBLK_MIN)
+                .count();
+            if rotates >= RORBLK_MIN {
                 return None;
             }
         }
@@ -966,7 +977,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if let Some(x) = self.inverted(a) {
             return self.v(&aarch64::BicShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
-        let (a, (b, shift, amount)) = match (self.shifted_logic(b, a), self.shifted_logic(a, b)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
@@ -1056,7 +1067,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if let Some(x) = self.inverted(a) {
             return self.v(&aarch64::OrnShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
-        let (a, (b, shift, amount)) = match (self.shifted_logic(b, a), self.shifted_logic(a, b)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
@@ -1076,7 +1087,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if let Some(x) = self.inverted(a) {
             return self.v(&aarch64::EonShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
-        let (a, (b, shift, amount)) = match (self.shifted_logic(b, a), self.shifted_logic(a, b)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
