@@ -219,7 +219,7 @@ impl IndVarSimplify {
                             let g = llvm::GEPOp {
                                 base: args[i],
                                 dynamic_indices: alloc::vec::Vec::new(),
-                                raw_constant_indices: Attribute::DenseArray { ty: mlircontext::Type::int(32), values: alloc::vec![mlircontext::Str::from(alloc::format!("{d}"))].into_boxed_slice() },
+                                raw_constant_indices: Attribute::dense_array(32, &[d]),
                                 elem_type: Attribute::Type(mlircontext::Type::int(8)),
                                 res: ty,
                                 ..Default::default()

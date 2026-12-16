@@ -314,7 +314,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
         }
     }
     let loops: Vec<i64> = loops.into_iter().collect::<Option<_>>()?;
-    let dense = |v: &[i64]| Attribute::DenseArray { ty: Type::int(64), values: v.iter().map(|x| Str::from(format!("{x}"))).collect::<Vec<_>>().into() };
+    let dense = |v: &[i64]| Attribute::dense_array(64, &v[..]);
     let mut inputs = g.inputs.clone();
     let mut maps = g.maps.clone();
     let mut changed = false;

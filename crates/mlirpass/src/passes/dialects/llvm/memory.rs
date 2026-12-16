@@ -739,7 +739,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
             rw.create_value(
                 &llvm::GEPOp {
                     base: src,
-                    raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+                    raw_constant_indices: Attribute::dense_array(32, &[off]),
                     elem_type: Attribute::Type(Type::int(8)),
                     res,
                     ..Default::default()

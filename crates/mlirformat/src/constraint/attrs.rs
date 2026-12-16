@@ -779,7 +779,7 @@ mod tests {
 
     #[test]
     fn dense_arrays() {
-        let a = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![Str::from("1"), Str::from("3")].into_boxed_slice() };
+        let a = Attribute::dense_array(64, &[1, 3]);
         assert!(<ConfinedAttr<DenseI64ArrayAttr, (DenseArrayStrictlySorted, DenseArrayNonNegative)>>::holds(&a));
         assert!(!DenseI32ArrayAttr::holds(&a));
         assert_eq!(<ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<3>>>::summary(), "i64 dense array attribute with exactly 3 elements");

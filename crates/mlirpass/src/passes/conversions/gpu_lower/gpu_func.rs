@@ -122,7 +122,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                     );
                     let pty = t.ptr_in(WORKGROUP_SPACE);
                     let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(gname)]), res: pty.clone(), ..Default::default() }, at);
-                    let zero = Attribute::DenseArray { ty: Type::int(32), values: vec![Str::from("0"), Str::from("0")].into() };
+                    let zero = Attribute::dense_array(32, &[0, 0]);
                     b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: Attribute::Type(arr), res: pty, ..Default::default() }, at)
                 } else {
                     let idx = i - n_in - n_wg;

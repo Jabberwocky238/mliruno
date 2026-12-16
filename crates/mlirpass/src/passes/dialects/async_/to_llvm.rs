@@ -284,7 +284,7 @@ impl<'c> Conv<'c> {
                 let gep = self.b(ssa).value(
                     &llvm::GEPOp {
                         base: null,
-                        raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("1")].into_boxed_slice() },
+                        raw_constant_indices: Attribute::dense_array(32, &[1]),
                         elem_type: Attribute::Type(stored),
                         res: ptr(),
                         ..Default::default()

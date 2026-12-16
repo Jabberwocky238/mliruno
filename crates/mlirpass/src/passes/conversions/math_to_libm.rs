@@ -128,7 +128,7 @@ impl MathToLibm {
                             pos[d] = r % shape[d];
                             r /= shape[d];
                         }
-                        let static_position = Attribute::DenseArray { ty: Type::int(64), values: pos.iter().map(|p| Str::from(alloc::format!("{p}"))).collect() };
+                        let static_position = Attribute::dense_array(64, &pos[..]);
                         let scalars: Vec<ValueId> = operands
                             .iter()
                             .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: elem.clone(), ..Default::default() }, at))

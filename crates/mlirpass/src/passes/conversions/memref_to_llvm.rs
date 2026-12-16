@@ -292,7 +292,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
         self.b.value(
             &llvm::GEPOp {
                 base,
-                raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: idx.iter().map(|i| Str::from(alloc::format!("{i}"))).collect() },
+                raw_constant_indices: Attribute::dense_array(32, &idx[..]),
                 elem_type: Attribute::Type(elem.clone()),
                 res,
                 ..Default::default()
@@ -390,7 +390,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
             &llvm::GEPOp {
                 base,
                 dynamic_indices: alloc::vec![idx],
-                raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("-2147483648")].into_boxed_slice() },
+                raw_constant_indices: Attribute::dense_array(32, &[-2147483648]),
                 elem_type: Attribute::Type(elem.clone()),
                 no_wrap_flags,
                 res: self.b.ty(base),
@@ -803,7 +803,7 @@ impl MemRefToLlvm {
                         &llvm::GEPOp {
                             base: p,
                             dynamic_indices: alloc::vec![idx],
-                            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("0"), Str::from("-2147483648")].into_boxed_slice() },
+                            raw_constant_indices: Attribute::dense_array(32, &[0, -2147483648]),
                             elem_type: Attribute::Type(arr),
                             res: t.ptr(),
                             ..Default::default()

@@ -153,7 +153,7 @@ impl Pass for FloatConstantPool {
                 let p = b.value(
                     &llvm::GEPOp {
                         base,
-                        raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(format!("{i}"))].into_boxed_slice() },
+                        raw_constant_indices: Attribute::dense_array(32, &[i]),
                         elem_type: Attribute::Type(Type::int(64)),
                         res: ptr.clone(),
                         ..Default::default()

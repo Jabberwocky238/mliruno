@@ -83,7 +83,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         let at = At::Before(o);
         let pty = t.ptr_in(space);
         let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: pty.clone(), ..Default::default() }, at);
-        let zero = Attribute::DenseArray { ty: Type::int(32), values: vec![Str::from("0")].into() };
+        let zero = Attribute::dense_array(32, &[0]);
         let p = b.value(&llvm::GEPOp { base: addr, raw_constant_indices: zero, elem_type: Attribute::Type(elem), res: pty, ..Default::default() }, at);
         let ty0 = Cursor::fixed_type(&ty.to_string().replacen("?x", "0x", 1));
         let d = desc.from_static_shape(&mut b, &ty0, p, at);

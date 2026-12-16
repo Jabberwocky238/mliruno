@@ -265,7 +265,7 @@ impl DivByConstant {
             super::loop_vectorize::splat(b, c, vt, at)
         };
         let shuffle = |b: &mut Build<'_, '_>, v1: ValueId, v2: ValueId, lanes: &[u32], res: &Type<'static>| {
-            let mask = Attribute::DenseArray { ty: Type::int(32), values: lanes.iter().map(|l| Str::from(alloc::format!("{l}"))).collect::<Vec<_>>().into_boxed_slice() };
+            let mask = Attribute::dense_array(32, &lanes[..]);
             b.value(&llvm::ShuffleVectorOp { v1, v2, mask, res: res.clone(), ..Default::default() }, at)
         };
         // (x · M) 的高 32 位：两半各自零扩展相乘（umull / umull2），按 32 位道看取奇数道（uzp2），同 LLVM

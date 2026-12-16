@@ -190,7 +190,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
                 &llvm::GEPOp {
                     base: addr,
                     dynamic_indices: Vec::new(),
-                    raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("0")].into_boxed_slice() },
+                    raw_constant_indices: Attribute::dense_array(32, &[0]),
                     elem_type: Attribute::Type(arr),
                     res: t.ptr(),
                     ..Default::default()
@@ -450,7 +450,7 @@ pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: 
         &llvm::GEPOp {
             base,
             dynamic_indices: alloc::vec![idx],
-            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("-2147483648")].into_boxed_slice() },
+            raw_constant_indices: Attribute::dense_array(32, &[-2147483648]),
             elem_type: Attribute::Type(elem.clone()),
             no_wrap_flags,
             res: res.clone(),
@@ -495,7 +495,7 @@ impl<'a> Rule<'a> for Shuffle {
         let v1 = Cast::operand(rw, t, r.v1, op);
         let v2 = Cast::operand(rw, t, r.v2, op);
         if rk <= 1 && v1_ty == v2_ty {
-            let mask = Attribute::DenseArray { ty: Type::int(32), values: mask.iter().map(|m| Str::from(alloc::format!("{m}"))).collect::<Vec<_>>().into_boxed_slice() };
+            let mask = Attribute::dense_array(32, &mask[..]);
             return Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1, v2, mask, res: llvm_ty, ..Default::default() });
         }
         let Some(v1_dim) = vshape(&v1_ty).and_then(|(d, _)| d.first().copied()) else { return false };

@@ -194,7 +194,7 @@ fn dense(a: &Attribute<'_>) -> Vec<i64> {
 }
 
 fn dense_attr(v: &[i64]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(64), values: v.iter().map(|x| Str::from(alloc::format!("{x}"))).collect::<Vec<_>>().into() }
+    Attribute::dense_array(64, &v[..])
 }
 
 fn is_tensor(t: &Type<'_>) -> bool {

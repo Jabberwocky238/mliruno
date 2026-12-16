@@ -40,7 +40,7 @@ fn element_at(a: &Attribute<'_>, i: usize) -> Option<Attribute<'static>> {
 
 /// 位置属性（`array<i64: ..>`）
 fn positions(pos: &[i64]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(64), values: pos.iter().map(|p| Str::Owned(alloc::format!("{p}"))).collect() }
+    Attribute::dense_array(64, &pos[..])
 }
 
 /// 沿 `insertvalue` 链找 `extractvalue` 的来源（MLIR `ExtractValueOp::fold` 的第三段）：

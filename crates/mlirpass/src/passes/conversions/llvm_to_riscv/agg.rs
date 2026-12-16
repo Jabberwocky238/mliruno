@@ -39,7 +39,7 @@ pub(super) fn split_all(ssa: &SsaCfg<'_>, v: ValueId, leaves: &[Leaf]) -> Option
 
 /// `insertvalue` 的位置
 fn position(path: &[i64]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(64), values: path.iter().map(|p| Str::from(alloc::format!("{p}"))).collect() }
+    Attribute::dense_array(64, &path[..])
 }
 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前

@@ -1891,7 +1891,7 @@ impl<'a> Rule<'a> for Gep {
         let new = llvm::GEPOp {
             base,
             dynamic_indices: Vec::new(),
-            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+            raw_constant_indices: Attribute::dense_array(32, &[off]),
             elem_type: Attribute::Type(Type::int(8)),
             // 合并了几层时不保留不回绕标志
             no_wrap_flags: if r.base == base { r.no_wrap_flags.clone() } else { None },
@@ -1955,7 +1955,7 @@ impl<'a> Rule<'a> for GepSplitConst {
         let outer = llvm::GEPOp {
             base: p,
             dynamic_indices: Vec::new(),
-            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+            raw_constant_indices: Attribute::dense_array(32, &[off]),
             elem_type: Attribute::Type(Type::int(8)),
             no_wrap_flags: None,
             ..r.clone()

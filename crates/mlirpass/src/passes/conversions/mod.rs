@@ -475,7 +475,7 @@ impl LlvmTypes {
 
 /// 多级位置属性 `array<i64: i, j, ..>`
 pub(super) fn positions(p: &[i64]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(64), values: p.iter().map(|i| Str::from(alloc::format!("{i}"))).collect() }
+    Attribute::dense_array(64, &p[..])
 }
 
 /// n 维（≥ 2）向量；前几维都是固定长度时给出前几维

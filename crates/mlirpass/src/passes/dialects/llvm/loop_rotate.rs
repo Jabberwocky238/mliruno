@@ -524,7 +524,7 @@ fn offset_args(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, branches: &Bra
             bld.value(
                 &llvm::GEPOp {
                     base: xj,
-                    raw_constant_indices: mlircontext::Attribute::DenseArray { ty: mlircontext::Type::int(32), values: alloc::vec![mlircontext::Str::from(alloc::format!("{d}"))].into_boxed_slice() },
+                    raw_constant_indices: mlircontext::Attribute::dense_array(32, &[d]),
                     elem_type: mlircontext::Attribute::Type(mlircontext::Type::int(8)),
                     res,
                     ..Default::default()

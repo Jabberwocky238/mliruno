@@ -187,7 +187,7 @@ impl CfToLlvm {
         let gep = b.value(
             &llvm::GEPOp {
                 base,
-                raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("0")].into_boxed_slice() },
+                raw_constant_indices: Attribute::dense_array(32, &[0]),
                 elem_type: Attribute::Type(msg_type(&msg)),
                 res: ptr,
                 ..Default::default()

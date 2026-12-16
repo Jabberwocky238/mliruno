@@ -1087,7 +1087,7 @@ impl Inline {
                         let mut b = Build::new(ssa, cx.dialects());
                         let mut acc = b.value(&llvm::UndefOp { res: sty.clone(), ..Default::default() }, at);
                         for (i, &a) in args.iter().enumerate() {
-                            let position = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![Str::from(alloc::format!("{i}"))].into_boxed_slice() };
+                            let position = Attribute::dense_array(64, &[i]);
                             acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position, res: sty.clone(), ..Default::default() }, at);
                         }
                         ssa.value_mut(*r).replace_all_uses(acc);
@@ -1104,7 +1104,7 @@ impl Inline {
                         Some(fields) => {
                             let mut bb = Build::new(ssa, cx.dialects());
                             for (i, f) in fields.iter().enumerate() {
-                                let position = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![Str::from(alloc::format!("{i}"))].into_boxed_slice() };
+                                let position = Attribute::dense_array(64, &[i]);
                                 vals.push(bb.value(&llvm::ExtractValueOp { container: v, position, res: f.clone(), ..Default::default() }, At::Before(term)));
                             }
                         }

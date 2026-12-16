@@ -434,7 +434,7 @@ fn info(ssa: &SsaCfg<'_>, slot: &Slot) -> Option<Info> {
 // ---------------------------------------------------------------- 改写
 
 fn i32_indices(v: &[i64]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(32), values: v.iter().map(|i| Str::from(alloc::format!("{i}"))).collect() }
+    Attribute::dense_array(32, &v[..])
 }
 
 /// 拆一个槽（上游 `destructureSlot`）：返回新的分配

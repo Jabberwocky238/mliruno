@@ -238,7 +238,7 @@ impl Pass for SwitchToTable {
                         &llvm::GEPOp {
                             base: g,
                             dynamic_indices: alloc::vec![safe],
-                            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(format!("{}", i32::MIN))].into_boxed_slice() },
+                            raw_constant_indices: Attribute::dense_array(32, &[i32::MIN]),
                             elem_type: Attribute::Type(ety.clone()),
                             res: ptr,
                             ..Default::default()
