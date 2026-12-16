@@ -376,12 +376,7 @@ fn slm_type(bytes: i64) -> Type<'static> {
 
 /// `!xegpu.mem_desc<形状x元素>`
 fn mem_desc_type(shape: &[i64], elem: &Type<'_>) -> Type<'static> {
-    let mut body = String::from("<");
-    for d in shape {
-        body.push_str(&alloc::format!("{d}x"));
-    }
-    body.push_str(&alloc::format!("{elem}>"));
-    Type::Extended(Box::new(mlircontext::Extended { name: mlircontext::Str::from("xegpu.mem_desc"), body: Some(mlircontext::Str::from(body)), params: Vec::new() }))
+    xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty()
 }
 
 fn elem_bytes(t: &Type<'_>) -> Option<i64> {

@@ -8,51 +8,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, Dim, OpId, ShapedKind, Type, ValueId};
 
-use super::{DistributeLayout, LayoutAttr, TensorDesc};
+use super::{DistributeLayout, LayoutAttr, MemDesc, TensorDesc};
 use crate::{Constraint, SsaCfg, VerifyMsg};
-
-/// 类型正文按顶层逗号切开（去掉外层 `<..>`）
-fn parts(body: &str) -> Vec<&str> {
-    let body = body.trim();
-    let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-    let (mut depth, mut start, mut out) = (0i32, 0usize, Vec::new());
-    for (i, c) in body.char_indices() {
-        match c {
-            '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(body[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(body[start..].trim());
-    out
-}
-
-/// `key = [1, 2]` / `key = 3` 形式的值（在属性 / 类型正文文字里找）
-fn field<'t>(text: &'t str, key: &str) -> Option<&'t str> {
-    let mut at = 0;
-    while let Some(i) = text[at..].find(key) {
-        let i = at + i;
-        let before_ok = i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric() && text.as_bytes()[i - 1] != b'_';
-        let rest = text[i + key.len()..].trim_start();
-        if before_ok && let Some(v) = rest.strip_prefix('=') {
-            let v = v.trim_start();
-            let end = if v.starts_with('[') { v.find(']').map_or(v.len(), |e| e + 1) } else { v.find(|c: char| c == ',' || c == '>').unwrap_or(v.len()) };
-            let v = v[..end].trim();
-            // 整数可带类型后缀（`2 : i64`）
-            return Some(if v.starts_with('[') { v } else { v.split(':').next().unwrap_or(v).trim() });
-        }
-        at = i + key.len();
-    }
-    None
-}
-
-fn ints(v: &str) -> Vec<i64> {
-    v.trim_matches(|c| c == '[' || c == ']').split(',').filter_map(|x| x.trim().parse().ok()).collect()
-}
 
 /// `!xegpu.tensor_desc<形状x元素, 属性..>` 的信息
 struct TDesc {
@@ -563,13 +520,15 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>)> for Conver
 
 /// `!xegpu.mem_desc<形状x元素, #xegpu.mem_layout<..>>` 的形状、块形状、步长
 fn mem_desc(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>, Vec<i64>)> {
-    let Type::Extended(e) = ty else { return None };
-    let body = e.body.as_deref()?;
-    let ps = parts(body);
-    let vec = crate::text::parse_type(&format!("vector<{}>", ps.first()?)).ok()?;
-    let block = field(body, "block").map(ints).unwrap_or_default();
-    let stride = field(body, "stride").map(ints).unwrap_or_default();
-    Some((vec.dims().unwrap_or_default(), block, stride))
+    let d = static_mem_desc(ty)?;
+    let block = d.layout_ints("block").unwrap_or_default();
+    let stride = d.layout_ints("stride").unwrap_or_default();
+    Some((d.shape, block, stride))
+}
+
+/// 读得出、没有动态维的 `!xegpu.mem_desc`（同原先按 vector 形状读的口径）
+fn static_mem_desc(ty: &Type<'_>) -> Option<MemDesc> {
+    MemDesc::of(ty).filter(|d| !d.shape.contains(&Dim::DYNAMIC))
 }
 
 /// 上游 `IsValidMatrixOpParams`（`load_matrix` / `store_matrix` 共用）
@@ -723,13 +682,11 @@ impl Constraint<(&ValueId, &Type<'static>)> for CreateMemDesc {
         let src = ssa.value(*source).ty();
         let bits = |shape: &[i64], elem: &Type<'_>| shape.iter().product::<i64>() * i64::from(elem.bit_width().unwrap_or(0));
         let Some(s) = src.dims() else { return Ok(()) };
-        let Type::Extended(e) = md else { return Ok(()) };
-        let Some(body) = e.body.as_deref() else { return Ok(()) };
-        let Some(v) = parts(body).first().and_then(|p| crate::text::parse_type(&format!("vector<{p}>")).ok()) else { return Ok(()) };
+        let Some(v) = static_mem_desc(md) else { return Ok(()) };
         if s.iter().any(|&d| d < 0) {
             return Ok(());
         }
-        if bits(&s, src.element_type()) != bits(&v.dims().unwrap_or_default(), v.element_type()) {
+        if bits(&s, src.element_type()) != bits(&v.shape, &v.elem) {
             return Err(String::from("failed to verify that all of {source, mem_desc} have same size in bits").into());
         }
         Ok(())
@@ -860,9 +817,8 @@ impl crate::TypeConstraint for XeGPU_SlmMemRef {
 
 /// 数据与 `!xegpu.mem_desc` 的元素类型是否相同（ODS `AllElementTypesMatch`）
 fn same_elem(data: &Type<'_>, md: &Type<'_>, what: &str) -> Result<(), crate::VerifyMsg> {
-    let Type::Extended(e) = md else { return Ok(()) };
-    let Some(v) = e.body.as_deref().and_then(|b| parts(b).first().and_then(|p| crate::text::parse_type(&format!("vector<{p}>")).ok())) else { return Ok(()) };
-    if data.element_type() != v.element_type() {
+    let Some(v) = static_mem_desc(md) else { return Ok(()) };
+    if *data.element_type() != v.elem {
         return Err(format!("failed to verify that all of {{mem_desc, {what}}} have same element type").into());
     }
     Ok(())

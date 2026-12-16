@@ -15,12 +15,9 @@ mod slm;
 mod transfer;
 
 use crate::consts::IrBuild;
-use alloc::boxed::Box;
-use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, memref, xegpu};
 use mlirformat::{Exec, SsaCfg};
 
@@ -105,35 +102,14 @@ fn int_or_float(t: &Type<'_>) -> bool {
     matches!(t, Type::Integer { .. } | Type::Float(_))
 }
 
-fn extended_type(name: &str, body: String) -> Type<'static> {
-    Type::Extended(Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(body)), params: Vec::new() }))
-}
-
-fn shape_text(shape: &[i64], elem: &Type<'_>) -> String {
-    let mut s = String::new();
-    for d in shape {
-        if *d == DYNAMIC {
-            s.push_str("?x");
-        } else {
-            s.push_str(&format!("{d}x"));
-        }
-    }
-    format!("{s}{elem}")
-}
-
 /// `!xegpu.tensor_desc<..>`（数组长 1、全局内存；`boundary_check` 默认 true，为 false 时写出）
 fn tensor_desc(shape: &[i64], elem: &Type<'_>, boundary_check: bool) -> Type<'static> {
-    let mut body = format!("<{}", shape_text(shape, elem));
-    if !boundary_check {
-        body.push_str(", #xegpu.block_tdesc_attr<boundary_check = false>");
-    }
-    body.push('>');
-    extended_type("xegpu.tensor_desc", body)
+    xegpu::TensorDesc { shape: shape.to_vec(), elem: elem.to_static(), slm: false, array_length: 1, boundary_check, layout: None }.ty()
 }
 
 /// `!xegpu.mem_desc<..>`
 fn mem_desc(shape: &[i64], elem: &Type<'_>) -> Type<'static> {
-    extended_type("xegpu.mem_desc", format!("<{}>", shape_text(shape, elem)))
+    xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty()
 }
 
 /// 共享内存（MLIR `XeGPUDialect::isSharedMemory`）：地址空间 3、`#xegpu.memory_space<slm>`、`#xevm.addr_space<shared>`、

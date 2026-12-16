@@ -29,7 +29,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     if offsets.is_empty() {
         return false;
     }
-    let Some(layout) = MemDesc::of(&b.ty(desc)) else { return false };
+    let Some(layout) = MemStrides::of(&b.ty(desc)) else { return false };
     let base = c.operand(b, desc);
     let data = data.map(|d| c.operand(b, d));
     let data_ty = match (&res, data) {
@@ -88,28 +88,19 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
 }
 
 /// `!xegpu.mem_desc<..>` 的形状、步长与分块
-struct MemDesc {
+struct MemStrides {
     shape: Vec<i64>,
     strides: Vec<i64>,
     block: Vec<i64>,
 }
 
-/// `key = [a, b]` 里的整数
-fn list(s: &str, key: &str) -> Option<Vec<i64>> {
-    let r = s.split_once(key)?.1.trim_start().strip_prefix('=')?.trim_start().strip_prefix('[')?;
-    Some(r.split(']').next()?.split(',').filter_map(|x| x.trim().parse().ok()).collect())
-}
-
-impl MemDesc {
+impl MemStrides {
+    /// 读 `!xegpu.mem_desc`（形状须是静态的）；没写 `stride` / `block` 时取行主序步长 / 整块
     fn of(t: &Type<'_>) -> Option<Self> {
-        let s = t.to_string();
-        let body = s.strip_prefix("!xegpu.mem_desc<")?;
-        let shape_txt = body.split([',', '>']).next()?;
-        let v = mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}>", shape_txt.trim()));
-        let shape = v.dims()?;
-        let strides = list(body, "stride").unwrap_or_else(|| shape[1..].iter().copied().chain([1]).collect());
-        let block = list(body, "block").unwrap_or_else(|| shape.clone());
-        Some(Self { shape, strides, block })
+        let d = xegpu::MemDesc::of(t).filter(|d| !d.shape.contains(&mlircontext::Dim::DYNAMIC))?;
+        let strides = d.layout_ints("stride").unwrap_or_else(|| d.shape[1..].iter().copied().chain([1]).collect());
+        let block = d.layout_ints("block").unwrap_or_else(|| d.shape.clone());
+        Some(Self { shape: d.shape, strides, block })
     }
 
     /// 分块后的步长（外层块步长接内层块步长，同上游 `getStrideShape`）
