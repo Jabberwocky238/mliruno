@@ -1996,3 +1996,20 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - serde：句柄序列化时解析成 `TypeData` 再写，读时驻留。
 
 **验收**：U6–U8 归 0 或白名单；`<'static>` 只剩白名单。
+
+#### 12.24.5 落地记录（唯一记录处；统筹维护）
+
+格式：`完成：第 N 步 / Sx（谁，提交号，脚本数字 前→后，mlirformat release 编译时间 前→后）`；未完成的写当前状态与卡点。数字取 `python3 scripts/quality/migration_check.py`。
+
+起点（12-15，HEAD 54d6db89c）：U1 27、U2 214、U3 13/49/29/66、U4 99、U5 4、U6 314/340、U7 148、U8 1/54；V1 77、V2 87、V3 40、V4 4、V5 2、V6 53、V7 5、V8 12、V9 5；W1 3。
+
+- **T43 常量存数值**（43）：未开始；排在 E16 第二批 → Q37 → Q38 → S41/S42/T44 之后。
+- **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容 A / B 待用户定；S0 起步中。
+- **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
+- **R39 rustc 前端直接建 SsaCfg**（1f）：分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
+- **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
+- **S42 开关没开就跳过的单测**：instcombine 2 个 → 43，loop_rotate 2 个 / constraint_elim 1 个 → 1f。V7 → 0。
+- **T44 dense_values 解析失败静默变 0 / 丢元素**（43）：未开始，随 Q37。
+- **E16 统一支配树**（43 牵头）：第一批 414148647（cse / verifier / block_dominance / mem2reg，产物不变：唯一差异经逐步导出确认来自 rustc 前端 ZST 修复 e68b9978b）；第二批（loops / simplify_cfg / lift_cf_to_scf / block_freq）实测中；gvn → 1f；73 的部分 c328c314c。V9 → 0。
+- **unoalloc 清理**（6e0c4d）：本轮完成，见 12.23（九刀约 −3420 行，零警告）。
+- **W1 禁止锁**（73）：rustc 后端 lib.rs CGU 分派的 2 个 Mutex 改原子量，3 → 0。
