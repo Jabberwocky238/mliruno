@@ -69,12 +69,16 @@ impl MathToFuncs {
         let ty = |v: ValueId| elem(ssa.value(v).ty());
         if let Some(x) = ssa.op(o).get::<math::IPowIOp>() {
             let t = ty(x.lhs);
-            t.elem_int_width()?;
+            // 只换整数（index 不换，同上游）
+            if !matches!(t, Type::Integer { .. }) {
+                return None;
+            }
             return Some((Kind::IPowI, format!("__mlir_math_ipowi_{t}"), FunctionType { inputs: vec![t.clone(), t.clone()], results: vec![t] }));
         }
         if let Some(x) = ssa.op(o).get::<math::FPowIOp>() {
             let (b, p) = (ty(x.lhs), ty(x.rhs));
-            if p.elem_int_width()? < self.min_fpowi_width {
+            let Type::Integer { width, .. } = p else { return None };
+            if width < self.min_fpowi_width {
                 return None;
             }
             return Some((Kind::FPowI, format!("__mlir_math_fpowi_{b}_{p}"), FunctionType { inputs: vec![b.clone(), p], results: vec![b] }));
@@ -83,7 +87,9 @@ impl MathToFuncs {
             && let Some(x) = ssa.op(o).get::<math::CountLeadingZerosOp>()
         {
             let t = elem(&x.result);
-            t.elem_int_width()?;
+            if !matches!(t, Type::Integer { .. }) {
+                return None;
+            }
             return Some((Kind::Ctlz, format!("__mlir_math_ctlz_{t}"), FunctionType { inputs: vec![t.clone()], results: vec![t] }));
         }
         None
