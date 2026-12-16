@@ -228,6 +228,9 @@ pub(crate) fn fixed_register(t: &Type<'_>) -> bool {
 /// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
 /// `plain` 认可的 op（operand 寄存器可任意换）读 `b` 的改读 `a`；拷贝没人用了就删。调用之后全部作废
 /// （调用者保存的寄存器被破坏）。`reg`：值的物理寄存器；编号为 `sp` 的寄存器（sp / 零寄存器）不碰
+///
+/// `chain`（试验开关 `MLIRUNO_EXP_COPYCHAIN`，调用方判断）：只有一个前驱的块从前驱块末的拷贝事实接着做（分配在边上拆出的块里
+/// 常有前驱刚拷过的反向拷贝：regex PikeVM::search 的环头 `add x27, x7, #0`，回边块里又 `add x7, x27, #0`）
 pub(super) fn copy_prop(
     ssa: &mut SsaCfg<'_>,
     region: RegionId,
@@ -235,13 +238,25 @@ pub(super) fn copy_prop(
     reg: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
     plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
     sp: u8,
+    chain: bool,
 ) {
     let phys = |ssa: &SsaCfg<'_>, v: ValueId| reg(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
     let mut copies: Vec<OpId> = Vec::new();
+    // 各块块末生效中的拷贝（`chain` 时）
+    let mut ends: IdMap<BlockId, Vec<(ValueId, ValueId)>> = IdMap::default();
     for b in blocks {
-        // 生效中的拷贝：（目标寄存器的值，源值）
+        // 生效中的拷贝：（目标寄存器的值，源值）；只有一个前驱、前驱已走过时接着前驱块末的
         let mut live: Vec<(ValueId, ValueId)> = Vec::new();
+        if chain
+            && let [p] = ssa.block(b).preds()
+            && ssa.block(b).args().is_empty()
+            && let Some(pb) = ssa.op(p.op).parent_block()
+            && pb != b
+            && let Some(st) = ends.get(&pb)
+        {
+            live = st.clone();
+        }
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for o in ops {
             if plain(ssa, o) {
@@ -275,6 +290,9 @@ pub(super) fn copy_prop(
                     copies.push(o);
                 }
             }
+        }
+        if chain {
+            ends.insert(b, live);
         }
     }
     // 分配后的值可以不经 SSA 使用、经物理寄存器流到汇合块（汇合块读的是另一个前驱里同一寄存器的名字），
