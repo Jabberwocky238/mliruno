@@ -12,5 +12,5 @@ pub struct SqrtOp {
     pub rnd: Attribute<'static>,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

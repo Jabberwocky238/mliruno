@@ -17,5 +17,5 @@ pub struct DotAccumulate2WayOp {
     pub c: ValueId,
     pub b_hi: Attribute<'static>,
     #[dtype(is = i32)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

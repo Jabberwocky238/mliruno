@@ -6,5 +6,5 @@ use super::*;
     traits(I32(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct AggrSmemSizeOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

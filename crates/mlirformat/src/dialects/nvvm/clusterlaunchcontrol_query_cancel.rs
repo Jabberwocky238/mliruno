@@ -11,5 +11,5 @@ pub struct ClusterLaunchControlQueryCancelOp {
     pub query_type: Attribute<'static>,
     #[dtype(is = i128)]
     pub try_cancel_response: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

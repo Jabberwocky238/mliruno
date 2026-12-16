@@ -19,5 +19,5 @@ pub struct Tcgen05MmaSmemDescOp {
     pub leading_dim_mode: ValueId,
     #[name = "swizzleMode"]
     pub swizzle_mode: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

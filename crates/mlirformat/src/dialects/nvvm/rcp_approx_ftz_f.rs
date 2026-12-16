@@ -8,5 +8,5 @@ use super::*;
 pub struct RcpApproxFtzF32Op {
     #[dtype(is = f32)]
     pub arg: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -15,5 +15,5 @@ pub struct AddFOp {
     pub sat: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

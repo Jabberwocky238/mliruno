@@ -20,5 +20,5 @@ pub struct FmaOp {
     pub relu: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub oob: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

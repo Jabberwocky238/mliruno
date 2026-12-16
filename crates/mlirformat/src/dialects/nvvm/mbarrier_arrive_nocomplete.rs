@@ -9,5 +9,5 @@ use super::*;
 pub struct MBarrierArriveNocompleteOp {
     pub addr: ValueId,
     pub count: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -16,5 +16,5 @@ pub struct ReduxOp {
     pub abs: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub nan: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

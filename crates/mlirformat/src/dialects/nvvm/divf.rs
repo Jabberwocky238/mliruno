@@ -17,5 +17,5 @@ pub struct DivFOp {
     pub approx: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub full: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

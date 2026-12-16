@@ -16,5 +16,5 @@ pub struct MovMatrixOp {
     #[attr(dialect = "nvvm.ld_st_matrix_elt_type")]
     pub elt_type: Attribute<'static>,
     #[dtype(is = i32)]
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

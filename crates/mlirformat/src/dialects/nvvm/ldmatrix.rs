@@ -17,5 +17,5 @@ pub struct LdMatrixOp {
     #[name = "eltType"]
     #[attr(dialect = "nvvm.ld_st_matrix_elt_type")]
     pub elt_type: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

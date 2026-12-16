@@ -10,5 +10,5 @@ pub struct RsqrtOp {
     pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

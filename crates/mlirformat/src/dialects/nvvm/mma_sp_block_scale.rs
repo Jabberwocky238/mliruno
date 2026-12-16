@@ -57,7 +57,7 @@ pub struct MmaSpBlockScaleOp {
     #[name = "threadIdB"]
     #[dtype(is = i16)]
     pub thread_id_b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for MmaSpBlockScaleOp {
@@ -73,7 +73,7 @@ impl<'a> IRParse<'a> for MmaSpBlockScaleOp {
         let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         let types = MmaOp::parse_signature(p)?;
         p.expect("->")?;
-        op.res = p.ty()?.into_static();
+        op.res = { let t = p.ty()?.into_static(); ssa.interners().legacy_ty(&t) };
         for (frag, t) in [&a, &b, &c].into_iter().zip(&types) {
             for v in frag {
                 p.typed(ssa, *v, t.clone());
@@ -140,7 +140,7 @@ impl IRPrint for MmaSpBlockScaleOp {
         all.sort_by(|a, b| a.name.cmp(&b.name));
         out.push_str(&p.attr_dict(&all, &["operandSegmentSizes"]));
         let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).map_or_else(String::new, |t| format!("{t}"))).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), self.res));
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), ssa.interners().legacy_type(self.res)));
         out
     }
 }

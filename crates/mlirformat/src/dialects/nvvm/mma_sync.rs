@@ -36,7 +36,7 @@ pub struct MmaOp {
     pub operand_b: Vec<ValueId>,
     #[name = "operandC"]
     pub operand_c: Vec<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl MmaOp {
@@ -136,7 +136,7 @@ impl<'a> IRParse<'a> for MmaOp {
             }
         }
         p.expect("->")?;
-        op.res = p.ty()?.into_static();
+        op.res = { let t = p.ty()?.into_static(); ssa.interners().legacy_ty(&t) };
         let mut take = |name: &str| attrs.iter().position(|a| &*a.name == name).and_then(|i| attrs.remove(i).value);
         let shape = take("shape");
         let layout_a = take("layoutA");
@@ -199,7 +199,7 @@ impl IRPrint for MmaOp {
         all.sort_by(|a, b| a.name.cmp(&b.name));
         out.push_str(&p.attr_dict(&all, &["operandSegmentSizes"]));
         let tys: Vec<String> = frags.iter().map(|(_, vs)| first_ty(vs).map_or_else(String::new, |t| format!("{t}"))).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), self.res));
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), ssa.interners().legacy_type(self.res)));
         out
     }
 }

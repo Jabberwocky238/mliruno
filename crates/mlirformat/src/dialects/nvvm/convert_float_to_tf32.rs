@@ -16,5 +16,5 @@ pub struct ConvertFloatToTF32Op {
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,
     #[dtype(is = i32)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

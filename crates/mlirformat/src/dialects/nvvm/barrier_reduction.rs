@@ -18,5 +18,5 @@ pub struct BarrierReductionOp {
     pub reduction_predicate: ValueId,
     #[attr(default = "true")]
     pub aligned: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

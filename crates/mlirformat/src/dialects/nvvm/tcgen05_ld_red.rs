@@ -16,7 +16,7 @@ pub struct Tcgen05LdRedOp {
     pub addr: ValueId,
     #[dtype(is = i64)]
     pub offset: Option<ValueId>,
-    pub data: Type<'static>,
+    pub data: Ty,
     #[name = "redVal"]
-    pub red_val: Type<'static>,
+    pub red_val: Ty,
 }

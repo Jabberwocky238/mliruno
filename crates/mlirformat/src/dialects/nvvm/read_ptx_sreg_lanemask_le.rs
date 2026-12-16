@@ -6,5 +6,5 @@ use super::*;
     traits(I32(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct LaneMaskLeOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

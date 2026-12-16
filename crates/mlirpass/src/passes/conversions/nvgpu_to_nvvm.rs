@@ -221,28 +221,28 @@ impl Em<'_, '_, '_> {
             let (lo, hi) = self.f32_pair(src, base);
             return match dk {
                 Kind::F16 => {
-                    let v = self.put(&nvvm::ConvertF32x2ToF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst: vec_of(2, f16), ..Default::default() });
+                    let v = self.put(&nvvm::ConvertF32x2ToF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, f16)), ..Default::default() });
                     self.bc(v, i32t)
                 }
                 Kind::Bf16 => {
-                    let v = self.put(&nvvm::ConvertF32x2ToBF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst: vec_of(2, bf16), ..Default::default() });
+                    let v = self.put(&nvvm::ConvertF32x2ToBF16x2Op { src_hi: hi, src_lo: lo, random_bits: random, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, bf16)), ..Default::default() });
                     self.bc(v, i32t)
                 }
-                Kind::F8 => self.put(&nvvm::ConvertF32x2ToF8x2Op { a: hi, b: lo, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst_ty: de.clone(), dst: i16t, ..Default::default() }),
-                Kind::F6 => self.put(&nvvm::ConvertF32x2ToF6x2Op { a: hi, b: lo, relu, dst_ty: de.clone(), dst: i16t, ..Default::default() }),
-                _ => self.put(&nvvm::ConvertF32x2ToF4x2Op { a: hi, b: lo, relu, dst_ty: de.clone(), dst: i8t, ..Default::default() }),
+                Kind::F8 => self.put(&nvvm::ConvertF32x2ToF8x2Op { a: hi, b: lo, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&i16t), ..Default::default() }),
+                Kind::F6 => self.put(&nvvm::ConvertF32x2ToF6x2Op { a: hi, b: lo, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&i16t), ..Default::default() }),
+                _ => self.put(&nvvm::ConvertF32x2ToF4x2Op { a: hi, b: lo, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&i8t), ..Default::default() }),
             };
         }
         let e = self.get(src, base);
         let packed = self.bc(e, vec_of(2, se.clone()));
         let dst = res_of(dk);
         match (sk, dk) {
-            (Kind::F16, Kind::F8) => self.put(&nvvm::ConvertF16x2ToF8x2Op { a: packed, relu, dst_ty: de.clone(), dst, ..Default::default() }),
-            (Kind::F16, Kind::F6) => self.put(&nvvm::ConvertF16x2ToF6x2Op { src: packed, relu, dst_ty: de.clone(), dst, ..Default::default() }),
-            (Kind::F16, _) => self.put(&nvvm::ConvertF16x2ToF4x2Op { src: packed, relu, dst_ty: de.clone(), dst, ..Default::default() }),
-            (_, Kind::F8) => self.put(&nvvm::ConvertBF16x2ToF8x2Op { src: packed, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst_ty: de.clone(), dst, ..Default::default() }),
-            (_, Kind::F6) => self.put(&nvvm::ConvertBF16x2ToF6x2Op { src: packed, relu, dst_ty: de.clone(), dst, ..Default::default() }),
-            _ => self.put(&nvvm::ConvertBF16x2ToF4x2Op { src: packed, relu, dst_ty: de.clone(), dst, ..Default::default() }),
+            (Kind::F16, Kind::F8) => self.put(&nvvm::ConvertF16x2ToF8x2Op { a: packed, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&dst), ..Default::default() }),
+            (Kind::F16, Kind::F6) => self.put(&nvvm::ConvertF16x2ToF6x2Op { src: packed, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&dst), ..Default::default() }),
+            (Kind::F16, _) => self.put(&nvvm::ConvertF16x2ToF4x2Op { src: packed, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&dst), ..Default::default() }),
+            (_, Kind::F8) => self.put(&nvvm::ConvertBF16x2ToF8x2Op { src: packed, rnd: Some(rnd.clone()), sat: Some(sat.clone()), relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&dst), ..Default::default() }),
+            (_, Kind::F6) => self.put(&nvvm::ConvertBF16x2ToF6x2Op { src: packed, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&dst), ..Default::default() }),
+            _ => self.put(&nvvm::ConvertBF16x2ToF4x2Op { src: packed, relu, dst_ty: de.clone(), dst: self.b.ssa.interners().legacy_ty(&dst), ..Default::default() }),
         }
     }
 
@@ -326,12 +326,12 @@ impl Em<'_, '_, '_> {
         let relu = relu.clone();
         let st = se.clone();
         let v = match (sk, dk) {
-            (Kind::F8, Kind::F16) => self.put(&nvvm::ConvertF8x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(2, f16), ..Default::default() }),
-            (Kind::F8, _) => self.put(&nvvm::ConvertF8x2ToBF16x2Op { src, src_type: st, dst: vec_of(2, bf16), ..Default::default() }),
-            (Kind::F6, Kind::F16) => self.put(&nvvm::ConvertF6x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(2, f16), ..Default::default() }),
-            (Kind::F6, _) => self.put(&nvvm::ConvertF6x2ToBF16x2Op { src, src_type: st, dst: vec_of(2, bf16), ..Default::default() }),
-            (_, Kind::F16) => self.put(&nvvm::ConvertF4x2ToF16x2Op { src, src_type: st, relu, dst: vec_of(2, f16), ..Default::default() }),
-            _ => self.put(&nvvm::ConvertF4x2ToBF16x2Op { src, src_type: st, dst: vec_of(2, bf16), ..Default::default() }),
+            (Kind::F8, Kind::F16) => self.put(&nvvm::ConvertF8x2ToF16x2Op { src, src_type: st, relu, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, f16)), ..Default::default() }),
+            (Kind::F8, _) => self.put(&nvvm::ConvertF8x2ToBF16x2Op { src, src_type: st, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, bf16)), ..Default::default() }),
+            (Kind::F6, Kind::F16) => self.put(&nvvm::ConvertF6x2ToF16x2Op { src, src_type: st, relu, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, f16)), ..Default::default() }),
+            (Kind::F6, _) => self.put(&nvvm::ConvertF6x2ToBF16x2Op { src, src_type: st, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, bf16)), ..Default::default() }),
+            (_, Kind::F16) => self.put(&nvvm::ConvertF4x2ToF16x2Op { src, src_type: st, relu, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, f16)), ..Default::default() }),
+            _ => self.put(&nvvm::ConvertF4x2ToBF16x2Op { src, src_type: st, dst: self.b.ssa.interners().legacy_ty(&vec_of(2, bf16)), ..Default::default() }),
         };
         self.bc(v, Type::int(32))
     }

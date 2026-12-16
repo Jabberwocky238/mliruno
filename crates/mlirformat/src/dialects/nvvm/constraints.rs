@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, FloatKind, OpId, Type, ValueId};
+use mlircontext::{Attribute, Context, FloatKind, OpId, Ty, Type, ValueId};
 
 use crate::{Constraint, LLVM_PointerInAddressSpace, SsaCfg, StructParams, TypeConstraint, VerifyMsg};
 
@@ -222,8 +222,8 @@ fn arrive_like(ssa: &SsaCfg<'_>, addr: ValueId, scope: &Option<Attribute<'static
 /// `mbarrier.arrive` / `arrive_drop` / `arrive_drop.expect_tx`（带可选结果）
 pub struct MBarrierArrive;
 
-impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<Type<'static>>)> for MBarrierArrive {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (addr, scope, res): (&ValueId, &Option<Attribute<'static>>, &Option<Type<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<Ty>)> for MBarrierArrive {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (addr, scope, res): (&ValueId, &Option<Attribute<'static>>, &Option<Ty>)) -> Result<(), crate::VerifyMsg> {
         arrive_like(ssa, *addr, scope, res.is_some())
     }
 }
@@ -240,7 +240,7 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>)> for MBarrierScope {
 /// `mbarrier.arrive.expect_tx`（`MBarrierArriveExpectTxOp::verify`）
 pub struct MBarrierArriveExpectTx;
 
-type ExpectTxArgs<'f> = (&'f ValueId, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<ValueId>, &'f Option<Type<'static>>);
+type ExpectTxArgs<'f> = (&'f ValueId, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<ValueId>, &'f Option<Ty>);
 
 impl Constraint<ExpectTxArgs<'_>> for MBarrierArriveExpectTx {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (addr, scope, relaxed, pred, res): ExpectTxArgs<'_>) -> Result<(), crate::VerifyMsg> {

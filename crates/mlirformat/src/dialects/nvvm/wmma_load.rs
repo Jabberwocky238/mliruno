@@ -22,5 +22,5 @@ pub struct WMMALoadOp {
     pub eltype: Attribute<'static>,
     #[attr(dialect = "nvvm.mma_frag")]
     pub frag: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -15,5 +15,5 @@ pub struct PermuteOp {
     pub selector: ValueId,
     #[attr(dialect = "nvvm.permute_mode")]
     pub mode: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

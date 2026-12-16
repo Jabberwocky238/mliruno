@@ -9,5 +9,5 @@ pub struct MapaOp {
     pub a: ValueId,
     #[dtype(is = i32)]
     pub b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

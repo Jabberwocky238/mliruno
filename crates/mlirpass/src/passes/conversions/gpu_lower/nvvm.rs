@@ -11,7 +11,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, OpId, Str, Type};
+use mlircontext::{Attribute, Extended, OpId, Str, Ty, Type};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::{Cursor, OverflowFlags};
 
@@ -65,18 +65,18 @@ impl Index {
             _ => None,
         };
         let v = match (kind, d) {
-            (Kind::Tid, 0) => Cast::make(rw, op, &nvvm::ThreadIdXOp { range, res: I32, ..Default::default() }),
-            (Kind::Tid, 1) => Cast::make(rw, op, &nvvm::ThreadIdYOp { range, res: I32, ..Default::default() }),
-            (Kind::Tid, _) => Cast::make(rw, op, &nvvm::ThreadIdZOp { range, res: I32, ..Default::default() }),
-            (Kind::Ctaid, 0) => Cast::make(rw, op, &nvvm::BlockIdXOp { range, res: I32, ..Default::default() }),
-            (Kind::Ctaid, 1) => Cast::make(rw, op, &nvvm::BlockIdYOp { range, res: I32, ..Default::default() }),
-            (Kind::Ctaid, _) => Cast::make(rw, op, &nvvm::BlockIdZOp { range, res: I32, ..Default::default() }),
-            (Kind::Ntid, 0) => Cast::make(rw, op, &nvvm::BlockDimXOp { range, res: I32, ..Default::default() }),
-            (Kind::Ntid, 1) => Cast::make(rw, op, &nvvm::BlockDimYOp { range, res: I32, ..Default::default() }),
-            (Kind::Ntid, _) => Cast::make(rw, op, &nvvm::BlockDimZOp { range, res: I32, ..Default::default() }),
-            (Kind::Nctaid, 0) => Cast::make(rw, op, &nvvm::GridDimXOp { range, res: I32, ..Default::default() }),
-            (Kind::Nctaid, 1) => Cast::make(rw, op, &nvvm::GridDimYOp { range, res: I32, ..Default::default() }),
-            (Kind::Nctaid, _) => Cast::make(rw, op, &nvvm::GridDimZOp { range, res: I32, ..Default::default() }),
+            (Kind::Tid, 0) => Cast::make(rw, op, &nvvm::ThreadIdXOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Tid, 1) => Cast::make(rw, op, &nvvm::ThreadIdYOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Tid, _) => Cast::make(rw, op, &nvvm::ThreadIdZOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Ctaid, 0) => Cast::make(rw, op, &nvvm::BlockIdXOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Ctaid, 1) => Cast::make(rw, op, &nvvm::BlockIdYOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Ctaid, _) => Cast::make(rw, op, &nvvm::BlockIdZOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Ntid, 0) => Cast::make(rw, op, &nvvm::BlockDimXOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Ntid, 1) => Cast::make(rw, op, &nvvm::BlockDimYOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Ntid, _) => Cast::make(rw, op, &nvvm::BlockDimZOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Nctaid, 0) => Cast::make(rw, op, &nvvm::GridDimXOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Nctaid, 1) => Cast::make(rw, op, &nvvm::GridDimYOp { range, res: Ty::I32, ..Default::default() }),
+            (Kind::Nctaid, _) => Cast::make(rw, op, &nvvm::GridDimZOp { range, res: Ty::I32, ..Default::default() }),
         };
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
@@ -135,7 +135,7 @@ impl<'a> Rule<'a> for LaneId {
 
     fn rewrite(&self, r: &gpu::LaneIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let hi = upper_bound(&r.upper_bound).unwrap_or(WARP_SIZE);
-        let v = Cast::make(rw, op, &nvvm::LaneIdOp { range: Some(range(32, 0, hi)), res: I32, ..Default::default() });
+        let v = Cast::make(rw, op, &nvvm::LaneIdOp { range: Some(range(32, 0, hi)), res: Ty::I32, ..Default::default() });
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
         true
@@ -197,7 +197,7 @@ impl<'a> Rule<'a> for Shuffle {
         let shfl = Cast::make(
             rw,
             op,
-            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res, ..Default::default() },
+            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() },
         );
         if used {
             let h_res = rw.ssa().interners().legacy_ty(&ty);
@@ -225,9 +225,8 @@ impl<'a> Rule<'a> for Ballot {
             _ => return false,
         };
         let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
-        let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: I32, ..Default::default() });
-        let h_res = r.result;
-        let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() }) } else { v };
+        let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: Ty::I32, ..Default::default() });
+        let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: r.result, ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);
         true
     }

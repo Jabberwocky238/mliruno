@@ -13,5 +13,5 @@ pub struct VoteSyncOp {
     pub pred: ValueId,
     #[attr(dialect = "nvvm<vote_sync_kind")]
     pub kind: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

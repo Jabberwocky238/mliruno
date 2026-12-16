@@ -20,5 +20,5 @@ pub struct ConvertF32x2ToF8x2Op {
     #[name = "dstTy"]
     #[attr]
     pub dst_ty: Type<'static>,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

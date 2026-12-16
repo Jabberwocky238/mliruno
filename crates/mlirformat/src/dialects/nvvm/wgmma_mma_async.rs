@@ -41,5 +41,5 @@ pub struct WgmmaMmaAsyncOp {
     pub layout_b: Attribute<'static>,
     #[attr(dialect = "nvvm.mma_int_overflow")]
     pub satfinite: Option<Attribute<'static>>,
-    pub results: Type<'static>,
+    pub results: Ty,
 }

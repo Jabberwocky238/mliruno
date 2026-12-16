@@ -18,5 +18,5 @@ pub struct ConvertF8x2ToBF16x2Op {
     pub sat: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

@@ -13,5 +13,5 @@ pub struct ConvertBF16x2ToS2F6x2Op {
     pub scale_factor: Option<ValueId>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

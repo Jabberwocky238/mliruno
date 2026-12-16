@@ -6,5 +6,5 @@ use super::*;
     traits(I64(res))
 )]
 pub struct GlobalTimerOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

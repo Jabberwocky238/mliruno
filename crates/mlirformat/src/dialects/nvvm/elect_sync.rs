@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct ElectSyncOp {
     pub membermask: Option<ValueId>,
-    pub pred: Type<'static>,
+    pub pred: Ty,
 }

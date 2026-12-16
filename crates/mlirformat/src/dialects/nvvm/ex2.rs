@@ -11,5 +11,5 @@ pub struct Ex2Op {
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'static>>,
     #[dtype(is = f32)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

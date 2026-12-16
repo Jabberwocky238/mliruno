@@ -197,7 +197,7 @@ impl<'a> Rule<'a> for Load {
                 layout: layout(r.transpose),
                 eltype: nvvm_attr("mma_type", t.eltype),
                 frag: nvvm_attr("mma_frag", t.frag),
-                res,
+                res: rw.ssa().interners().legacy_ty(&res),
                 ..Default::default()
             },
         );
@@ -268,7 +268,7 @@ impl<'a> Rule<'a> for Compute {
                 eltype_a: nvvm_attr("mma_type", a.eltype),
                 eltype_b: nvvm_attr("mma_type", c.eltype),
                 args,
-                res,
+                res: rw.ssa().interners().legacy_ty(&res),
                 ..Default::default()
             },
         );

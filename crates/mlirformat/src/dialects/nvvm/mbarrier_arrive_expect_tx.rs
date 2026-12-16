@@ -14,5 +14,5 @@ pub struct MBarrierArriveExpectTxOp {
     #[attr(default = "false")]
     pub relaxed: Option<Attribute<'static>>,
     pub predicate: Option<ValueId>,
-    pub res: Option<Type<'static>>,
+    pub res: Option<Ty>,
 }

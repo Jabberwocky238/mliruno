@@ -17,5 +17,5 @@ pub struct ShflOp {
     #[attr(dialect = "nvvm<shfl_kind")]
     pub kind: Attribute<'static>,
     pub return_value_and_is_valid: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

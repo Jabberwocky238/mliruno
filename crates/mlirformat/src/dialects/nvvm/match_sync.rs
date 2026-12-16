@@ -12,5 +12,5 @@ pub struct MatchSyncOp {
     pub val: ValueId,
     #[attr(dialect = "nvvm<match_sync_kind")]
     pub kind: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

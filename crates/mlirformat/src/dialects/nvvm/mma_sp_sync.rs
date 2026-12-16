@@ -36,7 +36,7 @@ pub struct MmaSpOp {
     #[name = "sparsitySelector"]
     #[dtype(is = i32)]
     pub sparsity_selector: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> IRParse<'a> for MmaSpOp {
@@ -55,7 +55,7 @@ impl<'a> IRParse<'a> for MmaSpOp {
             }
         }
         p.expect("->")?;
-        op.res = p.ty()?.into_static();
+        op.res = { let t = p.ty()?.into_static(); ssa.interners().legacy_ty(&t) };
         op.sparse_metadata = MmaOp::single(p, meta, "sparseMetadata")?;
         op.sparsity_selector = MmaOp::single(p, sel, "selector")?;
         p.typed(ssa, op.sparse_metadata, Type::Integer { signedness: mlircontext::Signedness::Signless, width: 32 });
@@ -118,7 +118,7 @@ impl IRPrint for MmaSpOp {
         all.sort_by(|a, b| a.name.cmp(&b.name));
         out.push_str(&p.attr_dict(&all, &["operandSegmentSizes"]));
         let tys: Vec<String> = [&self.operand_a, &self.operand_b, &self.operand_c].iter().map(|vs| first_ty(vs).map_or_else(String::new, |t| format!("{t}"))).collect();
-        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), self.res));
+        out.push_str(&format!(" : ({}) -> {}", tys.join(", "), ssa.interners().legacy_type(self.res)));
         out
     }
 }

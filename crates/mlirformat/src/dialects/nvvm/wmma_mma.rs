@@ -26,5 +26,5 @@ pub struct WMMAMmaOp {
     #[attr(dialect = "nvvm.mma_type")]
     pub eltype_b: Attribute<'static>,
     pub args: Vec<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

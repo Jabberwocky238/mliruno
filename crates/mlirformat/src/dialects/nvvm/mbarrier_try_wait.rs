@@ -15,5 +15,5 @@ pub struct MBarrierTryWaitOp {
     pub scope: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub relaxed: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

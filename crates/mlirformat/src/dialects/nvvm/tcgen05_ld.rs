@@ -14,5 +14,5 @@ pub struct Tcgen05LdOp {
     pub tmem_addr: ValueId,
     #[dtype(is = i64)]
     pub offset: Option<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

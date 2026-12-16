@@ -60,199 +60,199 @@ fn of_range(range: Option<&Attribute<'_>>, res: &Type<'_>) -> Option<ConstantInt
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockInClusterIdXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockInClusterIdYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockInClusterIdZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterIdOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimBlocksXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimBlocksYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimBlocksZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterIdXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterIdYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterIdZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockIdXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockIdYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockIdZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::GridIdOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::LaneIdOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ClusterDimZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::GridDimXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::GridDimYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::GridDimZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::SmDimOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockDimXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockDimYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::BlockDimZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::WarpDimOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::SmIdOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ThreadIdXOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ThreadIdYOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::ThreadIdZOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::WarpIdOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }
 
 impl<'a> InferIntRange<'a> for nvvm::WarpSizeOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![of_range(self.range.as_ref(), &self.res)]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![of_range(self.range.as_ref(), ssa.interners().legacy_type(self.res))]
     }
 }

@@ -14,5 +14,5 @@ pub struct MBarrierArriveDropOp {
     pub scope: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub relaxed: Option<Attribute<'static>>,
-    pub res: Option<Type<'static>>,
+    pub res: Option<Ty>,
 }

@@ -16,5 +16,5 @@ pub struct InlinePtxOp {
     #[dtype(is = i1)]
     pub predicate: Option<ValueId>,
     #[name = "writeOnlyArgs"]
-    pub write_only_args: Vec<Type<'static>>,
+    pub write_only_args: Vec<Ty>,
 }

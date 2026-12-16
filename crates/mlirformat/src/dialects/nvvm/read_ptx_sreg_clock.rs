@@ -6,5 +6,5 @@ use super::*;
     traits(I32(res))
 )]
 pub struct ClockOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }
