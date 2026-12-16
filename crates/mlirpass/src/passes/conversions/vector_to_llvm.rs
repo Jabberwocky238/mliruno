@@ -856,7 +856,7 @@ impl<'a> Rule<'a> for TypeCast {
         let aligned = Cast::make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(&[1]), res: src.ptr.clone(), ..Default::default() });
         v = Cast::make(rw, op, &llvm::InsertValueOp { container: v, value: aligned, position: positions(&[1]), res: ty.clone(), ..Default::default() });
         let idx = |rw: &mut Rewriter<'_, '_>, n: i64| {
-            let value = Attribute::Int { lit: Str::from(alloc::format!("{n}")), ty: Some(Type::Index) };
+            let value = Attribute::of_int(n as i128, Type::Index);
             Cast::make(rw, op, &llvm::ConstantOp { value, res: i64t.clone(), ..Default::default() })
         };
         let zero = idx(rw, 0);
@@ -909,7 +909,7 @@ impl<'a> Rule<'a> for CreateMask {
         let mut bound = r.mask_dim_sizes[0];
         let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
         if self.force_32bit {
-            let max = Cast::make(rw, op, &arith::Constant { value: Attribute::Int { lit: Str::from("2147483647"), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() });
+            let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Type::Index, ..Default::default() });
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty.clone(), ..Default::default() });
         }
         // `getValueOrCreateCastToIndexLike`：类型不同时 `arith.index_cast`
@@ -1208,7 +1208,7 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, n: Neutral, op: OpId) 
 }
 
 fn int_const_wide(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, v: i128, op: OpId) -> ValueId {
-    let value = Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) };
+    let value = Attribute::of_int(v as i128, ty.clone());
     Cast::make(rw, op, &llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
 }
 

@@ -201,7 +201,7 @@ impl RegionBuilder {
 
     /// `linalg.index dim`（MLIR opdsl 的 `index(D.x)`）
     pub fn index<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, dim: i64) -> Typed {
-        let attr = mlircontext::Attribute::Int { lit: mlircontext::Str::from(format!("{dim}")), ty: Some(Type::int(64)) };
+        let attr = mlircontext::Attribute::of_int(dim as i128, Type::int(64));
         let v = p.emit(ssa, self.block, &super::IndexOp { dim: attr, result: Type::Index, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), Type::Index)
     }

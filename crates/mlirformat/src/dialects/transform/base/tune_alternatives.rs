@@ -32,7 +32,7 @@ impl<'a> IRParse<'a> for TuneAlternativesOp {
                 param = Some(p.value(ssa)?);
             } else {
                 let n = syntax::signed(p)?;
-                f.attr("selected_region_attr", mlircontext::Attribute::Int { lit: format!("{n}").into(), ty: Some(Type::Index) });
+                f.attr("selected_region_attr", mlircontext::Attribute::of_int(n as i128, Type::Index));
             }
         }
         let a = p.opt_attributes()?;

@@ -90,7 +90,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
         let scalar = if TensorType::try_from(ssa.value(value).ty()).is_ok() {
             let mut indices = Vec::new();
             for &c in idx {
-                let value = Attribute::Int { lit: Str::from(alloc::format!("{c}")), ty: Some(Type::Index) };
+                let value = Attribute::of_int(c as i128, Type::Index);
                 let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Type::Index, ..Default::default() }.state(), op, at);
                 indices.push(ssa.op(k).result(0));
             }

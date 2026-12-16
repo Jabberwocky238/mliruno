@@ -422,7 +422,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             inits: inits.clone(),
             lower_bound_map: f.lower_bound_map.clone(),
             upper_bound_map: f.upper_bound_map.clone(),
-            step: Attribute::Int { lit: Str::from(alloc::format!("{new_step}")), ty: Some(Type::Index) },
+            step: Attribute::of_int(new_step as i128, Type::Index),
             results: types.clone(),
             ..Default::default()
         });

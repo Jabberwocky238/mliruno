@@ -193,7 +193,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 同 MLIR `createIndexAttrConstant`：`llvm.mlir.constant(v : index) : iN`
     pub(super) fn int(&mut self, v: i64) -> ValueId {
         let res = self.t.index();
-        self.b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) }, res, ..Default::default() }, self.at)
+        self.b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res, ..Default::default() }, self.at)
     }
 
     pub(super) fn get(&mut self, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
@@ -385,7 +385,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 同上，带 `noWrapFlags`（位：1 inbounds_flag、2 nusw、4 nuw；`inbounds` = 3）
     fn gep_nw(&mut self, base: ValueId, idx: ValueId, elem: &Type<'static>, nw: u32) -> ValueId {
-        let no_wrap_flags = (nw != 0).then(|| Attribute::Int { lit: Str::from(alloc::format!("{nw}")), ty: Some(Type::int(32)) });
+        let no_wrap_flags = (nw != 0).then(|| Attribute::of_int(nw as i128, Type::int(32)));
         self.b.value(
             &llvm::GEPOp {
                 base,
@@ -536,14 +536,14 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     fn unranked(&mut self, d: ValueId, rank: usize) -> ValueId {
         // 同 MLIR `MemRefCopyOpLowering` 的 makeUnranked：秩常量的属性是 i64
         let res = self.t.index();
-        let r = self.b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{rank}")), ty: Some(Type::int(64)) }, res, ..Default::default() }, self.at);
+        let r = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(rank as i128, Type::int(64)), res, ..Default::default() }, self.at);
         let ptr = self.promote_one(d);
         self.pack_unranked(r, ptr)
     }
 
     /// 同 MLIR `promoteOneMemRefDescriptor`：`alloca`（个数为 `i64` 的 1）+ `store`
     fn promote_one(&mut self, v: ValueId) -> ValueId {
-        let one = self.b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from("1"), ty: Some(Type::Index) }, res: Type::int(64), ..Default::default() }, self.at);
+        let one = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: Type::int(64), ..Default::default() }, self.at);
         self.promote(v, one)
     }
 
@@ -1203,7 +1203,7 @@ impl MemRefToLlvm {
             let zeros: Vec<i32> = alloc::vec![0; lay.sizes.len() + 1];
             let aligned = d.gep_const(p, &zeros, &array);
             let int_ptr = Type::int(t.pointer_bytes() as u32 * 8);
-            let beef = d.b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from("3735928559"), ty: Some(Type::Index) }, res: int_ptr, ..Default::default() }, d.at);
+            let beef = d.b.value(&llvm::ConstantOp { value: Attribute::of_int(3735928559, Type::Index), res: int_ptr, ..Default::default() }, d.at);
             let allocated = d.b.value(&llvm::IntToPtrOp { arg: beef, res: lay.ptr.clone(), ..Default::default() }, d.at);
             let v = d.build_with(lay.sizes.len(), lay.space, allocated, aligned, None, &sizes, &strides);
             self.finish(d, o, v);
@@ -1248,7 +1248,7 @@ impl MemRefToLlvm {
                     },
                     value,
                     alignment: x.alignment.clone(),
-                    addr_space: (lay.space != 0).then(|| Attribute::Int { lit: Str::from(alloc::format!("{}", lay.space)), ty: Some(Type::int(32)) }),
+                    addr_space: (lay.space != 0).then(|| Attribute::of_int((lay.space) as i128, Type::int(32))),
                     ..Default::default()
                 },
                 d.at,

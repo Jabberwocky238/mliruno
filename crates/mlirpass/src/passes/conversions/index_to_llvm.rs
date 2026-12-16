@@ -76,7 +76,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn int(&mut self, v: i64) -> ValueId {
         let res = self.ty.clone();
-        Cast::make(self.rw, self.at, &llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(res.clone()) }, res, ..Default::default() })
+        Cast::make(self.rw, self.at, &llvm::ConstantOp { value: Attribute::of_int(v as i128, res.clone()), res, ..Default::default() })
     }
 
     fn icmp(&mut self, predicate: llvm::ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {

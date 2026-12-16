@@ -142,7 +142,7 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
                 Some(b) => At::Start(b),
                 None => At::Before(lp),
             };
-            let value = Attribute::Int { lit: Str::from(alloc::format!("{c}")), ty: Some(Type::Index) };
+            let value = Attribute::of_int(c as i128, Type::Index);
             Build::new(ssa, cx.dialects()).value(&arith::Constant { value, result: Type::Index, ..Default::default() }, at)
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
@@ -262,7 +262,7 @@ impl Unroller<'_> {
         }
         let Some(mut f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
         let step = f.step_value();
-        f.step = Attribute::Int { lit: Str::from(alloc::format!("{}", step * factor as i64)), ty: Some(Type::Index) };
+        f.step = Attribute::of_int((step * factor as i64) as i128, Type::Index);
         ssa.op_mut(lp).update(&f).expect("同一个 affine.for");
         self.generate(ssa, body, factor, step);
         promote_if_single_iteration(self.cx, self.behaviors, ssa, lp);

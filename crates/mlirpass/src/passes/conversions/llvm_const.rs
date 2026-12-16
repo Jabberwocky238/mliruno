@@ -23,14 +23,14 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
     pub(super) fn int(self, ty: &Type<'static>, v: i64) -> ValueId {
         let value = match ty {
             Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{v}>")), ty: Some(ty.clone()) },
-            _ => Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) },
+            _ => Attribute::of_int(v as i128, ty.clone()),
         };
         Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
     }
 
     /// 下标 `v : index`，结果是 `t` 转换后的 `index` 类型
     pub(super) fn index(self, t: &LlvmTypes, v: i64) -> ValueId {
-        let value = Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) };
+        let value = Attribute::of_int(v as i128, Type::Index);
         Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res: t.index(), ..Default::default() })
     }
 

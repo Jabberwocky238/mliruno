@@ -301,7 +301,7 @@ impl FuncToLlvm {
 
     fn int(&self, b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
         let res = self.types.index();
-        b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) }, res, ..Default::default() }, at)
+        b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::Index), res, ..Default::default() }, at)
     }
 
     /// 签名里的一个参数类型：有秩 memref 展开成描述符各项（bare-ptr 时为一个指针），无秩 memref 为（秩、指针）

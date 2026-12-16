@@ -214,7 +214,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     fn constant(&mut self, v: i64) -> ValueId {
         self.b.value(
             &arith::Constant {
-                value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) },
+                value: Attribute::of_int(v as i128, Type::Index),
                 result: Type::Index,
                 ..Default::default()
             },

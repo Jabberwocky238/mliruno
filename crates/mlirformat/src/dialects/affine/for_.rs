@@ -51,7 +51,7 @@ impl<'a> IRParse<'a> for ForOp {
         if step <= 0 {
             return p.err("expected step to be representable as a positive signed integer");
         }
-        op.step = Attribute::Int { lit: format!("{step}").into(), ty: Some(Type::Index) };
+        op.step = Attribute::of_int(step as i128, Type::Index);
         let mut iters = Vec::new();
         if p.eat_kw("iter_args") {
             iters = crate::dialects::scf::assignments(p, ssa)?;

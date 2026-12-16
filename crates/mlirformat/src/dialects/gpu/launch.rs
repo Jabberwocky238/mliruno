@@ -161,7 +161,7 @@ impl<'a> IRParse<'a> for LaunchOp {
         let mut args: Vec<EntryArg<'a>> = names.into_iter().map(|n| (n, Type::Index, None)).collect();
         let workgroup = parse_attributions(p, "workgroup")?;
         let private = parse_attributions(p, "private")?;
-        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::Int { lit: Str::from(format!("{}", workgroup.len())), ty: Some(Type::int(64)) });
+        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::of_int((workgroup.len()) as i128, Type::int(64)));
         args.extend(workgroup);
         args.extend(private);
         f.body = p.region_with_entry(ctx, ssa, args)?;

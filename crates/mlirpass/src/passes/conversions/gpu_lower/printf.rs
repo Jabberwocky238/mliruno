@@ -232,7 +232,7 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
     }
     let tys: Vec<String> = vals.iter().map(|&v| b.ty(v).to_string()).collect();
     let st = Cursor::fixed_type(&format!("!llvm.struct<({})>", tys.join(", ")));
-    let one = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from("1"), ty: Some(Type::Index) }, res: i(64), ..Default::default() }, at);
+    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: i(64), ..Default::default() }, at);
     let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {
         let idx = Attribute::DenseArray { ty: i(32), values: vec![Str::from("0"), Str::from(format!("{k}"))].into() };

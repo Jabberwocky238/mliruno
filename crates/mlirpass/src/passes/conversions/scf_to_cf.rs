@@ -388,7 +388,7 @@ fn mixed(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at
         if v == i64::MIN {
             out.extend(dyn_it.next().copied());
         } else {
-            let value = Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) };
+            let value = Attribute::of_int(v as i128, Type::Index);
             out.push(b.value(&arith::Constant { value, result: Type::Index, ..Default::default() }, at));
         }
     }

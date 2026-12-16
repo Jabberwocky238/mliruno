@@ -129,7 +129,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
             type_: TypeCursor::fixed_type(&alloc::format!("memref<{}x{elem}>", words.len())),
             initial_value: Some(Attribute::Builtin { name: "dense".into(), body: alloc::format!("<[{}]>", words.join(", ")).into(), ty: None }),
             constant: true,
-            alignment: Some(Attribute::Int { lit: alloc::format!("{w}").into(), ty: Some(Type::int(64)) }),
+            alignment: Some(Attribute::of_int(w as i128, Type::int(64))),
             ..Default::default()
         },
     );

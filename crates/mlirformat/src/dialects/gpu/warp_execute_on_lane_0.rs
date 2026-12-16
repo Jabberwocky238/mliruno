@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
         p.expect("[")?;
         let size: i64 = p.number()?;
         p.expect("]")?;
-        f.warp_size = Attribute::Int { lit: Str::from(format!("{size}")), ty: Some(Type::int(64)) };
+        f.warp_size = Attribute::of_int(size as i128, Type::int(64));
         if p.eat_kw("args") {
             p.expect("(")?;
             f.args = p.values(ssa)?;

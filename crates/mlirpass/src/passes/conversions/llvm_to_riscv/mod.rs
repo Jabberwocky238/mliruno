@@ -256,7 +256,7 @@ pub(super) fn const_pool(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) {
                 type_: Cursor::fixed_type("memref<1xf64>"),
                 initial_value: Some(Attribute::Builtin { name: "dense".into(), body: alloc::format!("<\"0x{hex}\">").into(), ty: None }),
                 constant: true,
-                alignment: Some(Attribute::Int { lit: "8".into(), ty: Some(Type::int(64)) }),
+                alignment: Some(Attribute::of_int(8, Type::int(64))),
                 ..Default::default()
             },
             At::Before(f),

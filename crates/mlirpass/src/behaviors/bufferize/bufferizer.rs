@@ -103,7 +103,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 在 `before` 前建 index 常量
     pub fn index(&mut self, i: i64, before: OpId) -> ValueId {
-        let value = Attribute::Int { lit: Str::from(alloc::format!("{i}")), ty: Some(Type::Index) };
+        let value = Attribute::of_int(i as i128, Type::Index);
         self.rw.create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
     }
 

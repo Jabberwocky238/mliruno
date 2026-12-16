@@ -492,7 +492,7 @@ impl<'a> Rule<'a> for Trunc {
 /// +0 64、+subnormal 128、+normal 256、+inf 512
 fn fpclass(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, x: ValueId, result: &Type<'_>, bits: u32, op: OpId) -> bool {
     let Some(([in_], res)) = args(rw, t, [x], result, op) else { return false };
-    let bit = Attribute::Int { lit: Str::from(alloc::format!("{bits}")), ty: Some(Type::int(32)) };
+    let bit = Attribute::of_int(bits as i128, Type::int(32));
     Cast::replace_with(rw, op, &llvm::IsFPClass { in_, bit, res, ..Default::default() })
 }
 

@@ -281,7 +281,7 @@ pub(super) fn show_ints(a: &Attribute<'_>) -> String {
 
 /// `v : iN` 整数属性
 pub(super) fn int(width: u32, v: i64) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(format!("{v}")), ty: Some(Type::Integer { signedness: Signedness::Signless, width }) }
+    Attribute::of_int(v as i128, Type::Integer { signedness: Signedness::Signless, width })
 }
 
 /// 整数属性的值

@@ -215,7 +215,7 @@ impl Lower<'_, '_, '_> {
                 upper_bound_operands: vec![ub],
                 lower_bound_map: id.clone(),
                 upper_bound_map: id.clone(),
-                step: Attribute::Int { lit: mlircontext::Str::from("1"), ty: Some(Type::Index) },
+                step: Attribute::of_int(1, Type::Index),
                 ..Default::default()
             };
             let l = self.rw.create_at(&f, at);

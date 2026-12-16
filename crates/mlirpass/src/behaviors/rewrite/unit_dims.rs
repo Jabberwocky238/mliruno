@@ -362,7 +362,7 @@ fn replace_unit_dim_index_ops(rw: &mut Rewriter<'_, '_>, generic: OpId, unit: &[
         }
         let dropped = unit.iter().take(dim).filter(|&&u| u).count();
         if dropped != 0 {
-            let dim = Attribute::Int { lit: Str::from(alloc::format!("{}", dim - dropped)), ty: Some(Type::int(64)) };
+            let dim = Attribute::of_int((dim - dropped) as i128, Type::int(64));
             let n = rw.create_value(&linalg::IndexOp { dim, result: Type::Index, ..Default::default() }, o);
             rw.replace(o, &[n]);
         }

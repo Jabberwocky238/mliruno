@@ -949,7 +949,7 @@ impl Expand<'_, '_, '_> {
     fn constant(&mut self, v: i64) -> ValueId {
         let value = match &self.ty {
             Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{v}>")), ty: Some(self.ty.clone()) },
-            _ => Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(self.ty.clone()) },
+            _ => Attribute::of_int(v as i128, self.ty.clone()),
         };
         Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: self.ty.clone(), ..Default::default() })
     }
@@ -1078,7 +1078,7 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
         _ => {
             let Some(w) = ty.bit_width() else { return false };
             let wide = Type::int(w * 2);
-            (wide.clone(), Attribute::Int { lit: Str::from(alloc::format!("{w}")), ty: Some(wide) })
+            (wide.clone(), Attribute::of_int(w as i128, wide))
         }
     };
     let ext = |rw: &mut Rewriter<'_, '_>, v: ValueId| {

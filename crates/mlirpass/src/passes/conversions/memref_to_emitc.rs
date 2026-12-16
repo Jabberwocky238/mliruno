@@ -147,7 +147,7 @@ fn is(t: &Type<'_>, name: &str) -> bool {
 }
 
 fn index_attr(n: i64) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(format!("{n}")), ty: Some(Type::Index) }
+    Attribute::of_int(n as i128, Type::Index)
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, attr: Attribute<'static>, result: Type<'static>, before: OpId) -> ValueId {

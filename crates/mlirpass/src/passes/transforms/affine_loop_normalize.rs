@@ -67,7 +67,7 @@ impl AffineLoopNormalize {
         nf.upper_bound_operands = ub_operands;
         nf.lower_bound_map = Attribute::from(&AffineMap::constant(0));
         nf.lower_bound_operands = Vec::new();
-        nf.step = Attribute::Int { lit: Str::from("1"), ty: Some(Type::Index) };
+        nf.step = Attribute::of_int(1, Type::Index);
         ssa.op_mut(lp).update(&nf).expect("同名同形的 affine.for");
         let uses: Vec<(OpId, usize)> = ssa.value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         let apply = affine::ApplyOp { map: Attribute::from(&old_iv), map_operands: old_iv_operands, result: Type::Index, ..Default::default() };

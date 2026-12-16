@@ -88,7 +88,7 @@ impl<'a> IRParse<'a> for Func {
         f.res_attrs = per_value(res_dicts);
         f.workgroup_attrib_attrs = per_value(workgroup_dicts);
         f.private_attrib_attrs = per_value(private_dicts);
-        f.workgroup_attributions = (count != 0).then(|| Attribute::Int { lit: Str::from(format!("{count}")), ty: Some(Type::int(64)) });
+        f.workgroup_attributions = (count != 0).then(|| Attribute::of_int(count as i128, Type::int(64)));
         Ok(f)
     }
 }

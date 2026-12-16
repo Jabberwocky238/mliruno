@@ -145,7 +145,7 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
             if !rw.ssa().value(v).has_uses() {
                 continue;
             }
-            let k = rw.create_value(&arith::Constant { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{n}")), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() }, op);
+            let k = rw.create_value(&arith::Constant { value: Attribute::of_int(n as i128, Type::Index), result: Type::Index, ..Default::default() }, op);
             rw.replace_all_uses(v, k);
             changed = true;
         }

@@ -162,7 +162,7 @@ impl SparseAssembler {
             let fs = data_fields(&enc, t, !self.direct_out);
             if self.direct_out {
                 for (kind, lvl, ty) in fs {
-                    let level = Attribute::Int { lit: Str::from(alloc::format!("{}", lvl.unwrap_or(0))), ty: Some(Type::Index) };
+                    let level = Attribute::of_int((lvl.unwrap_or(0)) as i128, Type::Index);
                     let v = match kind {
                         FieldKind::Positions => b.value(&sparse_tensor::ToPositionsOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
                         FieldKind::Coordinates => b.value(&sparse_tensor::ToCoordinatesOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),

@@ -1250,7 +1250,7 @@ fn value_loc<'a>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<Str<'a>> {
 }
 
 fn i64_attr(v: u64) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }
+    Attribute::of_int(v as i128, Type::int(64))
 }
 
 /// 别名分析 op（上游 `AliasAnalysisOpInterface`）的（alias_scopes, noalias_scopes）与访问的指针

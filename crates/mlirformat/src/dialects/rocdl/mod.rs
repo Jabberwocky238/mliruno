@@ -399,7 +399,7 @@ pub struct CachePolicy(pub Attribute<'static>);
 
 impl Default for CachePolicy {
     fn default() -> Self {
-        Self(Attribute::Int { lit: Str::from("0"), ty: Some(Type::Integer { signedness: Signedness::Signless, width: 32 }) })
+        Self(Attribute::of_int(0, Type::Integer { signedness: Signedness::Signless, width: 32 }))
     }
 }
 
@@ -419,7 +419,7 @@ impl PropValue for CachePolicy {
         p.ws();
         if p.peek().is_some_and(|c| c.is_ascii_digit()) {
             let n: u32 = p.number()?;
-            return Ok(Self(Attribute::Int { lit: Str::from(format!("{n}")), ty: Some(Type::Integer { signedness: Signedness::Signless, width: 32 }) }));
+            return Ok(Self(Attribute::of_int(n as i128, Type::Integer { signedness: Signedness::Signless, width: 32 })));
         }
         let family = p.ident()?;
         let Some((_, mnemonic)) = CACHE_POLICY_FAMILIES.iter().find(|(f, _)| *f == family) else {
