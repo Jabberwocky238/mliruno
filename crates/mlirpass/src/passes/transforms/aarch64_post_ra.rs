@@ -385,3 +385,53 @@ fn narrow_fp(t: &mlircontext::Type<'_>) -> Option<u64> {
         FpSize::Q => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::{Context, OpId};
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use crate::{PassCx, PassManager};
+
+    /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra，再打印回汇编
+    fn run(asm: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(mlirformat::dialects::aarch64::Aarch64::default());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).name() == "func.func").unwrap();
+        let region = ssa.op(f).region(0);
+        ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
+        PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print_asm(&ctx, &ssa, region).unwrap()
+    }
+
+    /// 同一基址、偏移相差 8 的两条 64 位取数合成 ldp
+    #[test]
+    fn pairs_adjacent_loads() {
+        let out = run("ldr x0, [x1]\nldr x2, [x1, #8]\nret\n");
+        assert!(out.contains("ldp x0, x2, [x1]"), "{out}");
+        assert!(!out.contains("ldr "), "{out}");
+    }
+
+    /// 同一基址、偏移相差 8 的两条 64 位存数合成 stp
+    #[test]
+    fn pairs_adjacent_stores() {
+        let out = run("str x0, [x1]\nstr x2, [x1, #8]\nret\n");
+        assert!(out.contains("stp x0, x2, [x1]"), "{out}");
+        assert!(!out.contains("str "), "{out}");
+    }
+
+    /// 偏移相差 16（中间隔一个字）的不合
+    #[test]
+    fn leaves_non_adjacent_loads() {
+        let out = run("ldr x0, [x1]\nldr x2, [x1, #16]\nret\n");
+        assert_eq!(out.matches("ldr ").count(), 2, "{out}");
+        assert!(!out.contains("ldp"), "{out}");
+    }
+}

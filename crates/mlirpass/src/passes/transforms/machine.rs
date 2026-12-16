@@ -712,3 +712,44 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         ssa.op_mut(o).erase();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::{Context, OpId};
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use super::super::Aarch64PostRa;
+    use crate::{PassCx, PassManager};
+
+    /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra（它调 redundant_slot_stores），再打印回汇编
+    fn run(asm: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(mlirformat::dialects::aarch64::Aarch64::default());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).name() == "func.func").unwrap();
+        let region = ssa.op(f).region(0);
+        ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
+        PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print_asm(&ctx, &ssa, region).unwrap()
+    }
+
+    /// 同一个值连着两次写进同一个栈槽：第二次多余，删掉（redundant_slot_stores）
+    #[test]
+    fn drops_repeated_slot_store() {
+        let out = run("str x0, [sp, #16]\nstr x0, [sp, #16]\nret\n");
+        assert_eq!(out.matches("str ").count(), 1, "{out}");
+    }
+
+    /// 写进同一个栈槽的是不同的值：两次都留
+    #[test]
+    fn keeps_store_of_different_value() {
+        let out = run("str x0, [sp, #16]\nstr x2, [sp, #16]\nret\n");
+        assert_eq!(out.matches("str ").count(), 2, "{out}");
+    }
+}

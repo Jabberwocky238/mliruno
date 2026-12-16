@@ -461,3 +461,47 @@ fn top_in(ssa: &SsaCfg<'_>, op: OpId, index: &IdMap<OpId, usize>) -> OpId {
     }
     ssa.op(op).ancestors().find(|a| index.contains_key(a)).unwrap_or(op)
 }
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::{Context, OpId};
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use super::super::Aarch64Sched;
+    use crate::{PassCx, PassManager};
+
+    /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64 的调度（Aarch64Sched，经 sched::run），再打印回汇编
+    fn run(asm: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(mlirformat::dialects::aarch64::Aarch64::default());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
+        let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).name() == "func.func").unwrap();
+        let region = ssa.op(f).region(0);
+        ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
+        PassManager::new().add(Aarch64Sched::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print_asm(&ctx, &ssa, region).unwrap()
+    }
+
+    /// 取数有延迟：后面与它无关的取数提到用它结果的 add 之前（自顶向下按延迟排）
+    #[test]
+    fn hoists_independent_load_over_dependent_use() {
+        let out = run("ldr x0, [x1]\nadd x2, x0, #1\nldr x3, [x4]\nret\n");
+        let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} 不在\n{out}"));
+        assert!(at("ldr x3") < at("add x2"), "{out}");
+        assert!(at("ldr x0") < at("add x2"), "{out}");
+    }
+
+    /// 数据依赖不被打乱：用结果的在定义之后，跳转（屏障）留在最后
+    #[test]
+    fn keeps_dependences_and_terminator() {
+        let out = run("ldr x0, [x1]\nadd x2, x0, #1\nadd x3, x2, #2\nret\n");
+        let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} 不在\n{out}"));
+        assert!(at("ldr x0") < at("add x2") && at("add x2") < at("add x3") && at("add x3") < at("ret"), "{out}");
+    }
+}
