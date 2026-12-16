@@ -16,8 +16,8 @@ use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::common::fixed_dims;
-use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
+use super::layout::LayoutOps;
 use crate::passes::Canonicalize;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 use super::recover::{self, Layouts};
@@ -64,7 +64,7 @@ enum Split {
 fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> Option<Split> {
     let ty = ssa.value(arg).ty().owned();
     let layout = ls.value(ssa, arg).or_else(|| ls.value(ssa, res));
-    if let Some(td) = TensorDesc::parse(&ty) {
+    if let Some(td) = TensorDesc::of(&ty) {
         let l = td.layout.clone()?;
         let inst = l.inst_data();
         if inst.is_empty() || !l.for_subgroup() {

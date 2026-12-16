@@ -12,8 +12,8 @@ use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlirformat::{At, Mapping};
 
 use super::super::common::{Ofr, fixed_dims, mixed, split_mixed};
-use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr};
-use super::super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr, TensorDesc};
+use super::super::layout::LayoutOps;
 use super::coords::{self, Bin, as_ofr};
 use super::Cx;
 use crate::behaviors::vector_combine;
@@ -114,7 +114,7 @@ fn create_nd(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(cn) = c.rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
     let res = c.rw.ssa().op(op).result(0);
     let Some(l) = c.info.wg(res).cloned() else { return false };
-    let Some(mut d) = TensorDesc::parse(&cn.tensor_desc) else { return false };
+    let Some(mut d) = TensorDesc::of(&cn.tensor_desc) else { return false };
     let (sub, n) = l.sg_shape_and_count(&d.shape);
     d.shape = sub;
     d.layout = l.drop_sg_layout_and_data();
@@ -128,7 +128,7 @@ fn create_nd(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 fn nd_offsets(c: &mut Cx<'_, '_, '_>, op: OpId, desc: ValueId, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Option<Vec<Vec<Ofr>>> {
     let l = c.info.wg(desc)?.clone();
     let orig = mixed(&ints(statics), dynamic);
-    let shape = TensorDesc::parse(&ty(c, desc))?.shape;
+    let shape = TensorDesc::of(&ty(c, desc))?.shape;
     offsets_list(c, op, &l, &orig, &shape)
 }
 
@@ -139,7 +139,7 @@ fn load_nd(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let elem = l.value.element_type().owned();
     let mut ps = Vec::new();
     for (d, off) in c.st.pieces(l.tensor_desc).into_iter().zip(offs) {
-        let Some(dt) = TensorDesc::parse(&ty(c, d)) else { return false };
+        let Some(dt) = TensorDesc::of(&ty(c, d)) else { return false };
         let (dynamic, statics) = split_mixed(&off);
         let n = xegpu::LoadNdOp {
             tensor_desc: d,

@@ -12,8 +12,8 @@ use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{Def, SsaCfg};
 
 use super::common::fixed_dims;
-use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
+use super::layout::LayoutOps;
 
 fn of(a: Option<&mlircontext::Attribute<'_>>) -> Option<Layout> {
     a.and_then(Layout::of)
@@ -120,7 +120,7 @@ pub(super) fn chunk(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
 
 /// 描述符类型自带的布局
 fn tdesc_layout(ty: &Type<'_>) -> Option<Layout> {
-    TensorDesc::parse(ty)?.layout
+    TensorDesc::of(ty)?.layout
 }
 
 fn is_vector(ty: &Type<'_>) -> bool {
@@ -186,7 +186,7 @@ impl Layouts {
         let r = ssa.op(op);
         let v = r.operand(idx);
         let ty = ssa.value(v).ty().clone();
-        if !is_vector(&ty) && TensorDesc::parse(&ty).is_none() {
+        if !is_vector(&ty) && TensorDesc::of(&ty).is_none() {
             return None;
         }
         // `scf.while` 的初值：取前块对应参数的布局

@@ -7,14 +7,14 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::{vector, xegpu};
 
 use super::super::common::fixed_dims;
-use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
+use super::super::layout::LayoutOps;
 use super::super::recover::Layouts;
 use crate::PassCx;
 
 /// 值（向量或描述符）的形状
 pub(super) fn shape_of(ty: &Type<'_>) -> Option<Vec<i64>> {
-    fixed_dims(ty).or_else(|| Some(TensorDesc::parse(ty)?.shape))
+    fixed_dims(ty).or_else(|| Some(TensorDesc::of(ty)?.shape))
 }
 
 /// 布局给出的块形状：子组级布局的 `inst_data`，没有就是整个形状
@@ -156,7 +156,7 @@ pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> bool
     }
     let unrollable = |v: ValueId, tile: &[i64]| {
         let t = ty(ssa, v);
-        if let Some(td) = TensorDesc::parse(&t) {
+        if let Some(td) = TensorDesc::of(&t) {
             return td.layout.is_some_and(|l| !l.inst_data().is_empty());
         }
         fixed_dims(&t).is_some_and(|d| d != tile)

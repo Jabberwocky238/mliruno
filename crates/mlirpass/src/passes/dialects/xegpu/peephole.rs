@@ -18,8 +18,8 @@ use mlirformat::{Def, Exec, SsaCfg};
 
 use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
-use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
+use super::layout::LayoutOps;
 use super::{block_io, chip};
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -119,10 +119,10 @@ fn optimized(td: &TensorDesc) -> Option<TensorDesc> {
     let bits = td.elem_bits()? * u32::try_from(inner).ok()?;
     let (widths, heights) = transpose_block(bits)?;
     let h = largest_divisor(rows, heights)?;
-    let w = largest_divisor(cols * td.array_length() / inner, widths)?;
+    let w = largest_divisor(cols * td.array_length / inner, widths)?;
     let mut new = td.clone().with_int_elem(bits);
     new.shape = alloc::vec![h, w];
-    new.set_array_length(1);
+    new.array_length = 1;
     new.layout = Some(Layout::lanes(&layout.lane_layout(), &[1, 1], layout.root().order.clone()));
     Some(new)
 }
@@ -210,7 +210,7 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
     let mut shape = td.shape.clone();
     *shape.last_mut()? /= inner;
     let data_ty = Type::vector(&shape, &[], Type::int(new.elem_bits()?));
-    let arrays = td.array_length();
+    let arrays = td.array_length;
     if arrays <= 1 {
         let zero = zeros(rw, &data_ty, op)?;
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
@@ -244,7 +244,7 @@ impl<'a> Rule<'a> for TransposeLoads {
     type Root = xegpu::CreateNdDescOp;
 
     fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(td) = TensorDesc::parse(&c.tensor_desc) else { return false };
+        let Some(td) = TensorDesc::of(&c.tensor_desc) else { return false };
         if !transpose_candidate(&td) || !block_io(chip(rw.ssa(), op).as_deref()) {
             return false;
         }
@@ -259,7 +259,7 @@ impl<'a> Rule<'a> for TransposeLoads {
         let loads: Vec<OpId> = rw.ssa().value(desc).uses().iter().map(|u| u.op).collect();
         for &u in &loads {
             let Some(l) = rw.ssa().op(u).get::<xegpu::LoadNdOp>() else { return false };
-            if l.const_offsets.ints().is_none_or(|o| o.len() < 2) || (td.array_length() > 1 && extract_users(rw, u).is_none()) {
+            if l.const_offsets.ints().is_none_or(|o| o.len() < 2) || (td.array_length > 1 && extract_users(rw, u).is_none()) {
                 return false;
             }
         }

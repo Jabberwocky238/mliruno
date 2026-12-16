@@ -4,9 +4,9 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, MemRefType, OpId, Type};
+use mlirformat::dialects::xegpu::TensorDesc;
 use mlirformat::dialects::{vector, xegpu};
 
-use super::layout::TensorDesc;
 use crate::{Rewriter, Rule};
 
 /// 子组宽：pvc / bmg / cri 都是 16，未知芯片同上游缺省也取 16
@@ -28,13 +28,13 @@ impl<'a> Rule<'a> for OptimizeCreateNdDesc {
     type Root = xegpu::CreateNdDescOp;
 
     fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(mut td) = TensorDesc::parse(&c.tensor_desc) else { return false };
+        let Some(mut td) = TensorDesc::of(&c.tensor_desc) else { return false };
         // 子字节类型暂不支持
         if td.elem_bits().is_none_or(|b| b < 8) {
             return false;
         }
         let [rows, fcd] = td.shape[..] else { return false };
-        if fcd % SUBGROUP_SIZE != 0 || fcd <= SUBGROUP_SIZE || td.array_length() != 1 || transpose_lanes(&td) {
+        if fcd % SUBGROUP_SIZE != 0 || fcd <= SUBGROUP_SIZE || td.array_length != 1 || transpose_lanes(&td) {
             return false;
         }
         let src = rw.ssa().value(c.source).ty();
@@ -47,7 +47,7 @@ impl<'a> Rule<'a> for OptimizeCreateNdDesc {
         }
         let n = fcd / SUBGROUP_SIZE;
         td.shape = alloc::vec![rows, fcd / n];
-        td.set_array_length(n);
+        td.array_length = n;
         rw.replace_with(op, &xegpu::CreateNdDescOp { tensor_desc: td.ty(), ..c.clone() })
     }
 }
@@ -58,8 +58,8 @@ impl<'a> Rule<'a> for OptimizeLoadNd {
     type Root = xegpu::LoadNdOp;
 
     fn rewrite(&self, l: &xegpu::LoadNdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(td) = TensorDesc::parse(rw.ssa().value(l.tensor_desc).ty()) else { return false };
-        let n = td.array_length();
+        let Some(td) = TensorDesc::of(rw.ssa().value(l.tensor_desc).ty()) else { return false };
+        let n = td.array_length;
         if n <= 1 || transposing(l) || transpose_lanes(&td) || td.shape.len() != 2 {
             return false;
         }
@@ -84,8 +84,8 @@ impl<'a> Rule<'a> for UpdateExtractStridedSlice {
             return false;
         }
         let Some(l) = rw.ssa().value(s.source).defining::<xegpu::LoadNdOp>() else { return false };
-        let Some(td) = TensorDesc::parse(rw.ssa().value(l.tensor_desc).ty()) else { return false };
-        if td.array_length() <= 1 || td.shape.len() != 2 {
+        let Some(td) = TensorDesc::of(rw.ssa().value(l.tensor_desc).ty()) else { return false };
+        if td.array_length <= 1 || td.shape.len() != 2 {
             return false;
         }
         let (Some(offsets), Some(sizes), Some(strides)) = (s.offsets.ints(), s.sizes.ints(), s.strides.ints()) else { return false };

@@ -12,8 +12,8 @@ use mlirformat::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
 use super::super::common::{addi, fixed_dims, index, mixed, split_mixed, tile_offsets, Ofr};
-use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
+use super::super::layout::LayoutOps;
 use crate::Rewriter;
 use crate::behaviors::{vector_combine, ViewTypes};
 
@@ -54,7 +54,7 @@ fn drop_inst(a: &Option<Attribute<'static>>) -> Option<Attribute<'static>> {
 
 /// 块形状的描述符类型（去掉 `inst_data`）
 fn unrolled_desc(ty: &Type<'_>, tile: &[i64]) -> Option<Type<'static>> {
-    let mut d = TensorDesc::parse(ty)?;
+    let mut d = TensorDesc::of(ty)?;
     d.shape = tile.to_vec();
     d.layout = d.layout.and_then(|l| l.drop_inst_data());
     Some(d.ty())
@@ -214,7 +214,7 @@ fn nd_tiles(rw: &mut Rewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[O
 #[inline(never)]
 pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
-    let Some(shape) = TensorDesc::parse(&c.tensor_desc).map(|d| d.shape) else { return false };
+    let Some(shape) = TensorDesc::of(&c.tensor_desc).map(|d| d.shape) else { return false };
     let Some(new_ty) = unrolled_desc(&c.tensor_desc, tile) else { return false };
     let src_ty = rw.ty_of(c.source);
     let rank = shape.len();
@@ -248,7 +248,7 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
 }
 
 fn desc_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
-    Some(TensorDesc::parse(rw.ssa().value(v).ty())?.shape)
+    Some(TensorDesc::of(rw.ssa().value(v).ty())?.shape)
 }
 
 /// `load_nd` 逐块读

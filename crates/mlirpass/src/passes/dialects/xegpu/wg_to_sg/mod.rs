@@ -16,8 +16,8 @@ use mlirformat::dialects::{builtin, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::common::fixed_dims;
-use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::layout::{LayoutOps, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
+use super::layout::LayoutOps;
 use super::recover::Layouts;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -130,7 +130,7 @@ pub(super) fn split_type(ty: &Type<'_>, layout: Option<&Layout>) -> Option<(Type
         let (sub, n) = l.sg_shape_and_count(&dims);
         return Some((Type::vector(&sub, &[], ty.element_type().owned()), n));
     }
-    let mut d = TensorDesc::parse(ty)?;
+    let mut d = TensorDesc::of(ty)?;
     let (sub, n) = l.sg_shape_and_count(&d.shape);
     d.shape = sub;
     d.layout = l.drop_sg_layout_and_data();
