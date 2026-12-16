@@ -160,7 +160,7 @@ fn is_ptr(t: &Type<'_>) -> bool {
 /// 外层最近的 `dlti.dl_spec`（文字；外层模块没写为空）。看不到外层模块时（pass 管理器把函数单独拆出去跑）为 `None`：
 /// 此时数据布局未知，依赖它的转换（指针宽度、宽窄不同的读写）一律不做
 /// （外层 `None`：布局未知；内层 `None`：在 module 里但没写 `dlti.dl_spec`，按缺省）
-fn layout<'s>(ssa: &'s SsaCfg<'_>, op: OpId) -> Option<Option<&'s Attribute<'static>>> {
+fn layout<'s, 'a>(ssa: &'s SsaCfg<'a>, op: OpId) -> Option<Option<&'s Attribute<'a>>> {
     let mut cur = ssa.op(op).parent_op();
     let mut module = false;
     while let Some(p) = cur {
