@@ -80,6 +80,8 @@ mod vreg;
 mod xbegin;
 
 #[cfg(test)]
+mod test_alu;
+#[cfg(test)]
 mod test_dialect;
 #[cfg(test)]
 mod test_util;
