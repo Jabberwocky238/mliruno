@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::consts::IrBuild;
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, OpId, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Def, SsaCfg};
 
@@ -260,8 +260,9 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
         _ => return outside(v),
     };
     let w = width(ssa, v)?;
-    let op = ssa.op(o);
-    if let Some(t) = op.get::<llvm::TruncOp>() {
+    // 依次试十几种 op：节点只取一次，各类型的 from_op 直接对着它判（原来每试一次都按 id 重新取节点）
+    let (op, itn) = (ssa.op(o).data(), ssa.interners());
+    if let Some(t) = llvm::TruncOp::from_op(op, itn).ok() {
         return match eval_at(ssa, succ, operands, t.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
             // trunc (zext x) 截回 x 的宽度就是 x
@@ -271,25 +272,25 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
             }
         };
     }
-    if let Some(z) = op.get::<llvm::ZExtOp>() {
+    if let Some(z) = llvm::ZExtOp::from_op(op, itn).ok() {
         return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(c)),
             Known::Val(_) => None,
         };
     }
-    if let Some(p) = op.get::<llvm::PtrToIntOp>() {
+    if let Some(p) = llvm::PtrToIntOp::from_op(op, itn).ok() {
         return match eval_at(ssa, succ, operands, p.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
             Known::Val(_) => None,
         };
     }
-    if let Some(p) = op.get::<llvm::IntToPtrOp>() {
+    if let Some(p) = llvm::IntToPtrOp::from_op(op, itn).ok() {
         return match eval_at(ssa, succ, operands, p.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(c)),
             Known::Val(_) => None,
         };
     }
-    if let Some(z) = op.get::<llvm::SExtOp>() {
+    if let Some(z) = llvm::SExtOp::from_op(op, itn).ok() {
         let n = width(ssa, z.arg)?;
         return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, signed(n, c) as u64))),
@@ -304,19 +305,19 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
             _ => None,
         }
     };
-    if let Some(x) = op.get::<llvm::XOrOp>() {
+    if let Some(x) = llvm::XOrOp::from_op(op, itn).ok() {
         return bin(x.lhs, x.rhs, |a, b| a ^ b);
     }
-    if let Some(x) = op.get::<llvm::AddOp>() {
+    if let Some(x) = llvm::AddOp::from_op(op, itn).ok() {
         return bin(x.lhs, x.rhs, u64::wrapping_add);
     }
-    if let Some(x) = op.get::<llvm::SubOp>() {
+    if let Some(x) = llvm::SubOp::from_op(op, itn).ok() {
         return bin(x.lhs, x.rhs, u64::wrapping_sub);
     }
     // and / or：一边是吸收元（and 的 0、or 的全 1）时另一边算不出也定得下（serde_json 的数字判断：peek 的 Option<u8> 两条路
     // 合流，空的那条传（标志 0，载荷 poison），合流后判 `标志 && 载荷 − '0' < 10`——载荷算不出，原来整个条件就算不出、不线程化，
     // 标志一直留到机器码成栈上的常量每圈重读；同 LLVM 的 JumpThreading 对 and / or 的部分求值）
-    if let Some(x) = op.get::<llvm::AndOp>() {
+    if let Some(x) = llvm::AndOp::from_op(op, itn).ok() {
         let (a, b) = (eval_at(ssa, succ, operands, x.lhs, depth + 1, memo), eval_at(ssa, succ, operands, x.rhs, depth + 1, memo));
         return match (a, b) {
             (Some(Known::Const(a)), Some(Known::Const(b))) => Some(Known::Const(mask(w, a & b))),
@@ -324,7 +325,7 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
             _ => None,
         };
     }
-    if let Some(x) = op.get::<llvm::OrOp>() {
+    if let Some(x) = llvm::OrOp::from_op(op, itn).ok() {
         let ones = mask(w, u64::MAX);
         let (a, b) = (eval_at(ssa, succ, operands, x.lhs, depth + 1, memo), eval_at(ssa, succ, operands, x.rhs, depth + 1, memo));
         return match (a, b) {
@@ -333,13 +334,13 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
             _ => None,
         };
     }
-    if let Some(x) = op.get::<llvm::SelectOp>() {
+    if let Some(x) = llvm::SelectOp::from_op(op, itn).ok() {
         return match eval_at(ssa, succ, operands, x.condition, depth + 1, memo)? {
             Known::Const(c) => eval_at(ssa, succ, operands, if c & 1 == 1 { x.true_value } else { x.false_value }, depth + 1, memo),
             Known::Val(_) => None,
         };
     }
-    if let Some(c) = op.get::<llvm::ICmpOp>() {
+    if let Some(c) = llvm::ICmpOp::from_op(op, itn).ok() {
         let (Known::Const(a), Known::Const(b)) = (eval_at(ssa, succ, operands, c.lhs, depth + 1, memo)?, eval_at(ssa, succ, operands, c.rhs, depth + 1, memo)?) else {
             return None;
         };

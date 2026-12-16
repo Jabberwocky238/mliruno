@@ -238,7 +238,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn preorder(self) -> Preorder<'s, 'a> {
         let op = self.id;
-        Preorder { ssa: self.ssa, stack: alloc::vec![op] }
+        Preorder { ssa: self.ssa, stack: alloc::vec![(op, true)] }
     }
 
     /// `op` and every op in its regions, each after those inside it
