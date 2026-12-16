@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, OpId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, OpId, Shaped, ShapedKind, Ty, Type, ValueId};
 
 use super::{Generic, WinogradConv2DFmr};
 use crate::{Constraint, SsaCfg, VerifyMsg};
@@ -194,7 +194,7 @@ fn pack_unpack(ssa: &SsaCfg<'_>, unpacked: ValueId, packed: ValueId, results: us
 /// `linalg.unpack`：`UnPackOp::verify`
 pub struct UnPack;
 
-type UnPackArgs<'f> = (&'f ValueId, &'f ValueId, &'f Vec<ValueId>, &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Vec<Type<'static>>);
+type UnPackArgs<'f> = (&'f ValueId, &'f ValueId, &'f Vec<ValueId>, &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Vec<Ty>);
 
 impl Constraint<UnPackArgs<'_>> for UnPack {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {

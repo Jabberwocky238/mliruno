@@ -10,5 +10,5 @@ pub struct SoftmaxOp {
     pub output: ValueId,
     #[attr(int = "i64")]
     pub dimension: Attribute<'static>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }

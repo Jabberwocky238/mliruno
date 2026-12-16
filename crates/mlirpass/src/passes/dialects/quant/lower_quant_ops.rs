@@ -239,7 +239,7 @@ impl<'a> Lower<'_, '_, 'a> {
                 outputs: vec![init],
                 indexing_maps: Attribute::Array(vec![Attribute::from(&id), Attribute::from(&map), Attribute::from(&map), Attribute::from(&id)]),
                 iterator_types: Attribute::Array(vec![par; rank as usize]),
-                result_tensors: vec![out_ty],
+                result_tensors: vec![self.rw.ssa().interners().legacy_ty(&out_ty)],
                 ..Default::default()
             },
             self.at,

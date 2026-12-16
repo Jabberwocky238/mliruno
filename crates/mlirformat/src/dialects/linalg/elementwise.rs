@@ -14,7 +14,7 @@ pub struct Elementwise {
     pub kind: Attribute<'static>,
     pub indexing_maps: Option<Attribute<'static>>,
     pub region: RegionId,
-    pub result_tensors: Vec<Type<'static>>,
+    pub result_tensors: Vec<Ty>,
 }
 
 /// 一元的 kind（MLIR 的 `UnaryFn`）

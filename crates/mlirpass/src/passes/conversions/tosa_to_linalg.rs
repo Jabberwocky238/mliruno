@@ -12,7 +12,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Dim, Extended, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Dim, Extended, OpId, Scalar, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, tensor, tosa};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -109,7 +109,7 @@ impl<'a> Body<'_, '_, 'a> {
     }
 
     fn linalg_index(&mut self, d: i64) -> ValueId {
-        self.rw.create_value(&linalg::IndexOp { dim: Attribute::integer(i128::from(d), Type::int(64)), result: Type::Index, ..Default::default() }, self.at)
+        self.rw.create_value(&linalg::IndexOp { dim: Attribute::integer(i128::from(d), Type::int(64)), result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn ty(&self, v: ValueId) -> Type<'static> {
@@ -319,7 +319,7 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
             outputs: vec![init],
             indexing_maps: maps(&[AffineMap { dims: 4, syms: 0, results: in_exprs }, identity(4)]),
             iterator_types: parallel(4),
-            result_tensors: vec![r.output.clone()],
+            result_tensors: vec![rw.ssa().interners().legacy_ty(&r.output)],
             ..Default::default()
         };
         let Some(v) = generic(rw, g, &[elem.clone(), elem], op, |_, args| Some(args[0])) else { return false };
@@ -362,7 +362,7 @@ impl<'a> Rule<'a> for ResizeUnary {
             outputs: vec![init],
             indexing_maps: maps(&[identity(2), identity(2)]),
             iterator_types: parallel(2),
-            result_tensors: vec![generic_ty],
+            result_tensors: vec![rw.ssa().interners().legacy_ty(&generic_ty)],
             ..Default::default()
         };
         let out_e2 = out_e.clone();
@@ -412,7 +412,7 @@ impl<'a> Rule<'a> for GenericResize {
             outputs: vec![init],
             indexing_maps: maps(&[identity(4)]),
             iterator_types: parallel(4),
-            result_tensors: vec![r.output.clone()],
+            result_tensors: vec![rw.ssa().interners().legacy_ty(&r.output)],
             ..Default::default()
         };
         let input = r.input;

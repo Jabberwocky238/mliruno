@@ -166,7 +166,7 @@ struct Matmul {
     maps: Vec<AffineMap>,
     iters: Vec<bool>,
     region: mlircontext::RegionId,
-    result: Vec<Type<'static>>,
+    result: Vec<Ty>,
 }
 
 struct Packer {
@@ -383,13 +383,13 @@ impl Packer {
             let Some(p) = make_pack(rw, op, v, &packs[k]) else { return false };
             packed.push(p);
         }
-        let init_ty = rw.ssa().value(packed[2]).ty().clone().into_static();
+        let init_ty = rw.ssa().interners().legacy_ty(rw.ssa().value(packed[2]).ty());
         let g = linalg::Generic {
             inputs: packed[..2].to_vec(),
             outputs: vec![packed[2]],
             indexing_maps: Attribute::Array(maps.iter().map(Attribute::from).collect()),
             iterator_types: Attribute::Array(iters.iter().map(|&p| iterator(if p { "parallel" } else { "reduction" })).collect()),
-            result_tensors: vec![init_ty.clone()],
+            result_tensors: vec![init_ty],
             ..Default::default()
         };
         let new = rw.create(&g, op);
@@ -475,7 +475,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
         static_inner_tiles,
         inner_dims_pos: Attribute::dense_i64(&spec.inner_pos),
         outer_dims_perm: spec.outer_perm.as_ref().map(|p| Attribute::dense_i64(p)),
-        result: vec![dest_ty],
+        result: vec![rw.ssa().interners().legacy_ty(&dest_ty)],
         ..Default::default()
     };
     Some(rw.create_value(&pack, op))

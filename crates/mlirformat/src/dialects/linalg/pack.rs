@@ -19,5 +19,5 @@ pub struct PackOp {
     #[attr(dense = "i64")]
     pub static_inner_tiles: Attribute<'static>,
     #[dtype(tensor = dest)]
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }

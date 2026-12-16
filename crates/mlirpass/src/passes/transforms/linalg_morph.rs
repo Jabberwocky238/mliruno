@@ -20,7 +20,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Extended, NamedAttr, Op, OpId, OperationState, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Extended, NamedAttr, Op, OperationState, OpId, RegionId, Str, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::linalg;
 use mlirformat::{At, Def, Exec, SsaCfg};
 
@@ -123,7 +123,7 @@ fn named_kind(name: &str) -> Option<&'static str> {
 }
 
 /// kind 对应的逐元素命名 op（没有的为 `None`）：名字与状态
-fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>, result_tensors: Vec<Type<'static>>) -> Option<(&'static str, OperationState<'a>)> {
+fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>, result_tensors: Vec<Ty>) -> Option<(&'static str, OperationState<'a>)> {
     let (name, st) = match kind {
         "exp" => ("exp", linalg::Exp { inputs, outputs, result_tensors, ..Default::default() }.state()),
         "log" => ("log", linalg::Log { inputs, outputs, result_tensors, ..Default::default() }.state()),
@@ -245,7 +245,7 @@ struct G {
     maps: Vec<AffineMap>,
     parallel: bool,
     region: RegionId,
-    results: Vec<Type<'static>>,
+    results: Vec<Ty>,
     /// 函数体（唯一的块）的参数与其中的 op（最后一个是 yield）
     args: Vec<ValueId>,
     body: Vec<OpId>,
@@ -330,7 +330,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
             let tshape: Vec<i64> = perm.iter().map(|&p| src[p as usize]).collect();
             let ty = Type::tensor(&tshape, elem.clone());
             let e = place_tensor_empty(cx, ssa, ty.clone(), op);
-            let t = linalg::Transpose { input: inputs[i], init: e, permutation: dense(&perm), result: vec![ty], ..Default::default() };
+            let t = linalg::Transpose { input: inputs[i], init: e, permutation: dense(&perm), result: vec![ssa.interners().legacy_ty(&ty)], ..Default::default() };
             let new = place(cx, ssa, "transpose", t.state(), op);
             yield_first(cx, ssa, new);
             inputs[i] = ssa.op(new).result(0);
@@ -340,7 +340,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
         if !bcast.is_empty() {
             let ty = Type::tensor(&loops, elem);
             let e = place_tensor_empty(cx, ssa, ty.clone(), op);
-            let b = linalg::Broadcast { input: inputs[i], init: e, dimensions: dense(&bcast), result: vec![ty], ..Default::default() };
+            let b = linalg::Broadcast { input: inputs[i], init: e, dimensions: dense(&bcast), result: vec![ssa.interners().legacy_ty(&ty)], ..Default::default() };
             let new = place(cx, ssa, "broadcast", b.state(), op);
             yield_first(cx, ssa, new);
             inputs[i] = ssa.op(new).result(0);

@@ -1,7 +1,7 @@
 //! 命名 op 共用的 custom 形式（MLIR 的 `parseNamedStructuredOp` / `printNamedStructuredOp`）：
 //! `[indexing_maps = [..]] {attrs} ins(%a, .. : t, ..) outs(%c, .. : t, ..) [-> t / (t, ..)]`。
 
-use mlircontext::{AffineMap, Attribute, IntoStatic, NamedAttr, Type, ValueId};
+use mlircontext::{AffineMap, Attribute, IntoStatic, NamedAttr, Ty, Type, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -14,7 +14,7 @@ pub struct Named {
     pub outputs: Vec<ValueId>,
     pub outputs_ty: Vec<Type<'static>>,
     pub attrs: Vec<NamedAttr<'static>>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl Named {
@@ -67,7 +67,7 @@ pub fn parse<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Named, 
     let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
     let (inputs, inputs_ty, outputs, outputs_ty) = parse_ins_outs(p, ssa)?;
     attrs.extend(p.opt_dict()?.into_iter().map(IntoStatic::into_static));
-    let results = if p.eat("->") { p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect() } else { Vec::new() };
+    let results = if p.eat("->") { p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect() } else { Vec::new() };
     Ok(Named { maps, inputs, inputs_ty, outputs, outputs_ty, attrs, results })
 }
 
@@ -81,7 +81,7 @@ fn print_operands(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, vs: &[ValueId]) -
 }
 
 /// 打印：`maps` 只在与缺省值不同时写出；`props` 是命名 op 自己写进 attr-dict 的 property（如 `cast`）
-pub fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, maps: Option<&Attribute<'static>>, props: &[NamedAttr<'static>], attrs: &[NamedAttr<'static>], inputs: &[ValueId], outputs: &[ValueId], results: &[Type<'static>]) -> String {
+pub fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, maps: Option<&Attribute<'static>>, props: &[NamedAttr<'static>], attrs: &[NamedAttr<'static>], inputs: &[ValueId], outputs: &[ValueId], results: &[Ty]) -> String {
     let mut out = String::new();
     if let Some(m) = maps {
         out.push_str(&format!(" indexing_maps = {m}"));
@@ -92,7 +92,8 @@ pub fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, maps: Option<&Attribute<'static>
     out.push_str(&p.attr_dict(&all, &[]));
     out.push_str(&print_operands(p, ssa, "ins", inputs));
     out.push_str(&print_operands(p, ssa, "outs", outputs));
-    match results {
+    let results: Vec<Type<'static>> = results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
+    match &results[..] {
         [] => {}
         [t] => out.push_str(&format!(" -> {t}")),
         ts => out.push_str(&format!(" -> ({})", mlircontext::Type::join(ts))),
@@ -108,7 +109,7 @@ pub struct NamedParts<'s> {
     /// 各操作数（`ins` 再 `outs`）的 indexing map；逐元素 op（定义里没有 maps）为 `None`，按操作数的秩取恒等或空
     pub maps: Option<Vec<AffineMap>>,
     pub region: mlircontext::RegionId,
-    pub result_tensors: &'s [Type<'static>],
+    pub result_tensors: &'s [Ty],
 }
 
 impl NamedParts<'_> {
@@ -169,8 +170,8 @@ pub fn dense_at(a: Option<&Attribute<'_>>, i: usize) -> i64 {
 }
 
 /// 目标风格 op 的结果：`outs` 中张量类型的那些
-pub fn tensor_results(outs: &[Type<'static>]) -> Vec<Type<'static>> {
-    outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)).cloned().collect()
+pub fn tensor_results(ssa: &SsaCfg<'_>, outs: &[Type<'static>]) -> Vec<Ty> {
+    outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)).map(|t| ssa.interners().legacy_ty(t)).collect()
 }
 
 /// 短形式 `{ arith.addf {attrs} }` 能否表示函数体 `r`：只有一个块，块里恰是“payload op + linalg.yield 它的结果”，

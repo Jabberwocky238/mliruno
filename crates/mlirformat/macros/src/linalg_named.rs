@@ -341,7 +341,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             )*
             #[region]
             pub region: ::mliruno::context::RegionId,
-            pub result_tensors: ::std::vec::Vec<::mliruno::context::Type<'static>>,
+            pub result_tensors: ::std::vec::Vec<::mliruno::context::Ty>,
         }
 
         #defaults_def

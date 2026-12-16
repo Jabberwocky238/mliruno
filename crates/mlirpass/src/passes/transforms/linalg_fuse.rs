@@ -154,7 +154,7 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
 
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定
 fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attribute<'static>, before: OpId) -> OpId {
-    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty().owned()).filter(|t| TensorType::try_from(t).is_ok()).collect();
+    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty()).filter(|t| TensorType::try_from(*t).is_ok()).map(|t| rw.ssa().interners().legacy_ty(t)).collect();
     let g = linalg::Generic { inputs, outputs, indexing_maps: maps_attr(maps), iterator_types: iterators, result_tensors, ..Default::default() };
     rw.create(&g, before)
 }
@@ -304,7 +304,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
     if has_index {
         let mut indices = Vec::new();
         for d in 0..consumer.loops() {
-            let ix = rw.create_at(&linalg::IndexOp { dim: Attribute::i64(d as i64), result: Type::Index, ..Default::default() }, At::End(block));
+            let ix = rw.create_at(&linalg::IndexOp { dim: Attribute::i64(d as i64), result: Ty::INDEX, ..Default::default() }, At::End(block));
             indices.push(rw.ssa().op(ix).result(0));
         }
         for &o in &pblock_ops {
@@ -607,7 +607,7 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         let attrs = ssa.op(op).attrs().to_vec();
         let lib = g.library_call.clone();
         let doc = g.doc.clone();
-        let result_tensors: Vec<Type<'static>> = new_outputs.iter().map(|&v| ssa.value(v).ty().owned()).filter(|t| TensorType::try_from(t).is_ok()).collect();
+        let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| TensorType::try_from(*t).is_ok()).map(|t| ssa.interners().legacy_ty(t)).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
         let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(&new_maps), iterator_types: ge.iterators.clone(), doc, library_call: lib, result_tensors, ..Default::default() };
         let mut st = ng.state();

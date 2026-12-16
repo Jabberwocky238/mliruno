@@ -43,8 +43,9 @@ fn is_tensor(t: &Type<'_>) -> bool {
 }
 
 /// 核 `[h, w, c, 1]` → `[h, w, c]`、init `[n, h, w, c, 1]` → `[n, h, w, c]`；不合要求为 `None`
-fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Type<'static>]) -> Option<(ValueId, ValueId, Type<'static>)> {
-    let [rt] = result else { return None };
+fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Ty]) -> Option<(ValueId, ValueId, Type<'static>)> {
+    let &[rt] = result else { return None };
+    let rt = rw.ssa().interners().legacy_type(rt);
     let kt = rw.ssa().value(kernel).ty().clone().into_static();
     let it = rw.ssa().value(init).ty().clone().into_static();
     if !is_tensor(&kt) || !is_tensor(&it) || !is_tensor(rt) {
@@ -68,9 +69,9 @@ fn init_groups() -> Vec<Vec<usize>> {
 }
 
 /// 新卷积的结果 expand 回原形状，替换 `op`
-fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: &Type<'static>) -> bool {
+fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: Ty) -> bool {
     let v = rw.ssa().op(conv).result(0);
-    let dims = result.dims().unwrap_or_default();
+    let dims = rw.ssa().interners().legacy_type(result).dims().unwrap_or_default();
     // 动态维：前四维与卷积结果一一对应（最后一维是静态的 1），取 `tensor.dim`
     let mut output_shape = Vec::new();
     for (d, &n) in dims.iter().enumerate() {
@@ -82,7 +83,7 @@ fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: &Type<'s
         output_shape.push(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, op));
     }
     let static_output_shape = mlircontext::Attribute::dense_i64(&dims);
-    rw.replace_with(op, &tensor::ExpandShapeOp { src: v, output_shape, reassociation: groups_attr(&init_groups()), static_output_shape, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() })
+    rw.replace_with(op, &tensor::ExpandShapeOp { src: v, output_shape, reassociation: groups_attr(&init_groups()), static_output_shape, result, ..Default::default() })
 }
 
 struct SimplifyHwcm;
@@ -93,8 +94,8 @@ impl<'a> Rule<'a> for SimplifyHwcm {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcm, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
-        expand_back(rw, op, conv, &r.result_tensors[0])
+        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![rw.ssa().interners().legacy_ty(&new_ty)], attrs: r.attrs.clone(), ..Default::default() }, op);
+        expand_back(rw, op, conv, r.result_tensors[0])
     }
 }
 
@@ -106,7 +107,7 @@ impl<'a> Rule<'a> for SimplifyHwcmQ {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcmQ, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel, izp, kzp], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
-        expand_back(rw, op, conv, &r.result_tensors[0])
+        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![rw.ssa().interners().legacy_ty(&new_ty)], attrs: r.attrs.clone(), ..Default::default() }, op);
+        expand_back(rw, op, conv, r.result_tensors[0])
     }
 }

@@ -12,7 +12,7 @@ pub struct Reduce {
     pub operands: Vec<ValueId>,
     pub dimensions: Attribute<'static>,
     pub combiner: RegionId,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for Reduce {
@@ -27,7 +27,7 @@ impl<'a> IRParse<'a> for Reduce {
             let n: u64 = p.number()?;
             Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
         })?;
-        let mut r = Reduce { dimensions: Attribute::DenseArray { ty: Type::int(64), values: values.into() }, result: tensor_results(&inits_ty), ..Default::default() };
+        let mut r = Reduce { dimensions: Attribute::DenseArray { ty: Type::int(64), values: values.into() }, result: tensor_results(ssa, &inits_ty), ..Default::default() };
         r.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         operands.extend(inits);
         operands_ty.extend(inits_ty);

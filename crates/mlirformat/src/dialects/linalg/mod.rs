@@ -2,7 +2,7 @@
 //! 其余 op 用标准 `#[mlir::op]`。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, Extended, IntoStatic, NamedAttr, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, Context, Extended, IntoStatic, NamedAttr, RegionId, Str, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};

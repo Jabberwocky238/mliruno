@@ -9,5 +9,5 @@ pub struct IndexOp {
     #[attr(int = "i64")]
     pub dim: Attribute<'static>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

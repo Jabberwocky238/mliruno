@@ -316,7 +316,7 @@ impl<'a> Rule<'a> for DropUnitDims {
         let n_in = g.inputs.len();
         let new_iters: Vec<Attribute<'static>> = iterators.iter().enumerate().filter(|(i, _)| !unit[*i]).map(|(_, a)| a.clone()).collect();
         let outputs = new_operands[n_in..].to_vec();
-        let result_tensors: Vec<Type<'static>> = outputs.iter().take(g.result_tensors.len()).map(|&v| rw.ty_of(v)).collect();
+        let result_tensors: Vec<Ty> = outputs.iter().take(g.result_tensors.len()).map(|&v| rw.ssa().interners().legacy_ty(rw.ssa().value(v).ty())).collect();
         let ng = linalg::Generic {
             inputs: new_operands[..n_in].to_vec(),
             outputs,
@@ -363,7 +363,7 @@ fn replace_unit_dim_index_ops(rw: &mut Rewriter<'_, '_>, generic: OpId, unit: &[
         let dropped = unit.iter().take(dim).filter(|&&u| u).count();
         if dropped != 0 {
             let dim = Attribute::of_int((dim - dropped) as i128, Type::int(64));
-            let n = rw.create_value(&linalg::IndexOp { dim, result: Type::Index, ..Default::default() }, o);
+            let n = rw.create_value(&linalg::IndexOp { dim, result: Ty::INDEX, ..Default::default() }, o);
             rw.replace(o, &[n]);
         }
     }

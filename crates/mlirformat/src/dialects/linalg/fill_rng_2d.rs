@@ -12,7 +12,7 @@ pub struct FillRng2d {
     pub outputs: Vec<ValueId>,
     #[region]
     pub region: RegionId,
-    pub result_tensors: Vec<Type<'static>>,
+    pub result_tensors: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for FillRng2d {

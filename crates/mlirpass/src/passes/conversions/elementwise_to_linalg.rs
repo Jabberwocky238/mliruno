@@ -109,13 +109,14 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
         let e = rw.create_at(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, before);
         outputs.push(rw.ssa().op(e).results()[0]);
     }
+    let result_tensors = res_tys.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
     let g = rw.create_at(
         &linalg::Generic {
             inputs: operands.clone(),
             outputs: outputs.clone(),
             indexing_maps: Attribute::Array(maps),
             iterator_types: Attribute::Array(vec![par; rank as usize]),
-            result_tensors: res_tys.clone(),
+            result_tensors,
             ..Default::default()
         },
         before,

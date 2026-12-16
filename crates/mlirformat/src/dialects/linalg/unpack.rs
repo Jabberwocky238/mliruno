@@ -22,7 +22,7 @@ pub struct UnPackOp {
     #[attr(dense = "i64")]
     pub static_inner_tiles: Attribute<'static>,
     #[dtype(tensor = dest)]
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 /// `[1, 0]` 读成 `array<i64: 1, 0>`
@@ -69,7 +69,7 @@ impl<'a> IRParse<'a> for UnPackOp {
         for v in &op.inner_tiles {
             p.typed(ssa, *v, Type::Index);
         }
-        op.result = dest_ty.as_tensor().cloned().map(mlircontext::IntoStatic::into_static).into_iter().collect();
+        op.result = dest_ty.as_tensor().map(|t| ssa.interners().legacy_ty(t)).into_iter().collect();
         if !op.attrs.iter().any(|a| &*a.name == "operandSegmentSizes") {
             op.attrs.push(mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&[1, 1, 0, op.inner_tiles.len()])));
             op.attrs.sort_by(|a, b| a.name.cmp(&b.name));

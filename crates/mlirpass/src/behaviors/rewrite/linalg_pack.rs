@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::ConstQuery;
-use mlircontext::{Attribute, Const, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 
@@ -191,9 +191,10 @@ impl<'a> Rule<'a> for PackCanonicalize {
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
         let new_ty = ty(rw, dest);
-        let v = rw.create_value(&linalg::PackOp { source, dest, result: vec![new_ty.clone()], ..r.clone() }, op);
+        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let v = rw.create_value(&linalg::PackOp { source, dest, result: result_ty, ..r.clone() }, op);
         let dest_ty = rw.ssa().interners().legacy_ty(&dest_ty);
-        let v = if new_ty == rw.ssa().interners().legacy_type(dest_ty).clone() { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
+        let v = if new_ty == *rw.ssa().interners().legacy_type(dest_ty) { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -219,7 +220,7 @@ impl<'a> Rule<'a> for FoldFillWithPack {
             return false;
         }
         let t = ty(rw, r.dest);
-        rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![r.dest], result_tensors: vec![t], ..Default::default() })
+        rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![r.dest], result_tensors: vec![rw.ssa().interners().legacy_ty(&t)], ..Default::default() })
     }
 }
 
@@ -244,7 +245,8 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
             return false;
         }
         let (inner_tiles, static_inner_tiles) = split(&tiles);
-        let v = rw.create_value(&linalg::PackOp { source, dest, inner_tiles, static_inner_tiles, result: vec![new_ty.clone()], ..r.clone() }, op);
+        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let v = rw.create_value(&linalg::PackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
         let dest_ty = rw.ssa().interners().legacy_ty(&old_ty);
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
@@ -349,7 +351,8 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
                 && can_fold_slice(rw, r, &s)
             {
                 let new_dest = rw.create_value(&tensor::ExtractSliceOp { source: r.dest, ..s.clone() }, op);
-                let v = rw.create_value(&linalg::UnPackOp { dest: new_dest, result: vec![rw.ssa().interners().legacy_type(s.result).clone()], ..r.clone() }, op);
+                let result_ty: Vec<Ty> = (&vec![rw.ssa().interners().legacy_type(s.result).clone()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+                let v = rw.create_value(&linalg::UnPackOp { dest: new_dest, result: result_ty, ..r.clone() }, op);
                 rw.replace(user, &[v]);
                 rw.erase(op);
                 return true;
@@ -362,7 +365,8 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
         let new_ty = ty(rw, dest);
-        let v = rw.create_value(&linalg::UnPackOp { source, dest, result: vec![new_ty], ..r.clone() }, op);
+        let result_ty: Vec<Ty> = (&vec![new_ty]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let v = rw.create_value(&linalg::UnPackOp { source, dest, result: result_ty, ..r.clone() }, op);
         rw.replace_with(op, &tensor::CastOp { source: v, dest: rw.ssa().interners().legacy_ty(&dest_ty), ..Default::default() })
     }
 }
@@ -385,7 +389,8 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
         let Some(tiles) = new_tiles(&ty(rw, source), &mixed(&r.static_inner_tiles, &r.inner_tiles)) else { return false };
         let (inner_tiles, static_inner_tiles) = split(&tiles);
         let new_ty = ty(rw, dest);
-        let v = rw.create_value(&linalg::UnPackOp { source, dest, inner_tiles, static_inner_tiles, result: vec![new_ty.clone()], ..r.clone() }, op);
+        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let v = rw.create_value(&linalg::UnPackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
         let dest_ty = rw.ssa().interners().legacy_ty(&old_ty);
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);

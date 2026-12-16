@@ -25,7 +25,8 @@ impl GenerateBody {
         let ty = b.ssa().value(self.dest).ty().owned();
         let elem = ty.element_type().owned();
         let rank = ty.shape().map_or(0, <[Dim]>::len);
-        let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: alloc::vec![ty], ..Default::default() }, before);
+        let result_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let map = b.rw().create(&linalg::Map { inputs: Vec::new(), init: self.dest, result: result_ty, ..Default::default() }, before);
         let r = b.ssa().op(map).region(0);
         let blk: BlockId = b.rw().add_block(r);
         b.rw().add_arg(blk, elem);
@@ -33,7 +34,7 @@ impl GenerateBody {
             Some(src) => {
                 let mut indices = Vec::with_capacity(rank);
                 for d in 0..rank {
-                    let i = b.rw().create_at(&linalg::IndexOp { dim: Attribute::i64(d as i64), result: Type::Index, ..Default::default() }, At::End(blk));
+                    let i = b.rw().create_at(&linalg::IndexOp { dim: Attribute::i64(d as i64), result: Ty::INDEX, ..Default::default() }, At::End(blk));
                     indices.push(b.ssa().op(i).result(0));
                 }
                 let &from = b.ssa().region(src).blocks().first().ok_or_else(|| BufferizeError::from("生成体没有块"))?;

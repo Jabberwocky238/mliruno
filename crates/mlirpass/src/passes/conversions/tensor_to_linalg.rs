@@ -137,7 +137,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
             {
                 rw.move_before(d, p);
             }
-            let f = rw.create_at(&linalg::Fill { inputs: vec![v], outputs: vec![empty], result_tensors: vec![rw.ssa().interners().legacy_type(x.result).clone()], ..Default::default() }, at);
+            let f = rw.create_at(&linalg::Fill { inputs: vec![v], outputs: vec![empty], result_tensors: vec![rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(x.result))], ..Default::default() }, at);
             rw.ssa().op(f).result(0)
         }
         None => {

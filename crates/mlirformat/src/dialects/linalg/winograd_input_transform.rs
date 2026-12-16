@@ -9,5 +9,5 @@ pub struct WinogradInputTransformOp {
     pub input: ValueId,
     pub output: ValueId,
     pub fmr: WinogradConv2DFmr,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

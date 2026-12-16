@@ -223,7 +223,7 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let empty = p.ssa().op(empty).result(0);
     let k = p.create_in(eb, &arith::Constant { value, result: elem.clone().into_static(), ..Default::default() });
     let k = p.ssa().op(k).result(0);
-    let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![init_ty.clone().into_static()], ..Default::default() });
+    let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![p.ssa().interners().legacy_ty(&init_ty.clone().into_static())], ..Default::default() });
     let fill = p.ssa().op(fill).result(0);
     p.create_in(eb, &scf::YieldOp { results: vec![fill], ..Default::default() });
     let new_init = p.ssa().op(if_op).result(0);

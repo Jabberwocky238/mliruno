@@ -12,7 +12,7 @@ pub struct Broadcast {
     #[name = "dimensions"]
     pub dimensions: Attribute<'static>,
     pub region: RegionId,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for Broadcast {
@@ -33,7 +33,7 @@ impl<'a> IRParse<'a> for Broadcast {
             input: *input,
             init: *init,
             dimensions: Attribute::DenseArray { ty: Type::int(64), values: values.into() },
-            result: tensor_results(&outs_ty),
+            result: tensor_results(ssa, &outs_ty),
             ..Default::default()
         };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();

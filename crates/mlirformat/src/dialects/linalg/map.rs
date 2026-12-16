@@ -12,7 +12,7 @@ pub struct Map {
     pub inputs: Vec<ValueId>,
     pub init: ValueId,
     pub mapper: RegionId,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for Map {
@@ -20,7 +20,7 @@ impl<'a> IRParse<'a> for Map {
         let short = parse_short(p)?;
         let (inputs, inputs_ty, outs, outs_ty) = parse_ins_outs(p, ssa)?;
         let ([init], [init_ty]) = (&outs[..], &outs_ty[..]) else { return p.err("linalg.map: one init") };
-        let mut m = Map { inputs, init: *init, result: tensor_results(&outs_ty), ..Default::default() };
+        let mut m = Map { inputs, init: *init, result: tensor_results(ssa, &outs_ty), ..Default::default() };
         m.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         m.mapper = match short {
             Some((name, attrs)) => {

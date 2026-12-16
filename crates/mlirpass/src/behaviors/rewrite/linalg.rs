@@ -65,7 +65,7 @@ fn fill_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
 /// 重排后的 init 上新建 `linalg.fill` 替换重排
 fn refill<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, value: ValueId, init: ValueId) -> bool {
     let ty = rw.ssa().value(init).ty().clone().into_static();
-    rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![init], result_tensors: vec![ty], ..Default::default() })
+    rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![init], result_tensors: vec![rw.ssa().interners().legacy_ty(&ty)], ..Default::default() })
 }
 
 struct FoldFillWithCollapse;
@@ -251,7 +251,7 @@ impl<'a> Rule<'a> for FoldTransposeSplatConstant {
         let [ty] = &r.result[..] else { return false };
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty, ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, rw.ssa().interners().legacy_type(ty).clone())), result: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() })
     }
 }
 
@@ -305,10 +305,12 @@ impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
         let empty_ty = Type::tensor(&new_shape, elem);
         let result_ty = rw.ssa().interners().legacy_ty(&empty_ty);
         let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes: dyn_dims, result: result_ty, ..Default::default() }, op);
-        let t = rw.create(&linalg::Transpose { input: b.input, init: empty, permutation: dense_attr(&result_perms), result: vec![empty_ty], ..Default::default() }, op);
+        let result_ty: Vec<Ty> = (&vec![empty_ty]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let t = rw.create(&linalg::Transpose { input: b.input, init: empty, permutation: dense_attr(&result_perms), result: result_ty, ..Default::default() }, op);
         yield_input_body(rw, t, b.input, empty);
         let tv = rw.ssa().op(t).result(0);
-        let nb = rw.create(&linalg::Broadcast { input: tv, init: r.init, dimensions: dense_attr(&result_dims), result: r.result.clone(), ..Default::default() }, op);
+        let result_ty: Vec<Ty> = (&r.result).iter().map(|t| *t).collect();
+        let nb = rw.create(&linalg::Broadcast { input: tv, init: r.init, dimensions: dense_attr(&result_dims), result: result_ty, ..Default::default() }, op);
         yield_input_body(rw, nb, tv, r.init);
         let v = rw.ssa().op(nb).result(0);
         rw.replace(op, &[v]);
@@ -343,12 +345,12 @@ impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
 
     fn rewrite(&self, r: &linalg::Broadcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [ty] = &r.result[..] else { return false };
-        if ty.shape().is_none_or(|s| s.iter().any(|d| !matches!(d, Dim::Static(_)))) {
+        if rw.ssa().interners().legacy_type(*ty).shape().is_none_or(|s| s.iter().any(|d| !matches!(d, Dim::Static(_)))) {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty, ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, rw.ssa().interners().legacy_type(ty).clone())), result: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() })
     }
 }
 
@@ -356,7 +358,7 @@ impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
 
 /// 函数体只有 `linalg.yield`、交出的都是块参数：各结果对应的操作数（类型不同时加 `tensor.cast`）。
 /// 缓冲区语义：唯一的输入就是输出时删掉
-fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::RegionId, operands: &[ValueId], inits: usize, results: &[Type<'static>]) -> bool {
+fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::RegionId, operands: &[ValueId], inits: usize, results: &[Ty]) -> bool {
     let ssa = rw.ssa();
     let [b] = ssa.region(region).blocks() else { return false };
     let ops: Vec<OpId> = ssa.block(*b).ops().collect();
@@ -376,14 +378,15 @@ fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::Regi
         return false;
     }
     let mut out = Vec::new();
-    for (v, ty) in y.values.iter().zip(results) {
+    for (v, &res) in y.values.iter().zip(results) {
         let Some(n) = arg_no(*v) else { return false };
         let Some(&x) = operands.get(n) else { return false };
         let xt = rw.ssa().value(x).ty().clone().into_static();
+        let ty = rw.ssa().interners().legacy_type(res);
         if xt == *ty {
             out.push(x);
         } else if xt.shape().map(<[Dim]>::len) == ty.shape().map(<[Dim]>::len) && xt.element_type() == ty.element_type() && is_tensor(&xt) {
-            out.push(rw.create_value(&tensor::CastOp { source: x, dest: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op));
+            out.push(rw.create_value(&tensor::CastOp { source: x, dest: res, ..Default::default() }, op));
         } else {
             return false;
         }
@@ -768,9 +771,9 @@ impl<'a> Rule<'a> for FoldFillWithPad {
         let empty_ty = Type::tensor(&dims, elem);
         let result_ty = rw.ssa().interners().legacy_ty(&empty_ty);
         let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
-        let filled = rw.create_value(&linalg::Fill { inputs: vec![value], outputs: vec![empty], result_tensors: vec![empty_ty.clone()], ..Default::default() }, op);
+        let filled = rw.create_value(&linalg::Fill { inputs: vec![value], outputs: vec![empty], result_tensors: vec![rw.ssa().interners().legacy_ty(&empty_ty)], ..Default::default() }, op);
         let dest_ty = r.result;
-        let v = if empty_ty == rw.ssa().interners().legacy_type(r.result).clone() { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: dest_ty, ..Default::default() }, op) };
+        let v = if empty_ty == *rw.ssa().interners().legacy_type(r.result) { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }

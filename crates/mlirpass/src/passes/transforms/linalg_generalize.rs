@@ -12,7 +12,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Extended, Op, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{AffineMap, Attribute, Extended, Op, OpId, RegionId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -26,7 +26,7 @@ pub struct Parts {
     pub(super) outputs: Vec<ValueId>,
     pub(super) maps: Option<Vec<AffineMap>>,
     pub(super) region: RegionId,
-    pub(super) result_tensors: Vec<Type<'static>>,
+    pub(super) result_tensors: Vec<Ty>,
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后读部件

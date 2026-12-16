@@ -9,5 +9,5 @@ pub struct WinogradFilterTransformOp {
     pub filter: ValueId,
     pub output: ValueId,
     pub fmr: WinogradConv2DFmr,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

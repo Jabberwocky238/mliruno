@@ -3,7 +3,7 @@
 //! 用 arith 的 op 结构体建 op（`Default` 加字段，`state()` 写回，缺省属性随之带上）。
 //! `#[mlir::linalg_named]` 把 `body = ".."` 在编译期翻译成对这里各方法的调用。
 
-use mlircontext::{BlockId, RegionId, ShapedKind, Type, ValueId};
+use mlircontext::{BlockId, RegionId, ShapedKind, Ty, Type, ValueId};
 
 use crate::dialects::{arith, complex, math};
 use crate::{Cursor, SsaCfg};
@@ -205,7 +205,7 @@ impl RegionBuilder {
     /// `linalg.index dim`（MLIR opdsl 的 `index(D.x)`）
     pub fn index<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, dim: i64) -> Typed {
         let attr = mlircontext::Attribute::of_int(dim as i128, Type::int(64));
-        let v = p.emit(ssa, self.block, &super::IndexOp { dim: attr, result: Type::Index, ..Default::default() });
+        let v = p.emit(ssa, self.block, &super::IndexOp { dim: attr, result: Ty::INDEX, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), Type::Index)
     }
 
