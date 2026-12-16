@@ -6,11 +6,22 @@
 //! SSA-related utilities.
 
 use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::cfg::CFGInfo;
-use crate::{Block, Function, FxHashSet, Inst, OperandKind, RegAllocError, VReg};
+use crate::{domtree, Block, Function, FxHashSet, Inst, OperandKind, RegAllocError, VReg};
 
 pub fn validate_ssa<F: Function>(f: &F, cfginfo: &CFGInfo) -> Result<(), RegAllocError> {
+    // 支配树只有这里用（只在 debug 下校验）：就地算，不在每次分配的 CFGInfo 里算
+    let mut dom: Vec<Block> = Vec::new();
+    domtree::calculate(
+        f.num_blocks(),
+        |block| f.block_preds(block),
+        &cfginfo.postorder,
+        &mut Vec::new(),
+        &mut dom,
+        f.entry_block(),
+    );
     // For every block param and inst def, check that this is the only def.
     let mut defined_in = vec![Block::invalid(); f.num_vregs()];
     for block in 0..f.num_blocks() {
@@ -66,7 +77,7 @@ pub fn validate_ssa<F: Function>(f: &F, cfginfo: &CFGInfo) -> Result<(), RegAllo
                             && if def_block == block {
                                 local.contains(&operand.vreg())
                             } else {
-                                cfginfo.dominates(def_block, block)
+                                domtree::dominates(&dom, def_block, block)
                             };
                         if !okay {
                             trace!("Invalid use {:?}", operand.vreg());
