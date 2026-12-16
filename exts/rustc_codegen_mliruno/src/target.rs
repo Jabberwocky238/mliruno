@@ -256,6 +256,11 @@ impl Machine {
         // SROA 拆掉以后只剩读：hashbrown reserve_rehash 的 hasher 指针（kern::map 传 &map.hasher，map 因此算逃逸）
         let pm = if std::env::var_os("MLIRUNO_EXP_FA2").is_some() { pm.add(FunctionAttrs::new()) } else { pm };
         let pm = if std::env::var_os("MLIRUNO_EXP_JT2").is_some() { pm.add(JumpThreading::new()).add(InstCombine::new()) } else { pm };
+        // 试验中（MLIRUNO_EXP_EARLYCSE，默认关）：两次 GVN 之前各合并一遍纯运算的重复（同 LLVM 前面反复跑的 EarlyCSE）。GVN 只管读与
+        // 分支条件，条件传播按值认：同一个 `ptrtoint` 有两份拷贝时，前一次判空定下的结果传不到后一次（serde_json
+        // BTreeMap::insert 的查找循环每圈多判一次空，重复要到最后的 cse 才清，那时分支已经没人折了）
+        let early_cse = std::env::var_os("MLIRUNO_EXP_EARLYCSE").is_some();
+        let pm = if early_cse { pm.add(CommonSubexpressionElimination::new()) } else { pm };
         let pm = pm.add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
             // 消不掉的越界检查（for i in 0..len - 3 { d[i] * d[i + 3] }）：按检查成立的迭代分出不检查的主循环，向量化认得它
             .add(RangeCheckSplit::new())
@@ -277,7 +282,9 @@ impl Machine {
         let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
         // 循环优化之后重排结合运算（同 LLVM Reassociate；sha1 每轮 rotl(a) 靠后加，a 的依赖链短一次加）
         let pm = pm.add(Reassociate::new()).add(InstCombine::new());
-        let pm = pm.add(LoopUnswitch::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new());
+        let pm = pm.add(LoopUnswitch::new()).add(LoopHoist::<P>::new());
+        let pm = if early_cse { pm.add(CommonSubexpressionElimination::new()) } else { pm };
+        let pm = pm.add(GlobalValueNumbering::<P>::new());
         // 基本块内 SLP（展开、SROA、GVN 之后：同一行的地址已合并成同一个基址；同 LLVM 在循环 pass 之后）
         let pm = match self {
             Machine::Aarch64 { .. } => pm.add(mliruno::pass::SlpVectorize::aarch64()),
