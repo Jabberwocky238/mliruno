@@ -54,7 +54,7 @@ impl AsmBlob {
     /// `code` 里的字节
     fn bytes(&self) -> Result<Vec<u8>, crate::PrintError> {
         let Attribute::Str { lit, .. } = &self.code else { return Err(crate::PrintError::new("x86.asm_blob：code 不是字符串")) };
-        let s = lit.trim();
+        let s: &str = lit;
         if s.len() % 2 != 0 {
             return Err(crate::PrintError::new("x86.asm_blob：code 的十六进制位数是奇数"));
         }
