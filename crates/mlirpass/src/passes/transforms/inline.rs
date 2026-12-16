@@ -138,15 +138,13 @@ pub struct Inline {
     big_caller: bool,
     /// 试验开关 MLIRUNO_EXP_CYCLIC1：环里的被调者只剩一处引用时照常内联（见 should_inline），建 pass 时读一次
     cyclic1: bool,
-    /// 试验开关 MLIRUNO_EXP_CYCREC：环里只剩一处引用的被调者不受"调到调用者"那条递归判断限制（见 should_inline），建 pass 时读一次
-    cycrec: bool,
     /// 只内联 `alwaysinline` 的被调者（同 LLVM -O0 的 AlwaysInliner）：rustc 后端 `-Copt-level=0` 的短流水线用
     always_only: bool,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), cyclic1: std::env::var_os("MLIRUNO_EXP_CYCLIC1").is_some(), cycrec: std::env::var_os("MLIRUNO_EXP_CYCREC").is_some(), always_only: false }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), cyclic1: std::env::var_os("MLIRUNO_EXP_CYCLIC1").is_some(), always_only: false }
     }
 }
 
@@ -815,11 +813,7 @@ impl Inline {
             }
         }
         // 被调者调用自己或调用者：递归
-        // 验证中（MLIRUNO_EXP_CYCREC）：环里只剩这一处引用的被调者，调到调用者也照常内联——环拆过一处后缩成两两互调
-        // （serde_json：deserialize_any 并进 Value::deserialize 后直接调 visit_map，visit_map 一路又调回它），这条比环的规则还早，
-        // CYCLIC1 管不到。内联后调用者里只剩调自己，下次再碰到就是"调用自己"，照样挡住，展不开第二层；LLVM 这里靠内联历史
-        let cycrec = self.cycrec && st.cyclic.contains(&target) && st.uses(ssa, target) == Some(1);
-        if st.callees_of(ctx, ssa, target).iter().any(|&t| t == target || (t == source && !cycrec)) {
+        if st.callees_of(ctx, ssa, target).iter().any(|&t| t == target || t == source) {
             return false;
         }
         // 被调者在互递归的环里（mliruno 扩展，有被调者上限时）：内联一次就把环往外展开一层，下一个调用又是环里的函数，
