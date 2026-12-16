@@ -58,6 +58,30 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
     for (k, f) in s.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).enumerate() {
         let ty = f.ty.clone();
         let ts = quote!(#ty).to_string().replace(' ', "");
+        // 开关（`bool`）：解码只是看有没有 / 真假，同 `from_op`（缺席时看同名可丢弃属性）
+        if ts == "bool" {
+            let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
+            let (sp, pname) = (super::spec(f), &f.name);
+            let pname = match &f.role { Role::Prop { name, .. } => name.clone(), _ => pname.clone() };
+            let doc = format!("开关 `{}`：`op` 不是 `{name}` 时为 `None`。只解码这一个字段，不转整个结构体", f.ident);
+            fns.push(quote! {
+                #[doc = #doc]
+                #[inline]
+                pub fn #fname(ssa: &::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::option::Option<bool> {
+                    let o = ssa.op(op).data();
+                    if &**o.name() != #name {
+                        return ::core::option::Option::None;
+                    }
+                    let __itn = ssa.interners();
+                    let __a: ::core::option::Option<&::mliruno::context::Attribute<'_>> = match o.prop_at(#k) {
+                        ::core::option::Option::Some(__a) => ::core::option::Option::Some(__itn.legacy_attr(__a)),
+                        ::core::option::Option::None => o.attr(__itn, #pname),
+                    };
+                    <bool as ::mliruno::format::PropValue>::from_attr(__a, &#sp).ok()
+                }
+            });
+            continue;
+        }
         if ts != "Attribute<'static>" && ts != "Option<Attribute<'static>>" && !ts.ends_with("::Attribute<'static>") && !ts.ends_with("::Attribute<'static>>") {
             continue;
         }

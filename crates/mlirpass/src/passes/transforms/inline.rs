@@ -832,7 +832,8 @@ impl Inline {
             }
         }
         // `alwaysinline` 不受上限；`inlinehint` 上限放宽一倍（同 LLVM 的 InlineHintThreshold）
-        let (always, hint) = ssa.op(target).get::<llvm::LLVMFuncOp>().map_or((false, false), |f| (f.always_inline, f.inline_hint));
+        // 只读两个开关：按字段读，不转整个函数 op（属性很多）
+        let (always, hint) = (llvm::LLVMFuncOp::always_inline_of(ssa, target) == Some(true), llvm::LLVMFuncOp::inline_hint_of(ssa, target) == Some(true));
         if self.always_only && !always {
             return false;
         }
@@ -840,7 +841,7 @@ impl Inline {
         // 被调者带 cold（#[cold]）：不内联（同 LLVM 对冷被调者的极低门限，结果是不内联）。原来按 COLD_LIMIT 的 op 数放行，
         // 小的冷函数（RawVec 的 do_reserve_and_handle）内联后，它里面对 grow_amortized / finish_grow 的调用落在普通块里不再算冷，
         // 一层层把扩容冷路径整个展开进调用者（hex 的 hexrt 945 条，LLVM 260 条、保留 3 次 do_reserve_and_handle 调用）
-        if !always && self.callee_limit.is_some() && ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold) {
+        if !always && self.callee_limit.is_some() && llvm::LLVMFuncOp::cold_of(ssa, target) == Some(true) {
             return false;
         }
         // 验证中（MLIRUNO_EXP_BIGCALLER）：被调者自己有真调用（调用、长度不是小常量的 memcpy / memmove / memset——选指令后都是
@@ -863,8 +864,8 @@ impl Inline {
             let (n, single) = count_ops_at(ssa, call, target);
             // 冷调用（被调者带 cold——Rust 的 #[cold]，serde_json 的 error()、panic 格式化——或调用点之后只通向 unreachable）：
             // 上限降到 COLD_LIMIT（同 LLVM InlineCost 的 ColdThreshold）；冷路径上展开大函数只让代码变大
-            let cold = ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold)
-                || ssa.op(call).get::<llvm::CallOp>().is_some_and(|c| c.cold)
+            let cold = llvm::LLVMFuncOp::cold_of(ssa, target) == Some(true)
+                || llvm::CallOp::cold_of(ssa, call) == Some(true)
                 || cold_site(ssa, call)
                 || cold_by_weights(ssa, call);
             let cap = if cold {
