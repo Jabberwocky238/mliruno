@@ -1842,7 +1842,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - 带扩展的形式：`add` / `sub` / gep 遇到扩展来的操作数用 `add x, x, w, sxtw{ #n}`；寄存器偏移访存用 `[x, w, sxtw|uxtw]`。
 - 取数：窄整数用 ldrb / ldrh / ldr w，只被 `sext` 用到时用 ldrs*。调用：入口参数、调用结果、asm 输出不补扩展（`i1` 仍 and #1）；Apple arm64 的 `zeroext` / `signext` 扩展到 32 位。
 - 已知位 / 所需位与多余扩展的消除在 73 的 behaviors/bits + aarch64-ext-elim（c8d8dc468）；llvm 层不实现 Bits。
-- 待做：按统筹的测试更新 aarch64 单测期望、对 LLVM 反汇编；之后删 aarch64 旧约定分支与 `low_bits_only` / `users_ok`；x86 的 32 位形式另做。
+- aarch64 旧约定分支与 `low_bits_only` / `users_ok` 已删（5b，e5e0f8c64）；`ANYEXT` 现为公共 trait `HighBits` 的关联常量（aarch64 AnyExt，riscv / x86 SignExt），是机制本身。
+- x86 的 32 位形式（5b，12-15 统筹批设计）：x86 换 AnyExt（同 LLVM：i8 / i16 / i32 高位不定义，算术统一 32 位形式）；三步：① Emit 加 Word 视图与 32 位指令选择（仍 SignExt，产物不变）→ ② 翻转 HighBits 为 AnyExt（产物变，按 kern x86 反汇编对 LLVM 判断；前提 73 确认 x86 ext-elim 认 32 位运算 / movzx 结果高位为 0）→ ③ 清 SignExt 旧分支。riscv 保持 SignExt（同 LLVM）。
 
 #### 12.8.2 分工调整（2026-12-14 02:05，42、e7 会话结束，剩 4 个）
 
