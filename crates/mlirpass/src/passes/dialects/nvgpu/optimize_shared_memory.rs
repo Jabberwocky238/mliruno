@@ -39,7 +39,7 @@ fn shared(ty: &Type<'_>) -> bool {
     let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
     match s.memory_space() {
         Some(a @ Attribute::Int { .. }) => a.as_i64() == Some(3),
-        Some(a) => alloc::format!("{a}") == "#gpu.address_space<workgroup>",
+        Some(a) => a.case_of("gpu.address_space") == Some("workgroup"),
         None => false,
     }
 }

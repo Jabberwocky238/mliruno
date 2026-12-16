@@ -56,7 +56,7 @@ impl Pass for AmdgpuMaskedloadToLoad {
 /// memref 在 fat raw buffer 地址空间里（MLIR `hasBufferAddressSpace`）
 fn in_buffer(ty: &Type<'_>) -> bool {
     let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
-    s.memory_space().is_some_and(|a| alloc::format!("{a}") == "#amdgpu.address_space<fat_raw_buffer>")
+    s.memory_space().is_some_and(|a| a.case_of("amdgpu.address_space") == Some("fat_raw_buffer"))
 }
 
 /// 掩码是标量广播来的时给出那个标量（MLIR `matchFullMask`）

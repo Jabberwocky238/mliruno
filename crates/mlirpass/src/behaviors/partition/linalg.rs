@@ -74,10 +74,7 @@ impl View {
         let iterators = match &g.iterator_types {
             Attribute::Array(xs) => xs
                 .iter()
-                .map(|x| {
-                    let s = format!("{x}");
-                    if s.contains("reduction") { IteratorType::Reduction } else { IteratorType::Parallel }
-                })
+                .map(|x| if x.case_of("linalg.iterator_type") == Some("reduction") { IteratorType::Reduction } else { IteratorType::Parallel })
                 .collect(),
             _ => Vec::new(),
         };

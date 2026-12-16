@@ -47,9 +47,9 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
     if let Some(w) = width_128(t) {
         return Some((w, false));
     }
-    match alloc::format!("{t}").as_str() {
-        "f32" => Some((32, true)),
-        "f64" => Some((64, true)),
+    match t {
+        Type::Float(mlircontext::FloatKind::F32) => Some((32, true)),
+        Type::Float(mlircontext::FloatKind::F64) => Some((64, true)),
         _ => None,
     }
 }

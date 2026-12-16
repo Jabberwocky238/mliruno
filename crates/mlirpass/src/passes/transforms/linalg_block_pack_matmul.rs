@@ -152,7 +152,7 @@ fn contraction_body(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> bool {
 
 fn iterator_kinds(a: &Attribute<'_>) -> Vec<bool> {
     match a {
-        Attribute::Array(xs) => xs.iter().map(|x| alloc::format!("{x}").contains("parallel")).collect(),
+        Attribute::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
         _ => Vec::new(),
     }
 }

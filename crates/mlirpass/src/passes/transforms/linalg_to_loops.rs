@@ -87,7 +87,7 @@ impl LinalgToLoops {
         let s = if let Some(g) = ssa.op(op).get::<linalg::Generic>() {
             let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
             let iters = match &g.iterator_types {
-                Attribute::Array(xs) => xs.iter().map(|x| alloc::format!("{x}").contains("parallel")).collect(),
+                Attribute::Array(xs) => xs.iter().map(|x| x.case_of("linalg.iterator_type") == Some("parallel")).collect(),
                 _ => return None,
             };
             Structured { inputs: g.inputs, outputs: g.outputs, maps, iters, region: g.region }

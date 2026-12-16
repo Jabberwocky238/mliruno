@@ -102,8 +102,8 @@ fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
     }
     let (le, re, ae) = (lt.element_type(), rt.element_type(), at.element_type());
     let i = |t: &Type<'_>, w: u32| matches!(t, Type::Integer { width, .. } if *width == w);
-    let f = |t: &Type<'_>, n: &str| t.to_string() == n;
-    let types = (i(ae, 32) && i(le, 8) && i(re, 8)) || (f(ae, "f32") && ((f(le, "f16") && f(re, "f16")) || (f(le, "bf16") && f(re, "bf16"))));
+    let f = |t: &Type<'_>, k: FloatKind| *t == Type::Float(k);
+    let types = (i(ae, 32) && i(le, 8) && i(re, 8)) || (f(ae, FloatKind::F32) && ((f(le, FloatKind::F16) && f(re, FloatKind::F16)) || (f(le, FloatKind::BF16) && f(re, FloatKind::BF16))));
     let ranks = at.static_shape().is_some_and(|s| s.len() == 2) && lt.static_shape().is_some_and(|s| s.len() == 3) && rt.static_shape().is_some_and(|s| s.len() == 3);
     if !types || !ranks || !amx_shape(lt) || !amx_shape(rt) || !amx_shape(at) {
         return false;

@@ -1439,7 +1439,7 @@ impl<'a> Rule<'a> for ICmpGepZero {
             let ssa = rw.ssa();
             for (p, q) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
                 let Some(g) = ssa.value(q).defining::<llvm::GEPOp>() else { continue };
-                let byte = matches!(&g.elem_type, Attribute::Type(t) if t.scalar_int_width() == Some(8) || alloc::format!("{t}") == "!llvm.array<1 x i8>");
+                let byte = matches!(&g.elem_type, Attribute::Type(t) if t.scalar_int_width() == Some(8) || (llvm::LlvmType::llvm_array_len(t) == Some(1) && llvm::LlvmType::llvm_array_elem(t) == Some(Type::int(8))));
                 let inb = g.no_wrap_flags.as_ref().and_then(Attribute::as_i64).is_some_and(|b| b & 1 != 0);
                 if g.base == p && byte && inb && g.dynamic_indices.len() == 1 {
                     let n = g.dynamic_indices[0];
@@ -2430,7 +2430,7 @@ fn gep_inbounds(g: &llvm::GEPOp) -> bool {
 /// op `o` 所在的函数允许 null 是合法地址（`null_pointer_is_valid`），或指针不在地址空间 0：这时 inbounds gep / 可解引用的读
 /// 推不出非空
 fn null_valid(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    if ssa.op(o).results().iter().any(|&r| !matches!(ssa.value(r).ty().to_string().as_str(), "!llvm.ptr")) {
+    if ssa.op(o).results().iter().any(|&r| llvm::LlvmType::llvm_ptr_space(ssa.value(r).ty()) != Some(0)) {
         return true;
     }
     let mut cur = ssa.op(o).parent_block().and_then(|b| ssa.block(b).parent_op());

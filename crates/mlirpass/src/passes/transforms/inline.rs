@@ -1641,7 +1641,7 @@ fn llvm_legal(c: &llvm::CallOp, f: &llvm::LLVMFuncOp) -> bool {
         let s = alloc::format!("{a}");
         words.iter().any(|w| s.contains(w))
     });
-    let vararg = matches!(&f.function_type, Attribute::Type(t) if alloc::format!("{t}").contains("..."));
+    let vararg = matches!(&f.function_type, Attribute::Type(t) if llvm::LlvmType::llvm_func_vararg(t) == Some(true));
     !(c.no_inline || f.no_inline || f.optimize_none || vararg || f.personality.is_some() || f.garbage_collector.is_some() || f.noduplicate || f.returns_twice || c.noduplicate || c.returns_twice)
         && c.var_callee_type.is_none()
         && c.op_bundle_operands.is_empty()

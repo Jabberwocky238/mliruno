@@ -17,7 +17,7 @@
 use core::marker::PhantomData;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Context, OpId, RegionId, Traits, ValueId};
+use mlircontext::{ApInt, Context, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
@@ -325,12 +325,12 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
             // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
             // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
             let ty = ssa.value(res).ty();
-            let scalar = ty.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(ty) || matches!(ty.to_string().as_str(), "f32" | "f64" | "f16");
+            let scalar = ty.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(ty) || matches!(ty, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             let konst = ssa.op(o).operands().is_empty();
             // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
             let scalar_in = ssa.op(o).operands().iter().all(|&v| {
                 let t = ssa.value(v).ty();
-                t.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(t) || matches!(t.to_string().as_str(), "f32" | "f64" | "f16")
+                t.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(t) || matches!(t, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
             });
             if !scalar || konst || !scalar_in {
                 continue;

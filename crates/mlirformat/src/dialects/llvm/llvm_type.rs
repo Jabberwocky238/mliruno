@@ -1,4 +1,4 @@
-//! llvm 方言类型的结构化查询（`!llvm.ptr<n>` 的地址空间、`!llvm.array<n x T>` 的长度）：llvm 类型在 [`Type`] 里存成
+//! llvm 方言类型的结构化查询（`!llvm.ptr<n>` 的地址空间、`!llvm.array<n x T>` 的长度与元素、`!llvm.func` 是否变参）：llvm 类型在 [`Type`] 里存成
 //! 名字 + 尖括号正文（[`Type::Extended`]），读正文的逻辑只在这里
 
 use mlircontext::Type;
@@ -14,6 +14,12 @@ pub trait LlvmType {
 
     /// `!llvm.array<n x T>` 的长度；不是 llvm 定长数组为 `None`
     fn llvm_array_len(&self) -> Option<u64>;
+
+    /// `!llvm.array<n x T>` 的元素类型 `T`；不是 llvm 定长数组为 `None`
+    fn llvm_array_elem(&self) -> Option<Type<'static>>;
+
+    /// `!llvm.func<ret (args)>` 是否变参（参数表最后一项是 `...`）；不是 llvm 函数类型为 `None`
+    fn llvm_func_vararg(&self) -> Option<bool>;
 }
 
 impl LlvmType for Type<'_> {
@@ -25,5 +31,18 @@ impl LlvmType for Type<'_> {
     fn llvm_array_len(&self) -> Option<u64> {
         let e = self.extended().filter(|e| &*e.name == "llvm.array")?;
         e.body.as_deref()?.trim().strip_prefix('<')?.split_whitespace().next()?.parse().ok()
+    }
+
+    fn llvm_array_elem(&self) -> Option<Type<'static>> {
+        let e = self.extended().filter(|e| &*e.name == "llvm.array")?;
+        let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+        super::common::llvm_nested_type(body.split_once('x')?.1.trim())
+    }
+
+    fn llvm_func_vararg(&self) -> Option<bool> {
+        let e = self.extended().filter(|e| &*e.name == "llvm.func")?;
+        // 参数表 `(..)` 收在正文末尾；`...` 只能是最后一项，它前面一定是 `,` 或 `(`
+        let params = e.body.as_deref()?.trim().strip_suffix('>')?.trim_end().strip_suffix(')')?;
+        Some(params.rsplit([',', '(']).next().is_some_and(|a| a.trim() == "..."))
     }
 }

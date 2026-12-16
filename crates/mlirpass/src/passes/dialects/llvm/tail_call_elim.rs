@@ -46,7 +46,7 @@ impl Pass for TailCallElim {
         let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return Ok(()) };
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let Some(name) = symbols.symbol_name(ssa.op(op)) else { return Ok(()) };
-        if matches!(&f.function_type, Attribute::Type(t) if alloc::format!("{t}").contains("...")) {
+        if matches!(&f.function_type, Attribute::Type(t) if llvm::LlvmType::llvm_func_vararg(t) == Some(true)) {
             return Ok(());
         }
         eliminate(cx, ssa, f.body, &name);
