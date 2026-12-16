@@ -394,7 +394,8 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     // 自底向上的表调度（同 LLVM GenericScheduler 的自底向上那一半）：按拍从块末往上排，每拍至多 width 条；一个 op 的后继
     // 都排好、且离它们的延迟够了才可排。挑选次序：
     // 1. 有类超压时，先挑让超压类活跃数降得最多的（RegExcess）；有可排的不加压的在等延迟、而这一拍能排的都加压时空等一拍；
-    // 2. 从块首到它的路径最长的（关键路径，排得越靠下越好）；
+    // 2. 从块首到它的路径比已排的拍数还长的（会拉长关键路径，同 LLVM tryLatency：自底向上只在 depth 超过已排延迟时比深度），
+    //    路径更长的先排；没超过的不比深度——否则浅的（sha 的消息扩展 W[t]）被一路推到块顶、结果活很久，sha256 溢出翻倍；
     // 3. 原次序靠后的（保持源次序）。
     // 终结符是所有 op 的后继，第一个排。定义贴着使用放，活跃区间短（kern::ops::sext_zext 环里 16 个累加器加扩展值，
     // 原来自顶向下按到块末的路径把扩展全提前，同时活 37 个、溢出）
@@ -433,7 +434,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         };
         let pick = partner.unwrap_or_else(|| {
             *now.iter()
-                .max_by_key(|&&i| (if any_over { -excess(i) } else { 0 }, depth[i], i))
+                .max_by_key(|&&i| (if any_over { -excess(i) } else { 0 }, if depth[i] > cycle { depth[i] } else { 0 }, i))
                 .expect("非空")
         });
         if cluster {
