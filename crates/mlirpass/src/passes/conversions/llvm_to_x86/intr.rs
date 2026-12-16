@@ -3,7 +3,7 @@
 //!
 //! - 64 位前导 / 尾随零个数（[`clz`] / [`ctz`]，`Isel` 用）：`bsr` / `bsf`，源为零时 ZF = 1，`cmove` 换成 -1 / 64。
 //! - 目标特性内建（[`X86Intrinsic`]）：`llvm.call_intrinsic "llvm.x86.…"` 直接选成对应的一条机器指令（调用它的函数带
-//!   `target_feature`，指令一定可用），不逐道展开：`pshufb`、`pmulhuw`、`pclmulqdq`、`sha256msg1` / `sha256msg2` / `sha256rnds2`。
+//!   `target_feature`，指令一定可用），不逐道展开：`pshufb`、`pmulhuw`、`pmaddubsw`、`pclmulqdq`、`sha256msg1` / `sha256msg2` / `sha256rnds2`。
 //! - `fabs`：与掩码相与清符号位。`maxnum` / `minnum` 的 NaN 规则与 `maxsd` / `minsd` 不同，还没做（规则不匹配）。
 
 use crate::behaviors::IntForm;
@@ -69,6 +69,7 @@ impl<'a> Rule<'a> for X86Intrinsic {
         let v = match name {
             "ssse3.pshuf.b.128" => e.v(&x86::PshufbRr { src1: a, src2: b, dst: VV, ..Default::default() }),
             "sse2.pmulhu.w" => e.v(&x86::PmulhuwRr { src1: a, src2: b, dst: VV, ..Default::default() }),
+            "ssse3.pmadd.ub.sw.128" => e.v(&x86::PmaddubswRr { src1: a, src2: b, dst: VV, ..Default::default() }),
             "pclmulqdq" => {
                 let Some(imm) = r.args.get(2).and_then(|&k| e.const_int(k)) else { return false };
                 e.v(&x86::PclmulqdqRri { src1: a, src2: b, imm: imm & 0xFF, dst: VV, ..Default::default() })

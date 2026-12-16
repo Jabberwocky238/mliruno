@@ -68,6 +68,7 @@ pub fn reloc_name(machine: u16, r_type: u32) -> Option<&'static str> {
             13 => "R_X86_64_PC16",
             14 => "R_X86_64_8",
             15 => "R_X86_64_PC8",
+            23 => "R_X86_64_TPOFF32",
             24 => "R_X86_64_PC64",
             41 => "R_X86_64_GOTPCRELX",
             42 => "R_X86_64_REX_GOTPCRELX",
