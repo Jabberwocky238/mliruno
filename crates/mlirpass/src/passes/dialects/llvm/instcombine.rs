@@ -124,19 +124,7 @@ const fn signed(v: u64, w: u32) -> i64 {
 pub(super) fn cint(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u64> {
     let w = width(ssa.value(v).ty())?;
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    let raw = match &c.value {
-        Attribute::Bool(b) => u64::from(*b),
-        Attribute::Int { lit, .. } => {
-            let lit = lit.trim();
-            match lit {
-                "true" => 1,
-                "false" => 0,
-                _ => super::super::super::conversions::parse_int(lit)? as u64,
-            }
-        }
-        _ => return None,
-    };
-    Some(mask(raw, w))
+    Some(mask(c.value.int_at(ssa.value(v).ty())?.bits() as u64, w))
 }
 
 /// 在 `before` 前建 `w` 位整数常量 `v`
@@ -221,14 +209,10 @@ impl Bin {
 /// `i128` 常量（`llvm.mlir.constant`）的值
 fn cint128(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u128> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    let Attribute::Int { lit, .. } = &c.value else { return None };
-    let lit = lit.trim();
-    let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
-    let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-        Some(h) => u128::from_str_radix(h, 16).ok()?,
-        None => body.parse::<u128>().ok()?,
-    };
-    Some(if neg { k.wrapping_neg() } else { k })
+    if !matches!(c.value, Attribute::Int { .. }) {
+        return None;
+    }
+    Some(c.value.int_at(&Type::int(128))?.bits())
 }
 
 /// 两个 `i128` 常量的运算（rustc 的移位量掩码 `and 64, 127` 等；LLVM 的 IRBuilder 当场折掉，这里补上）；
@@ -1441,7 +1425,7 @@ impl<'a> Rule<'a> for ICmp {
             for (p, q) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
                 let Some(g) = ssa.value(q).defining::<llvm::GEPOp>() else { continue };
                 let byte = matches!(&g.elem_type, Attribute::Type(t) if width(t) == Some(8) || alloc::format!("{t}") == "!llvm.array<1 x i8>");
-                let inb = matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0));
+                let inb = g.no_wrap_flags.as_ref().and_then(Attribute::as_i64).is_some_and(|b| b & 1 != 0);
                 if g.base == p && byte && inb && g.dynamic_indices.len() == 1 {
                     let n = g.dynamic_indices[0];
                     let Some(nw) = width(ssa.value(n).ty()) else { continue };
@@ -2225,7 +2209,7 @@ impl<'a> Rule<'a> for FunnelShift {
 /// 登记全部规则
 /// gep 带 inbounds 标志
 fn gep_inbounds(g: &llvm::GEPOp) -> bool {
-    matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0))
+    g.no_wrap_flags.as_ref().and_then(Attribute::as_i64).is_some_and(|b| b & 1 != 0)
 }
 
 /// op `o` 所在的函数允许 null 是合法地址（`null_pointer_is_valid`），或指针不在地址空间 0：这时 inbounds gep / 可解引用的读

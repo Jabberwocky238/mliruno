@@ -25,12 +25,14 @@ const HOIST_LIMIT: usize = 8;
 /// 两条指令以内生成的整数常量（mov / movn + 一条 movk：高 32 位全 0 或全 1，或本身不超过 32 位）
 fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    let mlircontext::Attribute::Int { lit, .. } = &c.value else { return false };
+    if !matches!(c.value, mlircontext::Attribute::Int { .. }) {
+        return false;
+    }
     let Some(w) = super::instcombine::width(&c.res) else { return false };
     if w <= 32 {
         return true;
     }
-    let Ok(v) = lit.trim().parse::<i64>() else { return false };
+    let Some(v) = c.value.as_i64() else { return false };
     let hi = (v as u64) >> 32;
     hi == 0 || hi == 0xffff_ffff
 }
@@ -38,8 +40,7 @@ fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 绝对值小于 4096 的整数常量
 fn small_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    let mlircontext::Attribute::Int { lit, .. } = &c.value else { return false };
-    lit.trim().parse::<i128>().is_ok_and(|v| v.unsigned_abs() < 4096)
+    matches!(c.value, mlircontext::Attribute::Int { .. }) && c.value.int().is_ok_and(|v| v.unsigned_abs() < 4096)
 }
 
 /// 便宜常量按块复制

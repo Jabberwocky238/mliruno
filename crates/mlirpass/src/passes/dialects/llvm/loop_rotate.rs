@@ -194,10 +194,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
                 .collect();
             let Some(neg) = neg else { continue };
             // 负偏移：去掉 nuw，只留 inbounds
-            let flags = g.no_wrap_flags.as_ref().and_then(|a| match a {
-                mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<i64>().ok(),
-                _ => None,
-            });
+            let flags = g.no_wrap_flags.as_ref().and_then(mlircontext::Attribute::as_i64);
             let no_wrap_flags = flags.map(|f| f & 3).filter(|&f| f != 0).map(|f| mlircontext::Attribute::of_int(f as i128, mlircontext::Type::int(32)));
             let ng = llvm::GEPOp {
                 base: q,

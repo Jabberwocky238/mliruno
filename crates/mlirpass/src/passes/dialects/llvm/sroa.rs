@@ -26,7 +26,7 @@ use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::{Build, LlvmTy, parse_int};
+use super::super::super::conversions::{Build, LlvmTy};
 use crate::alias::{uses_of, LlvmLayout, UseKind, P64, PtrWidth};
 use crate::{Pass, PassCx, PassError};
 
@@ -377,10 +377,7 @@ struct Part {
 
 /// 对齐属性的值
 fn align_of(a: &Option<Attribute<'_>>) -> Option<u64> {
-    match a {
-        Some(Attribute::Int { lit, .. }) => parse_int(lit).map(|x| x as u64),
-        _ => None,
-    }
+    a.as_ref().and_then(Attribute::as_i64).map(|x| x as u64)
 }
 
 /// 对齐属性
@@ -398,10 +395,7 @@ fn low_bit(x: u64) -> u64 {
 /// `getelementptr` 带 `inbounds` 与 `nuw`：结果不出所在的分配、只比基址高（下标不是常量也到不了基址之前）
 fn gep_nuw_inbounds(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(g) = ssa.op(o).get::<llvm::GEPOp>() else { return false };
-    let bits = match &g.no_wrap_flags {
-        Some(Attribute::Int { lit, .. }) => parse_int(lit).unwrap_or(0),
-        _ => 0,
-    };
+    let bits = g.no_wrap_flags.as_ref().and_then(Attribute::as_i64).unwrap_or(0);
     // 位：inbounds_flag = 1、nusw = 2、nuw = 4
     bits & 1 != 0 && bits & 4 != 0
 }

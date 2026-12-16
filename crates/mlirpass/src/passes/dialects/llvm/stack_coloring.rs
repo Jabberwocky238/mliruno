@@ -87,7 +87,7 @@ fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
         let Attribute::Type(elem) = &a.elem_type else { continue };
         let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::alias::size_align(layout, elem)) else { continue };
         let Some(n) = n.as_i64().and_then(|n| u64::try_from(n).ok()) else { continue };
-        let align = a.alignment.as_ref().and_then(|x| x.int().ok()).map_or(ealign, |x| (x as u64).max(1));
+        let align = a.alignment.as_ref().and_then(Attribute::as_i64).map_or(ealign, |x| (x as u64).max(1));
         let ptr = ssa.op(o).result(0);
         let marked = ssa.value(ptr).uses().iter().any(|u| ssa.op(u.op).is::<llvm::LifetimeStartOp>());
         if !marked || n == 0 || esize == 0 {
