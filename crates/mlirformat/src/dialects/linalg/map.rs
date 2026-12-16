@@ -37,7 +37,8 @@ impl<'a> IRParse<'a> for Map {
 }
 
 impl IRPrint for Map {
-    const CUSTOM_ARG_NAMES: bool = true;
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+    const ARG_NAMES: Option<crate::ArgNamesFn<Self>> = Some(Self::arg_names);
 
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let short = short_payload(ssa, self.mapper, false);
@@ -49,7 +50,9 @@ impl IRPrint for Map {
         }
         out
     }
+}
 
+impl Map {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

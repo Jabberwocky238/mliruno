@@ -43,7 +43,7 @@ pub use constraint::*;
 pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
-pub use ir::{IRParse, IRPrint, IRVerify};
+pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, ResultNamesFn, ShadowArgsFn};
 pub use mem_access::{Access, AccessKind, AccessSize, MemAccess, OrderedFlag, AccessResource};
 pub use location::Location;
 pub use mlirformat_macros as mlir;

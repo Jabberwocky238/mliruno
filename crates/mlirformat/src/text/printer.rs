@@ -671,7 +671,7 @@ fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: 
     if generic {
         return (Vec::new(), Vec::new());
     }
-    dialects.entry(ssa.op(op).data()).map(|e| ((e.ir.arg_names)(ssa.op(op).data(), ssa, i), (e.ir.shadow_args)(ssa.op(op).data(), ssa, i))).unwrap_or_default()
+    dialects.entry(ssa.op(op).data()).map(|e| (e.arg_names(ssa.op(op).data(), ssa, i), e.shadow_args(ssa.op(op).data(), ssa, i))).unwrap_or_default()
 }
 
 impl Names {
@@ -821,7 +821,7 @@ impl Names {
         if n == 0 {
             return;
         }
-        let mut own = if generic { Vec::new() } else { dialects.entry(ssa.op(op).data()).map(|e| (e.ir.result_names)(ssa.op(op).data(), ssa)).unwrap_or_default() };
+        let mut own = if generic { Vec::new() } else { dialects.entry(ssa.op(op).data()).map(|e| e.result_names(ssa.op(op).data(), ssa)).unwrap_or_default() };
         // 位置里的名字顶替 op 给的名字；op 没给名字时用作第一个结果的名字（MLIR `numberValuesInOp`）
         if let Some(n) = if self.nameloc { ssa.op(op).loc().and_then(|l| name_loc(l)) } else { None } {
             if own.iter().all(Option::is_none) {
@@ -1225,7 +1225,7 @@ impl<'p> Printer<'p> {
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
             let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
-            (e.ir.print)(o, ctx, ssa, &inner).map(|body| (e, body))
+            e.print(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
             Some((e, body)) => {

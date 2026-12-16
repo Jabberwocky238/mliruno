@@ -32,14 +32,17 @@ impl<'a, T: Op<'a> + IRParse<'a> + IRPrint + IRVerify + MemAccess> OpUNO<'a> for
 pub struct IrFns {
     /// 经结构体的 [`IRParse`] 读 custom 形式，写回成建 op 所需的状态
     pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError>,
-    /// 经结构体的 [`IRPrint`] 打印 custom 形式；`op` 不是此结构体、或不能写成 custom 形式时为 `None`
-    pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &Printer<'_>) -> Option<String>,
-    /// 结构体给出的结果名字
-    pub result_names: fn(&Operation<'_>, &SsaCfg<'_>) -> Vec<Option<String>>,
-    /// 结构体给出的第 `region` 个 region 入口块参数的名字
-    pub arg_names: fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<Option<String>>,
-    /// 结构体给出的、第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::shadow_args`]）
-    pub shadow_args: fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<ValueId>,
+    /// 经结构体的 [`IRPrint`] 打印 custom 形式（[`IRPrint::PRINT`]）；`op` 不是此结构体、或不能写成 custom 形式时给 `None`。
+    /// 下面四个钩子为 `None` 的 op 不实例化包装，经 [`OpRecord`] 的同名方法调用（`None` 即缺省行为）
+    print: Option<fn(&Operation<'_>, &Context, &SsaCfg<'_>, &Printer<'_>) -> Option<String>>,
+    /// 结构体给出的结果名字（[`IRPrint::RESULT_NAMES`]）
+    result_names: Option<fn(&Operation<'_>, &SsaCfg<'_>) -> Vec<Option<String>>>,
+    /// 结构体给出的第 `region` 个 region 入口块参数的名字（[`IRPrint::ARG_NAMES`]）
+    arg_names: Option<fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<Option<String>>>,
+    /// 结构体给出的、第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::SHADOW_ARGS`]）
+    shadow_args: Option<fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<ValueId>>,
+    /// `op` 能否转成结构体（只检查，不重建状态）
+    accepts: fn(&Operation<'_>, &Interners) -> bool,
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
     /// （能否转成结构体即 `restate(..).is_some()`）
     pub restate: for<'a> fn(&Operation<'a>, &Interners) -> Option<OperationState<'a>>,
@@ -60,57 +63,28 @@ fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &m
     Ok(<T as Op<'a>>::state(&t))
 }
 
-// 结果名、块参数名、遮蔽、custom 打印：绝大多数 op 不覆盖，`IrFns::OF` 按常量（`CUSTOM_*`）选——不覆盖的填下面的
-// 非泛型共享函数，不再为每个 op 单态化一份"物化结构体再返回空"的包装。单测构建（cfg(test)）一律选泛型版本，
-// 由它核对常量没有漏设（覆盖了方法却没置常量就报错）。
-
 fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
-    let t = T::from_op(op, ssa.interners()).ok().filter(|t| t.custom(ssa))?;
-    assert!(<T as IRPrint>::CUSTOM_PRINT, "{}.{} 能写成 custom 形式，但 IRPrint::CUSTOM_PRINT 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
-    Some(t.ir_print(ctx, ssa, p))
-}
-
-fn no_print(_: &Operation<'_>, _: &Context, _: &SsaCfg<'_>, _: &Printer<'_>) -> Option<String> {
-    None
+    let f = <T as IRPrint>::PRINT?;
+    T::from_op(op, ssa.interners()).ok().filter(|t| t.custom(ssa)).map(|t| f(&t, ctx, ssa, p))
 }
 
 fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-    let names = T::from_op(op, ssa.interners()).map(|t| t.result_names(ssa)).unwrap_or_default();
-    if !<T as Op<'_>>::CUSTOM_RESULT_NAMES {
-        assert!(names.iter().all(Option::is_none), "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
-        return Vec::new();
-    }
-    names
-}
-
-fn no_result_names(_: &Operation<'_>, _: &SsaCfg<'_>) -> Vec<Option<String>> {
-    Vec::new()
+    let Some(f) = <T as IRPrint>::RESULT_NAMES else { return Vec::new() };
+    T::from_op(op, ssa.interners()).map(|t| f(&t, ssa)).unwrap_or_default()
 }
 
 fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
-    let names = T::from_op(op, ssa.interners()).map(|t| t.arg_names(ssa, region)).unwrap_or_default();
-    if !<T as IRPrint>::CUSTOM_ARG_NAMES {
-        assert!(names.iter().all(Option::is_none), "{}.{} 覆盖了 arg_names，但 IRPrint::CUSTOM_ARG_NAMES 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
-        return Vec::new();
-    }
-    names
-}
-
-fn no_arg_names(_: &Operation<'_>, _: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
-    Vec::new()
+    let Some(f) = <T as IRPrint>::ARG_NAMES else { return Vec::new() };
+    T::from_op(op, ssa.interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
 }
 
 fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
-    let vals = T::from_op(op, ssa.interners()).map(|t| t.shadow_args(ssa, region)).unwrap_or_default();
-    if !<T as IRPrint>::CUSTOM_SHADOW_ARGS {
-        assert!(vals.is_empty(), "{}.{} 覆盖了 shadow_args，但 IRPrint::CUSTOM_SHADOW_ARGS 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
-        return Vec::new();
-    }
-    vals
+    let Some(f) = <T as IRPrint>::SHADOW_ARGS else { return Vec::new() };
+    T::from_op(op, ssa.interners()).map(|t| f(&t, ssa, region)).unwrap_or_default()
 }
 
-fn no_shadow_args(_: &Operation<'_>, _: &SsaCfg<'_>, _: usize) -> Vec<ValueId> {
-    Vec::new()
+fn ir_accepts<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, itn: &Interners) -> bool {
+    T::from_op(op, itn).is_ok()
 }
 
 fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>, itn: &Interners) -> Option<OperationState<'a>> {
@@ -138,10 +112,12 @@ fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
     const OF: Self = Self {
         parse: ir_parse::<T>,
-        print: if cfg!(test) || <T as IRPrint>::CUSTOM_PRINT { ir_print::<T> } else { no_print },
-        result_names: if cfg!(test) || <T as Op<'static>>::CUSTOM_RESULT_NAMES { ir_result_names::<T> } else { no_result_names },
-        arg_names: if cfg!(test) || <T as IRPrint>::CUSTOM_ARG_NAMES { ir_arg_names::<T> } else { no_arg_names },
-        shadow_args: if cfg!(test) || <T as IRPrint>::CUSTOM_SHADOW_ARGS { ir_shadow_args::<T> } else { no_shadow_args },
+        // 钩子为 `None` 的不实例化包装
+        print: if <T as IRPrint>::PRINT.is_some() { Some(ir_print::<T>) } else { None },
+        result_names: if <T as IRPrint>::RESULT_NAMES.is_some() { Some(ir_result_names::<T>) } else { None },
+        arg_names: if <T as IRPrint>::ARG_NAMES.is_some() { Some(ir_arg_names::<T>) } else { None },
+        shadow_args: if <T as IRPrint>::SHADOW_ARGS.is_some() { Some(ir_shadow_args::<T>) } else { None },
+        accepts: ir_accepts::<T>,
         restate: ir_restate::<T>,
         default_state: ir_default_state::<T>,
         verify: ir_verify::<T>,
@@ -253,7 +229,27 @@ impl OpRecord {
 
     /// 原始 `op` 能否转成此 op 结构体
     pub fn accepts(&self, op: &Operation<'_>, itn: &Interners) -> bool {
-        (self.ir.restate)(op, itn).is_some()
+        (self.ir.accepts)(op, itn)
+    }
+
+    /// custom 形式的打印（[`IRPrint::PRINT`]）；没有钩子、`op` 转不成结构体或不能写成 custom 形式时为 `None`（写通用格式）
+    pub fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
+        self.ir.print.and_then(|f| f(op, ctx, ssa, p))
+    }
+
+    /// custom 形式下结果的名字（[`IRPrint::RESULT_NAMES`]）；没有钩子为空表（用编号）
+    pub fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        self.ir.result_names.map_or_else(Vec::new, |f| f(op, ssa))
+    }
+
+    /// 第 `region` 个 region 入口块参数的名字（[`IRPrint::ARG_NAMES`]）；没有钩子为空表（用 `%argN`）
+    pub fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+        self.ir.arg_names.map_or_else(Vec::new, |f| f(op, ssa, region))
+    }
+
+    /// 第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::SHADOW_ARGS`]）；没有钩子为空表（不遮蔽）
+    pub fn shadow_args(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
+        self.ir.shadow_args.map_or_else(Vec::new, |f| f(op, ssa, region))
     }
 }
 

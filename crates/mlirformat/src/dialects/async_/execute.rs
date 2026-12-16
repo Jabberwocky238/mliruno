@@ -74,13 +74,8 @@ impl<'a> IRParse<'a> for ExecuteOp {
 }
 
 impl IRPrint for ExecuteOp {
-    /// 上游 `getAsmResultNames`（ODS 的结果名）：`%token`、`%bodyResults`
-    fn result_names(&self, _ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-        // 给了名字的开一组，`None` 接在前一组后面：`%token, %bodyResults:N`
-        let mut names = alloc::vec![Some(String::from("token"))];
-        names.extend(self.body_results.iter().enumerate().map(|(i, _)| (i == 0).then(|| String::from("bodyResults"))));
-        names
-    }
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
 
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
@@ -107,5 +102,15 @@ impl IRPrint for ExecuteOp {
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.body_region, false));
         out
+    }
+}
+
+impl ExecuteOp {
+    /// 上游 `getAsmResultNames`（ODS 的结果名）：`%token`、`%bodyResults`
+    fn result_names(&self, _ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        // 给了名字的开一组，`None` 接在前一组后面：`%token, %bodyResults:N`
+        let mut names = alloc::vec![Some(String::from("token"))];
+        names.extend(self.body_results.iter().enumerate().map(|(i, _)| (i == 0).then(|| String::from("bodyResults"))));
+        names
     }
 }

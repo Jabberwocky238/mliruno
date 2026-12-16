@@ -787,9 +787,7 @@ fn generic_only(s: &Schema) -> TokenStream {
     // 结果名字与 custom 形式无关（MLIR ODS 给多个结果的 op 生成的 `getAsmResultNames` 在通用格式下也用）
     let names_fn = if s.has_names {
         quote! {
-            fn result_names(&self, ssa: &::mliruno::format::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
-                self.__result_names(ssa)
-            }
+            const RESULT_NAMES: ::core::option::Option<::mliruno::format::ResultNamesFn<Self>> = ::core::option::Option::Some(Self::__result_names);
         }
     } else {
         quote!()
@@ -802,14 +800,10 @@ fn generic_only(s: &Schema) -> TokenStream {
         }
 
         impl ::mliruno::format::IRPrint for #ident {
-            const CUSTOM_PRINT: bool = false;
+            const PRINT: ::core::option::Option<::mliruno::format::PrintFn<Self>> = ::core::option::Option::None;
 
             fn ir_print(&self, _: &::mliruno::context::Context, _: &::mliruno::format::SsaCfg<'_>, _: &::mliruno::format::Printer<'_>) -> ::std::string::String {
                 ::std::string::String::new()
-            }
-
-            fn custom(&self, _: &::mliruno::format::SsaCfg<'_>) -> bool {
-                false
             }
 
             #names_fn
@@ -821,7 +815,6 @@ fn generic_only(s: &Schema) -> TokenStream {
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenStream) -> TokenStream {
     let ident = &s.ident;
     let isolated = args.traits.iter().any(|t| t == "IsIsolatedFromAbove");
-    let has_names = s.has_names;
     // trait 名引用 mlircontext::Traits 的常量：写错名字直接编译不过
     let traits: Vec<Ident> = args.traits.iter().map(|t| Ident::new(&screaming(&t.to_string()), t.span())).collect();
     let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
@@ -899,8 +892,6 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             const ISOLATED_FROM_ABOVE: bool = #isolated;
             const DEFAULT_DIALECT: &str = #default_dialect;
             const TRAITS: &[&str] = &[#(::mliruno::context::Traits::#traits),*];
-            // 生成了 `__result_names` 的 op 才会自己起结果名（手写 IRPrint 的 `result_names` 也只转调它）
-            const CUSTOM_RESULT_NAMES: bool = #has_names;
 
             fn state(&self) -> ::mliruno::context::OperationState<'a> {
                 let mut s = ::mliruno::context::OperationState::default();

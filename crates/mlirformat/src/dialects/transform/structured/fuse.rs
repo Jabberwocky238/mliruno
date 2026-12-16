@@ -51,6 +51,8 @@ impl<'a> IRParse<'a> for FuseOp {
 }
 
 impl IRPrint for FuseOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
@@ -66,7 +68,9 @@ impl IRPrint for FuseOp {
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
+}
 
+impl FuseOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

@@ -18,41 +18,33 @@ pub trait IRParse<'a> {
 ///
 /// op 打印的是名字之后的 custom 形式（含开头的空格，没有内容则为空串）；值的名字、region 由打印器给出。
 pub trait IRPrint {
-    /// 是否覆盖了 [`IRPrint::arg_names`]；覆盖时须置 `true`（注册表按它决定要不要为此物化结构体，免得每个 op 单态化一份空包装）
-    const CUSTOM_ARG_NAMES: bool = false;
-    /// 是否覆盖了 [`IRPrint::shadow_args`]；覆盖时须置 `true`（同上）
-    const CUSTOM_SHADOW_ARGS: bool = false;
-    /// 能否写成 custom 形式；`#[mlir::op(.., generic_only)]` 为 `false`（[`IRPrint::custom`] 恒为假），注册表就不为打印物化结构体
-    const CUSTOM_PRINT: bool = true;
+    /// 打印 custom 形式（[`IRPrint::ir_print`]）；`#[mlir::op(.., generic_only)]` 为 `None`：一律写通用格式，注册表不为打印物化结构体
+    const PRINT: Option<PrintFn<Self>> = Some(Self::ir_print);
+    /// custom 形式下结果的名字（MLIR 的 `getAsmResultNames`）：每个结果一项，`None` 用编号。不起名字的 op 为 `None`
+    const RESULT_NAMES: Option<ResultNamesFn<Self>> = None;
+    /// custom 形式下第 `region` 个 region 入口块参数的名字（MLIR 的 `getAsmBlockArgumentNames`）：每个参数一项，`None` 用 `%argN`
+    const ARG_NAMES: Option<ArgNamesFn<Self>> = None;
+    /// custom 形式下第 `region` 个 region 入口块的前几个参数与这些值同名（MLIR 的 `shadowRegionArgs`：照抄名字，不另起、
+    /// 不去重）；空表为不遮蔽。读入时对应的 region 须隔离（`IsIsolatedFromAbove`），才能重新定义同名的值
+    const SHADOW_ARGS: Option<ShadowArgsFn<Self>> = None;
 
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
 
-    /// 这个 op 能不能写成 custom 形式；不能时（`#[mlir::op(.., generic_only)]`，或 `generic_when = f` 为真）
-    /// custom 输出里也写通用格式
+    /// 这个 op 能不能写成 custom 形式；不能时（`generic_when = f` 为真）custom 输出里也写通用格式
     fn custom(&self, ssa: &SsaCfg<'_>) -> bool {
         let _ = ssa;
         true
     }
-
-    /// custom 形式下结果的名字（MLIR 的 `getAsmResultNames`）：每个结果一项，`None` 用编号。
-    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-        let _ = ssa;
-        Vec::new()
-    }
-
-    /// custom 形式下第 `region` 个 region 入口块参数的名字（MLIR 的 `getAsmBlockArgumentNames`）：每个参数一项，`None` 用 `%argN`。
-    fn arg_names(&self, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
-        let _ = (ssa, region);
-        Vec::new()
-    }
-
-    /// custom 形式下第 `region` 个 region 入口块的前几个参数与这些值同名（MLIR 的 `shadowRegionArgs`：照抄名字，不另起、
-    /// 不去重）；空表为不遮蔽。读入时对应的 region 须隔离（`IsIsolatedFromAbove`），才能重新定义同名的值
-    fn shadow_args(&self, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
-        let _ = (ssa, region);
-        Vec::new()
-    }
 }
+
+/// [`IRPrint::PRINT`] 钩子
+pub type PrintFn<T> = fn(&T, &Context, &SsaCfg<'_>, &Printer<'_>) -> String;
+/// [`IRPrint::RESULT_NAMES`] 钩子
+pub type ResultNamesFn<T> = fn(&T, &SsaCfg<'_>) -> Vec<Option<String>>;
+/// [`IRPrint::ARG_NAMES`] 钩子（第二个参数是 region 编号）
+pub type ArgNamesFn<T> = fn(&T, &SsaCfg<'_>, usize) -> Vec<Option<String>>;
+/// [`IRPrint::SHADOW_ARGS`] 钩子（第二个参数是 region 编号）
+pub type ShadowArgsFn<T> = fn(&T, &SsaCfg<'_>, usize) -> Vec<ValueId>;
 
 /// op 自己的约束（SPEC 6.4）：`#[mlir::op(.., traits(..))]` 的约束项由宏生成实现，没有约束项的为空实现；
 /// 不经宏、手写读写的 op 写一行空实现。跨 op 的全局约束（支配、符号引用）不在这里（mlirpass 的 `Verifier`）。

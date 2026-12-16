@@ -45,6 +45,8 @@ impl<'a> IRParse<'a> for Broadcast {
 }
 
 impl IRPrint for Broadcast {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let values = match &self.dimensions {
             Attribute::DenseArray { values, .. } => values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", "),
@@ -55,7 +57,9 @@ impl IRPrint for Broadcast {
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         out
     }
+}
 
+impl Broadcast {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

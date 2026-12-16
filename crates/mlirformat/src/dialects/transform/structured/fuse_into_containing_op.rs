@@ -35,13 +35,17 @@ impl<'a> IRParse<'a> for FuseIntoContainingOp {
 }
 
 impl IRPrint for FuseIntoContainingOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let d = syntax::dict(p, &s, &["inner_tile_alignments"], &[], false);
         format!(" {} into {}{}{d}{}", p.value(self.producer_op), p.value(self.containing_op), syntax::show_opt_alignments(&self.inner_tile_alignments), syntax::show_fn(ssa, &s))
     }
+}
 
+impl FuseIntoContainingOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

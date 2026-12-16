@@ -42,6 +42,8 @@ impl<'a> IRParse<'a> for TransposeOp {
 }
 
 impl IRPrint for TransposeOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let map = match &self.permutation {
             Attribute::Builtin { body, .. } => body.trim_start_matches('<').trim_end_matches('>').to_string(),
@@ -52,7 +54,9 @@ impl IRPrint for TransposeOp {
         out.push_str(&format!(" : {} to {}", ssa.value(self.in_).ty(), self.result));
         out
     }
+}
 
+impl TransposeOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

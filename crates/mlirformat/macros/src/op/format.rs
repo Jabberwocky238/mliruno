@@ -392,9 +392,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .collect();
     let names_fn = if s.has_names {
         quote! {
-            fn result_names(&self, ssa: &::mliruno::format::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
-                self.__result_names(ssa)
-            }
+            const RESULT_NAMES: ::core::option::Option<::mliruno::format::ResultNamesFn<Self>> = ::core::option::Option::Some(Self::__result_names);
         }
     } else {
         quote!()

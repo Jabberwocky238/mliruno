@@ -19,10 +19,14 @@ impl<'a> IRParse<'a> for CastToBlockScaledOp {
 }
 
 impl IRPrint for CastToBlockScaledOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         enum_form::print(p, ssa, &self.state(), false)
     }
+}
 
+impl CastToBlockScaledOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

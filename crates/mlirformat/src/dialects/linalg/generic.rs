@@ -77,7 +77,7 @@ impl<'a> IRParse<'a> for Generic {
 }
 
 impl IRPrint for Generic {
-    const CUSTOM_ARG_NAMES: bool = true;
+    const ARG_NAMES: Option<crate::ArgNamesFn<Self>> = Some(Self::arg_names);
 
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" {");
@@ -107,7 +107,9 @@ impl IRPrint for Generic {
         }
         out
     }
+}
 
+impl Generic {
     fn arg_names(&self, ssa: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
         let args = ssa.region(self.region).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
         (0..args).map(|i| Some(String::from(if i < self.inputs.len() { "in" } else { "out" }))).collect()

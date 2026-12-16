@@ -13,9 +13,6 @@ pub trait Op<'a>: Default {
     const DEFAULT_DIALECT: &str = "";
     /// op 的 trait 名（[`Traits`](crate::Traits) 的常量）；[`Context`](crate::Context) 按它们建位图。
     const TRAITS: &[&str] = &[];
-    /// custom 形式下是否给结果起自己的名字（MLIR 的 `getAsmResultNames`，即 IRPrint 覆盖了 `result_names`）。
-    /// 为 `false` 时打印器不必为取名字把 op 转成结构体；覆盖了 `result_names` 的 op 必须设为 `true`。
-    const CUSTOM_RESULT_NAMES: bool = false;
     /// 槽位表：每个字段一项，按字段次序（[`Slot`]）。`#[mlir::op]` 生成；手写的 op 可以不给。
     const SLOTS: &'static [Slot] = &[];
     /// 字节码里的指令编号（宏参数 `opcode = N`）：按编号编码的方言（CalVX 的 `.cvxo`）用；没有为 `None`。

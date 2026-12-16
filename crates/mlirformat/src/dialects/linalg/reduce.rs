@@ -47,7 +47,8 @@ impl<'a> IRParse<'a> for Reduce {
 }
 
 impl IRPrint for Reduce {
-    const CUSTOM_ARG_NAMES: bool = true;
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+    const ARG_NAMES: Option<crate::ArgNamesFn<Self>> = Some(Self::arg_names);
 
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let half = self.operands.len() / 2;
@@ -65,7 +66,9 @@ impl IRPrint for Reduce {
         }
         out
     }
+}
 
+impl Reduce {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

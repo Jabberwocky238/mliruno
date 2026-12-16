@@ -79,6 +79,8 @@ impl<'a> IRParse<'a> for UnPackOp {
 }
 
 impl IRPrint for UnPackOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}", p.value(self.source));
         if let Some(perm) = &self.outer_dims_perm {
@@ -91,7 +93,9 @@ impl IRPrint for UnPackOp {
         out.push_str(&format!(" : {} -> {}", ssa.value(self.source).ty(), ssa.value(self.dest).ty()));
         out
     }
+}
 
+impl UnPackOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

@@ -57,7 +57,7 @@ impl<'a> IRParse<'a> for ExpressionOp {
 }
 
 impl IRPrint for ExpressionOp {
-    const CUSTOM_SHADOW_ARGS: bool = true;
+    const SHADOW_ARGS: Option<crate::ShadowArgsFn<Self>> = Some(Self::shadow_args);
 
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
@@ -68,7 +68,9 @@ impl IRPrint for ExpressionOp {
         out.push_str(&p.region(ctx, ssa, self.region, !self.unique_defs()));
         out
     }
+}
 
+impl ExpressionOp {
     fn shadow_args(&self, _: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
         if region == 0 && self.unique_defs() { self.defs.clone() } else { Vec::new() }
     }

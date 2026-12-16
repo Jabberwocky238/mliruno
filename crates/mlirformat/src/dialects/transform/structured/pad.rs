@@ -49,6 +49,8 @@ impl<'a> IRParse<'a> for PadOp {
 }
 
 impl IRPrint for PadOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
@@ -64,7 +66,9 @@ impl IRPrint for PadOp {
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
+}
 
+impl PadOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }

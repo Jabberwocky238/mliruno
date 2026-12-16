@@ -42,6 +42,8 @@ impl<'a> IRParse<'a> for TileUsingForOp {
 }
 
 impl IRPrint for TileUsingForOp {
+    const RESULT_NAMES: Option<crate::ResultNamesFn<Self>> = Some(Self::result_names);
+
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
@@ -53,7 +55,9 @@ impl IRPrint for TileUsingForOp {
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }
+}
 
+impl TileUsingForOp {
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         self.__result_names(ssa)
     }
