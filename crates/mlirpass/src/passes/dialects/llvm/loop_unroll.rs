@@ -21,7 +21,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{ApInt, BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
-use mlirformat::dialects::llvm::{self, LlvmAttr};
+use mlirformat::dialects::llvm;
+use mlirformat::StructParams;
 use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
 use super::super::super::conversions::Build;
@@ -602,7 +603,7 @@ const RUNTIME_MAX_OPS: usize = 40;
 
 /// 回边的 `loop_annotation` 不让按运行时次数展开（`disable` / `runtimeDisable`）
 fn runtime_disabled(a: &Option<mlircontext::Attribute<'static>>) -> bool {
-    a.as_ref().is_some_and(|a| a.llvm_any_param(&|k, v| matches!(k, "disable" | "runtimeDisable") && v == "true"))
+    a.as_ref().is_some_and(|a| a.struct_any_param(&|k, v| matches!(k, "disable" | "runtimeDisable") && v == "true"))
 }
 
 impl LoopUnroll {

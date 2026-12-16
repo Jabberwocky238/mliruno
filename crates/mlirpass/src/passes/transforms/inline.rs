@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::dialects::dlti::DlSpec;
-use mlirformat::dialects::llvm::LlvmAttr;
+use mlirformat::StructParams;
 use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::super::conversions::Build;
@@ -1225,7 +1225,7 @@ fn int_of(a: &Attribute<'_>) -> Option<u64> {
 fn byval_plan(ssa: &SsaCfg<'_>, target: OpId) -> Option<Vec<ByVal>> {
     let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
     // 没有 memory_effects 就当会写；argMem 不是 write / readwrite 才算只读
-    let read_only = f.memory_effects.as_ref().and_then(|m| m.llvm_param("argMem")).is_some_and(|a| a != "readwrite" && a != "write");
+    let read_only = f.memory_effects.as_ref().and_then(|m| m.struct_param("argMem")).is_some_and(|a| a != "readwrite" && a != "write");
     let Some(Attribute::Array(all)) = &f.arg_attrs else { return Some(Vec::new()) };
     let mut out = Vec::new();
     for i in 0..all.len() {
