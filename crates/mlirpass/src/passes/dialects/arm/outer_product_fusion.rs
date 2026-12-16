@@ -14,7 +14,7 @@ use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, OpId, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, FloatKind, IntoStatic, OpId, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, arm, vector};
 use mlirformat::{Exec, SsaCfg};
 
@@ -144,9 +144,8 @@ impl Part {
     }
 
     /// 结果是 `result`、两边扩展前都是 `input`，扩展是 (`l`, `r`)
-    fn fits(&self, ssa: &SsaCfg<'_>, result: &str, input: &str, l: Ext, r: Ext) -> bool {
-        let ty = |v: ValueId| ssa.value(v).ty().to_string();
-        self.result.to_string() == result && self.lhs.0 == l && self.rhs.0 == r && ty(self.lhs.1) == input && ty(self.rhs.1) == input
+    fn fits(&self, ssa: &SsaCfg<'_>, result: &Type<'_>, input: &Type<'_>, l: Ext, r: Ext) -> bool {
+        self.result == *result && self.lhs.0 == l && self.rhs.0 == r && ssa.value(self.lhs.1).ty() == input && ssa.value(self.rhs.1).ty() == input
     }
 
     /// 累加器由另一条只有这一个使用者、kind 与掩码情形相同的外积定义时给出它
@@ -162,6 +161,11 @@ impl Part {
     }
 }
 
+/// 各维都可伸缩的向量类型（`vector<[4]x[4]xf32>` 一类）
+fn scalable(dims: &[i64], elem: Type<'static>) -> Type<'static> {
+    Type::vector(dims, &[true, true][..dims.len()], elem)
+}
+
 /// 两条加宽外积合成 2 路加宽外积（MLIR `OuterProductFusion2Way`）
 struct Fuse2Way;
 
@@ -172,11 +176,13 @@ impl<'a> Rule<'a> for Fuse2Way {
         let ssa = rw.ssa();
         let Some(op2) = Part::of(ssa, op) else { return false };
         let Some(op1) = op2.previous(ssa) else { return false };
-        let both = |res: &str, input: &str, e: Ext| op1.fits(ssa, res, input, e, e) && op2.fits(ssa, res, input, e, e);
-        let ok = both("vector<[4]x[4]xf32>", "vector<[4]xf16>", Ext::F)
-            || both("vector<[4]x[4]xf32>", "vector<[4]xbf16>", Ext::F)
-            || both("vector<[4]x[4]xi32>", "vector<[4]xi16>", Ext::SI)
-            || both("vector<[4]x[4]xi32>", "vector<[4]xi16>", Ext::UI);
+        let both = |res: &Type<'_>, input: &Type<'_>, e: Ext| op1.fits(ssa, res, input, e, e) && op2.fits(ssa, res, input, e, e);
+        let (f32_tile, i32_tile) = (scalable(&[4, 4], Type::Float(FloatKind::F32)), scalable(&[4, 4], Type::int(32)));
+        let i16_vec = scalable(&[4], Type::int(16));
+        let ok = both(&f32_tile, &scalable(&[4], Type::Float(FloatKind::F16)), Ext::F)
+            || both(&f32_tile, &scalable(&[4], Type::Float(FloatKind::BF16)), Ext::F)
+            || both(&i32_tile, &i16_vec, Ext::SI)
+            || both(&i32_tile, &i16_vec, Ext::UI);
         if !ok {
             return false;
         }
@@ -214,9 +220,11 @@ impl<'a> Rule<'a> for Fuse4Way {
         let Some(op2) = op3.previous(ssa) else { return false };
         let Some(op1) = op2.previous(ssa) else { return false };
         let chain = [&op1, &op2, &op3, &op4];
-        let all = |res: &str, input: &str, l: Ext, r: Ext| chain.iter().all(|p| p.fits(ssa, res, input, l, r));
+        let all = |res: &Type<'_>, input: &Type<'_>, l: Ext, r: Ext| chain.iter().all(|p| p.fits(ssa, res, input, l, r));
         let ints = [(Ext::SI, Ext::SI), (Ext::UI, Ext::UI), (Ext::SI, Ext::UI), (Ext::UI, Ext::SI)];
-        let ok = ints.iter().any(|&(l, r)| all("vector<[4]x[4]xi32>", "vector<[4]xi8>", l, r) || all("vector<[2]x[2]xi64>", "vector<[2]xi16>", l, r));
+        let (i32_tile, i8_vec) = (scalable(&[4, 4], Type::int(32)), scalable(&[4], Type::int(8)));
+        let (i64_tile, i16_vec) = (scalable(&[2, 2], Type::int(64)), scalable(&[2], Type::int(16)));
+        let ok = ints.iter().any(|&(l, r)| all(&i32_tile, &i8_vec, l, r) || all(&i64_tile, &i16_vec, l, r));
         if !ok {
             return false;
         }
