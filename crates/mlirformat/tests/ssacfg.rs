@@ -15,8 +15,8 @@ impl<'a> Op<'a> for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().operand(self.lhs).operand(self.rhs).result(self.ty.clone())
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+        OperationState::default().operand(self.lhs).operand(self.rhs).result_ty(itn.legacy_ty(&self.ty))
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
@@ -59,8 +59,8 @@ impl<'a> Op<'a> for ArgOp {
     const NAME: &str = "arg";
     const DIALECT: &str = "test";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().result(self.ty.clone())
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+        OperationState::default().result_ty(itn.legacy_ty(&self.ty))
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
@@ -117,10 +117,10 @@ fn dialects() -> Dialects {
 fn create_and_get() {
     let mut ir = SsaCfg::new(&mlircontext::Context::new());
     let top = ir.top();
-    let c = ir.create("test.arg", OperationState::default().result(Type::int(32)));
+    let c = ir.create("test.arg", OperationState::default().result_ty(mlircontext::Ty::I32));
     ir.op_mut(c).insert(At::End(top));
     let v = ir.op(c).result(0);
-    let add = ir.create("test.add", OperationState::default().operand(v).operand(v).result(Type::int(32)));
+    let add = ir.create("test.add", OperationState::default().operand(v).operand(v).result_ty(mlircontext::Ty::I32));
     ir.op_mut(add).insert(At::End(top));
 
     assert!(ir.op(add).is::<AddOp>());

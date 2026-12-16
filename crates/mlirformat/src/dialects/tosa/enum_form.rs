@@ -95,7 +95,7 @@ pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, n
         let parts: Vec<String> = attrs.iter().map(show).collect();
         out.push_str(&format!(" {{{}}}", parts.join(", ")));
     }
-    let results: Vec<Type<'_>> = s.results.iter().map(|r| r.get(ssa.interners()).clone()).collect();
+    let results: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
     out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(operands.iter().map(|v| ssa.value(*v).ty()))));
     match &results[..] {
         [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),

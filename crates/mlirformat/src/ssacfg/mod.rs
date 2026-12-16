@@ -53,7 +53,7 @@ use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
 use smallvec::SmallVec;
-use mlircontext::{ResultTy, Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, Type, ValueId};
 
 use self::block_data::BlockData;
 use self::links::Links;
@@ -226,7 +226,7 @@ impl<'a> SsaCfg<'a> {
         op.set_group_sizes(Part::Successors, new.successor_groups.iter().copied());
         op.set_group_sizes(Part::Regions, new.regions.iter().copied());
         // 结果类型各驻留一次，值表与 op 共用同一个句柄
-        let types: SmallVec<[Ty; 1]> = new.results.iter().map(|t| t.intern(&self.interners)).collect();
+        let types: SmallVec<[Ty; 1]> = new.results;
         let results: Ids<ValueId> = types.iter().enumerate().map(|(i, &ty)| self.new_value(ty, Def::Result(id, i as u32), None)).collect();
         *op.result_types_mut() = types;
         let operands = new.operands;
@@ -561,7 +561,7 @@ impl<'a> SsaCfg<'a> {
         let mut new = OperationState { props: o.props().to_vec(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
         new.operands = o.operands().iter().map(|v| map.value(*v)).collect();
         new.operand_groups = o.group_sizes(Part::Operands).iter().copied().collect();
-        new.results = o.result_types().iter().map(|&t| ResultTy::Ty(t)).collect();
+        new.results = o.result_types().iter().copied().collect();
         new.result_groups = o.group_sizes(Part::Results).iter().copied().collect();
         new.successors = o.successors().iter().map(|b| map.block(*b)).collect();
         new.successor_groups = o.group_sizes(Part::Successors).iter().copied().collect();

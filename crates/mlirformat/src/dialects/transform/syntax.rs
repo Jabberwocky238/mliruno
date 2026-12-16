@@ -219,7 +219,7 @@ pub(super) fn show_semi(arg: &Type<'_>, results: &[Type<'_>]) -> String {
 /// ` : (a, ..) -> r`：全部 operand 与结果的类型（`functional-type(operands, results)`；单个非函数结果不加括号）
 pub(super) fn show_fn(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
     let ins = types_of(ssa, &s.operands.to_vec());
-    let outs: Vec<Type<'_>> = s.results.iter().map(|r| r.get(ssa.interners()).clone()).collect();
+    let outs: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
     let outs = match &outs[..] {
         [t] if !matches!(t, Type::Function(_)) => format!("{t}"),
         ts => format!("({})", mlircontext::Type::join(ts)),
@@ -250,7 +250,7 @@ pub(super) fn parse_semi_op<'a, T: Op<'a>>(p: &mut Cursor<'_, 'a>, ssa: &mut Ssa
 /// 写 ` %target {attrs} : semi`；`defaults` 同 [`dict`]
 pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, defaults: &[(&str, &str)]) -> String {
     let target = s.operands.to_vec()[0];
-    let results: Vec<Type<'_>> = s.results.iter().map(|r| r.get(ssa.interners()).clone()).collect();
+    let results: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
     format!(" {}{} : {}", p.value(target), dict(p, s, &[], defaults, false), show_semi(ssa.value(target).ty(), &results))
 }
 
