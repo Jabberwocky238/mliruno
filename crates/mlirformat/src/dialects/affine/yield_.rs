@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "affine.yield",
     format = "attr-dict ($operands^ `:` type($operands))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, MemRefsNormalizable, NoMemoryEffect, ReturnLike)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, MemRefsNormalizable, NoMemoryEffect, ReturnLike, AnyType(operands), YieldParent(operands))
 )]
 pub struct YieldOp {
     pub operands: Vec<ValueId>,

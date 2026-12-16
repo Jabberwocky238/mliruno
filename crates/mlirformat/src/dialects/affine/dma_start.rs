@@ -6,7 +6,7 @@ use super::*;
 /// 各段长度由三个映射的维度与符号数定出。MLIR 的打印不写属性字典。
 #[mlir::op(
     "affine.dma_start",
-    traits(CustomMemAccess)
+    traits(CustomMemAccess, DmaStart(operands, src_map, dst_map, tag_map))
 )]
 pub struct DmaStartOp {
     pub operands: Vec<ValueId>,

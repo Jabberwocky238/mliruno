@@ -38,6 +38,11 @@ impl AffineDialect {
 }
 
 mod syntax;
+mod constraints;
+#[cfg(test)]
+mod test_verify;
+#[allow(unused_imports)]
+use constraints::{DmaStart, DmaWait, YieldParent};
 
 /// 映射的操作数个数（维度加符号）
 fn inputs(map: &Attribute<'_>) -> usize {

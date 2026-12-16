@@ -3,7 +3,7 @@ use super::*;
 /// `affine.dma_wait %tag[%i], %num : memref<..>`：MLIR 的打印不写属性字典
 #[mlir::op(
     "affine.dma_wait",
-    traits(CustomMemAccess)
+    traits(CustomMemAccess, DmaWait(operands, tag_map))
 )]
 pub struct DmaWaitOp {
     pub operands: Vec<ValueId>,
