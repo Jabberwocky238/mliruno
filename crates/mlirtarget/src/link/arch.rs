@@ -28,6 +28,51 @@ pub struct RelocValue {
 }
 
 impl RelocValue {
+    /// 被改的位置（P）
+    pub fn place(&self) -> u64 {
+        self.place
+    }
+
+    /// 符号地址（S）；未定义的弱符号为 0
+    pub fn symbol(&self) -> u64 {
+        self.symbol
+    }
+
+    /// addend（A）
+    pub fn addend(&self) -> i64 {
+        self.addend
+    }
+
+    /// 符号的 GOT 槽地址
+    pub fn got_slot(&self) -> u64 {
+        self.got_slot
+    }
+
+    /// `_GLOBAL_OFFSET_TABLE_`
+    pub fn got(&self) -> u64 {
+        self.got
+    }
+
+    /// 符号是未定义的弱符号
+    pub fn undefined_weak(&self) -> bool {
+        self.undefined_weak
+    }
+
+    /// 配对的高位部分算出的值
+    pub fn hi(&self) -> i64 {
+        self.hi
+    }
+
+    /// 线程局部符号相对线程指针的偏移（不含 A）
+    pub fn tp(&self) -> i64 {
+        self.tp
+    }
+
+    /// 链接松弛开着
+    pub fn relax(&self) -> bool {
+        self.relax
+    }
+
     /// S + A
     pub fn sa(&self) -> i64 {
         (self.symbol as i64).wrapping_add(self.addend)
@@ -55,6 +100,24 @@ pub struct TlsBlock {
     pub(crate) addr: u64,
     pub(crate) memsz: u64,
     pub(crate) align: u64,
+}
+
+/// 只读：外部 crate 实现 [`LinkArch::tp_offset`] 时用
+impl TlsBlock {
+    /// 起点
+    pub fn addr(&self) -> u64 {
+        self.addr
+    }
+
+    /// 内存大小
+    pub fn memsz(&self) -> u64 {
+        self.memsz
+    }
+
+    /// 对齐
+    pub fn align(&self) -> u64 {
+        self.align
+    }
 }
 
 /// 静态可执行文件里，TLS 重定位要的 GOT 项（lld 的 `NEEDS_TLSGD` / `NEEDS_TLSIE`）

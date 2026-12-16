@@ -117,6 +117,39 @@ pub struct Reloc {
     pub(crate) addend: i64,
 }
 
+/// 只读：外部 crate 实现 [`ElfArch::relocs`](crate::ElfArch::relocs) 时用
+impl Reloc {
+    /// 所在指令在节里的字节偏移
+    pub fn insn(&self) -> u64 {
+        self.insn
+    }
+
+    /// 所在指令的字节数
+    pub fn len(&self) -> u32 {
+        self.len
+    }
+
+    /// 地址字段在指令内的字节偏移
+    pub fn at(&self) -> u32 {
+        self.at
+    }
+
+    /// fixup 种类
+    pub fn fixup(&self) -> FixupKind {
+        self.fixup
+    }
+
+    /// 目标
+    pub fn target(&self) -> RelocTarget {
+        self.target.clone()
+    }
+
+    /// addend
+    pub fn addend(&self) -> i64 {
+        self.addend
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Section {
     pub(crate) name: String,
