@@ -22,6 +22,7 @@ use smallvec::SmallVec;
 
 use crate::dialects::x86::SdmTable;
 
+use crate::mem_access::DeadClass;
 use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, PropsFn, SsaCfg, VerifyMsg};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
@@ -58,6 +59,8 @@ pub struct IrFns {
     pub props: Option<PropsFn>,
     /// `traits(..)` 里声明的访存项（[`MemAccess::ITEMS`]，数据，照它直接从 op 读，不经包装）
     mem_items: &'static [MemItem],
+    /// 结果都没人用时能不能删（按 `mem_items` 在编译期归类，见 [`MemItem::dead_class`]）
+    mem_dead: DeadClass,
     /// 手写的访存（[`MemAccess::ACCESS`]）；没手写的 op 为 `None`（不实例化包装）
     mem_access: Option<fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>>,
 }
@@ -130,6 +133,7 @@ impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
         verify: if <T as IRVerify>::VERIFY.is_some() { Some(ir_verify::<T>) } else { None },
         props: <T as IRVerify>::PROPS,
         mem_items: <T as MemAccess>::ITEMS,
+        mem_dead: const { MemItem::dead_class(<T as MemAccess>::ITEMS) },
         mem_access: if <T as MemAccess>::ACCESS.is_some() { Some(ir_mem_access::<T>) } else { None },
     };
 }
@@ -256,6 +260,17 @@ impl OpRecord {
             return MemItem::accesses(self.ir.mem_items, self.slots, ssa, op);
         }
         self.ir.mem_access.and_then(|f| f(ssa, op))
+    }
+
+    /// 声明了访存项的 op 结果都没人用时能不能删（[`MemItem::dead_class`] 定了的直接答，取决于字段的逐个看）；
+    /// 没声明（手写或未知）时为 `None`
+    pub fn dead_if_unused(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+        match self.ir.mem_dead {
+            _ if self.ir.mem_items.is_empty() => None,
+            DeadClass::Yes => Some(true),
+            DeadClass::No => Some(false),
+            DeadClass::Depends => MemItem::dead_if_unused(self.ir.mem_items, self.slots, ssa, op),
+        }
     }
 
     /// 读入通用格式时的 property 转换检查（[`IRVerify::PROPS`]；不用查的为 `Ok`）
@@ -784,6 +799,19 @@ impl Dialects {
             }
         }
         Some(out)
+    }
+
+    /// 结果都没人用时 `op` 能不能删（只看访存：`NoMemoryEffect` 能删；声明了访存项的按 [`OpRecord::dead_if_unused`]）；
+    /// 要看 region 里的 op（`HasRecursiveMemoryEffects`）、手写或未知的为 `None`，调用方照 [`Self::mem_access`] 判
+    pub fn dead_if_unused(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+        let data = ssa.op(op).data();
+        if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
+            return Some(true);
+        }
+        if ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
+            return None;
+        }
+        self.entry(data)?.dead_if_unused(ssa, op)
     }
 
     /// 编号 `kind` 的汇编读写

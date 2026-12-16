@@ -158,6 +158,18 @@ pub trait MemAccess {
 /// [`MemAccess::ACCESS`] 钩子
 pub type MemAccessFn<T> = fn(&T, &SsaCfg<'_>, OpId) -> Option<Vec<Access>>;
 
+/// 结果都没人用时能不能删（[`MemItem::dead_class`]，按声明的访存项在编译期定）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeadClass {
+    /// 只读（不带条件、不会是 volatile / 原子）或只分配自己的结果：能删
+    Yes,
+    /// 总会写不特定或确定的位置：不能删
+    No,
+    /// 取决于 op 的条件字段（volatile、原子序、`*Any` 的条件）或值的类型（单参数的写 / 释放只对缓冲区算）：
+    /// 照 [`MemItem::dead_if_unused`] 逐个看
+    Depends,
+}
+
 /// 一项访存事实：op 的 `traits(..)` 里的同名项（写法见本模块文档），参数是各字段在 [`Op::SLOTS`](mlircontext::Op::SLOTS)
 /// 里的下标。字段是 operand、结果还是属性、几个、什么类型，都按槽位表在 [`Self::check`]（编译期）与 [`Self::accesses`] 里定
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +218,99 @@ impl MemItem {
             assert!(ok, "访存项的字段不对：Reads / Writes(地址: 单个 operand, 值: 单个 operand 或结果) 或 (operand / 单个结果)；ReadsBytes / WritesBytes(地址, 长度: 单个 operand 或 Attribute 属性)；Ordered 与 *Any 的条件要是 bool / Attribute / Option 属性；AliasScopes(Option<Attribute>, Option<Attribute>)；Allocates(单个结果)；Frees(operand 或单个结果)");
             i += 1;
         }
+    }
+
+    /// 声明了访存项 `items` 的 op 结果都没人用时能不能删（同 [`Self::accesses`] 读出的访存里没有写、释放、
+    /// volatile / 原子，分配都是自己的结果）。没有声明项时为 [`DeadClass::Depends`]（手写或未知，调用方照访存表判）
+    pub const fn dead_class(items: &[MemItem]) -> DeadClass {
+        if items.is_empty() {
+            return DeadClass::Depends;
+        }
+        let (mut write, mut depends) = (false, false);
+        let mut i = 0;
+        while i < items.len() {
+            match items[i] {
+                Self::Writes(a) if a.len() == 2 => write = true,
+                Self::WritesBytes(_) => write = true,
+                Self::WritesAny(a) | Self::VolatileWrite(a) if a.is_empty() => write = true,
+                Self::Writes(_) | Self::Frees(_) | Self::Ordered(_) => depends = true,
+                Self::ReadsAny(a) | Self::VolatileRead(a) | Self::WritesAny(a) | Self::VolatileWrite(a) if !a.is_empty() => depends = true,
+                _ => {}
+            }
+            i += 1;
+        }
+        if write {
+            DeadClass::No
+        } else if depends {
+            DeadClass::Depends
+        } else {
+            DeadClass::Yes
+        }
+    }
+
+    /// [`DeadClass::Depends`] 的 op 结果都没人用时能不能删：只求条件字段与要看的值的类型，不分解地址、不拷属性、
+    /// 不分配。判断同 [`Self::accesses`] 读出访存再看（有序的访问会另记一次不特定位置的写）；条件字段读不出时为 `None`
+    pub fn dead_if_unused(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+        let data = ssa.op(op).data();
+        let unit = Attribute::Unit;
+        let slot = |k: u8| &slots[usize::from(k)];
+        let raw = |k: u8| data.prop_or_attr_ref(slot(k).name, &unit);
+        let cond = |k: u8| -> Option<bool> {
+            let s = slot(k);
+            Some(match (s.rust, s.arity) {
+                ("bool", _) => <bool as PropValue>::from_attr(raw(k), s).ok()?,
+                ("Attribute", SlotArity::Optional) => <Option<Attribute<'static>> as PropValue>::from_attr(raw(k), s).ok()?.is_some(),
+                (_, SlotArity::Optional) => raw(k).is_some(),
+                _ => <Attribute<'static> as PropValue>::from_attr(raw(k), s).ok()?.is_set(),
+            })
+        };
+        let is_op = |s: &Slot| s.part == Some(Part::Operands);
+        let single = slots.iter().filter(|s| is_op(s)).all(|s| s.arity == SlotArity::One);
+        let groups = if single { None } else { Some(data.groups(Part::Operands, slots, "operandSegmentSizes")?) };
+        let operands = |k: u8| -> &[ValueId] {
+            let g = slots[..usize::from(k)].iter().filter(|s| is_op(s)).count();
+            match &groups {
+                None => data.operands().get(g..=g).unwrap_or(&[]),
+                Some(r) => &data.operands()[r[g].0..r[g].1],
+            }
+        };
+        let result = |k: u8| ssa.op(op).result(slots[..usize::from(k)].iter().filter(|s| s.part == Some(Part::Results)).count());
+        // 单参数的读写 / 释放：只对缓冲区类型的值算
+        let any_buffer = |k: u8| -> bool {
+            if is_op(slot(k)) { operands(k).iter().any(|&v| Access::is_buffer(ssa.value(v).ty())) } else { Access::is_buffer(ssa.value(result(k)).ty()) }
+        };
+        let ordered = match items.iter().find(|it| matches!(it, Self::Ordered(_))) {
+            Some(Self::Ordered(a)) => {
+                let mut any = false;
+                for &k in *a {
+                    any |= cond(k)?;
+                }
+                any
+            }
+            _ => false,
+        };
+        let mut dead = true;
+        for it in items {
+            match *it {
+                Self::Writes(a) if a.len() == 1 => dead &= !any_buffer(a[0]),
+                Self::Frees(a) => dead &= !any_buffer(a[0]),
+                Self::Writes(_) | Self::WritesBytes(_) => dead = false,
+                // 两参数的读带上 ordered
+                Self::Reads(a) | Self::ReadsBytes(a) if a.len() == 2 => dead &= !ordered,
+                Self::ReadsAny(a) | Self::VolatileRead(a) => {
+                    if a.first().map_or(Some(true), |&k| cond(k))? {
+                        dead &= !ordered;
+                    }
+                }
+                Self::WritesAny(a) | Self::VolatileWrite(a) => {
+                    if a.first().map_or(Some(true), |&k| cond(k))? {
+                        dead = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(dead)
     }
 
     /// 按访存项 `items` 与槽位表 `slots`，从 `op` 本身读出它的访存；访问的先后为 Reads、Writes、ReadsBytes、WritesBytes、

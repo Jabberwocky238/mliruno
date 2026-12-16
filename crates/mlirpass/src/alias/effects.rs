@@ -28,16 +28,35 @@ pub trait MemEffects {
         if ctx.has_trait(ssa.op(op).data(), Traits::IS_TERMINATOR) {
             return false;
         }
-        let Some(effects) = self.effects(ctx, ssa, op) else { return false };
-        effects.iter().all(|e| match e.kind {
-            AccessKind::Read => true,
-            AccessKind::Alloc => e.addr.is_some_and(|v| ssa.value(v).defining_op() == Some(op)),
-            AccessKind::Write | AccessKind::Free => false,
-        })
+        dead_by_effects(self.effects(ctx, ssa, op), ssa, op)
     }
 }
 
+/// 照访存表判：已知且只有读、或分配自己的结果
+fn dead_by_effects(effects: Option<Vec<Access>>, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    let Some(effects) = effects else { return false };
+    effects.iter().all(|e| match e.kind {
+        AccessKind::Read => true,
+        AccessKind::Alloc => e.addr.is_some_and(|v| ssa.value(v).defining_op() == Some(op)),
+        AccessKind::Write | AccessKind::Free => false,
+    })
+}
+
 impl MemEffects for Dialects {
+    /// 先按注册时归好的类答（`NoMemoryEffect`、只读、只分配自己的、总会写的直接定；取决于条件字段的只求条件字段，
+    /// 不建访存表、不拷属性）；答不了的（region 里的 op、手写或未知的访存）再照访存表判。debug 构建核对两者一致
+    fn would_be_trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        if ctx.has_trait(ssa.op(op).data(), Traits::IS_TERMINATOR) {
+            return false;
+        }
+        let fast = self.dead_if_unused(ctx, ssa, op);
+        #[cfg(debug_assertions)]
+        if let Some(f) = fast {
+            assert_eq!(f, dead_by_effects(self.effects(ctx, ssa, op), ssa, op), "{} 的判死快速路径与访存表不一致", ssa.op(op).name());
+        }
+        fast.unwrap_or_else(|| dead_by_effects(self.effects(ctx, ssa, op), ssa, op))
+    }
+
     fn effects(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
         let mut acc = self.mem_access(ctx, ssa, op)?;
         if acc.iter().any(|a| a.ordered) {
