@@ -30,69 +30,69 @@ pub(crate) const STT_TLS: u8 = 6;
 #[derive(Debug, Clone)]
 pub struct ElfHeader {
     /// `e_ident` 的 16 字节
-    pub ident: [u8; 16],
+    pub(crate) ident: [u8; 16],
     /// ELFCLASS64
-    pub class64: bool,
-    pub big_endian: bool,
+    pub(crate) class64: bool,
+    pub(crate) big_endian: bool,
     /// `e_type`（1 = REL，2 = EXEC，3 = DYN，4 = CORE）
-    pub kind: u16,
-    pub machine: u16,
-    pub version: u32,
-    pub entry: u64,
-    pub phoff: u64,
-    pub shoff: u64,
-    pub flags: u32,
-    pub ehsize: u16,
-    pub phentsize: u16,
-    pub shentsize: u16,
+    pub(crate) kind: u16,
+    pub(crate) machine: u16,
+    pub(crate) version: u32,
+    pub(crate) entry: u64,
+    pub(crate) phoff: u64,
+    pub(crate) shoff: u64,
+    pub(crate) flags: u32,
+    pub(crate) ehsize: u16,
+    pub(crate) phentsize: u16,
+    pub(crate) shentsize: u16,
     /// 节名字符串表的下标（已按 0 号节头处理 `SHN_XINDEX`）
-    pub shstrndx: u32,
+    pub(crate) shstrndx: u32,
 }
 
 /// 节头（名字已从节名字符串表取出）
 #[derive(Debug, Clone)]
 pub struct ElfSection {
-    pub name: String,
+    pub(crate) name: String,
     /// `sh_type`
-    pub kind: u32,
-    pub flags: u64,
-    pub addr: u64,
-    pub offset: u64,
-    pub size: u64,
-    pub link: u32,
-    pub info: u32,
+    pub(crate) kind: u32,
+    pub(crate) flags: u64,
+    pub(crate) addr: u64,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+    pub(crate) link: u32,
+    pub(crate) info: u32,
     /// `sh_addralign`，原样（可能为 0）
-    pub align: u64,
-    pub entsize: u64,
+    pub(crate) align: u64,
+    pub(crate) entsize: u64,
 }
 
 /// 程序头
 #[derive(Debug, Clone)]
 pub struct ElfSegment {
     /// `p_type`
-    pub kind: u32,
-    pub flags: u32,
-    pub offset: u64,
-    pub vaddr: u64,
-    pub paddr: u64,
-    pub filesz: u64,
-    pub memsz: u64,
-    pub align: u64,
+    pub(crate) kind: u32,
+    pub(crate) flags: u32,
+    pub(crate) offset: u64,
+    pub(crate) vaddr: u64,
+    pub(crate) paddr: u64,
+    pub(crate) filesz: u64,
+    pub(crate) memsz: u64,
+    pub(crate) align: u64,
 }
 
 /// 符号（名字已从字符串表取出；节符号的名字为空，需要时用节名）
 #[derive(Debug, Clone)]
 pub struct ElfSymbol {
     pub(crate) name: String,
-    pub value: u64,
-    pub size: u64,
+    pub(crate) value: u64,
+    pub(crate) size: u64,
     /// `STB_*`
-    pub bind: u8,
+    pub(crate) bind: u8,
     /// `STT_*`
-    pub kind: u8,
+    pub(crate) kind: u8,
     /// `st_other`（低两位是可见性）
-    pub other: u8,
-    pub shndx: u16,
+    pub(crate) other: u8,
+    pub(crate) shndx: u16,
 }
 
 impl ElfSymbol {
@@ -105,10 +105,10 @@ impl ElfSymbol {
 /// 一条重定位；`addend` 为 `None` 时是 REL（addend 在节内容里）
 #[derive(Debug, Clone, Copy)]
 pub struct ElfRel {
-    pub offset: u64,
-    pub r_type: u32,
-    pub sym: u32,
-    pub addend: Option<i64>,
+    pub(crate) offset: u64,
+    pub(crate) r_type: u32,
+    pub(crate) sym: u32,
+    pub(crate) addend: Option<i64>,
 }
 
 /// 一个 ELF 文件

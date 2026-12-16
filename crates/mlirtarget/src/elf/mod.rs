@@ -4,6 +4,7 @@ mod aarch64;
 mod arch;
 mod elf_object;
 mod reader;
+mod readelf;
 mod reloc_names;
 mod riscv;
 mod writer;
