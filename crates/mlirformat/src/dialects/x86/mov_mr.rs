@@ -6,7 +6,7 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
-use super::mov::{Fields, Form, Shape};
+use super::mov::{Form, MovInsn, Shape};
 use super::mem::{Addr, Mem};
 use super::reg::Size;
 #[allow(unused_imports)]
@@ -42,27 +42,37 @@ pub struct MovMr {
     pub enc: EncVariant,
 }
 
-const FORM: Form = Form { op: "x86.mov_mr", shape: Shape::MR };
+impl MovInsn for MovMr {
+    const FORM: Form = Form { op: "x86.mov_mr", shape: Shape::MR };
 
-impl From<Fields> for MovMr {
-    fn from(f: Fields) -> Self {
-        Self { base: f.mem.base, index: f.mem.index, addr: f.mem.addr(), src: f.src, size: f.size, enc: f.enc, ..Self::default() }
+    fn src(&self) -> ValueId {
+        self.src
     }
-}
 
-impl MovMr {
-    fn fields(&self) -> Fields {
-        Fields { mem: Mem::of(self.base, self.index, &self.addr), src: self.src, size: self.size, enc: self.enc, ..Fields::default() }
+    fn mem(&self) -> Mem {
+        Mem::of(self.base, self.index, &self.addr)
+    }
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn enc(&self) -> EncVariant {
+        self.enc
+    }
+
+    fn build(src: ValueId, _old: Option<ValueId>, mem: Mem, _imm: i64, _rd: Gpr, size: Size, enc: EncVariant) -> Self {
+        Self { base: mem.base, index: mem.index, addr: mem.addr(), src: src, size: size, enc: enc, ..Self::default() }
     }
 }
 
 impl<'a> SdmOp<'a> for MovMr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
-        FORM.args(&self.fields(), ssa)
+        self.mov_args(ssa)
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.from_sdm(d, ssa, p).map(Self::from)
+        Self::mov_from_sdm(d, ssa, p)
     }
 }
 
@@ -71,13 +81,13 @@ impl<'a> AsmParse<'a> for MovMr {
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let rows = p.sdm_rows();
-        FORM.asm_parse(ssa, p, &rows).map(Self::from)
+        Self::mov_asm_parse(ssa, p, &rows)
     }
 }
 
 impl AsmPrint for MovMr {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, &p.sdm_rows())
+        self.mov_asm_print(ssa, &p.sdm_rows())
     }
 }
 

@@ -6,8 +6,9 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
-use super::mov::{Fields, Form, Shape};
-use super::reg::Gpr;
+use super::mem::Mem;
+use super::mov::{Form, MovInsn, Shape};
+use super::reg::{Gpr, Size};
 use super::sdm::{Decoded, EncVariant, SdmOp};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
@@ -34,27 +35,37 @@ pub struct MovRi {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "x86.mov_ri", shape: Shape::RI };
+impl MovInsn for MovRi {
+    const FORM: Form = Form { op: "x86.mov_ri", shape: Shape::RI };
 
-impl From<Fields> for MovRi {
-    fn from(f: Fields) -> Self {
-        Self { old: f.old, imm: f.imm, enc: f.enc, rd: f.rd, ..Self::default() }
+    fn old(&self) -> Option<ValueId> {
+        self.old
     }
-}
 
-impl MovRi {
-    fn fields(&self) -> Fields {
-        Fields { old: self.old, imm: self.imm, enc: self.enc, rd: self.rd, ..Fields::default() }
+    fn imm(&self) -> i64 {
+        self.imm
+    }
+
+    fn rd(&self) -> Gpr {
+        self.rd
+    }
+
+    fn enc(&self) -> EncVariant {
+        self.enc
+    }
+
+    fn build(_src: ValueId, old: Option<ValueId>, _mem: Mem, imm: i64, rd: Gpr, _size: Size, enc: EncVariant) -> Self {
+        Self { old: old, imm: imm, enc: enc, rd: rd, ..Self::default() }
     }
 }
 
 impl<'a> SdmOp<'a> for MovRi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
-        FORM.args(&self.fields(), ssa)
+        self.mov_args(ssa)
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.from_sdm(d, ssa, p).map(Self::from)
+        Self::mov_from_sdm(d, ssa, p)
     }
 }
 
@@ -63,13 +74,13 @@ impl<'a> AsmParse<'a> for MovRi {
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         let rows = p.sdm_rows();
-        FORM.asm_parse(ssa, p, &rows).map(Self::from)
+        Self::mov_asm_parse(ssa, p, &rows)
     }
 }
 
 impl AsmPrint for MovRi {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, &p.sdm_rows())
+        self.mov_asm_print(ssa, &p.sdm_rows())
     }
 }
 
