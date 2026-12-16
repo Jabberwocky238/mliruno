@@ -28,10 +28,7 @@ impl Constraint<()> for AttrSizedResultSegments {
 
 fn sizes(ssa: &SsaCfg<'_>, op: OpId, part: Part, attr: &str, what: &str) -> Result<(), String> {
     let n = ssa.op(op).data();
-    let Some(a) = n.props().iter().chain(n.attrs().iter()).find(|a| &*a.name == attr) else {
-        return Err(format!("requires dense i32 array attribute '{attr}'"));
-    };
-    let Some(Attribute::DenseArray { values, .. }) = &a.value else {
+    let Some(Attribute::DenseArray { values, .. }) = n.prop_or_attr(ssa.interners(), attr) else {
         return Err(format!("requires dense i32 array attribute '{attr}'"));
     };
     let vals: Vec<i64> = values.to_vec();

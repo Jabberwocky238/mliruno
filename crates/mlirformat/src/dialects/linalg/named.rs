@@ -196,13 +196,10 @@ pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: boo
 /// ` { arith.addf {attrs} }`：payload 的属性中只省掉 `#arith.fastmath<none>`（同 MLIR 的 `printShortForm`；
 /// `#arith.overflow<none>` 照写）
 pub fn print_short(p: &Printer<'_>, ssa: &SsaCfg<'_>, payload: mlircontext::OpId) -> String {
-    let op = ssa.op(payload).data();
-    let props: Vec<NamedAttr<'static>> = op.props().iter().cloned().map(IntoStatic::into_static).collect();
-    let mut all: Vec<NamedAttr<'static>> = props
-        .into_iter()
-        .filter(|a| !a.value.as_ref().is_some_and(|v| format!("{v}") == "#arith.fastmath<none>"))
-        .collect();
-    all.extend(op.attrs().iter().cloned().map(IntoStatic::into_static));
+    let (op, itn) = (ssa.op(payload).data(), ssa.interners());
+    let named = |(n, v): (&str, &mlircontext::Attribute<'_>)| NamedAttr { name: mlircontext::Str::from(alloc::string::String::from(n)), value: Some(v.clone().into_static()) };
+    let mut all: Vec<NamedAttr<'static>> = op.prop_list(itn).filter(|(_, v)| format!("{v}") != "#arith.fastmath<none>").map(named).collect();
+    all.extend(op.attr_list(itn).map(named));
     all.sort_by(|a, b| a.name.cmp(&b.name));
     format!(" {{ {}{} }}", op.name(), p.attr_dict(&all, &[]))
 }
