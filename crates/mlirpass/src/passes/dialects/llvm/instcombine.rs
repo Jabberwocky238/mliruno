@@ -49,6 +49,8 @@ struct Exp {
     nonnull: bool,
     /// MLIRUNO_EXP_SIGNRANGE（见 [`sign_range_pair`]）
     signrange: bool,
+    /// MLIRUNO_EXP_SELIDENT：`select(x == K, K, x)` → `x`（见 [`Select`]）
+    selident: bool,
 }
 
 impl Exp {
@@ -71,6 +73,7 @@ impl Exp {
             signbit: on("MLIRUNO_EXP_SIGNBIT"),
             nonnull: on("MLIRUNO_EXP_NONNULL"),
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
+            selident: on("MLIRUNO_EXP_SELIDENT"),
         }
     }
 }
@@ -1860,6 +1863,24 @@ impl<'a> Rule<'a> for Select {
         }
         if r.true_value == r.false_value {
             return to_value(rw, op, r.true_value);
+        }
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_SELIDENT）：`select(x == K, K, x)`、`select(x != K, x, K)` → `x`（x 可以经
+        // `ptrtoint` 比，K 为 0 时那一边可以是 `null`；同 LLVM InstSimplify 的 simplifySelectWithICmpCond）。serde_json
+        // collect_seq 每个元素 serialize 之后的 `?`：`select(ptrtoint r == 0, null, r)` 连着两层，原来各出 `cmp; csel`
+        if self.x.selident
+            && let Some(cmp) = rw.ssa().value(r.condition).defining::<llvm::ICmpOp>()
+            && matches!(cmp.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
+        {
+            let ssa = rw.ssa();
+            let (k_arm, x_arm) = if cmp.predicate == ICmpPredicate::Eq { (r.true_value, r.false_value) } else { (r.false_value, r.true_value) };
+            let is_x = |v: ValueId| v == x_arm || ssa.value(v).defining::<llvm::PtrToIntOp>().is_some_and(|p| p.arg == x_arm);
+            let side = if is_x(cmp.lhs) { Some(cmp.rhs) } else if is_x(cmp.rhs) { Some(cmp.lhs) } else { None };
+            if let Some(k) = side.and_then(|v| ssa.const_u64(v)) {
+                let same = ssa.const_u64(k_arm) == Some(k) || (k == 0 && ssa.value(k_arm).defining::<llvm::ZeroOp>().is_some());
+                if same {
+                    return to_value(rw, op, x_arm);
+                }
+            }
         }
         // select(!c, a, b) → select(c, b, a)（!c 是 xor c, true；同 LLVM）：slice 小排序的双向归并按 !is_less 选指针，原来先 eor 1 再与 0 比、
         // csel，现在直接按比较的标志 csel
