@@ -1917,6 +1917,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - E16（用户派 bc9850）：支配树在 moremath 里实现成独立数据结构，替换各套；E15 块序号线性查找 → 1f / 73 / 43 / 5b；E17、F18/F19、G20 → 43（先出方案）；H21 → 5b；I22 单测稍后点名。
 - `src/main/uno-opt.rs` 帮助文本里 3 处"（regalloc2）"改 unoalloc（原主人 d7 已不在，随下一次改该文件的人顺手做）。
 - unoalloc 清理（用户 12-15 允许）：unoalloc 是 regalloc2 的 fork，允许大规模删除其中没用的功能、fuzzing / checker / serialize、上游残留的抽象；产物逐字节不变或量出更快。→ 6e0c4d。
+  - 12-15 本轮完成：九刀累计约 −3420 行（末两刀 543f31c72 支配树只在 debug 校验里算、f3438b5fb 删空 std feature），unoalloc 零警告，产物不变。保留不删：Stack / Any 约束、Limit、Reuse、固定寄存器（通用分配库应有的能力，fastalloc 内部也生成 Stack 约束，删了与"动态寄存器数 / 长度 / 类型"通用化相反）；trace! / trace-log（调试用、默认关）；ion / fastalloc 主体（mlirpass 全会走到）。
 - mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
 - E15 余项：选指令中途调用的 next_block（select/ctrl.rs、llvm_to_riscv/ctrl.rs）和 conversions/mod.rs index_of 要 O(1) 只能由 mlirformat 的 region 自己维护块序号（选指令一直在拆块 / 插块，外建的表会过期）；不是瓶颈（6 万 op 的函数整个 convert-llvm-to-aarch64 约 1 s），mlirformat 暂无主人，待派。
 
