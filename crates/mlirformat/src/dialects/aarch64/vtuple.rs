@@ -43,12 +43,21 @@ impl<const N: u8> VRegN<N> {
     fn prefix() -> String {
         format!("aarch64.v{N}x")
     }
+
+    /// 类型名去掉 [`Self::prefix`]（`aarch64.v{N}x`）后的余下部分；不拼字符串（`from_type` 在寄存器分配等处每个类型都要问，
+    /// VRegList 一次问三种：统筹采样 regex_lite release 里这两处 format! 约 1%）。N 是一位数
+    fn strip_prefix(name: &str) -> Option<&str> {
+        let rest = name.strip_prefix("aarch64.v")?;
+        let (&d, rest) = rest.as_bytes().split_first()?;
+        (N < 10 && d == b'0' + N).then_some(())?;
+        rest.strip_prefix(b"x").map(|r| &name[name.len() - r.len()..])
+    }
 }
 
 impl<const N: u8> Reg for VRegN<N> {
     fn from_type(t: &Type<'_>) -> Result<Self, ()> {
         let Type::Extended(e) = t else { return Err(()) };
-        let (q, size) = e.name.strip_prefix(Self::prefix().as_str()).and_then(parse_arrangement).ok_or(())?;
+        let (q, size) = Self::strip_prefix(&e.name).and_then(parse_arrangement).ok_or(())?;
         let num = match e.params.first() {
             None => None,
             Some(a @ Attribute::Int { .. }) => Some(a.as_i64().and_then(|v| u8::try_from(v).ok()).filter(|&n| n <= 31).ok_or(())?),
@@ -254,5 +263,16 @@ mod tests {
         let ty = VReg4 { q: false, size: VSize::H, num: Some(5) }.to_type();
         assert_eq!(VReg4::from_type(&ty), Ok(VReg4 { q: false, size: VSize::H, num: Some(5) }));
         assert!(VReg2::from_type(&ty).is_err());
+    }
+
+    /// 不拼字符串的前缀匹配：N 对、紧跟 x 才认，余下部分原样交给排列解析
+    #[test]
+    fn strip_prefix_without_format() {
+        assert_eq!(VReg2::strip_prefix("aarch64.v2x16b"), Some("16b"));
+        assert_eq!(VReg3::strip_prefix("aarch64.v3x4s"), Some("4s"));
+        assert_eq!(VReg2::strip_prefix("aarch64.v3x16b"), None);
+        assert_eq!(VReg2::strip_prefix("aarch64.v2y16b"), None);
+        assert_eq!(VReg2::strip_prefix("aarch64.w2x16b"), None);
+        assert_eq!(VReg2::strip_prefix("aarch64.v"), None);
     }
 }
