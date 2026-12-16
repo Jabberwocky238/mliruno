@@ -58,7 +58,7 @@ pub use struct_params::StructParams;
 pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
 pub use symbol::{Linkage, Symbol, SymbolVisibility};
 pub use table::{Entry, Table, Typed};
-pub use text::{Cursor, PrintFlags, Printer};
+pub use text::{Cursor, PrintFlags, Printer, parse_attr, parse_type};
 
 /// 测试统一用多线程执行器（4 个工作线程）
 #[cfg(test)]

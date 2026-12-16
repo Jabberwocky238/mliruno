@@ -148,7 +148,13 @@ class Gen:
             ty = "Attribute<'static>"
             if default is not None:
                 default = {"0": "false", "1": "true"}.get(default.strip(), default)
-        elif c in ("StrAttr", "SymbolNameAttr", "FlatSymbolRefAttr") and default is None:
+        elif c == "SymbolNameAttr" and default is None:
+            # 符号名：通用格式里是字符串，自定义格式写 `@name`
+            ty, args = "Attribute<'static>", ["symbol"]
+        elif c == "FlatSymbolRefAttr" and default is None:
+            # 符号引用 `@name`（SymbolRef），不是字符串
+            ty = "Attribute<'static>"
+        elif c == "StrAttr" and default is None:
             return ("Option<String>" if optional else "String"), [], False
         elif c == "TypeAttr" or "TypeAttrBase" in sc:
             return ("Option<Type<'static>>" if optional else "Type<'static>"), ["#"], False
