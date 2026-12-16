@@ -11,6 +11,7 @@
 //! - `select`：`(t & m) | (f & ~m)`；条件是标量 `i1` 时先铺满。掩码 `sext` 到同道宽不用指令，`zext` 逻辑右移道宽 - 1。
 //! - `smax` / `smin` / `umax` / `umin`（`i64` 不做）：比较后合并。
 //! - `llvm.intr.fmuladd`（向量与标量）：先乘后加（SSE2 没有 FMA）。
+//! - `i1` 向量 `bitcast` 成同位数的整数（movemask）：`pmovmskb` / `movmskps` / `movmskpd`（见 [`mask_bits`]）。
 //! - 常量：按两个 64 位的半装（`mov` + `movq` + `punpcklqdq`），全 0 只装一次。
 //! - 取一道（常量下标）：`pshufd` 挪到第 0 道再 `movd` / `movq`；`i16` / `i8` 用 `pextrw`。整数高位不定义（按值的约定），`i1` 取最低位。
 //! - 放一道（常量下标）：`i16` / `i8` 用 `pinsrw`，其余铺满后按常量掩码合并。
@@ -732,11 +733,47 @@ impl<'a> Rule<'a> for VSelect {
 /// llvm.bitcast：128 位向量之间不用指令
 struct VBitcast;
 
+/// `i1` 向量（`arg`，每道全 0 / 全 1）→ 同位数的整数，第 i 位是第 i 道（同 LLVM 的 movmsk）：16 道 `pmovmskb`，8 道先
+/// `packsswb` 成字节（结果低 8 位，高位是重复的一份，窄整数高位本来就不定义），4 道 `movmskps`，2 道 `movmskpd`。
+/// 掩码来自 `icmp slt x, 0` 时直接取 `x` 各道的符号位，不先比较（`packsswb` 饱和不改符号）
+fn mask_bits(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, w: u32) -> bool {
+    let Some((lane, _)) = lanes(rw.ssa().value(arg).ty()) else { return false };
+    if count(lane) != w {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let zero = |e: &Emit<'_, '_, '_>, v: ValueId| {
+        e.rw.ssa().value(v).defining::<llvm::ZeroOp>().is_some() || const_lanes(e, v, lane).is_some_and(|l| l.iter().all(|&x| x == 0))
+    };
+    let src = match e.rw.ssa().value(arg).defining::<llvm::ICmpOp>() {
+        Some(c) if c.predicate == ICmpPredicate::Slt && zero(&e, c.rhs) => c.lhs,
+        _ => arg,
+    };
+    let Some(x) = e.get(src) else { return false };
+    let m = match lane {
+        8 => e.v(&x86::PmovmskbGr { src1: x, dst: XD, ..Default::default() }),
+        16 => {
+            let b = e.v(&x86::PacksswbRr { src1: x, src2: x, dst: VV, ..Default::default() });
+            e.v(&x86::PmovmskbGr { src1: b, dst: XD, ..Default::default() })
+        }
+        32 => e.v(&x86::MovmskpsRr { src1: x, dst: XD, ..Default::default() }),
+        64 => e.v(&x86::MovmskpdRr { src1: x, dst: XD, ..Default::default() }),
+        _ => return false,
+    };
+    Cast::replace(e.rw, op, &[m]);
+    true
+}
+
 impl<'a> Rule<'a> for VBitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.arg).ty().clone();
+        if is_mask(&ty)
+            && let Type::Integer { width, .. } = *rw.ssa().interners().legacy_type(r.res)
+        {
+            return mask_bits(rw, op, r.arg, width);
+        }
         if lanes(&ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(&ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
