@@ -161,6 +161,8 @@ fn is_dup(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
         || val.defining::<aarch64::DupGpr8h>().is_some()
         || val.defining::<aarch64::DupGpr4s>().is_some()
         || val.defining::<aarch64::DupGpr2d>().is_some()
+        || val.defining::<aarch64::MoviB>().is_some()
+        || val.defining::<aarch64::MoviS>().is_some()
 }
 
 /// `v`（已转换）是各道相同的常量 `k` 铺满的（`dup v.T, w` 的源是常量：还没转的 llvm 常量，或 `movz`）
@@ -170,6 +172,13 @@ fn dup_const(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u64> {
     // 两个常量铺满的按位与（Rust 的向量移位先把移位量与上道宽 - 1）
     if let Some(a) = val.defining::<aarch64::AndV>() {
         return Some(dup_const(e, a.rn)? & dup_const(e, a.rm)?);
+    }
+    // `movi`（splat 里一条装出的小常量）：各道的值
+    if let Some(m) = val.defining::<aarch64::MoviB>() {
+        return Some(u64::from(m.imm.0));
+    }
+    if let Some(m) = val.defining::<aarch64::MoviS>() {
+        return Some(u64::from(m.imm.0));
     }
     let rn = val.defining::<aarch64::DupGpr16b>().map(|d| d.rn)
         .or_else(|| val.defining::<aarch64::DupGpr8h>().map(|d| d.rn))
@@ -198,6 +207,22 @@ fn dup_lane(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, i: u32) -> ValueId 
 fn splat(e: &mut Emit<'_, '_, '_>, x: ValueId, lane: u32, float: bool) -> ValueId {
     if float {
         return dup_lane(e, x, lane, 0);
+    }
+    // 标量是一条装出的小常量（`movz #k`，k < 256，或零寄存器）：8 位道 `movi v.16b, #k`、32 位道 `movi v.4s, #k`（同 LLVM），
+    // 不先装进通用寄存器再 dup——一条装出的向量常量寄存器分配可在用处重装（kern::ops::mul32 的 splat(1) 作四个累加器的初值，
+    // 原来 `mov x4, #1; dup v16.4s, w4` 再逐个 `mov v.16b, v16.16b`）
+    let small = if e.is_zero_reg(x) {
+        Some(0u32)
+    } else {
+        e.rw.ssa().value(x).defining::<aarch64::Movz>().filter(|m| m.hw == 0 && m.imm16 < 256).map(|m| u32::from(m.imm16))
+    };
+    if let Some(k) = small {
+        match lane {
+            8 => return e.v(&aarch64::MoviB { imm: UImm(k), rd: aarch64::VBytes { q: true, num: None }, ..Default::default() }),
+            32 => return e.v(&aarch64::MoviS { imm: UImm(k), rd: aarch64::V4s::default(), ..Default::default() }),
+            _ if k == 0 => return e.v(&aarch64::MoviB { imm: UImm(0), rd: aarch64::VBytes { q: true, num: None }, ..Default::default() }),
+            _ => {}
+        }
     }
     match lane {
         8 => e.v(&aarch64::DupGpr16b { rn: x, rd: aarch64::V16b::default(), ..Default::default() }),
