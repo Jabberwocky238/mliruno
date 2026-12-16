@@ -2012,4 +2012,5 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - **T44 dense_values 解析失败静默变 0 / 丢元素**（43）：未开始，随 Q37。
 - **E16 统一支配树**（43 牵头）：第一批 414148647（cse / verifier / block_dominance / mem2reg，产物不变：唯一差异经逐步导出确认来自 rustc 前端 ZST 修复 e68b9978b）；第二批（loops / simplify_cfg / lift_cf_to_scf / block_freq）实测中；gvn → 1f；73 的部分 c328c314c。V9 → 0。
 - **unoalloc 清理**（6e0c4d）：本轮完成，见 12.23（九刀约 −3420 行，零警告）。
-- **W1 禁止锁**（73）：rustc 后端 lib.rs CGU 分派的 2 个 Mutex 改原子量，3 → 0。
+- **W1 禁止锁**（73）：完成：lib.rs CGU 分派改原子量（73，b243cf9d1，W1 3 → 0；多线程编译正确性待 cur8 crate 测试确认）。
+- **S41（73 部分）**：完成：remat_constants 的 REMATNCD / REMATHOIST 改建 pass 时读一次（73，d0143dbb5，V6 53 → 51）。
