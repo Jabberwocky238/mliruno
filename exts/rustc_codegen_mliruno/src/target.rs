@@ -221,10 +221,10 @@ impl Machine {
             None => pm,
         };
         match self {
-            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64RegAlloc::new().fast(true).unwind_tables(self.unwinds()).use_x18(USE_X18 && *x18)).add(Aarch64PostRa::new()),
-            Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86RegAlloc::new().fast(true).unwind_tables(self.unwinds())),
-            Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::<Rv64>::new().fast(true).unwind_tables(self.unwinds())),
-            Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::<Rv32>::new().fast(true).unwind_tables(self.unwinds())),
+            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds()).use_x18(USE_X18 && *x18)).add(Aarch64PostRa::new()),
+            Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86RegAlloc::new().unwind_tables(self.unwinds())),
+            Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::<Rv64>::new().unwind_tables(self.unwinds())),
+            Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::<Rv32>::new().unwind_tables(self.unwinds())),
         }
     }
 
