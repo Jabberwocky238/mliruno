@@ -472,8 +472,6 @@ pub(super) struct Exp {
     /// `MLIRUNO_EXP_SHRINKWRAP`：序言 / 尾声挪到真正用到帧的那段（同 LLVM 的 shrink-wrapping，[`Func::shrink_wrap`]）：
     /// 入口先判断、早早返回的快路径不存取被调用者保存寄存器、不调 sp（serde_json skip_to_escape 入口存 9 个寄存器）
     shrink_wrap: bool,
-    /// `MLIRUNO_EXP_HINTFREQ`：拷贝提示（与固定寄存器互相拷贝的值放哪个寄存器）的票按块频率 × 4^循环层数加权，不再按次数
-    hint_freq: bool,
     /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
     /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
     rebase_out: bool,
@@ -502,7 +500,6 @@ impl Exp {
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
             shrink_wrap: on("MLIRUNO_EXP_SHRINKWRAP"),
-            hint_freq: on("MLIRUNO_EXP_HINTFREQ"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
@@ -589,7 +586,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry);
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, self.exp.hint_freq)?;
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split, split_cold_calls: self.exp.cold_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
