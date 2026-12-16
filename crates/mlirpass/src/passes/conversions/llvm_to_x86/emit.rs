@@ -339,6 +339,12 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         let width = Some(self.width());
+        if rhs == Err(0)
+            && let Some((x, k)) = and_only_for_flags(self.rw.ssa(), v)
+        {
+            let t = self.rw.create_at(&x86::TestRi { src1: x, imm: k, width, ..Default::default() }, at);
+            return self.rw.ssa().op(t).result(0);
+        }
         let rw = &mut *self.rw;
         let cmp = match rhs {
             Ok(k) => rw.create_at(&x86::CmpRr { src1: v, src2: k, width, ..Default::default() }, at),
@@ -791,6 +797,11 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `cmp a, c`（`c` 放得进 32 位）
     fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
+        if c == 0
+            && let Some((x, k)) = and_only_for_flags(self.rw.ssa(), a)
+        {
+            return self.v(&x86::TestRi { src1: x, imm: k, width: Some(self.width()), ..Default::default() });
+        }
         self.v(&x86::CmpRi { src1: a, imm: c, width: Some(self.width()), ..Default::default() })
     }
 
@@ -852,4 +863,16 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let v = self.rw.ssa().op(d).result(usize::from(rem));
         self.mv_to(v, self.rd())
     }
+}
+
+/// `v` 由 `and r, imm` 算出、只给这一次与 0 的比较用：返回（`r`，`imm`）。这时选 `test r, imm`（同 LLVM 的 TEST 折叠）：
+/// 标志与 `cmp (r & imm), 0` 一样（ZF / SF / PF 按结果，CF = OF = 0），`and` 两地址会破坏 `r`、`r` 之后还要用就得先拷
+/// 一份（kern::ops::minmax 环里奇偶测试 `mov x3, %v; and x3, 1; cmp x3, 0`），`test` 不写寄存器
+fn and_only_for_flags(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<(ValueId, i64)> {
+    let a = ssa.value(v).defining::<x86::AndRi>()?;
+    let d = ssa.value(v).defining_op()?;
+    if ssa.value(v).uses().len() != 1 || ssa.op(d).results().iter().skip(1).any(|&f| ssa.value(f).has_uses()) {
+        return None;
+    }
+    Some((a.src1, a.imm))
 }

@@ -60,7 +60,7 @@ fn model() -> Model {
     let mut m = Model::new(4, [11, 13]);
     // 整数运算 1 拍（ALU、搬运、lea、setcc、扩展、取反、按立即数移位与循环移位、bswap）
     m.pure::<x86::AddRr>(1).pure::<x86::AndRi>(1).pure::<x86::AndRr>(1).pure::<x86::OrRi>(1).pure::<x86::OrRr>(1).pure::<x86::XorRi>(1);
-    m.pure::<x86::XorRr>(1).pure::<x86::SubRr>(1).pure::<x86::CmpRi>(1).pure::<x86::CmpRr>(1).pure::<x86::TestRr>(1).pure::<x86::NegR>(1);
+    m.pure::<x86::XorRr>(1).pure::<x86::SubRr>(1).pure::<x86::CmpRi>(1).pure::<x86::CmpRr>(1).pure::<x86::TestRr>(1).pure::<x86::TestRi>(1).pure::<x86::NegR>(1);
     m.pure::<x86::NotR>(1).pure::<x86::MovRi>(1).pure::<x86::MovRr>(1).pure::<x86::LeaRm>(1).pure::<x86::LeaTpoff>(1).pure::<x86::MovsxRr>(1);
     m.pure::<x86::MovsxdRr>(1).pure::<x86::MovzxRr>(1).pure::<x86::Cdq>(1).pure::<x86::Cqo>(1).pure::<x86::ShlRi>(1).pure::<x86::ShrRi>(1);
     m.pure::<x86::SarRi>(1).pure::<x86::RolRi>(1).pure::<x86::RorRi>(1).pure::<x86::BswapR>(1).pure::<x86::SetaR>(1).pure::<x86::SetaeR>(1);
