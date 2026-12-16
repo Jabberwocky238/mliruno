@@ -104,7 +104,8 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         .blocks()
         .iter()
         .flat_map(|&blk| b.ssa.block(blk).ops().collect::<alloc::vec::Vec<_>>())
-        .filter(|&o| b.ssa.op(o).get::<llvm::AtomicRMWOp>().is_some_and(|r| !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub)))
+        // 只挑出种类；xchg / add / sub 在下面取出结构体后跳过
+        .filter(|&o| b.ssa.op(o).is::<llvm::AtomicRMWOp>())
         .collect();
     for o in todo {
         let Some(r) = b.ssa.op(o).get::<llvm::AtomicRMWOp>() else { continue };
