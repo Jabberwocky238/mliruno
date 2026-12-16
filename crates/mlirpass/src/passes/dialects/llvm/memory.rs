@@ -543,28 +543,93 @@ impl<'a> Rule<'a> for MemSwap {
 }
 
 /// 小的 `memcpy`
-struct SmallMemcpy;
+struct SmallMemcpy {
+    /// 试验开关 MLIRUNO_EXP_ODDCPY（见 [`odd_pieces`]）
+    odd: bool,
+}
 
 impl<'a> Rule<'a> for SmallMemcpy {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| r.is_volatile.as_bool() == Some(false)) else { return false };
-        copy_once(rw, op, r.dst, r.src, n);
+        if r.is_volatile.as_bool() != Some(false) {
+            return false;
+        }
+        if let Some(n) = small_len(rw.ssa(), r.len) {
+            copy_once(rw, op, r.dst, r.src, n);
+        } else if let Some(n) = rw.ssa().const_u64(r.len).filter(|&n| self.odd && odd_pieces(n).is_some()) {
+            copy_pieces(rw, op, r.dst, r.src, n);
+        } else {
+            return false;
+        }
         rw.erase(op);
         true
     }
 }
 
+/// 试验开关 MLIRUNO_EXP_ODDCPY：3 / 5 / 6 / 7 字节的常量长度复制拆成不重叠的 2 的幂段（4 + 2 + 1，从低地址起）。
+/// serde_json 的 Value（32 字节）整体搬动时，SROA 把它分成 i8 标签、i8、2..8 这 6 个字节、i128、i64；那 6 个字节没有带类型的读写、
+/// 长度又不是 1 / 2 / 4 / 8 / 16，分区定不了类型，留成临时槽，每次搬动是"memcpy 6 字节进槽、memcpy 6 字节出槽"两次库调用
+/// （json 合并后的 Value::deserialize 里 6 / 7 字节的 memcpy 共 13 处，热的两处每次 30～60 条指令）。拆开后 SROA 看到 i32 / i16 的读写，
+/// 按它们再分区、定类型，mem2reg 提升，临时槽整个消失（LLVM 是给分区 i48 再提升）
+fn odd_pieces(n: u64) -> Option<Vec<(u64, u64)>> {
+    if !matches!(n, 3 | 5 | 6 | 7) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut off = 0;
+    for w in [4u64, 2, 1] {
+        if n - off >= w {
+            out.push((off, w));
+            off += w;
+        }
+    }
+    Some(out)
+}
+
+/// 在 `op` 前按 [`odd_pieces`] 逐段复制：先把各段都读出来再写（memmove 重叠也对）
+fn copy_pieces(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
+    let Some(pieces) = odd_pieces(n) else { return };
+    let one = || Some(Attribute::of_int(1, Type::int(64)));
+    let at = |rw: &mut Rewriter<'_, '_>, p: ValueId, off: u64| -> ValueId {
+        if off == 0 {
+            return p;
+        }
+        let pty = rw.ssa().value(p).ty_id();
+        rw.create_value(&llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() }, op)
+    };
+    let mut vals = Vec::with_capacity(pieces.len());
+    for &(off, w) in &pieces {
+        let a = at(rw, src, off);
+        let ty = rw.ssa().interners().legacy_ty(&Type::int(8 * w as u32));
+        vals.push(rw.create_value(&llvm::LoadOp { addr: a, alignment: one(), res: ty, ..Default::default() }, op));
+    }
+    for (&(off, _), v) in pieces.iter().zip(vals) {
+        let a = at(rw, dst, off);
+        rw.create(&llvm::StoreOp { value: v, addr: a, alignment: one(), ..Default::default() }, op);
+    }
+}
+
 /// 小的 `memmove`（先读后写，重叠也对）
-struct SmallMemmove;
+struct SmallMemmove {
+    /// 试验开关 MLIRUNO_EXP_ODDCPY（见 [`odd_pieces`]）
+    odd: bool,
+}
 
 impl<'a> Rule<'a> for SmallMemmove {
     type Root = llvm::MemmoveOp;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| r.is_volatile.as_bool() == Some(false)) else { return false };
-        copy_once(rw, op, r.dst, r.src, n);
+        if r.is_volatile.as_bool() != Some(false) {
+            return false;
+        }
+        if let Some(n) = small_len(rw.ssa(), r.len) {
+            copy_once(rw, op, r.dst, r.src, n);
+        } else if let Some(n) = rw.ssa().const_u64(r.len).filter(|&n| self.odd && odd_pieces(n).is_some()) {
+            copy_pieces(rw, op, r.dst, r.src, n);
+        } else {
+            return false;
+        }
         rw.erase(op);
         true
     }
@@ -1043,6 +1108,7 @@ pub(super) fn register(t: &mut RuleTable) {
     let private = std::env::var_os("MLIRUNO_EXP_CPYPRIV").is_some();
     let loopy = std::env::var_os("MLIRUNO_EXP_CPYLOOP").is_some();
     let ldcpy = std::env::var_os("MLIRUNO_EXP_LDCPY").is_some();
+    let odd = std::env::var_os("MLIRUNO_EXP_ODDCPY").is_some();
     if std::env::var_os("MLIRUNO_EXP_SELFCPY").is_some() {
         t.add(SelfCopy).add(SelfMove);
     }
@@ -1051,7 +1117,7 @@ pub(super) fn register(t: &mut RuleTable) {
     }
     t.add(LoadFromCopy { on: ldcpy });
     t.add(HeapWriteOnly { on: std::env::var_os("MLIRUNO_EXP_HEAPDEL").is_some() });
-    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy { odd }).add(SmallMemmove { odd }).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
@@ -1070,6 +1136,18 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// ODDCPY 的分段：3 / 5 / 6 / 7 字节拆成从低地址起、首尾相接、不重叠的 4 / 2 / 1 字节段；别的长度不拆
+    #[test]
+    fn odd_copy_pieces() {
+        assert_eq!(super::odd_pieces(6), Some(alloc::vec![(0, 4), (4, 2)]));
+        assert_eq!(super::odd_pieces(7), Some(alloc::vec![(0, 4), (4, 2), (6, 1)]));
+        assert_eq!(super::odd_pieces(3), Some(alloc::vec![(0, 2), (2, 1)]));
+        assert_eq!(super::odd_pieces(5), Some(alloc::vec![(0, 4), (4, 1)]));
+        for n in [0, 1, 2, 4, 8, 9, 16] {
+            assert_eq!(super::odd_pieces(n), None);
+        }
     }
 
     /// 经两个临时槽的复制链 S → T1 → T2 → D：转发成一次从 S 复制，两个临时槽删掉；两次复制之间写了 S 时不转发
