@@ -131,13 +131,68 @@ pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
     cond_branch_condition(ssa, u.op) == Some(v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
 }
 
+/// 照 LLVM 拆成两次跳转的条件（SelectionDAGBuilder::visitBr 的 FindMergedConditions，AArch64
+/// `getJumpConditionMergingParams` 决定拆不拆；笔记 ~/.cache/mliruno-share/llvm-study/backend-ccmp.md）：`v` 只给一个 `cond_br`
+/// 当条件，是两个整数比较的与 / 或（比较各只用这一次），且 LLVM 会拆——两个比较都比读出来的值（经 zext / sext / trunc 到
+/// `load`：合成一条跳转要把读出的值留在寄存器里一直到那条跳转），或两个都能单独成 `cbz` / `cbnz` / `tbz` / `tbnz`
+/// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或照旧走 [`chain_root`]（cmp + ccmp）
+pub(crate) fn split_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+    let ssa = rw.ssa();
+    let [u] = ssa.value(v).uses() else { return None };
+    if cond_branch_condition(ssa, u.op) != Some(v) || ssa.op(u.op).operands().iter().filter(|&&x| x == v).count() != 1 {
+        return None;
+    }
+    let (and, x, y) = logic_of::<E>(rw, v)?;
+    let leaf = |c: ValueId| -> Option<IntCmp> {
+        if ssa.value(c).uses().len() != 1 {
+            return None;
+        }
+        let k = int_compare(ssa, ssa.value(c).defining_op()?)?;
+        E::width_of(ssa.value(k.lhs).ty())?;
+        Some(k)
+    };
+    let (cx, cy) = (leaf(x)?, leaf(y)?);
+    let loaded = |c: &IntCmp| {
+        [c.lhs, c.rhs].iter().any(|&w| {
+            let mut w = w;
+            for _ in 0..4 {
+                let Some(d) = ssa.value(w).defining_op() else { return false };
+                let o = ssa.op(d);
+                if o.is::<llvm::LoadOp>() {
+                    return true;
+                }
+                w = if let Some(z) = o.get::<llvm::ZExtOp>() {
+                    z.arg
+                } else if let Some(z) = o.get::<llvm::SExtOp>() {
+                    z.arg
+                } else if let Some(z) = o.get::<llvm::TruncOp>() {
+                    z.arg
+                } else {
+                    return false;
+                };
+            }
+            false
+        })
+    };
+    let fused = |c: &IntCmp| {
+        let k = |v: ValueId| mlirformat::ConstQuery::const_int(rw.ssa(), v).and_then(|a| a.as_i64());
+        match c.predicate {
+            ICmpPredicate::Eq | ICmpPredicate::Ne => k(c.rhs) == Some(0) || k(c.lhs) == Some(0),
+            ICmpPredicate::Slt => k(c.rhs) == Some(0),
+            ICmpPredicate::Sgt => k(c.rhs) == Some(-1),
+            _ => false,
+        }
+    };
+    ((loaded(&cx) && loaded(&cy)) || (fused(&cx) && fused(&cy))).then_some((and, x, y))
+}
+
 /// `op`（比较或链节点）在某条条件链里：留给链根的 `cond_br`
 fn in_chain<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     let ssa = rw.ssa();
     let &[mut v] = ssa.op(op).results() else { return false };
     for _ in 0..4 {
         // 链根自己（它的使用者是 `cond_br`，没有结果，不能再往上走）
-        if logic_of::<E>(rw, v).is_some() && chain_root::<E>(rw, v) {
+        if logic_of::<E>(rw, v).is_some() && (split_root::<E>(rw, v).is_some() || chain_root::<E>(rw, v)) {
             return true;
         }
         let [u] = ssa.value(v).uses() else { return false };

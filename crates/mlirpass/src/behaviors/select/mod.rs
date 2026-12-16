@@ -39,7 +39,7 @@ pub(crate) use ctrl::three_way_part;
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
-pub(crate) use int::{fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, chain_root, emit_chain, erase_chain, not_of};
+pub(crate) use int::{fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, chain_root, split_root, emit_chain, erase_chain, not_of};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {

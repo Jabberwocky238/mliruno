@@ -15,7 +15,7 @@ use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
-use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, chain_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
+use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, chain_root, split_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -103,6 +103,25 @@ impl<'a> Select<'a> for llvm::CondBrOp {
     {
         let r = self;
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
+        // 照 LLVM 拆成两次跳转（[`split_root`]）：或——先判 x，成立直接去真去向，否则进新块判 y；与——x 不成立直接去假去向。
+        // 在 llvm 层拆（两条 `llvm.cond_br`，各自按单个比较选：`cmp; b.cond` / `cbz` / `tbz`），新块里的那条留给下一轮
+        if let Some((and, x, y)) = split_root::<E>(e.rw(), r.condition) {
+            let logic = e.rw().ssa().value(r.condition).defining_op();
+            let cont = e.rw().split_block(op);
+            let first = if and {
+                llvm::CondBrOp { condition: x, true_dest: cont, false_dest: r.false_dest, false_dest_operands: r.false_dest_operands.clone(), ..Default::default() }
+            } else {
+                llvm::CondBrOp { condition: x, true_dest: r.true_dest, true_dest_operands: r.true_dest_operands.clone(), false_dest: cont, ..Default::default() }
+            };
+            e.rw().create_at(&first, At::End(from));
+            let second = llvm::CondBrOp { condition: y, branch_weights: r.branch_weights.clone(), ..r.clone() };
+            e.rw().create(&second, op);
+            e.rw().erase(op);
+            if let Some(d) = logic {
+                erase_if_dead(e, d);
+            }
+            return true;
+        }
         let cmp = e.rw().ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch::<E>(e.rw(), d) == Some(op) || flag_users::<E>(e.rw(), d, false));
         let ic = cmp.and_then(|d| int_compare(e.rw().ssa(), d));
         // 浮点比较里要两个条件的不合成
