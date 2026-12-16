@@ -81,6 +81,8 @@ pub(crate) struct IselExp {
     pub(crate) fselfuse: bool,
     pub(crate) ubfx64: bool,
     pub(crate) li2: bool,
+    /// MLIRUNO_EXP_LANEMUL：见 int.rs 的 `fused_mul`
+    pub(crate) lanemul: bool,
 }
 
 impl IselExp {
@@ -115,6 +117,7 @@ impl IselExp {
             fselfuse: on("MLIRUNO_EXP_FSELFUSE"),
             ubfx64: on("MLIRUNO_EXP_UBFX64"),
             li2: on("MLIRUNO_EXP_LI2"),
+            lanemul: on("MLIRUNO_EXP_LANEMUL"),
         }
     }
 }
