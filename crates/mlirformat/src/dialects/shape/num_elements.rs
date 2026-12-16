@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct NumElementsOp {
     pub shape: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

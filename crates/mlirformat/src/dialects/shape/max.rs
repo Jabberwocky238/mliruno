@@ -9,5 +9,5 @@ use super::*;
 pub struct MaxOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

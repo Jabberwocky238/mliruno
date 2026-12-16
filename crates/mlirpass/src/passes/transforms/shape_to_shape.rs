@@ -34,7 +34,7 @@ impl Pass for ShapeToShapeLowering {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<shape::NumElementsOp>()).collect();
         for op in ops {
             let Some(n) = ssa.op(op).get::<shape::NumElementsOp>() else { continue };
-            let ty: Type<'static> = n.result.clone();
+            let ty: Type<'static> = ssa.interners().legacy_type(n.result).clone();
             let shape_ty = ssa.value(n.shape).ty().clone().into_static();
             let extent = if matches!(shape_ty, Type::Shaped(_)) { Type::Index } else { ty.clone() };
             let one = Attribute::of_int(1.into(), Type::Index);
@@ -42,16 +42,19 @@ impl Pass for ShapeToShapeLowering {
             let init = if ty == Type::Index {
                 b.value(&arith::Constant { value: one, result: Type::Index, ..Default::default() }, At::Before(op))
             } else {
-                b.value(&shape::ConstSizeOp { value: one, result: ty.clone(), ..Default::default() }, At::Before(op))
+                let result = b.ssa.interners().legacy_ty(&ty);
+                b.value(&shape::ConstSizeOp { value: one, result, ..Default::default() }, At::Before(op))
             };
-            let reduce = b.op(&shape::ReduceOp { shape: n.shape, init_vals: alloc::vec![init], result: alloc::vec![ty.clone()], ..Default::default() }, At::Before(op));
+            let result = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
+            let reduce = b.op(&shape::ReduceOp { shape: n.shape, init_vals: alloc::vec![init], result, ..Default::default() }, At::Before(op));
             let region = ssa.op(reduce).regions()[0];
             let body = ssa.region_mut(region).add_block();
             ssa.block_mut(body).add_arg(Type::Index, None);
             let dim = ssa.block_mut(body).add_arg(extent, None);
             let acc = ssa.block_mut(body).add_arg(ty.clone(), None);
             let mut b = Build::new(ssa, cx.dialects());
-            let product = b.value(&shape::MulOp { lhs: dim, rhs: acc, result: ty, ..Default::default() }, At::End(body));
+            let result = b.ssa.interners().legacy_ty(&ty);
+            let product = b.value(&shape::MulOp { lhs: dim, rhs: acc, result, ..Default::default() }, At::End(body));
             b.op(&shape::YieldOp { operands: alloc::vec![product], ..Default::default() }, At::End(body));
             let r = ssa.op(reduce).result(0);
             ssa.op_mut(op).replace(&[r]);

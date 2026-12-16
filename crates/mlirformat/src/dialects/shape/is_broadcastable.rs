@@ -9,5 +9,5 @@ use super::*;
 pub struct IsBroadcastableOp {
     pub shapes: Vec<ValueId>,
     #[dtype(is = i1)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

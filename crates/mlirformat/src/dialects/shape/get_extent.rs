@@ -9,5 +9,5 @@ use super::*;
 pub struct GetExtentOp {
     pub shape: ValueId,
     pub dim: ValueId,
-    pub extent: Type<'static>,
+    pub extent: Ty,
 }

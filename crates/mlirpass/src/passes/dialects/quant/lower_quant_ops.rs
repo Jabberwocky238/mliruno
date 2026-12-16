@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, FloatKind, IntoStatic, OpId, ShapedKind, Signedness, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, FloatKind, IntoStatic, OpId, ShapedKind, Signedness, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -307,21 +307,22 @@ impl<'a> Lower<'_, '_, 'a> {
     fn flatten(&mut self, input: ValueId, axis: Option<(usize, i64)>) -> (ValueId, ValueId) {
         let extent = tensor_of(vec![Dim::Dynamic], Type::Index);
         let elem = self.ty(input).shaped().map(|s| s.elem.as_ref().clone().into_static()).unwrap_or(Type::NoneType);
-        let shape = self.val(&shape::ShapeOfOp { arg: input, result: extent.clone(), ..Default::default() });
+        let extent = self.rw.ssa().interners().legacy_ty(&extent);
+        let shape = self.val(&shape::ShapeOfOp { arg: input, result: extent, ..Default::default() });
         let (sizes, flat) = match axis {
             None => {
-                let n = self.val(&shape::NumElementsOp { shape, result: Type::Index, ..Default::default() });
+                let n = self.val(&shape::NumElementsOp { shape, result: Ty::INDEX, ..Default::default() });
                 (vec![n], vec![Dim::Dynamic])
             }
             Some((axis, len)) => {
                 let a = self.index(axis as i64);
                 let a1 = self.index(axis as i64 + 1);
-                let l = self.rw.create_at(&shape::SplitAtOp { operand: shape, index: a, head: extent.clone(), tail: extent.clone(), ..Default::default() }, self.at);
+                let l = self.rw.create_at(&shape::SplitAtOp { operand: shape, index: a, head: extent, tail: extent, ..Default::default() }, self.at);
                 let left = self.rw.ssa().op(l).result(0);
-                let nl = self.val(&shape::NumElementsOp { shape: left, result: Type::Index, ..Default::default() });
-                let r = self.rw.create_at(&shape::SplitAtOp { operand: shape, index: a1, head: extent.clone(), tail: extent.clone(), ..Default::default() }, self.at);
+                let nl = self.val(&shape::NumElementsOp { shape: left, result: Ty::INDEX, ..Default::default() });
+                let r = self.rw.create_at(&shape::SplitAtOp { operand: shape, index: a1, head: extent, tail: extent, ..Default::default() }, self.at);
                 let right = self.rw.ssa().op(r).result(1);
-                let nr = self.val(&shape::NumElementsOp { shape: right, result: Type::Index, ..Default::default() });
+                let nr = self.val(&shape::NumElementsOp { shape: right, result: Ty::INDEX, ..Default::default() });
                 let n = self.index(len);
                 (vec![nl, n, nr], vec![Dim::Dynamic, Dim::Static(len), Dim::Dynamic])
             }

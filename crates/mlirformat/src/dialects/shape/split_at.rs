@@ -11,6 +11,6 @@ use super::*;
 pub struct SplitAtOp {
     pub operand: ValueId,
     pub index: ValueId,
-    pub head: Type<'static>,
-    pub tail: Type<'static>,
+    pub head: Ty,
+    pub tail: Ty,
 }

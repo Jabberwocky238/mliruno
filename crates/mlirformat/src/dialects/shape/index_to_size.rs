@@ -9,5 +9,5 @@ use super::*;
 pub struct IndexToSizeOp {
     #[dtype(is = index)]
     pub arg: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -9,5 +9,5 @@ use super::*;
 pub struct DimOp {
     pub value: ValueId,
     pub index: ValueId,
-    pub extent: Type<'static>,
+    pub extent: Ty,
 }

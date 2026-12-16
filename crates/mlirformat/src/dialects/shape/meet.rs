@@ -10,5 +10,5 @@ pub struct MeetOp {
     pub arg0: ValueId,
     pub arg1: ValueId,
     pub error: Option<String>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

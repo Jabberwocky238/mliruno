@@ -9,5 +9,5 @@ use super::*;
 pub struct ConstWitnessOp {
     pub passing: Attribute<'static>,
     #[dtype(is = "!shape.witness")]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

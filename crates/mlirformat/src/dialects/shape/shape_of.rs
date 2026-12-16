@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct ShapeOfOp {
     pub arg: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

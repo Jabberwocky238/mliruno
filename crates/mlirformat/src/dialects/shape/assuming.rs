@@ -10,7 +10,7 @@ use super::*;
 )]
 pub struct AssumingOp {
     pub witness: ValueId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
     #[name = "doRegion"]
     pub do_region: RegionId,
 }

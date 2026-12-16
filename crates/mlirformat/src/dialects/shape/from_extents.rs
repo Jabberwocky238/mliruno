@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct FromExtentsOp {
     pub extents: Vec<ValueId>,
-    pub shape: Type<'static>,
+    pub shape: Ty,
 }

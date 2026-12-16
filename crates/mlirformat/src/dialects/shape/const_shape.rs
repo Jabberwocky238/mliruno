@@ -10,5 +10,5 @@ use super::*;
 )]
 pub struct ConstShapeOp {
     pub shape: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

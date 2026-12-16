@@ -10,5 +10,5 @@ use super::*;
 )]
 pub struct DebugPrintOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

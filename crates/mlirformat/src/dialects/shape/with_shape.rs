@@ -9,5 +9,5 @@ use super::*;
 pub struct WithOp {
     pub operand: ValueId,
     pub shape: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

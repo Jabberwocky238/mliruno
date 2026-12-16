@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct ToExtentTensorOp {
     pub input: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

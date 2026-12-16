@@ -9,5 +9,5 @@ use super::*;
 pub struct BroadcastOp {
     pub shapes: Vec<ValueId>,
     pub error: Option<String>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

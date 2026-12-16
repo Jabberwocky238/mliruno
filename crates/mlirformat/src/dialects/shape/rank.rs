@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct RankOp {
     pub shape: ValueId,
-    pub rank: Type<'static>,
+    pub rank: Ty,
 }

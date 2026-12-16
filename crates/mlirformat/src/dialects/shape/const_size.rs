@@ -11,7 +11,7 @@ pub struct ConstSizeOp {
     #[attr(int = "index")]
     pub value: Attribute<'static>,
     #[dtype(is = "!shape.size")]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `ConstSizeOp::getAsmResultNames`：`%c<值>`

@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct AnyOp {
     pub inputs: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

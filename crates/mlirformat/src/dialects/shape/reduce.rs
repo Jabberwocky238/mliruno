@@ -15,7 +15,7 @@ pub struct ReduceOp {
     pub shape: ValueId,
     #[name = "initVals"]
     pub init_vals: Vec<ValueId>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
     pub region: RegionId,
 }
 
@@ -39,7 +39,7 @@ impl<'a> IRParse<'a> for ReduceOp {
         let region = p.region(ctx, ssa)?;
         p.ws();
         let attrs = p.opt_dict()?.into_iter().map(|a| a.into_static()).collect();
-        Ok(ReduceOp { shape, init_vals: init_vals.to_vec(), result: result.into_iter().map(|t| t.into_static()).collect(), region, attrs })
+        Ok(ReduceOp { shape, init_vals: init_vals.to_vec(), result: result.iter().map(|t| ssa.interners().legacy_ty(t)).collect(), region, attrs })
     }
 }
 
@@ -48,10 +48,11 @@ impl IRPrint for ReduceOp {
         let mut operands = alloc::vec![self.shape];
         operands.extend_from_slice(&self.init_vals);
         let mut out = format!("({}) : {}", p.values(&operands), ssa.value(self.shape).ty());
+        let itn = ssa.interners();
         match &self.result[..] {
             [] => {}
-            [t] => out.push_str(&format!(" -> {t}")),
-            ts => out.push_str(&format!(" -> ({})", ts.iter().map(|t| format!("{t}")).collect::<Vec<_>>().join(", "))),
+            [t] => out.push_str(&format!(" -> {}", itn.legacy_type(*t))),
+            ts => out.push_str(&format!(" -> ({})", ts.iter().map(|&t| format!("{}", itn.legacy_type(t))).collect::<Vec<_>>().join(", "))),
         }
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.region, true));
