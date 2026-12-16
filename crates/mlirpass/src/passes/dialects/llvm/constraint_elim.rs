@@ -32,12 +32,19 @@ const DEPTH: usize = 4;
 const MAX_ROWS: usize = 400;
 
 /// 用支配条件折无符号比较
-#[derive(Default)]
-pub struct ConstraintElimination;
+pub struct ConstraintElimination {
+    flags: Flags,
+}
+
+impl Default for ConstraintElimination {
+    fn default() -> Self {
+        Self { flags: Flags::from_env() }
+    }
+}
 
 impl ConstraintElimination {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -51,6 +58,7 @@ impl Pass for ConstraintElimination {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        let fl = self.flags;
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -59,7 +67,7 @@ impl Pass for ConstraintElimination {
         let rng = IntRanges::analyze(ssa, op);
         for r in ssa.op(op).regions().to_vec() {
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let decided = decide(ssa, &cfg, &rng);
+            let decided = decide(fl, ssa, &cfg, &rng);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
                 let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: mlircontext::Type::I1, ..Default::default() }, At::Before(o));
@@ -123,9 +131,22 @@ struct Decomp {
     cond: Vec<(Row, Lin)>,
 }
 
-/// 试验开关：循环不变式归纳（[`loop_invariants`]）及它用到的几处分解（有符号比较、trunc、cttz、带一个前提的不回绕事实）
-fn loopinv() -> bool {
-    std::env::var_os("MLIRUNO_EXP_LOOPINV").is_some()
+/// 试验开关（建 pass 时读一次，按值传进用到的函数）：
+/// `loopinv`：MLIRUNO_EXP_LOOPINV，循环不变式归纳（[`loop_invariants`]）及它用到的几处分解（有符号比较、trunc、cttz、
+/// 带一个前提的不回绕事实）；`rangedec`：MLIRUNO_EXP_RANGEDEC，区间判断里 x 的分解带前提时也用；
+/// `tripbound`：MLIRUNO_EXP_TRIPBOUND，计数器与指针同步走到 end 时给出循环次数上界
+#[derive(Clone, Copy)]
+struct Flags {
+    loopinv: bool,
+    rangedec: bool,
+    tripbound: bool,
+}
+
+impl Flags {
+    fn from_env() -> Self {
+        let on = |n: &str| std::env::var_os(n).is_some();
+        Flags { loopinv: on("MLIRUNO_EXP_LOOPINV"), rangedec: on("MLIRUNO_EXP_RANGEDEC"), tripbound: on("MLIRUNO_EXP_TRIPBOUND") }
+    }
 }
 
 /// select 是无符号 min（`Some(true)`）/ max（`Some(false)`）的形状（cmp::min / max）
@@ -143,7 +164,7 @@ fn umin_umax(ssa: &SsaCfg<'_>, sel: &llvm::SelectOp) -> Option<bool> {
     }
 }
 
-fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
+fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     let plain = || Decomp { lin: Lin::var(v), ..Default::default() };
     if let Some(c) = cint(ssa, v) {
         return Decomp { lin: Lin::konst(i128::from(c)), ..Default::default() };
@@ -164,7 +185,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
             let mut facts: Vec<Row> = Vec::new();
             for x in [p, q] {
                 // 分解带前提（不回绕等）的不用它的线性式：前提这里没人证，退回变量本身
-                let d = decompose(ssa, x, depth - 1);
+                let d = decompose(fl, ssa, x, depth - 1);
                 let lx = if d.needs.is_empty() && d.cond.is_empty() {
                     facts.extend(d.facts);
                     d.lin
@@ -177,9 +198,9 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         }
     }
     if let Some(z) = op.get::<llvm::ZExtOp>() {
-        return decompose(ssa, z.arg, depth - 1);
+        return decompose(fl, ssa, z.arg, depth - 1);
     }
-    if loopinv() {
+    if fl.loopinv {
         // cttz ≤ 位宽
         if op.get::<llvm::CountTrailingZerosOp>().is_some()
             && let Some(w) = width(ssa.value(v).ty())
@@ -190,7 +211,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         if let Some(t) = op.get::<llvm::TruncOp>()
             && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w < 64)
         {
-            let d = decompose(ssa, t.arg, depth - 1);
+            let d = decompose(fl, ssa, t.arg, depth - 1);
             if !d.needs.is_empty() {
                 return plain();
             }
@@ -204,7 +225,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     }
     if let Some(s) = op.get::<llvm::LShrOp>() {
         if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 62) {
-            let x = decompose(ssa, s.lhs, depth - 1);
+            let x = decompose(fl, ssa, s.lhs, depth - 1);
             let p = 1i128 << k;
             let h = Lin::var(v);
             // 2^k·h - x ≤ 0，x - 2^k·h - (2^k - 1) ≤ 0
@@ -225,7 +246,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         };
         for (x, c) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
             if let Some(n) = neg(c) {
-                let dx = decompose(ssa, x, depth - 1);
+                let dx = decompose(fl, ssa, x, depth - 1);
                 let lin = dx.lin.add(&Lin::konst(n), 1);
                 let mut needs = dx.needs;
                 needs.push(lin.clone());
@@ -233,9 +254,9 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
             }
         }
         // add x, y（含正常数）：v ≤ x + y；不回绕（x + y ≤ 2^w - 1 证得出）时还有 v ≥ x + y
-        let (dx, dy) = (decompose(ssa, a.lhs, depth - 1), decompose(ssa, a.rhs, depth - 1));
+        let (dx, dy) = (decompose(fl, ssa, a.lhs, depth - 1), decompose(fl, ssa, a.rhs, depth - 1));
         let sum = dx.lin.add(&dy.lin, 1);
-        let mut d = no_wrap(ssa, v, sum.clone(), [dx, dy]);
+        let mut d = no_wrap(fl, ssa, v, sum.clone(), [dx, dy]);
         if let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
             && d.needs.is_empty()
             && d.facts.last().is_some_and(|f| *f == Lin::var(v).add(&sum, -1))
@@ -248,24 +269,24 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     // shl x, k：v ≤ 2^k·x；mul x, c（c ≥ 0 常量）：v ≤ c·x
     if let Some(s) = op.get::<llvm::ShlOp>() {
         if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 40) {
-            let dx = decompose(ssa, s.lhs, depth - 1);
+            let dx = decompose(fl, ssa, s.lhs, depth - 1);
             let lin = dx.lin.scale(1i128 << k);
-            return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
+            return no_wrap(fl, ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
         }
         return plain();
     }
     if let Some(m) = op.get::<llvm::MulOp>() {
         for (x, c) in [(m.lhs, m.rhs), (m.rhs, m.lhs)] {
             if let Some(k) = cint(ssa, c).filter(|&k| k < 1 << 40) {
-                let dx = decompose(ssa, x, depth - 1);
+                let dx = decompose(fl, ssa, x, depth - 1);
                 let lin = dx.lin.scale(i128::from(k));
-                return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
+                return no_wrap(fl, ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
             }
         }
         return plain();
     }
     if let Some(s) = op.get::<llvm::SubOp>() {
-        let (dx, dy) = (decompose(ssa, s.lhs, depth - 1), decompose(ssa, s.rhs, depth - 1));
+        let (dx, dy) = (decompose(fl, ssa, s.lhs, depth - 1), decompose(fl, ssa, s.rhs, depth - 1));
         let lin = dx.lin.add(&dy.lin, -1);
         let mut needs = dx.needs;
         needs.extend(dy.needs);
@@ -282,7 +303,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         && let Some(c) = cint(ssa, u.b)
         && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
     {
-        let da = decompose(ssa, u.a, depth - 1);
+        let da = decompose(fl, ssa, u.a, depth - 1);
         if !da.needs.is_empty() {
             return plain();
         }
@@ -302,13 +323,13 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
 
 /// `v` 的值是 `lin` 按位宽回绕后的结果：无符号下回绕只会变小，所以 `v ≤ lin` 总成立，记成事实；`v` 本身仍是变量
 /// （不需要证不回绕，不会因为证不出而丢掉原来能用的事实）
-fn no_wrap(_: &SsaCfg<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
+fn no_wrap(fl: Flags, _: &SsaCfg<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
     let [a, b] = parts;
     let me = Lin::var(v);
     // 子式自己带前提（如 add x, -c 要 x ≥ c）时这条事实不一定成立：不加（与原来一样只当变量，不引入新前提）
     if !a.needs.is_empty() || !b.needs.is_empty() {
         // 只有一个前提时记成带前提的事实（前提成立时子式就是它的线性式）：find_match 的 probe_len = (p − pos) + tz / 8
-        if loopinv() && a.needs.len() + b.needs.len() == 1 {
+        if fl.loopinv && a.needs.len() + b.needs.len() == 1 {
             let need = a.needs.iter().chain(&b.needs).next().cloned().unwrap_or_default();
             let mut facts = a.facts;
             facts.extend(b.facts);
@@ -348,7 +369,7 @@ fn tighten(mut r: Row) -> Row {
 }
 
 /// `rows`（每条 `≤ 0`，变量都 ≥ 0）无解
-fn infeasible(mut rows: Vec<Row>, rng: &IntRanges) -> bool {
+fn infeasible(fl: Flags, mut rows: Vec<Row>, rng: &IntRanges) -> bool {
     // 变量非负；整数范围分析给出的无符号上下界（上界太大的不用，免得消元时溢出）
     let vars: Vec<Var> = rows.iter().flat_map(|r| r.coef.keys().copied()).collect::<alloc::collections::BTreeSet<_>>().into_iter().collect();
     for &v in &vars {
@@ -361,7 +382,7 @@ fn infeasible(mut rows: Vec<Row>, rng: &IntRanges) -> bool {
     rows = rows.into_iter().map(tighten).collect();
     // 验证中（MLIRUNO_EXP_LOOPINV）：每步先消正负两边条数乘积最小的变量（固定按编号消时 compress_inner 的回边证明
     // 动辄上千条、超上限放弃）
-    let greedy = loopinv();
+    let greedy = fl.loopinv;
     let mut vars = vars;
     while !vars.is_empty() {
         let v = if greedy {
@@ -433,11 +454,11 @@ fn relevant(facts: &[Row], lin: &Lin) -> Vec<Row> {
 }
 
 /// 已知事实下能证出 `lin ≤ 0`
-fn proves(facts: &[Row], lin: &Lin, rng: &IntRanges) -> bool {
-    let mut rows = if loopinv() { relevant(facts, lin) } else { facts.to_vec() };
+fn proves(fl: Flags, facts: &[Row], lin: &Lin, rng: &IntRanges) -> bool {
+    let mut rows = if fl.loopinv { relevant(facts, lin) } else { facts.to_vec() };
     // 取反：lin ≥ 1，即 -lin + 1 ≤ 0
     rows.push(lin.scale(-1).add(&Lin::konst(1), 1));
-    infeasible(rows, rng)
+    infeasible(fl, rows, rng)
 }
 
 /// 比较 `pred a b` 写成要同时成立的不等式（`≤ 0`）；只认无符号比较与 eq
@@ -471,7 +492,7 @@ fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
 
 /// 一个比较成立时得到的事实；分解要的前提另外交回。最后一项是前几行是比较本身（判定时要证的；其余是分解附带、
 /// 无条件成立的事实）
-fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
+fn fact_rows(fl: Flags, ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
     let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
     // 区间判断 `(x - c) <u K`（c、K 是常量，c + K 不超过值域）：成立时 c ≤ x ≤ c + K - 1，不需要"不回绕"的前提——x < c 时
     // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）
@@ -484,11 +505,11 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
         let c = modulus - i128::from(cm);
         let hi = if pred == ICmpPredicate::Ult { i128::from(k) - 1 } else { i128::from(k) };
         if c > 0 && c < modulus && hi >= 0 && c + hi < modulus {
-            let d = decompose(ssa, add.lhs, DEPTH);
+            let d = decompose(fl, ssa, add.lhs, DEPTH);
             // 试验中（开关 MLIRUNO_EXP_RANGEDEC）：分解带前提（不回绕等）时也用分解出的线性式，前提交回给判定去证
             // （同其余比较）。原来一律退回变量本身，`(and(p, 0x7fff) + zext(umax(n, 1))) − 1 <u 33026` 里 and / umax 的界
             // 全用不上——deflate find_match 每圈两次字典下标检查（下标 ≤ 32767 + 257 − 1）
-            if std::env::var_os("MLIRUNO_EXP_RANGEDEC").is_some() && !(d.needs.is_empty() && d.cond.is_empty()) {
+            if fl.rangedec && !(d.needs.is_empty() && d.cond.is_empty()) {
                 let x = d.lin;
                 let mut rows = alloc::vec![x.add(&Lin::konst(c + hi), -1), Lin::konst(c).add(&x, -1)];
                 rows.extend(d.facts);
@@ -510,9 +531,9 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
         ICmpPredicate::Sge => Some(ICmpPredicate::Uge),
         _ => None,
     };
-    let signed = if loopinv() { unsigned(pred).zip(width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)) } else { None };
+    let signed = if fl.loopinv { unsigned(pred).zip(width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)) } else { None };
     let pred = signed.map_or(pred, |(u, _)| u);
-    let (a, b) = (decompose(ssa, cmp.lhs, DEPTH), decompose(ssa, cmp.rhs, DEPTH));
+    let (a, b) = (decompose(fl, ssa, cmp.lhs, DEPTH), decompose(fl, ssa, cmp.rhs, DEPTH));
     let mut rows = as_rows(pred, &a.lin, &b.lin)?;
     rows.extend(a.facts);
     rows.extend(b.facts);
@@ -530,13 +551,13 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
 }
 
 /// 带前提的事实：前提从 `facts` 证得出的加进去（加了一条可能让别的前提证得出，至多两轮）
-fn add_cond(facts: &mut Vec<Row>, cond: &[(Row, Lin)], rng: &IntRanges) {
+fn add_cond(fl: Flags, facts: &mut Vec<Row>, cond: &[(Row, Lin)], rng: &IntRanges) {
     let mut left: Vec<&(Row, Lin)> = cond.iter().collect();
     for _ in 0..2 {
         let before = left.len();
         let mut rest = Vec::new();
         for c in left {
-            if proves(facts, &c.1.scale(-1), rng) {
+            if proves(fl, facts, &c.1.scale(-1), rng) {
                 facts.push(c.0.clone());
             } else {
                 rest.push(c);
@@ -550,14 +571,14 @@ fn add_cond(facts: &mut Vec<Row>, cond: &[(Row, Lin)], rng: &IntRanges) {
 }
 
 /// 从块 `from` 跳到 `to` 时传的块参数（`llvm.br` / `llvm.cond_br`，只有一条边到 `to`）
-fn edge_args(ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::BlockId) -> Option<Vec<ValueId>> {
+fn edge_args(fl: Flags, ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::BlockId) -> Option<Vec<ValueId>> {
     let t = ssa.block(from).last_op()?;
     if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
         return (br.dest == to).then_some(br.dest_operands);
     }
     // switch 只认缺省边是唯一一条进 `to` 的边（验证中：MLIRUNO_EXP_TRIPBOUND；BTreeMap search_node 的回边是三路比较的 switch 缺省边）
     if let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() {
-        if std::env::var_os("MLIRUNO_EXP_TRIPBOUND").is_none() {
+        if !fl.tripbound {
             return None;
         }
         return (sw.default_destination == to && !sw.case_destinations.contains(&to)).then_some(sw.default_operands);
@@ -583,7 +604,7 @@ fn add_const(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, i128)> {
 ///   a = a0 + d·(k − k0)。d < 0 时要每条回边上的 `add a, d` 不回绕（a ≥ −d 由那个 add 所在块的事实证出，不用归纳事实，
 ///   免得循环论证）；d > 0 不做（可能回绕）。crc32fast 的 `for _ in 0..4 { …; buf = &buf[16..] }`：len = len0 − 16·k，
 ///   加上 len0 ≥ 64、k < 4 推出 len ≥ 16，每字节的越界检查都折掉
-fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Vec<Row> {
+fn induction_facts(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Vec<Row> {
     let mut out = Vec::new();
     let hb = cfg.blocks[h];
     let (outside, latches): (Vec<usize>, Vec<usize>) = cfg.preds[h].iter().copied().partition(|&p| !cfg.dominates(h, p));
@@ -591,13 +612,13 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
     if latches.is_empty() {
         return out;
     }
-    let Some(entry) = edge_args(ssa, cfg.blocks[p], hb) else { return out };
+    let Some(entry) = edge_args(fl, ssa, cfg.blocks[p], hb) else { return out };
     // 进来那条边的条件
     if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
         if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
             if br.true_dest != br.false_dest {
                 if let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() {
-                    if let Some((rows, needs, _, _)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
+                    if let Some((rows, needs, _, _)) = fact_rows(fl, ssa, &cmp, br.true_dest == hb) {
                         if needs.is_empty() {
                             out.extend(rows);
                         }
@@ -607,7 +628,7 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
         }
     }
     let args = ssa.block(hb).args().to_vec();
-    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(ssa, cfg.blocks[l], hb)).collect();
+    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(fl, ssa, cfg.blocks[l], hb)).collect();
     let Some(backs) = backs else { return out };
     if entry.len() != args.len() || backs.iter().any(|b| b.len() != args.len()) {
         return out;
@@ -634,8 +655,8 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
         w >= 64
             || backs.iter().all(|b| {
                 let Some(blk) = ssa.value(b[i]).defining_op().and_then(|d| ssa.op(d).parent_block()).and_then(|x| cfg.index(x)) else { return false };
-                let facts = facts_at_plain(ssa, cfg, blk, rng);
-                proves(&facts, &Lin::var(args[i]).add(&Lin::konst((1i128 << w) - 2), -1), rng)
+                let facts = facts_at_plain(fl, ssa, cfg, blk, rng);
+                proves(fl, &facts, &Lin::var(args[i]).add(&Lin::konst((1i128 << w) - 2), -1), rng)
             })
     };
     let counters: Vec<(usize, i128)> = (0..args.len()).filter(|&i| step(i) == Some(1) && no_wrap_inc(i)).filter_map(|i| cint(ssa, entry[i]).map(|c| (i, i128::from(c)))).collect();
@@ -649,8 +670,8 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
             let safe = backs.iter().all(|b| {
                 let Some(def) = ssa.value(b[j]).defining_op() else { return false };
                 let Some(blk) = ssa.op(def).parent_block().and_then(|x| cfg.index(x)) else { return false };
-                let facts = facts_at_plain(ssa, cfg, blk, rng);
-                proves(&facts, &Lin::var(args[j]).add(&Lin::konst(d), 1).scale(-1), rng)
+                let facts = facts_at_plain(fl, ssa, cfg, blk, rng);
+                proves(fl, &facts, &Lin::var(args[j]).add(&Lin::konst(d), 1).scale(-1), rng)
             });
             if !safe {
                 continue;
@@ -664,7 +685,7 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
     // 验证中（MLIRUNO_EXP_TRIPBOUND）：计数器 k 与指针头参数 p 同步走（回边上 p' = gep p[1]），循环每圈都经过一个支配全部回边的
     // `cond_br (p == e)`、且继续的那一边支配全部回边，e = gep p₀[m]（同元素类型、m 在循环外）：p 从 p₀ 一格一格走、走到 e 就出去，
     // 所以 k − k₀ ≤ m（SCEV 的循环次数上界）。BTreeMap search_node 的 enumerate 计数器：m 是 zext(len: u16)，k + 1 的溢出检查折掉
-    if std::env::var_os("MLIRUNO_EXP_TRIPBOUND").is_some() {
+    if fl.tripbound {
         let lay = crate::alias::LlvmLayout::<crate::alias::P64>::new();
         let elem_size = |g: &llvm::GEPOp| match &g.elem_type {
             mlircontext::Attribute::Type(t) => crate::alias::size_of(&lay, t),
@@ -724,13 +745,13 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
 }
 
 /// 块 `b` 处成立的事实（含循环头的归纳事实，见 [`induction_facts`]）
-fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, memo: &InvMemo) -> Vec<Row> {
-    facts_from(ssa, cfg, b, rng, if loopinv() { Ind::Full(memo) } else { Ind::Old }, None, &[])
+fn facts_at(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, memo: &InvMemo) -> Vec<Row> {
+    facts_from(fl, ssa, cfg, b, rng, if fl.loopinv { Ind::Full(memo) } else { Ind::Old }, None, &[])
 }
 
 /// 同 [`facts_at`]，不含归纳事实（证归纳事实的前提时用）
-fn facts_at_plain(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
-    facts_from(ssa, cfg, b, rng, Ind::Off, None, &[])
+fn facts_at_plain(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
+    facts_from(fl, ssa, cfg, b, rng, Ind::Off, None, &[])
 }
 
 /// 支配者里的循环头加什么归纳事实
@@ -754,13 +775,13 @@ struct InvMemo {
 }
 
 impl InvMemo {
-    fn get(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, full: bool) -> Vec<Row> {
+    fn get(&self, fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, full: bool) -> Vec<Row> {
         let map = if full { &self.full } else { &self.shallow };
         if let Some(r) = map.borrow().get(&h) {
             return r.clone();
         }
-        let mut r = induction_facts(ssa, cfg, h, rng);
-        r.extend(loop_invariants(ssa, cfg, h, rng, if full { Ind::Shallow(self) } else { Ind::Off }));
+        let mut r = induction_facts(fl, ssa, cfg, h, rng);
+        r.extend(loop_invariants(fl, ssa, cfg, h, rng, if full { Ind::Shallow(self) } else { Ind::Off }));
         map.borrow_mut().insert(h, r.clone());
         r
     }
@@ -768,7 +789,7 @@ impl InvMemo {
 
 /// 候选不变式 `c`（`≤ 0`，含循环头参数）在头参数换成 `at` 后由 `known` 证得出：换进去的值先分解（附带事实、前提一并用）；
 /// 只含一个头参数、换进去的是 min（证下界）/ max（证上界）时两边各证一次
-fn holds_with(ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &[ValueId], at: &[ValueId], split: u32) -> bool {
+fn holds_with(fl: Flags, ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &[ValueId], at: &[ValueId], split: u32) -> bool {
     let present: Vec<usize> = (0..args.len()).filter(|&i| c.coef.contains_key(&args[i]) && at[i] != args[i]).collect();
     if let [i] = present[..]
         && split > 0
@@ -779,7 +800,7 @@ fn holds_with(ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &
         let (mut t, mut f) = (at.to_vec(), at.to_vec());
         t[i] = sel.true_value;
         f[i] = sel.false_value;
-        return holds_with(ssa, rng, known, c, args, &t, split - 1) && holds_with(ssa, rng, known, c, args, &f, split - 1);
+        return holds_with(fl, ssa, rng, known, c, args, &t, split - 1) && holds_with(fl, ssa, rng, known, c, args, &f, split - 1);
     }
     let mut known = known.to_vec();
     let (mut conds, mut needs) = (Vec::new(), Vec::new());
@@ -787,14 +808,14 @@ fn holds_with(ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &
     let mut r = c.clone();
     let coefs: Vec<(usize, i128)> = present.iter().map(|&i| (i, r.coef.remove(&args[i]).unwrap_or(0))).collect();
     for (i, s) in coefs {
-        let d = decompose(ssa, at[i], DEPTH);
+        let d = decompose(fl, ssa, at[i], DEPTH);
         r = r.add(&d.lin.scale(s), 1);
         known.extend(d.facts);
         conds.extend(d.cond);
         needs.extend(d.needs);
     }
-    add_cond(&mut known, &conds, rng);
-    needs.iter().all(|n| proves(&known, &n.scale(-1), rng)) && proves(&known, &r, rng)
+    add_cond(fl, &mut known, &conds, rng);
+    needs.iter().all(|n| proves(fl, &known, &n.scale(-1), rng)) && proves(fl, &known, &r, rng)
 }
 
 /// 循环头 `h` 的不变式（验证中：MLIRUNO_EXP_LOOPINV）：候选取自 ① 进来时成立的、只含进来的值与循环外的值的事实（把进来的值换成
@@ -803,7 +824,7 @@ fn holds_with(ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &
 /// 证不出的去掉再来，直到不变）。deflate find_match 的 match_len：进来 max(x, 1)、且 < max_match_len ≤ 258，回边上原样或
 /// min(max_match_len, probe_len)（证得出 < max_match_len 才回来）——1 ≤ match_len < max_match_len；probe_len 的上界由内层
 /// 循环的 p = p₀ + 8·k、k ≤ 窗口宽度给出
-fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: Ind<'_>) -> Vec<Row> {
+fn loop_invariants(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: Ind<'_>) -> Vec<Row> {
     const MAX_CAND: usize = 32;
     let hb = cfg.blocks[h];
     let (outside, latches): (Vec<usize>, Vec<usize>) = cfg.preds[h].iter().copied().partition(|&p| !cfg.dominates(h, p));
@@ -811,9 +832,9 @@ fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: 
     if latches.is_empty() {
         return Vec::new();
     }
-    let Some(entry) = edge_args(ssa, cfg.blocks[p], hb) else { return Vec::new() };
+    let Some(entry) = edge_args(fl, ssa, cfg.blocks[p], hb) else { return Vec::new() };
     let args = ssa.block(hb).args().to_vec();
-    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(ssa, cfg.blocks[l], hb)).collect();
+    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(fl, ssa, cfg.blocks[l], hb)).collect();
     let Some(backs) = backs else { return Vec::new() };
     if entry.len() != args.len() || backs.iter().any(|b| b.len() != args.len()) {
         return Vec::new();
@@ -822,7 +843,7 @@ fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: 
     let outside_val = |v: ValueId| ssa.value(v).block().and_then(|b| cfg.index(b)).is_none_or(|b| !cfg.dominates(h, b));
     let val = |v: ValueId| cint(ssa, v).map_or(Lin::var(v), |c| Lin::konst(i128::from(c)));
     // 进来时成立的事实
-    let mut at_p = facts_from(ssa, cfg, p, rng, Ind::Off, None, &[]);
+    let mut at_p = facts_from(fl, ssa, cfg, p, rng, Ind::Off, None, &[]);
     if let Some(t) = ssa.block(cfg.blocks[p]).last_op()
         && let Some(br) = ssa.op(t).get::<llvm::CondBrOp>()
         && br.true_dest != br.false_dest
@@ -830,7 +851,7 @@ fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: 
         let mut cmps = Vec::new();
         conjuncts(ssa, br.condition, br.true_dest == hb, &mut cmps, CONJ_DEPTH);
         for (cmp, holds) in cmps {
-            if let Some((rows, needs, _, _)) = fact_rows(ssa, &cmp, holds)
+            if let Some((rows, needs, _, _)) = fact_rows(fl, ssa, &cmp, holds)
                 && needs.is_empty()
             {
                 at_p.extend(rows);
@@ -904,15 +925,15 @@ fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: 
         }
     }
     // 进来那条边
-    cand.retain(|c| holds_with(ssa, rng, &at_p, c, &args, &entry, 2));
+    cand.retain(|c| holds_with(fl, ssa, rng, &at_p, c, &args, &entry, 2));
     // 回边（Houdini）
     let mut stable = false;
     for _ in 0..6 {
         let before = cand.len();
         for (li, &l) in latches.iter().enumerate() {
-            let known = facts_from(ssa, cfg, l, rng, ind, Some(h), &cand);
+            let known = facts_from(fl, ssa, cfg, l, rng, ind, Some(h), &cand);
             let cur = cand.clone();
-            cand.retain(|c| holds_with(ssa, rng, &known, c, &args, &backs[li], 2));
+            cand.retain(|c| holds_with(fl, ssa, rng, &known, c, &args, &backs[li], 2));
             if cand.len() != cur.len() {
                 break;
             }
@@ -929,14 +950,14 @@ fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: 
     let mut out = cand.clone();
     let vars: BTreeSet<ValueId> = cand.iter().flat_map(|r| r.coef.keys().copied()).filter(|v| !args.contains(v)).collect();
     for v in vars {
-        let d = decompose(ssa, v, DEPTH);
+        let d = decompose(fl, ssa, v, DEPTH);
         if !d.needs.is_empty() {
             continue;
         }
         let mut k = at_p.clone();
         k.extend(d.facts.iter().cloned());
         for (row, need) in &d.cond {
-            if proves(&k, &need.scale(-1), rng) {
+            if proves(fl, &k, &need.scale(-1), rng) {
                 out.push(row.clone());
             }
         }
@@ -980,7 +1001,7 @@ fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICm
     }
 }
 
-fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'_>, skip: Option<usize>, extra: &[Row]) -> Vec<Row> {
+fn facts_from(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'_>, skip: Option<usize>, extra: &[Row]) -> Vec<Row> {
     let mut base: Vec<Row> = extra.to_vec();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
     let mut conds: Vec<(Row, Lin)> = Vec::new();
@@ -989,9 +1010,9 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'
         if cfg.preds[x].len() > 1 && skip != Some(x) {
             match ind {
                 Ind::Off => {}
-                Ind::Old => base.extend(induction_facts(ssa, cfg, x, rng)),
-                Ind::Shallow(m) => base.extend(m.get(ssa, cfg, x, rng, false)),
-                Ind::Full(m) => base.extend(m.get(ssa, cfg, x, rng, true)),
+                Ind::Old => base.extend(induction_facts(fl, ssa, cfg, x, rng)),
+                Ind::Shallow(m) => base.extend(m.get(fl, ssa, cfg, x, rng, false)),
+                Ind::Full(m) => base.extend(m.get(fl, ssa, cfg, x, rng, true)),
             }
         }
         if let [p] = cfg.preds[x][..] {
@@ -1002,7 +1023,7 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'
                         let mut cmps = Vec::new();
                         conjuncts(ssa, br.condition, holds, &mut cmps, CONJ_DEPTH);
                         for (cmp, holds) in cmps {
-                            if let Some((rows, needs, cond, _)) = fact_rows(ssa, &cmp, holds) {
+                            if let Some((rows, needs, cond, _)) = fact_rows(fl, ssa, &cmp, holds) {
                                 conds.extend(cond);
                                 if needs.is_empty() {
                                     base.extend(rows);
@@ -1018,19 +1039,19 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'
         cur = cfg.idom(x);
     }
     // 带前提的事实：前提能从无前提的事实证出才用
-    add_cond(&mut base, &conds, rng);
+    add_cond(fl, &mut base, &conds, rng);
     let mut facts = base.clone();
     for (rows, needs) in guarded {
-        if needs.iter().all(|n| proves(&base, &n.scale(-1), rng)) {
+        if needs.iter().all(|n| proves(fl, &base, &n.scale(-1), rng)) {
             facts.extend(rows);
         }
     }
-    add_cond(&mut facts, &conds, rng);
+    add_cond(fl, &mut facts, &conds, rng);
     facts
 }
 
 /// 能证出结果的比较
-fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
+fn decide(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
     let mut out = Vec::new();
     let memo = InvMemo::default();
     for b in 0..cfg.blocks.len() {
@@ -1041,20 +1062,20 @@ fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
         if cmps.is_empty() {
             continue;
         }
-        let facts = facts_at(ssa, cfg, b, rng, &memo);
+        let facts = facts_at(fl, ssa, cfg, b, rng, &memo);
         for (o, cmp) in cmps {
             for holds in [true, false] {
-                let Some((rows, needs, cond, n_main)) = fact_rows(ssa, &cmp, holds) else { break };
+                let Some((rows, needs, cond, n_main)) = fact_rows(fl, ssa, &cmp, holds) else { break };
                 // 分解的前提与附带事实
                 let side: Vec<Row> = rows.iter().skip(n_main).cloned().collect();
                 let mut known = facts.clone();
                 known.extend(side);
-                add_cond(&mut known, &cond, rng);
-                if !needs.iter().all(|n| proves(&known, &n.scale(-1), rng)) {
+                add_cond(fl, &mut known, &cond, rng);
+                if !needs.iter().all(|n| proves(fl, &known, &n.scale(-1), rng)) {
                     continue;
                 }
                 let main: Vec<Row> = rows.iter().take(n_main).cloned().collect();
-                if !main.is_empty() && main.iter().all(|g| proves(&known, g, rng)) {
+                if !main.is_empty() && main.iter().all(|g| proves(fl, &known, g, rng)) {
                     out.push((o, holds));
                     break;
                 }
@@ -1075,7 +1096,7 @@ mod tests {
     /// base64 编码：入口 len > 26（instcombine 把 usub.sat(len, 26) > 0 改成这样），循环 i ≤ usub.sat(len, 26)：切片 [i..i+26]
     /// 的两处检查（i > i + 26 回绕、len ≥ i + 26）都证得出
     #[test]
-    fn saturating_sub_bound() {
+    fn saturating_sub_bound(fl: Flags, ) {
         let got = run(r#"llvm.func @g(i64)
 llvm.func @f(%len: i64) {
   %c26 = llvm.mlir.constant(26 : i64) : i64
@@ -1124,7 +1145,7 @@ llvm.func @f(%len: i64) {
     /// crc32fast update_fast_16：外层 while len >= 64，里层 for _ in 0..4 { 读 block[3]（len > 3）; len -= 16（len > 15） }：
     /// 里层循环头的归纳事实 len = len0 − 16·k、len0 ≥ 64、k < 4 推出 len ≥ 16，两处越界检查都折成真
     #[test]
-    fn induction_len_minus_16k() {
+    fn induction_len_minus_16k(fl: Flags, ) {
         let src = r#"llvm.func @p()
 llvm.func @f(%n: i64) -> i64 {
   %c0 = llvm.mlir.constant(0 : i64) : i64
@@ -1163,7 +1184,7 @@ llvm.func @f(%n: i64) -> i64 {
     }
 
     #[test]
-    fn reverse_bounds() {
+    fn reverse_bounds(fl: Flags, ) {
         let src = r#"llvm.func @f(%n: i64, %m: i64) -> i64 {
   %c0 = llvm.mlir.constant(0 : i64) : i64
   %c1 = llvm.mlir.constant(1 : i64) : i64
@@ -1194,7 +1215,7 @@ llvm.func @f(%n: i64) -> i64 {
 
     /// 没有支配条件：`and a, 15` 的范围是 [0, 15]（整数范围分析），`x < 16` 折成真、`x > 15` 折成假
     #[test]
-    fn range_facts() {
+    fn range_facts(fl: Flags, ) {
         let src = r#"llvm.func @f(%a: i64) -> i1 {
   %c15 = llvm.mlir.constant(15 : i64) : i64
   %c16 = llvm.mlir.constant(16 : i64) : i64
@@ -1211,7 +1232,7 @@ llvm.func @f(%n: i64) -> i64 {
 
     /// sha1 取数据的下标：由 `i < 16` 推出 `4i + 3 < 64`（shl / add 的值 ≤ 线性式，回绕只会变小）；`4i + 3 < 63` 推不出，留下
     #[test]
-    fn scaled_index() {
+    fn scaled_index(fl: Flags, ) {
         let src = r#"llvm.func @f(%i: i64) -> i1 {
   %c2 = llvm.mlir.constant(2 : i64) : i64
   %c3 = llvm.mlir.constant(3 : i64) : i64
