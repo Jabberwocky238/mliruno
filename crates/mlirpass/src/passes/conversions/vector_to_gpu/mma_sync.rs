@@ -299,7 +299,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()>
     let read = rw.ssa().value(e.source).defining_op().filter(|&d| rw.ssa().op(d).is::<vector::TransferReadOp>())?;
     reg_type(&warp_info(rw.ssa(), read)?)?;
     let src = map.get(rw.ssa().op(read).result(0))?;
-    let ints = |a: &Attribute<'_>| a.dense_values().or_else(|| a.int_values()).unwrap_or_default();
+    let ints = |a: &Attribute<'_>| a.ints().unwrap_or_default();
     let offs = ints(&e.offsets);
     let warp_shape = fixed_dims(&rw.ty_of(e.source))?;
     let mut slice_off = [0i64, 0];

@@ -195,13 +195,6 @@ impl<'a> Attribute<'a> {
         Attribute::Array(v.iter().map(|&x| Attribute::of_int(x.into(), Type::int(width))).collect())
     }
 
-    pub fn int_values(&self) -> Option<Vec<i64>> {
-        match self {
-            Attribute::Array(xs) => xs.iter().map(|x| i64::try_from(x.int().ok()?).ok()).collect(),
-            _ => None,
-        }
-    }
-
     #[inline]
     pub fn inner(&self) -> Option<&str> {
         match self {
@@ -239,12 +232,6 @@ impl<'a> Attribute<'a> {
         }
     }
 
-    pub fn dense_values(&self) -> Option<Vec<i64>> {
-        match self {
-            Attribute::DenseArray { values, .. } => Some(values.iter().map(|v| v.parse().unwrap_or(0)).collect()),
-            _ => None,
-        }
-    }
 }
 
 impl Extended<'_> {
@@ -270,7 +257,7 @@ impl Attribute<'_> {
             Attribute::Int { lit, .. } => match lit.trim() {
                 "true" => Some(true),
                 "false" => Some(false),
-                _ => self.int().ok().map(|v| v != 0),
+                _ => self.int().map(|v| v != 0),
             },
             _ => None,
         }
@@ -278,18 +265,19 @@ impl Attribute<'_> {
 
     /// 整数属性的值（放得进 `i64` 时）
     pub fn as_i64(&self) -> Option<i64> {
-        i64::try_from(self.int().ok()?).ok()
+        i64::try_from(self.int()?).ok()
     }
 
-    pub fn int(&self) -> Result<i128, Error> {
-        let Attribute::Int { lit, .. } = self else { return Err(format!("expected an integer, found `{self}`").into()) };
+    /// 整数字面量不按类型位宽截断的原值（`as_bool` / `as_i64` 用；对外读整数走 `int_at` / `int_own` / `as_i64`）
+    fn int(&self) -> Option<i128> {
+        let Attribute::Int { lit, .. } = self else { return None };
         let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
         let v = match digits.strip_prefix("0x") {
             Some(hex) => i128::from_str_radix(hex, 16),
             None => digits.parse(),
         }
-        .map_err(|_| Error(format!("not an integer: `{lit}`")))?;
-        Ok(if neg { -v } else { v })
+        .ok()?;
+        Some(if neg { -v } else { v })
     }
 
     pub fn text(&self) -> Result<String, Error> {

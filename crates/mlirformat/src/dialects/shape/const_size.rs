@@ -16,6 +16,6 @@ pub struct ConstSizeOp {
 
 /// MLIR 的 `ConstSizeOp::getAsmResultNames`：`%c<值>`
 fn names(op: &ConstSizeOp, _: &crate::SsaCfg<'_>) -> Vec<Option<String>> {
-    let v = op.value.int_value().map_or_else(String::new, |i| alloc::format!("{i}"));
+    let v = op.value.as_i64().map_or_else(String::new, |i| alloc::format!("{i}"));
     alloc::vec![Some(alloc::format!("c{v}"))]
 }
