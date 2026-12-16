@@ -13,7 +13,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlirformat::{Exec, Reg, SsaCfg};
 use unoalloc::{Bits, RegClass};
@@ -349,6 +349,30 @@ two_address!(
 const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
 impl Isa for X86 {
+    /// 可交换的两地址指令（add / and / or / xor / imul 的寄存器形式）：绑定结果的 src1 之后还要用、src2 在本块定义且在这里用完时，
+    /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
+    fn prepare(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
+        for b in cx.ssa.region(region).blocks().to_vec() {
+            let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
+            for (at, &o) in ops.iter().enumerate() {
+                let r = cx.ssa.op(o);
+                let commutes = r.is::<x86::AddRr>() || r.is::<x86::AndRr>() || r.is::<x86::OrRr>() || r.is::<x86::XorRr>() || r.is::<x86::ImulRr>();
+                let [s1, s2] = r.operands()[..] else { continue };
+                if !commutes || s1 == s2 {
+                    continue;
+                }
+                let later = |v: ValueId| {
+                    cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
+                };
+                let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d));
+                if later(s1) && local && !later(s2) {
+                    cx.ssa.op_mut(o).set_operand(0, s2);
+                    cx.ssa.op_mut(o).set_operand(1, s1);
+                }
+            }
+        }
+    }
+
     type IntWidth = Bits<64>;
     /// xmm 放 128 位向量
     type FloatWidth = Bits<128>;
