@@ -70,7 +70,7 @@ pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Op
         } else {
             None
         };
-        let a = a.or_else(|| ssa.op(p).attrs().iter().find(|x| x.name == name).and_then(|x| x.value.clone()));
+        let a = a.or_else(|| ssa.op(p).data().attr(ssa.interners(), name).cloned());
         if let Some(Attribute::DenseArray { values, .. }) = a {
             return values.get(d).and_then(|&v| v.try_into().ok());
         }

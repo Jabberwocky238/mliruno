@@ -230,7 +230,7 @@ impl CfToLlvm {
         let mut taken: Vec<String> = ssa
             .block(top)
             .ops()
-            .filter_map(|o| match ssa.op(o).attrs().iter().find(|a| a.name == "sym_name")?.value.as_ref()? {
+            .filter_map(|o| match ssa.op(o).data().attr(ssa.interners(), "sym_name")? {
                 Attribute::Str { lit, .. } => Some(String::from(&**lit)),
                 _ => None,
             })

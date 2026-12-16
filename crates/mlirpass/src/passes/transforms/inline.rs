@@ -397,15 +397,11 @@ impl State {
 fn own_refs(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
     let op = ssa.op(o).data();
     let mut out = Vec::new();
-    for p in op.props() {
-        if let Some(v) = &p.value {
-            attr_refs(v, &mut out);
-        }
+    for (_, v) in op.prop_list(ssa.interners()) {
+        attr_refs(v, &mut out);
     }
-    for a in op.attrs() {
-        if let Some(v) = &a.value {
-            attr_refs(v, &mut out);
-        }
+    for (_, v) in op.attr_list(ssa.interners()) {
+        attr_refs(v, &mut out);
     }
     out
 }
@@ -1432,7 +1428,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
             let top = ssa.op(call).ancestors().last().unwrap_or(call);
             let mut m = -1i64;
             for o in ssa.op(top).preorder() {
-                for a in ssa.op(o).data().attrs().iter().chain(ssa.op(o).data().props()).filter_map(|a| a.value.as_ref()) {
+                for (_, a) in ssa.op(o).data().attr_list(ssa.interners()).chain(ssa.op(o).data().prop_list(ssa.interners())) {
                     max_distinct(&alloc::format!("{a}"), &mut m);
                 }
             }

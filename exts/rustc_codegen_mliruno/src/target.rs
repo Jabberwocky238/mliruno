@@ -414,7 +414,7 @@ fn mentions(ssa: &SsaCfg<'_>, f: &str) -> bool {
     ssa.block(ssa.top()).ops().any(|top| {
         ssa.op(top).preorder().any(|o| {
             let d = ssa.op(o).data();
-            d.props().iter().chain(d.attrs()).any(|a| a.value.as_ref().is_some_and(|v| hit(v, f)))
+            d.prop_list(ssa.interners()).chain(d.attr_list(ssa.interners())).any(|(_, v)| hit(v, f))
         })
     })
 }

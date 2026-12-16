@@ -438,15 +438,11 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId,
             continue;
         }
         let op = ssa.op(o).data();
-        for p in op.props() {
-            if let Some(v) = &p.value {
-                attr_refs(v, &mut refs);
-            }
+        for (_, v) in op.prop_list(ssa.interners()) {
+            attr_refs(v, &mut refs);
         }
-        for a in op.attrs() {
-            if let Some(v) = &a.value {
-                attr_refs(v, &mut refs);
-            }
+        for (_, v) in op.attr_list(ssa.interners()) {
+            attr_refs(v, &mut refs);
         }
     }
     for (n, f) in by_name {

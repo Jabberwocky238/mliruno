@@ -125,7 +125,7 @@ pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>
 fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
     let ssa = rw.ssa();
     ssa.op(op).ancestors().filter(|&p| ssa.op(p).is::<scf::If>()).find_map(|p| {
-        let a = ssa.op(p).attrs().iter().find(|a| &*a.name == "sg_id_range")?.value.clone()?;
+        let a = ssa.op(p).data().attr(ssa.interners(), "sg_id_range")?.clone();
         let mlircontext::Attribute::Extended { ext, .. } = a else { return None };
         let body = ext.body.as_deref()?;
         let inner = body.trim().strip_prefix("<[")?.strip_suffix("]>")?;

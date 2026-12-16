@@ -103,7 +103,7 @@ impl Analysis {
             .filter(|&o| o != self.module)
             .filter(|&o| {
                 let d = ssa.op(o).data();
-                d.attrs().iter().chain(d.props()).any(|a| a.value.as_ref().is_some_and(refers))
+                d.attr_list(ssa.interners()).chain(d.prop_list(ssa.interners())).any(|(_, v)| refers(v))
             })
             .collect()
     }

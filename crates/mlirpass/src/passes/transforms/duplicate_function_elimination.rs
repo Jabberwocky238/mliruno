@@ -94,7 +94,7 @@ fn rename_uses(ssa: &mut SsaCfg<'_>, o: OpId, renames: &[(&str, &str)]) -> Resul
         return Ok(());
     }
     let data = ssa.op(o).data();
-    let used = data.props().iter().chain(data.attrs()).filter_map(|p| p.value.as_ref()).any(|v| mentions(v, renames));
+    let used = data.prop_list(ssa.interners()).chain(data.attr_list(ssa.interners())).any(|(_, v)| mentions(v, renames));
     if used {
         return Err(alloc::format!("`{}` 引用了要删的重复函数，但它的符号引用改名没有登记", data.name()));
     }

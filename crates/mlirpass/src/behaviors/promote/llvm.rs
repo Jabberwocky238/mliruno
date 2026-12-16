@@ -228,9 +228,9 @@ fn compatible(dl: Option<Option<&Attribute<'_>>>, target: &Type<'_>, src: &Type<
 fn big_endian(ssa: &SsaCfg<'_>, op: OpId) -> bool {
     let mut cur = ssa.op(op).parent_op();
     while let Some(p) = cur {
-        for a in ssa.op(p).attrs() {
-            if a.name == "dlti.dl_spec"
-                && let Some(e) = a.value.as_ref().and_then(DlSpec::of).and_then(|s| s.string_entry("dlti.endianness"))
+        for (name, v) in ssa.op(p).data().attr_list(ssa.interners()) {
+            if name == "dlti.dl_spec"
+                && let Some(e) = DlSpec::of(v).and_then(|s| s.string_entry("dlti.endianness"))
             {
                 return matches!(e, Attribute::Str { ref lit, .. } if &**lit == "big");
             }

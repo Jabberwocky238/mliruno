@@ -278,7 +278,7 @@ impl FuncToLlvm {
         let mut cur = ssa.op(o).parent_op();
         while let Some(p) = cur {
             if ssa.op(p).is::<func::FuncOp>() || ssa.op(p).is::<llvm::LLVMFuncOp>() {
-                return has_attr(ssa.op(p).attrs(), BARE_PTR);
+                return ssa.op(p).data().has_attr(ssa.interners(), BARE_PTR);
             }
             cur = ssa.op(p).parent_op();
         }
