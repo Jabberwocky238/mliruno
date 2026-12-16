@@ -43,7 +43,7 @@ impl crate::MemAccess for AsmBlob {
 
 impl AsmBlob {
     /// 字节 `b` 存成 `code`
-    pub fn code_of(b: &[u8]) -> Attribute<'static> {
+    pub fn code_attr(b: &[u8]) -> Attribute<'static> {
         let mut s = String::with_capacity(2 * b.len());
         for x in b {
             s.push_str(&format!("{x:02x}"));

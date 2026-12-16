@@ -187,9 +187,21 @@ const DYNAMIC: i64 = i32::MIN as i64;
 /// `getelementptr` 相对基址的字节偏移（上游 `gepToByteOffset`）：下标是常量（动态下标是常量也算，按它自己的位宽取值）
 /// 时算得出；负下标照算；溢出或类型不认识为 `None`
 pub(crate) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, l: &dyn DataLayout) -> Option<i64> {
-    let Attribute::Type(t) = &g.elem_type else { return None };
-    let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
-    let mut dynamic = g.dynamic_indices.iter();
+    offset_of(ssa, &g.elem_type, &g.raw_constant_indices, &g.dynamic_indices, l)
+}
+
+/// 同 [`gep_offset`]，`getelementptr` 由 op 给出：按字段直接读元素类型、常量下标、动态下标，不转整个结构体
+/// （别名层的热路径）；不是 `getelementptr` 为 `None`
+pub(crate) fn gep_offset_of(ssa: &SsaCfg<'_>, gep: mlircontext::OpId, l: &dyn DataLayout) -> Option<i64> {
+    use llvm::GEPOp as G;
+    offset_of(ssa, G::elem_type_of(ssa, gep)?, G::raw_constant_indices_of(ssa, gep)?, G::dynamic_indices_of(ssa, gep)?, l)
+}
+
+/// [`gep_offset`] 的计算：元素类型 `elem`、常量下标 `raw`（动态的位置为 `DYNAMIC`）、动态下标 `dynamic`
+fn offset_of(ssa: &SsaCfg<'_>, elem: &Attribute<'_>, raw: &Attribute<'_>, dynamic: &[mlircontext::ValueId], l: &dyn DataLayout) -> Option<i64> {
+    let Attribute::Type(t) = elem else { return None };
+    let Attribute::DenseArray { values, .. } = raw else { return None };
+    let mut dynamic = dynamic.iter();
     let mut off: i64 = 0;
     let mut cur: Type<'static> = mlircontext::IntoStatic::into_static(t.clone());
     for (i, v) in values.iter().enumerate() {

@@ -37,7 +37,7 @@ pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
 pub(crate) use effects::MemEffects;
 pub(crate) use reach::{clobbers, reaching, same_gep, Clobber, Reach};
 
-pub(crate) use layout::{agg, ext, fixed_vector, gep_offset, is_llvm_ptr, size_align, size_of, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
+pub(crate) use layout::{agg, ext, fixed_vector, gep_offset, gep_offset_of, is_llvm_ptr, size_align, size_of, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
 pub use layout::{PtrWidth, P32, P64};
 
 /// 两处访存的关系
@@ -257,8 +257,10 @@ impl<P: PtrWidth> FuncAlias<P> {
     fn loc_at(&self, ssa: &SsaCfg<'_>, mut p: ValueId, size: Option<u64>) -> MemLoc {
         let mut off = Some(0i64);
         for _ in 0..MAX_CHAIN {
-            let (base, d) = if let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
-                (g.base, gep_offset(ssa, &g, &LlvmLayout::<P>::new()))
+            // getelementptr 按字段直接读（不转整个结构体）
+            let gep = ssa.value(p).defining_op().and_then(|d| Some((d, llvm::GEPOp::base_of(ssa, d)?)));
+            let (base, d) = if let Some((d, base)) = gep {
+                (base, gep_offset_of(ssa, d, &LlvmLayout::<P>::new()))
             } else if let Some((b, k)) = machine::derive(ssa, p) {
                 (b, Some(k))
             } else {
@@ -627,19 +629,20 @@ pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<Val
 }
 
 /// 常量下标的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）或溢出时为 `None`
-pub(crate) fn const_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
-    let a = gep_offset(ssa, g, &LlvmLayout::<P32>::new())?;
-    (gep_offset(ssa, g, &LlvmLayout::<P64>::new())? == a).then_some(a)
+pub(crate) fn const_offset(ssa: &SsaCfg<'_>, gep: OpId) -> Option<i64> {
+    let a = gep_offset_of(ssa, gep, &LlvmLayout::<P32>::new())?;
+    (gep_offset_of(ssa, gep, &LlvmLayout::<P64>::new())? == a).then_some(a)
 }
 
 /// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下
 pub(crate) fn decompose(ssa: &SsaCfg<'_>, mut p: ValueId) -> (ValueId, i64) {
     let mut off = 0i64;
     for _ in 0..MAX_CHAIN {
-        let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() else { break };
-        let Some(sum) = const_offset(ssa, &g).and_then(|d| off.checked_add(d)) else { break };
+        // 按字段直接读（不转整个结构体）
+        let Some((d, base)) = ssa.value(p).defining_op().and_then(|d| Some((d, llvm::GEPOp::base_of(ssa, d)?))) else { break };
+        let Some(sum) = const_offset(ssa, d).and_then(|x| off.checked_add(x)) else { break };
         off = sum;
-        p = g.base;
+        p = base;
     }
     (p, off)
 }

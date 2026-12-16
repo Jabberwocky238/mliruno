@@ -84,7 +84,7 @@ impl<'a> Rule<'a> for InlineAsm {
             let itn = e.rw.ssa().interners();
             defs.iter().map(|t| itn.legacy_ty(t)).collect()
         };
-        let blob = x86::AsmBlob { code: x86::AsmBlob::code_of(&code), implicit: given, defs, ..Default::default() };
+        let blob = x86::AsmBlob { code: x86::AsmBlob::code_attr(&code), implicit: given, defs, ..Default::default() };
         let b = e.rw.create(&blob, op);
         let results = e.rw.ssa().op(b).results().to_vec();
         let vals: Vec<ValueId> = results.iter().zip(&classes).map(|(&phys, c)| if c.xmm() { e.fmv_to(phys, VV) } else { e.mv_to(phys, XV) }).collect();

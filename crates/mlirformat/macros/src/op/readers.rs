@@ -1,4 +1,4 @@
-//! 单字段读取：每个 operand / successor 字段生成 `<字段>_of(ssa, op)`，按槽位序号直接从 op 取这一个字段，
+//! 单字段读取：每个 operand / successor 字段，以及原样存属性（不需解码）的 property 字段，生成 `<字段>_of(ssa, op)`，按槽位序号直接从 op 取这一个字段，
 //! 不经 `from_op` 转出整个结构体（别名层、简化控制流等热路径只要一两个字段）。序号写死在生成代码里，调用处只写字段名。
 //! 都是 `#[inline]`：不被调用就不在 mlirformat 里生成机器码，冷编只多类型检查。
 
@@ -53,6 +53,27 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
                 }
             });
         }
+    }
+    // 原样存属性的 property（`Attribute` / `Option<Attribute>`）：借驻留表里的属性，不拷贝；缺席时为 `None`（不补缺省值）
+    for (k, f) in s.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).enumerate() {
+        let ty = f.ty.clone();
+        let ts = quote!(#ty).to_string().replace(' ', "");
+        if ts != "Attribute<'static>" && ts != "Option<Attribute<'static>>" && !ts.ends_with("::Attribute<'static>") && !ts.ends_with("::Attribute<'static>>") {
+            continue;
+        }
+        let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
+        let doc = format!("property `{}`（原样存的属性，借驻留表里的，不拷贝）：`op` 不是 `{name}` 或它缺席时为 `None`（不补缺省值）", f.ident);
+        fns.push(quote! {
+            #[doc = #doc]
+            #[inline]
+            pub fn #fname<'s>(ssa: &'s ::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::option::Option<&'s ::mliruno::context::Attribute<'static>> {
+                let o = ssa.op(op).data();
+                if &**o.name() != #name {
+                    return ::core::option::Option::None;
+                }
+                o.prop_at(#k).map(|__a| ssa.interners().legacy_attr(__a))
+            }
+        });
     }
     if fns.is_empty() {
         return TokenStream::new();

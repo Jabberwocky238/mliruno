@@ -8,7 +8,7 @@ use mlircontext::{Attribute, IdSet, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
-use super::layout::{gep_offset, DataLayout};
+use super::layout::{gep_offset_of, DataLayout};
 use crate::consts::ConstQuery;
 
 /// 一处用处的用法
@@ -148,8 +148,7 @@ pub(crate) fn uses_of(ssa: &SsaCfg<'_>, p: ValueId, l: &dyn DataLayout) -> Vec<P
         for u in ssa.value(v).uses() {
             let kind = kind_of(ssa, u.op, v);
             if let UseKind::Gep = kind {
-                let g = ssa.op(u.op).get::<llvm::GEPOp>().expect("Gep 用法");
-                let d = off.and_then(|o| o.checked_add(gep_offset(ssa, &g, l)?));
+                let d = off.and_then(|o| o.checked_add(gep_offset_of(ssa, u.op, l)?));
                 work.push((ssa.op(u.op).result(0), d));
             }
             out.push(PtrUse { op: u.op, ptr: v, off, kind });
