@@ -1673,9 +1673,7 @@ impl<'a> Rule<'a> for ICmpSubZero {
         if r.res.scalar_int_width() != Some(1) {
             return false;
         }
-        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
-        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
-        if select_split_stuck(rw, r, w) {
+        if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
             return false;
         }
         let cb = rw.ssa().const_u64(r.rhs);
@@ -1709,9 +1707,7 @@ impl<'a> Rule<'a> for ICmpAllocaNonZero {
         if r.res.scalar_int_width() != Some(1) {
             return false;
         }
-        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
-        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
-        if select_split_stuck(rw, r, w) {
+        if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
             return false;
         }
         let cb = rw.ssa().const_u64(r.rhs);
@@ -1741,10 +1737,6 @@ impl<'a> Rule<'a> for ICmpCanonicalizeConst {
             return false;
         }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
-        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
-        if select_split_stuck(rw, r, w) {
-            return false;
-        }
         let cb = rw.ssa().const_u64(r.rhs);
         // 比较常量的规范化（同 LLVM InstCombine）：hex BytesToHexChars::next 里 `(x + 1) ≤u 0 && zext(x + 1) == 0` 两个比较都是
         // `x == -1`，选指令出 add + cmp + ccmp 三条（LLVM 一条 cmn）
@@ -1793,9 +1785,7 @@ impl<'a> Rule<'a> for ICmpZero {
         if r.res.scalar_int_width() != Some(1) {
             return false;
         }
-        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
-        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
-        if select_split_stuck(rw, r, w) {
+        if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
             return false;
         }
         let cb = rw.ssa().const_u64(r.rhs);
@@ -1843,11 +1833,6 @@ fn select_arms(rw: &Rewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> Option<(llvm:
     Some((sel, ka, kb))
 }
 
-/// [`ICmpSelectSplit`] 半匹配：进入条件成立、只有一臂已知、select 的条件却不是 icmp——原 if 链在这里整条为假
-/// （之后的 SubZero / AllocaNonZero / CanonicalizeConst / Zero 都不试）
-fn select_split_stuck(rw: &Rewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> bool {
-    select_arms(rw, r, w).is_some_and(|(sel, ka, kb)| ka.is_some() != kb.is_some() && rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>().is_none())
-}
 
 /// llvm.select
 struct Select {
