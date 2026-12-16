@@ -250,6 +250,8 @@ impl Machine {
             None => pm,
         };
         let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
+        // 试验中（MLIRUNO_EXP_CLOAD，默认关）：小 memcpy 变成读写以后，常量全局量常量偏移处的读折成常量（serde_json 写 `"` / `null`）
+        let pm = if std::env::var_os("MLIRUNO_EXP_CLOAD").is_some() { pm.add(ConstantCopyElim::loads_only()) } else { pm };
         // 试验中（MLIRUNO_EXP_JT2）：SROA / mem2reg 把栈上的枚举拆成块参数以后再穿透一次（同 LLVM 跑两遍 JumpThreading）：
         // HashMap::entry 的 RustcEntry 合流后按判别值再分 Occupied / Vacant，前一次穿透时它还在栈上
         // 试验中（MLIRUNO_EXP_FA2）：再推一次指针参数不被捕获——前一次（内联之后）闭包环境还在栈上，参数存进去算捕获，
