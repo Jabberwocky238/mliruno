@@ -1138,8 +1138,9 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 完成：S0–S2（驻留表、`SsaCfg` 共享、存储改 `Ty`）、S3a（`from_op` 取代 `TryFrom`）。
   - 完成 S3b：全部方言的 op 结果字段改 `Ty`（2026-12-16 01:38，2bc5d5857）。
   - 完成 S3c：带 `Materialize` 的 14 个常量类 op 的字段与 `materialize` 改收 `Ty`（4c3f21295、17923c1f7、1f82e295f、cd4487b32）；op 宏删掉结果字段存 `Type` 的分支，写 `Type` 直接报错（3652ccb7f）。
-  - 待做 S3d（不挡 S4）：删 `ResultTy::Type`。`Op::state()` 多收一个驻留表参数，`Reg` 当场驻留出 `Ty`（约 400 处调用，73；不预置寄存器编号——`Context` 漏带预置表会在运行时崩，机器类型名写进 mlircontext 又越层）；之后按名字建 op 的接口（`OperationState::result(Type)`）改收 `Ty`（6e0c4d）。
-  - 待做：S4 pass 层不再深拷贝、结构化比较类型（U6、U7 归 0）：先 `behaviors` + mlirformat（约 360 处），再 `conversions` + `transforms` + `dialects`（约 435 处），都归 6e0c4d；S5 属性驻留；S6 op 名改按编号比（`is::<T>()` 比编号，删 `Operation.name`）；S7 剩余 `Str<'a>` → `Sym`，删 `'a`。
+  - 完成 S3d：`Op::state(itn)` 当场驻留，`Reg` 直接出 `Ty`（e9e318aa6、434578de7，73）；按名字建 op 只收 `Ty`，`ResultTy` 删除（d68e127b0、1c3bf81a5，6e0c4d）。S3 全部完成（2026-12-16）。
+  - 进行中 S4（6e0c4d）：pass 层不再深拷贝、结构化比较类型。门槛 U6a 302→180、U6b 338→130、U7 155→84（2026-12-16 03:50）；剩下多是要存起来的类型（结构体字段、`Vec<Type>`、返回值），逐处改存句柄；方言约束里传 `&Type` 的二十多处最后单独定。
+  - 待做：S5 属性驻留；S6 op 名改按编号比（`is::<T>()` 比编号，删 `Operation.name`）；S7 剩余 `Str<'a>` → `Sym`，删 `'a`。
   - S4 规矩：
     - 比较类型只许比句柄 `ValueRef::ty_id()`（U7 的正则继续抓 `.ty() ==`）；`ty() -> &Type` 只用来看结构，只借用。
     - 建 op、改类型、加块参数都传句柄；不再新增 `.ty().clone()`。
