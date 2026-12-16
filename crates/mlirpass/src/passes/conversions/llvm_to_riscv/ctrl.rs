@@ -204,8 +204,8 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                 parts.push(vals[at..at + cs.len()].to_vec());
                 at += cs.len();
             }
-            let ty = rw.ssa().value(rw.ssa().op(op).result(0)).ty().clone().into_static();
-            let Some(v) = agg::assemble(rw, op, &ty, &leaves, &parts) else { return false };
+            let ty = rw.ty_of(rw.ssa().op(op).result(0));
+            let Some(v) = agg::assemble(rw, op, ty, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
         } else if is_wide {
             Cast::replace_many(rw, op, &vals);
@@ -238,8 +238,8 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, ty:
             parts.push(xs);
         }
     }
-    let res_ty = rw.ssa().value(rw.ssa().op(op).result(0)).ty().clone().into_static();
-    let Some(v) = agg::assemble(rw, op, &res_ty, &leaves, &parts) else { return false };
+    let res_ty = rw.ty_of(rw.ssa().op(op).result(0));
+    let Some(v) = agg::assemble(rw, op, res_ty, &leaves, &parts) else { return false };
     rw.replace(op, &[v]);
     true
 }
@@ -558,8 +558,8 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 parts.push(vals[at..at + cs.len()].to_vec());
                 at += cs.len();
             }
-            let ty = rw.ssa().value(rw.ssa().op(op).result(0)).ty().clone().into_static();
-            let Some(v) = agg::assemble(rw, normal_first, &ty, &leaves, &parts) else { return false };
+            let ty = rw.ty_of(rw.ssa().op(op).result(0));
+            let Some(v) = agg::assemble(rw, normal_first, ty, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
         } else if is_wide {
             Cast::replace_many(rw, op, &vals);

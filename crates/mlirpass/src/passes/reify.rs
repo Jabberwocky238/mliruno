@@ -58,7 +58,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
 
     /// `v` 的第 `d` 维：静态的取常量，动态的建 `tensor.dim` / `memref.dim`（上游 `createOrFoldDimOp`）
     fn size_of(&mut self, v: ValueId, d: usize) -> Option<Ofr> {
-        let ty = self.ap.rw().ssa().value(v).ty().clone().into_static();
+        let ty = self.ap.rw().ty_of(v);
         let k = *ty.dims()?.get(d)?;
         if k != DYNAMIC {
             return Some(Ofr::C(k));
@@ -74,7 +74,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         }
         let index = self.value(Ofr::C(d as i64));
         let before = self.ap.before();
-        Some(Ofr::V(if MemRefType::try_from(&ty).is_ok() {
+        Some(Ofr::V(if MemRefType::try_from(ty).is_ok() {
             self.rw().create_value(&memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
         } else {
             self.rw().create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)

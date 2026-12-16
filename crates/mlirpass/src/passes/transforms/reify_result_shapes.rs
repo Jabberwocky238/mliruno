@@ -32,14 +32,14 @@ impl Pass for ReifyResultShapes {
         for o in ops {
             let r = rw.ssa().op(o).result(0);
             let old_id = rw.ssa().value(r).ty_id();
-            let old = rw.ssa().value(r).ty().owned();
+            let old = rw.ty_of(r);
             let Some(dims) = old.dims() else { continue };
             let Some(shape) = Reifier::new(&mut rw, o).shape(r) else { continue };
             let new_dims: Vec<i64> = shape.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect();
             if new_dims == dims {
                 continue;
             }
-            let Type::Shaped(s) = &old else { continue };
+            let Type::Shaped(s) = old else { continue };
             let Type::Shaped(t) = Type::tensor(&new_dims, (*s.elem).clone()) else { continue };
             let new_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { extras: s.extras.clone(), ..*t }));
             let n = rw.clone(o, &mut Mapping::default(), At::Before(o));

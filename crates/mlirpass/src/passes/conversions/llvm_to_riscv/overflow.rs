@@ -190,8 +190,8 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
 
     fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
-        let ty = rw.ssa().value(r.operand0).ty().clone();
-        if wide::<X>(&ty).is_none() {
+        let ty = rw.ty_of(r.operand0);
+        if wide::<X>(ty).is_none() {
             return false;
         }
         let res = rw.ssa().op(op).result(0);

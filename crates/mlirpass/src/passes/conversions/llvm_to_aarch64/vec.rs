@@ -889,14 +889,14 @@ impl<T> VCvt<T> {
 }
 
 fn convert(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cvt, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
-    let src = rw.ssa().value(arg).ty().clone();
+    let src = rw.ty_of(arg);
     let to_float = matches!(k, Cvt::SToF | Cvt::UToF);
     // 浮点一边是整向量（道宽 `w`）；整数一边可以是道更窄的短向量（同道数），先逐级加宽 / 转换后逐级截断（同 LLVM：u32 → f64 是 ushll + ucvtf）
     let (w, int_lane) = if to_float {
-        let (Some((l, n)), Some((w, true))) = (int_lanes(&src), lanes(res)) else { return false };
+        let (Some((l, n)), Some((w, true))) = (int_lanes(src), lanes(res)) else { return false };
         (w, (l <= w && n == count(w)).then_some(l))
     } else {
-        let (Some((w, true)), Some((l, n))) = (lanes(&src), int_lanes(res)) else { return false };
+        let (Some((w, true)), Some((l, n))) = (lanes(src), int_lanes(res)) else { return false };
         (w, (l <= w && n == count(w)).then_some(l))
     };
     let Some(l) = int_lane else { return false };
@@ -976,9 +976,9 @@ impl<T> VExtMask<T> {
 }
 
 fn ext_mask(rw: &mut Rewriter<'_, '_>, op: OpId, zero: bool, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
-    let from = rw.ssa().value(arg).ty().clone();
+    let from = rw.ty_of(arg);
     let Some((lane, false)) = lanes(res) else { return false };
-    if !is_mask(&from) || lanes(&from) != Some((lane, false)) {
+    if !is_mask(from) || lanes(from) != Some((lane, false)) {
         return false;
     }
     let mut e = Emit::new(rw, op, x);
@@ -1020,8 +1020,8 @@ impl<'a> Rule<'a> for VBitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.arg).ty().clone();
-        if lanes(&ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(&ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
+        let ty = rw.ty_of(r.arg);
+        if lanes(ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let mut e = Emit::new(rw, op, self.x);
@@ -1041,21 +1041,21 @@ impl<'a> Rule<'a> for VBitcastShort {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.arg).ty().clone();
+        let ty = rw.ty_of(r.arg);
         let short = |t: &Type<'_>| matches!(Class::of(t), Some(Class::V { bits: 64, .. })) && !is_mask(t);
         let in_d = |t: &Type<'_>| short(t) || matches!(t, Type::Float(mlircontext::FloatKind::F64));
         let i64_ = |t: &Type<'_>| matches!(t, Type::Integer { width: 64, .. });
-        if !(short(&ty) || short(rw.ssa().interners().legacy_type(r.res))) {
+        if !(short(ty) || short(rw.ssa().interners().legacy_type(r.res))) {
             return false;
         }
         let res = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::new(rw, op, self.x);
         let Some(a) = e.get(r.arg) else { return false };
-        let v = if in_d(&ty) && in_d(&res) {
+        let v = if in_d(ty) && in_d(&res) {
             a
-        } else if short(&ty) && i64_(&res) {
+        } else if short(ty) && i64_(&res) {
             e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D })
-        } else if i64_(&ty) && short(&res) {
+        } else if i64_(ty) && short(&res) {
             e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true })
         } else {
             return false;
@@ -1075,13 +1075,13 @@ impl<'a> Rule<'a> for VBitcastWide {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.arg).ty().clone();
+        let ty = rw.ty_of(r.arg);
         let i128_ = |t: &Type<'_>| matches!(t, Type::Integer { width: 128, .. });
         let v128 = |t: &Type<'_>| matches!(Class::of(t), Some(Class::V { bits: 128, .. })) && !is_mask(t);
         let res = rw.ssa().interners().legacy_type(r.res).clone();
         let res_ty = rw.ssa().interners().legacy_type(r.res).clone();
         let mut e = Emit::new(rw, op, self.x);
-        if i128_(&ty) && v128(&res) {
+        if i128_(ty) && v128(&res) {
             let Some(p) = e.parts(r.arg) else { return false };
             let [lo, hi] = p[..] else { return false };
             // `fmov d, x` 把低 64 位放进去、高位清零，再插高 64 位
@@ -1090,7 +1090,7 @@ impl<'a> Rule<'a> for VBitcastWide {
             Cast::replace(e.rw, op, &[b]);
             return true;
         }
-        if v128(&ty) && i128_(&res_ty) {
+        if v128(ty) && i128_(&res_ty) {
             let Some(a) = e.get(r.arg) else { return false };
             let lo = extract(&mut e, a, 64, false, false, 0);
             let hi = extract(&mut e, a, 64, false, false, 1);
@@ -1179,12 +1179,12 @@ impl<'a> Rule<'a> for VExtract {
     type Root = llvm::ExtractElementOp;
 
     fn rewrite(&self, r: &llvm::ExtractElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.vector).ty().clone();
-        let Some((lane, float)) = lanes(&ty) else { return false };
+        let ty = rw.ty_of(r.vector);
+        let Some((lane, float)) = lanes(ty) else { return false };
         let mut e = Emit::new(rw, op, self.x);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
         let Some(v) = e.get(r.vector) else { return false };
-        let x = extract(&mut e, v, lane, float, is_mask(&ty), i);
+        let x = extract(&mut e, v, lane, float, is_mask(ty), i);
         Cast::replace(e.rw, op, &[x]);
         true
     }
@@ -1290,9 +1290,9 @@ impl<'a> Rule<'a> for VShuffle {
     type Root = llvm::ShuffleVectorOp;
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src = rw.ssa().value(r.v1).ty().clone();
+        let src = rw.ty_of(r.v1);
         let Some((lane, float)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
-        if lanes(&src) != Some((lane, float)) || is_mask(&src) != is_mask(rw.ssa().interners().legacy_type(r.res)) {
+        if lanes(src) != Some((lane, float)) || is_mask(src) != is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -1382,9 +1382,9 @@ impl<'a> Rule<'a> for VShuffleSpecial {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src = rw.ssa().value(r.v1).ty().clone();
+        let src = rw.ty_of(r.v1);
         let Some((lane, false)) = lanes(rw.ssa().interners().legacy_type(r.res)) else { return false };
-        if lanes(&src) != Some((lane, false)) || is_mask(&src) {
+        if lanes(src) != Some((lane, false)) || is_mask(src) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -2061,9 +2061,9 @@ enum Red {
 /// k 从 8 字节减半到一道宽，最后取第 0 道（同 LLVM 对没有 `addv` 一类指令的道宽的展开）。
 /// `i1` 向量只做与 / 或 / 异或（各道全 0 / 全 1，结果取最低位）
 fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId, x: IselExp) -> bool {
-    let ty = rw.ssa().value(v).ty().clone();
-    let Some((lane, false)) = lanes(&ty) else { return false };
-    let mask = is_mask(&ty);
+    let ty = rw.ty_of(v);
+    let Some((lane, false)) = lanes(ty) else { return false };
+    let mask = is_mask(ty);
     if mask && !matches!(k, Red::Int(IBin::And | IBin::Or | IBin::Xor)) {
         return false;
     }
@@ -2238,8 +2238,8 @@ fn int_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
 
 /// `zext` / `sext`（道数不变、道加宽，源是短向量）：逐级 `ushll` / `sshll`
 fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
-    let from = rw.ssa().value(arg).ty().clone();
-    let (Some((l, n)), Some((r, m))) = (short_lanes(&from), int_lanes(res)) else { return false };
+    let from = rw.ty_of(arg);
+    let (Some((l, n)), Some((r, m))) = (short_lanes(from), int_lanes(res)) else { return false };
     if n != m || r <= l {
         return false;
     }
@@ -2290,8 +2290,8 @@ impl<'a> Rule<'a> for VTruncShort {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let from = rw.ssa().value(r.arg).ty().clone();
-        let (Some((l, n)), Some((t, m))) = (int_lanes(&from), short_lanes(rw.ssa().interners().legacy_type(r.res))) else { return false };
+        let from = rw.ty_of(r.arg);
+        let (Some((l, n)), Some((t, m))) = (int_lanes(from), short_lanes(rw.ssa().interners().legacy_type(r.res))) else { return false };
         if n != m || t >= l {
             return false;
         }
@@ -2337,9 +2337,9 @@ impl<'a> Rule<'a> for VConcat {
     type Root = llvm::ShuffleVectorOp;
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src = rw.ssa().value(r.v1).ty().clone();
-        let (Some(Class::V { lane, float, bits: 64 }), Some(Class::V { lane: rl, float: rf, bits: 128 })) = (Class::of(&src), Class::of(rw.ssa().interners().legacy_type(r.res))) else { return false };
-        if lane != rl || float != rf || is_mask(&src) {
+        let src = rw.ty_of(r.v1);
+        let (Some(Class::V { lane, float, bits: 64 }), Some(Class::V { lane: rl, float: rf, bits: 128 })) = (Class::of(src), Class::of(rw.ssa().interners().legacy_type(r.res))) else { return false };
+        if lane != rl || float != rf || is_mask(src) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -2365,9 +2365,9 @@ impl<'a> Rule<'a> for VShuffleHalf {
     type Root = llvm::ShuffleVectorOp;
 
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src = rw.ssa().value(r.v1).ty().clone();
-        let (Some(Class::V { lane, float, bits: 128 }), Some(Class::V { lane: rl, float: rf, bits: 64 })) = (Class::of(&src), Class::of(rw.ssa().interners().legacy_type(r.res))) else { return false };
-        if lane != rl || float != rf || is_mask(&src) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
+        let src = rw.ty_of(r.v1);
+        let (Some(Class::V { lane, float, bits: 128 }), Some(Class::V { lane: rl, float: rf, bits: 64 })) = (Class::of(src), Class::of(rw.ssa().interners().legacy_type(r.res))) else { return false };
+        if lane != rl || float != rf || is_mask(src) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let Some(mask) = shuffle_mask(&r.mask) else { return false };
@@ -2410,8 +2410,8 @@ impl<'a> Rule<'a> for VFpExt {
     type Root = llvm::FPExtOp;
 
     fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let from = rw.ssa().value(r.arg).ty().clone();
-        let ok = matches!(Class::of(&from), Some(Class::V { lane: 32, float: true, bits: 64 })) && matches!(Class::of(rw.ssa().interners().legacy_type(r.res)), Some(Class::V { lane: 64, float: true, bits: 128 }));
+        let from = rw.ty_of(r.arg);
+        let ok = matches!(Class::of(from), Some(Class::V { lane: 32, float: true, bits: 64 })) && matches!(Class::of(rw.ssa().interners().legacy_type(r.res)), Some(Class::V { lane: 64, float: true, bits: 128 }));
         if !ok {
             return false;
         }
@@ -2432,8 +2432,8 @@ impl<'a> Rule<'a> for VFpTrunc {
     type Root = llvm::FPTruncOp;
 
     fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let from = rw.ssa().value(r.arg).ty().clone();
-        let ok = matches!(Class::of(&from), Some(Class::V { lane: 64, float: true, bits: 128 })) && matches!(Class::of(rw.ssa().interners().legacy_type(r.res)), Some(Class::V { lane: 32, float: true, bits: 64 }));
+        let from = rw.ty_of(r.arg);
+        let ok = matches!(Class::of(from), Some(Class::V { lane: 64, float: true, bits: 128 })) && matches!(Class::of(rw.ssa().interners().legacy_type(r.res)), Some(Class::V { lane: 32, float: true, bits: 64 }));
         if !ok {
             return false;
         }

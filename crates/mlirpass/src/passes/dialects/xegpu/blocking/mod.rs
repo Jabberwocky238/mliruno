@@ -288,13 +288,13 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
         let whole = match st.wholes.iter().find(|(x, _)| *x == v) {
             Some(&(_, w)) => w,
             None => {
-                let full = rw.ssa().value(v).ty().owned();
+                let full = rw.ty_of(v);
                 let at = match rw.ssa().value(v).def() {
                     Def::Result(d, _) => At::Before(d),
                     Def::Arg(b, _) => At::Start(b),
                     Def::Forward => continue,
                 };
-                let Some((w, z)) = unroll::assemble(rw, pieces, &full, t, at) else { continue };
+                let Some((w, z)) = unroll::assemble(rw, pieces, full, t, at) else { continue };
                 zeros.push(z);
                 w
             }

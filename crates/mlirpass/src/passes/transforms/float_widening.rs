@@ -163,8 +163,8 @@ impl Widening {
             let mut at = At::After(new);
             for (&old, &n) in olds.iter().zip(&news) {
                 let old_ty_id = rw.ssa().value(old).ty_id();
-                let old_ty = rw.ssa().value(old).ty().clone().into_static();
-                let Some(to) = self.convert(&old_ty) else {
+                let old_ty = rw.ty_of(old);
+                let Some(to) = self.convert(old_ty) else {
                     repl.push(n);
                     continue;
                 };

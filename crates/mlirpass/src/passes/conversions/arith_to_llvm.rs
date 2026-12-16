@@ -92,12 +92,12 @@ fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, 
 
 /// 一元转换 op 的操作数转好类型，连同转换后的源类型、目标类型
 fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>, op: OpId) -> Option<(ValueId, Type<'static>, Type<'static>)> {
-    let in_ty = rw.ssa().value(input).ty().clone();
-    if !t.direct(out) || !t.direct(&in_ty) {
+    let in_ty = rw.ty_of(input);
+    if !t.direct(out) || !t.direct(in_ty) {
         return None;
     }
     let v = Cast::operand(rw, t, input, op);
-    Some((v, t.convert(&in_ty), t.convert(out)))
+    Some((v, t.convert(in_ty), t.convert(out)))
 }
 
 fn fastmath(a: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
@@ -904,8 +904,8 @@ impl<'a> Rule<'a> for CmpI {
         }
         use arith::CmpIPredicate as A;
         use llvm::ICmpPredicate as L;
-        let ty = rw.ssa().value(r.lhs).ty().clone();
-        let Some((lhs, rhs, _)) = binary(rw, &self.0, r.lhs, r.rhs, &ty, op) else { return false };
+        let ty = rw.ty_of(r.lhs);
+        let Some((lhs, rhs, _)) = binary(rw, &self.0, r.lhs, r.rhs, ty, op) else { return false };
         let predicate = match r.predicate {
             A::eq => L::Eq,
             A::ne => L::Ne,
@@ -937,8 +937,8 @@ impl<'a> Rule<'a> for CmpF {
         }
         use arith::CmpFPredicate as A;
         use llvm::FCmpPredicate as L;
-        let ty = rw.ssa().value(r.lhs).ty().clone();
-        let Some((lhs, rhs, _)) = binary(rw, &self.0, r.lhs, r.rhs, &ty, op) else { return false };
+        let ty = rw.ty_of(r.lhs);
+        let Some((lhs, rhs, _)) = binary(rw, &self.0, r.lhs, r.rhs, ty, op) else { return false };
         let predicate = match r.predicate {
             A::AlwaysFalse => L::False,
             A::oeq => L::Oeq,

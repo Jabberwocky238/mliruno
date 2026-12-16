@@ -70,7 +70,7 @@ impl<'a> Rule<'a> for FoldStaticZeroPadding {
         if !all_zero(rw, &mixed(&r.static_low, &r.low)) || !all_zero(rw, &mixed(&r.static_high, &r.high)) || r.nofold {
             return false;
         }
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -104,16 +104,16 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
 
     fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
-        let src_ty = rw.ssa().value(c.source).ty().clone().into_static();
-        if !preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
+        let src_ty = rw.ty_of(c.source);
+        if !preserves_static_information(rw.ssa().interners().legacy_type(c.dest), src_ty) {
             return false;
         }
-        let (Some(src), Some(res), Some(low), Some(high)) = (tensor_shape(&src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), r.static_low.ints(), r.static_high.ints()) else {
+        let (Some(src), Some(res), Some(low), Some(high)) = (tensor_shape(src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), r.static_low.ints(), r.static_high.ints()) else {
             return false;
         };
         let Some(shape) = infer_pad_shape(&src, &low, &high, &res) else { return false };
         let ty = Type::tensor(&shape, src_ty.element_type().clone());
-        if ty == rw.ssa().interners().legacy_type(r.result).clone() {
+        if ty == *rw.ssa().interners().legacy_type(r.result) {
             rw.set_operand(op, 0, c.source);
             return true;
         }
@@ -121,7 +121,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
         let nr = rw.ssa().op(n).region(0);
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).result(0);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -316,7 +316,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
         let nr = rw.ssa().op(n).region(0);
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).result(0);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true

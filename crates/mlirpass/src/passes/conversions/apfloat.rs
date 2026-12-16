@@ -272,17 +272,17 @@ impl Lower<'_, '_, '_> {
                 self.from_bits(r, res)
             }
             Kind::Convert => {
-                let in_ty = self.rw.ssa().value(xs[0]).ty().owned();
+                let in_ty = self.rw.ty_of(xs[0]);
                 let b = self.bits(xs[0]);
-                let si = self.sem(&in_ty);
+                let si = self.sem(in_ty);
                 let so = self.sem(res);
                 let r = self.call("_mlir_apfloat_convert", vec![si, so, b], int(64));
                 self.from_bits(r, res)
             }
             Kind::ToInt(unsigned) => {
-                let in_ty = self.rw.ssa().value(xs[0]).ty().owned();
+                let in_ty = self.rw.ty_of(xs[0]);
                 let b = self.bits(xs[0]);
-                let si = self.sem(&in_ty);
+                let si = self.sem(in_ty);
                 let w = self.constant(i64::from(res.bit_width().unwrap_or(64)), int(32));
                 let u = self.constant(i64::from(*unsigned), int(1));
                 let r = self.call("_mlir_apfloat_convert_to_int", vec![si, w, u, b], int(64));
@@ -308,17 +308,17 @@ impl Lower<'_, '_, '_> {
                 self.from_bits(r, res)
             }
             Kind::Compare(pred) => {
-                let ty = self.rw.ssa().value(xs[0]).ty().owned();
+                let ty = self.rw.ty_of(xs[0]);
                 let l = self.bits(xs[0]);
                 let r = self.bits(xs[1]);
-                let s = self.sem(&ty);
+                let s = self.sem(ty);
                 let c = self.call("_mlir_apfloat_compare", vec![s, l, r], int(8));
                 self.compare(*pred, c)
             }
             Kind::Is(name) => {
-                let ty = self.rw.ssa().value(xs[0]).ty().owned();
+                let ty = self.rw.ty_of(xs[0]);
                 let b = self.bits(xs[0]);
-                let s = self.sem(&ty);
+                let s = self.sem(ty);
                 self.call(&alloc::format!("_mlir_apfloat_is{name}"), vec![s, b], Type::I1)
             }
         }

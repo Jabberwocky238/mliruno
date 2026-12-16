@@ -76,8 +76,8 @@ fn flat_type(src: &Type<'_>, size: i64, offset: i64) -> Type<'static> {
 
 /// 源 memref 展平成一维、下标线性化（上游 `getFlattenMemrefAndOffset`）：给出（一维 memref，线性下标）
 fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId]) -> Option<(ValueId, ValueId)> {
-    let ty = rw.ssa().value(src).ty().owned();
-    let (strides, offset) = MemRefCast::strides_offset(&ty)?;
+    let ty = rw.ty_of(src);
+    let (strides, offset) = MemRefCast::strides_offset(ty)?;
     let shape = ty.dims()?;
     let rank = shape.len();
     let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
@@ -105,7 +105,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let size = b.max(&AffineMap { dims: 0, syms, results: products }, &vals);
     let off = b.apply(&AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0).floor_div(AffineExpr::Const(1))] }, &[off]);
     let static_of = |x: Ofr| if let Ofr::C(k) = x { k } else { DYNAMIC };
-    let flat_ty = flat_type(&ty, static_of(size), static_of(off));
+    let flat_ty = flat_type(ty, static_of(size), static_of(off));
     let (offsets, static_offsets) = Ofr::split(&[off]);
     let (sizes, static_sizes) = Ofr::split(&[size]);
     let h5 = b.rw().ssa().interners().legacy_ty(&flat_ty);

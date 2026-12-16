@@ -126,14 +126,14 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let elem = |t: &Type<'static>| t.shaped().map_or_else(|| t.clone(), |s| (*s.elem).clone());
     let mut map = Mapping::new();
     for &v in &operands {
-        let t = mlircontext::IntoStatic::into_static(rw.ssa().value(v).ty().clone());
-        let h_ty = rw.ssa().interners().legacy_ty(&elem(&t));
+        let t = rw.ty_of(v);
+        let h_ty = rw.ssa().interners().legacy_ty(&elem(t));
         let a = rw.add_arg(b, h_ty);
         map.map_value(v, a);
     }
     for &v in &outputs {
-        let t = mlircontext::IntoStatic::into_static(rw.ssa().value(v).ty().clone());
-        let h_ty = rw.ssa().interners().legacy_ty(&elem(&t));
+        let t = rw.ty_of(v);
+        let h_ty = rw.ssa().interners().legacy_ty(&elem(t));
         rw.add_arg(b, h_ty);
     }
     let s = rw.clone(o, &mut map, At::End(b));

@@ -381,11 +381,11 @@ impl<'a, A: Abi> Rule<'a> for Return<A> {
         match r.arg[..] {
             [] => {}
             [v] => {
-                let ty = e.rw.ssa().value(v).ty().clone();
-                let (cs, fields) = match Class::parts(&ty) {
+                let ty = e.rw.ty_of(v);
+                let (cs, fields) = match Class::parts(ty) {
                     Some(cs) => (cs, alloc::vec![v]),
                     None => {
-                        let Some(groups) = struct_parts(&ty) else { return false };
+                        let Some(groups) = struct_parts(ty) else { return false };
                         let Some(fields) = struct_fields(e.rw, v, groups.len()) else { return false };
                         (groups.concat(), fields)
                     }

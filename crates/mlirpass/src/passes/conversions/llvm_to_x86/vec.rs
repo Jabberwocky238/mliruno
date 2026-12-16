@@ -804,13 +804,13 @@ impl<'a> Rule<'a> for VBitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.arg).ty().clone();
-        if is_mask(&ty)
+        let ty = rw.ty_of(r.arg);
+        if is_mask(ty)
             && let Type::Integer { width, .. } = *rw.ssa().interners().legacy_type(r.res)
         {
             return mask_bits(rw, op, r.arg, width);
         }
-        if lanes(&ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(&ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
+        if lanes(ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
         let mut e = Emit::new(rw, op);
@@ -1078,12 +1078,12 @@ impl<'a> Rule<'a> for VExtract {
     type Root = llvm::ExtractElementOp;
 
     fn rewrite(&self, r: &llvm::ExtractElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.vector).ty().clone();
-        let Some((lane, float)) = lanes(&ty) else { return false };
+        let ty = rw.ty_of(r.vector);
+        let Some((lane, float)) = lanes(ty) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
         let Some(v) = e.get(r.vector) else { return false };
-        let x = extract(&mut e, v, lane, float, is_mask(&ty), i);
+        let x = extract(&mut e, v, lane, float, is_mask(ty), i);
         Cast::replace(e.rw, op, &[x]);
         true
     }
@@ -1286,8 +1286,8 @@ fn narrow(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32) -> Option<Va
 
 /// `zext` / `sext`（道数不变、道加宽，源是短向量）
 fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    let from = rw.ssa().value(arg).ty().clone();
-    let (Some((l, n)), Some((r, m))) = (short_lanes(&from), int_lanes(res)) else { return false };
+    let from = rw.ty_of(arg);
+    let (Some((l, n)), Some((r, m))) = (short_lanes(from), int_lanes(res)) else { return false };
     if n != m || r <= l {
         return false;
     }
@@ -1335,8 +1335,8 @@ impl<'a> Rule<'a> for VTruncShort {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let from = rw.ssa().value(r.arg).ty().clone();
-        let (Some((l, n)), Some((t, m))) = (int_lanes(&from), short_lanes(rw.ssa().interners().legacy_type(r.res))) else { return false };
+        let from = rw.ty_of(r.arg);
+        let (Some((l, n)), Some((t, m))) = (int_lanes(from), short_lanes(rw.ssa().interners().legacy_type(r.res))) else { return false };
         if n != m || t >= l {
             return false;
         }
@@ -1359,9 +1359,9 @@ enum Red {
 /// 16 / 8 位一步在 32 / 16 位单元里逻辑右移），与自身合并，最后取第 0 道（同 LLVM 的 SSE2 展开）。
 /// `i8` 乘、`i64` 最值没有指令，不做；`i1` 向量只做与 / 或 / 异或
 fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId) -> bool {
-    let ty = rw.ssa().value(v).ty().clone();
-    let Some((lane, false)) = lanes(&ty) else { return false };
-    let mask = is_mask(&ty);
+    let ty = rw.ty_of(v);
+    let Some((lane, false)) = lanes(ty) else { return false };
+    let mask = is_mask(ty);
     match k {
         Red::Int(IBin::Mul) if lane == 8 || mask => return false,
         Red::MinMax { .. } if lane == 64 || mask => return false,

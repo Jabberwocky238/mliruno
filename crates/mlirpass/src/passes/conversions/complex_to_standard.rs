@@ -360,8 +360,8 @@ impl<'a> Rule<'a> for Abs {
     type Root = complex::AbsOp;
 
     fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let real = e.re(r.complex);
         let imag = e.im(r.complex);
@@ -404,8 +404,8 @@ impl<'a> Rule<'a> for Atan2 {
 
 /// `eq` / `neq`：实部、虚部各比较，再合（`eq` 用与、`neq` 用或）
 fn compare(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, eq: bool) -> bool {
-    let ty = rw.ssa().value(lhs).ty().clone();
-    let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+    let ty = rw.ty_of(lhs);
+    let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let none = Fm::default();
     let real_lhs = e.re(lhs);
     let imag_lhs = e.im(lhs);
@@ -440,8 +440,8 @@ impl<'a> Rule<'a> for NotEqual {
 
 /// `add` / `sub`：实部、虚部各算
 fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastmath: &Option<Attribute<'_>>, add: bool) -> bool {
-    let ty = rw.ssa().value(lhs).ty().clone().into_static();
-    let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+    let ty = rw.ty_of(lhs);
+    let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
     let real_lhs = e.re(lhs);
     let real_rhs = e.re(rhs);
@@ -449,7 +449,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, fastm
     let imag_lhs = e.im(lhs);
     let imag_rhs = e.im(rhs);
     let imag = if add { e.addf(imag_lhs, imag_rhs, &fm) } else { e.subf(imag_lhs, imag_rhs, &fm) };
-    e.done_create(&ty, real, imag)
+    e.done_create(ty, real, imag)
 }
 
 struct Add;
@@ -474,8 +474,8 @@ impl<'a> Rule<'a> for Sub {
 
 /// `sin` / `cos`：`t = exp(y)`，用 `0.5·t`、`0.5/t`、`sin x`、`cos x` 组合
 fn trigonometric(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<Attribute<'_>>, is_cos: bool) -> bool {
-    let ty = rw.ssa().value(c).ty().clone().into_static();
-    let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+    let ty = rw.ty_of(c);
+    let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
     let real = e.re(c);
     let imag = e.im(c);
@@ -496,7 +496,7 @@ fn trigonometric(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Opt
         let diff = e.subf(scaled, reciprocal, &fm);
         (re, e.mulf(diff, cos, &fm))
     };
-    e.done_create(&ty, re, im)
+    e.done_create(ty, re, im)
 }
 
 struct Cos;
@@ -525,8 +525,8 @@ impl<'a> Rule<'a> for Div {
     type Root = complex::DivOp;
 
     fn rewrite(&self, r: &complex::DivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.lhs).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.lhs);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let lhs_re = e.re(r.lhs);
         let lhs_im = e.im(r.lhs);
@@ -537,7 +537,7 @@ impl<'a> Rule<'a> for Div {
         } else {
             div_algebraic(&mut e, lhs_re, lhs_im, rhs_re, rhs_im, &fm)
         };
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -666,8 +666,8 @@ impl<'a> Rule<'a> for Exp {
     type Root = complex::ExpOp;
 
     fn rewrite(&self, r: &complex::ExpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let none = Fm::default();
         let x = e.re(r.complex);
@@ -691,7 +691,7 @@ impl<'a> Rule<'a> for Exp {
         let imag_overflow = e.mulf(t, exp_half, &fm);
         let imag_non_zero = e.select(exp_is_inf, imag_overflow, imag_normal);
         let im = e.select(y_is_zero, zero, imag_non_zero);
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -760,15 +760,15 @@ impl<'a> Rule<'a> for Log {
     type Root = complex::LogOp;
 
     fn rewrite(&self, r: &complex::LogOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let abs = e.c_abs(r.complex, &fm);
         let re = e.log(abs, &fm);
         let real = e.re(r.complex);
         let imag = e.im(r.complex);
         let im = e.atan2(imag, real, &fm);
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -778,8 +778,8 @@ impl<'a> Rule<'a> for Log1p {
     type Root = complex::Log1pOp;
 
     fn rewrite(&self, r: &complex::Log1pOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let real = e.re(r.complex);
         let imag = e.im(r.complex);
@@ -803,7 +803,7 @@ impl<'a> Rule<'a> for Log1p {
         let is_nan = e.cmpf(CmpFPredicate::uno, rr, rr, &f2);
         let re = e.select(is_nan, min_abs, rr);
         let im = e.atan2(imag, real_plus_one, &fm);
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -814,8 +814,8 @@ impl<'a> Rule<'a> for Mul {
     type Root = complex::MulOp;
 
     fn rewrite(&self, r: &complex::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.lhs).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.lhs);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let lhs_re = e.re(r.lhs);
         let lhs_im = e.im(r.lhs);
@@ -835,7 +835,7 @@ impl<'a> Rule<'a> for Mul {
             let re = e.subf(rr, ii, &fm);
             (re, e.addf(ir, ri, &fm))
         };
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -845,14 +845,14 @@ impl<'a> Rule<'a> for Neg {
     type Root = complex::NegOp;
 
     fn rewrite(&self, r: &complex::NegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let none = Fm::default();
         let real = e.re(r.complex);
         let imag = e.im(r.complex);
         let re = e.negf(real, &none);
         let im = e.negf(imag, &none);
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -862,12 +862,12 @@ impl<'a> Rule<'a> for Conj {
     type Root = complex::ConjOp;
 
     fn rewrite(&self, r: &complex::ConjOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let real = e.re(r.complex);
         let imag = e.im(r.complex);
         let im = e.negf(imag, &Fm::default());
-        e.done_create(&ty, real, im)
+        e.done_create(ty, real, im)
     }
 }
 
@@ -928,8 +928,8 @@ impl<'a> Rule<'a> for Sign {
     type Root = complex::SignOp;
 
     fn rewrite(&self, r: &complex::SignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let none = Fm::default();
         let real = e.re(r.complex);
@@ -941,7 +941,7 @@ impl<'a> Rule<'a> for Sign {
         let abs = e.c_abs(r.complex, &fm);
         let real_sign = e.divf(real, abs, &fm);
         let imag_sign = e.divf(imag, abs, &fm);
-        let sign = e.create(&ty, real_sign, imag_sign);
+        let sign = e.create(ty, real_sign, imag_sign);
         let res = e.select(is_zero, r.complex, sign);
         e.done(res)
     }
@@ -949,8 +949,8 @@ impl<'a> Rule<'a> for Sign {
 
 /// `tanh`；`tan(x + yi) = -i·tanh(-y + xi)`
 fn tan_tanh(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<Attribute<'_>>, is_tan: bool) -> bool {
-    let ty = rw.ssa().value(c).ty().clone().into_static();
-    let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+    let ty = rw.ty_of(c);
+    let Some(mut e) = Emit::new(rw, op, ty) else { return false };
     let fm = Fm::of(fastmath);
     let mut real = e.re(c);
     let mut imag = e.im(c);
@@ -998,7 +998,7 @@ fn tan_tanh(rw: &mut Rewriter<'_, '_>, op: OpId, c: ValueId, fastmath: &Option<A
         core::mem::swap(&mut re, &mut im);
         im = e.mulf(im, neg_one, &fm);
     }
-    e.done_create(&ty, re, im)
+    e.done_create(ty, re, im)
 }
 
 struct Tan;
@@ -1085,12 +1085,12 @@ impl<'a> Rule<'a> for Pow {
     type Root = complex::PowOp;
 
     fn rewrite(&self, r: &complex::PowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.lhs).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.lhs);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let c = e.re(r.rhs);
         let d = e.im(r.rhs);
-        let res = pow(&mut e, &ty, r.lhs, c, d, &fm);
+        let res = pow(&mut e, ty, r.lhs, c, d, &fm);
         e.done(res)
     }
 }
@@ -1120,8 +1120,8 @@ impl<'a> Rule<'a> for Rsqrt {
     type Root = complex::RsqrtOp;
 
     fn rewrite(&self, r: &complex::RsqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let zero = e.cst(0.0);
         let inf = e.cst(f64::INFINITY);
@@ -1156,7 +1156,7 @@ impl<'a> Rule<'a> for Rsqrt {
         let is_zero = e.andi(real_zero, imag_zero);
         let re = e.select(is_zero, inf, re);
         let im = e.select(is_zero, nan, im);
-        e.done_create(&ty, re, im)
+        e.done_create(ty, re, im)
     }
 }
 
@@ -1167,8 +1167,8 @@ impl<'a> Rule<'a> for Angle {
     type Root = complex::AngleOp;
 
     fn rewrite(&self, r: &complex::AngleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.complex).ty().clone().into_static();
-        let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
+        let ty = rw.ty_of(r.complex);
+        let Some(mut e) = Emit::new(rw, op, ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let real = e.re(r.complex);
         let imag = e.im(r.complex);

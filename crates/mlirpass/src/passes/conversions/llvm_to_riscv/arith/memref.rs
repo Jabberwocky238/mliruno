@@ -138,8 +138,8 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
     type Root = memref::LoadOp;
 
     fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.memref).ty().clone();
-        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element::<X>(&ty)) else { return false };
+        let ty = rw.ty_of(r.memref);
+        let (Some((strides, _)), Some((bytes, c))) = (layout(ty), element::<X>(ty)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         let Some(base) = e.get(r.memref) else { return false };
         let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
@@ -176,8 +176,8 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     type Root = memref::StoreOp;
 
     fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.memref).ty().clone();
-        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element::<X>(&ty)) else { return false };
+        let ty = rw.ty_of(r.memref);
+        let (Some((strides, _)), Some((bytes, c))) = (layout(ty), element::<X>(ty)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         if is_pair::<X>(c) {
             let (Some(base), Some((a, b))) = (e.get(r.memref), e.pair(r.value)) else { return false };
@@ -239,8 +239,8 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
     type Root = memref::SubViewOp;
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.source).ty().clone();
-        let (Some((strides, _)), Some((bytes, _))) = (layout(&ty), element::<X>(&ty)) else { return false };
+        let ty = rw.ty_of(r.source);
+        let (Some((strides, _)), Some((bytes, _))) = (layout(ty), element::<X>(ty)) else { return false };
         if layout(rw.ssa().interners().legacy_type(r.result)).is_none() {
             return false;
         }
@@ -256,8 +256,8 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
 
 /// 源与结果的偏移都是静态时，结果地址 = 源地址 + (结果偏移 - 源偏移) × 元素字节数
 fn reoffset<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, to_offset: i64) -> bool {
-    let ty = rw.ssa().value(source).ty().clone();
-    let (Some((_, from)), Some((bytes, _))) = (layout(&ty), element::<X>(&ty)) else { return false };
+    let ty = rw.ty_of(source);
+    let (Some((_, from)), Some((bytes, _))) = (layout(ty), element::<X>(ty)) else { return false };
     if from == Dim::DYNAMIC || to_offset == Dim::DYNAMIC {
         return false;
     }

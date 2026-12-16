@@ -100,11 +100,11 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
     /// 上游 `resolveSourceIndicesCollapseShape`：先取源的元数据，多维的组反线性化；
     /// 不知道是否在界内时去掉组的第一维（没有外界）
     pub(crate) fn through_collapse(&mut self, x: &memref::CollapseShapeOp, indices: &[ValueId], inbounds: bool) -> Option<Vec<ValueId>> {
-        let src_ty = self.b.rw().ssa().value(x.src).ty().owned();
-        let (meta, rank) = StridedMetadata::op(self.b.rw().ssa(), x.src, &src_ty)?;
+        let src_ty = self.b.rw().ty_of(x.src);
+        let (meta, rank) = StridedMetadata::op(self.b.rw().ssa(), x.src, src_ty)?;
         let m = self.create(&meta);
         // 上游 `getConstifiedMixedSizes`：静态维取常量
-        let shape: Vec<Dim> = MemRefType::try_from(&src_ty).ok()?.shape()?.to_vec();
+        let shape: Vec<Dim> = MemRefType::try_from(src_ty).ok()?.shape()?.to_vec();
         let sizes: Vec<Ofr> = (0..rank).map(|i| if let Dim::Static(n) = shape[i] { Ofr::C(n) } else { Ofr::V(self.b.rw().ssa().op(m).result(2 + i)) }).collect();
         let groups = Reassociation::parse(&x.reassociation)?;
         let mut out = Vec::new();

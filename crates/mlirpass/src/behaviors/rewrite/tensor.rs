@@ -121,8 +121,8 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         if !s.fold(rw, false) {
             return false;
         }
-        let source_ty = rw.ssa().value(r.source).ty().clone().into_static();
-        let Some(src_shape) = tensor_shape(&source_ty) else { return false };
+        let source_ty = rw.ty_of(r.source);
+        let Some(src_shape) = tensor_shape(source_ty) else { return false };
         if !s.in_bounds(&src_shape) {
             return false;
         }
@@ -131,7 +131,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         let dropped = dropped_dims(&old_shape, &old.sizes);
         let full = s.static_sizes();
         let shape: Vec<i64> = full.iter().zip(&dropped).filter(|(_, d)| !**d).map(|(x, _)| *x).collect();
-        let Some(ty) = tensor_like(&source_ty, &shape, true) else { return false };
+        let Some(ty) = tensor_like(source_ty, &shape, true) else { return false };
 
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
@@ -243,8 +243,8 @@ impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
             strides: mixed(&r.static_strides, &r.strides),
         };
         let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
-        let dest_ty = rw.ssa().value(r.dest).ty().clone().into_static();
-        let Some(source) = fold_insert(rw, &mut s, r.source, &dest_ty, at) else { return false };
+        let dest_ty = rw.ty_of(r.dest);
+        let Some(source) = fold_insert(rw, &mut s, r.source, dest_ty, at) else { return false };
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
         let (strides, static_strides) = split(&s.strides);
@@ -982,7 +982,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
         };
         let Some((source, dest, s)) = insert_cast_fold(rw, op, r.source, r.dest, &s) else { return false };
         let dest_ty_id = rw.ssa().value(dest).ty_id();
-        let dest_ty = rw.ssa().value(dest).ty().clone().into_static();
+        let dest_ty = rw.ty_of(dest);
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
         let (strides, static_strides) = split(&s.strides);
@@ -1002,7 +1002,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
             op,
         );
         let mut v = rw.ssa().op(n).result(0);
-        if dest_ty != *rw.ssa().interners().legacy_type(r.result) {
+        if *dest_ty != *rw.ssa().interners().legacy_type(r.result) {
             v = rw.create_value(&tensor::CastOp { source: v, dest: r.result, ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
@@ -1046,8 +1046,8 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpCastFolder {
 
 /// 插入切片的常量大小比源类型更静态时，先把源 `cast` 成那个类型（MLIR 的 `InsertSliceOpSourceCastInserter`）
 fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes: &[Bound]) -> Option<Type<'static>> {
-    let src_ty = rw.ssa().value(source).ty().clone().into_static();
-    let mut shape = tensor_shape(&src_ty)?;
+    let src_ty = rw.ty_of(source);
+    let mut shape = tensor_shape(src_ty)?;
     if shape.len() != tensor_shape(rw.ssa().value(dest).ty())?.len() {
         return None;
     }
@@ -1059,9 +1059,9 @@ fn source_cast_type(rw: &Rewriter<'_, '_>, source: ValueId, dest: ValueId, sizes
             *d = k;
         }
     }
-    let ty = tensor_like(&src_ty, &shape, true)?;
+    let ty = tensor_like(src_ty, &shape, true)?;
     // 形状兼容（静态维相等）且更静态
-    (ty != src_ty && preserves_static_information(&src_ty, &ty)).then_some(ty)
+    (ty != *src_ty && preserves_static_information(src_ty, &ty)).then_some(ty)
 }
 
 struct InsertSliceOpSourceCastInserter;

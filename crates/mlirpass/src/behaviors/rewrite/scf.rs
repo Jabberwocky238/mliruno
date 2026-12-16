@@ -802,8 +802,8 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let res = rw.ssa().op(op).results()[k];
             let Some(c) = rw.ssa().value(init).defining::<tensor::CastOp>() else { continue };
             let src_ty_id = rw.ssa().value(c.source).ty_id();
-            let src_ty = rw.ssa().value(c.source).ty().clone().into_static();
-            if src_ty == *rw.ssa().interners().legacy_type(c.dest) || !super::bounds::preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
+            let src_ty = rw.ty_of(c.source);
+            if *src_ty == *rw.ssa().interners().legacy_type(c.dest) || !super::bounds::preserves_static_information(rw.ssa().interners().legacy_type(c.dest), src_ty) {
                 continue;
             }
             if rw.ssa().value(res).uses().len() != 1 {

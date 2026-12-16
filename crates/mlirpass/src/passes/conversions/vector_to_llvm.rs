@@ -505,19 +505,19 @@ impl<'a> Rule<'a> for Shuffle {
     type Root = vector::Shuffle;
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let v1_ty = rw.ssa().value(r.v1).ty().clone().into_static();
-        let v2_ty = rw.ssa().value(r.v2).ty().clone().into_static();
+        let v1_ty = rw.ty_of(r.v1);
+        let v2_ty = rw.ty_of(r.v2);
         let Some(rk) = rank(rw.ssa().interners().legacy_type(r.vector)) else { return false };
         let llvm_ty = t.convert(rw.ssa().interners().legacy_type(r.vector));
         let mask = dense_values(&r.mask);
         let v1 = Cast::operand(rw, t, r.v1, op);
         let v2 = Cast::operand(rw, t, r.v2, op);
-        if rk <= 1 && v1_ty == v2_ty {
+        if rk <= 1 && *v1_ty == *v2_ty {
             let mask = Attribute::dense_array(32, &mask[..]);
             let h_res = rw.ssa().interners().legacy_ty(&llvm_ty);
             return Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1, v2, mask, res: h_res, ..Default::default() });
         }
-        let Some(v1_dim) = vshape(&v1_ty).and_then(|(d, _)| d.first().copied()) else { return false };
+        let Some(v1_dim) = vshape(v1_ty).and_then(|(d, _)| d.first().copied()) else { return false };
         let Some(elem) = sub_type(t, rw.ssa().interners().legacy_type(r.vector), 1) else { return false };
         let mut ins = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&llvm_ty), ..Default::default() });
         for (k, &m) in mask.iter().enumerate() {
@@ -560,8 +560,8 @@ impl<'a> Rule<'a> for Extract {
     type Root = vector::ExtractOp;
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
-        let Some(src_rank) = rank(&src_ty) else { return false };
+        let src_ty = rw.ty_of(r.source);
+        let Some(src_rank) = rank(src_ty) else { return false };
         let res_ty = t.convert(rw.ssa().interners().legacy_type(r.result));
         let source = Cast::operand(rw, t, r.source, op);
         let mut pos = mixed_positions(rw, t, &r.static_position, &r.dynamic_position, op);
@@ -575,7 +575,7 @@ impl<'a> Rule<'a> for Extract {
         if aggregate {
             let agg = if scalar { &pos[..pos.len() - 1] } else { &pos[..] };
             let Some(stat) = agg.iter().map(|p| p.ok()).collect::<Option<Vec<i64>>>() else { return false };
-            let ty = if scalar { sub_type(t, &src_ty, stat.len()) } else { Some(res_ty.clone()) };
+            let ty = if scalar { sub_type(t, src_ty, stat.len()) } else { Some(res_ty.clone()) };
             let Some(ty) = ty else { return false };
             let h_res = rw.ssa().interners().legacy_ty(&ty);
             v = Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&stat), res: h_res, ..Default::default() });
@@ -616,9 +616,9 @@ impl<'a> Rule<'a> for Insert {
     type Root = vector::InsertOp;
     fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let dest_ty = rw.ssa().value(r.dest).ty().clone().into_static();
-        let Some(dest_rank) = rank(&dest_ty) else { return false };
-        let res_ty = t.convert(&dest_ty);
+        let dest_ty = rw.ty_of(r.dest);
+        let Some(dest_rank) = rank(dest_ty) else { return false };
+        let res_ty = t.convert(dest_ty);
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let dest = Cast::operand(rw, t, r.dest, op);
         let pos = mixed_positions(rw, t, &r.static_position, &r.dynamic_position, op);
@@ -630,7 +630,7 @@ impl<'a> Rule<'a> for Insert {
         if innermost {
             let into = if nested {
                 let Some(stat) = agg_static.clone() else { return false };
-                let Some(ty) = sub_type(t, &dest_ty, stat.len()) else { return false };
+                let Some(ty) = sub_type(t, dest_ty, stat.len()) else { return false };
                 let h_res = rw.ssa().interners().legacy_ty(&ty);
                 Cast::make(rw, op, &llvm::ExtractValueOp { container: dest, position: positions(&stat), res: h_res, ..Default::default() })
             } else {
@@ -801,7 +801,7 @@ impl<'a> Rule<'a> for Deinterleave {
             return false;
         }
         let src_ty_id = rw.ssa().value(r.source).ty_id();
-        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
+        let src_ty = rw.ty_of(r.source);
         let source = Cast::operand(rw, t, r.source, op);
         let res = t.convert(rw.ssa().interners().legacy_type(r.res1));
         if scalable {
@@ -815,7 +815,7 @@ impl<'a> Rule<'a> for Deinterleave {
             Cast::replace(rw, op, &[even, odd]);
             return true;
         }
-        let Some((src_dims, _)) = vshape(&src_ty) else { return false };
+        let Some((src_dims, _)) = vshape(src_ty) else { return false };
         let n = src_dims[0];
         let mk = |odd: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..n).filter(|i| i % 2 == odd).collect() };
         // 同 MLIR：poison 用原（未转换的）源类型；一维向量转换前后相同
@@ -955,13 +955,13 @@ impl<'a> Rule<'a> for CreateMask {
         // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
         let mut bound = r.mask_dim_sizes[0];
         let bound_ty_id = rw.ssa().value(bound).ty_id();
-        let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
+        let bound_ty = rw.ty_of(bound);
         if self.force_32bit {
             let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Ty::INDEX, ..Default::default() });
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty_id, ..Default::default() });
         }
         // `getValueOrCreateCastToIndexLike`：类型不同时 `arith.index_cast`
-        if bound_ty != idx_ty {
+        if *bound_ty != idx_ty {
             let h = rw.ssa().interners().legacy_ty(&idx_ty);
             bound = Cast::make(rw, op, &arith::IndexCast { input: bound, out: h, ..Default::default() });
         }
@@ -1106,18 +1106,18 @@ impl<'a> Rule<'a> for Scatter {
         let t = &self.0;
         let mty = rw.ssa().value(r.base).ty();
         let Some(lay) = memref_layout(t, mty) else { return false };
-        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
-        if rank(&vty) != Some(1) {
+        let vty = rw.ty_of(r.value_to_store);
+        if rank(vty) != Some(1) {
             return false;
         }
-        let Some(align) = alignment(t, &r.alignment, &vty, mty, self.1.use_vector_alignment) else { return false };
+        let Some(align) = alignment(t, &r.alignment, vty, mty, self.1.use_vector_alignment) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let offs: Vec<ValueId> = r.offsets.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let indices = Cast::operand(rw, t, r.indices, op);
         let mask = Cast::operand(rw, t, r.mask, op);
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
-        let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, &vty, op) else { return false };
+        let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, vty, op) else { return false };
         rw.create(&llvm::MaskedScatterOp { value, ptrs, mask, alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), ..Default::default() }, op);
         rw.replace(op, &[]);
         true

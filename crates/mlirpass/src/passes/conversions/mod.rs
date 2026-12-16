@@ -505,16 +505,16 @@ fn nd_row(t: &LlvmTypes, ty: &Type<'_>) -> Type<'static> {
 /// 插回结果。不是 n 维向量、或操作数前几维对不上时不做
 pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool {
     let [res] = rw.ssa().op(op).results()[..] else { return false };
-    let res_ty = rw.ssa().value(res).ty().clone().into_static();
-    let Some(lead) = nd_lead(&res_ty) else { return false };
+    let res_ty = rw.ty_of(res);
+    let Some(lead) = nd_lead(res_ty) else { return false };
     let operands = rw.ssa().op(op).operands().to_vec();
     if operands.iter().any(|&v| nd_lead(rw.ssa().value(v).ty()).as_ref() != Some(&lead)) {
         return false;
     }
     let rows: Vec<Type<'static>> = operands.iter().map(|&v| nd_row(t, rw.ssa().value(v).ty())).collect();
     let arrays: Vec<ValueId> = operands.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
-    let res_array = t.convert(&res_ty);
-    let res_row = nd_row(t, &res_ty);
+    let res_array = t.convert(res_ty);
+    let res_row = nd_row(t, res_ty);
     let h_res = rw.ssa().interners().legacy_ty(&res_array);
     let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: h_res, ..Default::default() });
     let total: i64 = lead.iter().product();
@@ -678,8 +678,8 @@ impl Cast {
                 vs.push(new);
                 continue;
             }
-            let ty = rw.ssa().value(old).ty().clone().into_static();
-            vs.push(Self::to(rw, new, &ty, root));
+            let ty = rw.ty_of(old);
+            vs.push(Self::to(rw, new, ty, root));
         }
         rw.replace(root, &vs);
     }

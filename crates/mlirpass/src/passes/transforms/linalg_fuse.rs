@@ -478,8 +478,8 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
                 continue;
             }
             let ty_id = rw.ssa().value(v).ty_id();
-            let ty = rw.ssa().value(v).ty().owned();
-            let Some(s) = TensorType::try_from(&ty).ok().filter(|t| t.has_rank()).map(|t| t.shaped()) else { continue };
+            let ty = rw.ty_of(v);
+            let Some(s) = TensorType::try_from(ty).ok().filter(|t| t.has_rank()).map(|t| t.shaped()) else { continue };
             // 稀疏张量留给稀疏化
             if !s.extras.is_empty() {
                 continue;

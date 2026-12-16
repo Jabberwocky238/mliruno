@@ -148,15 +148,15 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
 pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
     if !X::FMV_D {
-        let from = rw.ssa().value(arg).ty().clone();
-        if wide::<X>(&from) == Some(64) && Class::of_xlen::<X>(res) == Some(Class::F64) {
+        let from = rw.ty_of(arg);
+        if wide::<X>(from) == Some(64) && Class::of_xlen::<X>(res) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
             let Some((lo, hi)) = e.pair(arg) else { return false };
             let v = pair_to_f64(&mut e, lo, hi);
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
-        if wide::<X>(res) == Some(64) && Class::of_xlen::<X>(&from) == Some(Class::F64) {
+        if wide::<X>(res) == Some(64) && Class::of_xlen::<X>(from) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
             let Some(x) = e.get(arg) else { return false };
             let (lo, hi) = f64_to_pair(&mut e, x);

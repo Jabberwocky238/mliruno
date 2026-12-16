@@ -46,9 +46,9 @@ fn is_tensor(t: &Type<'_>) -> bool {
 fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Ty]) -> Option<(ValueId, ValueId, Type<'static>)> {
     let &[rt] = result else { return None };
     let rt = rw.ssa().interners().legacy_type(rt);
-    let kt = rw.ssa().value(kernel).ty().clone().into_static();
-    let it = rw.ssa().value(init).ty().clone().into_static();
-    if !is_tensor(&kt) || !is_tensor(&it) || !is_tensor(rt) {
+    let kt = rw.ty_of(kernel);
+    let it = rw.ty_of(init);
+    if !is_tensor(kt) || !is_tensor(it) || !is_tensor(rt) {
         return None;
     }
     let (kd, id) = (kt.dims()?, it.dims()?);

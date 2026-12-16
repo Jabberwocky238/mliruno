@@ -430,7 +430,7 @@ fn static_loop_sizes(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap])
 /// 建 `v` 的 pack：dest 是各维按块数（`ceildiv`）、外层排列后接块大小的 `tensor.empty`（上游 `createDestinationTensor`）；
 /// 块大小全是常量、形状静态且整除时不带填充，否则用零填充
 fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -> Option<ValueId> {
-    let ty = rw.ssa().value(v).ty().clone().into_static();
+    let ty = rw.ty_of(v);
     let shape = ty.dims()?;
     let elem = ty.element_type().clone();
     let mut sizes = Vec::new();

@@ -545,7 +545,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
         let Some(perm) = t.permutation.ints() else { return false };
         let perm: Vec<usize> = perm.iter().map(|&p| p as usize).collect();
         let Some(rshape) = rw.ssa().interners().legacy_type(read.vector).shape().map(<[Dim]>::to_vec) else { return false };
-        let base_ty = rw.ssa().value(read.base).ty().clone().into_static();
+        let base_ty = rw.ty_of(read.base);
         let rank = rshape.len();
         let mut at = At2 { rw, before: op, vscale: None };
         let zero = at.index(0);
@@ -563,7 +563,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
             })
             .collect();
         let dyns = vec![Dim::DYNAMIC; rank];
-        let Some(sub_ty) = ViewTypes::subview(&base_ty, &dyns, &dyns, &dyns, &dyns) else { return false };
+        let Some(sub_ty) = ViewTypes::subview(base_ty, &dyns, &dyns, &dyns, &dyns) else { return false };
         let sub = mlirformat::dialects::memref::SubViewOp {
             source: read.base,
             offsets: read.indices.clone(),

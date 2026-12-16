@@ -108,8 +108,8 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         if r.attrs.iter().any(|a| a.name.as_str() == NEEDS_MASK) {
             return false;
         }
-        let base_ty = rw.ssa().value(r.base).ty().clone().into_static();
-        if !in_buffer(&base_ty) {
+        let base_ty = rw.ty_of(r.base);
+        if !in_buffer(base_ty) {
             return false;
         }
         if full_mask(rw, r.mask).is_some() {
@@ -117,7 +117,7 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
             rw.replace(op, &[v]);
             return true;
         }
-        let (Some((meta, rank)), Some((static_strides, _)), Some(shape)) = (StridedMetadata::op(rw.ssa(), r.base, &base_ty), strides_and_offset(&base_ty), base_ty.dims()) else { return false };
+        let (Some((meta, rank)), Some((static_strides, _)), Some(shape)) = (StridedMetadata::op(rw.ssa(), r.base, base_ty), strides_and_offset(base_ty), base_ty.dims()) else { return false };
         let n = rw.ssa().interners().legacy_type(r.result).element_count().unwrap_or(1) as i64;
         let bits = i64::from(rw.ssa().interners().legacy_type(r.result).element_type().bit_width().unwrap_or(32));
         let m = rw.create(&meta, op);

@@ -174,10 +174,10 @@ pub(in super::super) fn select_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, cla
 pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, cond): (ValueId, ValueId, u8), a: ValueId, b: ValueId) -> ValueId {
     let at = e.at();
     let from = e.rw.ssa().op(at).parent_block().expect("插入位置在块里");
-    let ty = e.rw.ssa().value(a).ty().clone().into_static();
+    let ty = e.rw.ty_of(a);
     let mid = e.rw.split_block(at);
     let join = e.rw.split_block(at);
-    let h_ty = e.rw.ssa().interners().legacy_ty(&ty);
+    let h_ty = e.rw.ssa().interners().legacy_ty(ty);
     let v = e.rw.add_arg(join, h_ty);
     e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest: join, dest_args: alloc::vec![a], fall: mid, fall_args: alloc::vec::Vec::new() }, At::End(from));
     e.rw.create_at(&riscv::Fallthrough { dest: join, dest_args: alloc::vec![b] }, At::End(mid));

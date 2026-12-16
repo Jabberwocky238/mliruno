@@ -148,7 +148,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
     let x0 = value_of(rw, offsets[n - 2], before);
     let y0 = value_of(rw, offsets[n - 1], before);
     let data_ty_id = rw.ssa().value(data).ty_id();
-    let data_ty = rw.ssa().value(data).ty().owned();
+    let data_ty = rw.ty_of(data);
     let shape = data_ty.dims()?;
     let block = &new.shape;
     let block_ty = Type::vector(block, &[], data_ty.element_type().clone());
@@ -354,7 +354,7 @@ impl<'a> Rule<'a> for SplitReduction2d {
             Layout::Plain(_) => layout_of(rw, m.source),
         };
         let post = src_layout.map(|s| s.slice(&[intra]).slice(&[cross]));
-        let src_ty = rw.ssa().value(m.source).ty().owned();
+        let src_ty = rw.ty_of(m.source);
         let Some(mut shape) = src_ty.dims() else { return false };
         shape.remove(intra as usize);
         let acc_ty = Type::vector(&shape, &[], src_ty.element_type().clone());
