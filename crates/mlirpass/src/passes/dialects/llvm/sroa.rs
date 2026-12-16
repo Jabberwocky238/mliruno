@@ -39,9 +39,8 @@ const MAX_ROUNDS: usize = 8;
 /// 栈上聚合的标量替换；指针宽度是类型参数（[`P64`] / [`P32`]）
 pub struct ScalarReplacementOfAggregates<P = P64> {
     width: PhantomData<fn() -> P>,
-    /// 试验开关 MLIRUNO_EXP_SROA16（只被复制碰到的长段切成 16 字节一片），建 pass 时读一次
-    sroa16: bool,
-    /// 试验开关 MLIRUNO_EXP_SROA8：同 SROA16 但按 8 字节切成 i64（i128 片要靠寄存器对搬，m1 里 SROA16 让 json 慢了 13%）
+    /// 试验开关 MLIRUNO_EXP_SROA8：只被复制碰到的段按 8 字节切成 i64（曾有的按 16 字节切成 i128 的 SROA16 已删：i128 片要靠
+    /// 寄存器对搬，m1 里让 json 慢了 13%）
     sroa8: bool,
     /// 试验开关 MLIRUNO_EXP_PRESPLIT64：[`presplit`] 也拆 64 位的读写对（见那里）
     presplit64: bool,
@@ -51,7 +50,6 @@ impl<P> Default for ScalarReplacementOfAggregates<P> {
     fn default() -> Self {
         Self {
             width: PhantomData,
-            sroa16: std::env::var_os("MLIRUNO_EXP_SROA16").is_some(),
             sroa8: std::env::var_os("MLIRUNO_EXP_SROA8").is_some(),
             presplit64: std::env::var_os("MLIRUNO_EXP_PRESPLIT64").is_some(),
         }
@@ -549,7 +547,6 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
         let mut parts = Vec::new();
         let mut at = 0u64;
-        let sroa16 = self.sroa16;
         let sroa8 = self.sroa8;
         let push_runs = |from: u64, to: u64, parts: &mut Vec<Part>| {
             let mut i = from;
@@ -562,12 +559,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 while i < to && covered[i as usize] {
                     i += 1;
                 }
-                // 验证中（MLIRUNO_EXP_SROA16）：只被复制碰到的一段，长 32..=128 字节、是 16 的倍数时切成 16 字节一片（各片升成
-                // i128、之后 mem2reg 进寄存器；同 LLVM SROA 把只被整块复制的临时槽拆成寄存器值）——regex PikeVM::search 里
-                // mem::swap 两个 96 字节结构体的临时槽，原来整段留在栈上、三次 96 字节复制
                 let len = i - s;
-                // 验证中（MLIRUNO_EXP_SROA8）：同一条件按 8 字节切成 i64（json BTreeMap::insert 的 32 字节 Value 在五六个栈槽之间
-                // 倒手，SROA16 切成 i128 后 memcpy 41 → 15 条，但 i128 靠寄存器对搬，时间反而慢）
+                // 验证中（MLIRUNO_EXP_SROA8）：只被复制碰到的一段按 8 字节切成 i64、之后 mem2reg 进寄存器（同 LLVM SROA 把只被整块
+                // 复制的临时槽拆成寄存器值）：json BTreeMap::insert 的 32 字节 Value 在五六个栈槽之间倒手（曾试过按 16 字节切成
+                // i128 的 SROA16，memcpy 41 → 15 条，但 i128 靠寄存器对搬，时间反而慢 13%，已删）
                 // 只切 24 / 32 字节的段（String、serde_json::Value）：16 字节的（xxh3 按 u128 / 向量读写的）拆成两个 i64、
                 // 64 / 128 字节的累加数组切开都整片溢出（a82 / a83：xxh3 各函数 +450..+900 条）
                 if sroa8 && matches!(len, 24 | 32) {
@@ -575,14 +570,6 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     while c < i {
                         parts.push(Part { start: c, end: c + 8, ty: None, ptr: None, align: 1 });
                         c += 8;
-                    }
-                    continue;
-                }
-                if sroa16 && len > 16 && len <= 128 && len % 16 == 0 {
-                    let mut c = s;
-                    while c < i {
-                        parts.push(Part { start: c, end: c + 16, ty: None, ptr: None, align: 1 });
-                        c += 16;
                     }
                     continue;
                 }
