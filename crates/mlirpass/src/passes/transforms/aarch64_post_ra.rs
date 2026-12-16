@@ -60,12 +60,12 @@ impl Pass for Aarch64PostRa {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         // 事实表（与寄存器分配同一张；表里是 `dyn`，不跨线程，每次现建）
         let roles: Roles = roles();
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31);
         }
-        for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect::<Vec<_>>() {
+        for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp, |t| match reg_of(t) {
                 Some((c, Some(n))) => Some((c, n)),

@@ -176,7 +176,7 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
     // 试验开关 MLIRUNO_EXP_LDCLUSTER（见 [`schedule`]）：每趟读一次，传给各块
     let cluster = std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some();
-    let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+    let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let through = live_through(ssa, t, region);
