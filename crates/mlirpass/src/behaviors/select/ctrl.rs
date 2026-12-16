@@ -335,7 +335,9 @@ impl<'a> Select<'a> for llvm::SwitchOp {
             table(e, op, from, v, cases, (r.default_destination, default_args), lo, span);
             return true;
         }
-        if !wide && cases.len() > BISECT_MIN {
+        // 正好 3 个 case（值已按位宽规范）也先切一刀：{最小} | {其余两个}（同 LLVM 的 `cmp #a; b.le`）：落在 default 那一侧的
+        // 值（如 regex epsilon_closure 按状态种类分派里的非 ε 状态）少比两次
+        if !wide && (cases.len() > BISECT_MIN || (cases.len() == 3 && extended)) {
             bisect(e, op, from, cases, (r.default_destination, default_args));
             return true;
         }
@@ -646,9 +648,9 @@ enum Step {
     Default,
 }
 
-/// `cases[lo..hi]`（按值升序）的步骤按先序排进 `steps`
-fn plan(steps: &mut Vec<Step>, lo: usize, hi: usize) {
-    if hi - lo <= BISECT_MIN {
+/// `cases[lo..hi]`（按值升序）的步骤按先序排进 `steps`；不多于 `leaf` 个时逐个比较
+fn plan(steps: &mut Vec<Step>, lo: usize, hi: usize, leaf: usize) {
+    if hi - lo <= leaf {
         steps.extend((lo..hi).map(Step::Case));
         steps.push(Step::Default);
         return;
@@ -656,10 +658,10 @@ fn plan(steps: &mut Vec<Step>, lo: usize, hi: usize) {
     let mid = lo + (hi - lo) / 2;
     let at = steps.len();
     steps.push(Step::Pivot { case: mid, right: 0 });
-    plan(steps, lo, mid);
+    plan(steps, lo, mid, leaf);
     let right = steps.len();
     steps[at] = Step::Pivot { case: mid, right };
-    plan(steps, mid, hi);
+    plan(steps, mid, hi, leaf);
 }
 
 /// 一个 case：（比较的值，右边：寄存器或立即数，去向，块参数，规范化后的值）
@@ -670,7 +672,8 @@ type Case = (ValueId, Result<ValueId, i64>, BlockId, Vec<ValueId>, i64);
 fn bisect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut cases: Vec<Case>, default: Dest) {
     cases.sort_by_key(|c| c.4);
     let mut steps = Vec::new();
-    plan(&mut steps, 0, cases.len());
+    let leaf = if cases.len() == 3 { 2 } else { BISECT_MIN };
+    plan(&mut steps, 0, cases.len(), leaf);
     let mut blocks = alloc::vec![from];
     for _ in 1..steps.len() {
         blocks.push(e.rw().split_block(op));
