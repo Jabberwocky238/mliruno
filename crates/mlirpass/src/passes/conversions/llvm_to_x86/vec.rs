@@ -15,7 +15,7 @@
 //! - 常量：按两个 64 位的半装（`mov` + `movq` + `punpcklqdq`），全 0 只装一次。
 //! - 取一道（常量下标）：`pshufd` 挪到第 0 道再 `movd` / `movq`；`i16` / `i8` 用 `pextrw`。整数高位不定义（按值的约定），`i1` 取最低位。
 //! - 放一道（常量下标）：`i16` / `i8` 用 `pinsrw`，其余铺满后按常量掩码合并。
-//! - `shufflevector`：32 / 64 位道两个源各 `pshufd` 一次再按掩码合并；16 / 8 位道逐道取出放入。
+//! - `shufflevector`：32 / 64 位道两个源各 `pshufd` 一次再按掩码合并；16 / 8 位道逐道取出放入；标量铺满（`insertelement` 第 0 道再全 0 掩码）直接 [`splat`]。
 //!
 //! - 归约 `llvm.intr.vector.reduce.{add,mul,and,or,xor,smax,smin,umax,umin}`：两两折半后取第 0 道（`i8` 乘、`i64` 最值不做）。
 //! - 短向量（不到 128 位，放 xmm 低位；SPEC 12.20）：读写 `movsd` / `movss`（16 位经通用寄存器）；`zext` / `sext` 逐级 `punpckl*`
@@ -1092,6 +1092,15 @@ impl<'a> Rule<'a> for VShuffle {
             return false;
         }
         let mut e = Emit::new(rw, op);
+        // 标量铺满各道（`insertelement` 放到与它同一轮、在它之后转换，见 `mod.rs` 的 `round`，这里还看得到）
+        if !is_mask(&src)
+            && let Some(x) = splat_scalar(&e, e.rw.ssa().op(op).result(0))
+            && let Some(x) = e.get(x)
+        {
+            let v = splat(&mut e, x, lane, float);
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
         let v = if lane >= 32 {
             // 换成 32 位道：64 位道 k 是 32 位道 2k、2k + 1

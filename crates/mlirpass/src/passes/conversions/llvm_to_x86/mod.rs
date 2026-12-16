@@ -104,14 +104,14 @@ impl SelectTarget for X86Select {
         Ok(true)
     }
 
-    /// 先做常量以外的 op，常量最后（见模块文档）；标量常量的铺满（循环向量化这样铺移位量等）也算常量，
+    /// 先做常量以外的 op，常量最后（见模块文档）；标量的铺满（循环向量化这样铺移位量等）放在两者之间，
     /// 使用者能按立即数选（向量移位的 `psrlq $3`），之后没人用了就删掉。
     /// 铺满倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时下标、元素常量都还在
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         // `llvm.resume` 也最后：要落地块已转换（取它的异常指针）
         if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() {
             2
-        } else if const_like(ssa, o) {
+        } else if splat_like(ssa, o) {
             1
         } else {
             0
@@ -145,8 +145,8 @@ fn join_widths(ssa: &mut SsaCfg<'_>, root: OpId) {
     }
 }
 
-/// 常量，或标量常量铺满各道：`insertelement(poison / undef / zero, 常量, 0)` 与以它为源、掩码全 0 的 `shufflevector`
-fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+/// 常量，或标量铺满各道：`insertelement(poison / undef / zero, 标量, 0)` 与以它为源、掩码全 0 的 `shufflevector`
+fn splat_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     if op.is::<llvm::ConstantOp>() {
         return true;
@@ -155,7 +155,6 @@ fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         let Some(i) = ssa.value(v).defining::<llvm::InsertElementOp>() else { return false };
         let base = ssa.value(i.vector);
         (base.defining::<llvm::PoisonOp>().is_some() || base.defining::<llvm::UndefOp>().is_some() || base.defining::<llvm::ZeroOp>().is_some())
-            && ssa.value(i.value).defining::<llvm::ConstantOp>().is_some()
             && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| (matches!(&c.value, mlircontext::Attribute::Int { .. }) && c.value.as_i64() == Some(0)))
     };
     if op.is::<llvm::InsertElementOp>() {
