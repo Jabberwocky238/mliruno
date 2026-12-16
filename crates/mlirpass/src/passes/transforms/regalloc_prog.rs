@@ -223,13 +223,12 @@ pub(super) struct Prog {
     prefer: Vec<Option<PReg>>,
     /// 原来是虚拟寄存器的结果
     virtual_defs: Vec<ValueId>,
-    /// 各块的相对频率（试验开关 `MLIRUNO_EXP_BLOCKFREQ`，默认关时为空：unoalloc 各块按 1 算、只看循环层数）
+    /// 各块的相对频率（[`Prog::block_freqs`]），给活跃区间加权
     freq: Vec<f32>,
 }
 
 impl Prog {
-    /// `block_freq`：试验开关 MLIRUNO_EXP_BLOCKFREQ（建 pass 时读，见 [`super::regalloc::Exp`]）
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, block_freq: bool) -> Result<Self, String> {
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
@@ -363,9 +362,7 @@ impl Prog {
                 p.blocks[s.index()].preds.push(Block::new(bi));
             }
         }
-        if block_freq {
-            p.freq = p.block_freqs(ssa, roles);
-        }
+        p.freq = p.block_freqs(ssa, roles);
         let prefer = copy_hints(ssa, region, isa, regs);
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
         Ok(p)

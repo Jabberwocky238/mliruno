@@ -437,8 +437,6 @@ impl State {
 /// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，建 pass 时读一次（[`Exp::read`]），随 [`run`] 传下去
 #[derive(Clone, Copy, Default)]
 pub(super) struct Exp {
-    /// `MLIRUNO_EXP_BLOCKFREQ`：按块频率给活跃区间加权（[`Prog::new`]）
-    block_freq: bool,
     /// `MLIRUNO_EXP_CALLSPLIT` / `MLIRUNO_EXP_LOOPSPLIT`：交给 unoalloc 的 RegallocOptions（跨调用 / 按循环切分活跃区间）
     call_split: bool,
     loop_split: bool,
@@ -484,7 +482,6 @@ impl Exp {
     pub(super) fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
-            block_freq: on("MLIRUNO_EXP_BLOCKFREQ"),
             call_split: on("MLIRUNO_EXP_CALLSPLIT"),
             loop_split: on("MLIRUNO_EXP_LOOPSPLIT"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
@@ -582,7 +579,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry);
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, self.exp.block_freq)?;
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: self.exp.call_split, split_loops: self.exp.loop_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
