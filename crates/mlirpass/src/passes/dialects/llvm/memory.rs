@@ -1229,7 +1229,8 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
         assert_eq!(got, want, "{got}");
     }
 
-    /// 4 字节的 memmove 调用、8 字节内建 memcpy 换成 load + store；3 字节的不动
+    /// 4 字节的 memmove 调用、8 字节内建 memcpy 换成 load + store；3 字节的内建 memcpy 拆成不重叠的 i16 @0 + i8 @2
+    /// （原 ODDCPY，3c08423f1 转默认），3 字节的 memcpy 库调用不动
     #[test]
     fn small_copies() {
         let src = r#"module {
@@ -1249,9 +1250,10 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
 "#;
         let got = run(src);
         let f = &got[got.find("@f(").unwrap()..];
-        assert!(f.contains("-> i32") && f.contains("-> i64"), "{got}");
-        assert_eq!(f.matches("llvm.store").count(), 2, "{got}");
-        assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && f.contains("llvm.intr.memcpy"), "{got}");
+        assert!(f.contains("-> i32") && f.contains("-> i64") && f.contains("-> i16") && f.contains("-> i8"), "{got}");
+        assert!(f.contains("[2] : (!llvm.ptr) -> !llvm.ptr, i8"), "{got}");
+        assert_eq!(f.matches("llvm.store").count(), 4, "{got}");
+        assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && !f.contains("llvm.intr.memcpy"), "{got}");
         assert!(f.contains("llvm.return %arg0"), "{got}");
     }
 
