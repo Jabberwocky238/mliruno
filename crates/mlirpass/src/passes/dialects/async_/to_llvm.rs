@@ -207,7 +207,8 @@ impl<'c> Conv<'c> {
         if conv == ty {
             return v;
         }
-        self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![conv], ..Default::default() }, at)
+        let h2 = ssa.interners().legacy_ty(&conv);
+        self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![h2], ..Default::default() }, at)
     }
 
     /// 用 `v` 顶替 `op` 唯一的结果并删掉 `op`
@@ -372,7 +373,8 @@ impl<'c> Conv<'c> {
             let old = ssa.op(op).result(0);
             let v = if ssa.value(old).has_uses() {
                 // 结果原是 index：同上游的类型转换，接一个 unrealized_conversion_cast
-                self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![Type::Index], ..Default::default() }, at)
+                let h1 = ssa.interners().legacy_ty(&Type::Index);
+                self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![h1], ..Default::default() }, at)
             } else {
                 r
             };

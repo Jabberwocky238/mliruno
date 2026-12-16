@@ -132,7 +132,7 @@ fn materialize(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before
     if rw.ty_of(v) == *to {
         return v;
     }
-    rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: vec![to.clone()], ..Default::default() }, before)
+    rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: (&vec![to.clone()]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect(), ..Default::default() }, before)
 }
 
 /// 目标形状为空时，输入先 cast 成同秩全 1（避免动态形状直接收成零秩）

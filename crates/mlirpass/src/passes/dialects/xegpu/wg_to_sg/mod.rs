@@ -324,7 +324,8 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
                 Def::Arg(b, _) => At::Start(b),
                 Def::Forward => continue,
             };
-            let c = rw.create_at(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: alloc::vec![ty], ..Default::default() }, at);
+            let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&ty)];
+            let c = rw.create_at(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: h_outputs, ..Default::default() }, at);
             rw.ssa().op(c).result(0)
         };
         for (o, i) in uses {

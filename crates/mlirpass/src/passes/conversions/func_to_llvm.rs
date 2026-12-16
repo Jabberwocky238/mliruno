@@ -466,7 +466,8 @@ impl FuncToLlvm {
                 let space = t.memref_space(&old).unwrap_or(0);
                 self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|k| (LlvmTypes::descriptor_field_pos(k, rank), news[k])), at)
             };
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: alloc::vec![old], ..Default::default() }, at);
+            let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&old)];
+            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: h_outputs, ..Default::default() }, at);
             b.ssa.value_mut(*a).replace_all_uses(back);
             b.ssa.block_mut(entry).erase_arg(i);
         }

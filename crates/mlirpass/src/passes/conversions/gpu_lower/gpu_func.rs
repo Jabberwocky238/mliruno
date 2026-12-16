@@ -132,7 +132,8 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                     b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: Attribute::Type(elem), res: b.ssa.interners().legacy_ty(&t.ptr_in(private_space)), ..Default::default() }, at)
                 };
                 let d = desc.from_static_shape(&mut b, &ty, ptr, at);
-                let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: vec![ty.clone()], ..Default::default() }, at);
+                let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
+                let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: h_outputs, ..Default::default() }, at);
                 let v = b.ssa.op(cast).result(0);
                 b.ssa.value_mut(a).replace_all_uses(v);
             }

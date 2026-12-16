@@ -608,7 +608,8 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
             };
             vals.push(v);
         }
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, pos());
+        let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&old)];
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, pos());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }

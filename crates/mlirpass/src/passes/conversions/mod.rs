@@ -581,7 +581,7 @@ fn cast_site(ssa: &SsaCfg<'_>, v: ValueId, to: &Type<'static>, fallback: At, old
     };
     while let Some(o) = next {
         let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { break };
-        if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] && old.binary_search(&o).is_err() {
+        if c.inputs[..] == [v] && c.outputs.len() == 1 && *ssa.interners().legacy_type(c.outputs[0]) == *to && old.binary_search(&o).is_err() {
             return Ok(ssa.op(o).result(0));
         }
         next = ssa.op(o).next();
@@ -612,7 +612,7 @@ impl Cast {
         let c = rw.create_at(
             &UnrealizedConversionCast {
                 inputs: alloc::vec![v],
-                outputs: alloc::vec![to.clone()],
+                outputs: alloc::vec![rw.ssa().interners().legacy_ty(to)],
                 ..Default::default()
             },
             at,
@@ -636,12 +636,13 @@ impl Cast {
         };
         while let Some(o) = next {
             let Some(c) = rw.ssa().op(o).get::<UnrealizedConversionCast>() else { break };
-            if c.inputs[..] == [v] && c.outputs[..] == *to {
+            if c.inputs[..] == [v] && c.outputs.len() == to.len() && c.outputs.iter().zip(to).all(|(&o, t)| *rw.ssa().interners().legacy_type(o) == *t) {
                 return rw.ssa().op(o).results().to_vec();
             }
             next = rw.ssa().op(o).next();
         }
-        let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: to.to_vec(), ..Default::default() }, at);
+        let h_outputs: Vec<mlircontext::Ty> = to.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: h_outputs, ..Default::default() }, at);
         rw.ssa().op(c).results().to_vec()
     }
 
@@ -653,7 +654,8 @@ impl Cast {
             return;
         }
         let ty = rw.ssa().value(old).ty().clone().into_static();
-        let c = rw.create(&UnrealizedConversionCast { inputs: parts.to_vec(), outputs: alloc::vec![ty], ..Default::default() }, root);
+        let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&ty)];
+        let c = rw.create(&UnrealizedConversionCast { inputs: parts.to_vec(), outputs: h_outputs, ..Default::default() }, root);
         let v = rw.ssa().op(c).result(0);
         rw.replace(root, &[v]);
     }
@@ -1104,7 +1106,7 @@ impl<'s, 'a> Build<'s, 'a> {
             Ok(c) => return c,
             Err(at) => at,
         };
-        self.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![to.clone()], ..Default::default() }, at)
+        self.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.ssa.interners().legacy_ty(to)], ..Default::default() }, at)
     }
 
     /// 块参数 `a` 原地改成类型 `to`；已有的使用者经块开头的转换拿回原类型
@@ -1121,7 +1123,7 @@ impl<'s, 'a> Build<'s, 'a> {
         if !self.ssa.value(a).has_uses() {
             return;
         }
-        let c = self.op(&UnrealizedConversionCast { inputs: alloc::vec![a], outputs: alloc::vec![old], ..Default::default() }, At::Start(blk));
+        let c = self.op(&UnrealizedConversionCast { inputs: alloc::vec![a], outputs: alloc::vec![self.ssa.interners().legacy_ty(&old)], ..Default::default() }, At::Start(blk));
         let back = self.ssa.op(c).result(0);
         self.ssa.value_mut(a).replace_uses_if(back, |u| u.op != c);
     }

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct UnrealizedConversionCast {
     pub inputs: Vec<ValueId>,
-    pub outputs: Vec<Type<'static>>,
+    pub outputs: Vec<Ty>,
 }

@@ -210,7 +210,7 @@ impl Conv {
             c.put(b, &arith::IndexCastUI { input: i, out: h, ..Default::default() })
         } else if matches!(t, Type::Index) {
             // 标量 index 没有登记物化：同上游留一个 unrealized_conversion_cast
-            Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.index.clone()], ..Default::default() })
+            Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![b.ssa.interners().legacy_ty(&self.index)], ..Default::default() })
         } else if let Some(ct) = self.convert(&t).filter(|ct| ct != &t) {
             Self::vector_cast(b, v, &ct, Cursor::after_def(b, v))
         } else {

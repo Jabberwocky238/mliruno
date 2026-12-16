@@ -1152,8 +1152,8 @@ impl MemRefToLlvm {
                         if !matches!(d.b.ty(x.shape), Type::Shaped(s) if matches!(*s.elem, Type::Index)) {
                             v
                         } else {
-                            let ix = d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![Type::Index], ..Default::default() }, d.at);
-                            d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![ix], outputs: alloc::vec![t.index()], ..Default::default() }, d.at)
+                            let ix = d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![Ty::INDEX], ..Default::default() }, d.at);
+                            d.b.value(&UnrealizedConversionCast { inputs: alloc::vec![ix], outputs: alloc::vec![d.b.ssa.interners().legacy_ty(&t.index())], ..Default::default() }, d.at)
                         }
                     }
                 };

@@ -51,7 +51,8 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'stati
         let x = match xs[..] {
             [x] => Cast::to(rw, x, &lty, before),
             _ => {
-                let c = rw.create(&UnrealizedConversionCast { inputs: xs.clone(), outputs: alloc::vec![lty], ..Default::default() }, before);
+                let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&lty)];
+                let c = rw.create(&UnrealizedConversionCast { inputs: xs.clone(), outputs: h_outputs, ..Default::default() }, before);
                 rw.ssa().op(c).result(0)
             }
         };

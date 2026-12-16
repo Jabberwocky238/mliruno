@@ -288,7 +288,8 @@ impl<'a> Rule<'a> for AllocRule {
         let c = rw.create(&emitc::CastOp { source: call, dest: dest_ty, ..Default::default() }, op);
         let mut v = value(rw, c);
         if ty != ptr(&elem) {
-            let u = rw.create(&UnrealizedConversionCast { inputs: vec![v], outputs: vec![ty], ..Default::default() }, op);
+            let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&ty)];
+            let u = rw.create(&UnrealizedConversionCast { inputs: vec![v], outputs: h_outputs, ..Default::default() }, op);
             v = value(rw, u);
         }
         Cast::replace(rw, op, &[v]);

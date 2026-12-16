@@ -209,7 +209,8 @@ impl Emu<'_, '_, '_> {
             return v;
         }
         let Some(n) = self.conv(&t) else { return v };
-        let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![v], outputs: vec![n], ..Default::default() }, self.at);
+        let h_outputs = alloc::vec![self.rw.ssa().interners().legacy_ty(&n)];
+        let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![v], outputs: h_outputs, ..Default::default() }, self.at);
         self.r(c)
     }
 
@@ -261,7 +262,8 @@ impl Emu<'_, '_, '_> {
                 let n = if self.ty(m) == t {
                     m
                 } else {
-                    let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![m], outputs: vec![t], ..Default::default() }, At::Before(o));
+                    let h_outputs = alloc::vec![self.rw.ssa().interners().legacy_ty(&t)];
+                    let c = self.rw.create_at(&builtin::UnrealizedConversionCast { inputs: vec![m], outputs: h_outputs, ..Default::default() }, At::Before(o));
                     self.r(c)
                 };
                 self.rw.replace_all_uses(r, n);

@@ -232,7 +232,8 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg
             let g: Type<'static> = Gpr::default().into();
             b.ssa.value_mut(a).set_ty(g.clone());
             let hi = b.ssa.block_mut(blk).add_arg(g, None);
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
+            let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
+            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
             let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
             b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
         }
@@ -435,7 +436,8 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             pending.push((a, old, vals, copies));
             continue;
         }
-        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
+        let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&old)];
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, at());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }
@@ -449,7 +451,8 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             abi::pair_to_f64(&mut e, vals[0], vals[1])
         };
         let fop = b.ssa.value(f).defining_op().expect("刚建的取数");
-        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![f], outputs: alloc::vec![old], ..Default::default() }, At::After(fop));
+        let h_outputs = alloc::vec![b.ssa.interners().legacy_ty(&old)];
+        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![f], outputs: h_outputs, ..Default::default() }, At::After(fop));
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
     }
