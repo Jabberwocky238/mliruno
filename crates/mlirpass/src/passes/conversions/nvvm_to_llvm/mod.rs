@@ -7,6 +7,7 @@
 
 mod ptx;
 
+use mlirformat::dialects::llvm::LlvmType;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -86,7 +87,7 @@ fn reads(vals: impl IntoIterator<Item = ValueId>) -> Vec<Arg> {
 }
 
 fn shared(b: &Build<'_, '_>, v: ValueId) -> bool {
-    b.ty(v).to_string() == "!llvm.ptr<3>"
+    b.ty(v).llvm_ptr_space() == Some(3)
 }
 
 fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {

@@ -8,7 +8,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{FloatKind, Attribute, Extended, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{arith, llvm, nvgpu, nvvm, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -64,28 +64,22 @@ enum Kind {
 }
 
 fn kind(e: &Type<'_>) -> Option<Kind> {
-    Some(match e.to_string().as_str() {
-        "f32" => Kind::F32,
-        "bf16" => Kind::Bf16,
-        "f16" => Kind::F16,
-        "f8E4M3FN" | "f8E5M2" | "f8E8M0FNU" => Kind::F8,
-        "f6E2M3FN" | "f6E3M2FN" => Kind::F6,
-        "f4E2M1FN" => Kind::F4,
+    use FloatKind as F;
+    let Type::Float(k) = e else { return None };
+    Some(match k {
+        F::F32 => Kind::F32,
+        F::BF16 => Kind::Bf16,
+        F::F16 => Kind::F16,
+        F::F8E4M3FN | F::F8E5M2 | F::F8E8M0FNU => Kind::F8,
+        F::F6E2M3FN | F::F6E3M2FN => Kind::F6,
+        F::F4E2M1FN => Kind::F4,
         _ => return None,
     })
 }
 
+/// 位宽（浮点按种类，FloatKind::bits；向量按元素）
 fn bits(e: &Type<'_>) -> i64 {
-    let s = e.to_string();
-    match s.as_str() {
-        "f64" => 64,
-        "f32" => 32,
-        "bf16" | "f16" => 16,
-        _ if s.starts_with("f8") => 8,
-        _ if s.starts_with("f6") => 6,
-        _ if s.starts_with("f4") => 4,
-        _ => i64::from(e.bit_width().unwrap_or(0)),
-    }
+    i64::from(e.bit_width().unwrap_or(0))
 }
 
 /// 6 位按 8 位处理（上游 `getEffectiveBitWidth`）
@@ -368,7 +362,7 @@ impl Em<'_, '_, '_> {
         let fin = db >= 32;
         let inter = if !fin {
             de.clone()
-        } else if se.to_string() == "f8E8M0FNU" {
+        } else if matches!(se, Type::Float(FloatKind::F8E8M0FNU)) {
             Type::Float(mlircontext::FloatKind::BF16)
         } else {
             Type::Float(mlircontext::FloatKind::F16)

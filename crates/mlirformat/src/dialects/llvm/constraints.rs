@@ -3,6 +3,7 @@
 
 #![allow(non_camel_case_types)]
 
+use super::LlvmType;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -96,12 +97,6 @@ fn elem_of<'t>(ty: &'t Type<'t>) -> &'t Type<'t> {
     vector_of(ty).map_or(ty, |(_, e)| e)
 }
 
-/// `!llvm.ptr<n>` 的地址空间（`!llvm.ptr` 为 0）
-fn addr_space(ty: &Type<'_>) -> Option<u32> {
-    let e = ty.extended().filter(|e| &*e.name == "llvm.ptr")?;
-    Some(e.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()).unwrap_or(0))
-}
-
 fn int_width(ty: &Type<'_>) -> Option<u32> {
     match ty {
         Type::Integer { width, .. } => Some(*width),
@@ -144,7 +139,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Bitcast {
         if byte(se) || byte(de) {
             return Ok(());
         }
-        let (src, dst) = (addr_space(se), addr_space(de));
+        let (src, dst) = (se.llvm_ptr_space(), de.llvm_ptr_space());
         match (src, dst) {
             (None, None) => Ok(()),
             (Some(s), Some(d)) => {
@@ -225,7 +220,7 @@ fn atomic_ok(ty: &Type<'_>) -> bool {
     let bits = match ty {
         Type::Integer { width, .. } => *width,
         Type::Float(k) if LLVM_AnyFloat::holds(ty) => k.bits(),
-        t if addr_space(t).is_some() => 64,
+        t if t.llvm_ptr_space().is_some() => 64,
         _ => return false,
     };
     bits >= 8 && bits.is_power_of_two()

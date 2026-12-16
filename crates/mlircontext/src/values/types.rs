@@ -269,6 +269,13 @@ impl Extended<'_> {
 }
 
 impl Attribute<'_> {
+    /// 方言枚举属性 `#d<word>` / `#d<kind word>` 的取值词（尖括号里最后一个词，如 `#vector.kind<add>` 的 `add`、
+    /// `#gpu<broadcast specific_lane>` 的 `specific_lane`）；不是这种方言属性为 `None`
+    pub fn enum_word(&self) -> Option<&str> {
+        let Attribute::Extended { ext, .. } = self else { return None };
+        ext.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.split_whitespace().last()
+    }
+
     /// 布尔值：`true` / `false`、整数字面量（含 `true` / `false` 写法）非零为真；别的属性为 `None`
     pub fn as_bool(&self) -> Option<bool> {
         match self {

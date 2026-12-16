@@ -347,7 +347,7 @@ fn insert_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueI
 }
 
 fn is_array(ty: &Type<'_>) -> bool {
-    ty.to_string().starts_with("!llvm.array<")
+    ty.llvm_array_len().is_some()
 }
 
 /// 标量类型的字节数与首选对齐（同 LLVM 缺省数据布局：整数、浮点按大小向上取 2 的幂；向量按整个向量的大小）

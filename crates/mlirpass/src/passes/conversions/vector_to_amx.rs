@@ -93,7 +93,7 @@ fn dim_at(m: &AffineMap, i: usize) -> Option<u32> {
 
 /// `vector.contract` 是 VNNI 打包的 AMX 乘法（MLIR `validateOperands` + `isAmxVnniLayout`）
 fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
-    if c.kind.as_ref().is_some_and(|k| !k.to_string().contains("add")) {
+    if c.kind.as_ref().is_some_and(|k| k.enum_word() != Some("add")) {
         return false;
     }
     let (lt, rt, at) = (ssa.value(c.lhs).ty(), ssa.value(c.rhs).ty(), ssa.value(c.acc).ty());
@@ -113,7 +113,7 @@ fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
     let Some(maps) = maps else { return false };
     let [a, b, acc] = &maps[..] else { return false };
     let Attribute::Array(its) = &c.iterator_types else { return false };
-    let reduction: Vec<bool> = its.iter().map(|t| t.to_string().contains("reduction")).collect();
+    let reduction: Vec<bool> = its.iter().map(|t| t.enum_word() == Some("reduction")).collect();
     if a.dims != 4 || a.results.len() != 3 || b.results.len() != 3 || reduction.len() != 4 || reduction.iter().filter(|&&r| r).count() != 2 {
         return false;
     }

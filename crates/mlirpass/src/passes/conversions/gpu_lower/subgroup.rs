@@ -70,7 +70,7 @@ fn readlane_ok(t: &Type<'_>) -> bool {
             let n: i64 = t.shape().map_or(0, |d| d.iter().map(|x| if let mlircontext::Dim::Static(n) = x { *n } else { 0 }).product());
             matches!(e, Type::Integer { width: 32, .. }) || (n == 2 && matches!(e, Type::Float(FloatKind::F16 | FloatKind::BF16) | Type::Integer { width: 16, .. }))
         }
-        _ => t.to_string().starts_with("!llvm.ptr"),
+        _ => t.llvm_ptr_space().is_some(),
     }
 }
 

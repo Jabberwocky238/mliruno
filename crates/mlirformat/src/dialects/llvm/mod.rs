@@ -363,6 +363,8 @@ impl LlvmDialect {
 }
 
 mod common;
+mod llvm_type;
+pub use llvm_type::LlvmType;
 mod constraints;
 #[cfg(test)]
 mod test_verify;

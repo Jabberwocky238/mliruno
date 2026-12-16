@@ -116,7 +116,7 @@ fn interleave(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -
 
 /// 外积是不是减（`kind<sub>`；缺省是加）
 fn is_sub(kind: &Option<Attribute<'_>>) -> bool {
-    kind.as_ref().is_some_and(|k| k.to_string().contains("sub"))
+    kind.as_ref().is_some_and(|k| k.enum_word() == Some("sub"))
 }
 
 /// 一条外积里合并要用的东西

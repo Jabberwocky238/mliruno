@@ -1,0 +1,25 @@
+//! llvm 方言类型的结构化查询（`!llvm.ptr<n>` 的地址空间、`!llvm.array<n x T>` 的长度）：llvm 类型在 [`Type`] 里存成
+//! 名字 + 尖括号正文（[`Type::Extended`]），读正文的逻辑只在这里
+
+use mlircontext::Type;
+
+/// llvm 方言类型的查询，实现在 [`Type`] 上
+pub trait LlvmType {
+    /// `!llvm.ptr` / `!llvm.ptr<n>` 的地址空间（`!llvm.ptr` 为 0）；不是 llvm 指针为 `None`
+    fn llvm_ptr_space(&self) -> Option<u32>;
+
+    /// `!llvm.array<n x T>` 的长度；不是 llvm 定长数组为 `None`
+    fn llvm_array_len(&self) -> Option<u64>;
+}
+
+impl LlvmType for Type<'_> {
+    fn llvm_ptr_space(&self) -> Option<u32> {
+        let e = self.extended().filter(|e| &*e.name == "llvm.ptr")?;
+        Some(e.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()).unwrap_or(0))
+    }
+
+    fn llvm_array_len(&self) -> Option<u64> {
+        let e = self.extended().filter(|e| &*e.name == "llvm.array")?;
+        e.body.as_deref()?.trim().strip_prefix('<')?.split_whitespace().next()?.parse().ok()
+    }
+}
