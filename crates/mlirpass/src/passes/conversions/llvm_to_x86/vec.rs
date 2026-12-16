@@ -1119,13 +1119,43 @@ impl<'a> Rule<'a> for VInsert {
         if !float && !mask && let Some(k) = e.const_int(r.value) {
             let base = {
                 let ssa = e.rw.ssa();
-                let val = ssa.value(r.vector);
+                // 底向量可能已经转换过：认一层包着它的 unrealized_conversion_cast（sha256 第一道插进的 poison 就是这样，
+                // 1731a5cf6 只认 llvm 层的 poison，cur33 没触发）
+                let mut v = r.vector;
+                if let Some(c) = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+                    && let [x] = c.inputs[..]
+                {
+                    v = x;
+                }
+                let val = ssa.value(v);
                 (val.defining::<llvm::PoisonOp>().is_some() || val.defining::<llvm::UndefOp>().is_some() || val.defining::<llvm::ZeroOp>().is_some()).then_some(0u128)
             };
             let base = match base {
                 Some(b) => Some(b),
                 None => e.get(r.vector).and_then(|v| const_bits(&e, v)),
             };
+            // 底向量不是常量：往后看单用户的 insertelement 链，整条链把所有道都覆盖成常量时，这一条直接装链末的常量（后面各条
+            // 覆盖成同样的值，语义不变；它们随后看到常量底也折掉）。sha256 每轮的 [K0..K3] 链底是上一轮的值
+            let base = base.or_else(|| {
+                let ssa = e.rw.ssa();
+                let n = count(lane) as usize;
+                let m = if lane == 128 { u128::MAX } else { (1u128 << lane) - 1 };
+                let mut lanes: Vec<Option<u128>> = alloc::vec![None; n];
+                lanes[i as usize] = Some((k as u128) & m);
+                let mut cur = ssa.op(op).result(0);
+                loop {
+                    let uses = ssa.value(cur).uses();
+                    let [u] = uses else { break };
+                    let Some(next) = ssa.op(u.op).get::<llvm::InsertElementOp>() else { break };
+                    if next.vector != cur {
+                        break;
+                    }
+                    let (Some(j), Some(kj)) = (e.const_int(next.position).and_then(|j| usize::try_from(j).ok()).filter(|&j| j < n), e.const_int(next.value)) else { break };
+                    lanes[j] = Some((kj as u128) & m);
+                    cur = ssa.op(u.op).result(0);
+                }
+                lanes.iter().all(Option::is_some).then(|| pack(lane, &lanes.iter().map(|x| x.unwrap_or(0)).collect::<Vec<_>>()))
+            });
             if let Some(b) = base {
                 let m = if lane == 128 { u128::MAX } else { (1u128 << lane) - 1 };
                 let sh = lane * i;
