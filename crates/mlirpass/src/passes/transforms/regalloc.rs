@@ -328,7 +328,7 @@ pub(super) trait Isa {
 pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exp: Exp, exec: &dyn Exec) -> Result<(), String> {
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func" && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
+    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
     let mut pending = Vec::with_capacity(funcs.len());
     for &f in &funcs {
         let r = ssa.op(f).region(0);

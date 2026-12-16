@@ -591,7 +591,7 @@ impl MemRefToLlvm {
         // 同 MLIR 转换驱动：不合法（llvm 方言、func.func 之外）的 op 都先试折叠（见 `fold_first`）；折出的常量
         // （`arith.constant`）这个 pass 转不了，那样的折叠不做，原地折叠（如交换律把常量挪到右边）照做
         for o in Split::ops_within(ssa, root, skip) {
-            if ssa.op(o).exists() && !super::llvm_legal(ssa.op(o).name()) && ssa.op(o).name() != "func.func" {
+            if ssa.op(o).exists() && !super::llvm_legal(ssa.op(o).name()) && !ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() {
                 super::fold_first(cx, behaviors, ssa, o, &|_: &str| false);
             }
         }
@@ -1612,7 +1612,7 @@ fn type_bits(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
 /// `root` 所在模块（`root` 本身是模块就是它）里的 `func.func` 名。运行时函数（`malloc` / `free`）与其中之一同名时，
 /// 同 MLIR `lookupOrCreateFn`：这回不转用到它的 op，等那个函数转成 `llvm.func` 后再转
 fn user_funcs(ssa: &SsaCfg<'_>, root: OpId) -> Vec<String> {
-    let m = core::iter::once(root).chain(ssa.op(root).ancestors()).find(|&p| ssa.op(p).name() == "builtin.module");
+    let m = core::iter::once(root).chain(ssa.op(root).ancestors()).find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>());
     let Some(r) = m.and_then(|m| ssa.op(m).regions().first().copied()) else { return Vec::new() };
     ssa.region(r).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter_map(|f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|f| f.sym_name)).collect()
 }

@@ -217,7 +217,7 @@ impl Pass for ShardPartition {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
-        let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).name() == "builtin.module");
+        let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>());
         let all = ssa.region(f.body).blocks().to_vec();
         let blocks: Vec<BlockId> = all.iter().copied().filter(|&b| ssa.block(b).ops().any(|o| ssa.op(o).is::<shard::ShardOp>())).collect();
         if blocks.is_empty() {

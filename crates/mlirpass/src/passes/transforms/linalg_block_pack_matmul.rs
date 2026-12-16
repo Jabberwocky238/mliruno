@@ -137,7 +137,7 @@ fn contraction_body(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> bool {
     let ops: Vec<OpId> = ssa.block(*b).ops().collect();
     let [mul, add, y] = ops[..] else { return false };
     let (mn, an) = (ssa.op(mul).name(), ssa.op(add).name());
-    if !matches!(mn, "arith.mulf" | "arith.muli") || !matches!(an, "arith.addf" | "arith.addi") || ssa.op(y).name() != "linalg.yield" {
+    if !matches!(mn, "arith.mulf" | "arith.muli") || !matches!(an, "arith.addf" | "arith.addi") || !ssa.op(y).is::<mlirformat::dialects::linalg::Yield>() {
         return false;
     }
     let mo = ssa.op(mul).operands();
@@ -278,7 +278,7 @@ impl Packer {
             return false;
         }
         // 函数体里用到 linalg.index 时换维要改写它，这里不做
-        let has_index = rw.ssa().region(mm.region).blocks().iter().any(|&b| rw.ssa().block(b).ops().any(|x| rw.ssa().op(x).name() == "linalg.index"));
+        let has_index = rw.ssa().region(mm.region).blocks().iter().any(|&b| rw.ssa().block(b).ops().any(|x| rw.ssa().op(x).is::<mlirformat::dialects::linalg::IndexOp>()));
         if has_index {
             return false;
         }

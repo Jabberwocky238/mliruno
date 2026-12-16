@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for MaskOp {
         };
         let ops: Vec<_> = ssa.block(block).ops().collect();
         match ops[..] {
-            [o] if ssa.op(o).name() != "vector.yield" => {
+            [o] if !ssa.op(o).is::<crate::dialects::vector::YieldOp>() => {
                 let results = ssa.op(o).results().to_vec();
                 p.emit_by_name(ssa, block, "vector.yield", &results, &[], Vec::new());
             }

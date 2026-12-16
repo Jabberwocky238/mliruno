@@ -42,7 +42,7 @@ impl Pass for BufferizationToMemRef {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
-        if ssa.op(op).name() != "builtin.module" && !ssa.op(op).is::<func::FuncOp>() {
+        if !ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(op).is::<func::FuncOp>() {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));
         }
         let clones: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<bufferization::CloneOp>()).collect();

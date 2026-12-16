@@ -28,7 +28,7 @@ fn names(op: &MulI, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
             _ => None,
         }
     };
-    let vscale = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).name() == "vector.vscale");
+    let vscale = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<crate::dialects::vector::VectorScaleOp>());
     let base = match (constant(op.lhs), constant(op.rhs)) {
         (Some(c), _) if vscale(op.rhs) => Some(c),
         (_, Some(c)) if vscale(op.lhs) => Some(c),

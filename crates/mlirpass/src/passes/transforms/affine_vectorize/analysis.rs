@@ -207,7 +207,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         }
         let r = ssa.op(comb).result(0);
         let [next] = ssa.value(r).uses() else { return None };
-        if ssa.op(next.op).name() != "affine.yield" || next.index as usize != pos {
+        if !ssa.op(next.op).is::<mlirformat::dialects::affine::YieldOp>() || next.index as usize != pos {
             return None;
         }
         Some((reduced, comb, Kind::of(ssa.op(comb).name())?))

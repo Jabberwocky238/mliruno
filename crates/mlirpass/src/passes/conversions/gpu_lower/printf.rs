@@ -125,7 +125,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         return;
     }
     // 全局与声明放进 printf 所在的最近一层符号表（gpu.module 或嵌在里面的 builtin.module）
-    let table = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).ancestors().find(|&a| a == m || ssa.op(a).is::<gpu::GPUModuleOp>() || ssa.op(a).name() == "builtin.module").unwrap_or(m);
+    let table = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).ancestors().find(|&a| a == m || ssa.op(a).is::<gpu::GPUModuleOp>() || ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>()).unwrap_or(m);
     let mut tables: Vec<(OpId, Module)> = Vec::new();
     for &o in &ops {
         let tab = table(ssa, o);

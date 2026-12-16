@@ -725,7 +725,7 @@ impl Dealloc<'_, '_, '_> {
             Attribute::SymbolRef(s) if s.len() == 1 => String::from(&*s[0]),
             _ => return None,
         };
-        let module = ssa.op(o).ancestors().find(|&p| ssa.op(p).name() == "builtin.module")?;
+        let module = ssa.op(o).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())?;
         let r = ssa.op(module).region(0);
         let b = *ssa.region(r).blocks().first()?;
         ssa.block(b).ops().find(|&f| ssa.op(f).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))

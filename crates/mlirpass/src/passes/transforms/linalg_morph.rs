@@ -523,7 +523,7 @@ fn contraction_body(cx: PassCx<'_>, ssa: &SsaCfg<'_>, g: &G) -> bool {
     let pair = matches!(
         (ssa.op(mul).name(), ssa.op(red).name()),
         ("arith.mulf", "arith.addf") | ("arith.muli", "arith.addi") | ("complex.mul", "complex.add")
-    ) || (ssa.op(mul).name() == "arith.andi" && ssa.op(red).name() == "arith.ori" && matches!(ssa.value(ssa.op(mul).result(0)).ty(), Type::Integer { width: 1, .. }));
+    ) || (ssa.op(mul).is::<mlirformat::dialects::arith::AndI>() && ssa.op(red).is::<mlirformat::dialects::arith::OrI>() && matches!(ssa.value(ssa.op(mul).result(0)).ty(), Type::Integer { width: 1, .. }));
     if !pair {
         return false;
     }

@@ -37,7 +37,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
         }
         let Some(space) = b.analysis().default_memory_space(ty) else { return Err(BufferizeError::from("could not infer memory space")) };
         let ssa = b.ssa();
-        let Some(module) = ssa.op(op).ancestors().find(|&o| ssa.op(o).name() == "builtin.module") else { return Err(BufferizeError::from("")) };
+        let Some(module) = ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>()) else { return Err(BufferizeError::from("")) };
         let Some(&top) = ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Err(BufferizeError::from("")) };
         let alignment = b.options().alignment;
         let align_attr = (alignment != 0).then(|| Attribute::i64(alignment as i64));

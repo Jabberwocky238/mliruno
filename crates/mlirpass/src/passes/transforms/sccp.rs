@@ -80,7 +80,7 @@ impl Sccp {
     pub(super) fn reach(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Reach {
         let mut s = Solver { ctx, b: &self.behaviors, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default(), symbols: Table::symbols(), tables: SymbolTables::new() };
         s.run(root);
-        let calls: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.call").collect();
+        let calls: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::Call>()).collect();
         let calls = calls.into_iter().filter_map(|c| Some((c, s.callee(c)?))).collect();
         Reach { live: s.live, known: s.known, calls }
     }
@@ -271,7 +271,7 @@ impl<'s, 'a> Solver<'s, 'a> {
         let [name] = path.as_slice() else { return None };
         let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, name)?;
         let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());
-        (ssa.op(f).name() == "func.func" && body && self.in_scope(f)).then_some(f)
+        (ssa.op(f).is::<mlirformat::dialects::func::FuncOp>() && body && self.in_scope(f)).then_some(f)
     }
 
     /// `op` 在本 pass 范围内（pass 所在 op 之下）
@@ -420,9 +420,8 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId,
     let mut by_name: Vec<(String, OpId)> = Vec::new();
     for &b in ssa.region(r).blocks() {
         for f in ssa.block(b).ops() {
-            let op = ssa.op(f).data();
             let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());
-            if &**op.name() == "func.func" && body && symbols.symbol_visibility(ssa.op(f)).unwrap_or_default() != SymbolVisibility::Public
+            if ssa.op(f).is::<mlirformat::dialects::func::FuncOp>() && body && symbols.symbol_visibility(ssa.op(f)).unwrap_or_default() != SymbolVisibility::Public
                 && let Some(n) = symbols.symbol_name(ssa.op(f))
             {
                 by_name.push((n, f));
@@ -435,7 +434,7 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId,
     // 符号表里除调用以外的引用（路径上任何一段同名都算，从严）
     let mut refs = Vec::new();
     for o in ssa.op(table).preorder().skip(1) {
-        if ssa.op(o).name() == "func.call" {
+        if ssa.op(o).is::<mlirformat::dialects::func::Call>() {
             continue;
         }
         let op = ssa.op(o).data();

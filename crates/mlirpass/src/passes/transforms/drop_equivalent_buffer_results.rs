@@ -86,7 +86,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         let mut callers: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
         for c in ssa.op(module).preorder() {
             let Some(call) = ssa.op(c).get::<func::Call>() else { continue };
-            if ssa.op(c).ancestors().find(|&p| ssa.op(p).name() == "builtin.module") != Some(module) {
+            if ssa.op(c).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()) != Some(module) {
                 continue;
             }
             let Attribute::SymbolRef(path) = &call.callee else { continue };

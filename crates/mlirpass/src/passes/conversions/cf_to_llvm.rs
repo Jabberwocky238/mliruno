@@ -207,7 +207,7 @@ impl CfToLlvm {
     fn messages(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
         let mut groups: Vec<(OpId, Sites)> = Vec::new();
         for (addr, msg) in sites {
-            let m = ssa.op(addr).ancestors().find(|&p| ssa.op(p).name() == "builtin.module").unwrap_or(root);
+            let m = ssa.op(addr).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()).unwrap_or(root);
             match groups.iter_mut().find(|(g, _)| *g == m) {
                 Some((_, v)) => v.push((addr, msg)),
                 None => groups.push((m, alloc::vec![(addr, msg)])),

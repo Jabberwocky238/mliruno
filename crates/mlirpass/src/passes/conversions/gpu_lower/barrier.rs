@@ -128,7 +128,7 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
         return false;
     };
     // 最近的符号表（gpu.module / builtin.module）的体
-    let Some(table) = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<gpu::GPUModuleOp>() || ssa.op(a).name() == "builtin.module") else { return false };
+    let Some(table) = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<gpu::GPUModuleOp>() || ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>()) else { return false };
     let Some(&body) = ssa.op(table).regions().first().and_then(|&reg| ssa.region(reg).blocks().first()) else { return false };
     let taken: Vec<alloc::string::String> = ssa
         .block(body)

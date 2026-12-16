@@ -506,7 +506,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             Def::Forward => return false,
         };
         let Some(start) = start else { return true };
-        core::iter::once(start).chain(ssa.op(start).ancestors()).take_while(|&o| ssa.op(o).name() != "func.func").all(|o| !matches!(ssa.op(o).name(), "affine.for" | "affine.parallel"))
+        core::iter::once(start).chain(ssa.op(start).ancestors()).take_while(|&o| !ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).all(|o| !matches!(ssa.op(o).name(), "affine.for" | "affine.parallel"))
     }
 
     /// MLIR `vectorizeAffineYieldOp`

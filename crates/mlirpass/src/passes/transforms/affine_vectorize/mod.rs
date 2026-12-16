@@ -81,7 +81,7 @@ impl Pass for AffineVectorize {
         if self.sizes.is_empty() || self.sizes.len() > 3 {
             return Ok(());
         }
-        let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+        let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
             self.vectorize_func(cx, ssa, f);
         }

@@ -392,8 +392,8 @@ impl Simplifier<'_> {
                     continue;
                 }
                 // 展开（SPEC 12.22）：落地块（以 llvm.landingpad 开头）与 invoke 的去向都只能有那一条入边，不合并
-                let landing = ssa.block(b).first_op().is_some_and(|o| ssa.op(o).name() == "llvm.landingpad");
-                if landing || ssa.block(b).preds().iter().any(|u| ssa.op(u.op).name() == "llvm.invoke") {
+                let landing = ssa.block(b).first_op().is_some_and(|o| ssa.op(o).is::<mlirformat::dialects::llvm::LandingpadOp>());
+                if landing || ssa.block(b).preds().iter().any(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::InvokeOp>()) {
                     continue;
                 }
                 let data = Equivalence::new(ssa, b);

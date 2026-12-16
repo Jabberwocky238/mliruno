@@ -128,7 +128,7 @@ const BRANCH_RANGE: i64 = 4096;
 /// 条件跳转的目标可能超出 ±4 KiB 时改成反着跳过一块、那块里 `j` 到目标（±1 MiB）：块的位置按每条 op
 /// [`OP_BYTES`] 估上界，改一条就重新估，直到都放得下
 fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpId) {
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let region = ssa.op(f).region(0);
         loop {
@@ -459,7 +459,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     /// `auipc` 在每个使用者前重算
     fn prepare(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
-        let ops: Vec<OpId> = cx.ssa.region(region).blocks().iter().flat_map(|&b| cx.ssa.block(b).ops()).filter(|&o| cx.ssa.op(o).name() == "riscv.auipc").collect();
+        let ops: Vec<OpId> = cx.ssa.region(region).blocks().iter().flat_map(|&b| cx.ssa.block(b).ops()).filter(|&o| cx.ssa.op(o).is::<riscv::Auipc>()).collect();
         for a in ops {
             let Some(op) = cx.ssa.op(a).get::<riscv::Auipc>() else { continue };
             let v = cx.ssa.op(a).result(0);

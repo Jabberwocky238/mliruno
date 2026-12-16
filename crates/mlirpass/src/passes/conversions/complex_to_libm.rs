@@ -85,7 +85,7 @@ impl Pass for ComplexToLibm {
             let operands = ssa.op(o).operands().to_vec();
             let inputs: Vec<Type<'static>> = operands.iter().map(|&v| ssa.value(v).ty().owned()).collect();
             // 最近的符号表（模块）里没有就在开头补声明
-            let top = ssa.op(o).ancestors().find(|&p| ssa.op(p).name() == "builtin.module").and_then(|t| ssa.op(t).regions().first().copied()).and_then(|r| ssa.region(r).blocks().first().copied());
+            let top = ssa.op(o).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()).and_then(|t| ssa.op(t).regions().first().copied()).and_then(|r| ssa.region(r).blocks().first().copied());
             if let Some(top) = top
                 && !ssa.block(top).ops().any(|x| ssa.op(x).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))
             {

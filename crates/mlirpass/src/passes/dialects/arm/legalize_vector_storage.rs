@@ -77,7 +77,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
 
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 带掩码，或包在 `vector.mask` 里（MLIR `isMasked`）的不动
-        let in_mask = rw.ssa().op(op).parent_op().is_some_and(|p| rw.ssa().op(p).name() == "vector.mask");
+        let in_mask = rw.ssa().op(op).parent_op().is_some_and(|p| rw.ssa().op(p).is::<mlirformat::dialects::vector::MaskOp>());
         if !r.mask.is_empty() || in_mask {
             return false;
         }

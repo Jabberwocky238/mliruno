@@ -28,7 +28,7 @@ const AUIPC: u8 = 28;
 
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
 pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8], near_on: bool) -> Result<(), String> {
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func" && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
+    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
     let defined: BTreeSet<String> = funcs.iter().filter_map(|&f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name)).collect();
@@ -184,7 +184,7 @@ fn ops_of(ssa: &SsaCfg<'_>, f: OpId) -> Vec<OpId> {
 fn func_of(ssa: &SsaCfg<'_>, mut o: OpId) -> Option<OpId> {
     loop {
         o = ssa.block(ssa.op(o).parent_block()?).parent_op()?;
-        if ssa.op(o).name() == "func.func" {
+        if ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() {
             return Some(o);
         }
     }
@@ -221,7 +221,7 @@ fn erase_chain(ssa: &mut SsaCfg<'_>, o: OpId) {
         }
         let srcs: Vec<OpId> = ssa.op(o).operands().iter().filter_map(|&x| ssa.value(x).defining_op()).collect();
         ssa.op_mut(o).erase();
-        stack.extend(srcs.into_iter().filter(|&s| ssa.op(s).name() != "riscv.auipc" && ssa.op(s).results().first().is_some_and(|&r| const_of(ssa, r).is_some())));
+        stack.extend(srcs.into_iter().filter(|&s| !ssa.op(s).is::<riscv::Auipc>() && ssa.op(s).results().first().is_some_and(|&r| const_of(ssa, r).is_some())));
     }
 }
 

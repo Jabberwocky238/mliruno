@@ -78,7 +78,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         let c = self.ssa.op(call).get::<func::Call>()?;
         let Attribute::SymbolRef(path) = &c.callee else { return None };
         let name = path.last()?;
-        let table = self.ssa.op(call).ancestors().find(|&o| self.ssa.op(o).name() == "builtin.module")?;
+        let table = self.ssa.op(call).ancestors().find(|&o| self.ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>())?;
         let r = *self.ssa.op(table).regions().first()?;
         let b = *self.ssa.region(r).blocks().first()?;
         self.ssa.block(b).ops().find(|&o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == **name))

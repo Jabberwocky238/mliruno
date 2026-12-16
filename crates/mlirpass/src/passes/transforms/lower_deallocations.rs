@@ -44,7 +44,7 @@ impl Pass for LowerDeallocations {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let fail = |m: &str| PassError::new(self.name(), String::from(m));
-        if ssa.op(root).name() != "builtin.module" && !ssa.op(root).is::<func::FuncOp>() {
+        if !ssa.op(root).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));
         }
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -57,7 +57,7 @@ impl LowerDeallocations {
     /// 还是末尾（`bufferization-lower-deallocations`）
     pub(crate) fn lower<'s, 'a>(rw: &mut Rewriter<'s, 'a>, root: OpId, helper_at_start: bool, pass: &str) -> Result<(), PassError> {
         let fail = |m: &str| PassError::new(pass, String::from(m));
-        let module = rw.ssa().op(root).name() == "builtin.module";
+        let module = rw.ssa().op(root).is::<mlirformat::dialects::builtin::ModuleOp>();
         let deallocs: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<bufferization::DeallocOp>()).collect();
         // 每个符号表（模块）一个辅助函数
         let mut helpers: BTreeSet<OpId> = BTreeSet::new();
@@ -103,7 +103,7 @@ struct Lowering<'r, 's, 'a> {
 impl<'s, 'a> Lowering<'_, 's, 'a> {
     /// 最近的符号表（模块）
     fn symbol_table(ssa: &SsaCfg<'_>, op: OpId) -> Option<OpId> {
-        ssa.op(op).ancestors().find(|&p| ssa.op(p).name() == "builtin.module")
+        ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())
     }
 
     /// 一维动态 memref 类型

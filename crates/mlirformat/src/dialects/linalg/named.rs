@@ -189,7 +189,7 @@ pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: boo
         !operands.is_empty() && operands.len() + 1 == args.len() && operands.iter().zip(args).all(|(o, a)| o == a)
     };
     let results = ssa.op(payload).data().results();
-    let yields = ssa.op(y).name() == "linalg.yield" && results.len() == 1 && ssa.op(y).data().operands() == results;
+    let yields = ssa.op(y).is::<crate::dialects::linalg::Yield>() && results.len() == 1 && ssa.op(y).data().operands() == results;
     (fits && yields).then_some(payload)
 }
 

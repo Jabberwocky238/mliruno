@@ -221,7 +221,7 @@ impl<'p, 'c> Run<'p, 'c> {
         }
         let others: Vec<OpId> = ssa.op(module).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect::<Vec<_>>()).collect();
         for o in others {
-            if !ssa.op(o).exists() || self.erased.contains(&o) || ssa.op(o).is::<func::FuncOp>() || ssa.op(o).name() == "builtin.module" {
+            if !ssa.op(o).exists() || self.erased.contains(&o) || ssa.op(o).is::<func::FuncOp>() || ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>() {
                 continue;
             }
             if options.copy_before_write {
@@ -489,7 +489,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 先序遍历（不进入嵌套的模块），给登记过的 op 解决冲突
     fn insert_copies(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), Failure> {
-        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| !ssa.op(o).ancestors().take_while(|&p| p != root).any(|p| p != o && ssa.op(p).name() == "builtin.module")).collect();
+        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| !ssa.op(o).ancestors().take_while(|&p| p != root).any(|p| p != o && ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())).collect();
         for o in ops {
             if self.analysis(ssa).handler(o).is_none() {
                 continue;

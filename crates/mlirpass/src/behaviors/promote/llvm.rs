@@ -167,7 +167,7 @@ fn layout<'s, 'a>(ssa: &'s SsaCfg<'a>, op: OpId) -> Option<Option<&'s Attribute<
         if let Some(v) = ssa.op(p).attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
             return Some(Some(v));
         }
-        module |= ssa.op(p).name() == "builtin.module";
+        module |= ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>();
         cur = ssa.op(p).parent_op();
     }
     module.then_some(None)
