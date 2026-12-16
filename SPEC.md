@@ -2014,7 +2014,9 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 进行中：第 1 步（U2 / U3），先 llvm 方言目录。
 - **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容已定（无锁 CAS 表链、顺序 id、不拷贝），S0 按此修改中。
   - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
-  - 进行中：S1（SsaCfg 持 Arc<Interner>，先列调用点）。
+  - 完成：S0 改版（6e0c4d，55d498755：表链无锁驻留表、CAS 扩容不搬旧项、允许空洞、帮助式封存、无等待循环；mlircontext 单测 debug / release 各 7/7 过，含 concurrent_one_id_per_value、grows_without_moving，统筹跑）。
+  - 完成：S1（6e0c4d，3ad3b2669：Context 持 Interners（类型 / 字符串，Arc），SsaCfg::new(&ctx)，fork / lend 共享，删 impl Default for SsaCfg，98 处调用点；存储不变；U6–U8 不变；产物与编译时间待 cur8）。
+  - 进行中：S2（ValueData.ty / result_types 存 Ty；属性先原样以 Attribute<'static> 驻留在过渡表，S5 同一提交删）。
 - **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
 - **R39 rustc 前端直接建 SsaCfg**（1f）：分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
