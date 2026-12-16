@@ -182,15 +182,18 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let neg_root = ssa.op(root).is::<llvm::SubOp>();
         let mut leaves: Vec<(ValueId, bool)> = Vec::new();
         let mut inner: Vec<OpId> = Vec::new();
-        let mut stack = alloc::vec![(b, neg_root), (a, false)];
+        // 第三项：是不是某个内部结点的右操作数。右边挂着子树（`x + (y - z)`）时树不是左链，叶子次序对也要重建
+        let mut stack = alloc::vec![(b, neg_root, true), (a, false, false)];
         let mut too_many = false;
-        while let Some((v, neg)) = stack.pop() {
+        let mut right_nested = false;
+        while let Some((v, neg, right)) = stack.pop() {
             if let Some(d) = interior(ssa, v, k, &ty) {
                 let (_, x, y) = kind_of(ssa, d).expect("interior 查过");
                 let sub = ssa.op(d).is::<llvm::SubOp>();
+                right_nested |= right;
                 inner.push(d);
-                stack.push((y, neg != sub));
-                stack.push((x, neg));
+                stack.push((y, neg != sub, true));
+                stack.push((x, neg, false));
             } else {
                 leaves.push((v, neg));
             }
@@ -223,10 +226,11 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             let x = sorted.remove(p);
             sorted.insert(0, x);
         }
-        // 已经是这个次序、常量也不多于一个且在最里层（第二个叶子，instcombine 把 `C + x` 规范成 `x + C`）：不动
+        // 已经是左链、这个次序、常量也不多于一个且在最里层（第二个叶子，instcombine 把 `C + x` 规范成 `x + C`）：不动。
+        // 只看叶子次序不够：`acc + (20 - pos)` 的叶子次序同 `(acc + 20) - pos`，但树形不同（itoa_sum）
         // 常量在最里层（第二个叶子）
         let const_ok = leaves.get(1).is_some_and(|&(v, _)| ssa.const_u64(v).is_some());
-        let already = sorted == rest && consts.len() <= 1 && (consts.is_empty() || const_ok);
+        let already = !right_nested && sorted == rest && consts.len() <= 1 && (consts.is_empty() || const_ok);
         if already {
             continue;
         }
