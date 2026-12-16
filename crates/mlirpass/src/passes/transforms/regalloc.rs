@@ -1893,7 +1893,49 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     self.cx.ssa.op_mut(c).move_to(At::Before(call));
                 }
+                self.order_call_arg_copies(call);
             }
+        }
+    }
+
+    /// 紧挨调用之前的那串实参拷贝（`x_i ← v_i`）按并行搬运的次序排：`v_j` 是从固定寄存器 `x_i` 拷来的（上一个调用的返回值、
+    /// 入口形参）时，写 `x_i` 的拷贝排在读 `v_j` 的拷贝之后，`v_j` 就能留在 `x_i` 里、拷贝两端相同被删。原来按实参次序先写
+    /// x0：serde_json parse_unicode_escape 的出错路径（约 10 处）`bl; add x14, x0; add x2, x1; add x0, x10; add x1, x14`，
+    /// 返回值先倒去 x14，按次序是 `add x2, x1; add x1, x0; add x0, x10`。有环时剩下的照原次序
+    fn order_call_arg_copies(&mut self, call: OpId) {
+        let roles = self.isa.roles();
+        let args = self.ssa().op(call).operands().to_vec();
+        // 从调用往前、连续的实参拷贝：（拷贝，写的寄存器，源从哪个固定寄存器拷来）
+        let mut run: Vec<(OpId, (RegClass, u8), Option<(RegClass, u8)>)> = Vec::new();
+        let mut at = self.ssa().op(call).prev();
+        while let Some(c) = at {
+            let Some(src) = roles.copy_src(self.ssa(), c) else { break };
+            let [r] = self.ssa().op(c).results() else { break };
+            let r = *r;
+            // 源须是虚拟寄存器：读物理寄存器的拷贝换次序可能读到别的拷贝刚写的值
+            if !args.contains(&r) || !matches!(self.isa.reg_of(self.ssa().value(src).ty()), Some((_, None))) {
+                break;
+            }
+            let Some((k, Some(n))) = self.isa.reg_of(self.ssa().value(r).ty()) else { break };
+            let home = self.ssa().value(src).defining_op().and_then(|d| roles.copy_src(self.ssa(), d)).and_then(|h| match self.isa.reg_of(self.ssa().value(h).ty()) {
+                Some((hk, Some(hn))) => Some((hk, hn)),
+                _ => None,
+            });
+            run.push((c, (k, n), home));
+            at = self.ssa().op(c).prev();
+        }
+        if run.len() < 2 {
+            return;
+        }
+        run.reverse();
+        let mut order = Vec::with_capacity(run.len());
+        let mut left = run;
+        while !left.is_empty() {
+            let pick = (0..left.len()).find(|&i| !left.iter().enumerate().any(|(j, x)| j != i && x.2 == Some(left[i].1))).unwrap_or(0);
+            order.push(left.remove(pick).0);
+        }
+        for c in order {
+            self.cx.ssa.op_mut(c).move_to(At::Before(call));
         }
     }
 
