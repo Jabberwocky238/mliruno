@@ -11,16 +11,8 @@ use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, Sh
 use mlirformat::SsaCfg;
 use mlirformat::dialects::memref;
 
+use super::arith::konst;
 use super::{Fold,  Folded};
-
-/// 第 `i` 个操作数是标量整数常量时的值
-fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<i64> {
-    let k = Const::try_from((*c.get(i)?)?).ok()?;
-    if k.elements {
-        return None;
-    }
-    i64::try_from(k.values.first()?.int()?.signed()).ok()
-}
 
 fn index_attr(n: i64) -> Folded {
     Folded::Attr(Const::int(ApInt::new(64, i128::from(n)), Type::Index).into())
@@ -124,7 +116,7 @@ impl<'a> Fold<'a> for memref::DeallocOp {
 impl<'a> Fold<'a> for memref::DimOp {
     /// 下标为常量时：静态维 → 常量；动态维取 `alloc` / `alloca` / `view` / `subview` 给的动态大小
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let index = int_at(c, 1)?;
+        let index = konst(c, 1).and_then(|x| x.scalar_i64())?;
         let ty = ssa.value(self.source).ty();
         if !ranked(ty) {
             return None;
@@ -157,7 +149,7 @@ impl<'a> Fold<'a> for memref::DimOp {
 
     /// `dim(cast(x))` → `dim(x)`：同 MLIR，只在下标为常量、源有秩时
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let index = int_at(c, 1)?;
+        let index = konst(c, 1).and_then(|x| x.scalar_i64())?;
         let rank = ssa.value(self.source).ty().shape().filter(|_| ranked(ssa.value(self.source).ty()))?.len();
         usize::try_from(index).ok().filter(|&i| i < rank)?;
         let source = cast_source(ssa, self.source)?;
@@ -242,7 +234,7 @@ impl<'a> Fold<'a> for memref::SubViewOp {
             Some(statics.ints()?.into_iter().all(|x| {
                 if x == Dim::DYNAMIC {
                     k += 1;
-                    int_at(c, k - 1) == Some(want)
+                    konst(c, k - 1).and_then(|x| x.scalar_i64()) == Some(want)
                 } else {
                     x == want
                 }
@@ -384,7 +376,7 @@ impl<'a> Fold<'a> for memref::ViewOp {
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let res = ssa.value(ssa.op(op).result(0)).ty();
         let static_shape = res.shape()?.iter().all(|d| matches!(d, Dim::Static(_)));
-        (static_shape && ssa.value(self.source).ty() == res && int_at(c, 1) == Some(0)).then(|| alloc::vec![Folded::Value(self.source)])
+        (static_shape && ssa.value(self.source).ty() == res && konst(c, 1).and_then(|x| x.scalar_i64()) == Some(0)).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 

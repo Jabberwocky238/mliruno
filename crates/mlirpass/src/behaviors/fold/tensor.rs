@@ -6,20 +6,12 @@ use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Type, 
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith,  tensor};
 
+use super::arith::konst;
 use super::{Fold,  Folded};
-
-/// 第 `i` 个操作数是标量整数常量时的值
-fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<i64> {
-    let k = Const::try_from((*c.get(i)?)?).ok()?;
-    if k.elements {
-        return None;
-    }
-    i64::try_from(k.values.first()?.int()?.signed()).ok()
-}
 
 impl<'a> Fold<'a> for tensor::DimOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let index = int_at(c, 1)?;
+        let index = konst(c, 1).and_then(|x| x.scalar_i64())?;
         let shape = ssa.value(self.source).ty().shape()?;
         let i = usize::try_from(index).ok().filter(|&i| i < shape.len())?;
         // 静态维
@@ -95,7 +87,7 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
         {
             return Some(alloc::vec![scalar_attr(k.values[0], elem)]);
         }
-        let indices: Option<Vec<i64>> = (1..=self.indices.len()).map(|i| int_at(c, i)).collect();
+        let indices: Option<Vec<i64>> = (1..=self.indices.len()).map(|i| konst(c, i).and_then(|x| x.scalar_i64())).collect();
         if let Some(indices) = indices {
             let dims = tensor_ty.dims()?;
             // 行主序的平铺下标
@@ -249,7 +241,7 @@ fn mixed_ints(stat: &Attribute<'_>, first: usize, c: &[Option<&Attribute<'_>>]) 
         .map(|x| {
             if x == i64::MIN {
                 k += 1;
-                int_at(c, k - 1)
+                konst(c, k - 1).and_then(|x| x.scalar_i64())
             } else {
                 Some(x)
             }
