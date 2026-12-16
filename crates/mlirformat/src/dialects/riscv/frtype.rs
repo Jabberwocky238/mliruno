@@ -91,7 +91,7 @@ impl Form {
         if let Some(d) = self.rm
             && f.rm != d
         {
-            s.attrs.push(NamedAttr::int("rm", i64::from(f.rm)));
+            s.push_attr(itn, NamedAttr::int("rm", i64::from(f.rm)));
         }
         s.result_ty(itn.legacy_ty(&f.rd.ty()))
     }

@@ -78,10 +78,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let st = OperationState {
-            attrs: vec![NamedAttr::int("imm16", f.imm16.into()), NamedAttr::int("hw", f.hw.into())],
-            ..OperationState::default()
-        };
+        let st = OperationState::default().with_attrs(itn, vec![NamedAttr::int("imm16", f.imm16.into()), NamedAttr::int("hw", f.hw.into())]);
         let st = if self.keeps() { st.operand(f.rd_in) } else { st };
         st.result_ty(itn.legacy_ty(&Type::from(f.rd)))
     }

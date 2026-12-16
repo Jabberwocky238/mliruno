@@ -54,10 +54,7 @@ impl<'a> Op<'a> for Extr {
     const DIALECT: &str = "aarch64";
 
     fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState {
-            attrs: vec![NamedAttr::int("lsb", self.lsb.into())],
-            ..OperationState::default()
-        }
+        OperationState::default().with_attrs(itn, vec![NamedAttr::int("lsb", self.lsb.into())])
         .operand(self.rn)
         .operand(self.rm)
         .result_ty(itn.legacy_ty(&Type::from(self.rd)))

@@ -53,6 +53,10 @@ struct Exp {
     selident: bool,
     /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
     inssplat: bool,
+    /// MLIRUNO_EXP_ZEXTSHL（见 [`ZExt`]）
+    zextshl: bool,
+    /// MLIRUNO_EXP_ZEXTBIT（见 [`ZExt`]）
+    zextbit: bool,
 }
 
 impl Exp {
@@ -77,6 +81,8 @@ impl Exp {
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
             selident: on("MLIRUNO_EXP_SELIDENT"),
             inssplat: on("MLIRUNO_EXP_INSSPLAT"),
+            zextshl: on("MLIRUNO_EXP_ZEXTSHL"),
+            zextbit: on("MLIRUNO_EXP_ZEXTBIT"),
         }
     }
 }
@@ -770,6 +776,26 @@ fn range_of_and(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> Option<(ValueId, u6
 fn not_of(ssa: &SsaCfg<'_>, v: ValueId, w: u32) -> Option<ValueId> {
     let x = ssa.value(v).defining::<llvm::XOrOp>()?;
     [(x.lhs, x.rhs), (x.rhs, x.lhs)].into_iter().find(|&(_, c)| ssa.const_u64(c).map(|c| ApInt::low_bits(c, w)) == Some(ApInt::low_bits(u64::MAX, w))).map(|(y, _)| y)
+}
+
+/// `w` 位的无符号值 `v` 的上界（看 `depth` 层：`urem _, C` 不超过 C − 1，`udiv x, C` 不超过 x 的上界 / C，其余取
+/// [`maybe_one`] 的掩码）。ryu 写两位数字的 `(c % 100) << 1`、`(c / 100) << 1`（c = x % 10000）
+fn upper_bound(ssa: &SsaCfg<'_>, v: ValueId, w: u32, depth: u32) -> u64 {
+    let mask = maybe_one(ssa, v, w, MAYBE_ONE_DEPTH);
+    if depth == 0 {
+        return mask;
+    }
+    if let Some(u) = ssa.value(v).defining::<llvm::URemOp>()
+        && let Some(c) = ssa.const_u64(u.rhs).filter(|&c| c > 0)
+    {
+        return mask.min(c - 1);
+    }
+    if let Some(u) = ssa.value(v).defining::<llvm::UDivOp>()
+        && let Some(c) = ssa.const_u64(u.rhs).filter(|&c| c > 0)
+    {
+        return mask.min(upper_bound(ssa, u.lhs, w, depth - 1) / c);
+    }
+    mask
 }
 
 /// [`maybe_one`] 看的层数：u64::from_le_bytes 的 8 字节 or 树（7 层 or + shl + zext）连同 sroa 插入的 and 掩码要看到底
@@ -2082,6 +2108,24 @@ impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_ZEXTSHL）：zext (x << k) → (zext x) << k，x 的上界左移 k 位仍在原宽度内时（不会移出
+        // 高位；上界取 `urem _, C` 的 C − 1 或已知可能为 1 的位）。同 LLVM 对 shl nuw 的 zext 外提；之后选指令把下标的移位与零扩展
+        // 一起折进寻址（ryu 查两位数字表 `ldrh w, [x, w, uxtw #1]`，原来先 `lsl w` 再 `uxtw`）
+        if self.x.zextshl
+            && let Some(s) = rw.ssa().value(r.arg).defining::<llvm::ShlOp>()
+            && let Some(k) = rw.ssa().const_u64(s.rhs)
+            && let (Some(ws), Some(wd)) = (rw.ssa().value(r.arg).ty().scalar_int_width(), rw.ssa().interners().legacy_type(r.res).scalar_int_width())
+            && ws < wd
+            && wd <= 64
+            && k < u64::from(ws)
+        {
+            let max = upper_bound(rw.ssa(), s.lhs, ws, 4);
+            if max >> (u64::from(ws) - k) == 0 {
+                let z = rw.create_value(&llvm::ZExtOp { arg: s.lhs, res: r.res, ..Default::default() }, op);
+                let kk = rw.llvm_const_bits(wd, k, At::Before(op));
+                return rw.replace_with(op, &llvm::ShlOp { lhs: z, rhs: kk, res: r.res, ..Default::default() });
+            }
+        }
         // zext (x <s 0) → x >>u (W−1)（单位比较再扩展就是那一位本身，同 LLVM）；W 与结果宽不同时再截 / 扩。
         // 验证中：开关 MLIRUNO_EXP_SIGNBIT
         if self.x.signbit
@@ -2099,6 +2143,32 @@ impl<'a> Rule<'a> for ZExt {
                 core::cmp::Ordering::Greater => rw.update(op, &llvm::ZExtOp { arg: sh, ..r.clone() }),
                 core::cmp::Ordering::Less => rw.replace_with(op, &llvm::TruncOp { arg: sh, res: r.res, ..Default::default() }),
             };
+        }
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_ZEXTBIT）：zext (icmp ne (x & 2^k), 0) → (zext x >> k) & 1（eq 再 ^ 1）——判一位再
+        // 扩展就是那一位本身（同 LLVM）。hashbrown 的 growth_left -= special_is_empty(ctrl) 原来是 and / cmp / cset 三条
+        // （kern::map 里两处），成一条 and（k > 0 时 ubfx）
+        if self.x.zextbit
+            && let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
+            && matches!(c.predicate, ICmpPredicate::Ne | ICmpPredicate::Eq)
+            && rw.ssa().const_u64(c.rhs) == Some(0)
+            && let Some(a) = rw.ssa().value(c.lhs).defining::<llvm::AndOp>()
+            && let Some(m) = rw.ssa().const_u64(a.rhs).filter(|m| m.is_power_of_two())
+            && let (Some(w), Some(wr)) = (rw.ssa().value(a.lhs).ty().scalar_int_width(), rw.ssa().interners().legacy_type(r.res).scalar_int_width())
+            && w <= wr
+            && wr <= 64
+        {
+            let k = m.trailing_zeros();
+            let x = if w < wr { rw.create_value(&llvm::ZExtOp { arg: a.lhs, res: r.res, ..Default::default() }, op) } else { a.lhs };
+            let sh = if k > 0 {
+                let kk = rw.llvm_const_bits(wr, u64::from(k), At::Before(op));
+                rw.create_value(&llvm::LShrOp { lhs: x, rhs: kk, res: r.res, ..Default::default() }, op)
+            } else {
+                x
+            };
+            let one = rw.llvm_const_bits(wr, 1, At::Before(op));
+            let bit = rw.create_value(&llvm::AndOp { lhs: sh, rhs: one, res: r.res, ..Default::default() }, op);
+            let v = if c.predicate == ICmpPredicate::Eq { rw.create_value(&llvm::XOrOp { lhs: bit, rhs: one, res: r.res, ..Default::default() }, op) } else { bit };
+            return to_value(rw, op, v);
         }
         // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
         if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()

@@ -72,10 +72,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState {
-            attrs: vec![NamedAttr::int("shift", f.shift.into()), NamedAttr::int("amount", f.amount.into())],
-            ..OperationState::default()
-        }
+        OperationState::default().with_attrs(itn, vec![NamedAttr::int("shift", f.shift.into()), NamedAttr::int("amount", f.amount.into())])
         .operand(f.rn)
         .operand(f.rm)
         .results_ty((self.results(f.rd)).into_iter().map(|t| itn.legacy_ty(&t)))

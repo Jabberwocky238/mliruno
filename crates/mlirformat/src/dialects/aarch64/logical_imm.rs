@@ -134,10 +134,7 @@ impl Form {
         if self.flags() {
             results.push(Nzcv.into());
         }
-        OperationState {
-            attrs: vec![NamedAttr::int("imm", f.imm as i64)],
-            ..OperationState::default()
-        }
+        OperationState::default().with_attrs(itn, vec![NamedAttr::int("imm", f.imm as i64)])
         .operand(f.rn)
         .results_ty((results).into_iter().map(|t| itn.legacy_ty(&t)))
     }
