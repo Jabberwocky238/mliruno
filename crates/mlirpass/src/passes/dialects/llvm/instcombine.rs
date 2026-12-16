@@ -1324,38 +1324,69 @@ const fn swapped(p: ICmpPredicate) -> ICmpPredicate {
     }
 }
 
-/// llvm.icmp
-struct ICmp {
-    x: Exp,
-}
+/// llvm.icmp 的化简：原来一个 238 行的 if 链，按变换拆成独立规则（Root = ICmpOp）。次序写在 BENEFIT 上（17 → 2，
+/// 原 if 链的代码次序；其余 ICmp 规则 GepNull / ThreeWay / MinMaxCmp 是默认的 1，排在后面）；
+/// 驱动按 BENEFIT 降序试、第一条成功生效，与原 if 链"按顺序第一个成立的分支生效"相同。
+/// 开关（cmp3 / edgerange / signbit）不在规则里查，按开关决定登记不登记（见 register）
 
-impl<'a> Rule<'a> for ICmp {
+/// 三路比较（开关 MLIRUNO_EXP_CMP3）
+struct ICmpThreeWay;
+
+impl<'a> Rule<'a> for ICmpThreeWay {
     type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 17;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if r.res.scalar_int_width() != Some(1) {
             return false;
         }
-        if self.x.cmp3
-            && let Some(done) = three_way_cmp(rw, op, r)
+        if let Some(done) = three_way_cmp(rw, op, r)
         {
             return done;
+        }
+        false
+    }
+}
+
+/// 块参数与常量按入边条件折常量（开关 MLIRUNO_EXP_EDGERANGE）
+struct ICmpEdgeRange;
+
+impl<'a> Rule<'a> for ICmpEdgeRange {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 16;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
         }
         // 块参数与常量的无符号比较：每条入边上送进来的值都被那条边的分支条件限定在同一边时折成常量（同 LLVM 的
         // LazyValueInfo / CorrelatedValuePropagation 按边合并 phi 的范围）。xxh64 的 `while input.len() >= 32`：rustc 出的就是
         // 转好的循环，头里 `remaining <u 32` 的越界检查没有支配它的条件，但进来的那条边有 `len >=u 32`、回边有
         // `!(rem − 32 <u 32)`，每圈多一次比较与跳转。验证中：开关 MLIRUNO_EXP_EDGERANGE
-        if self.x.edgerange
-            && let Some(c) = rw.ssa().const_u64(r.rhs)
+        if let Some(c) = rw.ssa().const_u64(r.rhs)
             && let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width()
             && let Some(v) = edge_range_fold(rw.ssa(), r.predicate, r.lhs, c, w)
         {
             return to_const(rw, op, 1, u64::from(v));
         }
+        false
+    }
+}
+
+/// 符号位判断（开关 MLIRUNO_EXP_SIGNBIT）
+struct ICmpSignBit;
+
+impl<'a> Rule<'a> for ICmpSignBit {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 15;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
         // 符号位判断：`(x >>u (W−1)) != 0` → `x <s 0`，`== 0` → `x >=s 0`（同 LLVM；选指令出 tbnz / tbz）。
         // ryu format32 / format64 入口取符号位既给分支又当长度。验证中：开关 MLIRUNO_EXP_SIGNBIT
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
-            && self.x.signbit
             && rw.ssa().const_u64(r.rhs) == Some(0)
             && let Some(x) = sign_bit_of(rw.ssa(), r.lhs)
         {
@@ -1365,6 +1396,21 @@ impl<'a> Rule<'a> for ICmp {
             let predicate = if r.predicate == ICmpPredicate::Ne { ICmpPredicate::Slt } else { ICmpPredicate::Sge };
             return rw.update(op, &llvm::ICmpOp { lhs: x, rhs: z, predicate, ..r.clone() });
         }
+        false
+    }
+}
+
+/// 同一基址、常量偏移的两个指针判等
+struct ICmpPtrSameBase;
+
+impl<'a> Rule<'a> for ICmpPtrSameBase {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 14;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
         // 同一基址、常量偏移的两个指针判等
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
             let (ba, oa) = crate::alias::decompose(rw.ssa(), r.lhs);
@@ -1372,6 +1418,21 @@ impl<'a> Rule<'a> for ICmp {
             if ba == bb && (ba != r.lhs || bb != r.rhs) {
                 return to_const(rw, op, 1, u64::from((oa == ob) == (r.predicate == ICmpPredicate::Eq)));
             }
+        }
+        false
+    }
+}
+
+/// p == gep inbounds p[n] → n == 0
+struct ICmpGepZero;
+
+impl<'a> Rule<'a> for ICmpGepZero {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 13;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
         }
         // p == gep inbounds p[n]（元素一个字节）→ n == 0（同 LLVM：inbounds 的偏移不回绕）
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) {
@@ -1388,15 +1449,65 @@ impl<'a> Rule<'a> for ICmp {
                 }
             }
         }
+        false
+    }
+}
+
+/// 两边都是常量
+struct ICmpConstFold;
+
+impl<'a> Rule<'a> for ICmpConstFold {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 12;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
         let (ca, cb) = (rw.ssa().const_u64(r.lhs), rw.ssa().const_u64(r.rhs));
         if let (Some(a), Some(b)) = (ca, cb) {
             return to_const(rw, op, 1, u64::from(r.predicate.holds(a, b, w)));
         }
+        false
+    }
+}
+
+/// 两边是同一个值
+struct ICmpSameOperand;
+
+impl<'a> Rule<'a> for ICmpSameOperand {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 11;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
+            return false;
+        }
         if r.lhs == r.rhs {
             let t = matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Sle | ICmpPredicate::Sge | ICmpPredicate::Ule | ICmpPredicate::Uge);
             return to_const(rw, op, 1, u64::from(t));
         }
+        false
+    }
+}
+
+/// x 的低 k 位已知为 0
+struct ICmpKnownLowZeros;
+
+impl<'a> Rule<'a> for ICmpKnownLowZeros {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 10;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        let cb = rw.ssa().const_u64(r.rhs);
         // x 的低 k 位已知为 0：x ≥u 2^k ⇔ x ≠ 0，x <u 2^k ⇔ x == 0（同 LLVM 按已知位化简）。slice::chunks_exact(8) 的计数：
         // 剩余长度从 8 的倍数起每圈减 8，`rem >= 8` 成了 `rem != 0`，之后 sub + 与 0 比合成 subs
         if let Some(c) = cb.filter(|&c| c > 1) {
@@ -1415,6 +1526,25 @@ impl<'a> Rule<'a> for ICmp {
                 return rw.replace_with(op, &llvm::ICmpOp { rhs: z, predicate: np, ..r.clone() });
             }
         }
+        false
+    }
+}
+
+/// usub.sat(a, C) 与 0 比
+struct ICmpUSubSatZero;
+
+impl<'a> Rule<'a> for ICmpUSubSatZero {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 9;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
+            return false;
+        }
+        let cb = rw.ssa().const_u64(r.rhs);
         // usub.sat(a, C) 与 0 比（ne / ugt 0 → a >u C；eq / ule 0 → a ≤u C，同 LLVM）：base64 的 `while i <= len.saturating_sub(26)` 的入口
         // 守卫直接给出 len > 26，constraint-elim 才证得出循环里 i + 26 ≤ len
         if cb == Some(0)
@@ -1430,6 +1560,23 @@ impl<'a> Rule<'a> for ICmp {
                 return rw.replace_with(op, &llvm::ICmpOp { lhs: u.a, rhs: u.b, predicate: p, ..r.clone() });
             }
         }
+        false
+    }
+}
+
+/// select(a <u C, a, K) == 0、块参数处处不为 0 的 == 0
+struct ICmpSelectZero;
+
+impl<'a> Rule<'a> for ICmpSelectZero {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 8;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        let cb = rw.ssa().const_u64(r.rhs);
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && cb == Some(0) {
             let ssa = rw.ssa();
             // select(a <u C 或 a ≤u C, a, K) == 0，K ≠ 0：a == 0 时条件一定成立，就是 a == 0（slice::chunks 的 min(len, 16)）
@@ -1446,58 +1593,92 @@ impl<'a> Rule<'a> for ICmp {
                 return to_const(rw, op, 1, u64::from(r.predicate == ICmpPredicate::Ne));
             }
         }
+        false
+    }
+}
+
+/// 常量挪到右边
+struct ICmpConstToRhs;
+
+impl<'a> Rule<'a> for ICmpConstToRhs {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 7;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        if rw.ssa().value(r.lhs).ty().scalar_int_width().is_none() {
+            return false;
+        }
+        let (ca, _cb) = (rw.ssa().const_u64(r.lhs), rw.ssa().const_u64(r.rhs));
         if ca.is_some() {
             let new = llvm::ICmpOp { lhs: r.rhs, rhs: r.lhs, predicate: swapped(r.predicate), ..r.clone() };
             return rw.update(op, &new);
         }
-        // 栈上槽的地址不是 0（同 LLVM isKnownNonZero 对 alloca）：切片判空 `ptrtoint(alloca) <= 0` 折掉，
-        // 否则 ptrtoint 让 SROA 把槽当逃逸（matmul4 末尾 m.iter().flatten() 的 m）
-        let alloca_addr = rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>().is_some_and(|p| rw.ssa().value(p.arg).defining::<llvm::AllocaOp>().is_some());
-        // icmp eq / ne (select c, A, B), C：各臂是常量、或按可能为 1 的位不可能等于 C 时，比较分到两臂（同 LLVM
-        // foldICmpSelect / 值域已知的臂）——Rust 压缩编码的 enum 判别式 `select (x <= M), zext x, D` 再比某个判别值
-        // （hex 的 chars().next() 判 None 等）原来折不掉
-        if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
-            && let Some(k) = cb
-            && let Some(sel) = rw.ssa().value(r.lhs).defining::<llvm::SelectOp>()
-            && rw.ssa().value(r.lhs).uses().len() == 1
-        {
-            let eq = r.predicate == ICmpPredicate::Eq;
-            // 这一臂与 C 比较的已知结果（按谓词：eq 时"相等"、ne 时"不等"）
-            let known = |v: ValueId| -> Option<bool> {
-                let ssa = rw.ssa();
-                if let Some(a) = ssa.const_u64(v) {
-                    return Some((ApInt::low_bits(a, w) == ApInt::low_bits(k, w)) == eq);
-                }
-                // C 有一位这一臂不可能为 1：一定不等
-                (ApInt::low_bits(k, w) & !maybe_one(ssa, v, w, MAYBE_ONE_DEPTH) != 0).then_some(!eq)
-            };
-            let (ka, kb) = (known(sel.true_value), known(sel.false_value));
-            let one = |rw: &mut Rewriter<'_, 'a>, b: bool| rw.llvm_const_bits(1, u64::from(b), At::Before(op));
-            match (ka, kb) {
-                (Some(a), Some(b)) => {
-                    let (t, f) = (one(rw, a), one(rw, b));
-                    return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: t, false_value: f, res: Type::int(1), ..Default::default() });
-                }
-                // 只有一臂已知：c && / || 另一臂的比较（c 取反时取反谓词）。c 要是 icmp：与 / 或的两边都是只用一次的新 icmp，
-                // 选指令出 cmp + ccmp（5b c7f7f939c），i1 不物化（没有 ccmp 时 hex 反而变长）
-                (Some(a), None) | (None, Some(a)) => {
-                    let true_known = ka.is_some();
-                    let Some(c) = rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>() else { return false };
-                    // 真臂已知：结果 = c ? a : (B op C)；a 为真 → c || cmp_B，a 为假 → !c && cmp_B
-                    // 假臂已知：结果 = c ? (A op C) : a；a 为真 → !c || cmp_A，a 为假 → c && cmp_A
-                    let other = if true_known { sel.false_value } else { sel.true_value };
-                    let negate = true_known != a;
-                    let pred = if negate { invert_pred(c.predicate) } else { c.predicate };
-                    let cc = rw.create_value(&llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: pred, res: Type::int(1), ..Default::default() }, op);
-                    let cmp = rw.create_value(&llvm::ICmpOp { lhs: other, rhs: r.rhs, predicate: r.predicate, res: Type::int(1), ..Default::default() }, op);
-                    if a {
-                        return rw.replace_with(op, &llvm::OrOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
-                    }
-                    return rw.replace_with(op, &llvm::AndOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
-                }
-                _ => {}
-            }
+        false
+    }
+}
+
+/// icmp eq / ne (select c, A, B), C：比较分到两臂（见 [`select_arms`]）
+struct ICmpSelectSplit;
+
+impl<'a> Rule<'a> for ICmpSelectSplit {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 6;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
         }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        let Some((sel, ka, kb)) = select_arms(rw, r, w) else { return false };
+        let one = |rw: &mut Rewriter<'_, 'a>, b: bool| rw.llvm_const_bits(1, u64::from(b), At::Before(op));
+        match (ka, kb) {
+            (Some(a), Some(b)) => {
+                let (t, f) = (one(rw, a), one(rw, b));
+                return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: t, false_value: f, res: Type::int(1), ..Default::default() });
+            }
+            // 只有一臂已知：c && / || 另一臂的比较（c 取反时取反谓词）。c 要是 icmp：与 / 或的两边都是只用一次的新 icmp，
+            // 选指令出 cmp + ccmp（5b c7f7f939c），i1 不物化（没有 ccmp 时 hex 反而变长）
+            (Some(a), None) | (None, Some(a)) => {
+                let true_known = ka.is_some();
+                let Some(c) = rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>() else { return false };
+                // 真臂已知：结果 = c ? a : (B op C)；a 为真 → c || cmp_B，a 为假 → !c && cmp_B
+                // 假臂已知：结果 = c ? (A op C) : a；a 为真 → !c || cmp_A，a 为假 → c && cmp_A
+                let other = if true_known { sel.false_value } else { sel.true_value };
+                let negate = true_known != a;
+                let pred = if negate { invert_pred(c.predicate) } else { c.predicate };
+                let cc = rw.create_value(&llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: pred, res: Type::int(1), ..Default::default() }, op);
+                let cmp = rw.create_value(&llvm::ICmpOp { lhs: other, rhs: r.rhs, predicate: r.predicate, res: Type::int(1), ..Default::default() }, op);
+                if a {
+                    return rw.replace_with(op, &llvm::OrOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
+                }
+                return rw.replace_with(op, &llvm::AndOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+/// (a - b) 与 0
+struct ICmpSubZero;
+
+impl<'a> Rule<'a> for ICmpSubZero {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 5;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
+        if select_split_stuck(rw, r, w) {
+            return false;
+        }
+        let cb = rw.ssa().const_u64(r.rhs);
         // (a - b) 与 0：ugt / ne → a != b，ule / eq → a == b（减法回绕，差为 0 当且仅当相等；同 LLVM instcombine）。
         // 数组 IntoIter 的 `end - start > 0`（stride_load 外层）由此成计数出口，可以完全展开
         if cb == Some(0)
@@ -1513,6 +1694,30 @@ impl<'a> Rule<'a> for ICmp {
                 return rw.update(op, &new);
             }
         }
+        false
+    }
+}
+
+/// 栈上槽的地址不是 0
+struct ICmpAllocaNonZero;
+
+impl<'a> Rule<'a> for ICmpAllocaNonZero {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 4;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
+        if select_split_stuck(rw, r, w) {
+            return false;
+        }
+        let cb = rw.ssa().const_u64(r.rhs);
+        // 栈上槽的地址不是 0（同 LLVM isKnownNonZero 对 alloca）：切片判空 `ptrtoint(alloca) <= 0` 折掉，
+        // 否则 ptrtoint 让 SROA 把槽当逃逸（matmul4 末尾 m.iter().flatten() 的 m）
+        let alloca_addr = rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>().is_some_and(|p| rw.ssa().value(p.arg).defining::<llvm::AllocaOp>().is_some());
         if alloca_addr && cb == Some(0) {
             match r.predicate {
                 ICmpPredicate::Eq | ICmpPredicate::Ule => return to_const(rw, op, 1, 0),
@@ -1520,6 +1725,27 @@ impl<'a> Rule<'a> for ICmp {
                 _ => {}
             }
         }
+        false
+    }
+}
+
+/// 比较常量的规范化
+struct ICmpCanonicalizeConst;
+
+impl<'a> Rule<'a> for ICmpCanonicalizeConst {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
+        if select_split_stuck(rw, r, w) {
+            return false;
+        }
+        let cb = rw.ssa().const_u64(r.rhs);
         // 比较常量的规范化（同 LLVM InstCombine）：hex BytesToHexChars::next 里 `(x + 1) ≤u 0 && zext(x + 1) == 0` 两个比较都是
         // `x == -1`，选指令出 add + cmp + ccmp 三条（LLVM 一条 cmn）
         if let Some(c) = cb
@@ -1552,6 +1778,27 @@ impl<'a> Rule<'a> for ICmp {
                 }
             }
         }
+        false
+    }
+}
+
+/// 与 0 的 ult / uge 折常量、zext i1 与 0 比
+struct ICmpZero;
+
+impl<'a> Rule<'a> for ICmpZero {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.res.scalar_int_width() != Some(1) {
+            return false;
+        }
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
+        // 原 if 链里 SelectSplit 半匹配时整条链就此为假：这里照样不试（逐字节不变；去掉截断另作一个提交）
+        if select_split_stuck(rw, r, w) {
+            return false;
+        }
+        let cb = rw.ssa().const_u64(r.rhs);
         match (r.predicate, cb) {
             (ICmpPredicate::Ult, Some(0)) => return to_const(rw, op, 1, 0),
             (ICmpPredicate::Uge, Some(0)) => return to_const(rw, op, 1, 1),
@@ -1571,6 +1818,35 @@ impl<'a> Rule<'a> for ICmp {
         }
         false
     }
+}
+
+/// icmp eq / ne (select c, A, B), C 的进入条件：eq / ne、右边是常量 C、左边是只用一次的 select；给出 select 与两臂和 C
+/// 比较的已知结果（eq 时"相等"、ne 时"不等"；C 有一位这一臂不可能为 1 时一定不等）
+fn select_arms(rw: &Rewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> Option<(llvm::SelectOp, Option<bool>, Option<bool>)> {
+    if !matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) {
+        return None;
+    }
+    let ssa = rw.ssa();
+    let k = ssa.const_u64(r.rhs)?;
+    let sel = ssa.value(r.lhs).defining::<llvm::SelectOp>()?;
+    if ssa.value(r.lhs).uses().len() != 1 {
+        return None;
+    }
+    let eq = r.predicate == ICmpPredicate::Eq;
+    let known = |v: ValueId| -> Option<bool> {
+        if let Some(a) = ssa.const_u64(v) {
+            return Some((ApInt::low_bits(a, w) == ApInt::low_bits(k, w)) == eq);
+        }
+        (ApInt::low_bits(k, w) & !maybe_one(ssa, v, w, MAYBE_ONE_DEPTH) != 0).then_some(!eq)
+    };
+    let (ka, kb) = (known(sel.true_value), known(sel.false_value));
+    Some((sel, ka, kb))
+}
+
+/// [`ICmpSelectSplit`] 半匹配：进入条件成立、只有一臂已知、select 的条件却不是 icmp——原 if 链在这里整条为假
+/// （之后的 SubZero / AllocaNonZero / CanonicalizeConst / Zero 都不试）
+fn select_split_stuck(rw: &Rewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> bool {
+    select_arms(rw, r, w).is_some_and(|(sel, ka, kb)| ka.is_some() != kb.is_some() && rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>().is_none())
 }
 
 /// llvm.select
@@ -2414,7 +2690,18 @@ fn register(t: &mut RuleTable) {
     // 试验开关在登记时读一次（pass 建的时候），规则里不再每次调用都读环境变量
     let x = Exp::read();
     t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr { x }).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp { x }).add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
+    if x.cmp3 {
+        t.add(ICmpThreeWay);
+    }
+    if x.edgerange {
+        t.add(ICmpEdgeRange);
+    }
+    if x.signbit {
+        t.add(ICmpSignBit);
+    }
+    t.add(ICmpPtrSameBase).add(ICmpGepZero).add(ICmpConstFold).add(ICmpSameOperand).add(ICmpKnownLowZeros).add(ICmpUSubSatZero).add(ICmpSelectZero);
+    t.add(ICmpConstToRhs).add(ICmpSelectSplit).add(ICmpSubZero).add(ICmpAllocaNonZero).add(ICmpCanonicalizeConst).add(ICmpZero);
+    t.add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(GepSplitConst { x });
     t.add(SplatOfExtract);
     super::simplify_cfg::register(t);
