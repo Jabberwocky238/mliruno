@@ -1476,8 +1476,12 @@ impl Isa for Aarch64 {
     fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
         let x = |v: ValueId| Gpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|g| g.wide);
         // `stp` 的偏移：imm7 × 8，即 [-512, 504] 里 8 的倍数
+        // d 寄存器（被调用者保存的 v8–v15 只保存低 64 位）：SIMD 与浮点的 `stp d`（同 LLVM 序言 `stp d8, d9`）
+        let d = |v: ValueId| Fpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
         if x(a) && x(b) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::Stp { rt: a, rt2: b, wide: true, rn: base, offset: off });
+        } else if d(a) && d(b) && off % 8 == 0 && (-512..=504).contains(&off) {
+            cx.put(c, &aarch64::StpD { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
             self.store(cx, c, a, base, off);
             self.store(cx, c, b, base, off + 8);
@@ -1487,6 +1491,9 @@ impl Isa for Aarch64 {
     fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, ra: u8, rb: u8) {
         if Gpr::try_from(ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::Ldp { rn: base, rt: Gpr::x(ra), rt2: Gpr::x(rb), offset: off });
+        } else if Fpr::try_from(ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
+            let r = |n: u8| aarch64::FprD { num: Some(n), ..Default::default() };
+            cx.put(c, &aarch64::LdpD { rn: base, rt: r(ra), rt2: r(rb), offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
             self.load(cx, c, ty, base, off, ra);
             self.load(cx, c, ty, base, off + 8, rb);

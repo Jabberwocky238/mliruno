@@ -676,8 +676,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let (class, r, slot) = saves[i];
                 let v = self.live_in(&regs, entry, class, r);
                 match saves.get(i + 1) {
-                    Some(&(RegClass::Int, r2, slot2)) if class == RegClass::Int && slot2 == slot + 8 => {
-                        let v2 = self.live_in(&regs, entry, RegClass::Int, r2);
+                    // 同类、相邻槽的成对存（通用寄存器 `stp x`；浮点 `stp d`，由目标的 store_pair 认，认不了就两条）
+                    Some(&(c2, r2, slot2)) if c2 == class && slot2 == slot + 8 => {
+                        let v2 = self.live_in(&regs, entry, class, r2);
                         self.isa.store_pair(&mut self.cx, &mut c, v, v2, sp1, slot);
                         i += 2;
                     }
@@ -1318,7 +1319,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let (class, reg, slot) = saves[i];
                 let ty = phys(self.isa, regs, class, reg);
                 match saves.get(i + 1) {
-                    Some(&(RegClass::Int, r2, slot2)) if class == RegClass::Int && slot2 == slot + 8 => {
+                    Some(&(c2, r2, slot2)) if c2 == class && slot2 == slot + 8 => {
                         self.isa.load_pair(&mut self.cx, &mut c, &ty, sp1, slot, reg, r2);
                         i += 2;
                     }

@@ -1,0 +1,54 @@
+//! `aarch64.stp_d_post`：STP（SIMD 与浮点，后变址，64 位），`stp <Dt>, <Dt2>, ...`：
+//! 连着存两个 d 寄存器（序言 / 尾声保存恢复 v8–v15 的低 64 位、相邻两条 `str d` 配对）。
+
+use mlircontext::ValueId;
+
+use super::reg::{FprD, GprXSp};
+use crate::{PairOff, SsaCfg, mlir};
+
+/// STP（d，后变址）：往 rn（回写 rn + offset） 存 16 字节（同 LLVM 序言 / 尾声的 `stp d8, d9`）
+#[mlir::op(
+    "aarch64.stp_d_post",
+    format = "$rt `,` $rt2 `,` $rn attr-dict `:` type($rt) `,` type($rt2) `,` type($rn) `->` type($wb)",
+    asmfmt = "`stp` $rt `,` $rt2 `,` `[` $rn `]` `,` `#` $offset",
+    mcfmt = "01 101 1 001 0 offset:7 rt2:5 {wb,rn}:5 rt:5",
+    traits(CustomMemAccess)
+)]
+#[derive(PartialEq)]
+pub struct StpDPost {
+    /// 第一个存的（低地址）
+    #[dtype(reg = FprD)]
+    pub rt: ValueId,
+    /// 第二个存的（高地址）
+    #[dtype(reg = FprD)]
+    pub rt2: ValueId,
+    /// 基址 Rn（编号 31 为 SP；与回写的 `wb` 同一个寄存器）
+    #[dtype(reg = GprXSp)]
+    pub rn: ValueId,
+    /// 字节偏移（8 的倍数，-512..=504）
+    pub offset: PairOff<8>,
+    /// 回写后的基址
+    #[dtype]
+    pub wb: GprXSp,
+}
+
+/// 写 rn（回写 rn + offset） 起的 16 字节
+impl crate::MemAccess for StpDPost {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: 0, ..crate::Access::write(self.rn, crate::AccessSize::Fixed(Some(16))) }])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::check_asm_mc;
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<StpDPost>(&[("stp d8, d9, [sp], #16", 0x6C8127E8)]);
+    }
+}
