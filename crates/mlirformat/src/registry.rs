@@ -669,8 +669,11 @@ impl Dialects {
     /// 完整 op 名（`dialect.op`）的编号
     /// 在 `at` 处新建 op `t`（登记的 op 编号按名字查好），返回它。不经 `Rewriter` 改 IR 的 pass（分配后的机器方言 pass 等）建 op 用
     pub fn create_op<'a, T: Op<'a>>(&self, ssa: &mut SsaCfg<'a>, t: &T, at: crate::At) -> OpId {
-        let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
-        let mut st = t.state();
+        self.create_state(ssa, alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(), at)
+    }
+
+    /// 同 [`Dialects::create_op`]，op 由完整名字与状态给出（常量物化等只拿到名字与状态时）
+    pub fn create_state<'a>(&self, ssa: &mut SsaCfg<'a>, name: String, mut st: OperationState<'a>, at: crate::At) -> OpId {
         st.kind = self.kind_of(&name);
         let op = ssa.create(name, st);
         ssa.op_mut(op).insert(at);

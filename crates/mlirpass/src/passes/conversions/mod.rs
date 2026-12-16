@@ -924,9 +924,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg
                         }
                         return false;
                     };
-                    st.kind = cx.dialects().kind_of(&name);
-                    let c = ssa.create(name, st);
-                    ssa.op_mut(c).insert(At::Before(o));
+                    let c = cx.dialects().create_state(ssa, name, st, At::Before(o));
                     made.push(c);
                     with.push(ssa.op(c).result(0));
                 }
@@ -1042,19 +1040,13 @@ impl<'s, 'a> Build<'s, 'a> {
 
     /// 在 `at` 处新建 op `t`（region 是新建的空 region）
     pub(in crate::passes) fn op<T: Op<'a>>(&mut self, t: &T, at: At) -> OpId {
-        let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
-        let mut st = t.state();
-        st.kind = self.dialects.kind_of(&name);
-        let op = self.ssa.create(name, st);
-        self.ssa.op_mut(op).insert(at);
-        op
+        self.dialects.create_op(self.ssa, t, at)
     }
 
     /// 同 [`Build::op`]，另把 `extra` 写进 props（同名的替换）：用于按名字给出的固有属性
     pub(super) fn op_with_props<T: Op<'a>>(&mut self, t: &T, extra: Vec<mlircontext::NamedAttr<'a>>, at: At) -> OpId {
         let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
         let mut st = t.state();
-        st.kind = self.dialects.kind_of(&name);
         if !extra.is_empty() {
             let list = &mut st.props;
             for a in extra {
@@ -1064,9 +1056,7 @@ impl<'s, 'a> Build<'s, 'a> {
                 }
             }
         }
-        let op = self.ssa.create(name, st);
-        self.ssa.op_mut(op).insert(at);
-        op
+        self.dialects.create_state(self.ssa, name, st, at)
     }
 
     /// 同上，返回第一个结果

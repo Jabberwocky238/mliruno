@@ -154,12 +154,8 @@ fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>
 
 /// 在 `before` 前建 linalg 的 op `name`（不带方言前缀）
 pub(super) fn place<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, before: OpId) -> OpId {
-    let full = format!("linalg.{name}");
-    st.kind = cx.dialects().kind_of(&full);
     st.loc = ssa.op(before).loc().cloned();
-    let made = ssa.create(full, st);
-    ssa.op_mut(made).insert(At::Before(before));
-    made
+    cx.dialects().create_state(ssa, format!("linalg.{name}"), st, At::Before(before))
 }
 
 /// `new` 顶替 `old`：结果换过去，删掉 `old`
@@ -187,10 +183,7 @@ fn yield_first(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, new: OpId) {
         let ty = ssa.value(v).ty().element_type().clone();
         args.push(ssa.block_mut(b).add_arg(ty, None));
     }
-    let mut st = linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }.state();
-    st.kind = cx.dialects().kind_of("linalg.yield");
-    let y = ssa.create("linalg.yield", st);
-    ssa.op_mut(y).insert(At::End(b));
+    cx.dialects().create_op(ssa, &linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }, At::End(b));
 }
 
 pub(super) fn maps_attr(maps: &[AffineMap]) -> Attribute<'static> {
@@ -369,10 +362,8 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
 /// 在 `before` 前建静态形状的 `tensor.empty`
 fn place_tensor_empty(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, ty: Type<'static>, before: OpId) -> ValueId {
     let mut st = mlirformat::dialects::tensor::EmptyOp { result: ty, ..Default::default() }.state();
-    st.kind = cx.dialects().kind_of("tensor.empty");
     st.loc = ssa.op(before).loc().cloned();
-    let e = ssa.create("tensor.empty", st);
-    ssa.op_mut(e).insert(At::Before(before));
+    let e = cx.dialects().create_state(ssa, String::from("tensor.empty"), st, At::Before(before));
     ssa.op(e).result(0)
 }
 

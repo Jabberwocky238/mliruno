@@ -263,12 +263,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 在块 `b` 末尾新建 op `t`（给本模块建 region 里的 op 用）
     fn create_in<T: Op<'a>>(&mut self, b: BlockId, t: &T) -> OpId {
-        let name = [T::DIALECT, ".", T::NAME].concat();
-        let mut st = t.state();
-        st.kind = self.dialects.kind_of(&name);
-        let op = self.ssa.create(name, st);
-        self.ssa.op_mut(op).insert(At::End(b));
-        op
+        self.dialects.create_op(self.ssa, t, At::End(b))
     }
 
     /// 在 region `r` 末尾新建一个没有参数的块

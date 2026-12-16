@@ -161,13 +161,11 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
     };
     let name = alloc::format!("{}.{}", <linalg::Generic as Op<'static>>::DIALECT, <linalg::Generic as Op<'static>>::NAME);
     let mut st = g.state();
-    st.kind = cx.dialects().kind_of(&name);
     // 同 MLIR：属性字典按名字有序
     st.attrs = ssa.op(op).attrs().to_vec();
     st.attrs.sort_by(|a, b| a.name.cmp(&b.name));
     st.loc = ssa.op(op).loc().cloned();
-    let new = ssa.create(name, st);
-    ssa.op_mut(new).insert(At::Before(op));
+    let new = cx.dialects().create_state(ssa, name, st, At::Before(op));
     let body = ssa.op(new).region(0);
     ssa.region_mut(p.region).splice(body, 0);
     // 函数体少了输出的入口参数（`linalg.map`）：按输出的元素类型补在后面

@@ -521,9 +521,7 @@ impl<'s, 'a> Rewrite<'s, 'a> {
             Some(m) => m.3,
             None => {
                 let Some((name, mut st)) = self.b.fold().materialize(dialect, a, &ty) else { return false };
-                st.kind = self.dialects.kind_of(&name);
-                let c = ssa.create(name, st);
-                ssa.op_mut(c).insert(At::Start(ib));
+                let c = self.dialects.create_state(ssa, name, st, At::Start(ib));
                 if !self.ctx.has_trait(ssa.op(c).data(), Traits::CONSTANT_LIKE) || ssa.op(c).results().len() != 1 {
                     ssa.op_mut(c).erase();
                     return false;

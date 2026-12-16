@@ -220,10 +220,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 
     /// 在 `at` 处按完整 op 名与状态新建 op（登记的 op 编号由名字查出）
-    pub(crate) fn create_state(&mut self, name: String, mut st: OperationState<'a>, at: At) -> OpId {
-        st.kind = self.dialects.kind_of(&name);
-        let op = self.ssa.create(name, st);
-        self.ssa.op_mut(op).insert(at);
+    pub(crate) fn create_state(&mut self, name: String, st: OperationState<'a>, at: At) -> OpId {
+        let op = self.dialects.create_state(self.ssa, name, st, at);
         self.log.push(Change::Inserted(op));
         op
     }

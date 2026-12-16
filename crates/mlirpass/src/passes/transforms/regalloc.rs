@@ -55,11 +55,7 @@ impl<'s, 'a> Cx<'s, 'a> {
 
     /// 在 `c` 处插 op `t`
     pub(super) fn put<T: Op<'a>>(&mut self, c: &mut Cursor, t: &T) -> OpId {
-        let name = format!("{}.{}", T::DIALECT, T::NAME);
-        let mut st = t.state();
-        st.kind = self.dialects.kind_of(&name);
-        let op = self.ssa.create(name, st);
-        self.ssa.op_mut(op).insert(c.at);
+        let op = self.dialects.create_op(self.ssa, t, c.at);
         match c.at {
             At::Before(_) | At::End(_) => {}
             At::Start(_) | At::After(_) => c.at = At::After(op),

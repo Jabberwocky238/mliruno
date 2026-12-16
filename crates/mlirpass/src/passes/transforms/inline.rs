@@ -1110,16 +1110,14 @@ impl Inline {
                         }
                     }
                 }
-                let (name, mut state) = if is_llvm {
+                let (name, state) = if is_llvm {
                     let br = llvm::BrOp { dest: post, dest_operands: vals, ..Default::default() };
                     (alloc::format!("{}.{}", <llvm::BrOp as mlircontext::Op<'a>>::DIALECT, <llvm::BrOp as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
                 } else {
                     let br = cf::Br { dest: post, dest_operands: vals, ..Default::default() };
                     (alloc::format!("{}.{}", <cf::Br as mlircontext::Op<'a>>::DIALECT, <cf::Br as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
                 };
-                state.kind = cx.dialects().kind_of(&name);
-                let made = ssa.create(name, state);
-                ssa.op_mut(made).insert(At::Before(term));
+                cx.dialects().create_state(ssa, name, state, At::Before(term));
                 ssa.op_mut(term).erase();
             }
             ssa.op_mut(call).erase();

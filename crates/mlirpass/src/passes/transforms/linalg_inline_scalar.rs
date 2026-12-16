@@ -54,11 +54,8 @@ fn constant_results(m: &AffineMap) -> Option<Vec<i64>> {
 
 /// 在 `at` 建 op `name`，返回它
 fn put<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, loc_of: OpId, at: At) -> OpId {
-    st.kind = cx.dialects().kind_of(name);
     st.loc = ssa.op(loc_of).loc().cloned();
-    let made = ssa.create(String::from(name), st);
-    ssa.op_mut(made).insert(at);
-    made
+    cx.dialects().create_state(ssa, String::from(name), st, at)
 }
 
 fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
