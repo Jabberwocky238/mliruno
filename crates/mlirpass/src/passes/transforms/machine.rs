@@ -705,6 +705,11 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     let mut bases: Vec<ValueId> = Vec::new();
     for &b in &blocks {
         for o in ssa.block(b).ops() {
+            // 终结符不算（x86 的 `ret` 读尾声 `lea rsp, [rsp + n]` 之后那个 sp 上的返回地址；走查里终结符本来就单独处理：
+            // 返回处什么都不活跃）。原来它让 x86 上这一步整个放弃，div32_const 入口把常数存进槽的死写都留着
+            if ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) {
+                continue;
+            }
             for a in dialects.mem_access(ctx, ssa, o).unwrap_or_default() {
                 if let Some(p) = a.addr
                     && is_sp(ssa.value(p).ty())
