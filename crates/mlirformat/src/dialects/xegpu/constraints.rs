@@ -110,8 +110,7 @@ fn distributable_layout(l: &LayoutAttr, shape: &[i64]) -> bool {
 /// 缓存提示：读的（`isReadHintOrNone`）/ 写的（`isWriteHintOrNone`）
 fn hint_ok(a: &Option<Attribute<'_>>, read: bool) -> bool {
     let Some(a) = a else { return true };
-    let t = a.to_string();
-    let kind = t.split('<').nth(1).map_or("", |s| s.trim_end_matches('>').trim());
+    let kind = a.enum_word().unwrap_or("");
     if read { matches!(kind, "cached" | "uncached" | "streaming" | "read_invalidate") } else { matches!(kind, "cached" | "uncached" | "write_back" | "write_through") }
 }
 

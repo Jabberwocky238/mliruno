@@ -26,10 +26,7 @@ pub struct AtomicCmpXchgOp {
 
 /// 结果类型 `!llvm.struct<(T, i1)>`（MLIR `getValAndBoolStructType`）：`T` 是 `val` 的类型
 fn cmpxchg_result(t: &Type<'_>) -> Type<'static> {
-    let s = alloc::format!("{t}");
-    let inner = s.strip_prefix("!llvm.").unwrap_or(&s);
-    let body = alloc::format!("<({inner}, i1)>");
-    Type::Extended(alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.struct"), body: Some(Str::from(body)), params: alloc::vec::Vec::new() }))
+    super::LlvmStruct { name: None, packed: false, opaque: false, fields: Some(alloc::vec![t.to_static(), Type::int(1)]) }.to_type()
 }
 
 /// 结果类型由 `val` 推出（custom 形式里不写），generic / custom 读写都同 mlir-opt
