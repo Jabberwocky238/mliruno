@@ -1134,8 +1134,8 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 没有等待循环；两个线程同时驻留同一新值时允许编号空洞。unsafe 只在这一个文件。
 - 步骤：
   - 完成：S0–S2（驻留表、`SsaCfg` 共享、存储改 `Ty`）、S3a（`from_op` 取代 `TryFrom`）。
-  - 进行中 S3b：op 结构体的结果字段改 `Ty`。已完成 27 个方言（含 arith、llvm、vector；带 `Materialize` 的常量类 op 留 S4）与三个机器方言；剩 linalg、tosa、transform、nvvm、rocdl（6e0c4d，补丁已备）。
-    最后一个方言迁完的同一提交删掉宏对 `Type` 字段的支持。
+  - 进行中 S3b：op 结构体的结果字段改 `Ty`。已完成 27 个方言（含 arith、llvm、vector；带 `Materialize` 的常量类 op 留 S3c）与三个机器方言；剩 linalg、tosa、index、transform、nvvm、rocdl 与 `unrealized_conversion_cast`（6e0c4d）。
+  - 接着 S3c：带 `Materialize` 的常量类 op（llvm 7 个、arith / emitc / complex 的 constant、ub.poison 等）改 `Ty`，`materialize` 改收 `Ty`；同一提交删掉宏对 `Type` 字段的支持。
   - 待做：S4 pass 层不再深拷贝、结构化比较类型（U6、U7 归 0）；S5 属性驻留；S6 op 名改按编号比（`is::<T>()` 比编号，删 `Operation.name`）；S7 剩余 `Str<'a>` → `Sym`，删 `'a`。
 - 验收：U6–U8 归 0 或进白名单，`<'static>` 只剩白名单。
 
