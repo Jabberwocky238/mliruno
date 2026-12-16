@@ -166,7 +166,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
             self.loads(ssa, &mem, blocks[b], &mut known);
-            for &c in &children[b] {
+            for &c in dom.children(b) {
                 let mut k = known.clone();
                 if preds[c] != [b] && !k.is_empty() {
                     // 写的位置用到时现取：前面块里的读被换掉、删掉后，写的地址可能已改成替换的值（预先取的会指向删掉的值）。
