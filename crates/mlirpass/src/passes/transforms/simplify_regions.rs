@@ -139,23 +139,9 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
 struct Live {
     values: IdSet<ValueId>,
     ops: IdSet<OpId>,
-    /// 已查过、结果没人用时可以删的 op（不动点的每一轮 IR 都不变，不必再查副作用）
-    removable: IdSet<OpId>,
-    changed: bool,
 }
 
 impl Live {
-    fn op(&mut self, o: OpId) {
-        self.changed |= self.ops.insert(o);
-    }
-
-    fn value(&mut self, ssa: &SsaCfg<'_>, v: ValueId) {
-        match ssa.value(v).def() {
-            Def::Result(o, _) => self.op(o),
-            _ => self.changed |= self.values.insert(v),
-        }
-    }
-
     fn has(&self, ssa: &SsaCfg<'_>, v: ValueId) -> bool {
         match ssa.value(v).def() {
             Def::Result(o, _) => self.ops.contains(&o),
@@ -181,16 +167,7 @@ impl Simplifier<'_> {
 
     /// 删了 op 返回 `true`（只删块参数、后继操作数不算，同 MLIR）
     fn region_dce(&self, ssa: &mut SsaCfg<'_>, regions: &[RegionId]) -> bool {
-        let mut live = Live::default();
-        loop {
-            live.changed = false;
-            for &r in regions {
-                self.propagate_region(ssa, r, &mut live);
-            }
-            if !live.changed {
-                break;
-            }
-        }
+        let live = self.liveness(ssa, regions);
         let mut dead = Vec::new();
         let mut visited = Vec::new();
         for &r in regions {
@@ -215,87 +192,99 @@ impl Simplifier<'_> {
         !dead.is_empty()
     }
 
-    fn propagate_region(&self, ssa: &SsaCfg<'_>, r: RegionId, live: &mut Live) {
-        let Some(&entry) = ssa.region(r).blocks().first() else { return };
-        for b in post_order(ssa, entry) {
-            // 先看块里的 op 再看块参数：尽量先看使用再看定义
-            let mut at = ssa.block(b).last_op();
-            while let Some(o) = at {
-                self.propagate_op(ssa, o, live);
-                at = ssa.op(o).prev();
-            }
-            if b == entry {
-                continue;
-            }
-            for &a in ssa.block(b).args() {
-                if !live.has(ssa, a) {
-                    self.process_value(ssa, a, live);
-                }
-            }
-        }
-    }
-
-    fn propagate_op(&self, ssa: &SsaCfg<'_>, o: OpId, live: &mut Live) {
-        let rs = ssa.op(o).regions();
-        if !rs.is_empty() && !self.skip.contains(&o) {
-            for &r in rs {
-                self.propagate_region(ssa, r, live);
-            }
-        }
-        // 已经活了的（终结符第一次见到就活了，它带来的块参数也已记下）不必再看
-        if live.ops.contains(&o) {
-            return;
-        }
-        if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
-            // 终结符总是活的；不知道它传给后继什么时，后继的块参数都算活
-            live.op(o);
-            if !self.behaviors.branch().is_branch(ssa, o) {
-                for &s in ssa.op(o).successors() {
-                    for &a in ssa.block(s).args() {
-                        live.value(ssa, a);
+    /// 活性（同 MLIR `runRegionDCE` 的 `propagateLiveness`，求同一个最小不动点）：先假定一切都死；终结符、有副作用的 op 活；
+    /// 活 op 的操作数活（结果活即定义它的 op 活）；分支传给后继的操作数，只在对应的块参数活时才算；不知道传什么的终结符的
+    /// 后继块参数都活。只看各 region 从入口走得到的块（不进 `skip` 里 op 的 region）。
+    /// 编译速度：原来整遍扫各 region、直到一遍下来没有新活的为止，遍数随沿回边往回传的深度涨，每遍每个 op 都再看一次；
+    /// 这里用工作表，每个 op / 值只在变活时处理一次。规则单调，最小不动点唯一，活性与原来一样
+    fn liveness(&self, ssa: &SsaCfg<'_>, regions: &[RegionId]) -> Live {
+        let mut live = Live::default();
+        // 块参数 → 前驱分支传给它的值（块参数活了，这些值才算被活着用到）
+        let mut incoming: HashMap<ValueId, Vec<ValueId>> = HashMap::new();
+        let mut work: Vec<OpId> = Vec::new();
+        // 活的值：结果则定义它的 op 入表；块参数则记下并把传给它的值也标活
+        fn mark(ssa: &SsaCfg<'_>, live: &mut Live, incoming: &HashMap<ValueId, Vec<ValueId>>, work: &mut Vec<OpId>, v: ValueId) {
+            let mut stack = vec![v];
+            while let Some(v) = stack.pop() {
+                match ssa.value(v).def() {
+                    Def::Result(o, _) => {
+                        if live.ops.insert(o) {
+                            work.push(o);
+                        }
+                    }
+                    _ => {
+                        if live.values.insert(v) {
+                            stack.extend(incoming.get(&v).into_iter().flatten().copied());
+                        }
                     }
                 }
             }
-            return;
         }
-        if !live.removable.contains(&o) {
-            if !self.dialects.would_be_trivially_dead(self.ctx, ssa, o) {
-                live.op(o);
-                return;
-            }
-            live.removable.insert(o);
-        }
-        for &v in ssa.op(o).results() {
-            self.process_value(ssa, v, live);
-        }
-    }
-
-    /// 有活的使用者就活；终结符传给后继的操作数，只在对应的块参数活着时算
-    fn process_value(&self, ssa: &SsaCfg<'_>, v: ValueId, live: &mut Live) {
-        let proved = ssa.value(v).uses().iter().any(|u| live.ops.contains(&u.op) && self.live_uses_in(ssa, v, u.op, live) > 0);
-        if proved {
-            live.value(ssa, v);
-        }
-    }
-
-    /// `u` 对 `v` 的使用里，有几处不是传给死块参数的
-    fn live_uses_in(&self, ssa: &SsaCfg<'_>, v: ValueId, u: OpId, live: &Live) -> usize {
-        let all = ssa.op(u).operands().iter().filter(|&&x| x == v).count();
-        if !self.ctx.has_trait(ssa.op(u).data(), Traits::IS_TERMINATOR) || !self.behaviors.branch().is_branch(ssa, u) {
-            return all;
-        }
-        let mut dead = 0;
-        // 各后继的操作数一次取全（逐个后继各取一次时，几百个分支的 llvm.switch 每次都要整个转换、从头解析分段，
-        // 对 switch 传出的每个值各来一遍是立方级：rust-analyzer parser 的 SyntaxKind 一个 683 op 的函数 instcombine 76 s）
-        let Some(all_vs) = self.behaviors.branch().all_operands(ssa, u) else { return all };
-        for (&s, vs) in ssa.op(u).successors().iter().zip(&all_vs) {
-            for (k, &x) in vs.iter().enumerate() {
-                if x == v && ssa.block(s).args().get(k).is_some_and(|&a| !live.has(ssa, a)) {
-                    dead += 1;
+        // 一遍：登记要看的 op，定下一开始就活的，记下分支往后继传的值
+        let mut initial: Vec<ValueId> = Vec::new();
+        let mut regions_todo: Vec<RegionId> = regions.to_vec();
+        while let Some(r) = regions_todo.pop() {
+            let Some(&entry) = ssa.region(r).blocks().first() else { continue };
+            for b in post_order(ssa, entry) {
+                for o in ssa.block(b).ops() {
+                    if !self.skip.contains(&o) {
+                        regions_todo.extend(ssa.op(o).regions().iter().copied());
+                    }
+                    if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
+                        live.ops.insert(o);
+                        let operands = ssa.op(o).operands();
+                        let branch = self.behaviors.branch();
+                        let passed = if branch.is_branch(ssa, o) { branch.all_operands(ssa, o) } else { None };
+                        match passed {
+                            // 分支：传给后继的那几处等块参数活了再算，其余用处现在就活
+                            Some(all_vs) => {
+                                let mut via: HashMap<ValueId, usize> = HashMap::new();
+                                for (&s, vs) in ssa.op(o).successors().iter().zip(&all_vs) {
+                                    let args = ssa.block(s).args();
+                                    for (k, &x) in vs.iter().enumerate() {
+                                        if let Some(&a) = args.get(k) {
+                                            *via.entry(x).or_default() += 1;
+                                            incoming.entry(a).or_default().push(x);
+                                        }
+                                    }
+                                }
+                                for &x in operands {
+                                    let n = operands.iter().filter(|&&y| y == x).count();
+                                    if n > via.get(&x).copied().unwrap_or(0) {
+                                        initial.push(x);
+                                    }
+                                }
+                            }
+                            None => {
+                                initial.extend(operands.iter().copied());
+                                // 不知道传给后继什么（不是分支）：后继的块参数都活
+                                if !branch.is_branch(ssa, o) {
+                                    for &s in ssa.op(o).successors() {
+                                        initial.extend(ssa.block(s).args().iter().copied());
+                                    }
+                                }
+                            }
+                        }
+                    } else if !self.dialects.would_be_trivially_dead(self.ctx, ssa, o) {
+                        live.ops.insert(o);
+                        work.push(o);
+                    }
                 }
             }
         }
-        all - dead
+        for v in initial {
+            mark(ssa, &mut live, &incoming, &mut work, v);
+        }
+        // 活 op 的操作数都活（终结符的操作数上面已按规则处理过，不进表）
+        while let Some(o) = work.pop() {
+            if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
+                continue;
+            }
+            for &v in ssa.op(o).operands() {
+                mark(ssa, &mut live, &incoming, &mut work, v);
+            }
+        }
+        live
     }
 
     /// 收集 region `r` 里死的 op（活的 op 往里递归），并删掉前驱传给死块参数的操作数
