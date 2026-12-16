@@ -23,11 +23,12 @@ use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(Br).add(SinkCommonTail);
+    let devirt = std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some();
+    t.add(Br { devirt }).add(SinkCommonTail);
     // ROTEXIT（llvm-loop-rotate）打开时一起开（见 instcombine 的 Exp）
     let on = |n: &str| std::env::var_os(n).is_some();
-    t.add(CondBr { cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
-    t.add(Switch);
+    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
+    t.add(Switch { devirt });
     t.add(EdgeSelect);
     t.add(ThreeWaySwitch { on: on("MLIRUNO_EXP_CMP3") });
 }
@@ -182,10 +183,10 @@ fn is_unreachable(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
 }
 
 /// 各后继里统一的块参数换成传入的值
-fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId, devirt: bool) -> bool {
     let mut changed = false;
     for s in rw.ssa().op(op).successors().to_vec() {
-        changed |= uniform_block_args(rw, s);
+        changed |= uniform_block_args(rw, s, devirt);
     }
     changed
 }
@@ -853,7 +854,10 @@ const MAX_WALK: usize = 256;
 
 // ---- llvm.br ----
 
-struct Br;
+struct Br {
+    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 cf::uniform_block_args），建表时读一次
+    devirt: bool,
+}
 
 /// 前驱尾部相同的 op 下沉到公共后继（LLVM SimplifyCFG SinkCommonCodeFromPredecessors 的最小版）：几个前驱都以
 /// `X; br ^B(同样的实参)` 结尾、X 完全相同（同名、同属性、同操作数，没有 region，结果不用）时只留一份——全部前驱都是这样时
@@ -972,13 +976,15 @@ impl<'a> Rule<'a> for Br {
         if let Some((dest, ops)) = thread_switch(ssa, succ, &r.dest_operands) {
             return replace_with_br(rw, op, dest, ops);
         }
-        uniform_block_args(rw, succ)
+        uniform_block_args(rw, succ, self.devirt)
     }
 }
 
 // ---- llvm.cond_br ----
 
 struct CondBr {
+    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 cf::uniform_block_args），建表时读一次
+    devirt: bool,
     /// 试验开关 MLIRUNO_EXP_CDARGS（见 [`fold_to_common_dest`]），登记规则时读一次
     cdargs: bool,
 }
@@ -1096,7 +1102,7 @@ impl<'a> Rule<'a> for CondBr {
         if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
             return true;
         }
-        uniform_successors(rw, op)
+        uniform_successors(rw, op, self.devirt)
     }
 }
 
@@ -1352,7 +1358,10 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
     true
 }
 
-struct Switch;
+struct Switch {
+    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 cf::uniform_block_args），建表时读一次
+    devirt: bool,
+}
 
 impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
@@ -1471,7 +1480,7 @@ impl<'a> Rule<'a> for Switch {
         if forward_tag_args(rw, op, r) {
             return true;
         }
-        uniform_successors(rw, op)
+        uniform_successors(rw, op, self.devirt)
     }
 }
 

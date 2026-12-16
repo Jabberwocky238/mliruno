@@ -16,7 +16,7 @@ use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AssertTrue);
-    t.add(BrCanonicalize);
+    t.add(BrCanonicalize { devirt: std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some() });
     t.add(ConstCondBranch)
         .add(PassThroughCondBranch)
         .add(CondBranchIdenticalSuccessors)
@@ -99,12 +99,13 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 }
 
 /// 块 `dest` 的某个块参数，各前驱传来的都是同一个值时，改用这个值（MLIR 的 `simplifyUniformBlockArgs`）
-pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
+/// `devirt`：试验开关 MLIRUNO_EXP_DEVIRT（调用方的规则建表时读一次传进来）
+pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId, devirt: bool) -> bool {
     let preds = rw.ssa().block(dest).preds().to_vec();
     // 验证中（MLIRUNO_EXP_DEVIRT）：只有一个前驱的块参数也换（入边上的值支配这个块）；回边送回参数自己的不算——
     // xxh64 收尾循环的 `read = if aligned { get_aligned_chunk } else { get_unaligned_chunk }`：条件是常量 false，头参数
     // 只收 addressof @get_unaligned_chunk 与它自己，换掉后间接调用才能去虚化、内联
-    let exp = std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some();
+    let exp = devirt;
     if preds.is_empty() || (preds.len() == 1 && !exp) {
         return false;
     }
@@ -170,7 +171,10 @@ impl<'a> Rule<'a> for AssertTrue {
 // ---- cf.br ----
 
 /// `BranchOp::canonicalize`：并入唯一前驱的后继块；越过只有跳转的后继；统一的块参数换成传入的值
-struct BrCanonicalize;
+struct BrCanonicalize {
+    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 [`uniform_block_args`]）
+    devirt: bool,
+}
 
 impl<'a> Rule<'a> for BrCanonicalize {
     type Root = cf::Br;
@@ -192,7 +196,7 @@ impl<'a> Rule<'a> for BrCanonicalize {
         {
             return replace_with_br(rw, op, dest, ops);
         }
-        uniform_block_args(rw, succ)
+        uniform_block_args(rw, succ, self.devirt)
     }
 }
 
