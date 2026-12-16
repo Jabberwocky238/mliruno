@@ -39,6 +39,12 @@ def h21b(lines):
     return out
 
 
+def x2(lines):
+    """registry.rs 的 FnSetOf::OF 里无条件 ::<T> 实例化的包装（每个 op 各单态化一份）；按钩子常量 .is_some() 有条件实例化的不计"""
+    return [i for i, l in enumerate(lines) for _ in re.findall(r"\b\w+::<T>", l)
+            if ".is_some()" not in l and "OpRecord::of" not in l and not l.lstrip().startswith("//")]
+
+
 CHECKS = [
     ("U1", "12.17.4-2 原验收：重复的常量 / 类型小工具", PASS_DIRS,
      [rf"^\s*(pub(\([^)]*\))?\s+)?fn ({U1_NAMES})\b"]),
@@ -86,6 +92,7 @@ CHECKS = [
     ("H21", "用打印文本判断类型 / 属性（应改结构化查询）；只许变少。局限：先 let s = format!() 再下一行判断的两步写法搜不到", ["crates/mlirpass/src"],
      ['(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))(\\.as_str\\(\\))?\\s*(==|!=|\\.(starts_with|ends_with|contains)\\()|match\\s+(alloc::)?(format!\\("\\{[a-z_.]*\\}"\\)|[a-z_.]+\\.to_string\\(\\))\\.as_str\\(\\)|matches!\\([^,]*(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))\\.as_str\\(\\)']),
     ("H21b", "H21 两步写法：先打印成文本，12 行内再对文本 strip_prefix / split / contains …；只许变少", ["crates/mlirpass/src"], h21b),
+    ("X2", "registry.rs 每 op 无条件单态化的包装（FnSetOf 里 ::<T>，钩子常量 .is_some() 有条件的不计）；只许变少", ["crates/mlirformat/src/registry.rs"], x2),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
