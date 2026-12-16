@@ -486,6 +486,11 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         self.e.mulhu(a, b)
     }
 
+    /// M 扩展的 `mulh`：有符号乘的高 XLEN 位一条（i128 有符号乘取高位不再走 `mulhu` + 交叉积修正）
+    fn mulhs(&mut self, a: ValueId, b: ValueId) -> Option<ValueId> {
+        Some(self.e.v(&riscv::Mulh { rs1: a, rs2: b, ..Default::default() }))
+    }
+
     /// 没有乘加指令：`mul` + `add`
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         let m = self.mul(a, b);
