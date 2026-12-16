@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{ApFloat, Attribute, Const, Dim, Extended, FloatKind, IntoStatic, OpId, Scalar, Signedness, Str, Type, ValueId};
-use mlirformat::Mapping;
+use mlirformat::{Mapping, StructParams};
 use mlirformat::dialects::{tensor, tosa};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -320,13 +320,10 @@ impl<'a> Rule<'a> for ConcatOptimization {
 fn max_tensor_list_size(rw: &Rewriter<'_, '_>, op: OpId) -> Option<usize> {
     let ssa = rw.ssa();
     let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).attrs().iter().find(|n| n.name == "tosa.target_env").and_then(|n| n.value.as_ref()))?;
-    let text = alloc::format!("{env}");
-    if text.contains("level = \"8k\"") {
-        Some(64)
-    } else if text.contains("level = \"none\"") {
-        Some(256)
-    } else {
-        None
+    match env.struct_param("level")? {
+        "\"8k\"" => Some(64),
+        "\"none\"" => Some(256),
+        _ => None,
     }
 }
 

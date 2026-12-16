@@ -1,12 +1,12 @@
 //! nvvm 方言读特殊寄存器的 op 的整数范围（MLIR `nvvmInferResultRanges`）：有 `range` 属性时取 `[lower, upper]`
 //! （同上游，上界也算在内），没有时取整个类型的范围。
 
-use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, OpId, Type};
 use mlirformat::SsaCfg;
+use mlirformat::dialects::llvm::LlvmAttr;
 use mlirformat::dialects::nvvm;
 
 use super::{ConstantIntRanges, Handler, InferIntRange, Table};
@@ -54,11 +54,8 @@ fn of_range(range: Option<&Attribute<'_>>, res: &Type<'_>) -> Option<ConstantInt
         return None;
     }
     let Some(a) = range else { return Some(ConstantIntRanges::max_range(w)) };
-    let text = a.to_string();
-    let body = text.get(text.find('<')? + 1..text.rfind('>')?)?;
-    let parts: Vec<&str> = body.split(',').map(str::trim).collect();
-    let [_, lo, hi] = parts.as_slice() else { return None };
-    let (lo, hi) = (ApInt::new(w, lo.parse().ok()?), ApInt::new(w, hi.parse().ok()?));
+    let (lo, hi) = a.llvm_constant_range()?;
+    let (lo, hi) = (ApInt::new(w, lo), ApInt::new(w, hi));
     Some(ConstantIntRanges { umin: lo, umax: hi, smin: lo, smax: hi })
 }
 

@@ -146,8 +146,7 @@ impl<'a> Rule<'a> for Dpp {
         };
         let src = widen(rw, src);
         let old = widen(rw, old);
-        let kind = alloc::format!("{}", r.kind);
-        let kind = kind.trim_end_matches('>').rsplit([' ', '<']).next().unwrap_or("");
+        let kind = r.kind.enum_word().unwrap_or("");
         let arg = || r.perm_argument.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
         let ctrl = match kind {
             "quad_perm" => match &r.perm_argument {

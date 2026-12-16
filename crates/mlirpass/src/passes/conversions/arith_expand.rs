@@ -9,7 +9,7 @@
 
 use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::{Exec, FastMathFlags, SsaCfg};
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -230,10 +230,7 @@ impl B<'_, '_, '_> {
 
 /// fastmath 含 `nnan`（`fast` 也含）
 fn no_nan(fm: &Option<Attribute<'_>>) -> bool {
-    fm.as_ref().is_some_and(|a| {
-        let s = alloc::format!("{a}");
-        s.contains("nnan") || s.contains("fast")
-    })
+    fm.as_ref().is_some_and(|a| a.fastmath_flag("nnan"))
 }
 
 // ---------------------------------------------------------------- 整数除法
@@ -622,10 +619,7 @@ fn scale_to_e8m0(b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: &Option<Attrib
 
 /// fastmath 含 `contract`（`fast` 也含）
 fn contract(fm: &Option<Attribute<'_>>) -> bool {
-    fm.as_ref().is_some_and(|a| {
-        let s = alloc::format!("{a}");
-        s.contains("contract") || s.contains("fast")
-    })
+    fm.as_ref().is_some_and(|a| a.fastmath_flag("contract"))
 }
 
 /// 把截成 f8E8M0FNU 的缩放因子再扩回 `to`。f8E8M0 的展开打开时这个 `extf` 本身非法，上游合法化它之前先折叠：
