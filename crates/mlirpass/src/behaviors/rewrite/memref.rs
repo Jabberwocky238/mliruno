@@ -107,7 +107,7 @@ impl<'a> Rule<'a> for AllocConst {
         let Some(c) = ConstSizes::of(rw, rw.ssa().interners().legacy_type(r.memref), &r.dynamic_sizes) else { return false };
         let memref_ty = rw.ssa().interners().legacy_ty(&c.ty);
         let new = rw.create_value(&memref::AllocOp { dynamic_sizes: c.dynamic, memref: memref_ty, ..r.clone() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.memref));
+        let dest_ty = r.memref;
         let cast = rw.create_value(&memref::CastOp { source: new, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[cast]);
         true
@@ -123,7 +123,7 @@ impl<'a> Rule<'a> for AllocaConst {
         let Some(c) = ConstSizes::of(rw, rw.ssa().interners().legacy_type(r.memref), &r.dynamic_sizes) else { return false };
         let memref_ty = rw.ssa().interners().legacy_ty(&c.ty);
         let new = rw.create_value(&memref::AllocaOp { dynamic_sizes: c.dynamic, memref: memref_ty, ..r.clone() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.memref));
+        let dest_ty = r.memref;
         let cast = rw.create_value(&memref::CastOp { source: new, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[cast]);
         true
@@ -235,7 +235,8 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
         let mut v = rw.ssa().op(load).result(0);
         if &elem != rw.ssa().interners().legacy_type(r.result) {
             let h1 = rw.ssa().interners().legacy_type(r.result).clone();
-            let c = rw.create_at(&arith::IndexCast { input: v, out: h1, ..Default::default() }, At::After(load));
+            let out_ty = rw.ssa().interners().legacy_ty(&h1);
+            let c = rw.create_at(&arith::IndexCast { input: v, out: out_ty, ..Default::default() }, At::After(load));
             v = rw.ssa().op(c).result(0);
         }
         rw.replace(op, &[v]);
@@ -280,7 +281,7 @@ impl SubViewType {
         let (strides, static_strides) = split(bounds[2]);
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&memref::SubViewOp { source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(old.result));
+        let dest_ty = old.result;
         let v = if ty != rw.ssa().interners().legacy_type(old.result).clone() { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) } else { n };
         rw.replace(op, &[v]);
     }
@@ -339,7 +340,7 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&memref::SubViewOp { source, result: result_ty, ..r.clone() }, op);
         // 同类型的 cast 会被折掉，不建
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = if ty == rw.ssa().interners().legacy_type(r.result).clone() { n } else { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
@@ -366,7 +367,7 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
         if !all(mixed(&r.static_sizes, &r.sizes), &|i, x| matches!((x, ss.get(i)), (Some(n), Some(Dim::Static(m))) if n == *m)) {
             return false;
         }
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = if src == rw.ssa().interners().legacy_type(r.result).clone() { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
@@ -383,7 +384,7 @@ impl<'a> Rule<'a> for ViewOpShapeFolder {
         let Some(c) = ConstSizes::of(rw, rw.ssa().interners().legacy_type(r.result), &r.sizes) else { return false };
         let result_ty = rw.ssa().interners().legacy_ty(&c.ty);
         let n = rw.create_value(&memref::ViewOp { sizes: c.dynamic, result: result_ty, ..r.clone() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true

@@ -253,14 +253,17 @@ const INT_KINDS: [&str; 7] = ["and", "minui", "minsi", "maxui", "maxsi", "or", "
 fn contract_arith(rw: &mut Rewriter<'_, '_>, x: ValueId, y: ValueId, acc: Option<ValueId>, kind: &str, int: bool, mask: Option<ValueId>, at: OpId) -> ValueId {
     let ty = rw.ty_of(x);
     let mul = if int {
-        value(rw, &arith::MulI { lhs: x, rhs: y, result: ty.clone(), ..Default::default() }, at)
+        let h = rw.ssa().interners().legacy_ty(&ty);
+        value(rw, &arith::MulI { lhs: x, rhs: y, result: h, ..Default::default() }, at)
     } else {
         if let Some(a) = acc.filter(|&a| kind == "add" && shape(rw.ssa().value(a).ty()).is_some()) {
             let f = value(rw, &vector::FMAOp { lhs: x, rhs: y, acc: a, result: ty.clone(), ..Default::default() }, at);
             let Some(m) = mask else { return f };
-            return value(rw, &arith::Select { condition: m, true_value: f, false_value: a, result: ty, ..Default::default() }, at);
+            let h = rw.ssa().interners().legacy_ty(&ty);
+            return value(rw, &arith::Select { condition: m, true_value: f, false_value: a, result: h, ..Default::default() }, at);
         }
-        value(rw, &arith::MulF { lhs: x, rhs: y, result: ty.clone(), ..Default::default() }, at)
+        let h = rw.ssa().interners().legacy_ty(&ty);
+        value(rw, &arith::MulF { lhs: x, rhs: y, result: h, ..Default::default() }, at)
     };
     match acc {
         None => mul,
@@ -332,8 +335,9 @@ impl<'a> Rule<'a> for CreateMaskLowering {
         let Some(mut res) = zero(rw, &r.result, op) else { return false };
         for i in 0..d[0] {
             let bnd = rw.index_const(i, At::Before(op));
-            let c = value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: bnd, rhs: idx, result: Type::int(1), ..Default::default() }, op);
-            let sel = value(rw, &arith::Select { condition: c, true_value: t, false_value: f, result: low.clone(), ..Default::default() }, op);
+            let c = value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: bnd, rhs: idx, result: Ty::I1, ..Default::default() }, op);
+            let h = rw.ssa().interners().legacy_ty(&low);
+            let sel = value(rw, &arith::Select { condition: c, true_value: t, false_value: f, result: h, ..Default::default() }, op);
             res = insert(rw, sel, res, &[i], op);
         }
         rw.replace(op, &[res]);
@@ -407,11 +411,13 @@ fn vector_comparison(rw: &mut Rewriter<'_, '_>, force32: bool, dim: Option<i64>,
     let indices = constant(rw, Const { ty: ty.clone(), values, elements: true }, at);
     if force32 {
         let max = rw.index_const((1 << 31) - 1, At::Before(at));
-        b = value(rw, &arith::MinSI { lhs: b, rhs: max, result: Type::Index, ..Default::default() }, at);
+        b = value(rw, &arith::MinSI { lhs: b, rhs: max, result: Ty::INDEX, ..Default::default() }, at);
     }
-    let bound = value(rw, &arith::IndexCast { input: b, out: idx, ..Default::default() }, at);
+    let h = rw.ssa().interners().legacy_ty(&idx);
+    let bound = value(rw, &arith::IndexCast { input: b, out: h, ..Default::default() }, at);
     let bounds = broadcast(rw, &ty, bound, at);
-    value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: mask_ty.clone(), ..Default::default() }, at)
+    let h = rw.ssa().interners().legacy_ty(&mask_ty);
+    value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: h, ..Default::default() }, at)
 }
 
 /// `select %c, true, false`（`vector<1xi1>` 常量）→ `broadcast %c`。MLIR `FoldI1Select`
@@ -421,8 +427,8 @@ impl<'a> Rule<'a> for FoldI1Select {
     type Root = arith::Select;
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((d, s)) = shape(&r.result) else { return false };
-        if *r.result.element_type() != Type::int(1) || shape(rw.ssa().value(r.condition).ty()).is_some() {
+        let Some((d, s)) = shape(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        if *rw.ssa().interners().legacy_type(r.result).element_type() != Type::int(1) || shape(rw.ssa().value(r.condition).ty()).is_some() {
             return false;
         }
         if d != [1] || s[0] {
@@ -768,9 +774,11 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
         }
         let result = r.result.clone();
         let res = if matches!(e, Type::Integer { .. }) {
-            value(rw, &arith::AddI { lhs: r.acc, rhs: mul, result, ..Default::default() }, op)
+            let h = rw.ssa().interners().legacy_ty(&result);
+            value(rw, &arith::AddI { lhs: r.acc, rhs: mul, result: h, ..Default::default() }, op)
         } else {
-            value(rw, &arith::AddF { lhs: r.acc, rhs: mul, result, ..Default::default() }, op)
+            let h = rw.ssa().interners().legacy_ty(&result);
+            value(rw, &arith::AddF { lhs: r.acc, rhs: mul, result: h, ..Default::default() }, op)
         };
         rw.replace(op, &[res]);
         true
@@ -903,12 +911,13 @@ fn transfer_mask(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], 
     let off = indices[last];
     let k = rw.index_const(last as i64, At::Before(at));
     let dim = value(rw, &memref::DimOp { source: base, index: k, result: Ty::INDEX, ..Default::default() }, at);
-    let b = value(rw, &arith::SubI { lhs: dim, rhs: off, result: Type::Index, ..Default::default() }, at);
+    let b = value(rw, &arith::SubI { lhs: dim, rhs: off, result: Ty::INDEX, ..Default::default() }, at);
     let (d, s) = shape(vty)?;
     let mty = Type::vector(&d, &s, Type::int(1));
     let mut mask = value(rw, &vector::CreateMaskOp { mask_dim_sizes: vec![b], result: mty.clone(), ..Default::default() }, at);
     if let Some(m) = old {
-        mask = value(rw, &arith::AndI { lhs: mask, rhs: m, result: mty, ..Default::default() }, at);
+        let h = rw.ssa().interners().legacy_ty(&mty);
+        mask = value(rw, &arith::AndI { lhs: mask, rhs: m, result: h, ..Default::default() }, at);
     }
     Some(mask)
 }

@@ -19,7 +19,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -153,7 +153,8 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
     // 末块：iv + step，跳回 cond
     let t = b.ssa.block(last_body).last_op().expect("循环体以 scf.yield 结尾");
     let bound_ty = b.ty(iv);
-    let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: bound_ty, ..Default::default() }, At::Before(t));
+    let result_ty = b.ssa.interners().legacy_ty(&bound_ty);
+    let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: result_ty, ..Default::default() }, At::Before(t));
     let mut carried = alloc::vec![stepped];
     carried.extend_from_slice(b.ssa.op(t).operands());
     let latch = br(b, cond, carried, At::Before(t));
@@ -166,7 +167,7 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
     br(b, cond, start, At::End(init));
     // cond：iv < ub ? 体 : end
     let predicate = if f.unsigned_cmp { arith::CmpIPredicate::ult } else { arith::CmpIPredicate::slt };
-    let c = b.value(&arith::CmpI { predicate, lhs: iv, rhs: f.upper_bound, result: Type::I1, ..Default::default() }, At::End(cond));
+    let c = b.value(&arith::CmpI { predicate, lhs: iv, rhs: f.upper_bound, result: Ty::I1, ..Default::default() }, At::End(cond));
     cond_br(b, c, first_body, Vec::new(), end, Vec::new(), At::End(cond));
     let iters = b.ssa.block(cond).args()[1..].to_vec();
     replace(b, op, &iters);
@@ -263,7 +264,8 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     yields_to(b, &default, cont);
     // 同 MLIR：转成 i64，免得大的分支值被截断
     let flag_ty = Type::int(64);
-    let flag = b.value(&arith::IndexCast { input: s.arg, out: flag_ty, ..Default::default() }, At::End(pre));
+    let out_ty = b.ssa.interners().legacy_ty(&flag_ty);
+    let flag = b.value(&arith::IndexCast { input: s.arg, out: out_ty, ..Default::default() }, At::End(pre));
     let values: Vec<i64> = s.cases.ints().unwrap_or_default();
     let case_values = (!values.is_empty()).then(|| {
         let vs: Vec<alloc::string::String> = values.iter().map(|v| alloc::format!("{v}")).collect();

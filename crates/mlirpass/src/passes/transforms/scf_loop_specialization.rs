@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, RegionId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, scf};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -41,7 +41,7 @@ fn compare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, bound: ValueId, c: i6
     let ty: Type<'static> = mlircontext::IntoStatic::into_static(ty);
     let mut b = Build::new(ssa, cx.dialects());
     let k = b.value(&arith::Constant { value: Attribute::of_int(c.into(), ty.clone()), result: ty, ..Default::default() }, At::Before(op));
-    let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Type::I1, ..Default::default() }, At::Before(op));
+    let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
     (cmp, k)
 }
 
@@ -103,7 +103,7 @@ impl Pass for ParallelLoopSpecialization {
             for (&u, &c) in p.upper_bound.iter().zip(&consts) {
                 let (cmp, k) = compare(cx, ssa, op, u, c);
                 cond = Some(match cond {
-                    Some(prev) => Build::new(ssa, cx.dialects()).value(&arith::AndI { lhs: prev, rhs: cmp, result: Type::I1, ..Default::default() }, At::Before(op)),
+                    Some(prev) => Build::new(ssa, cx.dialects()).value(&arith::AndI { lhs: prev, rhs: cmp, result: Ty::I1, ..Default::default() }, At::Before(op)),
                     None => cmp,
                 });
                 map.map_value(u, k);

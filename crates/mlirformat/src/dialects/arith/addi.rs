@@ -11,5 +11,5 @@ pub struct AddI {
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: OverflowFlags,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

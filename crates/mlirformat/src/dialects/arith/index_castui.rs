@@ -10,5 +10,5 @@ pub struct IndexCastUI {
     pub input: ValueId,
     #[name = "nonNeg"]
     pub non_neg: bool,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

@@ -8,5 +8,5 @@ use super::*;
 pub struct Bitcast {
     #[name = "in"]
     pub input: ValueId,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

@@ -143,8 +143,8 @@ fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
 fn cast_f32_to(rw: &mut Rewriter<'_, '_>, des: &Type<'static>, v: ValueId, before: OpId) -> ValueId {
     match width(des.element_type()) {
         32 => v,
-        w if w < 32 => rw.create_value(&arith::TruncF { input: v, out: des.clone(), ..Default::default() }, before),
-        _ => rw.create_value(&arith::ExtF { input: v, out: des.clone(), ..Default::default() }, before),
+        w if w < 32 => rw.create_value(&arith::TruncF { input: v, out: rw.ssa().interners().legacy_ty(&des), ..Default::default() }, before),
+        _ => rw.create_value(&arith::ExtF { input: v, out: rw.ssa().interners().legacy_ty(&des), ..Default::default() }, before),
     }
 }
 
@@ -152,8 +152,8 @@ fn cast_f32_to(rw: &mut Rewriter<'_, '_>, des: &Type<'static>, v: ValueId, befor
 fn cast_to_f32(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     match width(&ty(rw, v)) {
         32 => v,
-        w if w < 32 => rw.create_value(&arith::ExtF { input: v, out: F32, ..Default::default() }, before),
-        _ => rw.create_value(&arith::TruncF { input: v, out: F32, ..Default::default() }, before),
+        w if w < 32 => rw.create_value(&arith::ExtF { input: v, out: rw.ssa().interners().legacy_ty(&F32), ..Default::default() }, before),
+        _ => rw.create_value(&arith::TruncF { input: v, out: rw.ssa().interners().legacy_ty(&F32), ..Default::default() }, before),
     }
 }
 
@@ -175,7 +175,7 @@ impl<'a> Rule<'a> for ExtFp8 {
         if !supported_f8(&in_elem, self.chipset) {
             return false;
         }
-        let out_ty = r.out.clone();
+        let out_ty = rw.ssa().interners().legacy_type(r.out).clone();
         let out_elem = out_ty.element_type().clone();
         let Some(in_dims) = in_dims else {
             let res_ty = rw.ssa().interners().legacy_ty(&F32);
@@ -188,8 +188,9 @@ impl<'a> Rule<'a> for ExtFp8 {
         if in_dims.is_empty() {
             let splat = zero(rw, &out_ty, op);
             let s = extract(rw, r.input, &[], in_elem, op);
-            let e = rw.create_value(&arith::ExtF { input: s, out: out_elem, ..Default::default() }, op);
-            let v = insert(rw, e, splat, &[], out_ty, op);
+            let elem = rw.ssa().interners().legacy_ty(&out_elem);
+            let e = rw.create_value(&arith::ExtF { input: s, out: elem, ..Default::default() }, op);
+            let v = insert(rw, e, splat, &[], out_ty.clone(), op);
             rw.replace(op, &[v]);
             return true;
         }
@@ -218,7 +219,7 @@ impl<'a> Rule<'a> for ExtFp8 {
             }
         }
         if in_dims.len() > 1 {
-            result = shape_cast(rw, result, out_ty, op);
+            result = shape_cast(rw, result, out_ty.clone(), op);
         }
         rw.replace(op, &[result]);
         true
@@ -237,15 +238,20 @@ fn clamp(rw: &mut Rewriter<'_, '_>, out_elem: &Type<'_>, source: ValueId, before
     let inf = constant(rw, conv(f64::INFINITY), &src_ty, before);
     let neg_inf = constant(rw, conv(f64::NEG_INFINITY), &src_ty, before);
     let i1 = src_ty.i1_like();
-    let cmp = |rw: &mut Rewriter<'_, '_>, predicate, rhs| rw.create_value(&arith::CmpF { predicate, lhs: source, rhs, result: i1.clone(), ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&i1);
+    let cmp = |rw: &mut Rewriter<'_, '_>, predicate, rhs| rw.create_value(&arith::CmpF { predicate, lhs: source, rhs, result: result_ty, ..Default::default() }, before);
     let is_inf = cmp(rw, arith::CmpFPredicate::oeq, inf);
     let is_neg_inf = cmp(rw, arith::CmpFPredicate::oeq, neg_inf);
     let is_nan = cmp(rw, arith::CmpFPredicate::uno, source);
-    let any = rw.create_value(&arith::OrI { lhs: is_inf, rhs: is_neg_inf, result: i1.clone(), ..Default::default() }, before);
-    let non_finite = rw.create_value(&arith::OrI { lhs: any, rhs: is_nan, result: i1, ..Default::default() }, before);
-    let below = rw.create_value(&arith::MaximumF { lhs: source, rhs: min, result: src_ty.clone(), ..Default::default() }, before);
-    let clamped = rw.create_value(&arith::MinimumF { lhs: below, rhs: max, result: src_ty.clone(), ..Default::default() }, before);
-    rw.create_value(&arith::Select { condition: non_finite, true_value: source, false_value: clamped, result: src_ty, ..Default::default() }, before)
+    let result_ty = rw.ssa().interners().legacy_ty(&i1);
+    let any = rw.create_value(&arith::OrI { lhs: is_inf, rhs: is_neg_inf, result: result_ty, ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&i1);
+    let non_finite = rw.create_value(&arith::OrI { lhs: any, rhs: is_nan, result: result_ty, ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&src_ty);
+    let below = rw.create_value(&arith::MaximumF { lhs: source, rhs: min, result: result_ty, ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&src_ty);
+    let clamped = rw.create_value(&arith::MinimumF { lhs: below, rhs: max, result: result_ty, ..Default::default() }, before);
+    rw.create_value(&arith::Select { condition: non_finite, true_value: source, false_value: clamped, result: rw.ssa().interners().legacy_ty(&src_ty), ..Default::default() }, before)
 }
 
 /// `arith.truncf` → fp8
@@ -262,15 +268,15 @@ impl<'a> Rule<'a> for TruncFp8 {
             return false;
         }
         let out_ty = r.out.clone();
-        let out_dims = vector_dims(&out_ty);
-        if out_dims.is_some() && scalable(&out_ty) {
+        let out_dims = vector_dims(rw.ssa().interners().legacy_type(out_ty));
+        if out_dims.is_some() && scalable(rw.ssa().interners().legacy_type(out_ty)) {
             return false;
         }
         let in_ty = ty(rw, r.input);
         if matches!(in_ty.element_type(), Type::Float(_)) && width(in_ty.element_type()) <= 8 && self.saturate {
             return false;
         }
-        let out_elem = out_ty.element_type().clone();
+        let out_elem = rw.ssa().interners().legacy_type(out_ty).element_type().clone();
         if !supported_f8(&out_elem, self.chipset) {
             return false;
         }
@@ -321,7 +327,7 @@ impl<'a> Rule<'a> for TruncFp8 {
             result = insert_slice(rw, this, result, &[i], op);
         }
         if out_dims.len() != 1 {
-            result = shape_cast(rw, result, out_ty, op);
+            result = shape_cast(rw, result, rw.ssa().interners().legacy_type(out_ty).clone(), op);
         }
         rw.replace(op, &[result]);
         true
@@ -335,7 +341,7 @@ impl<'a> Rule<'a> for TruncF16 {
     type Root = arith::TruncF;
 
     fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let out_ty = r.out.clone();
+        let out_ty = rw.ssa().interners().legacy_type(r.out).clone();
         let out_dims = vector_dims(&out_ty);
         if out_dims.is_some() && scalable(&out_ty) {
             return false;
@@ -405,8 +411,8 @@ fn scale_to_f32(rw: &mut Rewriter<'_, '_>, scale: ValueId, op: OpId) -> ValueId 
     let sty = ty(rw, scale);
     let f32_ty = sty.with_element(F32);
     match width(sty.element_type()) {
-        w if w < 32 => rw.create_value(&arith::ExtF { input: scale, out: f32_ty, ..Default::default() }, op),
-        w if w > 32 => rw.create_value(&arith::TruncF { input: scale, out: f32_ty, ..Default::default() }, op),
+        w if w < 32 => rw.create_value(&arith::ExtF { input: scale, out: rw.ssa().interners().legacy_ty(&f32_ty), ..Default::default() }, op),
+        w if w > 32 => rw.create_value(&arith::TruncF { input: scale, out: rw.ssa().interners().legacy_ty(&f32_ty), ..Default::default() }, op),
         _ => scale,
     }
 }
@@ -446,12 +452,12 @@ impl<'a> Rule<'a> for ScalingExt {
 
     fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (in_ty, s_ty, out_ty) = (ty(rw, r.input), ty(rw, r.scale), r.out.clone());
-        let out_vec = vector_dims(&out_ty).is_some();
-        if (out_vec && scalable(&out_ty)) || is_tensor(&out_ty) || is_tensor(&in_ty) || is_tensor(&s_ty) {
+        let out_vec = vector_dims(rw.ssa().interners().legacy_type(out_ty)).is_some();
+        if (out_vec && scalable(rw.ssa().interners().legacy_type(out_ty))) || is_tensor(rw.ssa().interners().legacy_type(out_ty)) || is_tensor(&in_ty) || is_tensor(&s_ty) {
             return false;
         }
         let in_elem = in_ty.element_type().clone();
-        let out_elem = out_ty.element_type().clone();
+        let out_elem = rw.ssa().interners().legacy_type(out_ty).element_type().clone();
         let in_width = i64::from(32 / width(&in_elem));
         let scale = scale_to_f32(rw, r.scale, op);
         let pair = vec1(2, &out_elem);
@@ -465,7 +471,8 @@ impl<'a> Rule<'a> for ScalingExt {
         }
         let b = blocks(rw, r.input, r.scale, scale);
         let size: i64 = b.ratio.iter().product();
-        let mut result = zero(rw, &out_ty, op);
+        let h2 = rw.ssa().interners().legacy_type(out_ty).clone();
+        let mut result = zero(rw, &h2, op);
         for offsets in b.offsets() {
             let block = slice(rw, r.input, &offsets, &b.ratio, &in_elem, op);
             let flat = shape_cast(rw, block, vec1(size, &in_elem), op);
@@ -504,12 +511,12 @@ impl<'a> Rule<'a> for ScalingTrunc {
 
     fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (in_ty, s_ty, out_ty) = (ty(rw, r.input), ty(rw, r.scale), r.out.clone());
-        let out_vec = vector_dims(&out_ty).is_some();
-        if (out_vec && scalable(&out_ty)) || is_tensor(&out_ty) || is_tensor(&in_ty) || is_tensor(&s_ty) {
+        let out_vec = vector_dims(rw.ssa().interners().legacy_type(out_ty)).is_some();
+        if (out_vec && scalable(rw.ssa().interners().legacy_type(out_ty))) || is_tensor(rw.ssa().interners().legacy_type(out_ty)) || is_tensor(&in_ty) || is_tensor(&s_ty) {
             return false;
         }
         let in_elem = in_ty.element_type().clone();
-        let out_elem = out_ty.element_type().clone();
+        let out_elem = rw.ssa().interners().legacy_type(out_ty).element_type().clone();
         let scale = scale_to_f32(rw, r.scale, op);
         let zero_s = zero(rw, &out_elem, op);
         let out_width = i64::from(32 / width(&out_elem));
@@ -524,7 +531,8 @@ impl<'a> Rule<'a> for ScalingTrunc {
         }
         let b = blocks(rw, r.input, r.scale, scale);
         let size: i64 = b.ratio.iter().product();
-        let mut result = zero(rw, &out_ty, op);
+        let h1 = rw.ssa().interners().legacy_type(out_ty).clone();
+        let mut result = zero(rw, &h1, op);
         for offsets in b.offsets() {
             let block = slice(rw, r.input, &offsets, &b.ratio, &in_elem, op);
             let flat = shape_cast(rw, block, vec1(size, &in_elem), op);

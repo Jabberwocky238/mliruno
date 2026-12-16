@@ -55,7 +55,7 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let memref = MemRefType::try_from(&src_ty).ok();
     let mut base = c.operand(b, r.source);
     if memref.is_none() && b.ty(base) != Type::int(64) {
-        base = b.value(&arith::ExtUI { input: base, out: Type::int(64), ..Default::default() }, at);
+        base = b.value(&arith::ExtUI { input: base, out: mlircontext::Ty::I64, ..Default::default() }, at);
     }
     let (sizes, strides) = match (&memref, r.const_shape.is_some() || !r.shape.is_empty()) {
         (Some(m), false) => {
@@ -139,11 +139,14 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
         let mut off_w = Conv::ofr(b, &offsets[rank - 1], &i32t, at);
         let off_h = Conv::ofr(b, &offsets[rank - 2], &i32t, at);
         let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: ptr_t, ..Default::default() }, at);
-        let mut wb = b.value(&arith::MulI { lhs: w, rhs: ebs, result: i32t.clone(), ..Default::default() }, at);
-        let mut pb = b.value(&arith::MulI { lhs: pitch, rhs: ebs, result: i32t.clone(), ..Default::default() }, at);
+        let result_ty = b.ssa.interners().legacy_ty(&i32t);
+        let mut wb = b.value(&arith::MulI { lhs: w, rhs: ebs, result: result_ty, ..Default::default() }, at);
+        let result_ty = b.ssa.interners().legacy_ty(&i32t);
+        let mut pb = b.value(&arith::MulI { lhs: pitch, rhs: ebs, result: result_ty, ..Default::default() }, at);
         if wscale > 1 {
             let l = b.int_const(32, i64::from(wscale.trailing_zeros()), at);
-            let shr = |b: &mut Build<'_, '_>, v: ValueId| b.value(&arith::ShRSI { lhs: v, rhs: l, result: Type::int(32), ..Default::default() }, at);
+            let result_ty = mlircontext::Ty::I32;
+            let shr = |b: &mut Build<'_, '_>, v: ValueId| b.value(&arith::ShRSI { lhs: v, rhs: l, result: result_ty, ..Default::default() }, at);
             wb = shr(b, wb);
             pb = shr(b, pb);
             off_w = shr(b, off_w);
@@ -178,7 +181,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                 }
                 if transpose && ebits < 32 {
                     let l = b.int_const(32, i64::from((32 / ebits as u32).trailing_zeros()), at);
-                    off_w = b.value(&arith::ShRSI { lhs: off_w, rhs: l, result: Type::int(32), ..Default::default() }, at);
+                    off_w = b.value(&arith::ShRSI { lhs: off_w, rhs: l, result: mlircontext::Ty::I32, ..Default::default() }, at);
                     tile_w = tile_w * ebits / 32;
                     ebits = 32;
                 }
@@ -203,9 +206,10 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     let byte_off = match (b.ssa.const_int(off).map(ApInt::signed), ebs_n) {
         (Some(k), n) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k as i64 * n), Type::int(64)), result: i64t.clone(), ..Default::default() }, at),
         (None, 1) => off,
-        _ => b.value(&arith::MulI { lhs: off, rhs: ebs, result: i64t.clone(), ..Default::default() }, at),
+        _ => b.value(&arith::MulI { lhs: off, rhs: ebs, result: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at),
     };
-    let addr = if b.ssa.const_int(byte_off).map(ApInt::signed) == Some(0) { payload } else { b.value(&arith::AddI { lhs: payload, rhs: byte_off, result: i64t, ..Default::default() }, at) };
+    let result_ty = b.ssa.interners().legacy_ty(&i64t);
+    let addr = if b.ssa.const_int(byte_off).map(ApInt::signed) == Some(0) { payload } else { b.value(&arith::AddI { lhs: payload, rhs: byte_off, result: result_ty, ..Default::default() }, at) };
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_t, ..Default::default() }, at);
     match kind {
         Kind::Store { val, cc } => {

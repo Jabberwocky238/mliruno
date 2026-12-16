@@ -216,16 +216,16 @@ fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: &Type<'static>, kind: C
     let index = matches!(st.element_type(), Type::Index) || matches!(dst.element_type(), Type::Index);
     let o = if index {
         if kind == CastKind::Signed {
-            rw.create_at(&arith::IndexCast { input: src, out: dst.clone(), ..Default::default() }, at)
+            rw.create_at(&arith::IndexCast { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
         } else {
-            rw.create_at(&arith::IndexCastUI { input: src, out: dst.clone(), ..Default::default() }, at)
+            rw.create_at(&arith::IndexCastUI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
         }
     } else if ConstantIntRanges::storage_width(dst) < ConstantIntRanges::storage_width(&st) {
-        rw.create_at(&arith::TruncI { input: src, out: dst.clone(), ..Default::default() }, at)
+        rw.create_at(&arith::TruncI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
     } else if kind == CastKind::Signed {
-        rw.create_at(&arith::ExtSI { input: src, out: dst.clone(), ..Default::default() }, at)
+        rw.create_at(&arith::ExtSI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
     } else {
-        rw.create_at(&arith::ExtUI { input: src, out: dst.clone(), ..Default::default() }, at)
+        rw.create_at(&arith::ExtUI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
     };
     rw.ssa().op(o).result(0)
 }
@@ -387,10 +387,11 @@ impl IntRangeNarrowing {
         } else {
             return false;
         };
-        if *ssa.value(src).ty() != out || !matches!(ssa.value(input).ty(), Type::Index) {
+        let out = ssa.interners().legacy_type(out);
+        if ssa.value(src).ty() != out || !matches!(ssa.value(input).ty(), Type::Index) {
             return false;
         }
-        let Type::Integer { width, .. } = out else { return false };
+        let Type::Integer { width, .. } = *out else { return false };
         if !self.widths.contains(&width) {
             return false;
         }
@@ -454,7 +455,7 @@ fn to_unsigned(rw: &mut Rewriter<'_, '_>, ranges: &IntRanges, o: OpId) -> bool {
         if !(nonneg(ranges, x.lhs) && nonneg(ranges, x.rhs)) {
             return false;
         }
-        return rw.replace_with(o, &arith::CmpI { predicate: p, lhs: x.lhs, rhs: x.rhs, result: x.result.clone(), ..Default::default() });
+        return rw.replace_with(o, &arith::CmpI { predicate: p, lhs: x.lhs, rhs: x.rhs, result: x.result, ..Default::default() });
     }
     let op = ssa.op(o);
     if !op.operands().iter().chain(op.results()).all(|&v| nonneg(ranges, v)) {

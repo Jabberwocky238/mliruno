@@ -64,29 +64,29 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
     /// `arith.muli lhs, rhs overflow<flags>`，类型同 `lhs`
     pub(super) fn mul(&mut self, lhs: ValueId, rhs: ValueId, flags: &str) -> ValueId {
         let result = self.rw.ssa().value(lhs).ty().owned();
-        self.put(&arith::MulI { lhs, rhs, overflow_flags: Self::flags(flags), result, ..Default::default() })
+        self.put(&arith::MulI { lhs, rhs, overflow_flags: Self::flags(flags), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     /// `arith.addi lhs, rhs overflow<nsw>`
     pub(super) fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.rw.ssa().value(lhs).ty().owned();
-        self.put(&arith::AddI { lhs, rhs, overflow_flags: Self::flags("nsw"), result, ..Default::default() })
+        self.put(&arith::AddI { lhs, rhs, overflow_flags: Self::flags("nsw"), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     pub(super) fn floordiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.put(&arith::FloorDivSI { lhs, rhs, result: self.ty.clone(), ..Default::default() })
+        self.put(&arith::FloorDivSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&self.ty), ..Default::default() })
     }
 
     pub(super) fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.put(&arith::DivSI { lhs, rhs, result: self.ty.clone(), ..Default::default() })
+        self.put(&arith::DivSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&self.ty), ..Default::default() })
     }
 
     /// 非负余数：`r = x rem s; r < 0 ? r + s : r`
     pub(super) fn modulo(&mut self, x: ValueId, s: ValueId, zero: ValueId) -> ValueId {
-        let r = self.put(&arith::RemSI { lhs: x, rhs: s, result: self.ty.clone(), ..Default::default() });
-        let neg = self.put(&arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: r, rhs: zero, result: self.ty.i1_like(), ..Default::default() });
+        let r = self.put(&arith::RemSI { lhs: x, rhs: s, result: self.rw.ssa().interners().legacy_ty(&self.ty), ..Default::default() });
+        let neg = self.put(&arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: r, rhs: zero, result: self.rw.ssa().interners().legacy_ty(&self.ty.i1_like()), ..Default::default() });
         let corrected = self.add(r, s);
-        self.put(&arith::Select { condition: neg, true_value: corrected, false_value: r, result: self.ty.clone(), ..Default::default() })
+        self.put(&arith::Select { condition: neg, true_value: corrected, false_value: r, result: self.rw.ssa().interners().legacy_ty(&self.ty), ..Default::default() })
     }
 
     /// 上游 `computeStrides`：基（不含最外界）的各后缀积，含整个基的积；`dynamic` 多出的在前面，不用

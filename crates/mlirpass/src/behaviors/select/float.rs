@@ -409,7 +409,8 @@ impl<'a> Select<'a> for arith::AddF {
     where
         'a: 's,
     {
-        fbinary(e, op, FBin::Add, self.lhs, self.rhs, &self.result)
+        let ty = e.ir().interners().legacy_type(self.result).clone();
+        fbinary(e, op, FBin::Add, self.lhs, self.rhs, &ty)
     }
 }
 
@@ -418,7 +419,8 @@ impl<'a> Select<'a> for arith::SubF {
     where
         'a: 's,
     {
-        fbinary(e, op, FBin::Sub, self.lhs, self.rhs, &self.result)
+        let ty = e.ir().interners().legacy_type(self.result).clone();
+        fbinary(e, op, FBin::Sub, self.lhs, self.rhs, &ty)
     }
 }
 
@@ -427,7 +429,8 @@ impl<'a> Select<'a> for arith::MulF {
     where
         'a: 's,
     {
-        fbinary(e, op, FBin::Mul, self.lhs, self.rhs, &self.result)
+        let ty = e.ir().interners().legacy_type(self.result).clone();
+        fbinary(e, op, FBin::Mul, self.lhs, self.rhs, &ty)
     }
 }
 
@@ -436,7 +439,8 @@ impl<'a> Select<'a> for arith::DivF {
     where
         'a: 's,
     {
-        fbinary(e, op, FBin::Div, self.lhs, self.rhs, &self.result)
+        let ty = e.ir().interners().legacy_type(self.result).clone();
+        fbinary(e, op, FBin::Div, self.lhs, self.rhs, &ty)
     }
 }
 
@@ -445,7 +449,7 @@ impl<'a> Select<'a> for arith::NegF {
     where
         'a: 's,
     {
-        let Some(fw) = FpWidth::of(&self.result) else { return false };
+        let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(self.result)) else { return false };
         let Some(a) = e.get(self.operand) else { return false };
         let v = e.fneg(fw, a);
         e.replace(op, &[v]);
@@ -458,7 +462,8 @@ impl<'a> Select<'a> for arith::ExtF {
     where
         'a: 's,
     {
-        fp_convert(e, op, self.input, &self.out)
+        let ty = e.ir().interners().legacy_type(self.out).clone();
+        fp_convert(e, op, self.input, &ty)
     }
 }
 
@@ -468,7 +473,8 @@ impl<'a> Select<'a> for arith::TruncF {
         'a: 's,
     {
         // 舍入模式只做缺省的
-        self.roundingmode.is_none() && fp_convert(e, op, self.input, &self.out)
+        let ty = e.ir().interners().legacy_type(self.out).clone();
+        self.roundingmode.is_none() && fp_convert(e, op, self.input, &ty)
     }
 }
 
@@ -477,7 +483,7 @@ impl<'a> Select<'a> for arith::SIToFP {
     where
         'a: 's,
     {
-        llvm::SIToFPOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+        llvm::SIToFPOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -486,7 +492,7 @@ impl<'a> Select<'a> for arith::UIToFP {
     where
         'a: 's,
     {
-        llvm::UIToFPOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+        llvm::UIToFPOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -495,7 +501,7 @@ impl<'a> Select<'a> for arith::FPToSI {
     where
         'a: 's,
     {
-        llvm::FPToSIOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+        llvm::FPToSIOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -504,7 +510,7 @@ impl<'a> Select<'a> for arith::FPToUI {
     where
         'a: 's,
     {
-        llvm::FPToUIOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+        llvm::FPToUIOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -513,7 +519,7 @@ impl<'a> Select<'a> for arith::Bitcast {
     where
         'a: 's,
     {
-        llvm::BitcastOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+        llvm::BitcastOp { arg: self.input, res: e.ir().interners().legacy_type(self.out).clone(), ..Default::default() }.select(op, e)
     }
 }
 

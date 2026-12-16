@@ -10,5 +10,5 @@ pub struct CmpI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[dtype(i1 = lhs)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

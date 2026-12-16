@@ -33,15 +33,16 @@ fn ptr_ty(t: &Type<'_>) -> Type<'static> {
 
 /// 基址转成 i64
 fn base64(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
-    if b.ty(v) == Type::int(64) { v } else { b.value(&arith::ExtUI { input: v, out: Type::int(64), ..Default::default() }, at) }
+    if b.ty(v) == Type::int(64) { v } else { b.value(&arith::ExtUI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at) }
 }
 
 /// 基址加 `offset * bytes`（同上游 `addOffsetToBaseAddr`）
 fn add_offset(b: &mut Build<'_, '_>, base: ValueId, offset: ValueId, bytes: i64, at: At) -> ValueId {
     let t = b.ty(base);
     let size = b.value(&arith::Constant { value: Attribute::of_int(bytes.into(), t.clone()), result: t.clone(), ..Default::default() }, at);
-    let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: t.clone(), ..Default::default() }, at);
-    b.value(&arith::AddI { lhs: base, rhs: off, result: t, ..Default::default() }, at)
+    let result_ty = b.ssa.interners().legacy_ty(&t);
+    let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: result_ty, ..Default::default() }, at);
+    b.value(&arith::AddI { lhs: base, rhs: off, result: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)
 }
 
 /// 元素的位宽（标量即自身）

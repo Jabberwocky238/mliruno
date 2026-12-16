@@ -258,7 +258,7 @@ impl<'c> Lowering<'c> {
             b.op(&async_::RuntimeAwaitOp { operand, ..Default::default() }, At::Before(op));
             let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Ty::I1, ..Default::default() }, At::Before(op));
             let one = b.value(&arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, At::Before(op));
-            let not_error = b.value(&arith::XOrI { lhs: is_error, rhs: one, result: Type::I1, ..Default::default() }, At::Before(op));
+            let not_error = b.value(&arith::XOrI { lhs: is_error, rhs: one, result: Ty::I1, ..Default::default() }, At::Before(op));
             b.op(&cf::Assert { arg: not_error, msg: String::from("Awaited async operand is in error state"), ..Default::default() }, At::Before(op));
             at = At::Before(op);
         }
@@ -483,7 +483,7 @@ impl Pass for AsyncFuncToAsyncRuntime {
                 continue;
             }
             if let Some(c) = ssa.op(op).get::<async_::CallOp>() {
-                let results = c.results.iter().map(|t| ssa.interners().legacy_ty(ssa.interners().legacy_type(*t))).collect();
+                let results = c.results.iter().map(|t| *t).collect();
                 let call = l.build(ssa).op(&func::Call { callee: c.callee.clone(), operands: c.operands.clone(), results, ..Default::default() }, At::Before(op));
                 let rs = ssa.op(call).results().to_vec();
                 ssa.op_mut(op).replace(&rs);

@@ -176,12 +176,12 @@ impl Conv {
             return v;
         }
         if matches!(from, Type::Index) || matches!(to, Type::Index) {
-            return b.value(&arith::IndexCast { input: v, out: to.clone(), ..Default::default() }, at);
+            return b.value(&arith::IndexCast { input: v, out: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at);
         }
         if bits(&from) > bits(to) {
-            b.value(&arith::TruncI { input: v, out: to.clone(), ..Default::default() }, at)
+            b.value(&arith::TruncI { input: v, out: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
         } else {
-            b.value(&arith::ExtSI { input: v, out: to.clone(), ..Default::default() }, at)
+            b.value(&arith::ExtSI { input: v, out: b.ssa.interners().legacy_ty(&to), ..Default::default() }, at)
         }
     }
 
@@ -206,7 +206,8 @@ impl Conv {
         } else if let Type::Integer { width, signedness: mlircontext::Signedness::Unsigned } = t {
             let mut c = Cursor::after_def(b, v);
             let i = c.put(b, &index::CastUOp { input: v, output: Type::Index, ..Default::default() });
-            c.put(b, &arith::IndexCastUI { input: i, out: Type::int(width), ..Default::default() })
+            let h = b.ssa.interners().legacy_ty(&Type::int(width));
+            c.put(b, &arith::IndexCastUI { input: i, out: h, ..Default::default() })
         } else if matches!(t, Type::Index) {
             // 标量 index 没有登记物化：同上游留一个 unrealized_conversion_cast
             Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.index.clone()], ..Default::default() })
@@ -243,9 +244,11 @@ impl Conv {
             let rank = t.shape().map_or(0, <[Dim]>::len);
             let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &alloc::vec![0i64; rank]), result: e.clone(), ..Default::default() });
             if matches!(e, Type::Index) {
-                x = c.put(b, &arith::IndexCastUI { input: x, out: to.clone(), ..Default::default() });
+                let h = b.ssa.interners().legacy_ty(&to);
+                x = c.put(b, &arith::IndexCastUI { input: x, out: h, ..Default::default() });
             } else if &e != to {
-                x = c.put(b, &arith::Bitcast { input: x, out: to.clone(), ..Default::default() });
+                let h = b.ssa.interners().legacy_ty(&to);
+                x = c.put(b, &arith::Bitcast { input: x, out: h, ..Default::default() });
             }
             return x;
         }
@@ -285,11 +288,15 @@ impl Conv {
                 (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Ty::INDEX, ..Default::default() }), offset)
             }
         };
-        let a = c.put(b, &arith::IndexCastUI { input: addr, out: to.clone(), ..Default::default() });
-        let o = c.put(b, &arith::IndexCastUI { input: offset, out: to.clone(), ..Default::default() });
+        let h = b.ssa.interners().legacy_ty(&to);
+        let a = c.put(b, &arith::IndexCastUI { input: addr, out: h, ..Default::default() });
+        let h = b.ssa.interners().legacy_ty(&to);
+        let o = c.put(b, &arith::IndexCastUI { input: offset, out: h, ..Default::default() });
         let bs = c.put(b, &arith::Constant { value: Attribute::of_int(elem_bytes.into(), to.clone()), result: to.clone(), ..Default::default() });
-        let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: to.clone(), ..Default::default() });
-        Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: to, ..Default::default() }))
+        let h = b.ssa.interners().legacy_ty(&to);
+        let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: h, ..Default::default() });
+        let h = b.ssa.interners().legacy_ty(&to);
+        Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: h, ..Default::default() }))
     }
 
     /// 用转换后的值 `new` 替换 `o` 的结果：类型不同的给剩下的使用者转回原类型（同上游源物化
@@ -304,9 +311,9 @@ impl Conv {
             let oe = ot.element_type().clone();
             let mut x = new;
             if matches!(oe, Type::Index) {
-                x = b.value(&arith::IndexCastUI { input: x, out: Type::Index, ..Default::default() }, at);
+                x = b.value(&arith::IndexCastUI { input: x, out: Ty::INDEX, ..Default::default() }, at);
             } else if oe != nt {
-                x = b.value(&arith::Bitcast { input: x, out: oe, ..Default::default() }, at);
+                x = b.value(&arith::Bitcast { input: x, out: b.ssa.interners().legacy_ty(&oe), ..Default::default() }, at);
             }
             b.value(&vector::BroadcastOp { source: x, vector: ot, ..Default::default() }, at)
         } else {

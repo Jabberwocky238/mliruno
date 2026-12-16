@@ -373,7 +373,7 @@ impl<'a> Rule<'a> for ChainedTensorCast {
         if join(&src, &res) != Some(first) {
             return false;
         }
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.dest));
+        let dest_ty = r.dest;
         let v = rw.create_value(&tensor::CastOp { source: inner.source, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -543,7 +543,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
             let c = rw.create(
                 &arith::IndexCast {
                     input: v,
-                    out: rw.ssa().interners().legacy_type(r.result).clone(),
+                    out: r.result,
                     ..Default::default()
                 },
                 op,
@@ -607,7 +607,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
         let n = rw.create(
             &arith::IndexCast {
                 input: v,
-                out: rw.ssa().interners().legacy_type(r.result).clone(),
+                out: r.result,
                 ..Default::default()
             },
             op,
@@ -740,7 +740,7 @@ impl<'a> Rule<'a> for SingleInputConcatOp {
 
     fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [x] = *r.inputs else { return false };
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: x, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -798,7 +798,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
             op,
         );
         let v = rw.ssa().op(n).result(0);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -846,7 +846,7 @@ impl<'a> Rule<'a> for StaticTensorGenerate {
         let nr = rw.ssa().op(n).region(0);
         rw.inline_region(r.body, nr);
         let v = rw.ssa().op(n).result(0);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true

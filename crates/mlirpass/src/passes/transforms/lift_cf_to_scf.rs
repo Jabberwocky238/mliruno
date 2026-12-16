@@ -524,7 +524,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             }
             let old = self.term(latch).expect("闩块的分支");
             self.b.ssa.op_mut(old).erase();
-            let t = self.b.value(&arith::TruncI { input: cond, out: Type::I1, ..Default::default() }, At::End(latch));
+            let t = self.b.value(&arith::TruncI { input: cond, out: Ty::I1, ..Default::default() }, At::End(latch));
             self.b.op(&scf::ConditionOp { condition: t, args: iter_values, ..Default::default() }, At::End(latch));
             let ab = self.b.ssa.region_mut(after).add_block();
             let aargs: Vec<ValueId> = types.iter().map(|t| self.add_arg(ab, t.clone())).collect();
@@ -779,7 +779,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             self.b.op(&scf::If { condition: c.condition, results: types_ty, ..Default::default() }, At::Before(term))
         } else if let Some(s) = self.ssa().op(term).get::<cf::Switch>() {
             let flag_ty = self.ty(s.flag);
-            let cast = self.b.value(&arith::IndexCastUI { input: s.flag, out: Type::Index, ..Default::default() }, At::Before(term));
+            let cast = self.b.value(&arith::IndexCastUI { input: s.flag, out: Ty::INDEX, ..Default::default() }, At::Before(term));
             let cases: Vec<i64> = cf_cases(&s).iter().map(|c| cf_case_bits(&c.value, &flag_ty).unwrap_or(0) as i64).collect();
             let n = cases.len();
             self.b.op(

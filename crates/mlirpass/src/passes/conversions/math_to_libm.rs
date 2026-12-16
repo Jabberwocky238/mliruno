@@ -180,9 +180,10 @@ fn scalar(b: &mut Build<'_, '_>, base: &str, ty: &Type<'static>, operands: &[Val
         Type::Float(FloatKind::F32) => Some(call(b, alloc::format!("{base}f"), ty, operands, at, need)),
         Type::Float(FloatKind::F16 | FloatKind::BF16) => {
             let f32 = Type::Float(FloatKind::F32);
-            let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: f32.clone(), ..Default::default() }, at)).collect();
+            let out_ty = b.ssa.interners().legacy_ty(&f32);
+            let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: out_ty, ..Default::default() }, at)).collect();
             let r = call(b, alloc::format!("{base}f"), &f32, &ext, at, need);
-            Some(b.value(&arith::TruncF { input: r, out: ty.clone(), ..Default::default() }, at))
+            Some(b.value(&arith::TruncF { input: r, out: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at))
         }
         _ => None,
     }

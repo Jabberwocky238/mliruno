@@ -82,10 +82,10 @@ impl Pass for XeGPUPeepholeOptimizer {
 fn divide(rw: &mut Rewriter<'_, '_>, v: ValueId, k: i64, before: OpId) -> ValueId {
     if k > 0 && k & (k - 1) == 0 {
         let s = index(rw, i64::from(k.trailing_zeros()), before);
-        return rw.create_value(&arith::ShRUI { lhs: v, rhs: s, result: Type::Index, ..Default::default() }, before);
+        return rw.create_value(&arith::ShRUI { lhs: v, rhs: s, result: Ty::INDEX, ..Default::default() }, before);
     }
     let c = index(rw, k, before);
-    rw.create_value(&arith::DivUI { lhs: v, rhs: c, result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::DivUI { lhs: v, rhs: c, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 转置窥孔的对象：元素不到 32 位，lane 布局 `[n, 1]`（n ≠ 1），lane 数据 `[1, k]`（k ≠ 1）
@@ -275,7 +275,7 @@ impl<'a> Rule<'a> for TransposeLoads {
         let src_ty = rw.ssa().value(source).ty().owned();
         if MemRefType::try_from(&src_ty).is_ok() && src_ty.dims().is_some_and(|d| !d.contains(&DYNAMIC)) {
             let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source, aligned_pointer: Ty::INDEX, ..Default::default() }, op);
-            source = rw.create_value(&arith::IndexCast { input: p, out: Type::int(64), ..Default::default() }, op);
+            source = rw.create_value(&arith::IndexCast { input: p, out: mlircontext::Ty::I64, ..Default::default() }, op);
         }
         let (shape, const_shape) = split_mixed(&sizes);
         let (strides, const_strides) = split_mixed(&strides);

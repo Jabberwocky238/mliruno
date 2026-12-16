@@ -11,5 +11,5 @@ pub struct MaxNumF {
     #[name = "fastmath"]
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, FloatKind, FunctionType, OpId, ShapedKind, Signedness, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, FloatKind, FunctionType, OpId, ShapedKind, Signedness, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, func, math, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -233,18 +233,22 @@ impl Lower<'_, '_, '_> {
     /// 浮点按位转成 `i64`
     fn bits(&mut self, x: ValueId) -> ValueId {
         let w = self.rw.ssa().value(x).ty().bit_width().unwrap_or(64);
-        let b = self.rw.create_at(&arith::Bitcast { input: x, out: int(w), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&int(w));
+        let b = self.rw.create_at(&arith::Bitcast { input: x, out: out_ty, ..Default::default() }, self.at);
         let b = self.v(b);
-        let e = self.rw.create_at(&arith::ExtUI { input: b, out: int(64), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&int(64));
+        let e = self.rw.create_at(&arith::ExtUI { input: b, out: out_ty, ..Default::default() }, self.at);
         self.v(e)
     }
 
     /// `i64` 按位转回浮点 `ty`
     fn from_bits(&mut self, x: ValueId, ty: &Type<'static>) -> ValueId {
         let w = ty.bit_width().unwrap_or(64);
-        let t = self.rw.create_at(&arith::TruncI { input: x, out: int(w), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&int(w));
+        let t = self.rw.create_at(&arith::TruncI { input: x, out: out_ty, ..Default::default() }, self.at);
         let t = self.v(t);
-        let b = self.rw.create_at(&arith::Bitcast { input: t, out: ty.clone(), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        let b = self.rw.create_at(&arith::Bitcast { input: t, out: out_ty, ..Default::default() }, self.at);
         self.v(b)
     }
 
@@ -281,7 +285,8 @@ impl Lower<'_, '_, '_> {
                 let w = self.constant(i64::from(res.bit_width().unwrap_or(64)), int(32));
                 let u = self.constant(i64::from(*unsigned), int(1));
                 let r = self.call("_mlir_apfloat_convert_to_int", vec![si, w, u, b], int(64));
-                let t = self.rw.create_at(&arith::TruncI { input: r, out: res.clone(), ..Default::default() }, self.at);
+                let out_ty = self.rw.ssa().interners().legacy_ty(&res);
+                let t = self.rw.create_at(&arith::TruncI { input: r, out: out_ty, ..Default::default() }, self.at);
                 self.v(t)
             }
             Kind::FromInt(unsigned) => {
@@ -289,9 +294,9 @@ impl Lower<'_, '_, '_> {
                 let mut b = xs[0];
                 if in_w < 64 {
                     let o = if *unsigned {
-                        self.rw.create_at(&arith::ExtUI { input: b, out: int(64), ..Default::default() }, self.at)
+                        self.rw.create_at(&arith::ExtUI { input: b, out: self.rw.ssa().interners().legacy_ty(&int(64)), ..Default::default() }, self.at)
                     } else {
-                        self.rw.create_at(&arith::ExtSI { input: b, out: int(64), ..Default::default() }, self.at)
+                        self.rw.create_at(&arith::ExtSI { input: b, out: self.rw.ssa().interners().legacy_ty(&int(64)), ..Default::default() }, self.at)
                     };
                     b = self.v(o);
                 }
@@ -349,13 +354,13 @@ impl Lower<'_, '_, '_> {
     /// 上游的 `checkResults`：第一个比对，再与其余的（递归）相或
     fn check(&mut self, c: ValueId, vals: &[i64]) -> ValueId {
         let k = self.constant(vals[0], int(8));
-        let first = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: c, rhs: k, result: Type::I1, ..Default::default() }, self.at);
+        let first = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: c, rhs: k, result: Ty::I1, ..Default::default() }, self.at);
         let first = self.v(first);
         if vals.len() == 1 {
             return first;
         }
         let rest = self.check(c, &vals[1..]);
-        let o = self.rw.create_at(&arith::OrI { lhs: first, rhs: rest, result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::OrI { lhs: first, rhs: rest, result: Ty::I1, ..Default::default() }, self.at);
         self.v(o)
     }
 }

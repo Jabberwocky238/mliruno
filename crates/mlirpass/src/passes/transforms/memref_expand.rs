@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -57,7 +57,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
             let result_ty = b.ssa.interners().legacy_ty(&shape_elem);
             let mut s = b.value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: result_ty, ..Default::default() }, at);
             if shape_elem != Type::Index {
-                s = b.value(&arith::IndexCast { input: s, out: Type::Index, ..Default::default() }, at);
+                s = b.value(&arith::IndexCast { input: s, out: Ty::INDEX, ..Default::default() }, at);
             }
             sizes[i] = Ok(s);
             s
@@ -68,10 +68,10 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
         strides[i] = stride.ok_or(static_stride);
         if i > 0 {
             if let Some(s) = stride {
-                stride = Some(b.value(&arith::MulI { lhs: s, rhs: size, result: Type::Index, ..Default::default() }, at));
+                stride = Some(b.value(&arith::MulI { lhs: s, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
             } else if dynamic {
                 let c = index(b, static_stride, op);
-                stride = Some(b.value(&arith::MulI { lhs: c, rhs: size, result: Type::Index, ..Default::default() }, at));
+                stride = Some(b.value(&arith::MulI { lhs: c, rhs: size, result: Ty::INDEX, ..Default::default() }, at));
             } else {
                 static_stride *= dims[i];
             }

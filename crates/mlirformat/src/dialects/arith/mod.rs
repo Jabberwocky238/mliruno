@@ -2,7 +2,7 @@
 //! `ArithDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, Type, ValueId};
+use mlircontext::{Attribute, Context, IntoStatic, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, OverflowFlags, ParseError, Printer, SsaCfg};

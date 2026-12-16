@@ -180,9 +180,10 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before:
     let addr = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
     let bytes = i64::from(ty.element_type().bit_width()? / 8);
     let k = index(rw, bytes, before);
-    let off_bytes = rw.create_value(&arith::MulI { lhs: off, rhs: k, result: Type::Index, ..Default::default() }, before);
-    let adj = rw.create_value(&arith::AddI { lhs: addr, rhs: off_bytes, result: Type::Index, ..Default::default() }, before);
-    let ptr = rw.create_value(&arith::IndexCast { input: adj, out: Type::int(64), ..Default::default() }, before);
+    let off_bytes = rw.create_value(&arith::MulI { lhs: off, rhs: k, result: Ty::INDEX, ..Default::default() }, before);
+    let adj = rw.create_value(&arith::AddI { lhs: addr, rhs: off_bytes, result: Ty::INDEX, ..Default::default() }, before);
+    let out_ty = mlircontext::Ty::I64;
+    let ptr = rw.create_value(&arith::IndexCast { input: adj, out: out_ty, ..Default::default() }, before);
     // `getConstifiedMixedSizes` / `Strides`：类型里静态的取常数
     let mixed = |vals: &[ValueId], stat: &[i64]| -> Vec<Ofr> { vals.iter().zip(stat).map(|(&v, &s)| if s == DYNAMIC { Ofr::V(v) } else { Ofr::C(s) }).collect() };
     let (shape_d, const_shape) = split_mixed(&mixed(&sizes_v, &shape));
@@ -221,7 +222,7 @@ fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option
 /// memref 的 i64 基址（MLIR `memrefToIndexPtr`）
 fn index_ptr(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> ValueId {
     let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
-    rw.create_value(&arith::IndexCast { input: p, out: Type::int(64), ..Default::default() }, before)
+    rw.create_value(&arith::IndexCast { input: p, out: mlircontext::Ty::I64, ..Default::default() }, before)
 }
 
 /// 1D / 2D 向量、元素与 memref 元素都是整数或浮点（MLIR `storeLoadPreconditions`）

@@ -7,7 +7,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, MemRefType, OpId, Scalar, Type, ValueId};
+use mlircontext::{Attribute, Const, MemRefType, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
@@ -562,7 +562,7 @@ fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: V
             ms.push(bm);
             let inc = index(rw, i * blocked, op);
             let incv = rw.create_value(&vector::BroadcastOp { source: inc, vector: oty.clone(), ..Default::default() }, op);
-            os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: oty.clone(), ..Default::default() }, op));
+            os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: rw.ssa().interners().legacy_ty(&oty), ..Default::default() }, op));
         }
     }
     Some((os, ms, blocked))
@@ -670,11 +670,11 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
         let mut sizes = Vec::new();
         for (i, &orig) in c.mask_dim_sizes.iter().enumerate() {
             let o = index(rw, off[i], op);
-            let adj = rw.create_value(&arith::SubI { lhs: orig, rhs: o, result: Type::Index, ..Default::default() }, op);
+            let adj = rw.create_value(&arith::SubI { lhs: orig, rhs: o, result: Ty::INDEX, ..Default::default() }, op);
             let zero = index(rw, 0, op);
             let dim = index(rw, tile[i], op);
-            let nn = rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Type::Index, ..Default::default() }, op);
-            sizes.push(rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Type::Index, ..Default::default() }, op));
+            let nn = rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
+            sizes.push(rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
         let n = rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: sizes, result: ty.clone(), ..Default::default() }, op);
         chain.push(rw, n, &off, op);
@@ -723,7 +723,8 @@ pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
         let Some(k) = elem.int_width().map(|(w, _)| Scalar::Int(mlircontext::ApInt::new(w, i128::from(off[0])))) else { return false };
         let value = Attribute::from(Const::splat(k, ty.clone()));
         let c = rw.create_value(&arith::Constant { value, result: ty.clone(), ..Default::default() }, op);
-        let n = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: ty.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let n = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }

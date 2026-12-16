@@ -111,23 +111,23 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     fn sub(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        self.bin(ssa, &arith::SubI { lhs, rhs, result: Type::Index, ..Default::default() }, at)
+        self.bin(ssa, &arith::SubI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
     fn add(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        self.bin(ssa, &arith::AddI { lhs, rhs, result: Type::Index, ..Default::default() }, at)
+        self.bin(ssa, &arith::AddI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
     fn mul(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        self.bin(ssa, &arith::MulI { lhs, rhs, result: Type::Index, ..Default::default() }, at)
+        self.bin(ssa, &arith::MulI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
     fn cmp(&self, ssa: &mut SsaCfg<'_>, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        self.bin(ssa, &arith::CmpI { predicate, lhs, rhs, result: Type::I1, ..Default::default() }, at)
+        self.bin(ssa, &arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, at)
     }
 
     fn ceildiv(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        self.bin(ssa, &arith::CeilDivSI { lhs, rhs, result: Type::Index, ..Default::default() }, at)
+        self.bin(ssa, &arith::CeilDivSI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, at)
     }
 
     /// `createOrFold<arith::SubIOp>`
@@ -205,8 +205,8 @@ impl<'c> Rewrite<'c, '_> {
     fn delinearize(&self, ssa: &mut SsaCfg<'_>, mut index: ValueId, trip_counts: &[ValueId], at: At) -> Vec<ValueId> {
         let mut coords = alloc::vec![index; trip_counts.len()];
         for i in (0..trip_counts.len()).rev() {
-            coords[i] = self.bin(ssa, &arith::RemSI { lhs: index, rhs: trip_counts[i], result: Type::Index, ..Default::default() }, at);
-            index = self.bin(ssa, &arith::DivSI { lhs: index, rhs: trip_counts[i], result: Type::Index, ..Default::default() }, at);
+            coords[i] = self.bin(ssa, &arith::RemSI { lhs: index, rhs: trip_counts[i], result: Ty::INDEX, ..Default::default() }, at);
+            index = self.bin(ssa, &arith::DivSI { lhs: index, rhs: trip_counts[i], result: Ty::INDEX, ..Default::default() }, at);
         }
         coords
     }
@@ -237,7 +237,7 @@ impl<'c> Rewrite<'c, '_> {
         }
         let first_index = self.mul(ssa, block_index, block_size, at);
         let end0 = self.add(ssa, first_index, block_size, at);
-        let end1 = self.bin(ssa, &arith::MinSI { lhs: end0, rhs: trip_count, result: Type::Index, ..Default::default() }, at);
+        let end1 = self.bin(ssa, &arith::MinSI { lhs: end0, rhs: trip_count, result: Ty::INDEX, ..Default::default() }, at);
         let last_index = self.sub(ssa, end1, c1, at);
         let first = self.delinearize(ssa, first_index, &trip_counts, at);
         let last = self.delinearize(ssa, last_index, &trip_counts, at);
@@ -261,15 +261,15 @@ impl<'c> Rewrite<'c, '_> {
         is_first[i] = self.cmp(ssa, arith::CmpIPredicate::eq, iv, c.first[i], at);
         is_last[i] = self.cmp(ssa, arith::CmpIPredicate::eq, iv, c.last[i], at);
         if i > 0 {
-            is_first[i] = self.bin(ssa, &arith::AndI { lhs: is_first[i], rhs: is_first[i - 1], result: Type::I1, ..Default::default() }, at);
-            is_last[i] = self.bin(ssa, &arith::AndI { lhs: is_last[i], rhs: is_last[i - 1], result: Type::I1, ..Default::default() }, at);
+            is_first[i] = self.bin(ssa, &arith::AndI { lhs: is_first[i], rhs: is_first[i - 1], result: Ty::I1, ..Default::default() }, at);
+            is_last[i] = self.bin(ssa, &arith::AndI { lhs: is_last[i], rhs: is_last[i - 1], result: Ty::I1, ..Default::default() }, at);
         }
         if i + 1 < c.n {
             let (inner, inner_iv) = if i + 1 >= c.n - c.aligned {
                 self.for_op(ssa, c.c0, c.trip_counts[i + 1], c.c1, at)
             } else {
-                let lb = self.bin(ssa, &arith::Select { condition: is_first[i], true_value: c.first[i + 1], false_value: c.c0, result: Type::Index, ..Default::default() }, at);
-                let ub = self.bin(ssa, &arith::Select { condition: is_last[i], true_value: c.end[i + 1], false_value: c.trip_counts[i + 1], result: Type::Index, ..Default::default() }, at);
+                let lb = self.bin(ssa, &arith::Select { condition: is_first[i], true_value: c.first[i + 1], false_value: c.c0, result: Ty::INDEX, ..Default::default() }, at);
+                let ub = self.bin(ssa, &arith::Select { condition: is_last[i], true_value: c.end[i + 1], false_value: c.trip_counts[i + 1], result: Ty::INDEX, ..Default::default() }, at);
                 self.for_op(ssa, lb, ub, c.c1, at)
             };
             self.work_loop(ssa, c, i + 1, inner, inner_iv, ivs, is_first, is_last);
@@ -315,7 +315,7 @@ impl<'c> Rewrite<'c, '_> {
         self.b(ssa).op(&scf::ConditionOp { condition: go, args: alloc::vec![s0, e0], ..Default::default() }, bt);
         let a = At::End(after);
         let d1 = self.sub(ssa, e1, s1, a);
-        let half = self.bin(ssa, &arith::DivSI { lhs: d1, rhs: c2, result: Type::Index, ..Default::default() }, a);
+        let half = self.bin(ssa, &arith::DivSI { lhs: d1, rhs: c2, result: Ty::INDEX, ..Default::default() }, a);
         let mid = self.add(ssa, s1, half, a);
         let mut operands = args.clone();
         operands[1] = mid;
@@ -454,18 +454,18 @@ impl<'c> Rewrite<'c, '_> {
             let b0 = self.index(ssa, begin, at);
             let in_bracket = self.cmp(ssa, arith::CmpIPredicate::sgt, workers, b0, at);
             let f = self.f32(ssa, factor, at);
-            scaling = self.bin(ssa, &arith::Select { condition: in_bracket, true_value: f, false_value: scaling, result: Type::Float(FloatKind::F32), ..Default::default() }, at);
+            scaling = self.bin(ssa, &arith::Select { condition: in_bracket, true_value: f, false_value: scaling, result: Ty::F32, ..Default::default() }, at);
         }
-        let wi = self.bin(ssa, &arith::IndexCast { input: workers, out: Type::int(32), ..Default::default() }, at);
-        let wf = self.bin(ssa, &arith::SIToFP { input: wi, out: Type::Float(FloatKind::F32), ..Default::default() }, at);
-        let scaled = self.bin(ssa, &arith::MulF { lhs: scaling, rhs: wf, result: Type::Float(FloatKind::F32), ..Default::default() }, at);
-        let scaled_i = self.bin(ssa, &arith::FPToSI { input: scaled, out: Type::int(32), ..Default::default() }, at);
-        let scaled_workers = self.bin(ssa, &arith::IndexCast { input: scaled_i, out: Type::Index, ..Default::default() }, at);
+        let wi = self.bin(ssa, &arith::IndexCast { input: workers, out: Ty::I32, ..Default::default() }, at);
+        let wf = self.bin(ssa, &arith::SIToFP { input: wi, out: Ty::F32, ..Default::default() }, at);
+        let scaled = self.bin(ssa, &arith::MulF { lhs: scaling, rhs: wf, result: Ty::F32, ..Default::default() }, at);
+        let scaled_i = self.bin(ssa, &arith::FPToSI { input: scaled, out: Ty::I32, ..Default::default() }, at);
+        let scaled_workers = self.bin(ssa, &arith::IndexCast { input: scaled_i, out: Ty::INDEX, ..Default::default() }, at);
         let one = self.index(ssa, 1, at);
-        let max_blocks = self.bin(ssa, &arith::MaxSI { lhs: one, rhs: scaled_workers, result: Type::Index, ..Default::default() }, at);
+        let max_blocks = self.bin(ssa, &arith::MaxSI { lhs: one, rhs: scaled_workers, result: Ty::INDEX, ..Default::default() }, at);
         let bs0 = self.ceildiv(ssa, trip_count, max_blocks, at);
-        let bs1 = self.bin(ssa, &arith::MaxSI { lhs: bs0, rhs: min_task, result: Type::Index, ..Default::default() }, at);
-        let block_size = self.bin(ssa, &arith::MinSI { lhs: trip_count, rhs: bs1, result: Type::Index, ..Default::default() }, at);
+        let bs1 = self.bin(ssa, &arith::MaxSI { lhs: bs0, rhs: min_task, result: Ty::INDEX, ..Default::default() }, at);
+        let block_size = self.bin(ssa, &arith::MinSI { lhs: trip_count, rhs: bs1, result: Ty::INDEX, ..Default::default() }, at);
         let block_count = self.ceildiv(ssa, trip_count, block_size, at);
         if unrollable > 0 {
             let iters = self.index(ssa, num_iterations[n - unrollable], at);

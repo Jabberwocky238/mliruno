@@ -286,7 +286,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
             expand(rw, e.src, &composed, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else {
-            rw.create_value(&tensor::CastOp { source: e.src, dest: rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result)), ..Default::default() }, op)
+            rw.create_value(&tensor::CastOp { source: e.src, dest: r.result, ..Default::default() }, op)
         };
         rw.replace(op, &[v]);
         true
@@ -300,7 +300,7 @@ pub(super) fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before
             lhs: a,
             rhs: b,
             overflow_flags: mlirformat::OverflowFlags::NSW,
-            result: Type::Index,
+            result: mlircontext::Ty::INDEX,
             ..Default::default()
         },
         before,
@@ -425,7 +425,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
         let dest_ty = rw.ssa().interners().legacy_ty(&in_ty);
         let c = rw.create_value(&tensor::CastOp { source: r.src, dest: dest_ty, ..Default::default() }, op);
         let e = expand(rw, c, &gs, &shape, out_ty, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: e, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true

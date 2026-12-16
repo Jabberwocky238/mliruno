@@ -276,7 +276,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                     condition: r.condition,
                     true_value: t,
                     false_value: f,
-                    result,
+                    result: rw.ssa().interners().legacy_ty(&result),
                     ..Default::default()
                 },
                 op,

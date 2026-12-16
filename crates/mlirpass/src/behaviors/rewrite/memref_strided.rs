@@ -79,7 +79,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
             rw.update(op, &memref::ReinterpretCastOp { source: em.source, ..r.clone() });
             return true;
         }
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = if src_ty == rw.ssa().interners().legacy_type(r.result).clone() { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
@@ -123,7 +123,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         let (strides, static_strides) = split(&c.strides);
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true

@@ -265,7 +265,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before:
             let product: i64 = group.iter().filter(|&&d| out[d] != DYNAMIC).map(|&d| out[d]).product();
             let Size::V(size) = in_sizes[g] else { continue };
             let c = index(rw, product, before);
-            shape[dyn_dim] = Size::V(if product == 1 { size } else { rw.create_value(&arith::DivSI { lhs: size, rhs: c, result: Type::Index, ..Default::default() }, before) });
+            shape[dyn_dim] = Size::V(if product == 1 { size } else { rw.create_value(&arith::DivSI { lhs: size, rhs: c, result: Ty::INDEX, ..Default::default() }, before) });
         }
         shape
     };
@@ -331,7 +331,7 @@ impl<'a> Rule<'a> for Slice {
             statics.push(DYNAMIC);
             let d = dim(rw, s.input1, i, op);
             let offset = index(rw, starts[i], op);
-            dynamic.push(rw.create_value(&arith::SubI { lhs: d, rhs: offset, result: Type::Index, ..Default::default() }, op));
+            dynamic.push(rw.create_value(&arith::SubI { lhs: d, rhs: offset, result: Ty::INDEX, ..Default::default() }, op));
         }
         let slice = tensor::ExtractSliceOp {
             source: s.input1,
@@ -435,7 +435,7 @@ impl<'a> Rule<'a> for Concat {
                 (Size::C(a), Size::C(b)) => Size::C(a + b),
                 (cur, size) => {
                     let (l, r) = (cur.value(rw, op), size.value(rw, op));
-                    Size::V(rw.create_value(&arith::AddI { lhs: l, rhs: r, result: Type::Index, ..Default::default() }, op))
+                    Size::V(rw.create_value(&arith::AddI { lhs: l, rhs: r, result: Ty::INDEX, ..Default::default() }, op))
                 }
             };
             offsets.push(total);

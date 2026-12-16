@@ -621,7 +621,7 @@ impl Dealloc<'_, '_, '_> {
             }
             if let Ownership::Unique(ind) = self.st.get(x, b) {
                 let t = self.boolean(true, At::Before(o));
-                let inv = self.rw.create(&arith::XOrI { lhs: ind, rhs: t, result: Type::I1, ..Default::default() }, o);
+                let inv = self.rw.create(&arith::XOrI { lhs: ind, rhs: t, result: Ty::I1, ..Default::default() }, o);
                 let inv = self.result(inv, 0);
                 self.rw.create(&cf::Assert { arg: inv, msg: String::from("expected that the block does not have ownership"), ..Default::default() }, o);
             }
@@ -847,13 +847,13 @@ impl Dealloc<'_, '_, '_> {
             let mut adapted = Vec::new();
             for &c in &conds {
                 let v = if then {
-                    let a = self.rw.create_at(&arith::AndI { lhs: c, rhs: x.condition, result: Type::I1, ..Default::default() }, at);
+                    let a = self.rw.create_at(&arith::AndI { lhs: c, rhs: x.condition, result: Ty::I1, ..Default::default() }, at);
                     self.result(a, 0)
                 } else {
                     let t = self.boolean(true, at);
-                    let neg = self.rw.create_at(&arith::XOrI { lhs: t, rhs: x.condition, result: Type::I1, ..Default::default() }, at);
+                    let neg = self.rw.create_at(&arith::XOrI { lhs: t, rhs: x.condition, result: Ty::I1, ..Default::default() }, at);
                     let neg = self.result(neg, 0);
-                    let a = self.rw.create_at(&arith::AndI { lhs: c, rhs: neg, result: Type::I1, ..Default::default() }, at);
+                    let a = self.rw.create_at(&arith::AndI { lhs: c, rhs: neg, result: Ty::I1, ..Default::default() }, at);
                     self.result(a, 0)
                 };
                 adapted.push(v);
@@ -882,7 +882,7 @@ impl Dealloc<'_, '_, '_> {
         }
         for v in common {
             self.reset(&[v], b);
-            let s = self.rw.create_at(&arith::Select { condition: x.condition, true_value: maps[0][&v], false_value: maps[1][&v], result: Type::I1, ..Default::default() }, at);
+            let s = self.rw.create_at(&arith::Select { condition: x.condition, true_value: maps[0][&v], false_value: maps[1][&v], result: Ty::I1, ..Default::default() }, at);
             let s = self.result(s, 0);
             self.update(v, Ownership::Unique(s), Some(b));
         }
@@ -939,7 +939,7 @@ impl Dealloc<'_, '_, '_> {
             && let Some(s) = self.rw.ssa().value(m).defining::<arith::Select>()
         {
             if let (Ownership::Unique(t), Ownership::Unique(f)) = (self.st.get(s.true_value, b), self.st.get(s.false_value, b)) {
-                let o = self.rw.create_at(&arith::Select { condition: s.condition, true_value: t, false_value: f, result: Type::I1, ..Default::default() }, at);
+                let o = self.rw.create_at(&arith::Select { condition: s.condition, true_value: t, false_value: f, result: Ty::I1, ..Default::default() }, at);
                 return (m, self.result(o, 0));
             }
         }

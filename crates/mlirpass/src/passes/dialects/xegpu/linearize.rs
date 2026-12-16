@@ -453,7 +453,7 @@ fn slice_indices_at(rw: &mut Rewriter<'_, '_>, indices: &[ValueId], offsets: &[i
     let mut out = indices.to_vec();
     for (i, &off) in offsets.iter().enumerate() {
         let k = rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(off), Type::Index), result: Type::Index, ..Default::default() }, before);
-        out[skip + i] = rw.create_value(&arith::AddI { lhs: indices[skip + i], rhs: k, result: Type::Index, ..Default::default() }, before);
+        out[skip + i] = rw.create_value(&arith::AddI { lhs: indices[skip + i], rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     }
     out
 }
@@ -541,7 +541,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             g.indices
         } else {
             let to = Type::vector(&fixed_dims(&idx_ty).unwrap_or_default(), &[], Type::Index);
-            rw.create_value(&arith::IndexCast { input: g.indices, out: to, ..Default::default() }, op)
+            rw.create_value(&arith::IndexCast { input: g.indices, out: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, op)
         };
         let mut offsets = g.offsets.clone();
         let last = *offsets.last().unwrap_or(&g.base);
@@ -572,7 +572,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             let cond = rw.create_value(&vector::ExtractOp { source: g.mask, static_position: pos.clone(), result: Type::int(1), ..Default::default() }, op);
             let index = rw.create_value(&vector::ExtractOp { source: index_vec, static_position: pos.clone(), result: Type::Index, ..Default::default() }, op);
             if let Some(lin) = linear {
-                let flat_idx = rw.create_value(&arith::AddI { lhs: lin, rhs: index, result: Type::Index, ..Default::default() }, op);
+                let flat_idx = rw.create_value(&arith::AddI { lhs: lin, rhs: index, result: Ty::INDEX, ..Default::default() }, op);
                 let de = affine::DelinearizeIndexOp {
                     linear_index: flat_idx,
                     dynamic_basis: basis.0.clone(),
@@ -583,7 +583,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
                 let d = rw.create(&de, op);
                 offsets = rw.ssa().op(d).results().to_vec();
             } else if let Some(o) = offsets.last_mut() {
-                *o = rw.create_value(&arith::AddI { lhs: last, rhs: index, result: Type::Index, ..Default::default() }, op);
+                *o = rw.create_value(&arith::AddI { lhs: last, rhs: index, result: Ty::INDEX, ..Default::default() }, op);
             }
             let res_ty = g.result.clone();
             let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&res_ty)];

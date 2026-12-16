@@ -183,13 +183,13 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let shape: Vec<ValueId> = p.ssa().op(shape).results().to_vec();
     let mut linear = *mi.first().ok_or_else(|| String::from("no reduction grid axes"))?;
     for k in 1..n {
-        let m = p.create(&arith::MulI { lhs: linear, rhs: shape[k], result: Type::Index, ..Default::default() });
+        let m = p.create(&arith::MulI { lhs: linear, rhs: shape[k], result: Ty::INDEX, ..Default::default() });
         let m = p.ssa().op(m).result(0);
-        let a = p.create(&arith::AddI { lhs: m, rhs: mi[k], result: Type::Index, ..Default::default() });
+        let a = p.create(&arith::AddI { lhs: m, rhs: mi[k], result: Ty::INDEX, ..Default::default() });
         linear = p.ssa().op(a).result(0);
     }
     let zero = index_const(p, 0);
-    let lead = p.create(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: linear, rhs: zero, result: Type::I1, ..Default::default() });
+    let lead = p.create(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: linear, rhs: zero, result: Ty::I1, ..Default::default() });
     let lead = p.ssa().op(lead).result(0);
     // init：领头进程用原来的，其余填单位元
     let init_index = v.inputs;

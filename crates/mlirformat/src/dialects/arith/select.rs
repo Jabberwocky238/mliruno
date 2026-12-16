@@ -10,7 +10,7 @@ pub struct Select {
     pub true_value: ValueId,
     #[name = "falseValue"]
     pub false_value: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// custom 形式：`%c, %t, %f {attrs} : t`（条件为 `i1`）或 `: ct, t`
@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for Select {
         p.typed(ssa, condition, condition_ty.clone());
         p.typed(ssa, true_value, result.clone());
         p.typed(ssa, false_value, result.clone());
-        Ok(Select { condition, true_value, false_value, result, attrs })
+        Ok(Select { condition, true_value, false_value, result: ssa.interners().legacy_ty(&result), attrs })
     }
 }
 
@@ -36,9 +36,10 @@ impl IRPrint for Select {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}, {}, {}", p.value(self.condition), p.value(self.true_value), p.value(self.false_value));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
+        let result = ssa.interners().legacy_type(self.result);
         match ssa.value(self.condition).ty() {
-            c if *c == Type::int(1) => out.push_str(&format!(" : {}", self.result)),
-            c => out.push_str(&format!(" : {c}, {}", self.result)),
+            c if *c == Type::int(1) => out.push_str(&format!(" : {result}")),
+            c => out.push_str(&format!(" : {c}, {result}")),
         }
         out
     }

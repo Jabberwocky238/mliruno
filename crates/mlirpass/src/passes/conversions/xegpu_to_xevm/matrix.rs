@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, xegpu, xevm};
 
@@ -44,10 +44,13 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     }
     let at = At::Before(o);
     let lin = layout.linear(b, &offsets, at);
-    let lin = b.value(&arith::IndexCastUI { input: lin, out: Type::int(32), ..Default::default() }, at);
+    let out_ty = mlircontext::Ty::I32;
+    let lin = b.value(&arith::IndexCastUI { input: lin, out: out_ty, ..Default::default() }, at);
     let size = b.value(&arith::Constant { value: Attribute::of_int((eb / 8).into(), Type::int(32)), result: Type::int(32), ..Default::default() }, at);
-    let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: Type::int(32), ..Default::default() }, at);
-    let addr = b.value(&arith::AddI { lhs: base, rhs: off, result: Type::int(32), ..Default::default() }, at);
+    let result_ty = mlircontext::Ty::I32;
+    let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, at);
+    let result_ty = mlircontext::Ty::I32;
+    let addr = b.value(&arith::AddI { lhs: base, rhs: off, result: result_ty, ..Default::default() }, at);
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: mlirformat::Cursor::fixed_type("!llvm.ptr<3>"), ..Default::default() }, at);
     if block_io {
         let n = data_ty.shape().map_or(1, |_| super::lanes(&data_ty));
@@ -149,18 +152,18 @@ impl MemStrides {
             for (x, &blk) in offsets.iter().zip(&self.block) {
                 let v = Self::value(b, x, at);
                 let k = Self::index(b, blk, at);
-                divs.push(b.value(&arith::DivSI { lhs: v, rhs: k, result: Type::Index, ..Default::default() }, at));
+                divs.push(b.value(&arith::DivSI { lhs: v, rhs: k, result: Ty::INDEX, ..Default::default() }, at));
                 let v = Self::value(b, x, at);
                 let k = Self::index(b, blk, at);
-                rems.push(b.value(&arith::RemSI { lhs: v, rhs: k, result: Type::Index, ..Default::default() }, at));
+                rems.push(b.value(&arith::RemSI { lhs: v, rhs: k, result: Ty::INDEX, ..Default::default() }, at));
             }
             divs.into_iter().chain(rems).collect()
         };
         let mut lin = Self::index(b, 0, at);
         for (v, s) in offs.into_iter().zip(strides) {
             let k = Self::index(b, s, at);
-            let m = b.value(&arith::MulI { lhs: v, rhs: k, result: Type::Index, ..Default::default() }, at);
-            lin = b.value(&arith::AddI { lhs: m, rhs: lin, result: Type::Index, ..Default::default() }, at);
+            let m = b.value(&arith::MulI { lhs: v, rhs: k, result: Ty::INDEX, ..Default::default() }, at);
+            lin = b.value(&arith::AddI { lhs: m, rhs: lin, result: Ty::INDEX, ..Default::default() }, at);
         }
         lin
     }

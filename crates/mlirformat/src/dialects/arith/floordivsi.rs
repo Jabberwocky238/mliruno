@@ -8,5 +8,5 @@ use super::*;
 pub struct FloorDivSI {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -226,32 +226,32 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     }
 
     fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::CmpI { predicate, lhs, rhs, result: Type::I1, ..Default::default() }, self.at)
+        self.b.value(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at)
     }
 
     fn select(&mut self, condition: ValueId, t: ValueId, f: ValueId) -> ValueId {
-        self.b.value(&arith::Select { condition, true_value: t, false_value: f, result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::Select { condition, true_value: t, false_value: f, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::AddI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::AddI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::SubI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::SubI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::MulI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::MulI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     /// 仿射表达式里的乘法带 `overflow<nsw>`（同 MLIR `AffineApplyExpander::visitMulExpr`）
     fn mul_nsw(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::MulI { lhs, rhs, overflow_flags: mlirformat::OverflowFlags::NSW, result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::MulI { lhs, rhs, overflow_flags: mlirformat::OverflowFlags::NSW, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.b.value(&arith::DivSI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::DivSI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     fn expr(&mut self, e: &AffineExpr) -> ValueId {
@@ -274,7 +274,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
                     AffineBin::Add => self.add(a, c),
                     AffineBin::Mul => self.mul_nsw(a, c),
                     AffineBin::Mod => {
-                        let rem = self.b.value(&arith::RemSI { lhs: a, rhs: c, result: Type::Index, ..Default::default() }, self.at);
+                        let rem = self.b.value(&arith::RemSI { lhs: a, rhs: c, result: Ty::INDEX, ..Default::default() }, self.at);
                         let zero = self.constant(0);
                         let neg = self.cmp(slt, rem, zero);
                         let fixed = self.add(rem, c);
@@ -313,9 +313,9 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
         for e in &es[1..] {
             let v = self.expr(e);
             acc = if max {
-                self.b.value(&arith::MaxSI { lhs: acc, rhs: v, result: Type::Index, ..Default::default() }, self.at)
+                self.b.value(&arith::MaxSI { lhs: acc, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at)
             } else {
-                self.b.value(&arith::MinSI { lhs: acc, rhs: v, result: Type::Index, ..Default::default() }, self.at)
+                self.b.value(&arith::MinSI { lhs: acc, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at)
             };
         }
         acc
@@ -374,7 +374,7 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
             let p = if *eq { arith::CmpIPredicate::eq } else { arith::CmpIPredicate::sge };
             let t = e.cmp(p, v, zero);
             acc = Some(match acc {
-                Some(a) => e.b.value(&arith::AndI { lhs: a, rhs: t, result: Type::I1, ..Default::default() }, at),
+                Some(a) => e.b.value(&arith::AndI { lhs: a, rhs: t, result: Ty::I1, ..Default::default() }, at),
                 None => t,
             });
         }
@@ -497,21 +497,21 @@ fn reduction(b: &mut Build<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: &
     use mlirformat::Cases;
     let result = ty.clone();
     match K::from_index(kind).expect("归约种类合法") {
-        K::addf => b.value(&arith::AddF { lhs, rhs, result, ..Default::default() }, at),
-        K::addi => b.value(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
-        K::andi => b.value(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
-        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result, ..Default::default() }, at),
-        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result, ..Default::default() }, at),
-        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, at),
-        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, at),
-        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result, ..Default::default() }, at),
-        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result, ..Default::default() }, at),
-        K::mins => b.value(&arith::MinSI { lhs, rhs, result, ..Default::default() }, at),
-        K::minu => b.value(&arith::MinUI { lhs, rhs, result, ..Default::default() }, at),
-        K::mulf => b.value(&arith::MulF { lhs, rhs, result, ..Default::default() }, at),
-        K::muli => b.value(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
-        K::ori => b.value(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
-        K::xori => b.value(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
+        K::addf => b.value(&arith::AddF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::addi => b.value(&arith::AddI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::andi => b.value(&arith::AndI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::mins => b.value(&arith::MinSI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::minu => b.value(&arith::MinUI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::mulf => b.value(&arith::MulF { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::muli => b.value(&arith::MulI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::ori => b.value(&arith::OrI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
+        K::xori => b.value(&arith::XOrI { lhs, rhs, result: b.ssa.interners().legacy_ty(&result), ..Default::default() }, at),
         K::assign => rhs,
     }
 }

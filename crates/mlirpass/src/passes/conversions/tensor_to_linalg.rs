@@ -77,7 +77,7 @@ fn add(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, at: At) -> ValueId {
         (Some(0), _) => b,
         (Some(_), None) => add(rw, b, a, at),
         _ => {
-            let o = rw.create_at(&arith::AddI { lhs: a, rhs: b, result: Type::Index, ..Default::default() }, at);
+            let o = rw.create_at(&arith::AddI { lhs: a, rhs: b, result: Ty::INDEX, ..Default::default() }, at);
             rw.ssa().op(o).result(0)
         }
     }
@@ -127,7 +127,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
         let h = value(rw, high[d], at);
         dyn_sizes.push(add(rw, plus_low, h, at));
     }
-    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(x.result));
+    let result_ty = x.result;
     let empty = rw.create_at(&tensor::EmptyOp { dynamic_sizes: dyn_sizes.clone(), result: result_ty, ..Default::default() }, at);
     let empty = rw.ssa().op(empty).result(0);
     let filled = match constant_padding(rw, x) {
@@ -141,7 +141,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, p: OpId, x: &tensor::PadOp) {
             rw.ssa().op(f).result(0)
         }
         None => {
-            let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(x.result));
+            let result_ty = x.result;
             let g = rw.create_at(&tensor::GenerateOp { dynamic_extents: dyn_sizes, result: result_ty, ..Default::default() }, at);
             let dst = rw.ssa().op(g).region(0);
             let mut map = Mapping::new();

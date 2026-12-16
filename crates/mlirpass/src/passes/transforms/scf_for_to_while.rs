@@ -74,13 +74,14 @@ impl<'a> Rule<'a> for ForLoopLowering {
         let before = rw.add_block(before_r);
         let bargs: Vec<_> = types.iter().map(|t| rw.add_arg(before, t.clone())).collect();
         let predicate = if r.unsigned_cmp { arith::CmpIPredicate::ult } else { arith::CmpIPredicate::slt };
-        let cmp = rw.create_at(&arith::CmpI { predicate, lhs: bargs[0], rhs: r.upper_bound, result: Type::I1, ..Default::default() }, At::End(before));
+        let cmp = rw.create_at(&arith::CmpI { predicate, lhs: bargs[0], rhs: r.upper_bound, result: Ty::I1, ..Default::default() }, At::End(before));
         let cond = rw.ssa().op(cmp).result(0);
         rw.create_at(&scf::ConditionOp { condition: cond, args: bargs, ..Default::default() }, At::End(before));
         // after：先算下一个归纳变量，再接上原循环体
         let after = rw.add_block(after_r);
         let aargs: Vec<_> = types.iter().map(|t| rw.add_arg(after, t.clone())).collect();
-        let inc = rw.create_at(&arith::AddI { lhs: aargs[0], rhs: r.step, result: types[0].clone(), ..Default::default() }, At::End(after));
+        let result_ty = rw.ssa().interners().legacy_ty(&types[0]);
+        let inc = rw.create_at(&arith::AddI { lhs: aargs[0], rhs: r.step, result: result_ty, ..Default::default() }, At::End(after));
         let next = rw.ssa().op(inc).result(0);
         rw.merge_blocks(body, after, &aargs);
         let yields: Vec<OpId> = rw.ssa().block(after).ops().filter(|&o| rw.ssa().op(o).is::<scf::YieldOp>()).collect();

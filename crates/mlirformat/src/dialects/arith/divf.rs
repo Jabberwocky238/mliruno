@@ -11,5 +11,5 @@ pub struct DivF {
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
     pub roundingmode: Option<RoundingMode>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

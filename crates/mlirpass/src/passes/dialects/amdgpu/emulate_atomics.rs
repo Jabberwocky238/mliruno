@@ -111,8 +111,8 @@ fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
     let prev = b.ssa.block_mut(lp).add_arg(ty.clone(), None);
     b.op(&cf::Br { dest: lp, dest_operands: alloc::vec![load], ..Default::default() }, At::End(current));
     let operated = match kind {
-        Kind::AddF => b.value(&arith::AddF { lhs: p.data, rhs: prev, result: ty.clone(), ..Default::default() }, At::End(lp)),
-        Kind::MaximumF => b.value(&arith::MaximumF { lhs: p.data, rhs: prev, result: ty.clone(), ..Default::default() }, At::End(lp)),
+        Kind::AddF => b.value(&arith::AddF { lhs: p.data, rhs: prev, result: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::End(lp)),
+        Kind::MaximumF => b.value(&arith::MaximumF { lhs: p.data, rhs: prev, result: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, At::End(lp)),
     };
     let res = b.value(
         &amdgpu::RawBufferAtomicCmpswapOp { src: operated, cmp: prev, memref: p.memref, indices: p.indices, bounds_check: p.bounds_check, index_offset: p.index_offset, sgpr_offset: p.sgpr_offset, value: b.ssa.interners().legacy_ty(&ty), attrs: p.attrs, ..Default::default() },
@@ -123,11 +123,12 @@ fn emulate(b: &mut Build<'_, '_>, op: OpId, p: Parts, kind: Kind) {
     let mut res_cmp = flatten(b, res, lp);
     if let Type::Float(_) = ty {
         let int = Type::Integer { signedness: Signedness::Signless, width: ty.bit_width().unwrap_or(32) };
-        prev_cmp = b.value(&arith::Bitcast { input: prev, out: int.clone(), ..Default::default() }, At::End(lp));
-        res_cmp = b.value(&arith::Bitcast { input: res, out: int, ..Default::default() }, At::End(lp));
+        prev_cmp = b.value(&arith::Bitcast { input: prev, out: b.ssa.interners().legacy_ty(&int), ..Default::default() }, At::End(lp));
+        res_cmp = b.value(&arith::Bitcast { input: res, out: b.ssa.interners().legacy_ty(&int), ..Default::default() }, At::End(lp));
     }
     let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };
-    let leave = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: res_cmp, rhs: prev_cmp, result: i1, ..Default::default() }, At::End(lp));
+    let result_ty = b.ssa.interners().legacy_ty(&i1);
+    let leave = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: res_cmp, rhs: prev_cmp, result: result_ty, ..Default::default() }, At::End(lp));
     b.op(
         &cf::CondBr { condition: leave, true_dest: after, true_dest_operands: alloc::vec![prev], false_dest: lp, false_dest_operands: alloc::vec![res], ..Default::default() },
         At::End(lp),

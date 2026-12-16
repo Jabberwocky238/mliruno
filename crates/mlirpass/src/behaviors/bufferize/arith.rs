@@ -102,10 +102,11 @@ impl<'a> Bufferize<'a> for arith::IndexCast {
         let out = Type::Shaped(alloc::boxed::Box::new(Shaped {
             kind: ShapedKind::MemRef,
             shape: s.shape.clone(),
-            elem: alloc::boxed::Box::new(self.out.element_type().clone()),
+            elem: alloc::boxed::Box::new(b.ssa().interners().legacy_type(self.out).element_type().clone()),
             extras: s.extras.iter().map(Attribute::owned).collect(),
         }));
-        b.replace_with(op, &arith::IndexCast { input: source, out, ..Default::default() });
+        let h = b.ssa().interners().legacy_ty(&out);
+        b.replace_with(op, &arith::IndexCast { input: source, out: h, ..Default::default() });
         Ok(())
     }
 }
@@ -150,7 +151,8 @@ impl<'a> Bufferize<'a> for arith::Select {
             }
         }
         let result = b.ssa().value(t).ty().owned();
-        b.replace_with(op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result, ..Default::default() });
+        let h = b.ssa().interners().legacy_ty(&result);
+        b.replace_with(op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result: h, ..Default::default() });
         Ok(())
     }
 }

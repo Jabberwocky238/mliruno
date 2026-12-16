@@ -83,20 +83,20 @@ impl<'a> InferIntRange<'a> for arith::Constant {
 }
 
 impl<'a> InferIntRange<'a> for arith::ExtUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(&self.out)))]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out))))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::ExtSI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(&self.out)))]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out))))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::TruncI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(&self.out)))]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out))))]
     }
 }
 
@@ -111,14 +111,14 @@ fn cast(r: ConstantIntRanges, dest: u32, signed: bool) -> ConstantIntRanges {
 }
 
 impl<'a> InferIntRange<'a> for arith::IndexCast {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(&self.out), true))]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out)), true))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::IndexCastUI {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(&self.out), false))]
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.out)), false))]
     }
 }
 

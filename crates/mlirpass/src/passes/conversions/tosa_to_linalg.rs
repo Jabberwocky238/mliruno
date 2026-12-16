@@ -118,86 +118,86 @@ impl<'a> Body<'_, '_, 'a> {
 
     fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::SubI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::ShLI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn floordivsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::FloorDivSI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::FloorDivSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn maxsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn minsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MinSI { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MinSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::MulF { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::MulF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::AddF { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::AddF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::SubF { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::SubF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.rw.create_value(&arith::DivF { lhs, rhs, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::DivF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn sitofp(&mut self, input: ValueId, out: &Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::SIToFP { input, out: out.clone(), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::SIToFP { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
     fn uitofp(&mut self, input: ValueId, out: &Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::UIToFP { input, out: out.clone(), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::UIToFP { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
     fn extsi(&mut self, input: ValueId, out: &Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::ExtSI { input, out: out.clone(), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::ExtSI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
     fn index_cast(&mut self, input: ValueId, out: Type<'static>) -> ValueId {
-        self.rw.create_value(&arith::IndexCast { input, out, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::IndexCast { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
     }
 
     fn cmpf_oge(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.rw.create_value(&arith::CmpF { predicate: arith::CmpFPredicate::oge, lhs, rhs, result: Type::int(1), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::CmpF { predicate: arith::CmpFPredicate::oge, lhs, rhs, result: mlircontext::Ty::I1, ..Default::default() }, self.at)
     }
 
     fn cmpi_sge(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.rw.create_value(&arith::CmpI { predicate: arith::CmpIPredicate::sge, lhs, rhs, result: Type::int(1), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::CmpI { predicate: arith::CmpIPredicate::sge, lhs, rhs, result: mlircontext::Ty::I1, ..Default::default() }, self.at)
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.rw.create_value(&arith::Select { condition, true_value, false_value, result, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.at)
     }
 
     fn extract(&mut self, t: ValueId, indices: Vec<ValueId>) -> ValueId {

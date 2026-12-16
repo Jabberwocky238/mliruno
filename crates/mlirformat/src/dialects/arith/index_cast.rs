@@ -8,5 +8,5 @@ use super::*;
 pub struct IndexCast {
     #[name = "in"]
     pub input: ValueId,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

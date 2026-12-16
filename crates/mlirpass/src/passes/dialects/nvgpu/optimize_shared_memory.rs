@@ -6,7 +6,7 @@ use mlircontext::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
+use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
 use mlirformat::{Exec, SsaCfg};
 
@@ -63,7 +63,7 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
         mask <<= log2(every);
     }
     let c = index(rw, mask, before);
-    let mut v = rw.create_value(&arith::AndI { lhs: idx[src], rhs: c, result: Type::Index, ..Default::default() }, before);
+    let mut v = rw.create_value(&arith::AndI { lhs: idx[src], rhs: c, result: Ty::INDEX, ..Default::default() }, before);
     let shift = |rw: &mut Rewriter<'_, '_>, v: ValueId, k: i64, left: bool| {
         let c = index(rw, k, before);
         // createOrFold：两边都是常量时折成常量
@@ -71,9 +71,9 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
             return index(rw, if left { a << b } else { ((a as u64) >> b) as i64 }, before);
         }
         if left {
-            rw.create_value(&arith::ShLI { lhs: v, rhs: c, result: Type::Index, ..Default::default() }, before)
+            rw.create_value(&arith::ShLI { lhs: v, rhs: c, result: Ty::INDEX, ..Default::default() }, before)
         } else {
-            rw.create_value(&arith::ShRUI { lhs: v, rhs: c, result: Type::Index, ..Default::default() }, before)
+            rw.create_value(&arith::ShRUI { lhs: v, rhs: c, result: Ty::INDEX, ..Default::default() }, before)
         }
     };
     if every > 1 {
@@ -86,7 +86,7 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
     } else {
         v = shift(rw, v, n, true);
     }
-    rw.create_value(&arith::XOrI { lhs: idx[tgt], rhs: v, result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::XOrI { lhs: idx[tgt], rhs: v, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 读写这块共享内存的下标（读 / 写之外的访问为 `Err`）

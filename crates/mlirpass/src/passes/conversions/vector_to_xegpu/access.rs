@@ -3,7 +3,7 @@
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, index_ptr, memref_meta, nd_desc, split_mixed, store_load_ok, tensor_desc, to_target_rank};
@@ -17,16 +17,17 @@ fn is_memref(t: &Type<'_>) -> bool {
 fn gather_offsets(rw: &mut Rewriter<'_, '_>, offsets: &[ValueId], indices: ValueId, strides: &[ValueId], base: ValueId, before: OpId) -> Option<ValueId> {
     let mut base = base;
     for (i, &o) in offsets.iter().enumerate() {
-        let c = rw.create_value(&arith::MulI { lhs: o, rhs: strides[i], result: Type::Index, ..Default::default() }, before);
-        base = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: Type::Index, ..Default::default() }, before);
+        let c = rw.create_value(&arith::MulI { lhs: o, rhs: strides[i], result: Ty::INDEX, ..Default::default() }, before);
+        base = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: Ty::INDEX, ..Default::default() }, before);
     }
     let it = rw.ty_of(indices);
     let shape = it.dims()?;
     let sv = rw.create_value(&vector::BroadcastOp { source: *strides.last()?, vector: it.clone(), ..Default::default() }, before);
-    let strided = rw.create_value(&arith::MulI { lhs: sv, rhs: indices, result: it, ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&it);
+    let strided = rw.create_value(&arith::MulI { lhs: sv, rhs: indices, result: result_ty, ..Default::default() }, before);
     let full = Type::vector(&shape, &[], Type::Index);
     let bv = rw.create_value(&vector::BroadcastOp { source: base, vector: full.clone(), ..Default::default() }, before);
-    Some(rw.create_value(&arith::AddI { lhs: bv, rhs: strided, result: full, ..Default::default() }, before))
+    Some(rw.create_value(&arith::AddI { lhs: bv, rhs: strided, result: rw.ssa().interners().legacy_ty(&full), ..Default::default() }, before))
 }
 
 pub(super) struct GatherLowering;
@@ -43,7 +44,8 @@ impl<'a> Rule<'a> for GatherLowering {
         let ptr = index_ptr(rw, g.base, op);
         let value_ty = rw.ssa().interners().legacy_ty(&g.result);
         let l = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask: g.mask, value: value_ty, ..Default::default() }, op);
-        let s = rw.create_value(&arith::Select { condition: g.mask, true_value: l, false_value: g.pass_thru, result: g.result.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&g.result);
+        let s = rw.create_value(&arith::Select { condition: g.mask, true_value: l, false_value: g.pass_thru, result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[s]);
         true
     }

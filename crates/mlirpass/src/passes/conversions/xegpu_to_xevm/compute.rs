@@ -175,14 +175,14 @@ fn rank1(t: &Type<'_>) -> bool {
 fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
     let st = b.ty(r.input);
     let dt = r.out.clone();
-    if !rank1(&st) || !rank1(&dt) || lanes(&dt) != 16 {
+    if !rank1(&st) || !rank1(b.ssa.interners().legacy_type(dt)) || lanes(b.ssa.interners().legacy_type(dt)) != 16 {
         return false;
     }
-    let (Some(se), Some(de)) = (narrow(st.element_type()), half(dt.element_type())) else { return false };
+    let (Some(se), Some(de)) = (narrow(st.element_type()), half(b.ssa.interners().legacy_type(dt).element_type())) else { return false };
     let at = At::Before(o);
     let src = c.operand(b, r.input);
     let src = pack4(b, src, at);
-    let Some(res) = c.convert(&dt) else { return false };
+    let Some(res) = c.convert(b.ssa.interners().legacy_type(dt)) else { return false };
     let v = b.value(&xevm::ExtfOp { src, src_etype: ext("xevm", &format!("<ext_src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<ext_dst_etype dst_etype = {de}>")), dst: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
     Conv::replace(b, o, v);
     true
@@ -191,15 +191,15 @@ fn extf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::ExtF) -> bool {
 fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bool {
     let st = b.ty(r.input);
     let dt = r.out.clone();
-    if !rank1(&st) || !rank1(&dt) || lanes(&st) != 16 {
+    if !rank1(&st) || !rank1(b.ssa.interners().legacy_type(dt)) || lanes(&st) != 16 {
         return false;
     }
-    let (Some(se), Some(de)) = (half(st.element_type()), narrow(dt.element_type())) else { return false };
+    let (Some(se), Some(de)) = (half(st.element_type()), narrow(b.ssa.interners().legacy_type(dt).element_type())) else { return false };
     let at = At::Before(o);
     let src = c.operand(b, r.input);
-    let packed = vec_of(lanes(&dt) * bits(dt.element_type()) / 8, Type::int(8));
+    let packed = vec_of(lanes(b.ssa.interners().legacy_type(dt)) * bits(b.ssa.interners().legacy_type(dt).element_type()) / 8, Type::int(8));
     let mut v = b.value(&xevm::TruncfOp { src, src_etype: ext("xevm", &format!("<src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<dst_etype dst_etype = {de}>")), dst: b.ssa.interners().legacy_ty(&packed), ..Default::default() }, at);
-    let Some(res) = c.convert(&dt) else { return false };
+    let Some(res) = c.convert(b.ssa.interners().legacy_type(dt)) else { return false };
     if res != packed {
         v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);
     }

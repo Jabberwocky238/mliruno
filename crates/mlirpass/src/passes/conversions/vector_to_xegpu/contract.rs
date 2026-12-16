@@ -164,9 +164,9 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         let new_map = pmap.compose(&read_map);
         source = rw.create_value(&vector::TransferReadOp { permutation_map: Attribute::from(&new_map), vector: result_ty, ..r.clone() }, op);
         let v = match ext {
-            Some(0) => rw.create_value(&arith::ExtSI { input: source, out: t.result.clone(), ..Default::default() }, op),
-            Some(1) => rw.create_value(&arith::ExtUI { input: source, out: t.result.clone(), ..Default::default() }, op),
-            Some(_) => rw.create_value(&arith::ExtF { input: source, out: t.result.clone(), ..Default::default() }, op),
+            Some(0) => rw.create_value(&arith::ExtSI { input: source, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
+            Some(1) => rw.create_value(&arith::ExtUI { input: source, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
+            Some(_) => rw.create_value(&arith::ExtF { input: source, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
             None => source,
         };
         rw.replace(op, &[v]);

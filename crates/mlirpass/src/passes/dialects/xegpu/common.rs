@@ -3,7 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, OpId, ShapedType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::arith;
 
 use crate::Rewriter;
@@ -41,7 +41,7 @@ pub(super) fn value_of(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> Value
 }
 
 pub(super) fn addi(rw: &mut Rewriter<'_, '_>, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
-    rw.create_value(&arith::AddI { lhs, rhs, result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::AddI { lhs, rhs, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 定长向量的各维；有可伸缩维时为 `None`

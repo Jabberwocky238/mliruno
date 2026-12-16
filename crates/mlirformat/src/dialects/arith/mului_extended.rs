@@ -8,7 +8,7 @@ use super::*;
 pub struct MulUIExtended {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub low: Type<'static>,
+    pub low: Ty,
     #[dtype(eq = low)]
-    pub high: Type<'static>,
+    pub high: Ty,
 }

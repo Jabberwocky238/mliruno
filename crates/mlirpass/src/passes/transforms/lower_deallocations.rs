@@ -135,12 +135,12 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
         self.result(o)
     }
 
     fn and(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::AndI { lhs, rhs, result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
         self.result(o)
     }
 
@@ -203,7 +203,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let t = self.boolean(true);
         let mut out = Vec::with_capacity(not_alias.len());
         for n in not_alias {
-            let o = self.rw.create_at(&arith::XOrI { lhs: n, rhs: t, result: Type::I1, ..Default::default() }, self.at);
+            let o = self.rw.create_at(&arith::XOrI { lhs: n, rhs: t, result: Ty::I1, ..Default::default() }, self.at);
             let aliases = self.result(o);
             out.push(self.and(aliases, x.conditions[0]));
         }
@@ -318,7 +318,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let then_b = l.if_then(does_alias);
         let loop_at = core::mem::replace(&mut l.at, At::End(then_b));
         let rc = l.load(retain_out, i, Type::I1);
-        let o = l.rw.create_at(&arith::OrI { lhs: rc, rhs: cond, result: Type::I1, ..Default::default() }, l.at);
+        let o = l.rw.create_at(&arith::OrI { lhs: rc, rhs: cond, result: Ty::I1, ..Default::default() }, l.at);
         let agg = l.result(o);
         l.store(agg, retain_out, i);
         l.yield_(Vec::new());

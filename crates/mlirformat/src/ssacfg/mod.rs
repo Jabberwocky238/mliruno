@@ -890,10 +890,10 @@ mod tests {
         let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let add = first_add(&ssa);
         let mut t = ssa.op(add).get::<arith::AddI>().unwrap();
-        t.result = Type::Integer { width: 64, signedness: mlircontext::Signedness::Signless };
+        t.result = mlircontext::Ty::I64;
         ssa.op_mut(add).update(&t).unwrap();
-        assert_eq!(ssa.value(ssa.op(add).result(0)).ty(), &t.result);
-        assert_eq!(ssa.op(add).data().result_types().iter().map(|&r| ssa.interners().legacy_type(r)).collect::<Vec<_>>(), [&t.result]);
+        assert_eq!(ssa.value(ssa.op(add).result(0)).ty(), &Type::int(64));
+        assert_eq!(ssa.op(add).data().result_types(), &[t.result]);
         let now = ssa.op(add).get::<arith::AddI>().unwrap();
         assert_eq!((now.lhs, now.rhs, &now.result), (t.lhs, t.rhs, &t.result));
     }

@@ -75,11 +75,11 @@ pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId
 pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
     let result = Type::Index;
     match k {
-        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result, ..Default::default() }, before),
-        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result, ..Default::default() }, before),
-        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result, ..Default::default() }, before),
-        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result, ..Default::default() }, before),
-        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result, ..Default::default() }, before),
+        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
     }
 }
 

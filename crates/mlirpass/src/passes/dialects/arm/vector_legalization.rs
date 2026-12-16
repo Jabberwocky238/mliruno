@@ -268,11 +268,11 @@ impl At2<'_, '_, '_> {
         // 同上游：先有 vscale 再建常量
         let vs = self.vscale();
         let c = self.index(k);
-        self.rw.create_value(&arith::MulI { lhs: c, rhs: vs, result: Type::Index, ..Default::default() }, self.before)
+        self.rw.create_value(&arith::MulI { lhs: c, rhs: vs, result: Ty::INDEX, ..Default::default() }, self.before)
     }
 
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.rw.create_value(&arith::AddI { lhs: a, rhs: b, result: Type::Index, ..Default::default() }, self.before)
+        self.rw.create_value(&arith::AddI { lhs: a, rhs: b, result: Ty::INDEX, ..Default::default() }, self.before)
     }
 
     /// 下标各加 `k * vscale`（MLIR `addConstantScalableOffset`）
@@ -497,9 +497,9 @@ impl<'a> Rule<'a> for FoldExtractFromSmeMask {
         let mut at = At2 { rw, before: op, vscale: None };
         let zero = at.index(0);
         let idx = if pos[0] == Dim::DYNAMIC { x.dynamic_position[0] } else { at.index(pos[0]) };
-        let cmp = arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: idx, rhs: front, result: Type::I1, ..Default::default() };
+        let cmp = arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: idx, rhs: front, result: Ty::I1, ..Default::default() };
         let inside = at.rw.create_value(&cmp, op);
-        let sel = at.rw.create_value(&arith::Select { condition: inside, true_value: cm.mask_dim_sizes[1], false_value: zero, result: Type::Index, ..Default::default() }, op);
+        let sel = at.rw.create_value(&arith::Select { condition: inside, true_value: cm.mask_dim_sizes[1], false_value: zero, result: Ty::INDEX, ..Default::default() }, op);
         let m = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![sel, cm.mask_dim_sizes[2]], result: x.result.clone(), ..Default::default() }, op);
         at.rw.replace(op, &[m]);
         true
@@ -549,7 +549,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
                 Dim::Scalable(n) => {
                     let c = at.index(n);
                     let vs = at.rw.create_value(&vector::VectorScaleOp { res: Type::Index, ..Default::default() }, op);
-                    at.rw.create_value(&arith::MulI { lhs: vs, rhs: c, result: Type::Index, ..Default::default() }, op)
+                    at.rw.create_value(&arith::MulI { lhs: vs, rhs: c, result: Ty::INDEX, ..Default::default() }, op)
                 }
                 Dim::Static(n) => at.index(n),
                 Dim::Dynamic => at.index(0),
@@ -596,9 +596,9 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
         let v = at.rw.create_value(&nr, op);
         let v = match ext {
             None => v,
-            Some((0, _)) => at.rw.create_value(&arith::ExtSI { input: v, out: t.result.clone(), ..Default::default() }, op),
-            Some((1, _)) => at.rw.create_value(&arith::ExtUI { input: v, out: t.result.clone(), ..Default::default() }, op),
-            Some(_) => at.rw.create_value(&arith::ExtF { input: v, out: t.result.clone(), ..Default::default() }, op),
+            Some((0, _)) => at.rw.create_value(&arith::ExtSI { input: v, out: at.rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
+            Some((1, _)) => at.rw.create_value(&arith::ExtUI { input: v, out: at.rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
+            Some(_) => at.rw.create_value(&arith::ExtF { input: v, out: at.rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
         };
         at.rw.replace(op, &[v]);
         true
@@ -666,8 +666,8 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
                 let tcol = at.index(r);
                 let (mrows, mcols) = match &cm {
                     Some(cm) => {
-                        let mr = at.rw.create_value(&arith::SubI { lhs: cm.mask_dim_sizes[0], rhs: trow, result: Type::Index, ..Default::default() }, op);
-                        let mc = at.rw.create_value(&arith::SubI { lhs: cm.mask_dim_sizes[1], rhs: tcol, result: Type::Index, ..Default::default() }, op);
+                        let mr = at.rw.create_value(&arith::SubI { lhs: cm.mask_dim_sizes[0], rhs: trow, result: Ty::INDEX, ..Default::default() }, op);
+                        let mc = at.rw.create_value(&arith::SubI { lhs: cm.mask_dim_sizes[1], rhs: tcol, result: Ty::INDEX, ..Default::default() }, op);
                         let mc = at.rw.create_value(&index::MinSOp { lhs: mc, rhs: nslices, result: Type::Index, ..Default::default() }, op);
                         (mr, mc)
                     }

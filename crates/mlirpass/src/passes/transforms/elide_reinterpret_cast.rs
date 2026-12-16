@@ -11,7 +11,7 @@ use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, ApInt, Attribute, Const, MemRefType, OpId, Type, ValueId};
+use mlircontext::{AffineMap, ApInt, Attribute, Const, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -190,7 +190,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
             if store_idx[dim] == zero {
                 store_idx[dim] = iv;
             } else {
-                let a = rw.create_at(&arith::AddI { lhs: store_idx[dim], rhs: iv, result: Type::Index, ..Default::default() }, here);
+                let a = rw.create_at(&arith::AddI { lhs: store_idx[dim], rhs: iv, result: Ty::INDEX, ..Default::default() }, here);
                 store_idx[dim] = rw.ssa().op(a).result(0);
             }
         }

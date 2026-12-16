@@ -10,7 +10,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use mlircontext::{MemRefType, OpId, Type, ValueId};
+use mlircontext::{MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref};
 use mlirformat::{At, Def, SsaCfg};
 
@@ -201,7 +201,7 @@ impl RemoveDeallocMemrefsContainedInRetained {
         let mut at = At::After(op);
         for (i, _) in must.iter().enumerate().filter(|(_, s)| **s) {
             let updated = rw.ssa().op(op).result(i);
-            let or = rw.create_at(&arith::OrI { lhs: updated, rhs: cond, result: Type::I1, ..Default::default() }, at);
+            let or = rw.create_at(&arith::OrI { lhs: updated, rhs: cond, result: Ty::I1, ..Default::default() }, at);
             at = At::After(or);
             let v = rw.ssa().op(or).result(0);
             for u in rw.ssa().value(updated).uses().to_vec() {
@@ -289,7 +289,7 @@ impl<'a> Rule<'a> for SplitDeallocWhenNotAliasingAnyOther {
         let mut replacements = DeallocUpdate::create(rw, memrefs, conditions, r.retained.clone(), op);
         for extra in updated {
             for (rep, e) in replacements.iter_mut().zip(extra) {
-                *rep = rw.create_value(&arith::OrI { lhs: *rep, rhs: e, result: Type::I1, ..Default::default() }, op);
+                *rep = rw.create_value(&arith::OrI { lhs: *rep, rhs: e, result: Ty::I1, ..Default::default() }, op);
             }
         }
         rw.replace(op, &replacements);

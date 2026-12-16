@@ -4,7 +4,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, vector, xegpu};
 
 use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank};
@@ -79,7 +79,7 @@ fn transfer_offsets(rw: &mut Rewriter<'_, '_>, map: &AffineMap, vshape: &[i64], 
         let s = permuted[mrank - vrank + i];
         let vt = Type::vector(&[vshape[i]], &[], Type::Index);
         let b = rw.create_value(&vector::BroadcastOp { source: s, vector: vt.clone(), ..Default::default() }, before);
-        mul.push(rw.create_value(&arith::MulI { lhs: steps[i], rhs: b, result: vt, ..Default::default() }, before));
+        mul.push(rw.create_value(&arith::MulI { lhs: steps[i], rhs: b, result: rw.ssa().interners().legacy_ty(&vt), ..Default::default() }, before));
     }
     let full = Type::vector(vshape, &[], Type::Index);
     let mut bcast = Vec::new();
@@ -91,15 +91,15 @@ fn transfer_offsets(rw: &mut Rewriter<'_, '_>, map: &AffineMap, vshape: &[i64], 
     }
     let mut local = bcast[0];
     for &b in &bcast[1..] {
-        local = rw.create_value(&arith::AddI { lhs: local, rhs: b, result: full.clone(), ..Default::default() }, before);
+        local = rw.create_value(&arith::AddI { lhs: local, rhs: b, result: rw.ssa().interners().legacy_ty(&full), ..Default::default() }, before);
     }
     let mut base = base;
     for (i, &ix) in indices.iter().enumerate() {
-        let c = rw.create_value(&arith::MulI { lhs: ix, rhs: strides[i], result: Type::Index, ..Default::default() }, before);
-        base = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: Type::Index, ..Default::default() }, before);
+        let c = rw.create_value(&arith::MulI { lhs: ix, rhs: strides[i], result: Ty::INDEX, ..Default::default() }, before);
+        base = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: Ty::INDEX, ..Default::default() }, before);
     }
     let b = rw.create_value(&vector::BroadcastOp { source: base, vector: full.clone(), ..Default::default() }, before);
-    rw.create_value(&arith::AddI { lhs: b, rhs: local, result: full, ..Default::default() }, before)
+    rw.create_value(&arith::AddI { lhs: b, rhs: local, result: rw.ssa().interners().legacy_ty(&full), ..Default::default() }, before)
 }
 
 /// 全真掩码 `vector.constant_mask`

@@ -356,6 +356,6 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithExtractSlice {
         if rw.ssa().value(x.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()).is_none() {
             return false;
         }
-        rw.replace_with(op, &tensor::EmptyOp { dynamic_sizes: x.sizes.clone(), result: rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(x.result)), ..Default::default() })
+        rw.replace_with(op, &tensor::EmptyOp { dynamic_sizes: x.sizes.clone(), result: x.result, ..Default::default() })
     }
 }

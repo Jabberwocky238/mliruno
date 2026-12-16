@@ -119,12 +119,12 @@ impl Gen<'_, '_, '_> {
     }
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
         self.rw.ssa().op(o).result(0)
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&arith::AndI { lhs, rhs, result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() }, self.at);
         self.rw.ssa().op(o).result(0)
     }
 
@@ -199,7 +199,7 @@ impl Gen<'_, '_, '_> {
             let mut prod = self.ofr(out[first]);
             for &d in &g[1..] {
                 let v = self.ofr(out[d]);
-                let o = self.rw.create_at(&arith::MulI { lhs: prod, rhs: v, result: Type::Index, ..Default::default() }, self.at);
+                let o = self.rw.create_at(&arith::MulI { lhs: prod, rhs: v, result: Ty::INDEX, ..Default::default() }, self.at);
                 prod = self.rw.ssa().op(o).result(0);
             }
             let eq = self.cmpi(CmpIPredicate::eq, prod, src);
@@ -235,11 +235,11 @@ impl Gen<'_, '_, '_> {
             // 末位置：offset + (size - 1) * stride 在 [0, 维长) 里
             let nonzero = self.cmpi(CmpIPredicate::sgt, size, zero);
             let check = self.if_i1(nonzero, |g| {
-                let s1 = g.rw.create_at(&arith::SubI { lhs: size, rhs: one, result: Type::Index, ..Default::default() }, g.at);
+                let s1 = g.rw.create_at(&arith::SubI { lhs: size, rhs: one, result: Ty::INDEX, ..Default::default() }, g.at);
                 let s1 = g.rw.ssa().op(s1).result(0);
-                let m = g.rw.create_at(&arith::MulI { lhs: s1, rhs: stride, result: Type::Index, ..Default::default() }, g.at);
+                let m = g.rw.create_at(&arith::MulI { lhs: s1, rhs: stride, result: Ty::INDEX, ..Default::default() }, g.at);
                 let m = g.rw.ssa().op(m).result(0);
-                let last = g.rw.create_at(&arith::AddI { lhs: offset, rhs: m, result: Type::Index, ..Default::default() }, g.at);
+                let last = g.rw.create_at(&arith::AddI { lhs: offset, rhs: m, result: Ty::INDEX, ..Default::default() }, g.at);
                 let last = g.rw.ssa().op(last).result(0);
                 g.in_bounds(last, zero, dim_size)
             }, |g| {
@@ -320,7 +320,7 @@ impl Gen<'_, '_, '_> {
         let p = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
         let p = self.rw.ssa().op(p).result(0);
         let a = self.index(align as i64);
-        let rest = self.rw.create_at(&arith::RemUI { lhs: p, rhs: a, result: Type::Index, ..Default::default() }, self.at);
+        let rest = self.rw.create_at(&arith::RemUI { lhs: p, rhs: a, result: Ty::INDEX, ..Default::default() }, self.at);
         let rest = self.rw.ssa().op(rest).result(0);
         let zero = self.index(0);
         let eq = self.cmpi(CmpIPredicate::eq, rest, zero);

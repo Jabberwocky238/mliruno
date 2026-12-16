@@ -127,7 +127,7 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     let d = rw.create_at(&memref::DimOp { source: x.input, index: i, result: Ty::INDEX, ..Default::default() }, end);
     let d = rw.ssa().op(d).result(0);
     rw.create_at(&memref::StoreOp { value: d, memref: shape, indices: vec![i], ..Default::default() }, end);
-    let m = rw.create_at(&arith::MulI { lhs: acc, rhs: d, result: Type::Index, ..Default::default() }, end);
+    let m = rw.create_at(&arith::MulI { lhs: acc, rhs: d, result: Ty::INDEX, ..Default::default() }, end);
     let m = rw.ssa().op(m).result(0);
     rw.create_at(&scf::YieldOp { results: vec![m], ..Default::default() }, end);
     let size = rw.ssa().op(f).result(0);

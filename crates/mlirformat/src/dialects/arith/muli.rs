@@ -12,13 +12,13 @@ pub struct MulI {
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: OverflowFlags,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `MulIOp::getAsmResultNames`：`index` 上常量乘 `vector.vscale`（按名字认，不依赖 vector 方言）
 /// 时结果叫 `%c<常量>_vscale`
 fn names(op: &MulI, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-    if !matches!(op.result, Type::Index) {
+    if op.result != Ty::INDEX {
         return vec![None];
     }
     let constant = |v: ValueId| {

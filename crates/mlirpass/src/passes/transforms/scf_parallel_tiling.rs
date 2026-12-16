@@ -130,7 +130,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         })
         .collect();
     let new_steps: Vec<ValueId> =
-        x.step.iter().zip(&tiles).map(|(&s, &(_, t))| value(rw, &arith::MulI { lhs: s, rhs: t, result: Type::Index, ..Default::default() }, before)).collect();
+        x.step.iter().zip(&tiles).map(|(&s, &(_, t))| value(rw, &arith::MulI { lhs: s, rhs: t, result: Ty::INDEX, ..Default::default() }, before)).collect();
     let (_, outer_b, outer_ivs) = parallel(rw, x.lower_bound.clone(), x.upper_bound.clone(), new_steps.clone(), before);
     let outer_term = rw.create_at(&scf::ReduceOp::default(), At::End(outer_b));
     let at = At::Before(outer_term);
@@ -166,10 +166,10 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         let at = At::Before(term);
         let mut inbound = value(rw, &arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, at);
         for i in 0..n {
-            let m = value(rw, &arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Type::Index, ..Default::default() }, at);
-            let idx = value(rw, &arith::AddI { lhs: m, rhs: outer_ivs[i], result: Type::Index, ..Default::default() }, at);
-            let c = value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: idx, rhs: x.upper_bound[i], result: Type::I1, ..Default::default() }, at);
-            inbound = value(rw, &arith::AndI { lhs: inbound, rhs: c, result: Type::I1, ..Default::default() }, at);
+            let m = value(rw, &arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Ty::INDEX, ..Default::default() }, at);
+            let idx = value(rw, &arith::AddI { lhs: m, rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);
+            let c = value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: idx, rhs: x.upper_bound[i], result: Ty::I1, ..Default::default() }, at);
+            inbound = value(rw, &arith::AndI { lhs: inbound, rhs: c, result: Ty::I1, ..Default::default() }, at);
         }
         let iff = rw.create_at(&scf::If { condition: inbound, ..Default::default() }, at);
         let then_r = rw.ssa().op(iff).regions()[0];
@@ -189,7 +189,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
     let mut at = At::Start(inner_b);
     let mut adds = Vec::with_capacity(n);
     for i in 0..n {
-        let o = rw.create_at(&arith::AddI { lhs: inner_ivs[i], rhs: outer_ivs[i], result: Type::Index, ..Default::default() }, at);
+        let o = rw.create_at(&arith::AddI { lhs: inner_ivs[i], rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);
         at = At::After(o);
         adds.push(o);
     }

@@ -8,6 +8,6 @@ use super::*;
 pub struct SubUIExtended {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub diff: Type<'static>,
-    pub borrow: Type<'static>,
+    pub diff: Ty,
+    pub borrow: Ty,
 }

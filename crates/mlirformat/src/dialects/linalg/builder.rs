@@ -89,7 +89,7 @@ impl RegionBuilder {
             return (input, from);
         }
         let b = self.block;
-        let out = to.clone();
+        let out = ssa.interners().legacy_ty(&to);
         let made = match (&from, &to) {
             (f, Type::Integer { .. }) if float(f) && unsigned => p.emit(ssa, b, &arith::FPToUI { input, out, ..Default::default() }),
             (f, Type::Integer { .. }) if float(f) => p.emit(ssa, b, &arith::FPToSI { input, out, ..Default::default() }),
@@ -113,32 +113,32 @@ impl RegionBuilder {
         let b = self.block;
         let f = float(&result);
         let c = complex(&result);
-        // complex op 的结果字段存驻留句柄
+        // 结果字段存驻留句柄
         let rh = ssa.interners().legacy_ty(&result);
         let made = match name {
             "add" if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: rh, ..Default::default() }),
             "sub" if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: rh, ..Default::default() }),
             "mul" if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: rh, ..Default::default() }),
             "div" if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: rh, ..Default::default() }),
-            "add" if i1(&result) => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "add" if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "add" => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "sub" if f => p.emit(ssa, b, &arith::SubF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "sub" => p.emit(ssa, b, &arith::SubI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "mul" if i1(&result) => p.emit(ssa, b, &arith::AndI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "mul" if f => p.emit(ssa, b, &arith::MulF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "mul" => p.emit(ssa, b, &arith::MulI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "div" if f => p.emit(ssa, b, &arith::DivF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "div" => p.emit(ssa, b, &arith::DivSI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "div_unsigned" => p.emit(ssa, b, &arith::DivUI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "max_signed" if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "max_signed" => p.emit(ssa, b, &arith::MaxSI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "max_unsigned" if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "max_unsigned" => p.emit(ssa, b, &arith::MaxUI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "min_signed" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "min_signed" => p.emit(ssa, b, &arith::MinSI { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "min_unsigned" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "min_unsigned" => p.emit(ssa, b, &arith::MinUI { lhs, rhs, result: result.clone(), ..Default::default() }),
+            "add" if i1(&result) => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: rh, ..Default::default() }),
+            "add" if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: rh, ..Default::default() }),
+            "add" => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: rh, ..Default::default() }),
+            "sub" if f => p.emit(ssa, b, &arith::SubF { lhs, rhs, result: rh, ..Default::default() }),
+            "sub" => p.emit(ssa, b, &arith::SubI { lhs, rhs, result: rh, ..Default::default() }),
+            "mul" if i1(&result) => p.emit(ssa, b, &arith::AndI { lhs, rhs, result: rh, ..Default::default() }),
+            "mul" if f => p.emit(ssa, b, &arith::MulF { lhs, rhs, result: rh, ..Default::default() }),
+            "mul" => p.emit(ssa, b, &arith::MulI { lhs, rhs, result: rh, ..Default::default() }),
+            "div" if f => p.emit(ssa, b, &arith::DivF { lhs, rhs, result: rh, ..Default::default() }),
+            "div" => p.emit(ssa, b, &arith::DivSI { lhs, rhs, result: rh, ..Default::default() }),
+            "div_unsigned" => p.emit(ssa, b, &arith::DivUI { lhs, rhs, result: rh, ..Default::default() }),
+            "max_signed" if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: rh, ..Default::default() }),
+            "max_signed" => p.emit(ssa, b, &arith::MaxSI { lhs, rhs, result: rh, ..Default::default() }),
+            "max_unsigned" if f => p.emit(ssa, b, &arith::MaximumF { lhs, rhs, result: rh, ..Default::default() }),
+            "max_unsigned" => p.emit(ssa, b, &arith::MaxUI { lhs, rhs, result: rh, ..Default::default() }),
+            "min_signed" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: rh, ..Default::default() }),
+            "min_signed" => p.emit(ssa, b, &arith::MinSI { lhs, rhs, result: rh, ..Default::default() }),
+            "min_unsigned" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: rh, ..Default::default() }),
+            "min_unsigned" => p.emit(ssa, b, &arith::MinUI { lhs, rhs, result: rh, ..Default::default() }),
             "powf" if f => p.emit(ssa, b, &math::PowFOp { lhs, rhs, result: rh, ..Default::default() }),
             _ => None,
         };
@@ -175,7 +175,7 @@ impl RegionBuilder {
             "log10" => p.emit(ssa, b, &math::Log10Op { operand, result: rh, ..Default::default() }),
             "log1p" => p.emit(ssa, b, &math::Log1pOp { operand, result: rh, ..Default::default() }),
             "log2" => p.emit(ssa, b, &math::Log2Op { operand, result: rh, ..Default::default() }),
-            "negf" => p.emit(ssa, b, &arith::NegF { operand, result: r, ..Default::default() }),
+            "negf" => p.emit(ssa, b, &arith::NegF { operand, result: rh, ..Default::default() }),
             "square" => return self.binary(p, ssa, "mul", x.clone(), x),
             "reciprocal" => {
                 let Some(one) = mlircontext::Scalar::parse("1.000000e+00", &result).map(|v| v.into_attr(result.clone())) else { return x };
@@ -190,7 +190,7 @@ impl RegionBuilder {
     /// `select(c, a, b)`：`arith.select`
     pub fn select<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, c: Typed, t: Typed, f: Typed) -> Typed {
         let result = t.1.clone();
-        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, result: result.clone(), ..Default::default() };
+        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, result: ssa.interners().legacy_ty(&result), ..Default::default() };
         (p.emit(ssa, self.block, &op).unwrap_or(t.0), result)
     }
 

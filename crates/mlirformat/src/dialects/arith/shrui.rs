@@ -10,5 +10,5 @@ pub struct ShRUI {
     pub rhs: ValueId,
     #[name = "isExact"]
     pub is_exact: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -43,28 +43,28 @@ impl Gen<'_, '_, '_> {
         } else {
             self.rw.create_value(&gpu::ThreadIdOp { dimension, result: self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(Ty::INDEX)), ..Default::default() }, at)
         };
-        self.rw.create_value(&arith::IndexCast { input: v, out: self.i32.clone(), ..Default::default() }, at)
+        self.rw.create_value(&arith::IndexCast { input: v, out: self.rw.ssa().interners().legacy_ty(&self.i32), ..Default::default() }, at)
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId, at: OpId) -> ValueId {
-        self.rw.create_value(&arith::MulI { lhs: a, rhs: b, result: self.i32.clone(), ..Default::default() }, at)
+        self.rw.create_value(&arith::MulI { lhs: a, rhs: b, result: self.rw.ssa().interners().legacy_ty(&self.i32), ..Default::default() }, at)
     }
 
     fn add(&mut self, a: ValueId, b: ValueId, at: OpId) -> ValueId {
-        self.rw.create_value(&arith::AddI { lhs: a, rhs: b, result: self.i32.clone(), ..Default::default() }, at)
+        self.rw.create_value(&arith::AddI { lhs: a, rhs: b, result: self.rw.ssa().interners().legacy_ty(&self.i32), ..Default::default() }, at)
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId, at: OpId) -> ValueId {
-        self.rw.create_value(&arith::SubI { lhs: a, rhs: b, result: self.i32.clone(), ..Default::default() }, at)
+        self.rw.create_value(&arith::SubI { lhs: a, rhs: b, result: self.rw.ssa().interners().legacy_ty(&self.i32), ..Default::default() }, at)
     }
 
     fn cmp(&mut self, p: arith::CmpIPredicate, a: ValueId, b: ValueId, at: OpId) -> ValueId {
-        self.rw.create_value(&arith::CmpI { predicate: p, lhs: a, rhs: b, result: Type::int(1), ..Default::default() }, at)
+        self.rw.create_value(&arith::CmpI { predicate: p, lhs: a, rhs: b, result: mlircontext::Ty::I1, ..Default::default() }, at)
     }
 
     fn div_subgroup(&mut self, v: ValueId, at: OpId) -> ValueId {
         let n = self.rw.int_const(32, SUBGROUP, At::Before(at));
-        self.rw.create_value(&arith::DivSI { lhs: v, rhs: n, result: self.i32.clone(), ..Default::default() }, at)
+        self.rw.create_value(&arith::DivSI { lhs: v, rhs: n, result: self.rw.ssa().interners().legacy_ty(&self.i32), ..Default::default() }, at)
     }
 
     /// 条件分支（MLIR `createIf`）：`at` 所在块在 `at` 处拆成 当前 | then | else | 后继（`at` 在后继里），返回后继块参数
@@ -223,7 +223,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let inv = g.add(t3, tid_x, at);
     let wg = g.mul(t4, dim_z, at);
     let mask = g.rw.int_const(32, SUBGROUP - 1, At::Before(at));
-    let lane = g.rw.create_value(&arith::AndI { lhs: inv, rhs: mask, result: Type::int(32), ..Default::default() }, at);
+    let lane = g.rw.create_value(&arith::AndI { lhs: inv, rhs: mask, result: Ty::I32, ..Default::default() }, at);
     let zero = g.rw.int_const(32, 0, At::Before(at));
     let first = g.cmp(arith::CmpIPredicate::eq, lane, zero, at);
     let smaller = g.sub(inv, lane, at);
@@ -237,7 +237,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         at,
         &mut |g, at| {
             let id = g.div_subgroup(inv, at);
-            let idx = g.rw.create_value(&arith::IndexCast { input: id, out: Type::Index, ..Default::default() }, at);
+            let idx = g.rw.create_value(&arith::IndexCast { input: id, out: Ty::INDEX, ..Default::default() }, at);
             g.rw.create(&memref::StoreOp { value: sub, memref: buf, indices: vec![idx], ..Default::default() }, at);
             Vec::new()
         },
@@ -252,7 +252,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         valid,
         at,
         &mut |g, at| {
-            let idx = g.rw.create_value(&arith::IndexCast { input: inv, out: Type::Index, ..Default::default() }, at);
+            let idx = g.rw.create_value(&arith::IndexCast { input: inv, out: Ty::INDEX, ..Default::default() }, at);
             let v = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![idx], result: value_ty, ..Default::default() }, at);
             let res = g.subgroup_reduce(nsub, v, at);
             g.rw.create(&memref::StoreOp { value: res, memref: buf, indices: vec![zero_idx], ..Default::default() }, at);

@@ -8,5 +8,5 @@ use super::*;
 pub struct SIToFP {
     #[name = "in"]
     pub input: ValueId,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

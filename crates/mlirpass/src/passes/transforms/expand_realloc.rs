@@ -104,14 +104,14 @@ impl Expansion<'_, '_, '_> {
             Some(n) => self.constant(n, at),
             None => *r.dynamic_result_size.first().ok_or_else(|| String::from("'memref.realloc' 缺动态大小"))?,
         };
-        let cond = { let o = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: curr, rhs: target, result: Type::I1, ..Default::default() }, at); self.result(o) };
-        let results_ty: Vec<Ty> = vec![self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(r.result))];
+        let cond = { let o = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: curr, rhs: target, result: Ty::I1, ..Default::default() }, at); self.result(o) };
+        let results_ty: Vec<Ty> = vec![r.result];
         let iff = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let regions = self.rw.ssa().op(iff).regions().to_vec();
         let (then_b, else_b) = (self.rw.add_block(regions[0]), self.rw.add_block(regions[1]));
         // 新分配、把旧内容拷进前一段、（释放旧的）
         let t = At::End(then_b);
-        let memref_ty = self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(r.result));
+        let memref_ty = r.result;
         let new = { let o = self.rw.create_at(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment.clone(), memref: memref_ty, ..Default::default() }, t); self.result(o) };
         let (sizes, static_size) = match in_size {
             Some(n) => (Vec::new(), n),

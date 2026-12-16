@@ -362,21 +362,21 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     fn combine(&mut self, k: Kind, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ssa().value(lhs).ty().owned();
         match k {
-            Kind::AddF => self.put_value(&arith::AddF { lhs, rhs, result, ..Default::default() }),
-            Kind::MulF => self.put_value(&arith::MulF { lhs, rhs, result, ..Default::default() }),
-            Kind::AddI => self.put_value(&arith::AddI { lhs, rhs, result, ..Default::default() }),
-            Kind::MulI => self.put_value(&arith::MulI { lhs, rhs, result, ..Default::default() }),
-            Kind::AndI => self.put_value(&arith::AndI { lhs, rhs, result, ..Default::default() }),
-            Kind::OrI => self.put_value(&arith::OrI { lhs, rhs, result, ..Default::default() }),
-            Kind::XOrI => self.put_value(&arith::XOrI { lhs, rhs, result, ..Default::default() }),
-            Kind::MinimumF => self.put_value(&arith::MinimumF { lhs, rhs, result, ..Default::default() }),
-            Kind::MaximumF => self.put_value(&arith::MaximumF { lhs, rhs, result, ..Default::default() }),
-            Kind::MinNumF => self.put_value(&arith::MinNumF { lhs, rhs, result, ..Default::default() }),
-            Kind::MaxNumF => self.put_value(&arith::MaxNumF { lhs, rhs, result, ..Default::default() }),
-            Kind::MinSI => self.put_value(&arith::MinSI { lhs, rhs, result, ..Default::default() }),
-            Kind::MaxSI => self.put_value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }),
-            Kind::MinUI => self.put_value(&arith::MinUI { lhs, rhs, result, ..Default::default() }),
-            Kind::MaxUI => self.put_value(&arith::MaxUI { lhs, rhs, result, ..Default::default() }),
+            Kind::AddF => self.put_value(&arith::AddF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MulF => self.put_value(&arith::MulF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::AddI => self.put_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MulI => self.put_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::AndI => self.put_value(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::OrI => self.put_value(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::XOrI => self.put_value(&arith::XOrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MinimumF => self.put_value(&arith::MinimumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MaximumF => self.put_value(&arith::MaximumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MinNumF => self.put_value(&arith::MinNumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MaxNumF => self.put_value(&arith::MaxNumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MinSI => self.put_value(&arith::MinSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MaxSI => self.put_value(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MinUI => self.put_value(&arith::MinUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::MaxUI => self.put_value(&arith::MaxUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
         }
     }
 
@@ -522,7 +522,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 let saved = self.at;
                 self.at = Cursor::Before(comb);
                 let ty = self.ssa().value(reduced).ty().owned();
-                let sel = self.put_value(&arith::Select { condition: mask, true_value: reduced, false_value: neutral, result: ty, ..Default::default() });
+                let sel = self.put_value(&arith::Select { condition: mask, true_value: reduced, false_value: neutral, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
                 self.at = saved;
                 let k = self.ssa().op(comb).operands().iter().position(|&v| v == reduced).expect("合并 op 用到归约值");
                 self.rw.set_operand(comb, k, sel);

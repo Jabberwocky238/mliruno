@@ -110,13 +110,13 @@ impl<'a> Rule<'a> for PushBack {
             Some(n) => n,
             None => index(rw, 1, at),
         };
-        let new_size = value_at(rw, &arith::AddI { lhs: r.cur_size, rhs: n, result: Type::Index, ..Default::default() }, at);
+        let new_size = value_at(rw, &arith::AddI { lhs: r.cur_size, rhs: n, result: Ty::INDEX, ..Default::default() }, at);
         let n_is_one = rw.ssa().value(n).defining::<arith::Constant>().and_then(|c| Const::try_from(&c.value).ok()).and_then(|k| k.scalar_i64()) == Some(1);
         let elem = rw.ssa().value(r.value).ty().owned();
         let Type::Shaped(s) = Type::tensor(&[i64::MIN], elem.clone()) else { return false };
         let buffer_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*s }));
         if !r.inbounds {
-            let cond = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Type::I1, ..Default::default() }, at);
+            let cond = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Ty::I1, ..Default::default() }, at);
             let c2 = index(rw, 2, at);
             let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&buffer_ty)];
             let if_op = rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
@@ -124,15 +124,15 @@ impl<'a> Rule<'a> for PushBack {
             let else_b = rw.add_block(rw.ssa().op(if_op).region(1));
             let then_at = At::End(then_b);
             let cap = if n_is_one {
-                value_at(rw, &arith::MulI { lhs: capacity, rhs: c2, result: Type::Index, ..Default::default() }, then_at)
+                value_at(rw, &arith::MulI { lhs: capacity, rhs: c2, result: Ty::INDEX, ..Default::default() }, then_at)
             } else {
                 // 翻倍到放得下为止
                 let results_ty: Vec<Ty> = vec![Ty::INDEX];
                 let w = rw.create_at(&scf::While { inits: vec![capacity], results: results_ty, ..Default::default() }, then_at);
                 let before = rw.add_block(rw.ssa().op(w).region(0));
                 let arg = rw.add_arg(before, Type::Index);
-                let cap = value_at(rw, &arith::MulI { lhs: arg, rhs: c2, result: Type::Index, ..Default::default() }, At::End(before));
-                let c = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: cap, result: Type::I1, ..Default::default() }, At::End(before));
+                let cap = value_at(rw, &arith::MulI { lhs: arg, rhs: c2, result: Ty::INDEX, ..Default::default() }, At::End(before));
+                let c = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: cap, result: Ty::I1, ..Default::default() }, At::End(before));
                 rw.create_at(&scf::ConditionOp { condition: c, args: vec![cap], ..Default::default() }, At::End(before));
                 let after = rw.add_block(rw.ssa().op(w).region(1));
                 let a = rw.add_arg(after, Type::Index);
@@ -141,7 +141,7 @@ impl<'a> Rule<'a> for PushBack {
             };
             let new_buffer = value_at(rw, &memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: rw.ssa().interners().legacy_ty(&buffer_ty), ..Default::default() }, then_at);
             if self.init {
-                let fill_size = value_at(rw, &arith::SubI { lhs: cap, rhs: new_size, result: Type::Index, ..Default::default() }, then_at);
+                let fill_size = value_at(rw, &arith::SubI { lhs: cap, rhs: new_size, result: Ty::INDEX, ..Default::default() }, then_at);
                 let z = zero(rw, &elem, then_at);
                 let Some(sub) = subview(rw, new_buffer, new_size, fill_size, then_at) else { return false };
                 fill(rw, z, sub, then_at);

@@ -13,7 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::{Exec, OverflowFlags, SsaCfg};
@@ -159,8 +159,8 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
             let conv_ty = t.convert(&ty);
             let mut v = b.cast_to(src, &conv_ty, at);
             v = match conv {
-                1 => b.value(&mlirformat::dialects::arith::ExtUI { input: v, out: Type::int(64), ..Default::default() }, at),
-                2 => b.value(&mlirformat::dialects::arith::ExtSI { input: v, out: Type::int(64), ..Default::default() }, at),
+                1 => b.value(&mlirformat::dialects::arith::ExtUI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at),
+                2 => b.value(&mlirformat::dialects::arith::ExtSI { input: v, out: mlircontext::Ty::I64, ..Default::default() }, at),
                 3 => b.value(&llvm::BitcastOp { arg: v, res: Type::int(16), ..Default::default() }, at),
                 _ => v,
             };
@@ -911,15 +911,18 @@ impl<'a> Rule<'a> for CreateMask {
         let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
         if self.force_32bit {
             let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Type::Index, ..Default::default() });
-            bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty.clone(), ..Default::default() });
+            let h = rw.ssa().interners().legacy_ty(&bound_ty);
+            bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: h, ..Default::default() });
         }
         // `getValueOrCreateCastToIndexLike`：类型不同时 `arith.index_cast`
         if bound_ty != idx_ty {
-            bound = Cast::make(rw, op, &arith::IndexCast { input: bound, out: idx_ty.clone(), ..Default::default() });
+            let h = rw.ssa().interners().legacy_ty(&idx_ty);
+            bound = Cast::make(rw, op, &arith::IndexCast { input: bound, out: h, ..Default::default() });
         }
         let bounds = Cast::make(rw, op, &vector::BroadcastOp { source: bound, vector: vty.clone(), ..Default::default() });
         let i1v = mlirformat::Cursor::fixed_type(&alloc::format!("vector<[{}]xi1>", dims[0]));
-        Cast::replace_with(rw, op, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: i1v, ..Default::default() })
+        let h = rw.ssa().interners().legacy_ty(&i1v);
+        Cast::replace_with(rw, op, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: indices, rhs: bounds, result: h, ..Default::default() })
     }
 }
 
@@ -1390,8 +1393,8 @@ impl<'a> Rule<'a> for MaskedReduction {
                 if scalable {
                     use mlirformat::dialects::arith;
                     let vs = Cast::make(rw, op, &vector::VectorScaleOp { res: Type::Index, ..Default::default() });
-                    let vs = Cast::make(rw, op, &arith::IndexCast { input: vs, out: Type::int(32), ..Default::default() });
-                    evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: OverflowFlags::NONE, result: Type::int(32), ..Default::default() });
+                    let vs = Cast::make(rw, op, &arith::IndexCast { input: vs, out: Ty::I32, ..Default::default() });
+                    evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: OverflowFlags::NONE, result: Ty::I32, ..Default::default() });
                 }
                 let res = res.clone();
                 vp_reduce(rw, &kind, int, start, v, mask, evl, res, op)

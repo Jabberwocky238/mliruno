@@ -491,7 +491,8 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             acc = coords::bin(c.rw, Bin::Add, acc, m, op);
         }
         let b = c.rw.create_value(&vector::BroadcastOp { source: acc, vector: nt.clone(), ..Default::default() }, op);
-        ps.push(c.rw.create_value(&arith::AddI { lhs: base, rhs: b, result: nt.clone(), ..Default::default() }, op));
+        let h = c.rw.ssa().interners().legacy_ty(&nt);
+        ps.push(c.rw.create_value(&arith::AddI { lhs: base, rhs: b, result: h, ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
@@ -581,7 +582,8 @@ fn step(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for o in offs {
         let b = c.rw.create_value(&vector::BroadcastOp { source: o[0], vector: nt.clone(), ..Default::default() }, op);
-        ps.push(c.rw.create_value(&arith::AddI { lhs: steps, rhs: b, result: nt.clone(), ..Default::default() }, op));
+        let h = c.rw.ssa().interners().legacy_ty(&nt);
+        ps.push(c.rw.create_value(&arith::AddI { lhs: steps, rhs: b, result: h, ..Default::default() }, op));
     }
     c.st.set(c.rw.ssa().op(op).result(0), ps);
     true
@@ -606,8 +608,8 @@ fn mask(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             let dim = c.rw.index_const(sub[i], At::Before(op));
             let adj = coords::bin(c.rw, Bin::Sub, w, o[i], op);
             let zero = c.rw.index_const(0, At::Before(op));
-            let nn = c.rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Type::Index, ..Default::default() }, op);
-            dims.push(c.rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Type::Index, ..Default::default() }, op));
+            let nn = c.rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
+            dims.push(c.rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
         ps.push(c.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: nt.clone(), ..Default::default() }, op));
     }

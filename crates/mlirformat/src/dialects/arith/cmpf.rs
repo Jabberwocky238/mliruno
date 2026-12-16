@@ -12,5 +12,5 @@ pub struct CmpF {
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
     #[dtype(i1 = lhs)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

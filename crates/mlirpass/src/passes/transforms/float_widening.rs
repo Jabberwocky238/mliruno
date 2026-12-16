@@ -148,7 +148,8 @@ impl Widening {
                             Def::Arg(b, _) => At::Start(b),
                             Def::Forward => continue,
                         };
-                        let e = rw.create_at(&arith::ExtF { input: v, out: to, fastmath: contract(), ..Default::default() }, at);
+                        let out_ty = rw.ssa().interners().legacy_ty(&to);
+                        let e = rw.create_at(&arith::ExtF { input: v, out: out_ty, fastmath: contract(), ..Default::default() }, at);
                         let w = rw.ssa().op(e).result(0);
                         widened.insert(v, w);
                         w
@@ -167,7 +168,8 @@ impl Widening {
                     continue;
                 };
                 rw.set_result_type(new, n, to);
-                let t = rw.create_at(&arith::TruncF { input: n, out: old_ty, fastmath: contract(), ..Default::default() }, at);
+                let out_ty = rw.ssa().interners().legacy_ty(&old_ty);
+                let t = rw.create_at(&arith::TruncF { input: n, out: out_ty, fastmath: contract(), ..Default::default() }, at);
                 at = At::After(t);
                 repl.push(rw.ssa().op(t).result(0));
             }

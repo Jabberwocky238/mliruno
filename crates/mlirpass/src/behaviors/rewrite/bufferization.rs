@@ -161,7 +161,7 @@ impl<'a> Rule<'a> for ReplaceStaticShapeDims {
         }
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&bufferization::AllocTensorOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = rw.create_value(&tensor::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -284,7 +284,7 @@ impl<'a> Rule<'a> for LoadOfToBuffer {
         if !b.read_only {
             return false;
         }
-        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let result_ty = r.result;
         let v = rw.create_value(&tensor::ExtractOp { tensor: b.tensor, indices: r.indices.clone(), result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -311,7 +311,7 @@ impl<'a> Rule<'a> for ToBufferOfCast {
         s.elem = alloc::boxed::Box::new(src.element_type().owned());
         let buffer_ty = rw.ssa().interners().legacy_ty(&ty);
         let m = rw.create_value(&bufferization::ToBufferOp { tensor: c.source, read_only: r.read_only, buffer: buffer_ty, ..Default::default() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.buffer));
+        let dest_ty = r.buffer;
         let v = rw.create_value(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -338,7 +338,7 @@ impl<'a> Rule<'a> for DeallocRemoveDuplicateDeallocMemrefs {
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {
             match memrefs.iter().position(|&x| x == m) {
                 Some(i) if conditions[i] != c => {
-                    conditions[i] = rw.create_value(&arith::OrI { lhs: conditions[i], rhs: c, result: Type::I1, ..Default::default() }, op);
+                    conditions[i] = rw.create_value(&arith::OrI { lhs: conditions[i], rhs: c, result: Ty::I1, ..Default::default() }, op);
                 }
                 Some(_) => {}
                 None => {

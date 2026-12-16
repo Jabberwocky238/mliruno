@@ -199,27 +199,27 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddF { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::AddF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubF { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::SubF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MulF { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::MulF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::DivF { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::DivF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn negf(&mut self, operand: ValueId) -> ValueId {
         let result = self.ty(operand);
-        self.v(&arith::NegF { operand, result, ..Default::default() })
+        self.v(&arith::NegF { operand, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn exp(&mut self, operand: ValueId) -> ValueId {
@@ -244,69 +244,69 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.i1(lhs);
-        self.v(&arith::CmpF { predicate, lhs, rhs, result, ..Default::default() })
+        self.v(&arith::CmpF { predicate, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.i1(lhs);
-        self.v(&arith::CmpI { predicate, lhs, rhs, result, ..Default::default() })
+        self.v(&arith::CmpI { predicate, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.v(&arith::Select { condition, true_value, false_value, result, ..Default::default() })
+        self.v(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AndI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn ori(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::OrI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn addi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn subi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn shli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::ShLI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn shrui(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::ShRUI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn maxsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MaxSI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn minsi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MinSI { lhs, rhs, result, ..Default::default() })
+        self.v(&arith::MinSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn bitcast(&mut self, input: ValueId, out: Type<'static>) -> ValueId {
-        self.v(&arith::Bitcast { input, out, ..Default::default() })
+        self.v(&arith::Bitcast { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() })
     }
 
     /// `copysign(sitofp(fptosi(x)), x)`：向零取整（-0 的符号补回来）
     fn truncated(&mut self, x: ValueId) -> ValueId {
         let ty = self.ty(x);
         let i64t = ty.with_element(Type::int(64));
-        let fixed = self.v(&arith::FPToSI { input: x, out: i64t, ..Default::default() });
-        let fp = self.v(&arith::SIToFP { input: fixed, out: ty, ..Default::default() });
+        let fixed = self.v(&arith::FPToSI { input: x, out: self.rw.ssa().interners().legacy_ty(&i64t), ..Default::default() });
+        let fp = self.v(&arith::SIToFP { input: fixed, out: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         self.copysign(fp, x)
     }
 }
@@ -381,7 +381,7 @@ impl<'a> Rule<'a> for Tanh {
         let one = e.fconst(&ty, 1.0, Some(x));
         let neg_two = e.fconst(&ty, -2.0, Some(x));
         let is_negative = e.cmpf(CmpFPredicate::olt, x, zero);
-        let is_negative_f = e.v(&arith::UIToFP { input: is_negative, out: ty.clone(), ..Default::default() });
+        let is_negative_f = e.v(&arith::UIToFP { input: is_negative, out: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         let t = e.mulf(is_negative_f, neg_two);
         let sign = e.addf(t, one);
         let positive = e.mulf(sign, x);
@@ -481,8 +481,8 @@ impl<'a> Rule<'a> for Fma {
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let result = rw.ssa().interners().legacy_type(r.result).clone();
         let mut e = Emit::new(rw, op);
-        let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result: result.clone(), ..Default::default() });
-        let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result, ..Default::default() });
+        let mult = e.v(&arith::MulF { lhs: r.a, rhs: r.b, result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
+        let add = e.v(&arith::AddF { lhs: mult, rhs: r.c, result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
         e.done(add)
     }
 }
@@ -536,7 +536,7 @@ impl<'a> Rule<'a> for FPowI {
         let mut e = Emit::new(rw, op);
         let ty = e.ty(base);
         let Some(n) = n else {
-            let fp = e.v(&arith::SIToFP { input: power, out: ty.clone(), ..Default::default() });
+            let fp = e.v(&arith::SIToFP { input: power, out: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             let res = e.v(&math::PowFOp { lhs: base, rhs: fp, result: e.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
             return e.done(res);
         };
@@ -832,8 +832,8 @@ impl<'a> Rule<'a> for ClampF {
     fn rewrite(&self, r: &math::ClampFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut e = Emit::new(rw, op);
         let result = e.rw.ssa().interners().legacy_type(r.result).clone();
-        let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath.clone(), result: result.clone(), ..Default::default() });
-        let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath.clone(), result, ..Default::default() });
+        let min = e.v(&arith::MinimumF { lhs: r.operand, rhs: r.max, fastmath: r.fastmath.clone(), result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
+        let max = e.v(&arith::MaximumF { lhs: min, rhs: r.min, fastmath: r.fastmath.clone(), result: e.rw.ssa().interners().legacy_ty(&result), ..Default::default() });
         e.done(max)
     }
 }

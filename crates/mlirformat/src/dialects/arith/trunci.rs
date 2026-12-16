@@ -11,5 +11,5 @@ pub struct TruncI {
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: OverflowFlags,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

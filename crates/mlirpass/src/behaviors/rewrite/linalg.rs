@@ -683,7 +683,7 @@ impl<'a> Rule<'a> for FoldTensorCastConsumerOp {
         let Some((inputs, inits, _)) = structured(&self.0, rw.ssa(), producer) else { return false };
         let Some(n) = rw.ssa().op(producer).results().iter().position(|&x| x == r.source) else { return false };
         let Some(&init) = inits.get(n) else { return false };
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.dest));
+        let dest_ty = r.dest;
         let new_init = rw.create_value(&tensor::CastOp { source: init, dest: dest_ty, ..Default::default() }, producer);
         let mut operands = rw.ssa().op(producer).operands().to_vec();
         operands[inputs.len() + n] = new_init;
@@ -769,7 +769,7 @@ impl<'a> Rule<'a> for FoldFillWithPad {
         let result_ty = rw.ssa().interners().legacy_ty(&empty_ty);
         let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
         let filled = rw.create_value(&linalg::Fill { inputs: vec![value], outputs: vec![empty], result_tensors: vec![empty_ty.clone()], ..Default::default() }, op);
-        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let dest_ty = r.result;
         let v = if empty_ty == rw.ssa().interners().legacy_type(r.result).clone() { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true

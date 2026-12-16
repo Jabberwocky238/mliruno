@@ -191,7 +191,8 @@ impl<'a> Rule<'a> for StridedSliceCreateMaskFolder {
             let ty = rw.ssa().value(*d).ty().clone().into_static();
             let c = rw.create(&arith::Constant { value: Attribute::of_int(off.into(), ty.clone()), result: ty.clone(), ..Default::default() }, op);
             let c = rw.ssa().op(c).result(0);
-            let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: ty, ..Default::default() }, op);
+            let result_ty = rw.ssa().interners().legacy_ty(&ty);
+            let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: result_ty, ..Default::default() }, op);
             *d = rw.ssa().op(s).result(0);
         }
         rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: dims, result: r.result.clone(), ..Default::default() });
@@ -1171,26 +1172,27 @@ pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: 
     let float = matches!(ty.element_type(), Type::Float(_));
     let result = ty.clone();
     let o = match (kind, float) {
-        ("add", false) => rw.create(&arith::AddI { lhs, rhs, result, ..Default::default() }, before),
-        ("add", true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result, ..Default::default() }, before),
-        ("mul", false) => rw.create(&arith::MulI { lhs, rhs, result, ..Default::default() }, before),
-        ("mul", true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result, ..Default::default() }, before),
-        ("and", false) => rw.create(&arith::AndI { lhs, rhs, result, ..Default::default() }, before),
-        ("or", false) => rw.create(&arith::OrI { lhs, rhs, result, ..Default::default() }, before),
-        ("xor", false) => rw.create(&arith::XOrI { lhs, rhs, result, ..Default::default() }, before),
-        ("maxsi", false) => rw.create(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, before),
-        ("minsi", false) => rw.create(&arith::MinSI { lhs, rhs, result, ..Default::default() }, before),
-        ("maxui", false) => rw.create(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, before),
-        ("minui", false) => rw.create(&arith::MinUI { lhs, rhs, result, ..Default::default() }, before),
-        ("maxnumf", true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
-        ("minnumf", true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
-        ("maximumf", true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
-        ("minimumf", true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        ("add", false) => rw.create(&arith::AddI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("add", true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("mul", false) => rw.create(&arith::MulI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("mul", true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("and", false) => rw.create(&arith::AndI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("or", false) => rw.create(&arith::OrI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("xor", false) => rw.create(&arith::XOrI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("maxsi", false) => rw.create(&arith::MaxSI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("minsi", false) => rw.create(&arith::MinSI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("maxui", false) => rw.create(&arith::MaxUI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("minui", false) => rw.create(&arith::MinUI { lhs, rhs, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("maxnumf", true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("minnumf", true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("maximumf", true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
+        ("minimumf", true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before),
         _ => return None,
     };
     let v = rw.ssa().op(o).result(0);
     let Some(mask) = mask else { return Some(v) };
-    let s = rw.create(&arith::Select { condition: mask, true_value: v, false_value: rhs, result: ty, ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&ty);
+    let s = rw.create(&arith::Select { condition: mask, true_value: v, false_value: rhs, result: result_ty, ..Default::default() }, before);
     Some(rw.ssa().op(s).result(0))
 }
 
@@ -1289,7 +1291,8 @@ impl<'a> Rule<'a> for EmptyMaskOp {
         if vals.len() != 1 || r.results.iter().any(|t| t.shaped().is_none() || t.dims() != mask_shape) {
             return false;
         }
-        rw.replace_with(op, &arith::Select { condition: r.mask, true_value: vals[0], false_value: pass, result: r.results[0].clone(), ..Default::default() });
+        let result_ty = rw.ssa().interners().legacy_ty(&r.results[0]);
+        rw.replace_with(op, &arith::Select { condition: r.mask, true_value: vals[0], false_value: pass, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -1514,11 +1517,12 @@ impl<'a> Rule<'a> for StepCompareFolder {
                 P::eq | P::ne if n <= c => cmp.predicate == P::ne,
                 _ => continue,
             };
-            if cmp.result.shaped().is_none() {
+            let cmp_ty = rw.ssa().interners().legacy_type(cmp.result).clone();
+            if cmp_ty.shaped().is_none() {
                 continue;
             }
-            let k = Const { ty: cmp.result.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(splat)))], elements: true };
-            let o = rw.create_at(&arith::Constant { value: Attribute::from(k).into_static(), result: cmp.result.clone(), ..Default::default() }, mlirformat::At::After(u.op));
+            let k = Const { ty: cmp_ty.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(splat)))], elements: true };
+            let o = rw.create_at(&arith::Constant { value: Attribute::from(k).into_static(), result: cmp_ty, ..Default::default() }, mlirformat::At::After(u.op));
             let v = rw.ssa().op(o).result(0);
             rw.replace(u.op, &[v]);
             return true;

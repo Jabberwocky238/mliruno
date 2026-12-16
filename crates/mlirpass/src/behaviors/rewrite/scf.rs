@@ -144,7 +144,7 @@ fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: Valu
             condition,
             true_value,
             false_value,
-            result,
+            result: rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         },
         before,
@@ -308,7 +308,7 @@ impl<'a> Rule<'a> for CombineNestedIfs {
             &arith::AndI {
                 lhs: r.condition,
                 rhs: nested.condition,
-                result: Type::I1,
+                result: mlircontext::Ty::I1,
                 ..Default::default()
             },
             op,
@@ -487,7 +487,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
                     &arith::XOrI {
                         lhs: r.condition,
                         rhs: one,
-                        result: Type::I1,
+                        result: mlircontext::Ty::I1,
                         ..Default::default()
                     },
                     op,

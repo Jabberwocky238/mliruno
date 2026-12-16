@@ -11,5 +11,5 @@ pub struct ScalingExtF {
     pub scale: ValueId,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'static>>,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

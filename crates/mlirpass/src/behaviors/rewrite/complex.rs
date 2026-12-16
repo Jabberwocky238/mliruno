@@ -25,7 +25,7 @@ fn replace_with_negf(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, ty: &Type<
     let n = rw.create(
         &arith::NegF {
             operand: x,
-            result: ty.clone(),
+            result: rw.ssa().interners().legacy_ty(&ty),
             ..Default::default()
         },
         op,
@@ -86,7 +86,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
                 rw.create(
                     &arith::Bitcast {
                         input: inner.operand,
-                        out: result,
+                        out: rw.ssa().interners().legacy_ty(&result),
                         ..Default::default()
                     },
                     op,
@@ -121,7 +121,7 @@ impl<'a> Rule<'a> for MergeArithBitcast {
         let Some(inner) = ssa.value(r.input).defining_op().and_then(|d| ssa.op(d).get::<complex::BitcastOp>()) else {
             return false;
         };
-        let result = ssa.interners().legacy_ty(&r.out);
+        let result = r.out;
         let n = rw.create(
             &complex::BitcastOp {
                 operand: inner.operand,

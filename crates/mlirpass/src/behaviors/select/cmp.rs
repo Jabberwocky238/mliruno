@@ -112,18 +112,18 @@ pub(crate) struct Choice {
 
 /// 条件选择的 op
 pub(crate) trait Choose<'a>: Op<'a> {
-    fn choice(&self) -> Choice;
+    fn choice(&self, itn: &mlircontext::Interners) -> Choice;
 }
 
 impl Choose<'_> for llvm::SelectOp {
-    fn choice(&self) -> Choice {
+    fn choice(&self, _: &mlircontext::Interners) -> Choice {
         Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.res.clone() }
     }
 }
 
 impl Choose<'_> for arith::Select {
-    fn choice(&self) -> Choice {
-        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result.clone() }
+    fn choice(&self, itn: &mlircontext::Interners) -> Choice {
+        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: itn.legacy_type(self.result).clone() }
     }
 }
 
@@ -131,7 +131,7 @@ impl Choose<'_> for arith::Select {
 pub(crate) fn choice(ssa: &SsaCfg<'_>, op: OpId) -> Option<Choice> {
     let o = ssa.op(op);
     if let Some(s) = o.get::<llvm::SelectOp>() {
-        return Some(s.choice());
+        return Some(s.choice(ssa.interners()));
     }
-    o.get::<arith::Select>().map(|s| s.choice())
+    o.get::<arith::Select>().map(|s| s.choice(ssa.interners()))
 }

@@ -77,7 +77,8 @@ fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: A
     if !select {
         return l;
     }
-    let s = rw.create_at(&arith::Select { condition: r.mask, true_value: l, false_value: r.pass_thru, result: r.result.clone(), ..Default::default() }, at);
+    let result_ty = rw.ssa().interners().legacy_ty(&r.result);
+    let s = rw.create_at(&arith::Select { condition: r.mask, true_value: l, false_value: r.pass_thru, result: result_ty, ..Default::default() }, at);
     value(rw, s)
 }
 
@@ -143,19 +144,19 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         let total = b.value(size);
         let rw = b.rw();
         let at = At::Before(op);
-        let delta = rw.create_at(&arith::SubI { lhs: total, rhs: linear, result: Type::Index, ..Default::default() }, at);
+        let delta = rw.create_at(&arith::SubI { lhs: total, rhs: linear, result: Ty::INDEX, ..Default::default() }, at);
         let delta = value(rw, delta);
-        let oob = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: delta, rhs: vsize, result: Type::I1, ..Default::default() }, at);
+        let oob = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: delta, rhs: vsize, result: Ty::I1, ..Default::default() }, at);
         let oob = value(rw, oob);
         let mut b = ComposedApply::new(rw, op);
         let per_word = b.value(Ofr::C((32 + bits - 1) / bits));
         let rw = b.rw();
-        let rem = rw.create_at(&arith::RemUI { lhs: delta, rhs: per_word, result: Type::Index, ..Default::default() }, at);
+        let rem = rw.create_at(&arith::RemUI { lhs: delta, rhs: per_word, result: Ty::INDEX, ..Default::default() }, at);
         let rem = value(rw, rem);
         let zero = ComposedApply::new(rw, op).value(Ofr::C(0));
-        let unaligned = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ne, lhs: rem, rhs: zero, result: Type::I1, ..Default::default() }, at);
+        let unaligned = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ne, lhs: rem, rhs: zero, result: Ty::I1, ..Default::default() }, at);
         let unaligned = value(rw, unaligned);
-        let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Type::I1, ..Default::default() }, at);
+        let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, at);
         let cond = value(rw, cond);
         let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
         let mut attrs = r.attrs.clone();

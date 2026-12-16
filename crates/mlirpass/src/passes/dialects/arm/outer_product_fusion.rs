@@ -75,9 +75,9 @@ impl Ext {
     /// 在 `before` 前建一个这种扩展：`input` → `out`
     fn create(self, rw: &mut Rewriter<'_, '_>, input: ValueId, out: Type<'static>, before: OpId) -> ValueId {
         let o = match self {
-            Self::F => rw.create(&arith::ExtF { input, out, ..Default::default() }, before),
-            Self::SI => rw.create(&arith::ExtSI { input, out, ..Default::default() }, before),
-            Self::UI => rw.create(&arith::ExtUI { input, out, ..Default::default() }, before),
+            Self::F => rw.create(&arith::ExtF { input, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before),
+            Self::SI => rw.create(&arith::ExtSI { input, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before),
+            Self::UI => rw.create(&arith::ExtUI { input, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before),
         };
         rw.ssa().op(o).result(0)
     }

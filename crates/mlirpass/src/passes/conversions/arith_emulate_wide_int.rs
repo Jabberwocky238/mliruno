@@ -366,13 +366,15 @@ impl Emu<'_, '_, '_> {
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = i1_like(&self.ty(lhs));
-        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let o = self.rw.create_at(&arith::CmpI { predicate, lhs, rhs, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        let o = self.rw.create_at(&arith::Select { condition, true_value, false_value, result, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let o = self.rw.create_at(&arith::Select { condition, true_value, false_value, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -380,14 +382,14 @@ impl Emu<'_, '_, '_> {
         let result = self.ty(lhs);
         let at = self.at;
         let o = match k {
-            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result, ..Default::default() }, at),
-            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result, ..Default::default() }, at),
+            Bin::Add => self.rw.create_at(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Sub => self.rw.create_at(&arith::SubI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Mul => self.rw.create_at(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::And => self.rw.create_at(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Or => self.rw.create_at(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Xor => self.rw.create_at(&arith::XOrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Shl => self.rw.create_at(&arith::ShLI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
+            Bin::Shru => self.rw.create_at(&arith::ShRUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, at),
         };
         self.r(o)
     }
@@ -398,9 +400,9 @@ impl Emu<'_, '_, '_> {
             return input;
         }
         let o = if signed {
-            self.rw.create_at(&arith::ExtSI { input, out, ..Default::default() }, self.at)
+            self.rw.create_at(&arith::ExtSI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
         } else {
-            self.rw.create_at(&arith::ExtUI { input, out, ..Default::default() }, self.at)
+            self.rw.create_at(&arith::ExtUI { input, out: self.rw.ssa().interners().legacy_ty(&out), ..Default::default() }, self.at)
         };
         self.r(o)
     }
@@ -434,7 +436,9 @@ impl Emu<'_, '_, '_> {
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let o = self.rw.create_at(&arith::AddUIExtended { lhs: l0, rhs: r0, sum: t.clone(), overflow: i1_like(&t), ..Default::default() }, self.at);
+        let sum_ty = self.rw.ssa().interners().legacy_ty(&t);
+        let overflow_ty = self.rw.ssa().interners().legacy_ty(&i1_like(&t));
+        let o = self.rw.create_at(&arith::AddUIExtended { lhs: l0, rhs: r0, sum: sum_ty, overflow: overflow_ty, ..Default::default() }, self.at);
         let (sum, ov) = (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1));
         let ov = self.ext(false, ov, elem);
         let h0 = self.bin(Bin::Add, ov, l1);
@@ -448,7 +452,9 @@ impl Emu<'_, '_, '_> {
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let o = self.rw.create_at(&arith::SubUIExtended { lhs: l0, rhs: r0, diff: t.clone(), borrow: i1_like(&t), ..Default::default() }, self.at);
+        let diff_ty = self.rw.ssa().interners().legacy_ty(&t);
+        let borrow_ty = self.rw.ssa().interners().legacy_ty(&i1_like(&t));
+        let o = self.rw.create_at(&arith::SubUIExtended { lhs: l0, rhs: r0, diff: diff_ty, borrow: borrow_ty, ..Default::default() }, self.at);
         let (diff, b) = (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1));
         let b = self.ext(false, b, elem);
         let h0 = self.bin(Bin::Sub, l1, b);
@@ -461,7 +467,9 @@ impl Emu<'_, '_, '_> {
         let (l0, l1) = self.halves(l);
         let (r0, r1) = self.halves(r);
         let t = self.ty(l0);
-        let o = self.rw.create_at(&arith::MulUIExtended { lhs: l0, rhs: r0, low: t.clone(), high: t, ..Default::default() }, self.at);
+        let low_ty = self.rw.ssa().interners().legacy_ty(&t);
+        let high_ty = self.rw.ssa().interners().legacy_ty(&t);
+        let o = self.rw.create_at(&arith::MulUIExtended { lhs: l0, rhs: r0, low: low_ty, high: high_ty, ..Default::default() }, self.at);
         let (low, high) = (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1));
         let lh = self.bin(Bin::Mul, l0, r1);
         let hl = self.bin(Bin::Mul, l1, r0);
@@ -582,7 +590,8 @@ impl Emu<'_, '_, '_> {
         if signed {
             let zero = self.splat(&comp, 0);
             let sign = self.cmpi(CmpIPredicate::slt, extended, zero);
-            let o = self.rw.create_at(&arith::ExtSI { input: sign, out: comp, ..Default::default() }, self.at);
+            let out_ty = self.rw.ssa().interners().legacy_ty(&comp);
+            let o = self.rw.create_at(&arith::ExtSI { input: sign, out: out_ty, ..Default::default() }, self.at);
             let sv = self.r(o);
             Some(self.construct(&new, &[extended, sv]))
         } else {
@@ -600,7 +609,8 @@ impl Emu<'_, '_, '_> {
         if self.ty(e) == *out {
             return Some(e);
         }
-        let o = self.rw.create_at(&arith::TruncI { input: e, out: out.clone(), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let o = self.rw.create_at(&arith::TruncI { input: e, out: out_ty, ..Default::default() }, self.at);
         Some(self.r(o))
     }
 
@@ -612,14 +622,18 @@ impl Emu<'_, '_, '_> {
         let ht = self.ty(hi);
         let zero = self.splat(&ht, 0);
         let hi_zero = self.cmpi(CmpIPredicate::eq, hi, zero);
-        let lo_fp = self.rw.create_at(&arith::UIToFP { input: lo, out: out.clone(), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let lo_fp = self.rw.create_at(&arith::UIToFP { input: lo, out: out_ty, ..Default::default() }, self.at);
         let lo_fp = self.r(lo_fp);
-        let hi_fp = self.rw.create_at(&arith::UIToFP { input: hi, out: out.clone(), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let hi_fp = self.rw.create_at(&arith::UIToFP { input: hi, out: out_ty, ..Default::default() }, self.at);
         let hi_fp = self.r(hi_fp);
         let pow = self.float(out, 2f64.powi(self.w as i32));
-        let m = self.rw.create_at(&arith::MulF { lhs: hi_fp, rhs: pow, result: out.clone(), ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let m = self.rw.create_at(&arith::MulF { lhs: hi_fp, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let m = self.r(m);
-        let a = self.rw.create_at(&arith::AddF { lhs: lo_fp, rhs: m, result: out.clone(), ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let a = self.rw.create_at(&arith::AddF { lhs: lo_fp, rhs: m, result: result_ty, ..Default::default() }, self.at);
         let a = self.r(a);
         Some(self.select(hi_zero, lo_fp, a))
     }
@@ -630,7 +644,8 @@ impl Emu<'_, '_, '_> {
         let neg = self.subi(zero, input, old)?;
         let abs = self.sel(neg_c, neg, input, old)?;
         let abs_fp = self.uitofp(abs, old, out)?;
-        let n = self.rw.create_at(&arith::NegF { operand: abs_fp, result: out.clone(), ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&out);
+        let n = self.rw.create_at(&arith::NegF { operand: abs_fp, result: result_ty, ..Default::default() }, self.at);
         let n = self.r(n);
         Some(self.select(neg_c, n, abs_fp))
     }
@@ -643,13 +658,17 @@ impl Emu<'_, '_, '_> {
             None => int_ty(self.w),
         };
         let pow = self.float(&fp, 2f64.powi(self.w as i32));
-        let d = self.rw.create_at(&arith::DivF { lhs: input, rhs: pow, result: fp.clone(), ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&fp);
+        let d = self.rw.create_at(&arith::DivF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let d = self.r(d);
-        let hi = self.rw.create_at(&arith::FPToUI { input: d, out: half.clone(), ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&half);
+        let hi = self.rw.create_at(&arith::FPToUI { input: d, out: out_ty, ..Default::default() }, self.at);
         let hi = self.r(hi);
-        let rem = self.rw.create_at(&arith::RemF { lhs: input, rhs: pow, result: fp, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&fp);
+        let rem = self.rw.create_at(&arith::RemF { lhs: input, rhs: pow, result: result_ty, ..Default::default() }, self.at);
         let rem = self.r(rem);
-        let lo = self.rw.create_at(&arith::FPToUI { input: rem, out: half, ..Default::default() }, self.at);
+        let out_ty = self.rw.ssa().interners().legacy_ty(&half);
+        let lo = self.rw.create_at(&arith::FPToUI { input: rem, out: out_ty, ..Default::default() }, self.at);
         let lo = self.r(lo);
         let hi = self.append_x1(hi);
         let lo = self.append_x1(lo);
@@ -662,9 +681,11 @@ impl Emu<'_, '_, '_> {
         let zero = self.float(&fp, 0.0);
         let zero_int = self.wide_zero(old)?;
         let result = i1_like(&fp);
-        let neg = self.rw.create_at(&arith::CmpF { predicate: CmpFPredicate::olt, lhs: input, rhs: zero, result, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let neg = self.rw.create_at(&arith::CmpF { predicate: CmpFPredicate::olt, lhs: input, rhs: zero, result: result_ty, ..Default::default() }, self.at);
         let neg = self.r(neg);
-        let n = self.rw.create_at(&arith::NegF { operand: input, result: fp, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&fp);
+        let n = self.rw.create_at(&arith::NegF { operand: input, result: result_ty, ..Default::default() }, self.at);
         let n = self.r(n);
         let abs = self.select(neg, n, input);
         let res = self.fptoui(abs, old)?;
@@ -772,9 +793,9 @@ impl Emu<'_, '_, '_> {
                 let e = self.slice(a[0], 0);
                 let e = self.drop_x1(e);
                 let n = if unsigned {
-                    self.rw.create_at(&arith::IndexCastUI { input: e, out: res, ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCastUI { input: e, out: self.rw.ssa().interners().legacy_ty(&res), ..Default::default() }, self.at)
                 } else {
-                    self.rw.create_at(&arith::IndexCast { input: e, out: res, ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCast { input: e, out: self.rw.ssa().interners().legacy_ty(&res), ..Default::default() }, self.at)
                 };
                 self.r(n)
             } else if matches!(in_ty.element_type(), Type::Index) {
@@ -784,9 +805,9 @@ impl Emu<'_, '_, '_> {
                     None => int_ty(self.w),
                 };
                 let n = if unsigned {
-                    self.rw.create_at(&arith::IndexCastUI { input: a[0], out: narrow, ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCastUI { input: a[0], out: self.rw.ssa().interners().legacy_ty(&narrow), ..Default::default() }, self.at)
                 } else {
-                    self.rw.create_at(&arith::IndexCast { input: a[0], out: narrow, ..Default::default() }, self.at)
+                    self.rw.create_at(&arith::IndexCast { input: a[0], out: self.rw.ssa().interners().legacy_ty(&narrow), ..Default::default() }, self.at)
                 };
                 let n = self.r(n);
                 self.extend(!unsigned, n, &res)?

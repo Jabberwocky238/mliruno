@@ -8,6 +8,6 @@ use super::*;
 pub struct AddUIExtended {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub sum: Type<'static>,
-    pub overflow: Type<'static>,
+    pub sum: Ty,
+    pub overflow: Ty,
 }

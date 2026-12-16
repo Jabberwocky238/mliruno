@@ -148,7 +148,7 @@ impl<'a> B<'_, '_, 'a> {
     }
 
     fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.value(&arith::CmpI { predicate, lhs, rhs, result: Type::I1, ..Default::default() })
+        self.value(&arith::CmpI { predicate, lhs, rhs, result: Ty::I1, ..Default::default() })
     }
 
     fn block(&mut self, r: mlircontext::RegionId, args: &[Type<'static>]) -> (BlockId, Vec<ValueId>) {
@@ -216,7 +216,8 @@ fn ipowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: BlockId, t: &Ty
     let b_is_zero = b.cmp(eq, base, zero);
     let (then2, _) = b.block(r, &[]);
     b.at = At::End(then2);
-    let div = b.value(&arith::DivSI { lhs: one, rhs: zero, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let div = b.value(&arith::DivSI { lhs: one, rhs: zero, result: result_ty, ..Default::default() });
     b.ret(div);
     let (fall2, _) = b.block(r, &[]);
     b.at = At::End(neg_b);
@@ -233,7 +234,8 @@ fn ipowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: BlockId, t: &Ty
     let b_is_minus_one = b.cmp(eq, base, minus_one);
     let (odd_b, _) = b.block(r, &[]);
     b.at = At::End(odd_b);
-    let and = b.value(&arith::AndI { lhs: pow, rhs: one, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let and = b.value(&arith::AndI { lhs: pow, rhs: one, result: result_ty, ..Default::default() });
     let p_is_odd = b.cmp(ne, and, zero);
     let (then4, _) = b.block(r, &[]);
     b.at = At::End(then4);
@@ -255,18 +257,21 @@ fn ipowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: BlockId, t: &Ty
     b.cond_br(p_is_neg, neg_b, vec![], header, vec![one, base, pow]);
     let (res, bs, pw) = (hargs[0], hargs[1], hargs[2]);
     b.at = At::End(header);
-    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
     let odd = b.cmp(ne, and, zero);
     let (then6, _) = b.block(r, &[]);
     b.at = At::End(then6);
-    let mul = b.value(&arith::MulI { lhs: res, rhs: bs, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let mul = b.value(&arith::MulI { lhs: res, rhs: bs, result: result_ty, ..Default::default() });
     let (fall6, fargs) = b.block(r, core::slice::from_ref(t));
     b.br(fall6, vec![mul]);
     b.at = At::End(header);
     b.cond_br(odd, then6, vec![], fall6, vec![res]);
     let new_res = fargs[0];
     b.at = At::End(fall6);
-    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
     let done = b.cmp(eq, new_pow, zero);
     let (then7, _) = b.block(r, &[]);
     b.at = At::End(then7);
@@ -275,7 +280,8 @@ fn ipowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: BlockId, t: &Ty
     b.at = At::End(fall6);
     b.cond_br(done, then7, vec![], fall7, vec![]);
     b.at = At::End(fall7);
-    let new_base = b.value(&arith::MulI { lhs: bs, rhs: bs, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let new_base = b.value(&arith::MulI { lhs: bs, rhs: bs, result: result_ty, ..Default::default() });
     b.br(header, vec![new_res, new_base, new_pow]);
 }
 
@@ -305,29 +311,36 @@ fn fpowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: &Type<'static>, pt
     b.at = At::End(fall1);
     let p_is_neg = b.cmp(sle, pow, zero);
     let p_is_min = b.cmp(eq, pow, min);
-    let neg_p = b.value(&arith::SubI { lhs: zero, rhs: pow, result: pt.clone(), ..Default::default() });
-    let p_init = b.value(&arith::Select { condition: p_is_neg, true_value: neg_p, false_value: pow, result: pt.clone(), ..Default::default() });
-    let p_init = b.value(&arith::Select { condition: p_is_min, true_value: max, false_value: p_init, result: pt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&pt);
+    let neg_p = b.value(&arith::SubI { lhs: zero, rhs: pow, result: result_ty, ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&pt);
+    let p_init = b.value(&arith::Select { condition: p_is_neg, true_value: neg_p, false_value: pow, result: result_ty, ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&pt);
+    let p_init = b.value(&arith::Select { condition: p_is_min, true_value: max, false_value: p_init, result: result_ty, ..Default::default() });
     let (header, hargs) = b.block(r, &[bt.clone(), bt.clone(), pt.clone()]);
     b.br(header, vec![one_b, base, p_init]);
     let (res, bs, pw) = (hargs[0], hargs[1], hargs[2]);
     b.at = At::End(header);
-    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: pt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&pt);
+    let and = b.value(&arith::AndI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
     let odd = b.cmp(ne, and, zero);
     let (then2, _) = b.block(r, &[]);
     b.at = At::End(then2);
-    let mul = b.value(&arith::MulF { lhs: res, rhs: bs, result: bt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&bt);
+    let mul = b.value(&arith::MulF { lhs: res, rhs: bs, result: result_ty, ..Default::default() });
     let (fall2, fargs) = b.block(r, core::slice::from_ref(bt));
     b.br(fall2, vec![mul]);
     b.at = At::End(header);
     b.cond_br(odd, then2, vec![], fall2, vec![res]);
     let new_res = fargs[0];
     b.at = At::End(fall2);
-    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: pt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&pt);
+    let new_pow = b.value(&arith::ShRUI { lhs: pw, rhs: one, result: result_ty, ..Default::default() });
     let done = b.cmp(eq, new_pow, zero);
     let (fall3, _) = b.block(r, &[]);
     b.at = At::End(fall3);
-    let new_base = b.value(&arith::MulF { lhs: bs, rhs: bs, result: bt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&bt);
+    let new_base = b.value(&arith::MulF { lhs: bs, rhs: bs, result: result_ty, ..Default::default() });
     b.br(header, vec![new_res, new_base, new_pow]);
     let (exit, eargs) = b.block(r, core::slice::from_ref(bt));
     b.at = At::End(fall2);
@@ -338,7 +351,8 @@ fn fpowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: &Type<'static>, pt
     b.at = At::End(exit);
     b.cond_br(p_is_min, then4, vec![], fall4, vec![res2]);
     b.at = At::End(then4);
-    let m = b.value(&arith::MulF { lhs: res2, rhs: base, result: bt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&bt);
+    let m = b.value(&arith::MulF { lhs: res2, rhs: base, result: result_ty, ..Default::default() });
     b.br(fall4, vec![m]);
     let res3 = f4args[0];
     let (then5, _) = b.block(r, &[]);
@@ -346,7 +360,8 @@ fn fpowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: &Type<'static>, pt
     b.at = At::End(fall4);
     b.cond_br(p_is_neg, then5, vec![], ret_b, vec![res3]);
     b.at = At::End(then5);
-    let d = b.value(&arith::DivF { lhs: one_b, rhs: res3, result: bt.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&bt);
+    let d = b.value(&arith::DivF { lhs: one_b, rhs: res3, result: result_ty, ..Default::default() });
     b.br(ret_b, vec![d]);
     b.at = At::End(ret_b);
     b.ret(rargs[0]);
@@ -387,8 +402,10 @@ fn ctlz(b: &mut B<'_, '_, '_>, t: &Type<'static>, arg: ValueId) {
     b.op(&scf::YieldOp { results: vec![a, cnt], ..Default::default() });
     let (eb, _) = b.block(ir[1], &[]);
     b.at = At::End(eb);
-    let n_next = b.value(&arith::AddI { lhs: cnt, rhs: one, result: t.clone(), ..Default::default() });
-    let a_next = b.value(&arith::ShLI { lhs: a, rhs: one, result: t.clone(), ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let n_next = b.value(&arith::AddI { lhs: cnt, rhs: one, result: result_ty, ..Default::default() });
+    let result_ty = b.rw.ssa().interners().legacy_ty(&t);
+    let a_next = b.value(&arith::ShLI { lhs: a, rhs: one, result: result_ty, ..Default::default() });
     b.op(&scf::YieldOp { results: vec![a_next, n_next], ..Default::default() });
     b.at = At::End(body);
     let ir_res = b.rw.ssa().op(inner).results().to_vec();

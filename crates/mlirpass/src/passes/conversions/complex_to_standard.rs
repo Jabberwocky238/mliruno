@@ -179,37 +179,37 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::AddF { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::AddF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn subf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::SubF { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::SubF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn mulf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MulF { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::MulF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn divf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::DivF { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::DivF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn negf(&mut self, operand: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(operand);
-        self.v(&arith::NegF { operand, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::NegF { operand, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn maxf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MaximumF { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::MaximumF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn minf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
         let result = self.ty(lhs);
-        self.v(&arith::MinimumF { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
+        self.v(&arith::MinimumF { lhs, rhs, fastmath: fm.0.clone(), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId, fm: &Fm) -> ValueId {
@@ -278,24 +278,24 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn cmpf(&mut self, predicate: CmpFPredicate, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
-        self.v(&arith::CmpF { predicate, lhs, rhs, fastmath: fm.0.clone(), result: Type::I1, ..Default::default() })
+        self.v(&arith::CmpF { predicate, lhs, rhs, fastmath: fm.0.clone(), result: Ty::I1, ..Default::default() })
     }
 
     fn andi(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.v(&arith::AndI { lhs, rhs, result: Type::I1, ..Default::default() })
+        self.v(&arith::AndI { lhs, rhs, result: Ty::I1, ..Default::default() })
     }
 
     fn ori(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.v(&arith::OrI { lhs, rhs, result: Type::I1, ..Default::default() })
+        self.v(&arith::OrI { lhs, rhs, result: Ty::I1, ..Default::default() })
     }
 
     fn xori(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.v(&arith::XOrI { lhs, rhs, result: Type::I1, ..Default::default() })
+        self.v(&arith::XOrI { lhs, rhs, result: Ty::I1, ..Default::default() })
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId) -> ValueId {
         let result = self.ty(true_value);
-        self.v(&arith::Select { condition, true_value, false_value, result, ..Default::default() })
+        self.v(&arith::Select { condition, true_value, false_value, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() })
     }
 
     // complex 的 op（之后接着转换）
@@ -1105,7 +1105,7 @@ impl<'a> Rule<'a> for Powi {
         let ty = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let out = e.ety.clone();
-        let exponent = e.v(&arith::SIToFP { input: r.rhs, out, ..Default::default() });
+        let exponent = e.v(&arith::SIToFP { input: r.rhs, out: e.rw.ssa().interners().legacy_ty(&out), ..Default::default() });
         let zero = e.cst(0.0);
         let complex_exponent = e.create(&ty, exponent, zero);
         let res_ty = e.h(&ty);

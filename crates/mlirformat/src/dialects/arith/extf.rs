@@ -10,5 +10,5 @@ pub struct ExtF {
     pub input: ValueId,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'static>>,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

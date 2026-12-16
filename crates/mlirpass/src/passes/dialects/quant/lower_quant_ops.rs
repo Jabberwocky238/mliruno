@@ -136,7 +136,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     fn int_to_float(&mut self, v: ValueId, to: Type<'static>, signed: bool) -> ValueId {
-        if signed { self.val(&arith::SIToFP { input: v, out: to, ..Default::default() }) } else { self.val(&arith::UIToFP { input: v, out: to, ..Default::default() }) }
+        if signed { self.val(&arith::SIToFP { input: v, out: self.rw.ssa().interners().legacy_ty(&to), ..Default::default() }) } else { self.val(&arith::UIToFP { input: v, out: self.rw.ssa().interners().legacy_ty(&to), ..Default::default() }) }
     }
 
     fn is_zero(&self, v: ValueId) -> bool {
@@ -149,35 +149,35 @@ impl<'a> Lower<'_, '_, 'a> {
         let scale = self.splat(scale, &in_ty, sizes);
         let scale_ty = self.ty(scale);
         if self.quantize {
-            let scaled = self.val(&arith::DivF { lhs: input, rhs: scale, result: in_ty.clone(), ..Default::default() });
+            let scaled = self.val(&arith::DivF { lhs: input, rhs: scale, result: self.rw.ssa().interners().legacy_ty(&in_ty), ..Default::default() });
             let mut stored = scaled;
             if !self.is_zero(zero) {
                 let z = self.splat(zero, &in_ty, sizes);
                 let z = self.int_to_float(z, scale_ty.clone(), q.signed);
-                stored = self.val(&arith::AddF { lhs: scaled, rhs: z, result: in_ty.clone(), ..Default::default() });
+                stored = self.val(&arith::AddF { lhs: scaled, rhs: z, result: self.rw.ssa().interners().legacy_ty(&in_ty), ..Default::default() });
             }
             let st = with_elem(&in_ty, &q.storage());
-            let int = if q.signed { self.val(&arith::FPToSI { input: stored, out: st.clone(), ..Default::default() }) } else { self.val(&arith::FPToUI { input: stored, out: st.clone(), ..Default::default() }) };
+            let int = if q.signed { self.val(&arith::FPToSI { input: stored, out: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() }) } else { self.val(&arith::FPToUI { input: stored, out: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() }) };
             let Some((lo, hi)) = q.bounds else { return int };
             let lo = self.constant(Attribute::of_int(i128::from(lo), q.storage()), q.storage());
             let hi = self.constant(Attribute::of_int(i128::from(hi), q.storage()), q.storage());
             let lo = self.splat(lo, &st, sizes);
             let hi = self.splat(hi, &st, sizes);
             return if q.signed {
-                let m = self.val(&arith::MaxSI { lhs: int, rhs: lo, result: st.clone(), ..Default::default() });
-                self.val(&arith::MinSI { lhs: m, rhs: hi, result: st, ..Default::default() })
+                let m = self.val(&arith::MaxSI { lhs: int, rhs: lo, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+                self.val(&arith::MinSI { lhs: m, rhs: hi, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() })
             } else {
-                let m = self.val(&arith::MaxUI { lhs: int, rhs: lo, result: st.clone(), ..Default::default() });
-                self.val(&arith::MinUI { lhs: m, rhs: hi, result: st, ..Default::default() })
+                let m = self.val(&arith::MaxUI { lhs: int, rhs: lo, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() });
+                self.val(&arith::MinUI { lhs: m, rhs: hi, result: self.rw.ssa().interners().legacy_ty(&st), ..Default::default() })
             };
         }
         let mut r = self.int_to_float(input, scale_ty.clone(), q.signed);
         if !self.is_zero(zero) {
             let z = self.splat(zero, &in_ty, sizes);
             let z = self.int_to_float(z, scale_ty.clone(), q.signed);
-            r = self.val(&arith::SubF { lhs: r, rhs: z, result: scale_ty.clone(), ..Default::default() });
+            r = self.val(&arith::SubF { lhs: r, rhs: z, result: self.rw.ssa().interners().legacy_ty(&scale_ty), ..Default::default() });
         }
-        self.val(&arith::MulF { lhs: r, rhs: scale, result: scale_ty, ..Default::default() })
+        self.val(&arith::MulF { lhs: r, rhs: scale, result: self.rw.ssa().interners().legacy_ty(&scale_ty), ..Default::default() })
     }
 
     /// 无秩张量摊平：`axis` 为 `Some((轴, 长))` 时摊成 `?x长x?`，否则摊成一维；返回摊平后的值与原形状

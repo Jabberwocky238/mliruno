@@ -704,7 +704,7 @@ impl<'a> Rule<'a> for CmpIRule {
         let arith_ty = with_signedness(&ty, unsigned);
         let l = adapt(rw, l, &arith_ty, op);
         let rh = adapt(rw, rh, &arith_ty, op);
-        Cast::replace_with(rw, op, &emitc::CmpOp { predicate, lhs: l, rhs: rh, result: rw.ssa().interners().legacy_ty(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::CmpOp { predicate, lhs: l, rhs: rh, result: r.result, ..Default::default() })
     }
 }
 
