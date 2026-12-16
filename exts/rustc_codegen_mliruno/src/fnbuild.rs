@@ -2626,7 +2626,8 @@ or rax, rdx"), ty: None },
                 let (a, b) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
-                if self.neon_intr {
+                // 选指令只认 umaxp（8a69afb67）；smaxp / uminp / sminp 照旧展开
+                if self.neon_intr && name.starts_with("aarch64.neon.umaxp.") {
                     self.neon_call(&name, n, t, a, b, daddr);
                     return Ok(());
                 }
