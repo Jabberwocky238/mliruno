@@ -2026,7 +2026,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：后端选指令一批（43，d55e9a3fc，8 个文件：三个后端 const_int → int_at(i64).signed()、const_wide → int_at(i128).signed()；select wide u128 → int_at(i128)；GEP raw_constant_indices 与 case_values → dense_ints；parse_int 收为 llvm_lower 私有；U2 54 → 46、U3a 6 → 1、U3b 11 → 6、U3c 7 → 6）。剩余 U3：浮点 literal_bits 三处（f32 舍入路径需核对，等 5b）、index_to_llvm 截断改写、switch_table literal、complex / linalg_morph 浮点、case_values dense 原文（第 4 步再定白名单）。
   - 完成：第 3 步（一）（43，0efd7ca45，113 个文件：新增 Attribute::ints() 合并 int_values / dense_values，任一元素读不出整体 None（顺带修 T44）；int_value 按语义改 as_i64 / int_at(i128) / int_at(Type::int(w))；删 linalg broadcast / transpose 自带的 dense_values 小工具；旧接口暂留；U3e 242 → 6（口径排除选指令自己的 self.int_value）。剩：llvm_to_x86/ctrl.rs 3 处（73 S3b 顺手）、mma_sync.rs / shape/const_size.rs（6e0c4d 批次后）、types.rs 的 int() 定义）。
   - 完成：第 3 步（二）（43，9dc23c3bd，17 个文件：外部 20 处 Attribute::int() 迁到 as_i64 / as_bool；U3e → 3）。
-  - 进行中：第 3 步收尾：删 int_value / int_values / dense_values，int() 收为私有（等 mma_sync、const_size 落地）。
+  - 完成：第 3 步收尾（43，94c7b04f3，4 个文件：删 int_value / int_values / dense_values；Attribute::int() 收为 mlircontext 私有的 Option<i128>，只给 as_bool / as_i64 用；mma_sync、shape.const_size 迁完；U3e 3 → 0，全仓库含 src/、mlirtarget、rustc 后端无剩余调用）。第 3 步 = 0efd7ca45 + 9dc23c3bd + 94c7b04f3。Attribute 读整数接口收敛为 int_at / int_own / as_i64 / as_bool + 数组 ints / dense_ints。
+  - 下一步：T43 第 4 步（Attribute 存数值、删字面量字段，U5 → 0）——43 先做 op 宏瘦身的 mem_access，再回来。
 - **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容已定（无锁 CAS 表链、顺序 id、不拷贝），S0 按此修改中。
   - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
   - 完成：S0 改版（6e0c4d，55d498755：表链无锁驻留表、CAS 扩容不搬旧项、允许空洞、帮助式封存、无等待循环；mlircontext 单测 debug / release 各 7/7 过，含 concurrent_one_id_per_value、grows_without_moving，统筹跑）。
