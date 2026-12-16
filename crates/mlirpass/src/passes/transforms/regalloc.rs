@@ -247,8 +247,8 @@ pub(super) trait Isa {
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
 
     /// `op` 除了常量（[`MachineOp::remat`]）之外也能在别处原样重算：不读寄存器，或只读同一条重算链上的值、永不改变的
-    /// 寄存器（零寄存器）。aarch64：`adrp`、`add :lo12:sym`（读 `adrp`）、`orr` 立即数读零寄存器（试验开关
-    /// `MLIRUNO_EXP_REMATRELOAD`，见 [`Func::remat_chain`]）
+    /// 寄存器（零寄存器）。aarch64：`adrp`、`add :lo12:sym`（读 `adrp`）、`orr` 立即数读零寄存器（读回溢出值时重算，见
+    /// [`Func::remat_chain`]）
     fn remat_op(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> bool {
         false
     }
@@ -487,9 +487,6 @@ pub(super) struct Exp {
     arg_redirect: bool,
     /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
     remat_pred: bool,
-    /// `MLIRUNO_EXP_REMATRELOAD`：读回溢出的可重算值（常量、表地址：一两条不访存的指令，[`Func::remat_chain`]）时在用处
-    /// 重算、不读栈槽（deflate decompress_fast 里 adrp 表地址溢出进栈、环里每圈读回）
-    remat: bool,
     /// `MLIRUNO_EXP_REMATLOOP2`：REMATLOOP 不要求循环前已经过调用——没有调用的函数里，"基址 + 常量"在不含调用的循环外也
     /// 算一次（只在环里活），不从入口一直活到环里（deflate decompress_fast 的 x19 + 0x200 / 0xa00 两个表基址溢出进栈）
     remat_loop2: bool,
@@ -515,7 +512,6 @@ impl Exp {
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
-            remat: on("MLIRUNO_EXP_REMATRELOAD"),
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
@@ -1510,7 +1506,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 可重算的值 `d`（结果）的重算链（定义次序，最后是 `d`）：每条都是常量（[`MachineOp::remat`]）或 [`Isa::remat_op`]，
-    /// 读的值要么在链上，要么由 [`Isa::remat_op`] 担保（零寄存器）；至多两条（再长的重算代价比读一次栈槽大）
+    /// 读的值要么在链上，要么由 [`Isa::remat_op`] 担保（零寄存器）；至多四条（aarch64 的 64 位立即数 movz + 3 movk，同 LLVM
+    /// `MOVi64imm` 整个可重新物化；再长的重算代价比读一次栈槽大）
     fn remat_chain(&self, d: OpId) -> Option<Vec<OpId>> {
         let roles = self.isa.roles();
         let ssa = self.ssa();
@@ -1530,7 +1527,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     _ => return None,
                 }
             }
-            if chain.len() > 2 {
+            if chain.len() > 4 {
                 return None;
             }
         }
@@ -2709,7 +2706,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     _ => Some(v),
                 });
                 let v = widest.ok_or_else(|| format!("栈槽 {s} 里没有值"))?;
-                let remat = if self.exp.remat && held.vregs.len() == 1
+                // 读回可重算的值（常量、表地址：几条不访存的指令，[`Func::remat_chain`]）时在用处重算、不读栈槽（同 LLVM
+                // InlineSpiller::reMaterializeFor；x86 div32_const 的魔数 movabs、deflate decompress_fast 的 adrp 表地址溢出进栈、
+                // 环里每圈读回）
+                let remat = if held.vregs.len() == 1
                     && let Some(d) = self.ssa().value(v).defining_op()
                 {
                     self.remat_into(c, d, n)
