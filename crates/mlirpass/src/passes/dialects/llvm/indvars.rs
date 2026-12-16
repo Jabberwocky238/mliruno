@@ -386,37 +386,6 @@ fn unsigned(p: ICmpPredicate) -> ICmpPredicate {
     }
 }
 
-/// 两边交换后的谓词
-fn swapped(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Slt => ICmpPredicate::Sgt,
-        ICmpPredicate::Sle => ICmpPredicate::Sge,
-        ICmpPredicate::Sgt => ICmpPredicate::Slt,
-        ICmpPredicate::Sge => ICmpPredicate::Sle,
-        ICmpPredicate::Ult => ICmpPredicate::Ugt,
-        ICmpPredicate::Ule => ICmpPredicate::Uge,
-        ICmpPredicate::Ugt => ICmpPredicate::Ult,
-        ICmpPredicate::Uge => ICmpPredicate::Ule,
-        p => p,
-    }
-}
-
-/// 取反后的谓词
-fn inverse(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Eq => ICmpPredicate::Ne,
-        ICmpPredicate::Ne => ICmpPredicate::Eq,
-        ICmpPredicate::Slt => ICmpPredicate::Sge,
-        ICmpPredicate::Sle => ICmpPredicate::Sgt,
-        ICmpPredicate::Sgt => ICmpPredicate::Sle,
-        ICmpPredicate::Sge => ICmpPredicate::Slt,
-        ICmpPredicate::Ult => ICmpPredicate::Uge,
-        ICmpPredicate::Ule => ICmpPredicate::Ugt,
-        ICmpPredicate::Ugt => ICmpPredicate::Ule,
-        ICmpPredicate::Uge => ICmpPredicate::Ult,
-    }
-}
-
 /// `a p b` 由范围定得出时的结果
 fn decide(p: ICmpPredicate, a: Range, b: Range, w: u32) -> Option<bool> {
     let p = if a.nonneg(w) && b.nonneg(w) { unsigned(p) } else { p };
@@ -528,7 +497,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
         let (p, sum, x) = if self.is_add_of(lhs, rhs) {
             (p, lhs, rhs)
         } else if self.is_add_of(rhs, lhs) {
-            (swapped(p), rhs, lhs)
+            (p.swapped(), rhs, lhs)
         } else {
             return None;
         };
@@ -578,11 +547,11 @@ impl<'s, 'a> Ranges<'s, 'a> {
             let (p, other) = if cmp.lhs == x && cmp.rhs != x {
                 (cmp.predicate, cmp.rhs)
             } else if cmp.rhs == x && cmp.lhs != x {
-                (swapped(cmp.predicate), cmp.lhs)
+                (cmp.predicate.swapped(), cmp.lhs)
             } else {
                 continue;
             };
-            let p = if holds { p } else { inverse(p) };
+            let p = if holds { p } else { p.inverse() };
             let o = self.range(other, l, DEPTH - 1)?;
             // 步长 1 一路往上：`next != K`、开始时不超过 K - 1，就到不了 K 以上
             if p == ICmpPredicate::Ne && x == next && c == 1 && o.lo == o.hi && init.hi < o.lo {
@@ -696,12 +665,12 @@ impl<'s, 'a> Ranges<'s, 'a> {
                 let (p, other) = if c.lhs == v && c.rhs != v {
                     (c.predicate, c.rhs)
                 } else if c.rhs == v && c.lhs != v {
-                    (swapped(c.predicate), c.lhs)
+                    (c.predicate.swapped(), c.lhs)
                 } else {
                     d = self.cfg.idom(x);
                     continue;
                 };
-                let p = if holds { p } else { inverse(p) };
+                let p = if holds { p } else { p.inverse() };
                 let o = if depth == 0 { self.ssa.const_u64(other).map_or(Range::full(w), Range::one) } else { self.range(other, x, depth - 1)? };
                 r = narrow(r, p, o, w)?;
             }

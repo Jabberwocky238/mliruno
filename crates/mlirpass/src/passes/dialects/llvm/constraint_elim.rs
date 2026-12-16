@@ -476,25 +476,10 @@ fn as_rows(pred: ICmpPredicate, a: &Lin, b: &Lin) -> Option<Vec<Row>> {
     })
 }
 
-fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
-    Some(match p {
-        ICmpPredicate::Ult => ICmpPredicate::Uge,
-        ICmpPredicate::Ule => ICmpPredicate::Ugt,
-        ICmpPredicate::Ugt => ICmpPredicate::Ule,
-        ICmpPredicate::Uge => ICmpPredicate::Ult,
-        ICmpPredicate::Eq => ICmpPredicate::Ne,
-        ICmpPredicate::Ne => ICmpPredicate::Eq,
-        ICmpPredicate::Slt => ICmpPredicate::Sge,
-        ICmpPredicate::Sle => ICmpPredicate::Sgt,
-        ICmpPredicate::Sgt => ICmpPredicate::Sle,
-        ICmpPredicate::Sge => ICmpPredicate::Slt,
-    })
-}
-
 /// 一个比较成立时得到的事实；分解要的前提另外交回。最后一项是前几行是比较本身（判定时要证的；其余是分解附带、
 /// 无条件成立的事实）
 fn fact_rows(fl: Flags, ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
-    let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
+    let pred = if holds { cmp.predicate } else { cmp.predicate.inverse() };
     // 区间判断 `(x - c) <u K`（c、K 是常量，c + K 不超过值域）：成立时 c ≤ x ≤ c + K - 1，不需要"不回绕"的前提——x < c 时
     // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）
     if matches!(pred, ICmpPredicate::Ult | ICmpPredicate::Ule)

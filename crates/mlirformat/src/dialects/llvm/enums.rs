@@ -187,6 +187,38 @@ impl ICmpPredicate {
             Self::Uge => a >= b,
         }
     }
+
+    /// 取反的谓词：`!(a p b)` = `a p' b`
+    pub const fn inverse(self) -> Self {
+        match self {
+            Self::Eq => Self::Ne,
+            Self::Ne => Self::Eq,
+            Self::Slt => Self::Sge,
+            Self::Sge => Self::Slt,
+            Self::Sle => Self::Sgt,
+            Self::Sgt => Self::Sle,
+            Self::Ult => Self::Uge,
+            Self::Uge => Self::Ult,
+            Self::Ule => Self::Ugt,
+            Self::Ugt => Self::Ule,
+        }
+    }
+
+    /// 两边对调后的谓词：`a p b` = `b p' a`
+    pub const fn swapped(self) -> Self {
+        match self {
+            Self::Eq => Self::Eq,
+            Self::Ne => Self::Ne,
+            Self::Slt => Self::Sgt,
+            Self::Sgt => Self::Slt,
+            Self::Sle => Self::Sge,
+            Self::Sge => Self::Sle,
+            Self::Ult => Self::Ugt,
+            Self::Ugt => Self::Ult,
+            Self::Ule => Self::Uge,
+            Self::Uge => Self::Ule,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]

@@ -867,37 +867,6 @@ impl<'a> Rule<'a> for SplatOfExtract {
     }
 }
 
-/// 两边对调后的谓词（a p b = b p' a）
-fn swap_pred(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Ult => ICmpPredicate::Ugt,
-        ICmpPredicate::Ugt => ICmpPredicate::Ult,
-        ICmpPredicate::Ule => ICmpPredicate::Uge,
-        ICmpPredicate::Uge => ICmpPredicate::Ule,
-        ICmpPredicate::Slt => ICmpPredicate::Sgt,
-        ICmpPredicate::Sgt => ICmpPredicate::Slt,
-        ICmpPredicate::Sle => ICmpPredicate::Sge,
-        ICmpPredicate::Sge => ICmpPredicate::Sle,
-        x => x,
-    }
-}
-
-/// 取反的谓词（!(a p b) = a p' b）
-fn invert_pred(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Eq => ICmpPredicate::Ne,
-        ICmpPredicate::Ne => ICmpPredicate::Eq,
-        ICmpPredicate::Ult => ICmpPredicate::Uge,
-        ICmpPredicate::Uge => ICmpPredicate::Ult,
-        ICmpPredicate::Ule => ICmpPredicate::Ugt,
-        ICmpPredicate::Ugt => ICmpPredicate::Ule,
-        ICmpPredicate::Slt => ICmpPredicate::Sge,
-        ICmpPredicate::Sge => ICmpPredicate::Slt,
-        ICmpPredicate::Sle => ICmpPredicate::Sgt,
-        ICmpPredicate::Sgt => ICmpPredicate::Sle,
-    }
-}
-
 /// llvm.or
 struct Or {
     x: Exp,
@@ -1020,7 +989,7 @@ impl<'a> Rule<'a> for Xor {
                 && let Some(c) = ssa.op(def).get::<llvm::ICmpOp>()
                 && ssa.value(r.lhs).uses().len() == 1
             {
-                let flipped = llvm::ICmpOp { predicate: inverse(c.predicate), ..c };
+                let flipped = llvm::ICmpOp { predicate: c.predicate.inverse(), ..c };
                 return rw.replace_with(op, &flipped);
             }
         }
@@ -1296,37 +1265,6 @@ impl<'a> Rule<'a> for SRem {
 
     fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         binary(rw, op, Bin::SRem, r.lhs, r.rhs, &r.res)
-    }
-}
-
-/// 谓词取反（`!(a p b)`）
-const fn inverse(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Eq => ICmpPredicate::Ne,
-        ICmpPredicate::Ne => ICmpPredicate::Eq,
-        ICmpPredicate::Slt => ICmpPredicate::Sge,
-        ICmpPredicate::Sge => ICmpPredicate::Slt,
-        ICmpPredicate::Sle => ICmpPredicate::Sgt,
-        ICmpPredicate::Sgt => ICmpPredicate::Sle,
-        ICmpPredicate::Ult => ICmpPredicate::Uge,
-        ICmpPredicate::Uge => ICmpPredicate::Ult,
-        ICmpPredicate::Ule => ICmpPredicate::Ugt,
-        ICmpPredicate::Ugt => ICmpPredicate::Ule,
-    }
-}
-
-/// 两边对调后的谓词（`a p b` = `b p' a`）
-const fn swapped(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Slt => ICmpPredicate::Sgt,
-        ICmpPredicate::Sgt => ICmpPredicate::Slt,
-        ICmpPredicate::Sle => ICmpPredicate::Sge,
-        ICmpPredicate::Sge => ICmpPredicate::Sle,
-        ICmpPredicate::Ult => ICmpPredicate::Ugt,
-        ICmpPredicate::Ugt => ICmpPredicate::Ult,
-        ICmpPredicate::Ule => ICmpPredicate::Uge,
-        ICmpPredicate::Uge => ICmpPredicate::Ule,
-        p => p,
     }
 }
 
@@ -1619,7 +1557,7 @@ impl<'a> Rule<'a> for ICmpConstToRhs {
         }
         let (ca, _cb) = (rw.ssa().const_u64(r.lhs), rw.ssa().const_u64(r.rhs));
         if ca.is_some() {
-            let new = llvm::ICmpOp { lhs: r.rhs, rhs: r.lhs, predicate: swapped(r.predicate), ..r.clone() };
+            let new = llvm::ICmpOp { lhs: r.rhs, rhs: r.lhs, predicate: r.predicate.swapped(), ..r.clone() };
             return rw.update(op, &new);
         }
         false
@@ -1654,7 +1592,7 @@ impl<'a> Rule<'a> for ICmpSelectSplit {
                 // 假臂已知：结果 = c ? (A op C) : a；a 为真 → !c || cmp_A，a 为假 → c && cmp_A
                 let other = if true_known { sel.false_value } else { sel.true_value };
                 let negate = true_known != a;
-                let pred = if negate { invert_pred(c.predicate) } else { c.predicate };
+                let pred = if negate { c.predicate.inverse() } else { c.predicate };
                 let cc = rw.create_value(&llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: pred, res: Type::int(1), ..Default::default() }, op);
                 let cmp = rw.create_value(&llvm::ICmpOp { lhs: other, rhs: r.rhs, predicate: r.predicate, res: Type::int(1), ..Default::default() }, op);
                 if a {
@@ -2250,13 +2188,13 @@ fn edge_bounds(ssa: &SsaCfg<'_>, mut from: mlircontext::BlockId, mut to: mlircon
                 }
             } else if ic.rhs == v {
                 match ssa.const_u64(ic.lhs) {
-                    Some(k) => (swap_pred(ic.predicate), k),
+                    Some(k) => (ic.predicate.swapped(), k),
                     None => break,
                 }
             } else {
                 break;
             };
-            let p = if taken { p } else { invert_pred(p) };
+            let p = if taken { p } else { p.inverse() };
             return match p {
                 ICmpPredicate::Ult if k > 0 => (0, k - 1),
                 ICmpPredicate::Ule => (0, k),
@@ -2600,7 +2538,7 @@ impl<'a> Rule<'a> for MinMaxCmp {
                 None
             }
         };
-        let (m, x, pred) = if let Some(t) = mm(r.lhs) { (t, r.rhs, r.predicate) } else if let Some(t) = mm(r.rhs) { (t, r.lhs, swapped(r.predicate)) } else { return false };
+        let (m, x, pred) = if let Some(t) = mm(r.lhs) { (t, r.rhs, r.predicate) } else if let Some(t) = mm(r.rhs) { (t, r.lhs, r.predicate.swapped()) } else { return false };
         let (is_min, a, b) = m;
         if x != a && x != b {
             return false;

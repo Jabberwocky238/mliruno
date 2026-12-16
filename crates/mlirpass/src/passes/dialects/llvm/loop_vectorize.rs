@@ -339,11 +339,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let cmp = ssa.value(cb.condition).defining::<llvm::ICmpOp>()?;
         let (mut pred, iv, bound) = match (args.iter().position(|&a| a == cmp.lhs), args.iter().position(|&a| a == cmp.rhs)) {
             (Some(i), None) if !in_loop(cmp.rhs) => (cmp.predicate, i, cmp.rhs),
-            (None, Some(i)) if !in_loop(cmp.lhs) => (swap(cmp.predicate), i, cmp.lhs),
+            (None, Some(i)) if !in_loop(cmp.lhs) => (cmp.predicate.swapped(), i, cmp.lhs),
             _ => return None,
         };
         if !stay_true {
-            pred = invert(pred);
+            pred = pred.inverse();
         }
         let Role::Iv(step) = roles[iv] else { return None };
         let s = match step {
@@ -1862,40 +1862,6 @@ fn byte_gep(b: &mut Build<'_, '_>, p: ValueId, d: i64, at: At) -> ValueId {
         },
         at,
     )
-}
-
-/// 谓词两边对调
-fn swap(p: ICmpPredicate) -> ICmpPredicate {
-    use ICmpPredicate as P;
-    match p {
-        P::Eq => P::Eq,
-        P::Ne => P::Ne,
-        P::Ult => P::Ugt,
-        P::Ugt => P::Ult,
-        P::Ule => P::Uge,
-        P::Uge => P::Ule,
-        P::Slt => P::Sgt,
-        P::Sgt => P::Slt,
-        P::Sle => P::Sge,
-        P::Sge => P::Sle,
-    }
-}
-
-/// 谓词取反
-fn invert(p: ICmpPredicate) -> ICmpPredicate {
-    use ICmpPredicate as P;
-    match p {
-        P::Eq => P::Ne,
-        P::Ne => P::Eq,
-        P::Ult => P::Uge,
-        P::Uge => P::Ult,
-        P::Ule => P::Ugt,
-        P::Ugt => P::Ule,
-        P::Slt => P::Sge,
-        P::Sge => P::Slt,
-        P::Sle => P::Sgt,
-        P::Sgt => P::Sle,
-    }
 }
 
 #[cfg(test)]
