@@ -379,14 +379,16 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             order.push(v);
             stack.extend(succs[v].iter().rev().filter(|&&s| num[s] == usize::MAX));
         }
-        let d = super::dominance::Dominators::new(&succs);
+        let d = moremath::DomTree::new(&succs[..], 0);
+        // 直接支配者按原来的约定：入口指向自己，不可达的为 None
+        let idom: Vec<Option<usize>> = (0..n).map(|v| d.reachable(v).then(|| d.idom(v).unwrap_or(v))).collect();
         let mut children = vec![Vec::new(); n];
         for &v in order.iter().skip(1) {
-            if let Some(p) = d.idom[v] {
+            if let Some(p) = idom[v] {
                 children[p].push(v);
             }
         }
-        Dom { blocks, idom: d.idom, children }
+        Dom { blocks, idom, children }
     }
 
     /// 从 `entry` 起的强连通分量，按 LLVM `scc_iterator` 的次序逐个给出；图在两次之间可以变（后继现读）

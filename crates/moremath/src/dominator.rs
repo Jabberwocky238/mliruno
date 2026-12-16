@@ -233,6 +233,12 @@ impl DomTree {
         self.reachable(n).then(|| self.depth[n])
     }
 
+    /// The preorder number of `n` in the tree (children visited in node order; the entry is 0):
+    /// sorting by it puts every node after its dominators. `None` when unreachable.
+    pub fn preorder(&self, n: usize) -> Option<usize> {
+        self.reachable(n).then(|| self.pre[n])
+    }
+
     /// The nodes `n` immediately dominates, in node order.
     pub fn children(&self, n: usize) -> &[usize] {
         &self.kids[self.start[n]..self.start[n + 1]]

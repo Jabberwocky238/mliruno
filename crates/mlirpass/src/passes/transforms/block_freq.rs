@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, OpId};
 use mlirformat::SsaCfg;
 
-use super::dominance::Dominators;
+use moremath::DomTree;
 use super::machine::Roles;
 
 /// 去向不返回的块的权重（相对普通后继的 1 000）
@@ -31,19 +31,9 @@ pub(super) struct BlockFreq {
 
 impl BlockFreq {
     /// `blocks`：region 的块（下标即 `succs` / `dom` 里的编号）；`weights(t, i)`：终结符 `t` 第 `i` 个后继的权重（没有为 `None`）
-    pub(super) fn new(ssa: &SsaCfg<'_>, roles: &Roles, blocks: &[BlockId], succs: &[Vec<usize>], dom: &Dominators, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
+    pub(super) fn new(ssa: &SsaCfg<'_>, roles: &Roles, blocks: &[BlockId], succs: &[Vec<usize>], dom: &DomTree, weights: impl Fn(OpId, usize) -> Option<u64>) -> Self {
         let n = blocks.len();
-        let dominates = |a: usize, mut b: usize| -> bool {
-            loop {
-                if a == b {
-                    return true;
-                }
-                match dom.idom[b] {
-                    Some(p) if p != b => b = p,
-                    _ => return false,
-                }
-            }
-        };
+        let dominates = |a: usize, b: usize| -> bool { a == b || dom.dominates(a, b) };
         let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (b, ss) in succs.iter().enumerate() {
             for &s in ss {
@@ -71,7 +61,7 @@ impl BlockFreq {
         let mut body_of: Vec<Option<BTreeSet<usize>>> = vec![None; n];
         for (b, ss) in succs.iter().enumerate() {
             for &h in ss {
-                if dom.idom[b].is_none() || !dominates(h, b) {
+                if !dom.reachable(b) || !dominates(h, b) {
                     continue;
                 }
                 let body = body_of[h].get_or_insert_with(|| BTreeSet::from([h]));

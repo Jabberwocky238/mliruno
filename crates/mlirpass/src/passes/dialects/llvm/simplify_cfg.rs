@@ -797,8 +797,7 @@ fn dom_facts(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> Option<DomFacts> {
         .iter()
         .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
         .collect();
-    let dom = super::super::super::transforms::Dominators::new(&succs);
-    let children = dom.children();
+    let dom = moremath::DomTree::new(&succs[..], 0);
     let n = blocks.len();
     let (mut pre, mut post) = (alloc::vec![usize::MAX; n], alloc::vec![0; n]);
     let mut t = 0;
@@ -811,7 +810,7 @@ fn dom_facts(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> Option<DomFacts> {
         pre[v] = t;
         t += 1;
         stack.push((v, true));
-        for &c in children[v].iter().rev() {
+        for &c in dom.children(v).iter().rev() {
             stack.push((c, false));
         }
     }

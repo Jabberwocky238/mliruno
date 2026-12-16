@@ -8,7 +8,7 @@ use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
-use super::super::super::transforms::Dominators;
+use moremath::DomTree;
 use super::instcombine::cint;
 use crate::alias::{gep_offset, LlvmLayout, P64};
 use crate::BranchTable;
@@ -18,10 +18,8 @@ pub(super) struct Cfg {
     pub(super) blocks: Vec<BlockId>,
     pub(super) succs: Vec<Vec<usize>>,
     pub(super) preds: Vec<Vec<usize>>,
-    idom: Vec<Option<usize>>,
-    /// 支配树的先序 / 后序编号（判支配用）
-    pre: Vec<usize>,
-    post: Vec<usize>,
+    /// 支配树（块序号）
+    dom: DomTree,
     index: IdMap<BlockId, usize>,
 }
 
@@ -47,25 +45,8 @@ impl Cfg {
                 preds[s].push(v);
             }
         }
-        let dom = Dominators::new(&succs);
-        let children = dom.children();
-        let (mut pre, mut post) = (vec![usize::MAX; blocks.len()], vec![usize::MAX; blocks.len()]);
-        let (mut a, mut b) = (0, 0);
-        let mut stack = vec![(0usize, 0usize)];
-        pre[0] = a;
-        a += 1;
-        while let Some((v, i)) = stack.pop() {
-            if let Some(&c) = children[v].get(i) {
-                stack.push((v, i + 1));
-                pre[c] = a;
-                a += 1;
-                stack.push((c, 0));
-            } else {
-                post[v] = b;
-                b += 1;
-            }
-        }
-        Some(Self { blocks, succs, preds, idom: dom.idom, pre, post, index })
+        let dom = DomTree::new(&succs[..], 0);
+        Some(Self { blocks, succs, preds, dom, index })
     }
 
     /// 块 `b` 的序号
@@ -75,23 +56,23 @@ impl Cfg {
 
     /// 从入口走得到
     pub(super) fn reachable(&self, b: usize) -> bool {
-        self.idom[b].is_some()
+        self.dom.reachable(b)
     }
 
     /// `b` 的直接支配者（入口和走不到的块为 `None`）
     pub(super) fn idom(&self, b: usize) -> Option<usize> {
-        self.idom[b].filter(|&d| d != b)
+        self.dom.idom(b)
     }
 
     /// `a` 支配 `b`（都走得到）
     pub(super) fn dominates(&self, a: usize, b: usize) -> bool {
-        self.reachable(a) && self.reachable(b) && self.pre[a] <= self.pre[b] && self.post[b] <= self.post[a]
+        self.dom.dominates(a, b)
     }
 
     /// `blocks` 按支配树先序排好（先定义后使用）
     pub(super) fn dom_order(&self, blocks: &[usize]) -> Vec<usize> {
         let mut v = blocks.to_vec();
-        v.sort_by_key(|&b| self.pre[b]);
+        v.sort_by_key(|&b| self.dom.preorder(b).unwrap_or(usize::MAX));
         v
     }
 }
