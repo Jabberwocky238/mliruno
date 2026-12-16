@@ -175,7 +175,7 @@ fn workgroup_buffer(rw: &mut Rewriter<'_, '_>, func: OpId, ty: Type<'static>) ->
     let f = rw.ssa().op(func).get::<gpu::Func>()?;
     let entry = *rw.ssa().region(f.body).blocks().first()?;
     let v = rw.add_arg(entry, ty);
-    let n = f.workgroup_attributions.as_ref().and_then(|a| a.int().ok()).unwrap_or(0) + 1;
+    let n = f.workgroup_attributions.as_ref().and_then(|a| a.int_value()).unwrap_or(0) + 1;
     rw.update(func, &gpu::Func { workgroup_attributions: Some(Attribute::integer(n, Type::int(64))), ..f });
     Some(v)
 }

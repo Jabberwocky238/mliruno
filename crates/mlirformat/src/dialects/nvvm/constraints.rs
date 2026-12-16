@@ -28,7 +28,7 @@ fn flag(a: &Option<Attribute<'static>>) -> bool {
 }
 
 fn int(a: &Attribute<'_>) -> Option<i64> {
-    i64::try_from(a.int().ok()?).ok()
+    i64::try_from(a.int_value()?).ok()
 }
 
 /// 指针在 `!llvm.ptr<N>` 地址空间（上游 `isPtrInAddrSpace`）

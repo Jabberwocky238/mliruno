@@ -205,7 +205,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'stat
             (n(shape, cshape), n(strides, cstrides))
         };
         let src_space = match src.shaped() {
-            Some(s) if s.kind == ShapedKind::MemRef => mlircontext::MemRefType::try_from(src).ok().and_then(|m| m.memory_space().and_then(|a| a.int().ok())).map_or(0, |v| v as i64),
+            Some(s) if s.kind == ShapedKind::MemRef => mlircontext::MemRefType::try_from(src).ok().and_then(|m| m.memory_space().and_then(|a| a.int_value())).map_or(0, |v| v as i64),
             _ => 0,
         };
         if src_space != t.memory_space {
@@ -376,7 +376,7 @@ impl Constraint<(&ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attrib
 
 /// 上游 `isValidContiguity`
 fn contiguity(c: &Option<Attribute<'_>>, offsets: &Type<'_>) -> Result<(), crate::VerifyMsg> {
-    let Some(c) = c.as_ref().and_then(|a| a.int().ok()) else { return Ok(()) };
+    let Some(c) = c.as_ref().and_then(|a| a.int_value()) else { return Ok(()) };
     if !is_vector(offsets) {
         return Err(VerifyMsg::plain(String::from("contiguity requires vector offsets (one per lane).")));
     }
@@ -439,7 +439,7 @@ fn gather_scatter(offsets: &Type<'_>, mask: &Type<'_>, value: &Type<'_>, chunk: 
 /// `xegpu.load` / `xegpu.store`：`LoadGatherOp::verify` / `StoreScatterOp::verify` 共用
 fn gather(ssa: &SsaCfg<'_>, mem: ValueId, offsets: ValueId, mask: ValueId, value: &Type<'_>, chunk: &Option<Attribute<'_>>, hs: (&Option<Attribute<'_>>, &Option<Attribute<'_>>, &Option<Attribute<'_>>), read: bool, layout: &Option<Attribute<'_>>, cont: &Option<Attribute<'_>>) -> Result<(), crate::VerifyMsg> {
     hints(hs.0, hs.1, hs.2, read)?;
-    let chunk = chunk.as_ref().and_then(|a| a.int().ok()).map_or(1, |v| v as i64);
+    let chunk = chunk.as_ref().and_then(|a| a.int_value()).map_or(1, |v| v as i64);
     let m = ssa.value(mem).ty();
     if m.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef) && value.element_type() != m.element_type() {
         return Err(VerifyMsg::plain(String::from("Value should have the same element type as MemRef.")));
@@ -869,7 +869,7 @@ pub struct XeGPU_SlmMemRef;
 impl crate::TypeConstraint for XeGPU_SlmMemRef {
     fn holds(ty: &Type<'_>) -> bool {
         let Some(r) = memref_rank(ty) else { return false };
-        let space = mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.memory_space().and_then(|a| a.int().ok()));
+        let space = mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.memory_space().and_then(|a| a.int_value()));
         (r == 1 || r == 2) && space == Some(3) && ty.dims().is_some_and(|d| d.iter().all(|&x| x >= 0)) && scalar(ty.element_type())
     }
 

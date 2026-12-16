@@ -123,7 +123,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat
         if ins.iter().any(|(t, _)| t.element_type() != result.element_type()) {
             return Err(String::from("inputs and result element type must match"));
         }
-        let dim = dim.int().ok().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX);
+        let dim = dim.int_value().and_then(|v| usize::try_from(v).ok()).unwrap_or(usize::MAX);
         if dim >= rd.len() {
             return Err(String::from("concatenation dim must be less than the tensor rank"));
         }

@@ -464,7 +464,7 @@ pub struct SplitHandle;
 
 impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Vec<Type<'static>>)> for SplitHandle {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (handle, overflow, results): (&ValueId, &Option<Attribute<'static>>, &Vec<Type<'static>>)) -> Result<(), String> {
-        if let Some(o) = overflow.as_ref().and_then(|a| a.int().ok())
+        if let Some(o) = overflow.as_ref().and_then(|a| a.int_value())
             && !(o >= 0 && (o as usize) < results.len())
         {
             return Err(String::from("overflow_result is not a valid result index"));

@@ -29,7 +29,7 @@ fn compatible(a: &[i64], b: &[i64]) -> bool {
 }
 
 fn int(a: &Attribute<'_>) -> Option<i64> {
-    a.int().ok().and_then(|v| i64::try_from(v).ok())
+    a.int_value().and_then(|v| i64::try_from(v).ok())
 }
 
 /// `linalg.index`：父 op 实现 LinalgOp，维号小于它的循环数（`IndexOp::verify`）。循环数只对 `linalg.generic` 查（取 `iterator_types` 的个数）

@@ -47,7 +47,7 @@ fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     if !matches!(o.name(), "arith.constant" | "llvm.mlir.constant") {
         return None;
     }
-    o.data().prop_or_attr("value")?.int().ok().map(|v| v as i64)
+    o.data().prop_or_attr("value")?.int_value().map(|v| v as i64)
 }
 
 /// 上游 `verifyMatrixInput`

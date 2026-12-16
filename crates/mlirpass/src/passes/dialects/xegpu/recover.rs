@@ -114,7 +114,7 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
 
 /// `chunk_size`（缺省 1）
 pub(super) fn chunk(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
-    a.and_then(|a| a.int().ok()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
+    a.and_then(|a| a.int_value()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
 }
 
 /// 描述符类型自带的布局

@@ -136,7 +136,7 @@ impl Planning<'_, '_, '_> {
             }
             let elems: i64 = mt.shape().unwrap_or_default().iter().map(|d| if let Dim::Static(n) = d { *n } else { 0 }).product();
             let bits = mt.elem().bit_width().unwrap_or(0) as i64;
-            let alignment = a.alignment.as_ref().and_then(|x| x.int().ok()).map_or(1, |x| x as i64);
+            let alignment = a.alignment.as_ref().and_then(|x| x.int_value()).map_or(1, |x| x as i64);
             let (mut start, mut end) = (0, 0);
             if let Some(b) = blk {
                 for (i, x) in ssa.block(b).ops().enumerate() {

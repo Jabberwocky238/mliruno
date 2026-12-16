@@ -122,11 +122,11 @@ impl Stt {
 /// 值由 `arith.constant` 定义时的整数（上游 `getConstantIntValue`）
 fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     let c = ssa.value(v).defining::<arith::Constant>()?;
-    i64::try_from(c.value.int().ok()?).ok()
+    i64::try_from(c.value.int_value()?).ok()
 }
 
 fn attr_int(a: &Attribute<'_>) -> Option<i64> {
-    i64::try_from(a.int().ok()?).ok()
+    i64::try_from(a.int_value()?).ok()
 }
 
 fn memref_elem<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Type<'a>> {

@@ -19,7 +19,7 @@ impl<'a> Fold<'a> for affine::ApplyOp {
             AffineExpr::Sym(s) => return self.map_operands.get((map.dims + s) as usize).map(|&v| vec![Folded::Value(v)]),
             _ => {}
         }
-        let values: Vec<Option<i64>> = consts.iter().map(|c| c.and_then(|a| i64::try_from(a.int().ok()?).ok())).collect();
+        let values: Vec<Option<i64>> = consts.iter().map(|c| c.and_then(|a| i64::try_from(a.int_value()?).ok())).collect();
         let folded = map.constant_fold(&values).ok()??;
         Some(vec![Folded::Attr(Attribute::of_int(folded[0].into(), Type::Index))])
     }
@@ -37,7 +37,7 @@ impl<'a> Fold<'a> for affine::LinearizeIndexOp {
         if !self.dynamic_basis.is_empty() {
             return None;
         }
-        let idx: Vec<i64> = consts.get(..self.multi_index.len())?.iter().map(|c| c.and_then(|a| i64::try_from(a.int().ok()?).ok())).collect::<Option<_>>()?;
+        let idx: Vec<i64> = consts.get(..self.multi_index.len())?.iter().map(|c| c.and_then(|a| i64::try_from(a.int_value()?).ok())).collect::<Option<_>>()?;
         let basis = self.static_basis.dense_values()?;
         let (mut result, mut stride) = (0i64, 1i64);
         for (len, i) in basis.iter().rev().zip(idx.iter().rev()) {
@@ -62,7 +62,7 @@ impl<'a> Fold<'a> for affine::DelinearizeIndexOp {
         if !self.dynamic_basis.is_empty() {
             return None;
         }
-        let mut high = i64::try_from(consts.first()?.as_ref()?.int().ok()?).ok()?;
+        let mut high = i64::try_from(consts.first()?.as_ref()?.int_value()?).ok()?;
         let basis = self.static_basis.dense_values()?;
         // 带外界时最外的基只是提示
         let basis = if basis.len() == self.multi_index.len() { &basis[1..] } else { &basis[..] };
@@ -82,7 +82,7 @@ impl<'a> Fold<'a> for affine::DelinearizeIndexOp {
 
 /// 上游 `AffineMap::partialConstantFold`：每个结果整体能算成常量就换成常量，否则原样保留；结果全是常量时一并给出
 fn partial_constant_fold(map: &AffineMap, consts: &[Option<&Attribute<'_>>]) -> (AffineMap, Option<Vec<i64>>) {
-    let values: Vec<Option<i64>> = consts.iter().map(|c| c.and_then(|a| i64::try_from(a.int().ok()?).ok())).collect();
+    let values: Vec<Option<i64>> = consts.iter().map(|c| c.and_then(|a| i64::try_from(a.int_value()?).ok())).collect();
     let folded: Vec<Option<i64>> = map.results.iter().map(|r| r.const_eval(map.dims, &values).ok().flatten()).collect();
     let results = map.results.iter().zip(&folded).map(|(r, f)| f.map_or_else(|| r.clone(), AffineExpr::Const)).collect();
     (AffineMap { dims: map.dims, syms: map.syms, results }, folded.into_iter().collect())

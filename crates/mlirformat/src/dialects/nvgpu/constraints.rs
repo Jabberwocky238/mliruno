@@ -278,7 +278,7 @@ pub struct MmaSparseSync;
 
 impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, selector, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
-        if selector.as_ref().and_then(|x| x.int().ok()).unwrap_or(0) > 1 {
+        if selector.as_ref().and_then(|x| x.int_value()).unwrap_or(0) > 1 {
             return Err(String::from("sparsity selector should be 0 or 1").into());
         }
         mma_sync(ssa, *a, *b, *c, s, *tf32, true)

@@ -19,7 +19,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, next: &mut usize) -> bool {
     if space != 3 {
         return false;
     }
-    let Some(n) = b.ssa.value(a.array_size).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::ConstantOp>()).and_then(|c| c.value.int().ok()) else { return false };
+    let Some(n) = b.ssa.value(a.array_size).defining_op().and_then(|d| b.ssa.op(d).get::<llvm::ConstantOp>()).and_then(|c| c.value.int_value()) else { return false };
     let Some(top) = table_block(b.ssa, o) else { return false };
     let Attribute::Type(elem) = &a.elem_type else { return false };
     let inner = elem.to_string();

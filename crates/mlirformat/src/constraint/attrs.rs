@@ -150,7 +150,7 @@ impl<T: AnyOfAttrs> AttrConstraint for AnyAttrOf<T> {
 /// 整数属性的值与类型（没写类型的整数是 `i64`）
 fn int_attr<'t>(a: &'t Attribute<'_>) -> Option<(i128, Option<&'t Type<'t>>)> {
     let Attribute::Int { ty, .. } = a else { return None };
-    Some((a.int().ok()?, ty.as_ref()))
+    Some((a.int_value()?, ty.as_ref()))
 }
 
 /// 整数属性的类型是 `signedness`、`width` 位的整数；没写类型的算满足（按自定义格式读入的属性不带类型，上游此时按 ODS 的种类读成该类型）

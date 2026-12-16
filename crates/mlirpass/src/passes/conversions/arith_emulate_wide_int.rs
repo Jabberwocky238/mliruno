@@ -727,7 +727,7 @@ impl Emu<'_, '_, '_> {
                     let n = if k.is_splat() { res.element_count().unwrap_or(1) } else { k.values.len() };
                     (0..n).map(|i| k.at(i).int()).collect::<Option<_>>()?
                 }
-                None => vec![ApInt::new(2 * self.w, c.value.int().ok()?)],
+                None => vec![ApInt::new(2 * self.w, c.value.int_value()?)],
             };
             self.wide_const(&res, &vals)?
         } else if op.is::<arith::AddI>() {

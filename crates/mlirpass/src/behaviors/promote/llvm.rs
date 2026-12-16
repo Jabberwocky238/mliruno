@@ -434,7 +434,7 @@ impl<'a> SlotAccess<'a> for llvm::MemsetOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemsetInlineOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, self.len.int().ok()).then_some(Access::Store(slot))
+        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, self.len.int_value()).then_some(Access::Store(slot))
     }
 
     fn stored(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> Option<ValueId> {
@@ -475,7 +475,7 @@ impl<'a> SlotAccess<'a> for llvm::MemcpyOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemcpyInlineOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, self.len.int().ok())
+        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, self.len.int_value())
     }
 
     fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {

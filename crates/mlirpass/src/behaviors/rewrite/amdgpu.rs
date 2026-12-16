@@ -41,7 +41,7 @@ fn uint32(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
         return None;
     }
     let c = ssa.value(v).defining::<arith::Constant>()?;
-    let k = c.value.int().ok()?;
+    let k = c.value.int_value()?;
     Some(i64::from(k as u32))
 }
 
@@ -57,7 +57,7 @@ fn out_of_bounds(ssa: &SsaCfg<'_>, memref: ValueId, indices: &[ValueId], bounds_
         return false;
     }
     let Some((strides, offset)) = m.strides_and_offset() else { return false };
-    let mut result = offset + index_offset.and_then(|a| a.int().ok()).map_or(0, |v| v as i64);
+    let mut result = offset + index_offset.and_then(|a| a.int_value()).map_or(0, |v| v as i64);
     if let Some(s) = sgpr {
         let Some(k) = uint32(ssa, s) else { return false };
         result += k;
@@ -181,7 +181,7 @@ impl<'a> Rule<'a> for FuseMemoryCounterWait {
         let pick = |a: &Option<Attribute<'static>>, b: &Option<Attribute<'static>>| -> Option<Attribute<'static>> {
             match (a, b) {
                 (Some(x), Some(y)) => {
-                    let (p, q) = (x.int().ok()?, y.int().ok()?);
+                    let (p, q) = (x.int_value()?, y.int_value()?);
                     Some(if q < p { y.clone() } else { x.clone() })
                 }
                 (Some(x), None) => Some(x.clone()),
@@ -224,7 +224,7 @@ impl<'a> Rule<'a> for GlobalLoadAsyncConstantMask {
 
     fn rewrite(&self, g: &amdgpu::GlobalLoadAsyncToLDSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(m) = g.mask else { return false };
-        let Some(k) = rw.ssa().value(m).defining::<arith::Constant>().and_then(|c| c.value.int().ok().or_else(|| matches!(c.value, Attribute::Bool(true)).then_some(1)).or_else(|| matches!(c.value, Attribute::Bool(false)).then_some(0))) else { return false };
+        let Some(k) = rw.ssa().value(m).defining::<arith::Constant>().and_then(|c| c.value.int_value().or_else(|| matches!(c.value, Attribute::Bool(true)).then_some(1)).or_else(|| matches!(c.value, Attribute::Bool(false)).then_some(0))) else { return false };
         if k == 0 {
             rw.erase(op);
             return true;

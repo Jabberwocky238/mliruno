@@ -610,7 +610,7 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
     let int_const = |v: ValueId| -> Option<i128> {
         let d = ssa.value(v).defining_op()?;
         let c = ssa.op(d).get::<llvm::ConstantOp>()?;
-        c.value.int().ok()
+        c.value.int_value()
     };
     let (Some(c), Some(body)) = (ssa.op(call).get::<llvm::CallOp>(), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
     let Some(&entry) = ssa.region(body).blocks().first() else { return (count_ops(ssa, target), false) };
@@ -1001,7 +1001,7 @@ impl Inline {
             for &a in &moved {
                 let Some(ao) = ssa.op(a).get::<llvm::AllocaOp>() else { continue };
                 let Some(c) = ssa.value(ao.array_size).defining::<llvm::ConstantOp>() else { continue };
-                let size = c.value.int().ok().unwrap_or(0);
+                let size = c.value.int_value().unwrap_or(0);
                 let k = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: c.value.clone(), res: c.res.clone(), ..Default::default() }, at);
                 if size != 0 && !has_lifetime_markers(ssa, a) {
                     let r = ssa.op(a).result(0);

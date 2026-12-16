@@ -268,7 +268,7 @@ impl Conv {
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
     fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &MemRefType<'_, '_>) -> Option<ValueId> {
         let shared = m.memory_space().is_some_and(|s| {
-            s.int().ok() == Some(3) || {
+            s.int_value() == Some(3) || {
                 let s = s.to_string();
                 s.contains("shared") || s.contains("workgroup")
             }

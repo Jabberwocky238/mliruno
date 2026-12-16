@@ -84,7 +84,7 @@ pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub
 }
 
 pub(super) fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
-    a.as_ref().and_then(|a| a.int().ok()).and_then(|v| i64::try_from(v).ok())
+    a.as_ref().and_then(|a| a.int_value()).and_then(|v| i64::try_from(v).ok())
 }
 
 /// i32 / i64 结果扩或截到 `index` 的位宽（上游 `truncOrExtToLLVMType`）

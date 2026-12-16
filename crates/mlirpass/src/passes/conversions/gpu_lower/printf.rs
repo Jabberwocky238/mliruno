@@ -51,7 +51,7 @@ impl Module {
             if let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() {
                 names.push(g.sym_name.clone());
                 if let (true, Some(Attribute::Str { lit, .. })) = (g.constant, &g.value) {
-                    let space = g.addr_space.as_ref().and_then(|a| a.int().ok()).map_or(0, |v| v as u32);
+                    let space = g.addr_space.as_ref().and_then(|a| a.int_value()).map_or(0, |v| v as u32);
                     strings.push((g.sym_name.clone(), String::from(&**lit), space));
                 }
             } else if let Some(f) = ssa.op(o).get::<llvm::LLVMFuncOp>()

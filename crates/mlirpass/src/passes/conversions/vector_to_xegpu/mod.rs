@@ -91,7 +91,7 @@ fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
 
 /// 常量定义的 index 值取成常数（MLIR `getAsOpFoldResult`）
 fn as_ofr(rw: &Rewriter<'_, '_>, v: ValueId) -> Ofr {
-    let k = rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.value.int().ok()).and_then(|i| i64::try_from(i).ok());
+    let k = rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.value.int_value()).and_then(|i| i64::try_from(i).ok());
     k.map_or(Ofr::V(v), Ofr::C)
 }
 

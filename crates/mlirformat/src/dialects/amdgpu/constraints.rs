@@ -11,7 +11,7 @@ use crate::{Constraint, Cursor, SsaCfg};
 
 /// 整数属性的值
 fn int(a: &Attribute<'_>) -> Option<i64> {
-    i64::try_from(a.int().ok()?).ok()
+    i64::try_from(a.int_value()?).ok()
 }
 
 fn opt_int(a: &Option<Attribute<'static>>) -> i64 {

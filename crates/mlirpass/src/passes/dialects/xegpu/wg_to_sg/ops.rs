@@ -501,7 +501,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 }
 
 fn chunk_attr(a: Option<&Attribute<'_>>) -> Attribute<'static> {
-    let k = a.and_then(|a| a.int().ok()).unwrap_or(1);
+    let k = a.and_then(|a| a.int_value()).unwrap_or(1);
     Attribute::integer(k, Type::int(64))
 }
 

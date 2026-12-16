@@ -271,7 +271,7 @@ pub struct PowerOfTwoAlignment;
 
 impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (alignment,): (&Attribute<'static>,)) -> Result<(), String> {
-        match alignment.int().ok().and_then(|v| u32::try_from(v).ok()) {
+        match alignment.int_value().and_then(|v| u32::try_from(v).ok()) {
             Some(v) if !v.is_power_of_two() => Err(String::from("alignment must be power of 2")),
             _ => Ok(()),
         }

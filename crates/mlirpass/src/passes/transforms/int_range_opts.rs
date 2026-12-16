@@ -149,7 +149,7 @@ fn delete_trivial_rem(rw: &mut Rewriter<'_, '_>, ranges: &IntRanges, o: OpId) ->
     } else {
         return false;
     };
-    let Some(m) = rw.behaviors().fold().constant_attr(rw.ctx(), ssa, rhs).and_then(|a| a.int().ok()) else { return false };
+    let Some(m) = rw.behaviors().fold().constant_attr(rw.ctx(), ssa, rhs).and_then(|a| a.int_value()) else { return false };
     if m <= 0 {
         return false;
     }

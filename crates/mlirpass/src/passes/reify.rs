@@ -134,7 +134,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         }
         // 拼接维是各输入该维之和；其余维取某个输入的静态大小，都动态时取第一个输入的（上游 `ConcatOp::reifyResultShapes`）
         if let Some(x) = o.get::<tensor::ConcatOp>() {
-            let cat = x.dim.int().ok()? as usize;
+            let cat = x.dim.int_value()? as usize;
             if d == cat {
                 let mut xs = Vec::new();
                 for &i in &x.inputs {

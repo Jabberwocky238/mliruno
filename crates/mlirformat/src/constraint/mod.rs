@@ -368,7 +368,7 @@ pub(crate) fn reassociation(a: &Attribute<'_>) -> Vec<Vec<i64>> {
     groups
         .iter()
         .map(|g| match g {
-            Attribute::Array(xs) => xs.iter().filter_map(|x| x.int().ok().and_then(|v| i64::try_from(v).ok())).collect(),
+            Attribute::Array(xs) => xs.iter().filter_map(|x| x.int_value().and_then(|v| i64::try_from(v).ok())).collect(),
             _ => Vec::new(),
         })
         .collect()

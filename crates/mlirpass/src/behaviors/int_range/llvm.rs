@@ -63,7 +63,7 @@ impl<'a> InferIntRange<'a> for llvm::ConstantOp {
         }
         let r = match &self.value {
             Attribute::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            Attribute::Int { .. } => self.value.int().ok().map(|v| ConstantIntRanges::constant(ApInt::new(w, v))),
+            Attribute::Int { .. } => self.value.int_value().map(|v| ConstantIntRanges::constant(ApInt::new(w, v))),
             _ => None,
         };
         vec![r.filter(|r| r.width() == w)]

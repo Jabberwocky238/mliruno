@@ -19,6 +19,11 @@ impl Attribute<'_> {
         }
     }
 
+    /// 整数属性的值（不按类型位宽截断：`4294967295 : i32` 为 4294967295）；不是整数属性、或超出 i128 时为 `None`
+    pub fn int_value(&self) -> Option<i128> {
+        self.int().ok()
+    }
+
     /// 按属性自带的类型读出的整数值（`5 : i32` 按 `i32`；`true` / `false` 按 `i1`）；没有自带类型时为 `None`
     pub fn int_own(&self) -> Option<ApInt> {
         self.int_at(&self.own_type()?)
