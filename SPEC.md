@@ -2017,9 +2017,11 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
   - 完成：S0 改版（6e0c4d，55d498755：表链无锁驻留表、CAS 扩容不搬旧项、允许空洞、帮助式封存、无等待循环；mlircontext 单测 debug / release 各 7/7 过，含 concurrent_one_id_per_value、grows_without_moving，统筹跑）。
   - 完成：S1（6e0c4d，3ad3b2669：Context 持 Interners（类型 / 字符串，Arc），SsaCfg::new(&ctx)，fork / lend 共享，删 impl Default for SsaCfg，98 处调用点；存储不变；U6–U8 不变；产物与编译时间待 cur8）。
-  - 进行中：S2（ValueData.ty / result_types 存 Ty；属性先原样以 Attribute<'static> 驻留在过渡表，S5 同一提交删）。
+  - 完成：S2（6e0c4d，6a2a2a5e1：ValueData.ty 存过渡表 Interners::legacy_types 的编号（S4 删），ValueRef::ty() 旧签名保留；Interner 加 intern_by（按借来的键查）；Type 补 Hash / Eq；result_types 留给 S3；U6–U8 不变；未 check 直接落地，check / 产物 / 编译时间待统筹）。
+  - S3 实现必需的接口调整（统筹 12-15 同意，报用户）：Op trait 两个入口带驻留表——`from_op(&Operation, &Interners)` 顶替 `TryFrom<&Operation>`（同提交删）、`state(&self, &Interners)`；Operation / OperationState 结果类型同提交改存 Ty。分 S3a（签名 + 存储，字段仍是 Type）→ S3b…（按方言把字段改 Ty，最后一个方言迁完同提交删宏对 Type 字段的支持）。Q37 / Q38（43）在新签名上做。
+  - 进行中：S3a。
 - **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
-- **R39 rustc 前端直接建 SsaCfg**（1f）：分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
+- **R39 rustc 前端直接建 SsaCfg**（1f）：完成：A1 第一段（1f，b0b14dc57：build.rs 临时 SsaCfg、只收 OperationState；globals.rs 的 llvm.mlir.global 与初值 region 改 #[mlir::op] 结构体建；.o 对拍待快照；已知 section 名带 \ 或 " 时双重转义，修正待提交）。切法改为以全局量 / 声明 / 函数为粒度（统筹 12-15 定）。分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
 - **S42 开关没开就跳过的单测**：instcombine 2 个 → 43，loop_rotate 2 个 / constraint_elim 1 个 → 1f。V7 → 0。
 - **T44 dense_values 解析失败静默变 0 / 丢元素**（43）：未开始，随 Q37。
