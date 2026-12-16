@@ -127,7 +127,7 @@ impl PropValue for FliImm {
     }
 
     fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
-        Some(Attribute::Int { lit: Str::from(format!("{}", self.0)), ty: None })
+        Some(Attribute::bare_int(i64::from(self.0)))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {

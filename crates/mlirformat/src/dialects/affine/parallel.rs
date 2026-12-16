@@ -56,7 +56,7 @@ fn groups_of(a: &Attribute<'_>) -> Vec<usize> {
 
 /// 整数数组属性 `[1, 2]`（不带类型）
 fn ints(xs: &[i64]) -> Attribute<'static> {
-    Attribute::Array(xs.iter().map(|x| Attribute::Int { lit: format!("{x}").into(), ty: None }).collect())
+    Attribute::Array(xs.iter().map(|x| Attribute::bare_int(*x)).collect())
 }
 
 fn ints_of(a: &Attribute<'_>) -> Vec<i64> {

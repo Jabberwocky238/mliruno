@@ -250,7 +250,7 @@ struct At2<'r, 's, 'a> {
 
 impl At2<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::Int { lit: Str::Owned(alloc::format!("{k}")), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() };
+        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Type::Index, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 
@@ -384,7 +384,7 @@ fn outer(rw: &mut Rewriter<'_, '_>, root: OpId, p: &vector::OuterProductOp, mask
     let mut tiles = Vec::new();
     for (k, (row, col)) in s.tiles(false).into_iter().enumerate() {
         let m = at.tile_mask(mask, &s, row, col);
-        let pos = |x: i64| Attribute::Int { lit: Str::Owned(alloc::format!("{x}")), ty: Some(Type::int(64)) };
+        let pos = |x: i64| Attribute::of_int(i128::from(x), Type::int(64));
         let lhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.lhs, pos: pos(row), result: slice.clone(), ..Default::default() }, root);
         let rhs = at.rw.create_value(&vector::ScalableExtractOp { source: p.rhs, pos: pos(col), result: slice.clone(), ..Default::default() }, root);
         let op = vector::OuterProductOp { lhs, rhs, acc: acc.get(k).copied().into_iter().collect(), kind: p.kind.clone(), result: s.tile.clone(), ..Default::default() };
@@ -438,7 +438,7 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
             if row_ty == slice_mask_ty {
                 sm
             } else {
-                let pos = Attribute::Int { lit: Str::Owned(alloc::format!("{col}")), ty: Some(Type::int(64)) };
+                let pos = Attribute::of_int(col as i128, Type::int(64));
                 at.rw.create_value(&vector::ScalableExtractOp { source: sm, pos, result: slice_mask_ty.clone(), ..Default::default() }, y)
             }
         });
@@ -654,7 +654,7 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
                     let e = vector::ExtractOp { source: t.vector, static_position: Attribute::dense_i64(&[d + r]), result: row_ty.clone(), ..Default::default() };
                     let mut v = at.rw.create_value(&e, op);
                     if row_ty != slice_ty {
-                        let pos = Attribute::Int { lit: Str::Owned(alloc::format!("{c}")), ty: Some(Type::int(64)) };
+                        let pos = Attribute::of_int(c as i128, Type::int(64));
                         v = at.rw.create_value(&vector::ScalableExtractOp { source: v, pos, result: slice_ty.clone(), ..Default::default() }, op);
                     }
                     let ins = vector::InsertOp { value_to_store: v, dest: tile, static_position: Attribute::dense_i64(&[d]), result: tile_ty.clone(), ..Default::default() };

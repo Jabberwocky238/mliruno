@@ -741,7 +741,7 @@ mod tests {
     use super::*;
 
     fn int(v: i64, w: u32) -> Attribute<'static> {
-        Attribute::Int { lit: Str::Owned(format!("{v}")), ty: Some(Type::int(w)) }
+        Attribute::of_int(i128::from(v), Type::int(w))
     }
 
     #[test]

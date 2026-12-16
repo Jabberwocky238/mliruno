@@ -94,7 +94,7 @@ pub(super) fn parse_arrangement(s: &str) -> Option<(bool, VSize)> {
 /// 类型 `!aarch64.v<排列>`（可带编号）
 fn vtype(q: bool, size: VSize, num: Option<u8>) -> Type<'static> {
     let params = match num {
-        Some(n) => vec![Attribute::Int { lit: Str::from(format!("{n}")), ty: None }],
+        Some(n) => vec![Attribute::bare_int(i64::from(n))],
         None => vec![],
     };
     Type::Extended(Box::new(Extended { name: Str::from(format!("aarch64.v{}", arrangement(q, size))), body: None, params }))

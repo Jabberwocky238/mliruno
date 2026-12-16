@@ -56,7 +56,7 @@ fn minor_identity(map: &AffineMap) -> bool {
 
 /// 维分组属性 `[[0], [1], [2, 3]]`（整数不带类型，同读入的写法）
 fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
-    let int = |i: usize| Attribute::Int { lit: Str::from(alloc::format!("{i}")), ty: None };
+    let int = |i: usize| Attribute::bare_int(i as i64);
     Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 

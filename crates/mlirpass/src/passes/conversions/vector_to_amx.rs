@@ -125,7 +125,7 @@ fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
 
 /// 维分组属性（整数不带类型）
 fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
-    let int = |i: usize| Attribute::Int { lit: Str::Owned(alloc::format!("{i}")), ty: None };
+    let int = |i: usize| Attribute::bare_int(i as i64);
     Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 
@@ -151,7 +151,7 @@ struct Emit<'r, 's, 'a> {
 
 impl Emit<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::Int { lit: Str::Owned(alloc::format!("{k}")), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() };
+        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Type::Index, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 

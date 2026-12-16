@@ -116,7 +116,7 @@ pub(crate) fn dialect_attr(dialect: &'static str, word: &str) -> Attribute<'stat
 
 /// 整数属性 `n : iW`
 pub(crate) fn int_attr(n: i128, width: u32) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(n.to_string()), ty: Some(Type::int(width)) }
+    Attribute::of_int(n, Type::int(width))
 }
 
 /// `array<iW: ..>`

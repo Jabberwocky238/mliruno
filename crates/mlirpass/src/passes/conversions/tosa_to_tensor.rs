@@ -105,7 +105,7 @@ fn split(xs: &[Size]) -> (Vec<ValueId>, Attribute<'static>) {
 }
 
 pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
-    let int = |i: usize| Attribute::Int { lit: Str::from(alloc::format!("{i}")), ty: None };
+    let int = |i: usize| Attribute::bare_int(i as i64);
     Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 

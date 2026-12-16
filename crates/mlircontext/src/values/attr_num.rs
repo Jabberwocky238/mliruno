@@ -80,6 +80,13 @@ impl Attribute<'_> {
     }
 }
 
+impl Attribute<'_> {
+    /// 不带类型的整数（`[1, 2]` 的元素、寄存器编号、布局里的偏移等本来就不写类型处；有类型的用 [`Self::of_int`] / [`Self::from_int`]）
+    pub fn bare_int(v: i64) -> Attribute<'static> {
+        Attribute::Int { lit: crate::Str::Owned(alloc::format!("{v}")), ty: None }
+    }
+}
+
 impl<'a> Attribute<'a> {
     /// 类型为 `ty` 的整数常量属性（`i1` 写成 `true` / `false`；同 `Scalar::Int(v).into_attr(ty)`）
     pub fn from_int(v: ApInt, ty: Type<'a>) -> Attribute<'a> {

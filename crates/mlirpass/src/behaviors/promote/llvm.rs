@@ -280,7 +280,7 @@ impl<'a> Conv<'_, 'a> {
     }
 
     fn int_const(&mut self, ty: Type<'static>, v: i128) -> ValueId {
-        let value = Attribute::Int { lit: Str::Owned(alloc::format!("{v}")), ty: Some(ty.clone()) };
+        let value = Attribute::of_int(v, ty.clone());
         self.put("llvm.mlir.constant", llvm::ConstantOp { value, res: ty, ..Default::default() }.state())
     }
 

@@ -59,7 +59,7 @@ impl<const N: u8> Reg for VRegN<N> {
 
     fn to_type(self) -> Type<'static> {
         let params = match self.num {
-            Some(n) => vec![Attribute::Int { lit: Str::from(format!("{n}")), ty: None }],
+            Some(n) => vec![Attribute::bare_int(i64::from(n))],
             None => vec![],
         };
         Type::Extended(Box::new(Extended { name: Str::from(format!("{}{}", Self::prefix(), arrangement(self.q, self.size))), body: None, params }))

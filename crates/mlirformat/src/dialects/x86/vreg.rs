@@ -137,7 +137,7 @@ pub(super) fn reg_params(t: &Type<'_>, name: &str, limit: u8) -> Result<(Option<
 pub(super) fn reg_type(name: &'static str, num: Option<u8>, elem: Option<Elem>) -> Type<'static> {
     let mut params = Vec::new();
     if let Some(n) = num {
-        params.push(Attribute::Int { lit: Str::from(format!("{n}")), ty: None });
+        params.push(Attribute::bare_int(i64::from(n)));
     }
     if let Some(e) = elem {
         params.push(Attribute::Type(e.to_type()));
