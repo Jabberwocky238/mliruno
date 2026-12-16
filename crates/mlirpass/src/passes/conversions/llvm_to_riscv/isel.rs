@@ -173,7 +173,7 @@ impl<X: RvXlen, W: IntForm> RvIsel<'_, '_, '_, X, W> {
     fn fold(&self, addr: ValueId, off: i32) -> (ValueId, i64) {
         let step = i64::from(X::BITS / 8);
         match self.e.rw.ssa().value(addr).defining::<riscv::Addi>() {
-            Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) => (rs1, k + i64::from(off)),
+            Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) && super::mem::foldable_base(&self.e, rs1) => (rs1, k + i64::from(off)),
             _ => (addr, i64::from(off)),
         }
     }

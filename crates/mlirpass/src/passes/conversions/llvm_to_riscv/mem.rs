@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
-use mlirformat::dialects::riscv::{self, Lo12};
+use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
 use super::super::Cast;
 use super::abi::frame_depth;
@@ -20,10 +20,16 @@ use super::emit::{Class, Emit, fits12};
 use super::super::llvm_lower::Ty;
 use crate::{Rewriter, Rule, RuleTable};
 
-/// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
+/// `addi` 的源 `rs1` 可以直接当访存基址：虚拟寄存器、`sp`（帧对象）、`x0`。别的物理寄存器是入口块里实参拷贝的源
+/// （`addi v, a0, 0`）：折了访存就直接读实参寄存器，它的活跃区间越过调用，要另外溢出，拷贝也合并不掉（同 aarch64 `plus_imm`）
+pub(super) fn foldable_base<X: RvXlen>(e: &Emit<'_, '_, '_, X>, rs1: ValueId) -> bool {
+    Gpr::try_from(e.rw.ssa().value(rs1).ty()).is_ok_and(|g| matches!(g.num, None | Some(0 | 2)))
+}
+
+/// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去（见 [`foldable_base`]）
 pub(super) fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, Lo12) {
     match e.rw.ssa().value(v).defining::<riscv::Addi>() {
-        Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() => (a.rs1, a.imm),
+        Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() && foldable_base(e, a.rs1) => (a.rs1, a.imm),
         _ => (v, Lo12::Imm(0)),
     }
 }
