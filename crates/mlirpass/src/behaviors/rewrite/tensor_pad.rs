@@ -60,19 +60,6 @@ fn create_pad(rw: &mut Rewriter<'_, '_>, source: ValueId, low: &[Bound], high: &
     )
 }
 
-/// 新建 `tensor.cast`
-fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) -> ValueId {
-    let c = rw.create(
-        &tensor::CastOp {
-            source: v,
-            dest: ty,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(c).result(0)
-}
-
 /// 高低填充都是 0：换成 `cast`（MLIR 的 `FoldStaticZeroPadding`）
 struct FoldStaticZeroPadding;
 
@@ -83,7 +70,7 @@ impl<'a> Rule<'a> for FoldStaticZeroPadding {
         if !all_zero(rw, &mixed(&r.static_low, &r.low)) || !all_zero(rw, &mixed(&r.static_high, &r.high)) || r.nofold {
             return false;
         }
-        let v = cast(rw, r.source, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: r.source, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -133,7 +120,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
         let nr = rw.ssa().op(n).region(0);
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).result(0);
-        let v = cast(rw, v, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -326,7 +313,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
         let nr = rw.ssa().op(n).region(0);
         rw.clone_region(r.region, nr, &mut Mapping::default());
         let v = rw.ssa().op(n).result(0);
-        let v = cast(rw, v, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

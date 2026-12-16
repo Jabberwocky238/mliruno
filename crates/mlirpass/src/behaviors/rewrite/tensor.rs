@@ -101,19 +101,6 @@ impl Slice {
     }
 }
 
-/// 新建 `tensor.cast %v : .. to ty`
-fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) -> ValueId {
-    let c = rw.create(
-        &tensor::CastOp {
-            source: v,
-            dest: ty,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(c).result(0)
-}
-
 /// `tensor.extract_slice` 的常量参数并进静态数组；结果类型变得更静态时再 cast 回原类型
 struct ExtractSliceConstantArgumentFolder;
 
@@ -165,7 +152,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         );
         let mut v = rw.ssa().op(n).result(0);
         if ty != r.result {
-            v = cast(rw, v, r.result.clone(), op);
+            v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
         true
@@ -202,7 +189,7 @@ fn fold_insert(rw: &mut Rewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_t
     let src_ty = rw.ssa().value(source).ty().clone().into_static();
     let rank = tensor_shape(&src_ty)?.len();
     let ty = canonical_source_type(rank, dest_ty, &s.static_sizes())?;
-    Some(if ty != src_ty { cast(rw, source, ty, cast_before) } else { source })
+    Some(if ty != src_ty { rw.create_value(&tensor::CastOp { source, dest: ty, ..Default::default() }, cast_before) } else { source })
 }
 
 /// `tensor.insert_slice` 的常量参数并进静态数组
@@ -328,7 +315,7 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
             op,
         );
         let v = rw.ssa().op(n).result(0);
-        let v = cast(rw, v, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -384,7 +371,7 @@ impl<'a> Rule<'a> for ChainedTensorCast {
         if join(&src, &res) != Some(first) {
             return false;
         }
-        let v = cast(rw, inner.source, r.dest.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: inner.source, dest: r.dest.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -750,7 +737,7 @@ impl<'a> Rule<'a> for SingleInputConcatOp {
 
     fn rewrite(&self, r: &tensor::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [x] = *r.inputs else { return false };
-        let v = cast(rw, x, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: x, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -774,7 +761,7 @@ impl<'a> Rule<'a> for InferConcatOperandTypes {
             if preserves_static_information(&ty, &operand_ty) {
                 continue;
             }
-            let c = cast(rw, x, ty, op);
+            let c = rw.create_value(&tensor::CastOp { source: x, dest: ty, ..Default::default() }, op);
             rw.set_operand(op, i, c);
             changed = true;
         }
@@ -806,7 +793,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
             op,
         );
         let v = rw.ssa().op(n).result(0);
-        let v = cast(rw, v, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -853,7 +840,7 @@ impl<'a> Rule<'a> for StaticTensorGenerate {
         let nr = rw.ssa().op(n).region(0);
         rw.inline_region(r.body, nr);
         let v = rw.ssa().op(n).result(0);
-        let v = cast(rw, v, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -1008,7 +995,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
         );
         let mut v = rw.ssa().op(n).result(0);
         if dest_ty != r.result {
-            v = cast(rw, v, r.result.clone(), op);
+            v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         }
         rw.replace(op, &[v]);
         true
@@ -1078,7 +1065,7 @@ impl<'a> Rule<'a> for InsertSliceOpSourceCastInserter {
         let Some(ty) = source_cast_type(rw, r.source, r.dest, &mixed(&r.static_sizes, &r.sizes)) else {
             return false;
         };
-        let c = cast(rw, r.source, ty, op);
+        let c = rw.create_value(&tensor::CastOp { source: r.source, dest: ty, ..Default::default() }, op);
         let n = rw.create(&tensor::InsertSliceOp { source: c, ..r.clone() }, op);
         let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
@@ -1097,7 +1084,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpSourceCastInserter {
         };
         // cast 放在 `scf.forall.in_parallel` 之前
         let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
-        let c = cast(rw, r.source, ty, at);
+        let c = rw.create_value(&tensor::CastOp { source: r.source, dest: ty, ..Default::default() }, at);
         rw.create(&tensor::ParallelInsertSliceOp { source: c, ..r.clone() }, op);
         rw.replace(op, &[]);
         true

@@ -222,19 +222,6 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
     rw.ssa().op(n).result(0)
 }
 
-/// 新建 `tensor.cast`
-fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) -> ValueId {
-    let c = rw.create(
-        &tensor::CastOp {
-            source: v,
-            dest: ty,
-            ..Default::default()
-        },
-        before,
-    );
-    rw.ssa().op(c).result(0)
-}
-
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
 fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
@@ -302,7 +289,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
             expand(rw, e.src, &composed, &shape, r.result.clone(), op)
         } else {
-            cast(rw, e.src, r.result.clone(), op)
+            rw.create_value(&tensor::CastOp { source: e.src, dest: r.result.clone(), ..Default::default() }, op)
         };
         rw.replace(op, &[v]);
         true
@@ -438,9 +425,9 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                 }
             })
             .collect();
-        let c = cast(rw, r.src, in_ty, op);
+        let c = rw.create_value(&tensor::CastOp { source: r.src, dest: in_ty, ..Default::default() }, op);
         let e = expand(rw, c, &gs, &shape, out_ty, op);
-        let v = cast(rw, e, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: e, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -550,7 +537,7 @@ impl<'a> Rule<'a> for FoldCollapseOfCastOp {
             return true;
         }
         let v = collapse(rw, src, &gs, ty, op);
-        let v = cast(rw, v, r.result.clone(), op);
+        let v = rw.create_value(&tensor::CastOp { source: v, dest: r.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
