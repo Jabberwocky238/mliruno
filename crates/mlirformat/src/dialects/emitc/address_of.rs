@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct AddressOfOp {
     pub reference: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

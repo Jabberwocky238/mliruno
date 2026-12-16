@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct UnaryPlusOp {
     pub operand: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

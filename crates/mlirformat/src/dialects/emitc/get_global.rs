@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct GetGlobalOp {
     pub name: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

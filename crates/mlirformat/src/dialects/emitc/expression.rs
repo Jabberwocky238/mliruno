@@ -10,7 +10,7 @@ use super::*;
 pub struct ExpressionOp {
     pub defs: Vec<ValueId>,
     pub do_not_inline: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
     pub region: RegionId,
 }
 
@@ -52,7 +52,7 @@ impl<'a> IRParse<'a> for ExpressionOp {
         } else {
             p.region(ctx, ssa)?
         };
-        Ok(ExpressionOp { defs, do_not_inline, result: result.into_static(), region, attrs: Vec::new() })
+        Ok(ExpressionOp { defs, do_not_inline, result: ssa.interners().legacy_ty(&result), region, attrs: Vec::new() })
     }
 }
 
@@ -64,7 +64,7 @@ impl IRPrint for ExpressionOp {
         out.push_str(&p.values(&self.defs));
         // 同上游 print：不写 noinline
         let inputs: Vec<String> = self.defs.iter().map(|&v| format!("{}", ssa.value(v).ty())).collect();
-        out.push_str(&format!(" : ({}) -> {} ", inputs.join(", "), self.result));
+        out.push_str(&format!(" : ({}) -> {} ", inputs.join(", "), ssa.interners().legacy_type(self.result)));
         out.push_str(&p.region(ctx, ssa, self.region, !self.unique_defs()));
         out
     }

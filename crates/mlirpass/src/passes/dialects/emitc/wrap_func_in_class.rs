@@ -115,7 +115,8 @@ impl WrapFuncInClass {
             let first = b.ssa.block(entry).first_op();
             let at = first.map_or(At::End(entry), At::Before);
             for (a, (name, t)) in args.iter().zip(&fields) {
-                let v = b.value(&emitc::GetFieldOp { field_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), result: t.clone(), ..Default::default() }, at);
+                let result_ty = b.ssa.interners().legacy_ty(&t);
+                let v = b.value(&emitc::GetFieldOp { field_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), result: result_ty, ..Default::default() }, at);
                 b.ssa.value_mut(*a).replace_all_uses(v);
             }
             for i in (0..args.len()).rev() {
@@ -125,7 +126,8 @@ impl WrapFuncInClass {
         let gets: Vec<OpId> = b.ssa.op(n).preorder().filter(|&o| b.ssa.op(o).is::<emitc::GetGlobalOp>()).collect();
         for o in gets {
             let Some(g) = b.ssa.op(o).get::<emitc::GetGlobalOp>() else { continue };
-            let v = b.value(&emitc::GetFieldOp { field_name: g.name, result: g.result, ..Default::default() }, At::Before(o));
+            let result_ty = b.ssa.interners().legacy_ty(b.ssa.interners().legacy_type(g.result));
+            let v = b.value(&emitc::GetFieldOp { field_name: g.name, result: result_ty, ..Default::default() }, At::Before(o));
             let old = b.ssa.op(o).result(0);
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(o).erase();

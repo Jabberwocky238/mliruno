@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct DereferenceOp {
     pub pointer: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

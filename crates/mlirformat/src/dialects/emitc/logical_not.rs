@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct LogicalNotOp {
     pub operand: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

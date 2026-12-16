@@ -10,5 +10,5 @@ pub struct CallOpaqueOp {
     pub args: Option<Attribute<'static>>,
     pub template_args: Option<Attribute<'static>>,
     pub arg_operands: Vec<ValueId>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }

@@ -8,5 +8,5 @@ use super::*;
 pub struct BitwiseOrOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

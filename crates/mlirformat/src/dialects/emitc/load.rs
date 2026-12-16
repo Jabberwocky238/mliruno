@@ -9,5 +9,5 @@ pub struct LoadOp {
     #[dtype(stripped = "!emitc.lvalue")]
     pub operand: ValueId,
     #[dtype(map(operand, lvalue_value_type))]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

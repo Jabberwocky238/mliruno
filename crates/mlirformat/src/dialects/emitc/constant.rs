@@ -10,5 +10,5 @@ use super::*;
 )]
 pub struct ConstantOp {
     pub value: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

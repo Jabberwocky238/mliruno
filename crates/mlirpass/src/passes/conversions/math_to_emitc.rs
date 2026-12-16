@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, OpId, Type};
+use mlircontext::{FloatKind, OpId, Ty, Type};
 use mlirformat::dialects::{emitc, math};
 use mlirformat::{Exec, SsaCfg};
 
@@ -56,7 +56,8 @@ impl Pass for MathToEmitC {
                 LanguageTarget::C99 if matches!(ssa.value(operands[0]).ty(), Type::Float(FloatKind::F32)) => alloc::format!("{name}f"),
                 LanguageTarget::C99 => String::from(name),
             };
-            rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: results, ..Default::default() });
+            let result_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+            rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: result_ty, ..Default::default() });
         }
         Ok(())
     }

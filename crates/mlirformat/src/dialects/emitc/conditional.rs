@@ -11,5 +11,5 @@ pub struct ConditionalOp {
     pub condition: ValueId,
     pub true_value: ValueId,
     pub false_value: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

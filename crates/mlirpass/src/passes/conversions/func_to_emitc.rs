@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, FunctionType, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, FunctionType, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -160,12 +160,14 @@ impl FuncToEmitC {
             1 => Some(vals[0]),
             _ => {
                 let Some(st) = multi_return_type(b, module, op, &tys) else { return };
-                let var = b.value(&emitc::VariableOp { value: opaque_attr(""), result: lvalue(&st), ..Default::default() }, at);
+                let result_ty = b.ssa.interners().legacy_ty(&lvalue(&st));
+                let var = b.value(&emitc::VariableOp { value: opaque_attr(""), result: result_ty, ..Default::default() }, at);
                 for (i, (v, t)) in vals.iter().zip(&tys).enumerate() {
-                    let m = b.value(&emitc::MemberOp { member: format!("field{i}"), operand: var, result: lvalue(t), ..Default::default() }, at);
+                    let result_ty = b.ssa.interners().legacy_ty(&lvalue(t));
+                    let m = b.value(&emitc::MemberOp { member: format!("field{i}"), operand: var, result: result_ty, ..Default::default() }, at);
                     b.op(&emitc::AssignOp { var: m, value: *v, ..Default::default() }, at);
                 }
-                Some(b.value(&emitc::LoadOp { operand: var, result: st, ..Default::default() }, at))
+                Some(b.value(&emitc::LoadOp { operand: var, result: b.ssa.interners().legacy_ty(&st), ..Default::default() }, at))
             }
         };
         b.op(&emitc::ReturnOp { operand, ..Default::default() }, at);
@@ -193,14 +195,16 @@ impl FuncToEmitC {
         }
         let olds: Vec<ValueId> = b.ssa.op(op).results().to_vec();
         let news: Vec<Option<ValueId>> = if results.len() <= 1 {
-            let n = b.op(&emitc::CallOp { callee: c.callee.clone(), operands, arg_attrs: c.arg_attrs.clone(), res_attrs: c.res_attrs.clone(), result: results, attrs, ..Default::default() }, at);
+            let result_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+            let n = b.op(&emitc::CallOp { callee: c.callee.clone(), operands, arg_attrs: c.arg_attrs.clone(), res_attrs: c.res_attrs.clone(), result: result_ty, attrs, ..Default::default() }, at);
             b.ssa.op(n).results().iter().map(|&v| Some(v)).collect()
         } else {
             let Some(st) = multi_return_type(b, module, op, &results) else { return };
-            let s = b.value(&emitc::CallOp { callee: c.callee.clone(), operands, result: vec![st], ..Default::default() }, at);
+            let result_ty: Vec<Ty> = (&vec![st]).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+            let s = b.value(&emitc::CallOp { callee: c.callee.clone(), operands, result: result_ty, ..Default::default() }, at);
             let mut out = Vec::with_capacity(olds.len());
             for (i, (&o, t)) in olds.iter().zip(&results).enumerate() {
-                out.push(b.ssa.value(o).has_uses().then(|| b.value(&emitc::MemberOp { member: format!("field{i}"), operand: s, result: t.clone(), ..Default::default() }, at)));
+                out.push(b.ssa.value(o).has_uses().then(|| b.value(&emitc::MemberOp { member: format!("field{i}"), operand: s, result: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)));
             }
             out
         };

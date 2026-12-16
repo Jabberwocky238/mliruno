@@ -10,5 +10,5 @@ use super::*;
 pub struct MemberOp {
     pub member: String,
     pub operand: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

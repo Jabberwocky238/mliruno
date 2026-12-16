@@ -9,5 +9,5 @@ use super::*;
 )]
 pub struct VariableOp {
     pub value: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

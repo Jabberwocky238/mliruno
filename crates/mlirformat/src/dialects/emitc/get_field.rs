@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct GetFieldOp {
     pub field_name: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

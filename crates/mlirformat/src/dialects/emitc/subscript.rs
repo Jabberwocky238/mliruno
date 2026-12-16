@@ -8,5 +8,5 @@ use super::*;
 pub struct SubscriptOp {
     pub value: ValueId,
     pub indices: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

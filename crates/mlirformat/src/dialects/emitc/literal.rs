@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct LiteralOp {
     pub value: String,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

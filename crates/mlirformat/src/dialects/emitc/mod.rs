@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Ty, Type, ValueId};
 
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]

@@ -9,5 +9,5 @@ pub struct CmpOp {
     pub predicate: CmpPredicate,
     pub lhs: ValueId,
     pub rhs: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
