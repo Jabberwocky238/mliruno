@@ -519,7 +519,7 @@ impl X86Mode for Bits16 {
     const BITS: u32 = 16;
 
     fn mode_ops(d: &mut super::X86<Self>) {
-        super::simd::register_mode32(d);
+        super::generated::register_mode32(d);
     }
 }
 
@@ -527,7 +527,7 @@ impl X86Mode for Bits32 {
     const BITS: u32 = 32;
 
     fn mode_ops(d: &mut super::X86<Self>) {
-        super::simd::register_mode32(d);
+        super::generated::register_mode32(d);
     }
 }
 
@@ -535,7 +535,7 @@ impl X86Mode for Bits64 {
     const BITS: u32 = 64;
 
     fn mode_ops(d: &mut super::X86<Self>) {
-        super::simd::register_mode64(d);
+        super::generated::register_mode64(d);
     }
 }
 

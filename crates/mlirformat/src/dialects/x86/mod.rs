@@ -64,6 +64,12 @@ mod reg;
 mod sdm;
 mod sdm_parse;
 mod simd;
+// 生成的机器 op 按类分的其余子模块与它们的注册（scripts/x86/gen_simd.py）
+mod apx;
+mod generated;
+mod scalar;
+mod system;
+mod x87;
 mod stack;
 mod symbol;
 mod syscall;
@@ -145,7 +151,11 @@ pub use pop::Pop;
 pub use push::Push;
 pub use reg::{Eflags, Gpr, Size, X87};
 pub use sdm::{EncVariant, Rc};
+pub use apx::*;
+pub use scalar::*;
 pub use simd::*;
+pub use system::*;
+pub use x87::*;
 pub use symbol::{PcRel, Symbol};
 pub use syscall::Syscall;
 pub use ud2::Ud2;
@@ -271,7 +281,7 @@ impl<M: X86Mode> Default for X86<M> {
     fn default() -> Self {
         let mut d = Self { ops: OpTable::new(), mode: PhantomData };
         d.register_vector();
-        simd::register(&mut d);
+        generated::register(&mut d);
         M::mode_ops(&mut d);
         d.register_op::<MovRr>();
         d.register_asm::<MovRr>();

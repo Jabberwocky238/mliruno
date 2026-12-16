@@ -24,7 +24,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LLVM = os.path.expanduser("~/llvm-project")
-OUT = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86/simd")
+# 输出到 x86 方言目录：按类分到各子模块目录（CATEGORIES），注册在 generated.rs
+OUT = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86")
 X86 = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86")
 
 VREG = {"VR128": 0, "VR128X": 0, "FR32": 0, "FR64": 0, "FR16X": 0, "FR32X": 0, "FR64X": 0, "FR16": 0, "VR256": 1, "VR256X": 1, "VR512": 2}
@@ -1341,6 +1342,50 @@ def rust_op_wide(name, members):
 J26_GEN = {"adc_mi", "adc_mr", "adc_ri", "adc_rm", "adc_rr", "add_mi", "add_mr", "add_ri", "add_rm", "add_rr", "and_mi", "and_mr", "and_ri", "and_rm", "and_rr", "cmp_mi", "cmp_mr", "cmp_ri", "cmp_rm", "cmp_rr", "lea", "or_mi", "or_mr", "or_ri", "or_rm", "or_rr", "sbb_mi", "sbb_mr", "sbb_ri", "sbb_rm", "sbb_rr", "sub_mi", "sub_mr", "sub_ri", "sub_rm", "sub_rr", "test_mi", "test_mr", "test_ri", "test_rr", "xor_mi", "xor_mr", "xor_ri", "xor_rm", "xor_rr"}
 
 
+# 生成的 op 按类分进的私有子模块：目录 → （标题，说明）。分类见 [`category`]
+CATEGORIES = {
+    "apx": ("APX 机器 op", "APX：EVEX 提升的通用寄存器指令（MAP4、`{nf}` 不写标志、`{evex}` 强制、新目的寄存器 ND、`ccmp` / `ctest` / `cfcmov`、REX2）。"),
+    "scalar": ("标量机器 op", "通用寄存器的整数、位操作、串指令等（不含向量寄存器、x87、系统指令）。"),
+    "simd": ("向量机器 op", "SSE / AVX / AVX-512 / MMX / AMX 等：读写 xmm / ymm / zmm / k / mm / tmm，或 VEX / EVEX / XOP 编码。"),
+    "system": ("系统机器 op", "特权、虚拟化、TLB / 缓存控制、MSR、描述符表、xsave、监视等待、SGX / TDX / SEV、影子栈等系统指令，及读写段 / 控制 / 调试寄存器的。"),
+    "x87": ("x87 机器 op", "x87 浮点（`st(i)` 栈与 m32 / m64 / m80 浮点内存）。"),
+}
+
+# 系统指令的助记符（分到 system/）
+SYSTEM_MN = {
+    "rdmsr", "wrmsr", "rdmsrlist", "wrmsrlist", "wrmsrns", "rdpmc", "invlpg", "invlpga", "invlpgb", "tlbsync", "invpcid", "invept", "invvpid",
+    "invd", "wbinvd", "wbnoinvd", "clts", "lgdt", "lidt", "lldt", "ltr", "sgdt", "sidt", "sldt", "str", "lmsw", "smsw", "swapgs", "sysenter",
+    "sysexit", "syscall", "sysret", "hlt", "monitor", "monitorx", "mwait", "mwaitx", "umonitor", "umwait", "tpause", "getsec", "encls",
+    "enclu", "enclv", "pconfig", "seamcall", "seamops", "seamret", "tdcall", "vmcall", "vmclear", "vmfunc", "vmlaunch", "vmload", "vmmcall",
+    "vmptrld", "vmptrst", "vmread", "vmresume", "vmrun", "vmsave", "vmwrite", "vmxoff", "vmxon", "stgi", "clgi", "skinit", "rdpkru", "wrpkru",
+    "stac", "clac", "xsave", "xsave64", "xsavec", "xsavec64", "xsaveopt", "xsaveopt64", "xsaves", "xsaves64", "xrstor", "xrstor64",
+    "xrstors", "xrstors64", "xgetbv", "xsetbv", "rdfsbase", "rdgsbase", "wrfsbase", "wrgsbase", "iret", "iretd", "iretq", "sysexitq",
+    "sysretq", "lar", "lsl", "verr", "verw", "arpl", "clui", "stui", "senduipi", "testui", "uiret", "incsspd", "incsspq", "rdsspd", "rdsspq",
+    "saveprevssp", "rstorssp", "wrssd", "wrssq", "wrussd", "wrussq", "setssbsy", "clrssbsy", "endbr32", "endbr64", "pvalidate", "rmpadjust",
+    "rmpupdate", "psmash", "rmpquery", "erets", "eretu", "lkgs", "hreset", "serialize", "xresldtrk", "xsusldtrk", "rdtscp", "rdpid", "cpuid",
+    "in", "out", "ins", "outs", "insb", "insw", "insd", "outsb", "outsw", "outsd", "cli", "sti", "int", "int1", "int3", "into", "clzero",
+    "ud0", "ud1", "ud2", "rsm", "loadiwkey", "encodekey128", "encodekey256",
+}
+
+
+def category(name, src):
+    """生成的 op 分进哪个子模块（按生成的 mcfmt / asmfmt 判断）"""
+    mc = re.search(r'mcfmt = "([^"]*)"', src)
+    am = re.search(r'asmfmt = "([^"]*)"', src)
+    mc, am = (mc.group(1) if mc else ""), (am.group(1) if am else "")
+    words = [w for w in am.split() if not w.startswith("{")]
+    mn = words[0] if words else name
+    if "MAP4" in mc or "REX2" in mc or "_nf_" in name or name.endswith("_nf") or "_evex" in name:
+        return "apx"
+    if re.search(r"\b(xmm|ymm|zmm|k|mm|tmm)\d*\b", am) or re.search(r"\b(VEX|EVEX|XOP)\.", mc):
+        return "simd"
+    if re.search(r"\bst\d*\b", am) or (mn.startswith("f") and re.search(r"\bm(32|64|80)\b", am)):
+        return "x87"
+    if re.search(r"\b(sreg|cr\d*|dr\d*)\b", am) or mn in SYSTEM_MN:
+        return "system"
+    return "scalar"
+
+
 def existing_names():
     names = set()
     for f in os.listdir(X86):
@@ -1494,66 +1539,77 @@ def main():
     idents = []
     for name, members in sorted(ops.items()):
         src, ident = rust_op(name, members[0][1], mode_pair.get(name, (None,))[0]) if members[0][0] is None else rust_op_wide(name, members)
-        files[name + ".rs"] = src
-        idents.append((name, ident))
-    mod = [
-        "//! x86 的向量机器 op（SSE / AVX / AVX-512 …）：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。",
-        "//!",
-        "//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；不同宽度、VEX / EVEX、",
-        "//! 掩码与舍入是同一 op 的不同行 / 属性。编码与汇编都由宏按 SDM 写法生成（`sdm.rs`），字段转换见 `vinsn.rs`。",
+        cat = category(name, src)
+        files["%s/%s.rs" % (cat, name)] = src
+        idents.append((name, ident, cat))
+    for cat, (title, what) in CATEGORIES.items():
+        mod = [
+            "//! x86 的%s：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % title,
+            "//!",
+            "//! %s" % what,
+            "//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；编码与汇编都由宏按 SDM 写法生成",
+            "//! （`sdm.rs`），字段转换见 `vinsn.rs`。注册在 `generated.rs`（全部生成的 op 按名字排一个次序）。",
+            "",
+        ]
+        mine = [(n, i) for n, i, c in idents if c == cat]
+        for name, _ in mine:
+            mod.append("mod %s;" % name)
+        mod.append("")
+        for name, ident in mine:
+            mod.append("pub use %s::%s;" % (name, ident))
+        mod.append("")
+        mod.append("// 宏生成的代码经 `super::sdm` 找方言共用编码器")
+        mod.append("use super::sdm;")
+        files["%s/mod.rs" % cat] = "\n".join(mod) + "\n"
+    reg = [
+        "//! 生成的 x86 机器 op 的注册：由 `scripts/x86/gen_simd.py` 生成，不要手改。各 op 按类在 `simd/`、`scalar/`、`apx/`、",
+        "//! `system/`、`x87/` 里；注册次序是全部 op 按名字排的一个次序（同一助记符的候选按它试）。",
+        "",
+        "use super::{X86, X86Mode};",
+        "use crate::Dialect;",
         "",
     ]
-    for name, _ in idents:
-        mod.append("mod %s;" % name)
-    mod.append("")
-    for name, ident in idents:
-        mod.append("pub use %s::%s;" % (name, ident))
-    mod.append("")
-    mod.append("// 宏生成的代码经 `super::sdm` 找方言共用编码器")
-    mod.append("use super::sdm;")
-    mod.append("use super::{X86, X86Mode};")
-    mod.append("use crate::Dialect;")
-    mod.append("")
     # 注册分成每份 REGISTER_CHUNK 个 op 的小函数（#[inline(never)]）：几千个 op 的 register_op / asm / mc 全内联进一个函数时，
     # 单个函数几百 KB（x86::simd::register::<Bits64> 381 KB），release 编译里 LLVM 的选指令与寄存器分配（region split）
     # 对它非线性爆炸，单核 80 分钟以上
-    common = [(n, i) for n, i in idents if n not in mode_pair]
+    common = [(n, i, c) for n, i, c in idents if n not in mode_pair]
     chunks = [common[i:i + REGISTER_CHUNK] for i in range(0, len(common), REGISTER_CHUNK)]
-    mod.append("/// 注册全部向量机器 op（分成 %d 个小函数，见 `register_part_*`；只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）" % len(chunks))
-    mod.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
+    reg.append("/// 注册全部生成的机器 op（分成 %d 个小函数，见 `register_part_*`；只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）" % len(chunks))
+    reg.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
     for k in range(len(chunks)):
-        mod.append("    register_part_%d(d);" % k)
-    mod.append("}")
+        reg.append("    register_part_%d(d);" % k)
+    reg.append("}")
     for k, chunk in enumerate(chunks):
-        mod.append("")
-        mod.append("#[inline(never)]")
-        mod.append("fn register_part_%d<M: X86Mode>(d: &mut X86<M>) {" % k)
-        for _, ident in chunk:
-            mod.append("    d.register_op::<%s>();" % ident)
-            mod.append("    d.register_asm::<%s>();" % ident)
-            mod.append("    d.register_sdm::<%s>();" % ident)
-        mod.append("}")
+        reg.append("")
+        reg.append("#[inline(never)]")
+        reg.append("fn register_part_%d<M: X86Mode>(d: &mut X86<M>) {" % k)
+        for _, ident, cat in chunk:
+            reg.append("    d.register_op::<super::%s::%s>();" % (cat, ident))
+            reg.append("    d.register_asm::<super::%s::%s>();" % (cat, ident))
+            reg.append("    d.register_sdm::<super::%s::%s>();" % (cat, ident))
+        reg.append("}")
     for bits, other in ((32, "16 / 32 位"), (64, "64 位")):
-        mod.append("")
-        mod.append("/// 只靠模式区分的一对里 %s模式用的那个（隐式地址寄存器 %s）" % (other, "eax" if bits == 32 else "rax"))
-        mod.append("pub(super) fn register_mode%d<M: X86Mode>(d: &mut X86<M>) {" % bits)
-        for name, ident in idents:
+        reg.append("")
+        reg.append("/// 只靠模式区分的一对里 %s模式用的那个（隐式地址寄存器 %s）" % (other, "eax" if bits == 32 else "rax"))
+        reg.append("pub(super) fn register_mode%d<M: X86Mode>(d: &mut X86<M>) {" % bits)
+        for name, ident, cat in idents:
             if mode_pair.get(name, (None, 0))[1] == bits:
-                mod.append("    d.register_op::<%s>();" % ident)
-                mod.append("    d.register_asm::<%s>();" % ident)
-                mod.append("    d.register_sdm::<%s>();" % ident)
-        mod.append("}")
-    files["mod.rs"] = "\n".join(mod) + "\n"
+                reg.append("    d.register_op::<super::%s::%s>();" % (cat, ident))
+                reg.append("    d.register_asm::<super::%s::%s>();" % (cat, ident))
+                reg.append("    d.register_sdm::<super::%s::%s>();" % (cat, ident))
+        reg.append("}")
+    files["generated.rs"] = "\n".join(reg) + "\n"
     out = a.out or OUT
-    os.makedirs(out, exist_ok=True)
-    for f in os.listdir(out):
-        if f.endswith(".rs") and f not in files:
-            os.remove(os.path.join(out, f))
+    for cat in CATEGORIES:
+        d = os.path.join(out, cat)
+        os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d):
+            if f.endswith(".rs") and "%s/%s" % (cat, f) not in files:
+                os.remove(os.path.join(d, f))
     for f, src in files.items():
         path = os.path.join(out, f)
         if not os.path.exists(path) or open(path).read() != src:
             open(path, "w").write(src)
-
 
 if __name__ == "__main__":
     main()
