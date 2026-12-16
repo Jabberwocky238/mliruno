@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::index::{self, IndexCmpPredicate};
 
@@ -476,14 +476,15 @@ impl<'a> Fold<'a> for index::CmpOp {
 
 impl<'a> Materialize<'a> for index::BoolConstantOp {
     /// 只物化 `i1` 的布尔值
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         let Attribute::Bool(_) = value else { return None };
         if !matches!(ty, Type::Integer { width: 1, .. }) {
             return None;
         }
         Some(Self {
             value: value.clone(),
-            result: ty.clone().into_static(),
+            result: ty.clone(),
             ..Default::default()
         })
     }
@@ -491,7 +492,8 @@ impl<'a> Materialize<'a> for index::BoolConstantOp {
 
 impl<'a> Materialize<'a> for index::ConstantOp {
     /// 只物化 `index` 类型的整数
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         if !matches!(value, Attribute::Int { ty: Some(Type::Index), .. }) || !matches!(ty, Type::Index) {
             return None;
         }

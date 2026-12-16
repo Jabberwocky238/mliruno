@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, Extended, ShapedType, VectorType, IntoStatic, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{Attribute, Const, Dim, Extended, IntoStatic, OpId, Scalar, ShapedType, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
@@ -229,8 +229,9 @@ impl<'a> Fold<'a> for llvm::AddressOfOp {
 }
 
 impl<'a> Materialize<'a> for llvm::AddressOfOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
-        (matches!(value, Attribute::SymbolRef(_)) && is_ptr(ty)).then(|| Self { global_name: value.clone(), res: ty.clone().into_static(), ..Default::default() })
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
+        (matches!(value, Attribute::SymbolRef(_)) && is_ptr(ty)).then(|| Self { global_name: value.clone(), res: ty.clone(), ..Default::default() })
     }
 }
 
@@ -243,10 +244,11 @@ impl<'a> Fold<'a> for llvm::DSOLocalEquivalentOp {
 }
 
 impl<'a> Materialize<'a> for llvm::DSOLocalEquivalentOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         let Attribute::Extended { ext, .. } = value else { return None };
         let [f] = &ext.params[..] else { return None };
-        (ext.name == "llvm.dso_local_equivalent").then(|| Self { function_name: f.clone(), res: ty.clone().into_static(), ..Default::default() })
+        (ext.name == "llvm.dso_local_equivalent").then(|| Self { function_name: f.clone(), res: ty.clone(), ..Default::default() })
     }
 }
 
@@ -258,9 +260,10 @@ impl<'a> Fold<'a> for llvm::MetadataAsValueOp {
 }
 
 impl<'a> Materialize<'a> for llvm::MetadataAsValueOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         let md = matches!(ty, Type::Extended(e) if e.name == "llvm.metadata");
-        md.then(|| Self { metadata: value.clone(), res: ty.clone().into_static(), ..Default::default() })
+        md.then(|| Self { metadata: value.clone(), res: ty.clone(), ..Default::default() })
     }
 }
 
@@ -276,8 +279,9 @@ impl<'a> Fold<'a> for llvm::ZeroOp {
 }
 
 impl<'a> Materialize<'a> for llvm::ZeroOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
-        is_marker(value, "llvm.zero").then(|| Self { res: ty.clone().into_static(), ..Default::default() })
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
+        is_marker(value, "llvm.zero").then(|| Self { res: ty.clone(), ..Default::default() })
     }
 }
 
@@ -310,25 +314,28 @@ impl<'a> Fold<'a> for llvm::UndefOp {
 }
 
 impl<'a> Materialize<'a> for llvm::PoisonOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
-        is_marker(value, "llvm.poison").then(|| Self { res: ty.clone().into_static(), ..Default::default() })
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
+        is_marker(value, "llvm.poison").then(|| Self { res: ty.clone(), ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for llvm::UndefOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
-        is_marker(value, "llvm.undef").then(|| Self { res: ty.clone().into_static(), ..Default::default() })
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
+        is_marker(value, "llvm.undef").then(|| Self { res: ty.clone(), ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for llvm::ConstantOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         if !matches!(value, Attribute::Bool(_) | Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Builtin { .. }) {
             return None;
         }
         Some(Self {
             value: value.clone(),
-            res: ty.clone().into_static(),
+            res: ty.clone(),
             ..Default::default()
         })
     }

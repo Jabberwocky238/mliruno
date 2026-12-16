@@ -1,6 +1,6 @@
 //! ub 方言的折叠与常量物化（MLIR `UBOps.cpp`）：`ub.poison` 的值是它的属性，整个是 poison 的值物化成 `ub.poison`。
 
-use mlircontext::{Attribute, Extended, IntoStatic, OpId, Str, Type};
+use mlircontext::{Attribute, Extended, IntoStatic, OpId, Str, Ty, Type};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::ub;
 
@@ -28,13 +28,14 @@ impl<'a> Fold<'a> for ub::PoisonOp {
 
 impl<'a> Materialize<'a> for ub::PoisonOp {
     /// 只物化 poison；`#ub.poison` 是缺省值，不写出来
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         if !value.is_poison() {
             return None;
         }
         Some(Self {
             value: (*value != poison()).then(|| value.clone()),
-            result: ty.clone().into_static(),
+            result: ty.clone(),
             ..Default::default()
         })
     }

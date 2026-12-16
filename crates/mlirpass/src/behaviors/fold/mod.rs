@@ -41,7 +41,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OperationState, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
@@ -81,8 +81,8 @@ pub trait Fold<'a>: Op<'a> {
 
 /// 行为"物化常量"：按具体的常量 op 实现
 pub trait Materialize<'a>: Op<'a> + Sized {
-    /// 值为 `value`、类型为 `ty` 的常量 op；做不出返回 `None`
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self>;
+    /// 值为 `value`、类型为 `ty` 的常量 op；做不出返回 `None`。`ssa` 用来取 `ty` 的结构
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self>;
 }
 
 /// 先折叠，折不动再原地改写：折出结果为 `Err`，否则为原地改写后的 op（没改动为 `None`）
@@ -109,7 +109,7 @@ pub trait FoldHandler: Send + Sync {
 
 pub trait MaterializeHandler: Send + Sync {
     /// (完整 op 名, 状态)
-    fn state<'a>(&self, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)>;
+    fn state<'a>(&self, ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)>;
 }
 
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
@@ -150,8 +150,8 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
 }
 
 impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
-    fn state<'a>(&self, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)> {
-        let t = T::materialize(value, ty)?;
+    fn state<'a>(&self, ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)> {
+        let t = T::materialize(ssa, value, ty)?;
         Some((Typed::<T>::name(), t.state()))
     }
 }
@@ -394,8 +394,8 @@ impl FoldTable {
     }
 
     /// 常量值 `value`、类型 `ty`、由方言 `dialect` 的 op 折叠而来：做成常量 op 的 (完整 op 名, 状态)
-    pub fn materialize<'a>(&self, dialect: &str, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)> {
-        self.constants.all(dialect).iter().find_map(|h| h.state(value, ty))
+    pub fn materialize<'a>(&self, ssa: &SsaCfg<'a>, dialect: &str, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)> {
+        self.constants.all(dialect).iter().find_map(|h| h.state(ssa, value, ty))
     }
 
     /// 按给定的操作数常量值 `consts` 折叠 `op`，不改 IR（MLIR 的 `Operation::fold(operands, results)` 中不原地改写的部分，

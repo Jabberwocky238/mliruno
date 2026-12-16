@@ -536,8 +536,8 @@ impl<'a> Driver<'_, 'a> {
                 Folded::Attr(a) => {
                     // 只有要物化常量时才取方言名
                     let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
-                    let ty = rw.ssa().value(rw.ssa().op(o).result(i)).ty().clone();
-                    let materialized = pass.behaviors.fold().materialize(&dialect, &a, &ty).map(|(name, st)| rw.create_state(name, st, mlirformat::At::Before(o)));
+                    let ty = rw.ssa().op(o).data().result_types()[i];
+                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, &a, ty).map(|(name, st)| rw.create_state(name, st, mlirformat::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
                     let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {

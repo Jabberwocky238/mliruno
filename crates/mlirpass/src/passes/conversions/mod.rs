@@ -918,8 +918,8 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg
             match r {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
-                    let ty = ssa.value(ssa.op(o).result(i)).ty().clone();
-                    let state = behaviors.fold().materialize(&dialect, &a, &ty).filter(|(name, _)| convertible(name));
+                    let ty = ssa.op(o).data().result_types()[i];
+                    let state = behaviors.fold().materialize(ssa, &dialect, &a, ty).filter(|(name, _)| convertible(name));
                     let Some((name, mut st)) = state else {
                         for c in made {
                             ssa.op_mut(c).erase();

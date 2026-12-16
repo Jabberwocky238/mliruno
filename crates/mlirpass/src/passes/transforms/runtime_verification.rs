@@ -103,12 +103,12 @@ impl Gen<'_, '_, '_> {
         let consts: Vec<Option<Attribute<'static>>> = self.rw.ssa().op(o).operands().iter().map(|&x| fold.constant_attr(self.rw.ctx(), self.rw.ssa(), x)).collect();
         let refs: Vec<Option<&Attribute<'_>>> = consts.iter().map(Option::as_ref).collect();
         let Some(folded) = fold.fold_with(self.rw.ctx(), self.rw.ssa(), o, &refs) else { return v };
-        let ty = self.rw.ssa().value(v).ty().owned();
+        let ty = self.rw.ssa().op(o).data().result_types()[0];
         let dialect = String::from(self.rw.ssa().op(o).name().split('.').next().unwrap_or(""));
         let new = match folded.first() {
             Some(Folded::Value(x)) => *x,
             Some(Folded::Attr(a)) => {
-                let Some((name, st)) = fold.materialize(&dialect, a, &ty) else { return v };
+                let Some((name, st)) = fold.materialize(self.rw.ssa(), &dialect, a, ty) else { return v };
                 let c = self.rw.create_state(name, st, At::Before(o));
                 self.rw.ssa().op(c).result(0)
             }

@@ -170,7 +170,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, tensor: ValueId, in
     let new = match folded.first() {
         Some(Folded::Value(x)) => *x,
         Some(Folded::Attr(a)) => {
-            let Some((name, st)) = behaviors.fold().materialize("tensor", a, &elem) else { return v };
+            let Some((name, st)) = behaviors.fold().materialize(rw.ssa(), "tensor", a, result_ty) else { return v };
             let c = rw.create_state(name, st, At::Before(before));
             rw.ssa().op(c).result(0)
         }

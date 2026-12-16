@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::{OverflowFlags, SsaCfg};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode};
 
@@ -29,13 +29,14 @@ impl<'a> Fold<'a> for arith::Constant {
 
 impl<'a> Materialize<'a> for arith::Constant {
     /// `isBuildableWith`：只收整数、浮点、元素常量（`complex` 的 `[实部, 虚部]`、poison 等交给别的常量 op）
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         if !matches!(value, Attribute::Bool(_) | Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Builtin { .. }) {
             return None;
         }
         Some(Self {
             value: value.clone(),
-            result: ty.clone().into_static(),
+            result: ty.clone(),
             ..Default::default()
         })
     }

@@ -95,7 +95,8 @@ fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: V
     let dialect = owner.map_or_else(|| String::from("arith"), |o| String::from(ssa.op(o).dialect()));
     let value = if ty.dims().is_some() { Attribute::from(Const::splat(Scalar::Int(c), ty.clone())) } else { Attribute::from(Const::scalar(Scalar::Int(c), ty.clone())) };
     let fold = rw.behaviors().fold();
-    let Some((name, st)) = fold.materialize(&dialect, &value, &ty).or_else(|| fold.materialize("arith", &value, &ty)) else { return false };
+    let h = ssa.interners().legacy_ty(&ty);
+    let Some((name, st)) = fold.materialize(ssa, &dialect, &value, h).or_else(|| fold.materialize(ssa, "arith", &value, h)) else { return false };
     let k = rw.create_state(name, st, at);
     let n = rw.ssa().op(k).result(0);
     ranges.remove(n);

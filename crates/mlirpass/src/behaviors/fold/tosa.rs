@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use core::cmp::Ordering;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Signedness, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Signedness, Ty, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::tosa;
 
@@ -903,19 +903,21 @@ fn is_elements(value: &Attribute<'_>) -> bool {
 }
 
 impl<'a> Materialize<'a> for tosa::ConstShapeOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         if !is_shape_type(ty) || !is_elements(value) {
             return None;
         }
-        Some(Self { values: value.clone(), output: ty.clone().into_static(), ..Default::default() })
+        Some(Self { values: value.clone(), output: ty.clone(), ..Default::default() })
     }
 }
 
 impl<'a> Materialize<'a> for tosa::ConstOp {
-    fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+    fn materialize(ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<Self> {
+        let ty = ssa.interners().legacy_type(ty);
         if is_shape_type(ty) || !is_elements(value) {
             return None;
         }
-        Some(Self { values: value.clone(), output: ty.clone().into_static(), ..Default::default() })
+        Some(Self { values: value.clone(), output: ty.clone(), ..Default::default() })
     }
 }
