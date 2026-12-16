@@ -10,5 +10,5 @@ pub struct LoadOp {
     #[name = "hasInserts"]
     pub has_inserts: bool,
     #[dtype(eq = tensor)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

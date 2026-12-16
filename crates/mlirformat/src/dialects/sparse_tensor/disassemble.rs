@@ -9,8 +9,8 @@ pub struct DisassembleOp {
     pub tensor: ValueId,
     pub out_levels: Vec<ValueId>,
     pub out_values: ValueId,
-    pub ret_levels: Vec<Type<'static>>,
-    pub ret_values: Type<'static>,
-    pub lvl_lens: Vec<Type<'static>>,
-    pub val_len: Type<'static>,
+    pub ret_levels: Vec<Ty>,
+    pub ret_values: Ty,
+    pub lvl_lens: Vec<Ty>,
+    pub val_len: Ty,
 }

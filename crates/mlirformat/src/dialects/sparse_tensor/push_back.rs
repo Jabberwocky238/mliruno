@@ -15,8 +15,8 @@ pub struct PushBackOp {
     pub inbounds: bool,
     #[name = "outBuffer"]
     #[dtype(eq = in_buffer)]
-    pub out_buffer: Type<'static>,
+    pub out_buffer: Ty,
     #[name = "newSize"]
     #[dtype(is = index)]
-    pub new_size: Type<'static>,
+    pub new_size: Ty,
 }

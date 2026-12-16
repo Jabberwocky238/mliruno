@@ -10,5 +10,5 @@ pub struct ReduceOp {
     pub y: ValueId,
     pub identity: ValueId,
     pub region: RegionId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

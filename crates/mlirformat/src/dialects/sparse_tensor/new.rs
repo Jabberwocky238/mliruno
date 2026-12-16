@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct NewOp {
     pub source: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

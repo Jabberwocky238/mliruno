@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ReinterpretMapOp {
     pub source: ValueId,
-    pub dest: Type<'static>,
+    pub dest: Ty,
 }

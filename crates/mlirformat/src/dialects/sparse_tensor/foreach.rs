@@ -11,5 +11,5 @@ pub struct ForeachOp {
     pub init_args: Vec<ValueId>,
     pub order: Option<Attribute<'static>>,
     pub region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

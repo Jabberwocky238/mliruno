@@ -16,5 +16,5 @@ pub struct CompressOp {
     #[dtype(is = index)]
     pub lvl_coords: Vec<ValueId>,
     #[dtype(eq = tensor)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

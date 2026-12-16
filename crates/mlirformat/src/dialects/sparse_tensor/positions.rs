@@ -9,5 +9,5 @@ pub struct ToPositionsOp {
     pub tensor: ValueId,
     #[attr(int = "index")]
     pub level: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

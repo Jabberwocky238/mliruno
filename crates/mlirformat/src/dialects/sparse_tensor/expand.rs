@@ -7,9 +7,9 @@ use super::*;
 )]
 pub struct ExpandOp {
     pub tensor: ValueId,
-    pub values: Type<'static>,
-    pub filled: Type<'static>,
-    pub added: Type<'static>,
+    pub values: Ty,
+    pub filled: Ty,
+    pub added: Ty,
     #[dtype(is = index)]
-    pub count: Type<'static>,
+    pub count: Ty,
 }

@@ -10,5 +10,5 @@ pub struct ToSliceStrideOp {
     #[attr(int = "index")]
     pub dim: Attribute<'static>,
     #[dtype(is = index)]
-    pub stride: Type<'static>,
+    pub stride: Ty,
 }

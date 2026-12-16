@@ -10,5 +10,5 @@ pub struct ToSliceOffsetOp {
     #[attr(int = "index")]
     pub dim: Attribute<'static>,
     #[dtype(is = index)]
-    pub offset: Type<'static>,
+    pub offset: Ty,
 }

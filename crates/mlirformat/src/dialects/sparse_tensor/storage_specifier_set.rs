@@ -13,5 +13,5 @@ pub struct SetStorageSpecifierOp {
     pub level: Option<Attribute<'static>>,
     #[dtype(is = index)]
     pub value: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

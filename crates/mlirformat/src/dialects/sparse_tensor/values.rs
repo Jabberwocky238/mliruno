@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ToValuesOp {
     pub tensor: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

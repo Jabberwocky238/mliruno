@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ConvertOp {
     pub source: ValueId,
-    pub dest: Type<'static>,
+    pub dest: Ty,
 }

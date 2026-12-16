@@ -10,5 +10,5 @@ pub struct CrdTranslateOp {
     pub in_crds: Vec<ValueId>,
     pub direction: CrdTransDirection,
     pub encoder: Attribute<'static>,
-    pub out_crds: Vec<Type<'static>>,
+    pub out_crds: Vec<Ty>,
 }

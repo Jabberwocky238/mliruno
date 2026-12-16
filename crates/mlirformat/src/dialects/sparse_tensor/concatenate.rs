@@ -9,5 +9,5 @@ pub struct ConcatenateOp {
     pub inputs: Vec<ValueId>,
     #[attr(int = "index")]
     pub dimension: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

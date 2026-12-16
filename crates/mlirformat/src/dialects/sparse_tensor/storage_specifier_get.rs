@@ -12,5 +12,5 @@ pub struct GetStorageSpecifierOp {
     #[attr(int = "index")]
     pub level: Option<Attribute<'static>>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

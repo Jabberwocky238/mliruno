@@ -2,7 +2,7 @@
 //! 迭代空间相关的 op（`iterate`、`coiterate`、`extract_iteration_space` 等）尚未搬入。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};

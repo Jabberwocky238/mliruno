@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, OpId, RegionId, ShapedKind, ShapedType as _, Traits, Type, ValueId};
+use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, OpId, RegionId, ShapedKind, ShapedType as _, Traits, Ty, Type, ValueId};
 
 use super::{CrdTransDirection, LevelFormat, LevelType, SparseEncoding, StorageSpecifierKind, YieldOp};
 use crate::dialects::arith;
@@ -122,11 +122,11 @@ impl Stt {
 /// 值由 `arith.constant` 定义时的整数（上游 `getConstantIntValue`）
 fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     let c = ssa.value(v).defining::<arith::Constant>()?;
-    i64::try_from(c.value.int_value()?).ok()
+    c.value.as_i64()
 }
 
 fn attr_int(a: &Attribute<'_>) -> Option<i64> {
-    i64::try_from(a.int_value()?).ok()
+    a.as_i64()
 }
 
 fn memref_elem<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Type<'a>> {
@@ -188,18 +188,19 @@ impl Constraint<(&Vec<ValueId>, &ValueId, &Type<'static>)> for Assemble {
 /// `sparse_tensor.disassemble`（`DisassembleOp::verify`）
 pub struct Disassemble;
 
-type DisassembleArgs<'f> = (&'f ValueId, &'f Vec<ValueId>, &'f ValueId, &'f Vec<Type<'static>>, &'f Type<'static>);
+type DisassembleArgs<'f> = (&'f ValueId, &'f Vec<ValueId>, &'f ValueId, &'f Vec<Ty>, &'f Type<'static>);
 
 impl Constraint<DisassembleArgs<'_>> for Disassemble {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, out_levels, out_values, ret_levels, ret_values): DisassembleArgs<'_>) -> Result<(), crate::VerifyMsg> {
         if ssa.value(*out_values).ty() != ret_values {
             return Err(VerifyMsg::plain(String::from("output values and return value type mismatch")));
         }
-        if out_levels.iter().zip(ret_levels).any(|(o, r)| ssa.value(*o).ty() != r) {
+        let itn = ssa.interners();
+        if out_levels.iter().zip(ret_levels).any(|(o, &r)| ssa.value(*o).ty() != itn.legacy_type(r)) {
             return Err(VerifyMsg::plain(String::from("output levels and return levels type mismatch")));
         }
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
-        let lv: Vec<&Type<'_>> = ret_levels.iter().collect();
+        let lv: Vec<&Type<'_>> = ret_levels.iter().map(|&r| itn.legacy_type(r)).collect();
         pack_unpack(false, &stt, ret_values, &lv)
     }
 }
@@ -226,8 +227,8 @@ impl Constraint<(&ValueId, &Type<'static>)> for Convert {
 /// `sparse_tensor.crd_translate`（`CrdTranslateOp::verify`）
 pub struct CrdTranslate;
 
-impl Constraint<(&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Type<'static>>)> for CrdTranslate {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ins, dir, enc, outs): (&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Type<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Ty>)> for CrdTranslate {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ins, dir, enc, outs): (&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Ty>)) -> Result<(), crate::VerifyMsg> {
         let Some(e) = encoding_attr(enc) else { return Ok(()) };
         let (mut i, mut o) = (e.lvl_rank(), e.dim_rank());
         if *dir == CrdTransDirection::dim_to_lvl {
@@ -558,12 +559,12 @@ impl Constraint<(&ValueId, &Vec<ValueId>)> for Compress {
 /// `sparse_tensor.foreach`（`ForeachOp::verify`）
 pub struct Foreach;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Type<'static>>)> for Foreach {
+impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)> for Foreach {
     fn check(
         _: &Context,
         ssa: &SsaCfg<'_>,
         _: OpId,
-        (tensor, init, order, region, results): (&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Type<'static>>),
+        (tensor, init, order, region, results): (&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>),
     ) -> Result<(), crate::VerifyMsg> {
         let Some(t) = Stt::value(ssa, *tensor) else { return Ok(()) };
         let Some(&b) = ssa.region(*region).blocks().first() else { return Ok(()) };
@@ -580,11 +581,12 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId
         if results.len() != init.len() {
             return Err(VerifyMsg::plain(String::from("Mismatch in number of init arguments and results")));
         }
-        if init.iter().zip(results).any(|(v, t)| ssa.value(*v).ty() != t) {
+        let itn = ssa.interners();
+        if init.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty() != itn.legacy_type(t)) {
             return Err(VerifyMsg::plain(String::from("Mismatch in types of init arguments and results")));
         }
         if let Some(y) = ssa.block(b).last_op().and_then(|o| ssa.op(o).get::<YieldOp>()) {
-            if y.results.len() != results.len() || y.results.iter().zip(results).any(|(v, t)| ssa.value(*v).ty() != t) {
+            if y.results.len() != results.len() || y.results.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty() != itn.legacy_type(t)) {
                 return Err(VerifyMsg::plain(String::from("Mismatch in types of yield values and results")));
             }
         }

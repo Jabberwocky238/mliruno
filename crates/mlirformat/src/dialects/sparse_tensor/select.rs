@@ -8,5 +8,5 @@ use super::*;
 pub struct SelectOp {
     pub x: ValueId,
     pub region: RegionId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

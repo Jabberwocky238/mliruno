@@ -8,5 +8,5 @@ use super::*;
 pub struct ReorderCOOOp {
     pub input_coo: ValueId,
     pub algorithm: SortKind,
-    pub result_coo: Type<'static>,
+    pub result_coo: Ty,
 }

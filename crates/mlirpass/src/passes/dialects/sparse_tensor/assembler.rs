@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FunctionType, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, FunctionType, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::sparse_tensor::{FieldKind, SparseEncoding};
 use mlirformat::dialects::{func, sparse_tensor};
 use mlirformat::{At, Exec, SsaCfg, SymbolVisibility};
@@ -139,7 +139,8 @@ impl SparseAssembler {
                     let n = data_fields(&enc, t, true).len();
                     let fields = &args[k..k + n];
                     k += n;
-                    let a = sparse_tensor::AssembleOp { levels: fields[..n - 1].to_vec(), values: fields[n - 1], result: t.clone(), ..Default::default() };
+                    let result = b.ssa.interners().legacy_ty(t);
+                    let a = sparse_tensor::AssembleOp { levels: fields[..n - 1].to_vec(), values: fields[n - 1], result, ..Default::default() };
                     call_args.push(b.value(&a, At::End(blk)));
                 }
                 None => {
@@ -163,6 +164,7 @@ impl SparseAssembler {
             if self.direct_out {
                 for (kind, lvl, ty) in fs {
                     let level = Attribute::of_int((lvl.unwrap_or(0)) as i128, Type::Index);
+                    let ty = b.ssa.interners().legacy_ty(&ty);
                     let v = match kind {
                         FieldKind::Positions => b.value(&sparse_tensor::ToPositionsOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
                         FieldKind::Coordinates => b.value(&sparse_tensor::ToCoordinatesOp { tensor: r, level, result: ty, ..Default::default() }, At::End(blk)),
@@ -175,14 +177,15 @@ impl SparseAssembler {
             let n = fs.len();
             let bufs = &args[e..e + n];
             e += n;
+            let itn = b.ssa.interners();
             let d = sparse_tensor::DisassembleOp {
                 tensor: r,
                 out_levels: bufs[..n - 1].to_vec(),
                 out_values: bufs[n - 1],
-                ret_levels: fs[..n - 1].iter().map(|x| x.2.clone()).collect(),
-                ret_values: fs[n - 1].2.clone(),
-                lvl_lens: alloc::vec![Type::Index; n - 1],
-                val_len: Type::Index,
+                ret_levels: fs[..n - 1].iter().map(|x| itn.legacy_ty(&x.2)).collect(),
+                ret_values: itn.legacy_ty(&fs[n - 1].2),
+                lvl_lens: alloc::vec![Ty::INDEX; n - 1],
+                val_len: Ty::INDEX,
                 ..Default::default()
             };
             let d = b.op(&d, At::End(blk));

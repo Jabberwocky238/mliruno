@@ -11,5 +11,5 @@ pub struct UnaryOp {
     pub present_region: RegionId,
     #[name = "absentRegion"]
     pub absent_region: RegionId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

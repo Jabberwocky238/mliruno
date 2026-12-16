@@ -16,5 +16,5 @@ pub struct BinaryOp {
     pub left_region: RegionId,
     #[name = "rightRegion"]
     pub right_region: RegionId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

@@ -193,8 +193,14 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                         return Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`")));
                     }
                 }
-                // 存句柄的结果字段经驻留表取出 `&Type` 再交给约束
-                let args: Vec<TokenStream> = fields.iter().map(|id| s.by_ident(id).map_or_else(|| quote!(&self.#id), |f| f.type_ref(quote!(self.#id)))).collect();
+                // 单个的存句柄结果字段经驻留表取出 `&Type` 再交给约束；可选 / 变长的原样（`&Option<Ty>` / `&Vec<Ty>`）
+                let args: Vec<TokenStream> = fields
+                    .iter()
+                    .map(|id| match s.by_ident(id) {
+                        Some(f) if f.handle && f.arity == Arity::One => f.type_ref(quote!(self.#id)),
+                        _ => quote!(&self.#id),
+                    })
+                    .collect();
                 stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(#args,)*)).map_err(::core::convert::Into::<::mliruno::format::VerifyMsg>::into)?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {

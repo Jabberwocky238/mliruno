@@ -8,5 +8,5 @@ use super::*;
 pub struct AssembleOp {
     pub levels: Vec<ValueId>,
     pub values: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

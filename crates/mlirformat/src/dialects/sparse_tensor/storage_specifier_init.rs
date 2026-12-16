@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct StorageSpecifierInitOp {
     pub source: Option<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
