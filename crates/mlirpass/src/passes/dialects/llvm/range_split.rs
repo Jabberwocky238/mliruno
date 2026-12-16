@@ -140,7 +140,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     if !args.contains(&iv) || !outside(ssa, cfg, l, n) {
         return false;
     }
-    let Some(w) = super::instcombine::width(ssa.value(iv).ty()) else { return false };
+    let Some(w) = ssa.value(iv).ty().scalar_int_width() else { return false };
     // 大小，以及各侧出口
     let mut size = 0usize;
     let mut checks: Vec<Check> = Vec::new();

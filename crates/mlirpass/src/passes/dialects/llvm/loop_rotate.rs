@@ -171,7 +171,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             let step_add = ssa
                 .value(q)
                 .defining::<llvm::AddOp>()
-                .filter(|a| a.lhs == p && ssa.const_u64(a.rhs).is_some() && super::instcombine::width(ssa.value(q).ty()) == Some(64));
+                .filter(|a| a.lhs == p && ssa.const_u64(a.rhs).is_some() && ssa.value(q).ty().scalar_int_width() == Some(64));
             if step_gep.is_none() && step_add.is_none() {
                 continue;
             }
@@ -236,7 +236,7 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
                 (Some(c), None) => (ic.rhs, c),
                 _ => continue,
             };
-            let Some(w) = super::instcombine::width(ssa.value(p).ty()) else { continue };
+            let Some(w) = ssa.value(p).ty().scalar_int_width() else { continue };
             let uses = ssa.value(p).uses();
             if uses.len() != 2 {
                 continue;
@@ -271,7 +271,7 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let Some(ic) = ssa.op(ic_op).get::<llvm::ICmpOp>() else { continue };
         let q = ssa.op(step).result(0);
         let ty = mlircontext::IntoStatic::into_static(ssa.value(q).ty().clone());
-        let w = super::instcombine::width(&ty).unwrap_or(64);
+        let w = ty.scalar_int_width().unwrap_or(64);
         let lit = if w >= 64 { nc as i64 } else { ((nc << (64 - w)) as i64) >> (64 - w) };
         if ssa.op(step).parent_block() == ssa.op(ic_op).parent_block() && !before(ssa, step, ic_op) {
             ssa.op_mut(step).detach();
@@ -421,7 +421,7 @@ fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let Some(values) = super::super::super::conversions::case_values(&sw.case_values) else { continue };
         let [k] = values[..] else { continue };
         let ty = mlircontext::IntoStatic::into_static(ssa.value(sw.value).ty().clone());
-        let Some(w) = super::instcombine::width(&ty) else { continue };
+        let Some(w) = ty.scalar_int_width() else { continue };
         let k = if w >= 64 { k } else { (k << (64 - w)) >> (64 - w) };
         // switch 的权重：缺省在前；cond_br：真边（分支）在前
         let weights = sw.branch_weights.as_ref().and_then(|a| a.ints()).filter(|w: &Vec<i64>| w.len() == 2);
@@ -614,7 +614,7 @@ fn ptr_iv(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         };
         let mut found = None;
         for (k, &i) in args.iter().enumerate() {
-            if super::instcombine::width(ssa.value(i).ty()) != Some(64) {
+            if ssa.value(i).ty().scalar_int_width() != Some(64) {
                 continue;
             }
             let q = next[k];
@@ -786,7 +786,7 @@ fn drop_lockstep(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             }
             let step1 = |k: usize| {
                 ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && ssa.const_u64(a.rhs) == Some(1))
-                    && super::instcombine::width(ssa.value(args[k]).ty()) == Some(64)
+                    && ssa.value(args[k]).ty().scalar_int_width() == Some(64)
             };
             let ivs: Vec<usize> = (0..args.len()).filter(|&k| step1(k)).collect();
             for &kb in &ivs {
@@ -856,7 +856,7 @@ fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             mlirformat::Def::Forward => false,
         };
         let (q, n) = if outside(ic.rhs) { (ic.lhs, ic.rhs) } else if outside(ic.lhs) { (ic.rhs, ic.lhs) } else { continue };
-        if super::instcombine::width(ssa.value(q).ty()) != Some(64) {
+        if ssa.value(q).ty().scalar_int_width() != Some(64) {
             continue;
         }
         let Some(k) = next.iter().position(|&v| v == q) else { continue };
@@ -942,7 +942,7 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         }
         let Some(ic) = ssa.value(cb.condition).defining::<llvm::ICmpOp>() else { continue };
         let Some(ic_op) = ssa.value(cb.condition).defining_op() else { continue };
-        if ic.predicate != llvm::ICmpPredicate::Uge || super::instcombine::width(ssa.value(ic.lhs).ty()) != Some(64) {
+        if ic.predicate != llvm::ICmpPredicate::Uge || ssa.value(ic.lhs).ty().scalar_int_width() != Some(64) {
             continue;
         }
         let (q, Some(k)) = (ic.lhs, ssa.const_u64(ic.rhs)) else { continue };

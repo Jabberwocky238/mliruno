@@ -996,7 +996,7 @@ fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICm
         }
     } else if let Some(x) = op.get::<llvm::XOrOp>()
         && ssa.const_u64(x.rhs) == Some(1)
-        && super::instcombine::width(ssa.value(v).ty()) == Some(1)
+        && ssa.value(v).ty().scalar_int_width() == Some(1)
     {
         conjuncts(ssa, x.lhs, !holds, out, depth - 1);
     }
