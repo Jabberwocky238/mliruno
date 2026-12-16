@@ -313,7 +313,7 @@ impl<'a> Rule<'a> for Mfma {
         if c.major != 9 || c < GFX908 {
             return false;
         }
-        let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
+        let (at, bt) = (elem(rw.ty_of(r.source_a)), elem(rw.ty_of(r.source_b)));
         let dt = elem(rw.ssa().interners().legacy_type(r.dest_d));
         let out = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
         let out_i = if out.shaped().is_some() && is(out.element_type(), FloatKind::BF16) {
@@ -397,7 +397,7 @@ impl<'a> Rule<'a> for ScaledMfma {
         if c.major != 9 || c < GFX950 {
             return false;
         }
-        let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
+        let (at, bt) = (elem(rw.ty_of(r.source_a)), elem(rw.ty_of(r.source_b)));
         let dt = elem(rw.ssa().interners().legacy_type(r.dest_d));
         let Some((name, fa, fb)) = scaled_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), 1, &at, &bt, &dt) else { return false };
         let out = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
@@ -485,7 +485,7 @@ impl<'a> Rule<'a> for SparseMfma {
         if c.major != 9 || c < GFX942 {
             return false;
         }
-        let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
+        let (at, bt) = (elem(rw.ty_of(r.source_a)), elem(rw.ty_of(r.source_b)));
         let dc = rw.ty_of(r.dest_c);
         let Some(name) = smfmac_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), &at, &bt, &elem(&dc)) else { return false };
         let out = t.convert(&dc);
@@ -497,7 +497,7 @@ impl<'a> Rule<'a> for SparseMfma {
         let b = pack_vector(rw, op, b, g950);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let mut idx = Cast::operand(rw, t, r.sparse_idx, op);
-        if rw.ty_of(idx) != I32 {
+        if *rw.ty_of(idx) != I32 {
             idx = bitcast(rw, op, idx, I32);
         }
         let cbsz = i32_attr(r.cbsz.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0)));

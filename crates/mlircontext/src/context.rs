@@ -22,6 +22,12 @@ impl Default for Interners {
 }
 
 impl Interners {
+    /// 与 `o` 是不是同一份表：是才能拿一边的句柄到另一边取
+    #[inline]
+    pub fn same(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.legacy, &o.legacy)
+    }
+
     /// 类型的驻留表
     #[inline]
     pub fn types(&self) -> &Interner<TypeData> {

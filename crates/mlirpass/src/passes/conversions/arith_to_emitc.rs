@@ -195,7 +195,7 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
     let arith_ty = with_signedness(&ty, unsigned);
     let l = adapt(rw, l, &arith_ty, op);
-    let rhs_ty = with_signedness(&rw.ty_of(r), true);
+    let rhs_ty = with_signedness(rw.ty_of(r), true);
     let r = adapt(rw, r, &rhs_ty, op);
     let width = if is_pointer_wide(&ty) {
         let eight = constant(rw, Attribute::of_int(8, Type::Index), rhs_ty.clone(), op);
@@ -276,8 +276,8 @@ fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
     }
     let mut v = input;
     if unsigned && let Type::Integer { width, .. } = in_ty {
-        let actual = Type::Integer { signedness: Signedness::Unsigned, width };
-        if actual != in_ty {
+        let actual = Type::Integer { signedness: Signedness::Unsigned, width: *width };
+        if actual != *in_ty {
             let dest_ty = rw.ssa().interners().legacy_ty(&actual);
             let c = rw.create(&emitc::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
             v = value(rw, c);
@@ -289,7 +289,7 @@ fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 /// 上游 `FtoICastOpConversion`：`unsigned` 时先转成同宽的无符号整数再转回
 fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let Some(input) = operand(rw, input, op) else { return false };
-    if !is_supported_float(&rw.ty_of(input)) {
+    if !is_supported_float(rw.ty_of(input)) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
@@ -313,7 +313,7 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 /// 上游 `FpCastOpConversion`：浮点之间；带舍入方式的不转
 fn float_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId) -> bool {
     let Some(input) = operand(rw, input, op) else { return false };
-    if !is_supported_float(&rw.ty_of(input)) {
+    if !is_supported_float(rw.ty_of(input)) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
@@ -671,7 +671,7 @@ impl<'a> Rule<'a> for SelectRule {
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(ty) = result_ty(rw, op) else { return false };
         let (Some(c), Some(t), Some(f)) = (operand(rw, r.condition, op), operand(rw, r.true_value, op), operand(rw, r.false_value, op)) else { return false };
-        if !is_i1(&rw.ty_of(c)) {
+        if !is_i1(rw.ty_of(c)) {
             return false;
         }
         Cast::replace_with(rw, op, &emitc::ConditionalOp { condition: c, true_value: t, false_value: f, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })

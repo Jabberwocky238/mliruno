@@ -129,7 +129,7 @@ fn shared_memory(ty: &Type<'_>) -> bool {
 
 /// `src` 的 `extract_strided_metadata`，返回 (op 的结果：基址, 偏移, 大小.., 步长..)
 fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(ValueId, ValueId, Vec<ValueId>, Vec<ValueId>)> {
-    let (op, rank) = StridedMetadata::op(rw.ssa(), src, &rw.ty_of(src))?;
+    let (op, rank) = StridedMetadata::op(rw.ssa(), src, rw.ty_of(src))?;
     let m = rw.create(&op, before);
     let rs = rw.ssa().op(m).results().to_vec();
     Some((rs[0], rs[1], rs[2..2 + rank].to_vec(), rs[2 + rank..2 + 2 * rank].to_vec()))
@@ -169,7 +169,7 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
 /// `xegpu.create_nd_tdesc`：静态 memref 直接传；否则传 i64 基址（加上偏移字节数）与大小、步长（MLIR `createNdDescriptor`）
 fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before: OpId) -> Option<ValueId> {
     let ty = rw.ty_of(src);
-    let m = MemRefType::try_from(&ty).ok()?;
+    let m = MemRefType::try_from(ty).ok()?;
     let (strides, offset) = m.strides_and_offset()?;
     let shape = ty.dims()?;
     let dynamic = shape.contains(&DYNAMIC) || offset == DYNAMIC || strides.contains(&DYNAMIC);
@@ -199,7 +199,7 @@ fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option
     let mut strides = Vec::new();
     let mut offset = None;
     if !shape.contains(&DYNAMIC) {
-        let (ss, off) = MemRefType::try_from(&ty).ok()?.strides_and_offset()?;
+        let (ss, off) = MemRefType::try_from(ty).ok()?.strides_and_offset()?;
         if !ss.contains(&DYNAMIC) {
             for s in ss {
                 strides.push(index(rw, s, before));

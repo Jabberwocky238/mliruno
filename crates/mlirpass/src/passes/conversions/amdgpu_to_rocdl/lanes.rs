@@ -179,7 +179,7 @@ impl<'a> Rule<'a> for Dpp {
             let h_res = rw.ssa().interners().legacy_ty(&src_int);
             res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
             if float {
-                res = bitcast(rw, op, res, st);
+                res = bitcast(rw, op, res, st.clone());
             }
         }
         Cast::replace(rw, op, &[res]);

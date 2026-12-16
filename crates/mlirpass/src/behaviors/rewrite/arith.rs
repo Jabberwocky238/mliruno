@@ -1489,7 +1489,7 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
             return false;
         };
         let int_ty = rw.ty_of(x);
-        let Type::Integer { width: w, .. } = int_ty else { return false };
+        let Type::Integer { width: w, .. } = *int_ty else { return false };
         let value_bits = if unsigned { w } else { w - 1 } as i32;
         // 整数比尾数宽：转换会丢精度，丢的精度可能影响比较时不做
         if w > mant {
@@ -1551,7 +1551,7 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
                 _ => {}
             }
         }
-        let c = int_constant(rw, n, &int_ty, op);
+        let c = int_constant(rw, n, int_ty, op);
         rw.replace_with(op, &arith::CmpI {
                 predicate: pred,
                 lhs: x,

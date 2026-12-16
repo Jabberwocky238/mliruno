@@ -172,7 +172,7 @@ fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: &Type<'_>, 
     };
     let bits = t.element_count().unwrap_or(0) as u32 * w;
     let to = if bits <= 32 { int(bits) } else { Type::vector(&[i64::from(bits / 32)], &[], I32) };
-    let mut x = if rw.ty_of(v) == to { v } else { bitcast(rw, op, v, to) };
+    let mut x = if *rw.ty_of(v) == to { v } else { bitcast(rw, op, v, to) };
     if bits < 32 {
         let h_res = rw.ssa().interners().legacy_ty(&I32);
         x = make(rw, op, &llvm::ZExtOp { arg: x, res: h_res, ..Default::default() });
@@ -243,15 +243,15 @@ impl<'a> Rule<'a> for Wmma {
         let out = t.convert(rw.ssa().interners().legacy_type(r.dest_d));
         let raw_out = bf16_to_i16(&out).unwrap_or_else(|| out.clone());
         let mut a = Cast::operand(rw, t, r.source_a, op);
-        if let Some(i) = bf16_to_i16(&rw.ty_of(a)) {
+        if let Some(i) = bf16_to_i16(rw.ty_of(a)) {
             a = bitcast(rw, op, a, i);
         }
         let mut b = Cast::operand(rw, t, r.source_b, op);
-        if let Some(i) = bf16_to_i16(&rw.ty_of(b)) {
+        if let Some(i) = bf16_to_i16(rw.ty_of(b)) {
             b = bitcast(rw, op, b, i);
         }
         let mut cv = Cast::operand(rw, t, r.dest_c, op);
-        if let Some(i) = bf16_to_i16(&rw.ty_of(cv)) {
+        if let Some(i) = bf16_to_i16(rw.ty_of(cv)) {
             cv = bitcast(rw, op, cv, i);
         }
         let (a, sa) = wmma_input(rw, op, a, &ao, r.unsigned_a);

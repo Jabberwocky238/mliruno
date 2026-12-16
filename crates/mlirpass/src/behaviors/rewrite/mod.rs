@@ -240,6 +240,8 @@ impl DomMemo {
 
 impl<'s, 'a> Rewriter<'s, 'a> {
     pub(crate) fn new(ssa: &'s mut SsaCfg<'a>, ctx: &'s Context, dialects: &'s Dialects, behaviors: &'s Behaviors) -> Self {
+        // `ty_of` 拿 IR 里的句柄到 `ctx` 的表里取
+        assert!(ctx.interners().same(ssa.interners()), "IR 不是由这个 Context 建的");
         Self {
             ssa,
             ctx,
@@ -279,8 +281,13 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.ssa
     }
 
-    pub fn ctx(&self) -> &Context {
+    pub fn ctx(&self) -> &'s Context {
         self.ctx
+    }
+
+    /// 值的类型的结构：经 `Context` 的驻留表借出，不占着 IR，改过 IR 之后照样能用。比较类型用句柄（`ty_id`）
+    pub fn ty_of(&self, v: ValueId) -> &'s Type<'static> {
+        self.ctx.interners().legacy_type(self.ssa.value(v).ty_id())
     }
 
     /// 方言注册表（副作用等按 op 查的事实经它取）

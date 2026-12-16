@@ -37,7 +37,7 @@ impl<'a> Rule<'a> for GatherLowering {
     type Root = vector::GatherOp;
 
     fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !is_memref(&rw.ty_of(g.base)) {
+        if !is_memref(rw.ty_of(g.base)) {
             return false;
         }
         let Some((strides, base)) = memref_meta(rw, g.base, op) else { return false };
@@ -58,7 +58,7 @@ impl<'a> Rule<'a> for ScatterLowering {
     type Root = vector::ScatterOp;
 
     fn rewrite(&self, s: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !is_memref(&rw.ty_of(s.base)) || !s.result.is_empty() {
+        if !is_memref(rw.ty_of(s.base)) || !s.result.is_empty() {
             return false;
         }
         let Some((strides, base)) = memref_meta(rw, s.base, op) else { return false };
@@ -88,7 +88,7 @@ impl<'a> Rule<'a> for LoadLowering {
     type Root = vector::LoadOp;
 
     fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !store_load_ok(rw.ssa().interners().legacy_type(l.result), &rw.ty_of(l.base)) {
+        if !store_load_ok(rw.ssa().interners().legacy_type(l.result), rw.ty_of(l.base)) {
             return false;
         }
         let h1 = rw.ssa().interners().legacy_type(l.result).clone();
@@ -107,7 +107,7 @@ impl<'a> Rule<'a> for StoreLowering {
 
     fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let vt = rw.ty_of(s.value_to_store);
-        if !store_load_ok(&vt, &rw.ty_of(s.base)) {
+        if !store_load_ok(&vt, rw.ty_of(s.base)) {
             return false;
         }
         let Some((d, offsets, const_offsets)) = block_desc(rw, s.base, &s.indices, &vt, op) else { return false };

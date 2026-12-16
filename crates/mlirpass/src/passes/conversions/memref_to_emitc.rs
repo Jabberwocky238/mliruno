@@ -228,7 +228,7 @@ fn element(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: 
     let idx: Vec<ValueId> = indices.iter().map(|&i| operand(rw, types, i, op)).collect::<Option<_>>()?;
     let p = memref_pointer(rw, m);
     let s = match p {
-        None if is(&rw.ty_of(m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: rw.ssa().interners().legacy_ty(&lvalue(elem)), ..Default::default() }, op),
+        None if is(rw.ty_of(m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: rw.ssa().interners().legacy_ty(&lvalue(elem)), ..Default::default() }, op),
         None => return None,
         Some(p) => {
             let lin = linear_index(rw, &dims?, &idx, op);
@@ -342,7 +342,7 @@ impl<'a> Rule<'a> for CopyRule {
             rw.erase(op);
             return true;
         }
-        if !is(&rw.ty_of(src), "array") || !is(&rw.ty_of(dst), "array") {
+        if !is(rw.ty_of(src), "array") || !is(rw.ty_of(dst), "array") {
             return false;
         }
         let sp = array_pointer(rw, src, dims.len(), &elem, op);

@@ -543,7 +543,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
     fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(shape) = fixed_dims(rw.ssa().interners().legacy_type(g.result)).filter(|d| d.len() == 1) else { return false };
         let base_ty = rw.ty_of(g.base);
-        let Ok(mem) = MemRefType::try_from(&base_ty) else { return false };
+        let Ok(mem) = MemRefType::try_from(base_ty) else { return false };
         // 最内维步长须为 1
         if mem.strides_and_offset().is_some_and(|(s, _)| s.last().is_some_and(|&x| x != 1)) && shape[0] != 1 {
             return false;

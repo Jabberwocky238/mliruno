@@ -773,20 +773,20 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
             _ => return false,
         };
         let transpose = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
-            let (d, _) = shape(&rw.ty_of(v)).unwrap_or_default();
-            let result = Type::vector(&[d[1], d[0]], &[], elem(&rw.ty_of(v)));
+            let (d, _) = shape(rw.ty_of(v)).unwrap_or_default();
+            let result = Type::vector(&[d[1], d[0]], &[], elem(rw.ty_of(v)));
             value(rw, &vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, op)
         };
         let lhs = if lhs_t { transpose(rw, r.lhs) } else { r.lhs };
         let rhs = if rhs_t { transpose(rw, r.rhs) } else { r.rhs };
-        let (Some((ld, _)), Some((rd, _))) = (shape(&rw.ty_of(lhs)), shape(&rw.ty_of(rhs))) else { return false };
+        let (Some((ld, _)), Some((rd, _))) = (shape(rw.ty_of(lhs)), shape(rw.ty_of(rhs))) else { return false };
         let (rows, cols, rcols) = (ld[0], ld[1], rd[1]);
         let lf = value(rw, &vector::ShapeCastOp { source: lhs, result: rw.ssa().interners().legacy_ty(&flat(rows * cols, e.clone())), ..Default::default() }, op);
         let rf = value(rw, &vector::ShapeCastOp { source: rhs, result: rw.ssa().interners().legacy_ty(&flat(product(&rd), e.clone())), ..Default::default() }, op);
         let h_res = rw.ssa().interners().legacy_ty(&flat(rows * rcols, e.clone()));
         let mul = llvm::MatrixMultiplyOp { lhs: lf, rhs: rf, lhs_rows: i32_attr(rows), lhs_columns: i32_attr(cols), rhs_columns: i32_attr(rcols), res: h_res, ..Default::default() };
         let mul = value(rw, &mul, op);
-        let mut mul = value(rw, &vector::ShapeCastOp { source: mul, result: rw.ssa().interners().legacy_ty(&Type::vector(&[rows, rcols], &[], elem(&rw.ty_of(r.acc)))), ..Default::default() }, op);
+        let mut mul = value(rw, &vector::ShapeCastOp { source: mul, result: rw.ssa().interners().legacy_ty(&Type::vector(&[rows, rcols], &[], elem(rw.ty_of(r.acc)))), ..Default::default() }, op);
         if acc_t {
             mul = transpose(rw, mul);
         }
@@ -846,7 +846,7 @@ impl<'a> Rule<'a> for TransferReadToLoad {
         let Ok(map) = AffineMap::try_from(&r.permutation_map) else { return false };
         let Some(bdims) = minor_identity_with_broadcast(&map) else { return false };
         let base_ty = rw.ty_of(r.base);
-        if !MemRefType::try_from(&base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
+        if !MemRefType::try_from(base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
             return false;
         }
         let mut ud = vd.clone();
@@ -896,11 +896,11 @@ impl<'a> Rule<'a> for TransferWriteToStore {
             return false;
         }
         let base_ty = rw.ty_of(r.base);
-        if !MemRefType::try_from(&base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
+        if !MemRefType::try_from(base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
             return false;
         }
         let mel = base_ty.element_type();
-        if (shape(mel).is_some() && *mel != vty) || (shape(mel).is_none() && *mel != *vty.element_type()) {
+        if (shape(mel).is_some() && *mel != *vty) || (shape(mel).is_none() && *mel != *vty.element_type()) {
             return false;
         }
         if out_of_bounds(&r.permutation_map, &r.in_bounds) {
@@ -1021,7 +1021,7 @@ impl<'a> Rule<'a> for SameRankInsertStridedSliceToShuffle {
         if offsets.is_empty() || dd.len() != sd.len() {
             return false;
         }
-        if src_ty == *rw.ssa().interners().legacy_type(r.result) {
+        if *src_ty == *rw.ssa().interners().legacy_type(r.result) {
             rw.replace(op, &[r.value_to_store]);
             return true;
         }
@@ -1046,7 +1046,7 @@ impl<'a> Rule<'a> for SameRankInsertStridedSliceToShuffle {
             let mut es = extract(rw, r.value_to_store, &[idx], op);
             if shape(rw.ssa().value(es).ty()).is_some() {
                 let ed = extract(rw, r.dest, &[off], op);
-                let ety = rw.ssa().interners().legacy_ty(&rw.ty_of(ed));
+                let ety = rw.ssa().interners().legacy_ty(rw.ty_of(ed));
                 es = value(
                     rw,
                     &vector::InsertStridedSliceOp { value_to_store: es, dest: ed, offsets: Attribute::int_array(&offsets[1..]), strides: Attribute::int_array(&strides[1..]), result: ety, ..Default::default() },

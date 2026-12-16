@@ -157,7 +157,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
     } else if let Some(kind) = elementwise_kind(r.name()) {
         let operands = r.operands().to_vec();
         let Some(args) = operands.iter().map(|&v| map.get(v)).collect::<Option<alloc::vec::Vec<_>>>() else { return };
-        let Some(mut res) = args.first().map(|&a| rw.ty_of(a)) else { return };
+        let Some(mut res) = args.first().map(|&a| rw.ty_of(a).clone()) else { return };
         if matches!(kind, "extf" | "truncf")
             && let Some((shape, _, frag)) = mma_parts(&res)
         {

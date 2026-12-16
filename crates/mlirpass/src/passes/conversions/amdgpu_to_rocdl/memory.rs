@@ -30,7 +30,7 @@ fn tr_result(types: &LlvmTypes, res: &Type<'_>, n: usize, w: u32) -> Type<'stati
 /// 结果不同型时 bitcast 回转换后的结果类型，再替换
 fn finish(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: &Type<'_>) -> bool {
     let rt = types.convert(res);
-    let v = if rw.ty_of(v) == rt { v } else { bitcast(rw, op, v, rt) };
+    let v = if *rw.ty_of(v) == rt { v } else { bitcast(rw, op, v, rt) };
     Cast::replace(rw, op, &[v]);
     true
 }

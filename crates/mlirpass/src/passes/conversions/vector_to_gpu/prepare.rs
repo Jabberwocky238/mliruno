@@ -69,12 +69,12 @@ fn transpose_ext(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
     let ssa = rw.ssa();
     if let Some(e) = ssa.value(v).defining::<arith::ExtSI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(&rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().interners().legacy_type(e.out).element_type().owned());
+        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().interners().legacy_type(e.out).element_type().owned());
         return rw.create_value(&arith::ExtSI { input: t, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before);
     }
     if let Some(e) = ssa.value(v).defining::<arith::ExtUI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(&rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().interners().legacy_type(e.out).element_type().owned());
+        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().interners().legacy_type(e.out).element_type().owned());
         return rw.create_value(&arith::ExtUI { input: t, out: rw.ssa().interners().legacy_ty(&out), ..Default::default() }, before);
     }
     transpose(rw, v, before)

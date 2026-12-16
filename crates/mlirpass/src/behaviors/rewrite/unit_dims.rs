@@ -47,7 +47,7 @@ fn put<'a, T: Op<'a>>(rw: &mut Rewriter<'_, 'a>, t: &T, at: &mut At) -> ValueId 
 /// 各维大小，动态的建 `tensor.dim` / `memref.dim`（MLIR 的 `getMixedSizes`）
 fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound> {
     let ty = rw.ty_of(v);
-    let is_memref = MemRefType::try_from(&ty).is_ok();
+    let is_memref = MemRefType::try_from(ty).is_ok();
     let mut out = Vec::new();
     for (i, d) in ty.dims().unwrap_or_default().into_iter().enumerate() {
         if d != DYNAMIC {
@@ -94,7 +94,7 @@ fn ones(rank: usize, k: i64) -> Attribute<'static> {
 /// `operand` 收成 `target` 形状（MLIR `ControlDropUnitDims::collapseValue`）；做不了为 `None`
 fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], groups: &[Vec<usize>], slices: bool, before: OpId) -> Option<ValueId> {
     let ty = rw.ty_of(operand);
-    if let Ok(m) = MemRefType::try_from(&ty) {
+    if let Ok(m) = MemRefType::try_from(ty) {
         if !identity_layout(&m) {
             return None;
         }
@@ -104,7 +104,7 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
         let result = reshaped(&ty, target)?;
         return Some(rw.create_value(&memref::CollapseShapeOp { src: operand, reassociation: groups_attr(groups), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before));
     }
-    if TensorType::try_from(&ty).is_err() || has_encoding(&ty) {
+    if TensorType::try_from(ty).is_err() || has_encoding(ty) {
         return None;
     }
     let result = reshaped(&ty, target)?;
@@ -180,7 +180,7 @@ fn expand_value(rw: &mut Rewriter<'_, '_>, result: ValueId, orig_dest: ValueId, 
             before,
         ));
     }
-    Some(expand_shape(rw, result, orig, groups, before))
+    Some(expand_shape(rw, result, orig.clone(), groups, before))
 }
 
 /// 去掉单位维后的分组：每组一个非单位维，前导的单位维并入第一组，其后的并入前一组

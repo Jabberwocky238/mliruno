@@ -1,4 +1,4 @@
-//! pass 层建常量（12.17.4-2）：新建常量 / 取值类型挂在改 IR 的句柄上；常量查询是 mlirformat 的 [`ConstQuery`]。所有 pass 只经这两个操作 trait，不各写一份。
+//! pass 层建常量（12.17.4-2）：新建常量挂在改 IR 的句柄上；常量查询是 mlirformat 的 [`ConstQuery`]。所有 pass 只经这两个操作 trait，不各写一份。
 
 use mlircontext::{Attribute, Op, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, llvm};
@@ -7,18 +7,13 @@ use mlirformat::{At, SsaCfg};
 /// 常量查询在数据层（mlirformat），这里只取个短路径
 pub(crate) use mlirformat::ConstQuery;
 
-/// 改 IR 的句柄（[`crate::Rewriter`]、转换用的 `Build`）上取类型、新建常量
+/// 改 IR 的句柄（[`crate::Rewriter`]、转换用的 `Build`）上新建常量
 pub(crate) trait IrBuild<'a> {
     /// 读 IR
     fn ir(&self) -> &SsaCfg<'a>;
 
     /// 在 `at` 处新建单结果 op `t`，返回它的结果
     fn new_value<T: Op<'a>>(&mut self, t: &T, at: At) -> ValueId;
-
-    /// 值的类型（'static 副本）
-    fn ty_of(&self, v: ValueId) -> Type<'static> {
-        self.ir().value(v).ty().to_static()
-    }
 
     /// `arith.constant k : index`
     fn index_const(&mut self, k: i64, at: At) -> ValueId {

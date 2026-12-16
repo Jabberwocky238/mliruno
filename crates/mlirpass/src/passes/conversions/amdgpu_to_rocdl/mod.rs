@@ -109,7 +109,7 @@ fn bits(t: &Type<'_>) -> Option<u32> {
 /// 值拆成若干个 `dst` 类型的值（MLIR `LLVM::decomposeValue`；只支持整数、浮点、向量）
 fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'static>) -> Option<Vec<ValueId>> {
     let st = rw.ty_of(src);
-    if st == *dst {
+    if *st == *dst {
         return Some(alloc::vec![src]);
     }
     let (sb, db) = (bits(&st)?, bits(dst)?);
@@ -118,7 +118,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     }
     let mut src = src;
     if db > sb {
-        if st != int(sb) {
+        if *st != int(sb) {
             src = bitcast(rw, op, src, int(sb));
         }
         let h_res = rw.ssa().interners().legacy_ty(&int(db));
@@ -126,7 +126,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     }
     let n = sb.div_ceil(db);
     if n * db != sb {
-        if st != int(sb) {
+        if *st != int(sb) {
             src = bitcast(rw, op, src, int(sb));
         }
         let h_res = rw.ssa().interners().legacy_ty(&int(n * db));
@@ -145,7 +145,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
 fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'static>) -> ValueId {
     let front = src[0];
     let ft = rw.ty_of(front);
-    if ft == *dst {
+    if *ft == *dst {
         return front;
     }
     let db = bits(dst).unwrap_or(32);
@@ -153,19 +153,19 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
     if fb >= db {
         let mut res = front;
         if db < fb {
-            if ft != int(fb) {
+            if *ft != int(fb) {
                 res = bitcast(rw, op, res, int(fb));
             }
             let h_res = rw.ssa().interners().legacy_ty(&int(db));
             res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         }
-        if rw.ty_of(res) != *dst {
+        if *rw.ty_of(res) != *dst {
             res = bitcast(rw, op, res, dst.clone());
         }
         return res;
     }
     let n = db.div_ceil(fb);
-    let vt = Type::vector(&[i64::from(n)], &[], ft);
+    let vt = Type::vector(&[i64::from(n)], &[], ft.clone());
     let mut res = make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&vt), ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
         let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
@@ -179,7 +179,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
         if *dst != int(db) {
             res = bitcast(rw, op, res, dst.clone());
         }
-    } else if rw.ty_of(res) != *dst {
+    } else if *rw.ty_of(res) != *dst {
         res = bitcast(rw, op, res, dst.clone());
     }
     res

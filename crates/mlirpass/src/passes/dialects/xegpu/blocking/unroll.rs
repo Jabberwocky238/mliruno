@@ -99,7 +99,7 @@ pub(super) fn tiles(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i
     if let Some(p) = st.vec(v, tile) {
         return Some(p);
     }
-    let dims = fixed_dims(&rw.ty_of(v))?;
+    let dims = fixed_dims(rw.ty_of(v))?;
     if dims == tile {
         return Some(vec![v]);
     }
@@ -220,7 +220,7 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     let Some(new_ty) = unrolled_desc(rw.ssa().interners().legacy_type(c.tensor_desc), tile) else { return false };
     let src_ty = rw.ty_of(c.source);
     let rank = shape.len();
-    if rank <= 2 || MemRefType::try_from(&src_ty).is_err() {
+    if rank <= 2 || MemRefType::try_from(src_ty).is_err() {
         let tensor_desc_ty = rw.ssa().interners().legacy_ty(&new_ty);
         let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: tensor_desc_ty, ..c.clone() }, op);
         st.descs.push((rw.ssa().op(op).result(0), vec![n]));
@@ -327,7 +327,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
         b
     };
     let (ab, bb, cb) = (block(m, k), block(k, n), block(m, n));
-    let (Some(a_shape), Some(b_shape)) = (fixed_dims(&rw.ty_of(d.lhs)), fixed_dims(&rw.ty_of(d.rhs))) else { return false };
+    let (Some(a_shape), Some(b_shape)) = (fixed_dims(rw.ty_of(d.lhs)), fixed_dims(rw.ty_of(d.rhs))) else { return false };
     let Some(av) = tiles(rw, st, d.lhs, &ab, op) else { return false };
     let Some(bv) = tiles(rw, st, d.rhs, &bb, op) else { return false };
     let cv = match d.acc {
@@ -377,7 +377,7 @@ pub(super) fn elementwise(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let operands = rw.ssa().op(op).operands().to_vec();
     let mut vec_ops = Vec::new();
     for (i, &v) in operands.iter().enumerate() {
-        match fixed_dims(&rw.ty_of(v)) {
+        match fixed_dims(rw.ty_of(v)) {
             Some(d) if d == dims => vec_ops.push(i),
             Some(_) => return false,
             None => {}
@@ -429,7 +429,7 @@ fn kind_name(a: &Attribute<'_>) -> Option<alloc::string::String> {
 #[inline(never)]
 pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(m) = rw.ssa().op(op).get::<vector::MultiDimReductionOp>() else { return false };
-    let Some(src) = fixed_dims(&rw.ty_of(m.source)) else { return false };
+    let Some(src) = fixed_dims(rw.ty_of(m.source)) else { return false };
     if tile.len() != src.len() || src.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
@@ -525,7 +525,7 @@ pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     if tile.len() != res.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
-    let src_dims = fixed_dims(&rw.ty_of(b.source));
+    let src_dims = fixed_dims(rw.ty_of(b.source));
     let full = rw.ssa().interners().legacy_type(b.vector).clone();
     let ty = Type::vector(tile, &[], full.element_type().owned());
     let Some(mut chain) = Chain::new(rw, &full, op) else { return false };
@@ -653,7 +653,7 @@ pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 #[inline(never)]
 pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
-    let Some(shape) = fixed_dims(&rw.ty_of(s.data)) else { return false };
+    let Some(shape) = fixed_dims(rw.ty_of(s.data)) else { return false };
     let Some(vs) = tiles(rw, st, s.data, tile, op) else { return false };
     let base = mixed(&ints(&s.const_offsets), &s.offsets);
     let layout = drop_inst(&s.layout);
@@ -794,7 +794,7 @@ pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
         b.extend([x, y]);
         b
     };
-    let (Some(a_shape), Some(b_shape)) = (fixed_dims(&rw.ty_of(d.a)), fixed_dims(&rw.ty_of(d.b))) else { return false };
+    let (Some(a_shape), Some(b_shape)) = (fixed_dims(rw.ty_of(d.a)), fixed_dims(rw.ty_of(d.b))) else { return false };
     let get = |rw: &mut Rewriter<'_, '_>, v: Option<ValueId>, t: Vec<i64>| -> Option<Option<Vec<ValueId>>> {
         match v {
             None => Some(None),

@@ -70,7 +70,7 @@ fn maps(ms: &[AffineMap]) -> Attribute<'static> {
 
 /// 只有批维（第 0 维）动态时取 `tensor.dim v, 0`（`checkHasDynamicBatchDims`）；其余维动态返回 `None`
 fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: &Type<'static>, before: OpId) -> Option<Vec<ValueId>> {
-    let mut tys: Vec<Type<'static>> = values.iter().map(|&v| rw.ty_of(v)).collect();
+    let mut tys: Vec<Type<'static>> = values.iter().map(|&v| rw.ty_of(v).clone()).collect();
     tys.push(output.clone());
     let dyn_tys: Vec<Vec<i64>> = tys.iter().filter_map(|t| t.dims()).filter(|d| d.contains(&DYNAMIC)).collect();
     if dyn_tys.is_empty() {
@@ -113,7 +113,7 @@ impl<'a> Body<'_, '_, 'a> {
     }
 
     fn ty(&self, v: ValueId) -> Type<'static> {
-        self.rw.ty_of(v)
+        self.rw.ty_of(v).clone()
     }
 
     fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -340,7 +340,7 @@ impl<'a> Rule<'a> for ResizeUnary {
             return false;
         }
         let in_ty = rw.ty_of(r.input);
-        if in_ty == *rw.ssa().interners().legacy_type(r.output) {
+        if *in_ty == *rw.ssa().interners().legacy_type(r.output) {
             rw.replace(op, &[r.input]);
             return true;
         }

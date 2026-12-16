@@ -305,7 +305,7 @@ where
         let p = r.parts();
         let wanted = match (p.store, &p.result) {
             (Some(s), _) => rw.ty_of(s),
-            (None, Some(r)) => rw.ssa().interners().legacy_type(*r).clone(),
+            (None, Some(r)) => rw.ctx().interners().legacy_type(*r),
             (None, None) => return false,
         };
         let llvm_wanted = t.convert(&wanted);

@@ -220,7 +220,7 @@ impl<'a> Rule<'a> for AvgPool2dIsNoOp {
 
     fn rewrite(&self, r: &tosa::AvgPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.input);
-        if ty != *rw.ssa().interners().legacy_type(r.output) || !matches!(ty.element_type(), Type::Float(_)) {
+        if *ty != *rw.ssa().interners().legacy_type(r.output) || !matches!(ty.element_type(), Type::Float(_)) {
             return false;
         }
         if konst(rw, r.input_zp).is_none() || konst(rw, r.output_zp).is_none() {
@@ -241,7 +241,7 @@ impl<'a> Rule<'a> for MaxPool2dIsNoOp {
 
     fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.input);
-        if ty == *rw.ssa().interners().legacy_type(r.output) && all(&r.kernel, 1) && all(&r.stride, 1) && all(&r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
+        if *ty == *rw.ssa().interners().legacy_type(r.output) && all(&r.kernel, 1) && all(&r.stride, 1) && all(&r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
             rw.replace(op, &[r.input]);
             return true;
         }
@@ -482,7 +482,7 @@ impl<'a> Rule<'a> for ClampClampOptimization {
         if r.nan_mode == IGNORE && inner.nan_mode == PROPAGATE {
             return false;
         }
-        let elem = tosa_storage(&rw.ty_of(r.input));
+        let elem = tosa_storage(rw.ty_of(r.input));
         let vals = [&r.min_val, &r.max_val, &inner.min_val, &inner.max_val].map(scalar);
         let [Some(a_lo), Some(a_hi), Some(b_lo), Some(b_hi)] = vals else { return false };
         // 以 f64 / i128 比较；取较大的下界、较小的上界（沿用原属性）
@@ -699,7 +699,7 @@ impl<'a> Rule<'a> for CancellingBlockScaledCastsOptimization {
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
-        if !is_block_scaled(in_ty.element_type()) || in_ty != *rw.ssa().interners().legacy_type(r.output) {
+        if !is_block_scaled(in_ty.element_type()) || *in_ty != *rw.ssa().interners().legacy_type(r.output) {
             return false;
         }
         if !matches!(rw.ssa().interners().legacy_type(inner.output).element_type(), Type::Float(FloatKind::F32)) {
@@ -717,7 +717,7 @@ impl<'a> Rule<'a> for CancellingCastToFromBlockScaledOptimization {
 
     fn rewrite(&self, r: &tosa::CastToBlockScaledOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, from)) = def_of(rw, r.input_data).and_then(|d| rw.ssa().op(d).get::<tosa::CastFromBlockScaledOp>().map(|t| (d, t))) else { return false };
-        if rw.ty_of(from.input_data) != *rw.ssa().interners().legacy_type(r.output_data) || rw.ty_of(from.input_scale) != *rw.ssa().interners().legacy_type(r.output_scale) {
+        if *rw.ty_of(from.input_data) != *rw.ssa().interners().legacy_type(r.output_data) || *rw.ty_of(from.input_scale) != *rw.ssa().interners().legacy_type(r.output_scale) {
             return false;
         }
         if from.block_size != r.block_size {

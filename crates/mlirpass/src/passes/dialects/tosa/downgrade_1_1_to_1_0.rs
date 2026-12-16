@@ -86,7 +86,7 @@ impl<'a> Rule<'a> for BoolGatherRewrite {
 
     fn rewrite(&self, r: &tosa::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let values_ty = rw.ty_of(r.values);
-        if !is_i1(&values_ty) || !is_i32(&rw.ty_of(r.indices)) {
+        if !is_i1(&values_ty) || !is_i32(rw.ty_of(r.indices)) {
             return false;
         }
         let values = cast(rw, r.values, to_i8(&values_ty), op);
@@ -103,7 +103,7 @@ impl<'a> Rule<'a> for BoolScatterRewrite {
 
     fn rewrite(&self, r: &tosa::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let values_ty = rw.ty_of(r.values_in);
-        if !is_i1(&values_ty) || !is_i32(&rw.ty_of(r.indices)) {
+        if !is_i1(&values_ty) || !is_i32(rw.ty_of(r.indices)) {
             return false;
         }
         let input_ty = rw.ty_of(r.input);
