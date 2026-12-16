@@ -67,8 +67,11 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
             let mut words = alloc::vec::Vec::with_capacity(offs.len());
             let mut ok = true;
             for &o in &offs {
-                match e.load_n(s, o, 16) {
-                    Some(v) => words.push(v),
+                match E::narrow_kind(16) {
+                    Some(k) => {
+                        let a = e.addr_imm(s, o);
+                        words.push(e.load(k, &a, false));
+                    }
                     None => {
                         ok = false;
                         break;
@@ -76,8 +79,10 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
                 }
             }
             if ok {
+                let k = E::narrow_kind(16).expect("读得了就写得了");
                 for (&o, v) in offs.iter().zip(words) {
-                    e.store_n(d, o, 16, v);
+                    let a = e.addr_imm(d, o);
+                    e.store(k, &a, v);
                 }
                 e.rw().erase(op);
                 return true;
@@ -101,12 +106,14 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
         let offs: alloc::vec::Vec<i32> = if n == u64::from(w) { alloc::vec![0] } else { alloc::vec![0, (n - u64::from(w)) as i32] };
         let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
         let mut words = alloc::vec::Vec::with_capacity(offs.len());
+        let Some(k) = E::narrow_kind(w) else { return false };
         for &o in &offs {
-            let Some(v) = e.load_n(src, o, w) else { return false };
-            words.push(v);
+            let a = e.addr_imm(src, o);
+            words.push(e.load(k, &a, false));
         }
         for (&o, v) in offs.iter().zip(words) {
-            e.store_n(dst, o, w, v);
+            let a = e.addr_imm(dst, o);
+            e.store(k, &a, v);
         }
         e.rw().erase(op);
         return true;
@@ -117,9 +124,16 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
     if n % 8 != 0 {
         offs.push(i32::try_from(n - 8).unwrap_or(0));
     }
-    let words: alloc::vec::Vec<ValueId> = offs.iter().map(|&o| e.load64(src, o)).collect();
+    let words: alloc::vec::Vec<ValueId> = offs
+        .iter()
+        .map(|&o| {
+            let a = e.addr_imm(src, o);
+            e.load(E::word_kind(), &a, false)
+        })
+        .collect();
     for (&o, w) in offs.iter().zip(words) {
-        e.store64(dst, o, w);
+        let a = e.addr_imm(dst, o);
+        e.store(E::word_kind(), &a, w);
     }
     e.rw().erase(op);
     true

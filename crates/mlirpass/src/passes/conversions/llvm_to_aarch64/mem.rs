@@ -167,7 +167,7 @@ const fn bytes(c: Class) -> Option<i64> {
 }
 
 /// `op` 的结果有使用者、且都是 `sext`
-fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
+pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
     use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
     let uses = ssa.value(ssa.op(op).result(0)).uses();
@@ -204,124 +204,6 @@ fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
                 })
     };
     !uses.is_empty() && uses.iter().all(|u| signed_use(u.op))
-}
-
-/// llvm.load
-struct Load {
-    x: IselExp,
-}
-
-impl<'a> Rule<'a> for Load {
-    type Root = llvm::LoadOp;
-
-    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(&r.res) else { return false };
-        let Some(size) = bytes(c) else { return false };
-        if is_mask(&r.res) {
-            return false;
-        }
-        // 高位不定义（SPEC 12.20.1）：窄整数零扩展取数，只被 `sext` 用到时取符号扩展的（同 LLVM 把 sext 折进 ldrs*）
-        let narrow = matches!(c, Class::X(1 | 8 | 16 | 32));
-        let zero = narrow && !only_sext(rw, op, self.x.ldrs);
-        let mut e = Emit::new(rw, op, self.x);
-        let Some(addr) = e.get(r.addr) else { return false };
-        if at_least(r.ordering, AtomicOrdering::SeqCst) {
-            dmb(&mut e);
-        }
-        if let Some((rn, rm, shift, option)) = reg_offset(&e, addr, size)
-            && let Class::X(_) = c
-        {
-            let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
-            let v = match c {
-                Class::X(1 | 8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
-                Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift }),
-                Class::X(32) if zero => e.v(&aarch64::LdrReg { rn, rm, rt: w, option, shift }),
-                Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift }),
-                Class::X(16) => e.v(&aarch64::LdrshReg { rn, rm, rt: x, option, shift }),
-                Class::X(32) => e.v(&aarch64::LdrswReg { rn, rm, rt: x, option, shift }),
-                _ => e.v(&aarch64::LdrReg { rn, rm, rt: x, option, shift }),
-            };
-            if at_least(r.ordering, AtomicOrdering::Acquire) {
-                dmb(&mut e);
-            }
-            Cast::replace(e.rw, op, &[v]);
-            return true;
-        }
-        let (rn, offset) = address(&e, addr, size);
-        let unscaled = false;
-        let rt = DataReg::Gpr(XV);
-        let w32 = DataReg::Gpr(aarch64::Gpr { wide: false, num: None });
-        let v = match c {
-            Class::X(1 | 8) if zero => e.v(&aarch64::Ldrb { rt: w32, rn, offset, unscaled }),
-            Class::X(16) if zero => e.v(&aarch64::Ldrh { rt: w32, rn, offset, unscaled }),
-            Class::X(32) if zero => e.v(&aarch64::Ldr { rt: w32, rn, offset, unscaled }),
-            Class::X(1 | 8) => e.v(&aarch64::Ldrsb { rt, rn, offset, unscaled }),
-            Class::X(16) => e.v(&aarch64::Ldrsh { rt, rn, offset, unscaled }),
-            Class::X(32) => e.v(&aarch64::Ldrsw { rt, rn, offset, unscaled }),
-            Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled }),
-            Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
-            Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
-            Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: c.fp_reg().expect("向量"), num: None }), rn, offset, unscaled }),
-        };
-        if at_least(r.ordering, AtomicOrdering::Acquire) {
-            dmb(&mut e);
-        }
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
-/// llvm.store
-struct Store {
-    x: IselExp,
-}
-
-impl<'a> Rule<'a> for Store {
-    type Root = llvm::StoreOp;
-
-    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
-        let Some(size) = bytes(c) else { return false };
-        if is_mask(rw.ssa().value(r.value).ty()) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op, self.x);
-        let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
-        if at_least(r.ordering, AtomicOrdering::Release) {
-            dmb(&mut e);
-        }
-        if let Some((rn, rm, shift, option)) = reg_offset(&e, addr, size)
-            && let Class::X(_) = c
-        {
-            match c {
-                Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift }),
-                Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift }),
-                Class::X(32) => e.op(&aarch64::StrReg { rt: data, wide: false, rn, rm, option, shift }),
-                _ => e.op(&aarch64::StrReg { rt: data, wide: true, rn, rm, option, shift }),
-            };
-            if at_least(r.ordering, AtomicOrdering::SeqCst) {
-                dmb(&mut e);
-            }
-            e.rw.erase(op);
-            return true;
-        }
-        let (rn, offset) = address(&e, addr, size);
-        let unscaled = false;
-        match c {
-            Class::X(1 | 8) => e.op(&aarch64::Strb { data, kind: DataKind::W, rn, offset, unscaled }),
-            Class::X(16) => e.op(&aarch64::Strh { data, kind: DataKind::W, rn, offset, unscaled }),
-            Class::X(32) => e.op(&aarch64::Str { data, kind: DataKind::W, rn, offset, unscaled }),
-            Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled }),
-            Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
-            Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
-            Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(c.fp_reg().expect("向量")), rn, offset, unscaled }),
-        };
-        if at_least(r.ordering, AtomicOrdering::SeqCst) {
-            dmb(&mut e);
-        }
-        e.rw.erase(op);
-        true
-    }
 }
 
 /// llvm.mlir.addressof：`adrp` + `add :lo12:`
@@ -380,8 +262,110 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
 }
 
 /// 登记本文件的规则
+/// 读写地址（[`Isel::addr`]）：寄存器偏移 `[rn, rm{, ext #s}]`（只给整数）或基址 + 立即数
+#[derive(Clone)]
+pub(crate) enum MemAddr {
+    Reg(ValueId, ValueId, bool, u8),
+    Imm(ValueId, Lo12),
+}
+
+/// 读写的种类：寄存器类，掩码向量与放不进寄存器的不做
+pub(super) fn mem_kind(t: &mlircontext::Type<'_>) -> Option<Class> {
+    let c = Class::of(t)?;
+    bytes(c)?;
+    (!is_mask(t)).then_some(c)
+}
+
+/// 地址：整数能用寄存器偏移时用，否则基址 + 立即数（[`address`]）
+pub(super) fn mem_addr(e: &Emit<'_, '_, '_>, p: ValueId, c: Class) -> MemAddr {
+    let size = bytes(c).unwrap_or(1);
+    if let Some((rn, rm, shift, option)) = reg_offset(e, p, size)
+        && let Class::X(_) = c
+    {
+        return MemAddr::Reg(rn, rm, shift, option);
+    }
+    let (rn, offset) = address(e, p, size);
+    MemAddr::Imm(rn, offset)
+}
+
+/// 读：高位不定义（SPEC 12.20.1）：窄整数零扩展取数，只被 `sext` 用到时（`sext`）取符号扩展的（同 LLVM 把 sext 折进 ldrs*）
+pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, sext: bool) -> ValueId {
+    let narrow = matches!(c, Class::X(1 | 8 | 16 | 32));
+    let zero = narrow && !sext;
+    match a {
+        MemAddr::Reg(rn, rm, shift, option) => {
+            let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
+            match c {
+                Class::X(1 | 8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
+                Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift }),
+                Class::X(32) if zero => e.v(&aarch64::LdrReg { rn, rm, rt: w, option, shift }),
+                Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift }),
+                Class::X(16) => e.v(&aarch64::LdrshReg { rn, rm, rt: x, option, shift }),
+                Class::X(32) => e.v(&aarch64::LdrswReg { rn, rm, rt: x, option, shift }),
+                _ => e.v(&aarch64::LdrReg { rn, rm, rt: x, option, shift }),
+            }
+        }
+        MemAddr::Imm(rn, offset) => {
+            let unscaled = false;
+            let rt = DataReg::Gpr(XV);
+            let w32 = DataReg::Gpr(aarch64::Gpr { wide: false, num: None });
+            match c {
+                Class::X(1 | 8) if zero => e.v(&aarch64::Ldrb { rt: w32, rn, offset, unscaled }),
+                Class::X(16) if zero => e.v(&aarch64::Ldrh { rt: w32, rn, offset, unscaled }),
+                Class::X(32) if zero => e.v(&aarch64::Ldr { rt: w32, rn, offset, unscaled }),
+                Class::X(1 | 8) => e.v(&aarch64::Ldrsb { rt, rn, offset, unscaled }),
+                Class::X(16) => e.v(&aarch64::Ldrsh { rt, rn, offset, unscaled }),
+                Class::X(32) => e.v(&aarch64::Ldrsw { rt, rn, offset, unscaled }),
+                Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled }),
+                Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
+                Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
+                Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: c.fp_reg().expect("向量"), num: None }), rn, offset, unscaled }),
+            }
+        }
+    }
+}
+
+/// 写
+pub(super) fn mem_store(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, data: ValueId) {
+    match a {
+        MemAddr::Reg(rn, rm, shift, option) => {
+            match c {
+                Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift }),
+                Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift }),
+                Class::X(32) => e.op(&aarch64::StrReg { rt: data, wide: false, rn, rm, option, shift }),
+                _ => e.op(&aarch64::StrReg { rt: data, wide: true, rn, rm, option, shift }),
+            };
+        }
+        MemAddr::Imm(rn, offset) => {
+            let unscaled = false;
+            match c {
+                Class::X(1 | 8) => e.op(&aarch64::Strb { data, kind: DataKind::W, rn, offset, unscaled }),
+                Class::X(16) => e.op(&aarch64::Strh { data, kind: DataKind::W, rn, offset, unscaled }),
+                Class::X(32) => e.op(&aarch64::Str { data, kind: DataKind::W, rn, offset, unscaled }),
+                Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled }),
+                Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
+                Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
+                Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(c.fp_reg().expect("向量")), rn, offset, unscaled }),
+            };
+        }
+    }
+}
+
+/// 原子序的屏障：读——seq_cst 前、acquire 后 `dmb ish`；写——release 前、seq_cst 后
+pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, load: bool, after: bool) {
+    let need = match (load, after) {
+        (true, false) => at_least(o, AtomicOrdering::SeqCst),
+        (true, true) => at_least(o, AtomicOrdering::Acquire),
+        (false, false) => at_least(o, AtomicOrdering::Release),
+        (false, true) => at_least(o, AtomicOrdering::SeqCst),
+    };
+    if need {
+        dmb(e);
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable, x: IselExp) {
-    t.add(Load { x }).add(Store { x }).add(AddressOf { x }).add(ThreadlocalAddress { x });
+    t.add(AddressOf { x }).add(ThreadlocalAddress { x });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，

@@ -21,7 +21,7 @@ use super::super::llvm_lower::Ty;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
-fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, Lo12) {
+pub(super) fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, Lo12) {
     match e.rw.ssa().value(v).defining::<riscv::Addi>() {
         Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() => (a.rs1, a.imm),
         _ => (v, Lo12::Imm(0)),
@@ -76,25 +76,8 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
             rw.replace(op, &[v]);
             return true;
         }
-        let Some(c) = Class::of_xlen::<X>(&r.res) else { return false };
-        let (before, after) = fences(r.ordering, r.syncscope.as_ref(), true);
-        let mut e = Emit::<X>::new(rw, op);
-        let Some(addr) = e.get(r.addr) else { return false };
-        fence(&mut e, before);
-        let (rs1, offset) = address(&e, addr);
-        let v = match c {
-            Class::X(1) => e.v(&riscv::Lbu { rs1, offset, ..Default::default() }),
-            Class::X(8) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
-            Class::X(16) | Class::H => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
-            Class::X(32) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
-            Class::X(64) => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
-            Class::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
-            Class::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
-            Class::X(_) => return false,
-        };
-        fence(&mut e, after);
-        Cast::replace(e.rw, op, &[v]);
-        true
+        // 标量走公共读写（behaviors/select/mem.rs）
+        false
     }
 }
 
@@ -125,25 +108,8 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
             e.rw.erase(op);
             return true;
         }
-        let Some(c) = Class::of_xlen::<X>(rw.ssa().value(r.value).ty()) else { return false };
-        if matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
-            return false;
-        }
-        let (before, _) = fences(r.ordering, r.syncscope.as_ref(), false);
-        let mut e = Emit::<X>::new(rw, op);
-        let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
-        let (rs1, offset) = address(&e, addr);
-        fence(&mut e, before);
-        match c {
-            Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
-            Class::X(16) | Class::H => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
-            Class::X(32) => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
-            Class::X(_) => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
-            Class::F32 => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),
-            Class::F64 => e.op(&riscv::Fsd { data, rs1, offset, ..Default::default() }),
-        };
-        e.rw.erase(op);
-        true
+        // 标量走公共读写（behaviors/select/mem.rs）
+        false
     }
 }
 
@@ -221,6 +187,53 @@ impl<'a, X: RvXlen> Rule<'a> for AddressOf<X> {
 }
 
 /// 登记本文件的规则
+/// 读写的种类：寄存器类（1 / 8 / 16 / 32 / 64 位整数、半精度、单 / 双精度）；聚合留给 [`Load`] / [`Store`]
+pub(super) fn mem_kind<X: RvXlen>(t: &mlircontext::Type<'_>) -> Option<Class> {
+    if agg::leaves_of::<X>(t).is_some() {
+        return None;
+    }
+    let c = Class::of_xlen::<X>(t)?;
+    match c {
+        Class::X(w) if ![1, 8, 16, 32, 64].contains(&w) => None,
+        _ => Some(c),
+    }
+}
+
+/// 读（窄整数按约定符号扩展，`i1` 零扩展）
+pub(super) fn mem_load<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: Class, (rs1, offset): (ValueId, Lo12)) -> ValueId {
+    match c {
+        Class::X(1) => e.v(&riscv::Lbu { rs1, offset, ..Default::default() }),
+        Class::X(8) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
+        Class::X(16) | Class::H => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
+        Class::X(32) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
+        Class::X(_) => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
+        Class::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
+        Class::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
+    }
+}
+
+/// 写
+pub(super) fn mem_store<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: Class, (rs1, offset): (ValueId, Lo12), data: ValueId) {
+    match c {
+        Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
+        Class::X(16) | Class::H => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
+        Class::X(32) => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
+        Class::X(_) => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
+        Class::F32 => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),
+        Class::F64 => e.op(&riscv::Fsd { data, rs1, offset, ..Default::default() }),
+    };
+}
+
+/// 原子序的屏障（[`fences`]）：读前后都可能有，写只有之前的
+pub(super) fn mem_fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool, after: bool) {
+    let (before, behind) = fences(o, scope, load);
+    match (load, after) {
+        (_, false) => fence(e, before),
+        (true, true) => fence(e, behind),
+        (false, true) => {}
+    }
+}
+
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(AddressOf::<X> { _x: core::marker::PhantomData });
 }

@@ -23,9 +23,9 @@ use core::marker::PhantomData;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, OpId, Type, ValueId};
 use mlirformat::At;
-use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
+use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
 use crate::{Rewriter, Rule};
 
@@ -544,17 +544,29 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
         Self::cc(if w == 1 { bool_signed(p) } else { p })
     }
 
-    /// 取 / 存 `addr + off` 处的 64 位
-    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId;
-    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId);
-    /// `bytes`（1 / 2 / 4）字节的零扩展读；目标没有时 `None`（小复制退回调库函数）
-    fn load_n(&mut self, _addr: ValueId, _off: i32, _bytes: u8) -> Option<ValueId> {
+    /// 读写的种类（目标自己的分类：整数宽 / 浮点 / 向量）与地址（目标的寻址方式），见 `mem.rs` 的公共读写
+    type MemKind: Copy;
+    type Addr;
+    /// llvm 类型 `t` 的读（`load`）/ 写的种类；`None` 是公共读写不做（聚合、掩码、放不进寄存器的，留给目标自己的规则）
+    fn mem_kind(t: &Type<'_>, load: bool) -> Option<Self::MemKind>;
+    /// 一个寄存器宽的整数（64 位目标 8 字节，RV32 4 字节）
+    fn word_kind() -> Self::MemKind;
+    /// `bytes`（1 / 2 / 4）字节的零扩展整数、16 字节的向量；目标没有时 `None`（小复制退回调库函数）
+    fn narrow_kind(_bytes: u8) -> Option<Self::MemKind> {
         None
     }
-    /// 写 `v` 的低 `bytes`（1 / 2 / 4）字节；与 [`Isel::load_n`] 成对，`load_n` 有的宽度这里都有
-    fn store_n(&mut self, _addr: ValueId, _off: i32, _bytes: u8, _v: ValueId) {
-        unreachable!("load_n 为 None 时不调")
+    /// `op`（llvm.load）的结果只给符号扩展用：取数直接符号扩展（aarch64 `ldrs*`）
+    fn load_sext_only(&self, _op: OpId) -> bool {
+        false
     }
+    /// 指针 `p`（已转换）处读写 `k` 的地址（能折的基址加法折进寻址方式）；`addr_imm` 是 `p + off`
+    fn addr(&mut self, p: ValueId, k: Self::MemKind) -> Self::Addr;
+    fn addr_imm(&mut self, p: ValueId, off: i32) -> Self::Addr;
+    /// 读 `k`（`sext` 见 [`Isel::load_sext_only`]）/ 写 `v`
+    fn load(&mut self, k: Self::MemKind, a: &Self::Addr, sext: bool) -> ValueId;
+    fn store(&mut self, k: Self::MemKind, a: &Self::Addr, v: ValueId);
+    /// 原子序 `o`（作用域 `scope`）的读（`load`）/ 写之前（`after` 为假）/ 之后要的屏障
+    fn mem_fence(&mut self, o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool, after: bool);
 
     /// 调库函数 `name`，结果放在 `rets` 类的寄存器里
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>>;

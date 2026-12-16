@@ -345,39 +345,31 @@ pub(super) fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
 }
 
 /// 取数：两次 64 位读（低半在低地址）
-impl<'a> Select<'a> for llvm::LoadOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        if !wide_of::<E>(&r.res) || !plain(r.ordering) {
-            return false;
-        }
-        let Some(addr) = e.get(r.addr) else { return false };
-        // 高半在一个寄存器宽之后（64 位目标 8 字节，RV32 4 字节）
-        let lo = e.load64(addr, 0);
-        let hi = e.load64(addr, (E::XLEN / 8) as i32);
-        done(e, op, lo, hi)
+pub(super) fn wide_load<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
+    if !wide_of::<E>(&r.res) || !plain(r.ordering) {
+        return false;
     }
+    let Some(addr) = e.get(r.addr) else { return false };
+    // 高半在一个寄存器宽之后（64 位目标 8 字节，RV32 4 字节）
+    let a = e.addr_imm(addr, 0);
+    let lo = e.load(E::word_kind(), &a, false);
+    let a = e.addr_imm(addr, (E::XLEN / 8) as i32);
+    let hi = e.load(E::word_kind(), &a, false);
+    done(e, op, lo, hi)
 }
 
 /// 存数：两次 64 位写
-impl<'a> Select<'a> for llvm::StoreOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
-    where
-        'a: 's,
-    {
-        let r = self;
-        if !wide_of::<E>(e.rw().ssa().value(r.value).ty()) || !plain(r.ordering) {
-            return false;
-        }
-        let (Some((lo, hi)), Some(addr)) = (e.pair(r.value), e.get(r.addr)) else { return false };
-        e.store64(addr, 0, lo);
-        e.store64(addr, (E::XLEN / 8) as i32, hi);
-        e.rw().erase(op);
-        true
+pub(super) fn wide_store<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::StoreOp) -> bool {
+    if !wide_of::<E>(e.rw().ssa().value(r.value).ty()) || !plain(r.ordering) {
+        return false;
     }
+    let (Some((lo, hi)), Some(addr)) = (e.pair(r.value), e.get(r.addr)) else { return false };
+    let a = e.addr_imm(addr, 0);
+    e.store(E::word_kind(), &a, lo);
+    let a = e.addr_imm(addr, (E::XLEN / 8) as i32);
+    e.store(E::word_kind(), &a, hi);
+    e.rw().erase(op);
+    true
 }
 
 /// `ctlz` / `cttz`：两半各算，按高半（`ctlz`）/ 低半（`cttz`）是否为零选
@@ -441,5 +433,4 @@ pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed
 
 /// 登记目标 `T` 的 `i128` 取数 / 存数（其余 `i128` 运算由各 op 的 [`Select`] 先试本文件的同名函数）
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, llvm::LoadOp>::new(target)).add(SelectRule::<T, llvm::StoreOp>::new(target));
 }

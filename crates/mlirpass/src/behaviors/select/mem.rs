@@ -1,4 +1,5 @@
-//! 访存的公共选法（SPEC 清单 A，第 5 步）：`llvm.getelementptr` 的下标折叠。各目标只答两件事：类型布局（指针宽，
+//! 访存的公共选法（SPEC 清单 A，第 5 步）：`llvm.getelementptr` 的下标折叠，`llvm.load` / `llvm.store`（目标给种类、
+//! 寻址方式、读写指令与原子序的屏障，见 [`Isel::mem_kind`] 一组）。各目标只答两件事：类型布局（指针宽，
 //! [`Isel::layout_ty`]）与一个动态下标怎么加进地址（[`Isel::gep_index`]：aarch64 `add x, x, w, lsl #s`、riscv
 //! `slli` + `add`、x86 `lea [b + i·s]`）。
 
@@ -73,7 +74,50 @@ impl<'a> Select<'a> for llvm::GEPOp {
     }
 }
 
-/// 访存的公共选法登记（第 5 步逐步加：现在是 getelementptr）
+/// llvm.load：两倍寄存器宽的两次读（`wide.rs`）；否则目标的种类、地址、读，原子序的屏障在前后
+impl<'a> Select<'a> for llvm::LoadOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        if super::wide::wide_load(e, op, r) {
+            return true;
+        }
+        let Some(k) = E::mem_kind(&r.res, true) else { return false };
+        let sext = e.load_sext_only(op);
+        let Some(p) = e.get(r.addr) else { return false };
+        e.mem_fence(r.ordering, r.syncscope.as_ref(), true, false);
+        let a = e.addr(p, k);
+        let v = e.load(k, &a, sext);
+        e.mem_fence(r.ordering, r.syncscope.as_ref(), true, true);
+        e.replace(op, &[v]);
+        true
+    }
+}
+
+/// llvm.store：同 [`llvm::LoadOp`]
+impl<'a> Select<'a> for llvm::StoreOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        if super::wide::wide_store(e, op, r) {
+            return true;
+        }
+        let Some(k) = E::mem_kind(e.rw().ssa().value(r.value).ty(), false) else { return false };
+        let (Some(d), Some(p)) = (e.get(r.value), e.get(r.addr)) else { return false };
+        e.mem_fence(r.ordering, r.syncscope.as_ref(), false, false);
+        let a = e.addr(p, k);
+        e.store(k, &a, d);
+        e.mem_fence(r.ordering, r.syncscope.as_ref(), false, true);
+        e.rw().erase(op);
+        true
+    }
+}
+
+/// 访存的公共选法登记（getelementptr、load、store）
 pub(crate) fn register_mem<T: IselTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, llvm::GEPOp>::new(target));
+    t.add(SelectRule::<T, llvm::GEPOp>::new(target)).add(SelectRule::<T, llvm::LoadOp>::new(target)).add(SelectRule::<T, llvm::StoreOp>::new(target));
 }

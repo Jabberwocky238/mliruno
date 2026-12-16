@@ -17,7 +17,7 @@ use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12
 use crate::behaviors::{AnyExt, Dest, Full, IntForm, Isel, Ret, Test, Word};
 use mlirformat::At;
 use super::ctrl::{Aapcs64, Conv, emit_call};
-use mlirformat::dialects::llvm::ICmpPredicate;
+use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, normalize};
@@ -31,7 +31,7 @@ pub(super) const R31: u8 = 31;
 
 /// 寄存器类
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Class {
+pub(crate) enum Class {
     /// 通用寄存器，值的位宽（指针为 64）
     X(u32),
     /// 浮点寄存器：单精度 / 双精度
@@ -1482,40 +1482,51 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
     }
 
-    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
-        let rt = aarch64::DataReg::Gpr(XV);
-        self.v(&aarch64::Ldr { rt, rn: addr, offset: aarch64::Lo12::Imm(off.into()), unscaled: false })
+    type MemKind = Class;
+    type Addr = super::mem::MemAddr;
+
+    fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
+        super::mem::mem_kind(t)
     }
 
-    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId) {
-        let kind = aarch64::DataKind::X;
-        self.op(&aarch64::Str { data: v, kind, rn: addr, offset: aarch64::Lo12::Imm(off.into()), unscaled: false });
+    fn word_kind() -> Class {
+        Class::X(64)
     }
 
-    /// `ldr w` / `ldrh` / `ldrb`；偏移不是宽度的倍数时编码层自己用不缩放的（`ldur` 一类，偏移都很小）：`unscaled`
-    /// 只在偏移也能缩放时才写（见 `ldst_imm.rs` 的检查），这里恒为 `false`
-    fn load_n(&mut self, addr: ValueId, off: i32, bytes: u8) -> Option<ValueId> {
-        let rt = aarch64::DataReg::Gpr(Gpr { wide: false, num: None });
-        let (offset, unscaled) = (aarch64::Lo12::Imm(off.into()), false);
-        Some(match bytes {
-            4 => self.v(&aarch64::Ldr { rt, rn: addr, offset, unscaled }),
-            2 => self.v(&aarch64::Ldrh { rt, rn: addr, offset, unscaled }),
-            1 => self.v(&aarch64::Ldrb { rt, rn: addr, offset, unscaled }),
-            // 16 字节：q 寄存器（复制就地展开用，见 intr.rs copy_inline）
-            16 => self.v(&aarch64::Ldr { rt: aarch64::DataReg::Fpr(aarch64::Fpr { size: aarch64::FpSize::Q, num: None }), rn: addr, offset, unscaled }),
-            _ => return None,
-        })
-    }
-
-    fn store_n(&mut self, addr: ValueId, off: i32, bytes: u8, v: ValueId) {
-        let kind = aarch64::DataKind::W;
-        let (offset, unscaled) = (aarch64::Lo12::Imm(off.into()), false);
+    /// `ldr w` / `ldrh` / `ldrb`（零扩展）、16 字节 `ldr q`（复制就地展开用，见 intr.rs copy_inline）
+    fn narrow_kind(bytes: u8) -> Option<Class> {
         match bytes {
-            4 => self.op(&aarch64::Str { data: v, kind, rn: addr, offset, unscaled }),
-            2 => self.op(&aarch64::Strh { data: v, kind, rn: addr, offset, unscaled }),
-            16 => self.op(&aarch64::Str { data: v, kind: aarch64::DataKind::Fp(aarch64::FpSize::Q), rn: addr, offset, unscaled }),
-            _ => self.op(&aarch64::Strb { data: v, kind, rn: addr, offset, unscaled }),
-        };
+            1 => Some(Class::X(8)),
+            2 => Some(Class::X(16)),
+            4 => Some(Class::X(32)),
+            16 => Some(Class::V { lane: 8, float: false, bits: 128 }),
+            _ => None,
+        }
+    }
+
+    fn load_sext_only(&self, op: OpId) -> bool {
+        super::mem::only_sext(self.rw, op, self.x.ldrs)
+    }
+
+    fn addr(&mut self, p: ValueId, k: Class) -> super::mem::MemAddr {
+        super::mem::mem_addr(&self.view::<Full>(), p, k)
+    }
+
+    /// 偏移不是宽度的倍数时编码层自己用不缩放的（`ldur` 一类，偏移都很小）
+    fn addr_imm(&mut self, p: ValueId, off: i32) -> super::mem::MemAddr {
+        super::mem::MemAddr::Imm(p, aarch64::Lo12::Imm(off.into()))
+    }
+
+    fn load(&mut self, k: Class, a: &super::mem::MemAddr, sext: bool) -> ValueId {
+        super::mem::mem_load(&mut self.view::<Full>(), k, a.clone(), sext)
+    }
+
+    fn store(&mut self, k: Class, a: &super::mem::MemAddr, v: ValueId) {
+        super::mem::mem_store(&mut self.view::<Full>(), k, a.clone(), v);
+    }
+
+    fn mem_fence(&mut self, o: Option<AtomicOrdering>, _scope: Option<&mlircontext::Attribute<'_>>, load: bool, after: bool) {
+        super::mem::mem_fence(&mut self.view::<Full>(), o, load, after);
     }
 
     fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {

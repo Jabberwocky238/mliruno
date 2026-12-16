@@ -609,14 +609,36 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     }
 
     /// 取 / 存一个寄存器宽（RV64 `ld` / `sd`，RV32 `lw` / `sw`）
-    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
-        let (rs1, off) = self.fold(addr, off);
-        self.e.v(&X::load_word(rs1, Gpr::default(), Lo12::Imm(off)))
+    type MemKind = Class;
+    type Addr = (ValueId, Lo12);
+
+    fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
+        super::mem::mem_kind::<X>(t)
     }
 
-    fn store64(&mut self, addr: ValueId, off: i32, data: ValueId) {
-        let (rs1, off) = self.fold(addr, off);
-        self.e.op(&X::store_word(data, rs1, Lo12::Imm(off)));
+    fn word_kind() -> Class {
+        Class::X(u32::from(X::BITS))
+    }
+
+    fn addr(&mut self, p: ValueId, _k: Class) -> (ValueId, Lo12) {
+        super::mem::address(&self.e, p)
+    }
+
+    fn addr_imm(&mut self, p: ValueId, off: i32) -> (ValueId, Lo12) {
+        let (rs1, off) = self.fold(p, off);
+        (rs1, Lo12::Imm(off))
+    }
+
+    fn load(&mut self, k: Class, a: &(ValueId, Lo12), _sext: bool) -> ValueId {
+        super::mem::mem_load(&mut self.e, k, a.clone())
+    }
+
+    fn store(&mut self, k: Class, a: &(ValueId, Lo12), v: ValueId) {
+        super::mem::mem_store(&mut self.e, k, a.clone(), v);
+    }
+
+    fn mem_fence(&mut self, o: Option<mlirformat::dialects::llvm::AtomicOrdering>, scope: Option<&mlircontext::Attribute<'_>>, load: bool, after: bool) {
+        super::mem::mem_fence(&mut self.e, o, scope, load, after);
     }
 
     /// 实参是 llvm 值（按调用约定放进参数寄存器，见 `ctrl.rs` 的 `call`）

@@ -22,7 +22,7 @@ use crate::{Rewriter, Rule, RuleTable};
 const XD: x86::Gpr = x86::Gpr { size: Size::D, num: None };
 
 /// 地址拆成（基址, 位移）：基址是 `lea` 基址 + 常量时折进去
-fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
+pub(super) fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
     if let Some(l) = e.rw.ssa().value(v).defining::<x86::Lea>()
         && let (Some(b), None, Disp::Imm(k)) = (l.base, l.index, &l.addr.disp)
         && !l.addr.rip
@@ -31,85 +31,6 @@ fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
         return (b, at(*k));
     }
     (v, at(0))
-}
-
-/// llvm.load
-struct Load;
-
-impl<'a> Rule<'a> for Load {
-    type Root = llvm::LoadOp;
-
-    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(&r.res) else { return false };
-        if !matches!(c, Class::X(1 | 8 | 16 | 32 | 64) | Class::F32 | Class::F64 | Class::V { .. }) || is_mask(&r.res) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(p) = e.get(r.addr) else { return false };
-        let (b, addr) = address(&e, p);
-        let base = Some(b);
-        let v = match c {
-            Class::X(1 | 8) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 1, dst: XV, ..Default::default() }),
-            Class::X(16) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() }),
-            Class::X(32) => e.v(&x86::MovsxdRm { base, index: None, addr, dst: XV, ..Default::default() }),
-            Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
-            Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
-            Class::F64 => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
-            Class::V { bits: 128, .. } => e.v(&x86::MovdquRm { base, index: None, addr, dst: VV, ..Default::default() }),
-            // 短向量：movsd / movss 读进低位、其余清零；16 位的经通用寄存器 movd
-            Class::V { bits: 64, .. } => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
-            Class::V { bits: 32, .. } => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
-            Class::V { .. } => {
-                let w = e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() });
-                e.v(&x86::MovdRg { src1: w, dst: VV, ..Default::default() })
-            }
-        };
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
-/// llvm.store
-struct Store;
-
-impl<'a> Rule<'a> for Store {
-    type Root = llvm::StoreOp;
-
-    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
-        if is_mask(rw.ssa().value(r.value).ty()) {
-            return false;
-        }
-        let size = match c {
-            Class::X(1 | 8) => Size::B,
-            Class::X(16) => Size::W,
-            Class::X(32) => Size::D,
-            Class::X(64) => Size::Q,
-            Class::X(_) => return false,
-            Class::F32 | Class::F64 | Class::V { .. } => Size::Q,
-        };
-        let mut e = Emit::new(rw, op);
-        let (Some(data), Some(p)) = (e.get(r.value), e.get(r.addr)) else { return false };
-        let (b, addr) = address(&e, p);
-        let base = Some(b);
-        match c {
-            Class::F32 => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
-            Class::F64 => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
-            Class::V { bits: 128, .. } => e.op(&x86::MovdquMr { src1: data, base, index: None, addr, ..Default::default() }),
-            Class::V { bits: 64, .. } => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
-            Class::V { bits: 32, .. } => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
-            Class::V { .. } => {
-                let w = e.v(&x86::PextrwGri { src1: data, imm: 0, dst: XD, ..Default::default() });
-                e.op(&x86::MovMr { base, addr, src: w, size: Size::W, ..Default::default() })
-            }
-            Class::X(_) => e.op(&x86::MovMr { base, addr, src: data, size, ..Default::default() }),
-        };
-        if r.ordering == Some(AtomicOrdering::SeqCst) {
-            e.op(&x86::Mfence::default());
-        }
-        e.rw.erase(op);
-        true
-    }
 }
 
 /// llvm.mlir.addressof：`lea rd, [rip + sym]`
@@ -130,8 +51,68 @@ impl<'a> Rule<'a> for AddressOf {
 }
 
 /// 登记本文件的规则
+/// 读写的种类：1 / 8 / 16 / 32 / 64 位整数、单 / 双精度、xmm 里的向量（掩码不做）
+pub(super) fn mem_kind(t: &mlircontext::Type<'_>) -> Option<Class> {
+    if is_mask(t) {
+        return None;
+    }
+    let c = Class::of(t)?;
+    matches!(c, Class::X(1 | 8 | 16 | 32 | 64) | Class::F32 | Class::F64 | Class::V { .. }).then_some(c)
+}
+
+/// 读（窄整数符号扩展）
+pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, (b, addr): (ValueId, Addr)) -> ValueId {
+    let base = Some(b);
+    match c {
+        Class::X(1 | 8) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 1, dst: XV, ..Default::default() }),
+        Class::X(16) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() }),
+        Class::X(32) => e.v(&x86::MovsxdRm { base, index: None, addr, dst: XV, ..Default::default() }),
+        Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
+        Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
+        Class::F64 => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
+        Class::V { bits: 128, .. } => e.v(&x86::MovdquRm { base, index: None, addr, dst: VV, ..Default::default() }),
+        // 短向量：movsd / movss 读进低位、其余清零；16 位的经通用寄存器 movd
+        Class::V { bits: 64, .. } => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
+        Class::V { bits: 32, .. } => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
+        Class::V { .. } => {
+            let w = e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() });
+            e.v(&x86::MovdRg { src1: w, dst: VV, ..Default::default() })
+        }
+    }
+}
+
+/// 写
+pub(super) fn mem_store(e: &mut Emit<'_, '_, '_>, c: Class, (b, addr): (ValueId, Addr), data: ValueId) {
+    let base = Some(b);
+    let size = match c {
+        Class::X(1 | 8) => Size::B,
+        Class::X(16) => Size::W,
+        Class::X(32) => Size::D,
+        _ => Size::Q,
+    };
+    match c {
+        Class::F32 => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
+        Class::F64 => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
+        Class::V { bits: 128, .. } => e.op(&x86::MovdquMr { src1: data, base, index: None, addr, ..Default::default() }),
+        Class::V { bits: 64, .. } => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
+        Class::V { bits: 32, .. } => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
+        Class::V { .. } => {
+            let w = e.v(&x86::PextrwGri { src1: data, imm: 0, dst: XD, ..Default::default() });
+            e.op(&x86::MovMr { base, addr, src: w, size: Size::W, ..Default::default() })
+        }
+        Class::X(_) => e.op(&x86::MovMr { base, addr, src: data, size, ..Default::default() }),
+    };
+}
+
+/// 原子序的屏障：x86 的读写本来就有序，只有 seq_cst 写之后要 `mfence`
+pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, load: bool, after: bool) {
+    if !load && after && o == Some(AtomicOrdering::SeqCst) {
+        e.op(&x86::Mfence::default());
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(Load).add(Store).add(AddressOf);
+    t.add(AddressOf);
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 rsp"之下（`rsp_in - 偏移`，按对齐向下排；

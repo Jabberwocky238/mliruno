@@ -46,7 +46,7 @@ pub(super) const CC_G: u8 = 15;
 
 /// 寄存器类
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Class {
+pub(crate) enum Class {
     /// 通用寄存器，值的位宽（指针为 64）
     X(u32),
     /// xmm：单精度 / 双精度
@@ -606,12 +606,35 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         }
     }
 
-    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
-        self.v(&x86::MovRm { base: Some(addr), addr: at(off.into()), rd: XV, ..Default::default() })
+    type MemKind = Class;
+    type Addr = (ValueId, x86::Addr);
+
+    fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
+        super::mem::mem_kind(t)
     }
 
-    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId) {
-        self.op(&x86::MovMr { base: Some(addr), addr: at(off.into()), src: v, size: Size::Q, ..Default::default() });
+    fn word_kind() -> Class {
+        Class::X(64)
+    }
+
+    fn addr(&mut self, p: ValueId, _k: Class) -> (ValueId, x86::Addr) {
+        super::mem::address(self, p)
+    }
+
+    fn addr_imm(&mut self, p: ValueId, off: i32) -> (ValueId, x86::Addr) {
+        (p, at(off.into()))
+    }
+
+    fn load(&mut self, k: Class, a: &(ValueId, x86::Addr), _sext: bool) -> ValueId {
+        super::mem::mem_load(self, k, a.clone())
+    }
+
+    fn store(&mut self, k: Class, a: &(ValueId, x86::Addr), v: ValueId) {
+        super::mem::mem_store(self, k, a.clone(), v);
+    }
+
+    fn mem_fence(&mut self, o: Option<mlirformat::dialects::llvm::AtomicOrdering>, _scope: Option<&mlircontext::Attribute<'_>>, load: bool, after: bool) {
+        super::mem::mem_fence(self, o, load, after);
     }
 
     fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {

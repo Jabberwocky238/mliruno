@@ -22,7 +22,7 @@ use crate::Rewriter;
 
 /// 寄存器类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum Class {
+pub(crate) enum Class {
     /// 通用寄存器，值的位宽（指针为 64）
     X(u32),
     /// 浮点寄存器：单精度 / 双精度
