@@ -16,8 +16,9 @@ That works because every extension point is a *registration into a value you own
 | a pass | `impl Pass for MyPass` | a `PassManager` (`.add(MyPass)`) |
 | a kind of output | `impl Target for MyFormat` | nothing: call `emit` with an `OsFile` or `Memory` |
 
-A new **object-file architecture**, and ops that define **global data**, currently have to be added inside `mlirtarget`; see
-[Targets and Containers](targets.md).
+A new **object-file architecture** (`impl ElfArch` / `LinkArch`, used through `ElfWriter::new`, `Linker::for_arch`,
+`JitEngine::for_arch`) and ops that define **global data** (`impl GlobalData`, registered with `ObjectBuilder::data_mut().add`) are
+added the same way, from your own crate; see [Targets and Containers](targets.md).
 
 There is no global registry, no `inventory`-style link-time collection and no dynamic plugin
 loading: you build the values at your entry point and hand them to the library. Everything is

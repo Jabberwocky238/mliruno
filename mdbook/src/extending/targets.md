@@ -32,15 +32,124 @@ all earlier ones are encoded.
 
 ## A new object-file architecture
 
-This is **not possible from your own crate at the moment**. `ElfArch` and `LinkArch` are public traits, but the relocation type they
-return (`ElfReloc`) has no public constructor, and `Linker` and `JitEngine` only accept the built-in architectures (`Aarch64`,
-`X86_64`, `I386`, `Riscv`). The same goes for `GlobalData`: its result type `Global` cannot be built outside `mlirtarget`.
-Until that is fixed, add the architecture inside `mlirtarget`:
+Implement `ElfArch` (and `LinkArch` if the built-in linker or JIT should handle it) in your own crate:
 
-1. `mlirtarget/src/elf/<arch>.rs`: implement `ElfArch` — machine number, class, byte order, `e_flags`, function alignment, and
-   `relocs`, which maps one fixup to one or more relocations.
-2. `mlirtarget/src/link/<arch>.rs`: implement `LinkArch` if the built-in linker should support it.
-3. Add a variant to `Arch`.
+1. `ElfArch`: machine number, class, byte order, `e_flags`, function alignment, and `relocs`, which maps one fixup to one or more
+   relocations. Read the fixup through `Reloc`'s getters (`insn`, `len`, `at`, `fixup`, `target`, `addend`) and build the result
+   with `ElfReloc::new(offset, r_type, addend, size)` (`.without_symbol()` for marker relocations such as `R_RISCV_RELAX`).
+2. `LinkArch`: which relocations need a GOT slot and how to `apply` one. `RelocValue` gives P / S / A and the GOT
+   (`place`, `symbol`, `addend`, `got_slot`, `got`, …) and the usual combinations (`sa`, `pc`, `tpa`, `got_pc`).
+
+```rust
+use mliruno::format::FixupKind;
+use mliruno::target::{ElfArch, ElfReloc, LinkArch, Linker, Reloc, RelocValue, TargetError};
+
+/// A made-up 32-bit little-endian architecture.
+pub struct MyArch;
+
+/// `e_machine` (unofficial number, for illustration)
+const EM_MYARCH: u16 = 0x9000;
+const R_MY_ABS32: u32 = 1;
+const R_MY_PC24: u32 = 2;
+
+/// Fixup kind of the dialect's 24-bit PC-relative branch (see `Fixups`).
+const BRANCH24: FixupKind = FixupKind(1);
+
+impl ElfArch for MyArch {
+    fn machine(&self) -> u16 {
+        EM_MYARCH
+    }
+
+    fn class64(&self) -> bool {
+        false
+    }
+
+    fn function_align(&self) -> u64 {
+        4
+    }
+
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        let (r_type, size) = match r.fixup() {
+            FixupKind::ABS32 => (R_MY_ABS32, 4),
+            BRANCH24 => (R_MY_PC24, 4),
+            k => return Err(TargetError::new(format!("myarch: unknown fixup {}", k.0))),
+        };
+        Ok(vec![ElfReloc::new(r.insn() + u64::from(r.at()), r_type, r.addend(), size)])
+    }
+}
+
+impl LinkArch for MyArch {
+    fn uses_got(&self, _r_type: u32) -> bool {
+        false
+    }
+
+    fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
+        let field = data.get_mut(at..at + 4).ok_or("out of range")?;
+        let old = u32::from_le_bytes(field.try_into().unwrap());
+        let new = match r_type {
+            R_MY_ABS32 => v.sa() as u32,
+            R_MY_PC24 => {
+                let d = v.pc() >> 2;
+                if !(-(1 << 23)..1 << 23).contains(&d) {
+                    return Err(format!("branch out of range: {d}"));
+                }
+                (old & 0xFF00_0000) | (d as u32 & 0x00FF_FFFF)
+            }
+            _ => return Err(format!("unknown relocation {r_type}")),
+        };
+        field.copy_from_slice(&new.to_le_bytes());
+        Ok(())
+    }
+}
+
+/// The built-in linker and JIT take any `LinkArch` through `for_arch`.
+pub fn linker() -> Linker<MyArch> {
+    Linker::for_arch(MyArch)
+}
+```
+
+Ops that define **global data** implement `GlobalData` and return a `Global`:
+
+```rust
+use mliruno::context::OpId;
+use mliruno::format::{Linkage, SsaCfg, mlir};
+use mliruno::target::{Global, GlobalData, Init, Layout, TargetError};
+
+/// `mydsp.word @name 42`: a read-only 32-bit word
+#[mlir::op(
+    "mydsp.word",
+    format = "$sym_name $value attr-dict"
+)]
+pub struct Word {
+    #[attr(symbol)]
+    pub sym_name: String,
+    #[attr]
+    pub value: i64,
+}
+
+impl<'a> GlobalData<'a> for Word {
+    fn global(&self, _: &SsaCfg<'a>, _: OpId, _: &Layout) -> Result<Global, TargetError> {
+        let init = Init::Bytes { bytes: (self.value as u32).to_le_bytes().to_vec(), relocs: Vec::new() };
+        Ok(Global::new(self.sym_name.clone(), Linkage::External, init, 4).read_only(true))
+    }
+}
+```
+
+`Global::new(name, linkage, init, align)` makes writable data in `.data` / `.bss`; `.read_only(true)`, `.section(Some(..))` and
+`.thread_local(true)` change that. Addresses inside the bytes are `DataReloc::new(offset, symbol, addend)` in `Init::Bytes`.
+
+Wire them up where you build the pipeline:
+
+```rust
+let mut builder = ObjectBuilder::new();
+builder.data_mut().add::<Word>();                          // global-data ops
+let writer = ElfWriter::new(MyArch);                       // object files: ElfObject::new(writer, &builder, module)
+let linker = Linker::for_arch(MyArch);                     // the built-in static linker
+let jit = JitEngine::for_arch(MyArch)?;                    // the JIT (host architecture only)
+```
+
+`Linker`, `CodeCache` and `JitEngine` are generic over the architecture with `Arch` (the built-in ones) as the default;
+`new(..)` still takes a built-in architecture.
 
 | `LinkArch` method | purpose |
 | --- | --- |

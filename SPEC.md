@@ -618,7 +618,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
     重定位用方言给出的 **fixup 名字**描述（`Fixups::name`），目标是符号，或"某节某处"（写出时生成局部标签，如 RISC-V `pcrel_lo12`）。
   - `ObjectBuilder`：模块 → `Object`。每个有函数体的 `func.func` 用 `print_mc` 编码进 `.text`，成为函数符号；只有声明的成为未定义符号；
     `sym_visibility = "private"` 为局部。指向符号的 fixup 一律成为重定位（第一版不在本文件内解析）。
-    定义全局数据的 op 经行为 `GlobalData`（按具体 op 实现的 Rust trait，注册表 `DataTable` 归 `ObjectBuilder` 保存，外部可再登记；现在 `Global` 没有公开构造，外部 crate 用不了，见 12.4）
+    定义全局数据的 op 经行为 `GlobalData`（按具体 op 实现的 Rust trait，注册表 `DataTable` 归 `ObjectBuilder` 保存，外部可再登记，`Global::new` 等构造方法供外部 crate 用）
     给出 `Global`：名字、绑定、初值（外部声明 / 全零 / 字节 + 其中的地址）、对齐、只读、可选节名。
     只读进 `.rodata`，可写全零进 `.bss`，其余进 `.data`（与 LLVM 一致：常量不进 `.bss`）；数据里的地址成为 `abs64` / `abs32` 重定位。
     已实现 `memref.global`（`dense<..>` 的整数 / index / f16 / bf16 / f32 / f64，十六进制块，splat；对齐缺省为元素大小，超过 16 字节提到 16）
@@ -903,7 +903,6 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 - PIE（`ET_DYN`）、动态链接（`PT_INTERP`、`.dynamic`、PLT / GOT 动态重定位）、共享库的输出与读入，以及它们需要的 TLS 模型；
 - DWARF：不生成 `.debug_*`，源位置（12.1）没有传到产物；链接器丢掉 `.comment`、`.debug_*`；
 - Mach-O、COFF。rustc 后端因此不支持 `aarch64-apple-darwin`；
-- 外部 crate 加新架构、新数据 op：`ElfReloc` 与 `Global` 没有公开构造，`Linker` / `JitEngine` 只收封闭枚举 `Arch`。补构造方法与泛型评估 → 73。
 
 ### 12.5 寄存器分配
 

@@ -15,7 +15,7 @@ mliruno 的设计目标是**从外部扩展**。新的指令集、厂商扩展�
 | pass | `impl Pass for MyPass` | `PassManager`（`.add(MyPass)`） |
 | 一种输出 | `impl Target for MyFormat` | 不用登记：直接对 `OsFile` 或 `Memory` 调 `emit` |
 
-新的**目标文件架构**，以及定义**全局数据**的 op，目前只能在 `mlirtarget` 内部添加，见[目标与容器](targets.md)。
+新的**目标文件架构**（`impl ElfArch` / `LinkArch`，经 `ElfWriter::new`、`Linker::for_arch`、`JitEngine::for_arch` 使用）与定义**全局数据**的 op（`impl GlobalData`，经 `ObjectBuilder::data_mut().add` 登记）也一样在自己的 crate 里加，见[目标与容器](targets.md)。
 
 没有全局注册表，没有 `inventory` 式的链接期收集，也没有动态插件加载：你在入口把这些值建好交给库。一切由编译器检查。
 
