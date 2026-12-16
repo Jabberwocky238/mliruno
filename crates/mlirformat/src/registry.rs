@@ -19,7 +19,7 @@ use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot,
 use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
 
-use crate::{Access, AsmCursor, AsmParse, MemAccess, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, VerifyMsg};
+use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, VerifyMsg};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
 /// 注册表里存的是它的 [`OpRecord`]。
@@ -106,6 +106,10 @@ fn ir_props<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, itn: &Interners) -> Result
 }
 
 fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+    // 在 `traits(..)` 里声明的：照声明的数据直接从 op 读，不必建结构体；其余（手写的或没声明的）走 `mem_access`
+    if !<T as MemAccess>::ITEMS.is_empty() {
+        return MemItem::accesses(<T as MemAccess>::ITEMS, <T as Op<'_>>::SLOTS, ssa, op);
+    }
     T::from_op(ssa.op(op).data(), ssa.interners()).ok()?.mem_access(ssa, op)
 }
 

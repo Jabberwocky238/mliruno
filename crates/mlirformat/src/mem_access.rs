@@ -1,5 +1,6 @@
-//! 访存事实（trait [`MemAccess`]）：op 读 / 写 / 分配 / 释放哪块内存。在 op 定义的 `traits(..)` 里声明，`#[mlir::op]` 生成实现
-//! （每个 op 都有实现；没声明的为"未声明"，见 [`MemAccess::mem_access`]）：
+//! 访存事实（trait [`MemAccess`]）：op 读 / 写 / 分配 / 释放哪块内存。在 op 定义的 `traits(..)` 里声明，`#[mlir::op]` 把声明
+//! 记成数据（[`MemAccess::ITEMS`]，[`MemItem`] 的列表），由 [`MemItem::accesses`] 照它读出（没声明的为"未声明"，见
+//! [`MemAccess::mem_access`]）：
 //!
 //! - `Reads(地址, 值)` / `Writes(地址, 值)`：按"值"的类型大小读 / 写"地址"处。值是 operand 时取它的类型
 //!   （`llvm.store` 的 `value`），是结果字段时取字段里的类型（`llvm.load` 的 `res`）；
@@ -19,9 +20,9 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, IntoStatic, OpId, Part, Slot, SlotArity, Type, ValueId};
 
-use crate::SsaCfg;
+use crate::{PropValue, SsaCfg};
 
 /// 读、写、分配还是释放
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,28 +137,159 @@ impl Access {
 
 /// 访存事实：op 的全部访存（声明了就是全部，没有遗漏）
 pub trait MemAccess {
-    /// 声明了访存事实时为 `Some`（`self` 的全部访存）；没声明为 `None`（未知，由 [`crate::Dialects::mem_access`] 按 trait 位合并）
+    /// `traits(..)` 里声明的访存项（`#[mlir::op]` 按声明生成的数据，槽位下标指 [`Op::SLOTS`](mlircontext::Op::SLOTS)）；
+    /// 非空时由 [`MemItem::accesses`] 照它直接从 op 读出访存，不走 [`Self::mem_access`]
+    const ITEMS: &'static [MemItem] = &[];
+
+    /// 手写的访存（`CustomMemAccess`）：声明了访存事实时为 `Some`（`self` 的全部访存）；没声明为 `None`
+    /// （未知，由 [`crate::Dialects::mem_access`] 按 trait 位合并）
     fn mem_access(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
         let _ = (ssa, op);
         None
     }
 }
 
-/// `Ordered(..)` 等条件里字段的"成立"：`bool` 为真、`Option` 为 `Some`、`i1` 属性为 `true`
-pub trait OrderedFlag {
+/// 访存项里引用的一组值：operand 字段（槽位下标，单个 / 可选 / 可变个数）或第几个结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemVals {
+    Operands(u8),
+    Result(u8),
+}
+
+/// `Reads(地址, 值)` 等的大小
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemSize {
+    /// 单个 operand（槽位下标）的类型
+    OperandType(u8),
+    /// 第几个结果的类型
+    ResultType(u8),
+    /// 整数 operand（槽位下标）给出的字节数
+    Bytes(u8),
+    /// 整数属性（槽位下标，字段是 `Attribute`）给出的字节数
+    BytesAttr(u8),
+}
+
+/// 条件字段（属性槽下标）与字段的类型：成立的判法同字段读出来的值（`bool` 为真、`Option` 为 `Some`、`i1` 属性为 `true`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemCond {
+    /// `bool` 字段
+    Flag(u8),
+    /// `Option<枚举>` 字段：有就成立
+    Present(u8),
+    /// `Attribute` 字段：按值
+    Value(u8),
+}
+
+/// 一项访存事实（op 的 `traits(..)` 里的 `Reads(..)`、`Ordered(..)` 等，写法见本模块文档）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemItem {
+    /// `Reads(x)` / `Writes(x)`：`x` 里每个缓冲区类型的值整个读 / 写
+    Whole { vals: MemVals, write: bool },
+    /// `Reads(地址, 值)` / `Writes(..)` / `ReadsBytes(地址, 长度)` / `WritesBytes(..)`：地址是单个 operand（槽位下标）
+    At { addr: u8, size: MemSize, write: bool },
+    /// `Allocates(结果)` / `AllocatesScoped(结果)`：第几个结果
+    Alloc { result: u8, scoped: bool },
+    /// `Frees(x)`
+    Free(MemVals),
+    /// `ReadsAny` / `WritesAny` / `VolatileRead` / `VolatileWrite`，可带一个条件
+    Any { write: bool, volatile: bool, cond: Option<MemCond> },
+    /// `Ordered(字段, ..)` 的一个字段：任一成立时 `At` / `Any` 的访问是 volatile / 原子的
+    Ordered(MemCond),
+    /// `AliasScopes(所属域, 不重叠域)`：两个 `Option<Attribute>` 属性槽
+    AliasScopes { scopes: u8, noalias: u8 },
+}
+
+impl MemItem {
+    /// 按访存项 `items` 与槽位表 `slots`，从 `op` 本身读出它的访存（与 `#[mlir::op]` 早先为每个 op 生成的实现逐项相同）；
+    /// op 的分组或属性读不出（不合槽位表）为 `None`
+    pub fn accesses(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+        let data = ssa.op(op).data();
+        let unit = Attribute::Unit;
+        let raw = |k: u8| data.prop_or_attr_ref(slots[usize::from(k)].name, &unit);
+        let cond = |c: MemCond| -> Option<bool> {
+            Some(match c {
+                MemCond::Flag(k) => <bool as PropValue>::from_attr(raw(k), &slots[usize::from(k)]).ok()?,
+                MemCond::Present(k) => raw(k).is_some(),
+                MemCond::Value(k) => <Attribute<'static> as PropValue>::from_attr(raw(k), &slots[usize::from(k)]).ok()?.is_set(),
+            })
+        };
+        // operand 槽 `k` 的值：都是单个时第几个就在第几位，否则按分组
+        let single = slots.iter().filter(|s| s.part == Some(Part::Operands)).all(|s| s.arity == SlotArity::One);
+        let n_operand_slots = slots.iter().filter(|s| s.part == Some(Part::Operands)).count();
+        if single && data.operands().len() != n_operand_slots {
+            return None;
+        }
+        let groups = if single { None } else { Some(data.groups(Part::Operands, slots, "operandSegmentSizes")?) };
+        let operands = |k: u8| -> &[ValueId] {
+            let g = slots[..usize::from(k)].iter().filter(|s| s.part == Some(Part::Operands)).count();
+            match &groups {
+                None => &data.operands()[g..=g],
+                Some(r) => &data.operands()[r[g].0..r[g].1],
+            }
+        };
+        let vals = |v: MemVals| -> Vec<ValueId> {
+            match v {
+                MemVals::Operands(k) => operands(k).to_vec(),
+                MemVals::Result(i) => alloc::vec![ssa.op(op).result(usize::from(i))],
+            }
+        };
+        let mut ordered = false;
+        let (mut scopes, mut noalias) = (None, None);
+        for &it in items {
+            match it {
+                MemItem::Ordered(c) => ordered |= cond(c)?,
+                MemItem::AliasScopes { scopes: a, noalias: b } => {
+                    scopes = <Option<Attribute<'static>> as PropValue>::from_attr(raw(a), &slots[usize::from(a)]).ok()?;
+                    noalias = <Option<Attribute<'static>> as PropValue>::from_attr(raw(b), &slots[usize::from(b)]).ok()?;
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for &it in items {
+            match it {
+                MemItem::Whole { vals: v, write } => {
+                    for x in vals(v) {
+                        if Access::is_buffer(ssa.value(x).ty()) {
+                            out.push(if write { Access::write(x, AccessSize::Whole) } else { Access::read(x, AccessSize::Whole) });
+                        }
+                    }
+                }
+                MemItem::At { addr, size, write } => {
+                    let addr = *operands(addr).first()?;
+                    let size = match size {
+                        MemSize::OperandType(k) => AccessSize::Type(ssa.value(*operands(k).first()?).ty().clone().into_static()),
+                        MemSize::ResultType(i) => AccessSize::Type(ssa.value(ssa.op(op).result(usize::from(i))).ty().clone().into_static()),
+                        MemSize::Bytes(k) => AccessSize::Bytes(*operands(k).first()?),
+                        MemSize::BytesAttr(k) => AccessSize::of_attr(&<Attribute<'static> as PropValue>::from_attr(raw(k), &slots[usize::from(k)]).ok()?),
+                    };
+                    let base = if write { Access::write(addr, size) } else { Access::read(addr, size) };
+                    out.push(Access { ordered, alias_scopes: scopes.clone(), noalias_scopes: noalias.clone(), ..base });
+                }
+                MemItem::Alloc { result, scoped } => out.push(Access::alloc(ssa.op(op).result(usize::from(result)), scoped)),
+                MemItem::Free(v) => {
+                    for x in vals(v) {
+                        if Access::is_buffer(ssa.value(x).ty()) {
+                            out.push(Access::free(x));
+                        }
+                    }
+                }
+                MemItem::Any { write, volatile, cond: c } => {
+                    if c.map_or(Some(true), cond)? {
+                        let r = if volatile { AccessResource::Volatile } else { AccessResource::Memory };
+                        out.push(Access { ordered, ..if write { Access::write_any(r) } else { Access::read_any(r) } });
+                    }
+                }
+                MemItem::Ordered(_) | MemItem::AliasScopes { .. } => {}
+            }
+        }
+        Some(out)
+    }
+}
+
+/// `Ordered(..)` 等条件里 `Attribute` 字段的"成立"：`i1` 属性为 `true`
+trait OrderedFlag {
     fn is_set(&self) -> bool;
-}
-
-impl OrderedFlag for bool {
-    fn is_set(&self) -> bool {
-        *self
-    }
-}
-
-impl<T> OrderedFlag for Option<T> {
-    fn is_set(&self) -> bool {
-        self.is_some()
-    }
 }
 
 impl OrderedFlag for Attribute<'_> {
