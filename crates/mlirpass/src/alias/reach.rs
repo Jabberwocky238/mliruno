@@ -41,7 +41,10 @@ impl<P: PtrWidth> FuncAlias<P> {
         let la = self.loc(ssa, a);
         cls.iter().all(|c| match c {
             Clobber::Write(w, o) => self.alias_with(ssa, w, None, a, Some(&la)) == AliasResult::No || self.uncaptured_write(ssa, w, None, *o, &la),
-            Clobber::Escaped(x) => !self.op_clobbers(ssa, *x, &la) || self.uncaptured_at(ssa, &la, *x),
+            // 调用那支不用"还没被捕获"（EARLYESC 只放宽写那支）：跨调用转发出来的值要活过调用，在环里就成环头块参数、多占一个
+            // 被调者保存寄存器（统筹第十一轮 kern::map 1.026：phi_load_up 给环头加了两个块参数，多存一对 x27 / x28）；
+            // regex epsilon_closure 挡路的是经别的指针的写，不是调用
+            Clobber::Escaped(x) => !self.op_clobbers(ssa, *x, &la),
         })
     }
 }

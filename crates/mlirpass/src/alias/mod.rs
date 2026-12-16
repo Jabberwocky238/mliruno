@@ -223,7 +223,7 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 位置 `l` 指向的对象都是到 op `at` 时还没被捕获的 `alloca`（没逃逸的也算）：`at` 经不由它们派生的指针、或访存不明时
     /// 都碰不到 `l`（MLIRUNO_EXP_EARLYESC；关着时为假）
-    pub(crate) fn uncaptured_at(&self, ssa: &SsaCfg<'_>, l: &MemLoc, at: OpId) -> bool {
+    fn uncaptured_at(&self, ssa: &SsaCfg<'_>, l: &MemLoc, at: OpId) -> bool {
         !self.caps.is_empty()
             && l.objects().iter().all(|b| match b {
                 Base::Alloca(a) => !self.escaped.contains(a) || !self.captured_at(ssa, *a, at),
