@@ -679,7 +679,7 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
                     Some(cm) => {
                         let mr = at.rw.create_value(&arith::SubI { lhs: cm.mask_dim_sizes[0], rhs: trow, result: Ty::INDEX, ..Default::default() }, op);
                         let mc = at.rw.create_value(&arith::SubI { lhs: cm.mask_dim_sizes[1], rhs: tcol, result: Ty::INDEX, ..Default::default() }, op);
-                        let mc = at.rw.create_value(&index::MinSOp { lhs: mc, rhs: nslices, result: Type::Index, ..Default::default() }, op);
+                        let mc = at.rw.create_value(&index::MinSOp { lhs: mc, rhs: nslices, result: Ty::INDEX, ..Default::default() }, op);
                         (mr, mc)
                     }
                     None => (at.scaled(m), nslices),

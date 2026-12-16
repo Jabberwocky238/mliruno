@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct CastSOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

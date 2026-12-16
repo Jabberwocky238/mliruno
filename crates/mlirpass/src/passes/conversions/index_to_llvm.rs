@@ -417,7 +417,8 @@ struct CastS(LlvmTypes);
 impl<'a> Rule<'a> for CastS {
     type Root = index::CastSOp;
     fn rewrite(&self, r: &index::CastSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        cast(rw, &self.0, r.input, &r.output, true, op)
+        let h2 = rw.ssa().interners().legacy_type(r.output).clone();
+        cast(rw, &self.0, r.input, &h2, true, op)
     }
 }
 
@@ -425,7 +426,8 @@ struct CastU(LlvmTypes);
 impl<'a> Rule<'a> for CastU {
     type Root = index::CastUOp;
     fn rewrite(&self, r: &index::CastUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        cast(rw, &self.0, r.input, &r.output, false, op)
+        let h1 = rw.ssa().interners().legacy_type(r.output).clone();
+        cast(rw, &self.0, r.input, &h1, false, op)
     }
 }
 

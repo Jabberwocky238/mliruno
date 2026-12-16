@@ -94,13 +94,13 @@ fn index_cast(r: ConstantIntRanges, src_ty: &Type<'_>, dest_ty: &Type<'_>, signe
 
 impl<'a> InferIntRange<'a> for index::CastSOp {
     fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| index_cast(r, ssa.value(self.input).ty(), &self.output, true))]
+        vec![args[0].map(|r| index_cast(r, ssa.value(self.input).ty(), ssa.interners().legacy_type(self.output), true))]
     }
 }
 
 impl<'a> InferIntRange<'a> for index::CastUOp {
     fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| index_cast(r, ssa.value(self.input).ty(), &self.output, false))]
+        vec![args[0].map(|r| index_cast(r, ssa.value(self.input).ty(), ssa.interners().legacy_type(self.output), false))]
     }
 }
 
@@ -116,8 +116,8 @@ impl<'a> InferIntRange<'a> for index::CmpOp {
 }
 
 impl<'a> InferIntRange<'a> for index::SizeOfOp {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(&self.result);
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        let w = ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.result));
         vec![Some(ConstantIntRanges::from_unsigned(ApInt::new(w, i128::from(INDEX_MIN_WIDTH)), ApInt::new(w, i128::from(INDEX_MAX_WIDTH))))]
     }
 }

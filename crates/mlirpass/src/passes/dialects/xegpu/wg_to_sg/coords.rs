@@ -116,7 +116,7 @@ pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>
     }
     if start > 0 {
         let s = index(rw, start, before);
-        return Some(rw.create_value(&index::SubOp { lhs: id, rhs: s, result: Type::Index, ..Default::default() }, before));
+        return Some(rw.create_value(&index::SubOp { lhs: id, rhs: s, result: Ty::INDEX, ..Default::default() }, before));
     }
     Some(id)
 }

@@ -4,7 +4,7 @@
 //! 无符号的除法、余数、右移先零扩展；`i1` 的加减即异或、乘即与。右边是常量且放得进目标的立即数时用立即数形式
 //! （[`Isel::imm_arith`] / [`Isel::imm_logic`]）。除法、余数由目标给（[`Isel::divrem`]）。
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, index};
 
@@ -2088,7 +2088,7 @@ impl<'a> Select<'a> for index::CmpOp {
         'a: 's,
     {
         let c = self.int_cmp();
-        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: e.ir().interners().legacy_ty(&self.result), ..Default::default() }.select(op, e)
+        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: self.result, ..Default::default() }.select(op, e)
     }
 }
 
@@ -2103,9 +2103,8 @@ impl<'a> Select<'a> for arith::Select {
 
 /// arith / index 的整数位宽转换（含 `index`）：变宽扩展（`signed` 为符号扩展），变窄截断（同 llvm.sext / zext / trunc 的选法），
 /// 等宽不用指令
-fn resize<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'static>) -> bool {
-    let (Some(from), Some(to)) = (e.value_width(arg), E::width_of(res)) else { return false };
-    let out = e.ir().interners().legacy_ty(res);
+fn resize<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, out: Ty) -> bool {
+    let (Some(from), Some(to)) = (e.value_width(arg), E::width_of(e.ir().interners().legacy_type(out))) else { return false };
     if from > to {
         return llvm::TruncOp { arg, res: out, ..Default::default() }.select(op, e);
     }
@@ -2122,8 +2121,7 @@ impl<'a> Select<'a> for arith::ExtSI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, true, self.input, &out)
+        resize(e, op, true, self.input, self.out)
     }
 }
 
@@ -2132,8 +2130,7 @@ impl<'a> Select<'a> for arith::ExtUI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, false, self.input, &out)
+        resize(e, op, false, self.input, self.out)
     }
 }
 
@@ -2142,8 +2139,7 @@ impl<'a> Select<'a> for arith::TruncI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, true, self.input, &out)
+        resize(e, op, true, self.input, self.out)
     }
 }
 
@@ -2152,8 +2148,7 @@ impl<'a> Select<'a> for arith::IndexCast {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, true, self.input, &out)
+        resize(e, op, true, self.input, self.out)
     }
 }
 
@@ -2162,8 +2157,7 @@ impl<'a> Select<'a> for arith::IndexCastUI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, false, self.input, &out)
+        resize(e, op, false, self.input, self.out)
     }
 }
 
@@ -2172,7 +2166,7 @@ impl<'a> Select<'a> for index::CastSOp {
     where
         'a: 's,
     {
-        resize(e, op, true, self.input, &self.output)
+        resize(e, op, true, self.input, self.output)
     }
 }
 
@@ -2181,7 +2175,7 @@ impl<'a> Select<'a> for index::CastUOp {
     where
         'a: 's,
     {
-        resize(e, op, false, self.input, &self.output)
+        resize(e, op, false, self.input, self.output)
     }
 }
 

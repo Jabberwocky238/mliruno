@@ -10,5 +10,5 @@ pub struct CeilDivUOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -205,7 +205,7 @@ impl Conv {
             n
         } else if let Type::Integer { width, signedness: mlircontext::Signedness::Unsigned } = t {
             let mut c = Cursor::after_def(b, v);
-            let i = c.put(b, &index::CastUOp { input: v, output: Type::Index, ..Default::default() });
+            let i = c.put(b, &index::CastUOp { input: v, output: Ty::INDEX, ..Default::default() });
             let h = b.ssa.interners().legacy_ty(&Type::int(width));
             c.put(b, &arith::IndexCastUI { input: i, out: h, ..Default::default() })
         } else if matches!(t, Type::Index) {

@@ -214,7 +214,7 @@ impl Gen<'_, '_, '_> {
         let src_ty = self.rw.ssa().value(x.source).ty().owned();
         let space = src_ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], src_ty.element_type().owned()), crate::LayoutMap::Identity, space);
-        let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: self.rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], strides: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], ..Default::default() };
+        let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rank], strides: vec![Ty::INDEX; rank], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
         let offsets = Ofr::mixed_attr(&x.static_offsets, &x.offsets);
         let sizes = Ofr::mixed_attr(&x.static_sizes, &x.sizes);
@@ -345,7 +345,7 @@ impl Gen<'_, '_, '_> {
         let helper = self.rw.create_at(&memref::CastOp { source: x.source, dest: dest_ty, ..Default::default() }, self.at);
         let helper = self.rw.ssa().op(helper).result(0);
         let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], self.rw.ssa().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::Identity, space);
-        let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: self.rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rdims.len()], strides: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rdims.len()], ..Default::default() };
+        let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rdims.len()], strides: vec![Ty::INDEX; rdims.len()], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
         for (i, &d) in rdims.iter().enumerate() {
             if sdims.as_ref().is_some_and(|s| s[i] != i64::MIN) || d == i64::MIN {
@@ -377,7 +377,7 @@ impl Gen<'_, '_, '_> {
     // ------------------------------------------------------------ linalg
 
     fn icmp(&mut self, pred: IndexCmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&idx::CmpOp { pred, lhs, rhs, result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&idx::CmpOp { pred, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&Type::I1), ..Default::default() }, self.at);
         self.rw.ssa().op(o).result(0)
     }
 
@@ -425,7 +425,7 @@ impl Gen<'_, '_, '_> {
         let mut last = Vec::new();
         for &e in &ends {
             let ev = self.ofr(e);
-            let o = self.rw.create_at(&idx::SubOp { lhs: ev, rhs: one, result: Type::Index, ..Default::default() }, self.at);
+            let o = self.rw.create_at(&idx::SubOp { lhs: ev, rhs: one, result: Ty::INDEX, ..Default::default() }, self.at);
             last.push(self.fold(o));
         }
         let last: Vec<Ofr> = last.into_iter().map(Ofr::V).collect();
@@ -441,14 +441,14 @@ impl Gen<'_, '_, '_> {
                 let ei = ComposedApply::new(self.rw, at_op).apply(&single, &last);
                 let si = self.ofr(si);
                 let ei = self.ofr(ei);
-                let mn = self.rw.create_at(&idx::MinSOp { lhs: si, rhs: ei, result: Type::Index, ..Default::default() }, self.at);
+                let mn = self.rw.create_at(&idx::MinSOp { lhs: si, rhs: ei, result: Ty::INDEX, ..Default::default() }, self.at);
                 let mn = self.fold(mn);
                 let c = self.icmp(IndexCmpPredicate::sge, mn, zero);
                 let c = self.fold_value(c);
                 self.assert(c, &alloc::format!("unexpected negative result on dimension #{dim} of input/output operand #{k}"));
-                let mx = self.rw.create_at(&idx::MaxSOp { lhs: si, rhs: ei, result: Type::Index, ..Default::default() }, self.at);
+                let mx = self.rw.create_at(&idx::MaxSOp { lhs: si, rhs: ei, result: Ty::INDEX, ..Default::default() }, self.at);
                 let mx = self.fold(mx);
-                let inferred = self.rw.create_at(&idx::AddOp { lhs: mx, rhs: one, result: Type::Index, ..Default::default() }, self.at);
+                let inferred = self.rw.create_at(&idx::AddOp { lhs: mx, rhs: one, result: Ty::INDEX, ..Default::default() }, self.at);
                 let inferred = self.fold(inferred);
                 let actual = if shape[dim] == i64::MIN { self.dim(v, dim as i64) } else { self.index(shape[dim]) };
                 let pred = if matches!(e, AffineExpr::Dim(_)) { IndexCmpPredicate::eq } else { IndexCmpPredicate::sle };
