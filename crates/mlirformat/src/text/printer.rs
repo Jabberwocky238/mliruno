@@ -1000,6 +1000,20 @@ impl<'p> Printer<'p> {
         out
     }
 
+    /// 后继块与不带类型的块参数：`^bb1` / `^bb1(%a, %b)`
+    pub fn successor_args(&self, b: BlockId, args: &[ValueId]) -> String {
+        if args.is_empty() { self.label(b) } else { format!("{}({})", self.label(b), self.values(args)) }
+    }
+
+    /// 后继块与带类型的块参数：`^bb1` / `^bb1(%a, %b : t, u)`
+    pub fn successor_typed_args(&self, ssa: &SsaCfg<'_>, b: BlockId, vs: &[ValueId]) -> String {
+        if vs.is_empty() {
+            return self.label(b);
+        }
+        let ts: Vec<mlircontext::Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
+        format!("{}({} : {})", self.label(b), self.values(vs), mlircontext::Type::join(&ts))
+    }
+
     /// 块的标签：`^bb1`
     pub fn label(&self, b: BlockId) -> String {
         let name = self.local.and_then(|l| l.labels.get(&b)).or_else(|| self.names.labels.get(&b)).map_or("INVALIDBLOCK", |s| s);

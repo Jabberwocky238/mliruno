@@ -302,17 +302,7 @@ impl Form {
             if i > 0 {
                 p.expect(",")?;
             }
-            let b = p.successor(ssa)?;
-            let mut args = Vec::new();
-            if p.eat("(") && !p.eat(")") {
-                loop {
-                    args.push(p.value(ssa)?);
-                    if p.eat(")") {
-                        break;
-                    }
-                    p.expect(",")?;
-                }
-            }
+            let (b, args) = p.successor_args(ssa)?;
             values.extend_from_slice(&args);
             if i == 0 {
                 (f.dest, f.dest_args) = (b, args);
@@ -351,10 +341,7 @@ impl Form {
         }
         for (i, (b, args)) in succ.into_iter().enumerate() {
             out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&p.label(b));
-            if !args.is_empty() {
-                out.push_str(&format!("({})", p.values(args)));
-            }
+            out.push_str(&p.successor_args(b, args));
             values.extend_from_slice(args);
         }
         out.push_str(" :");

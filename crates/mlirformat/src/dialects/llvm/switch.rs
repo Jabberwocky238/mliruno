@@ -1,6 +1,6 @@
 use super::*;
 
-use super::common::{parse_successor, print_successor, take};
+use super::common::take;
 
 /// `llvm.switch %v : t, ^default(..) [ c: ^bb(..), .. ] attr-dict`（各分支一行）。
 /// 手写：上游格式里有 `custom<SwitchOpCases>`。分支值存成 `dense<[..]> : vector<Nxt>`，打印成有符号数。
@@ -32,7 +32,7 @@ impl<'a> IRParse<'a> for SwitchOp {
         let ty = p.ty()?.into_static();
         p.typed(ssa, value, ty.clone());
         p.expect(",")?;
-        let (default_destination, default_operands) = parse_successor(p, ssa)?;
+        let (default_destination, default_operands) = p.successor_typed_args(ssa)?;
         p.expect("[")?;
         let (mut values, mut segments, mut case_destinations, mut case_operands) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if !p.eat("]") {
@@ -42,7 +42,7 @@ impl<'a> IRParse<'a> for SwitchOp {
                 let n: u64 = p.number()?;
                 values.push(if neg { (n as i64).wrapping_neg() } else { n as i64 });
                 p.expect(":")?;
-                let (b, vs) = parse_successor(p, ssa)?;
+                let (b, vs) = p.successor_typed_args(ssa)?;
                 case_destinations.push(b);
                 segments.push(vs.len() as i64);
                 case_operands.extend(vs);
@@ -95,7 +95,7 @@ fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
 
 impl IRPrint for SwitchOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), ssa.value(self.value).ty(), print_successor(p, ssa, self.default_destination, &self.default_operands));
+        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), ssa.value(self.value).ty(), p.successor_typed_args(ssa, self.default_destination, &self.default_operands));
         out.push_str(&p.newline(0));
         let sizes = super::common::position_of(&self.case_operand_segments);
         let values = case_values(self.case_values.as_ref(), self.case_destinations.len());
@@ -107,7 +107,7 @@ impl IRPrint for SwitchOp {
                 out.push_str(&p.newline(0));
             }
             let v = values.get(i).map_or("0", String::as_str);
-            out.push_str(&alloc::format!("  {v}: {}", print_successor(p, ssa, *b, &self.case_operands[at..at + n])));
+            out.push_str(&alloc::format!("  {v}: {}", p.successor_typed_args(ssa, *b, &self.case_operands[at..at + n])));
             at += n;
         }
         if !self.case_destinations.is_empty() {

@@ -1,6 +1,6 @@
 use super::*;
 
-use super::common::{parse_successor, position_attr, position_of, print_successor};
+use super::common::{position_attr, position_of};
 
 /// `llvm.indirectbr %addr : t, [ ^bb(..), .. ] attr-dict`（各后继一行）。手写：上游格式里有 `custom<IndirectBrOpSucessors>`。
 #[mlir::op(
@@ -27,7 +27,7 @@ impl<'a> IRParse<'a> for IndirectBrOp {
         let (mut successors, mut succ_operands, mut segments) = (Vec::new(), Vec::new(), Vec::new());
         if !p.eat("]") {
             loop {
-                let (b, vs) = parse_successor(p, ssa)?;
+                let (b, vs) = p.successor_typed_args(ssa)?;
                 successors.push(b);
                 segments.push(vs.len() as i64);
                 succ_operands.extend(vs);
@@ -53,7 +53,7 @@ impl IRPrint for IndirectBrOp {
                 out.push(',');
             }
             out.push_str(&p.newline(0));
-            out.push_str(&print_successor(p, ssa, *b, &self.succ_operands[at..at + n]));
+            out.push_str(&p.successor_typed_args(ssa, *b, &self.succ_operands[at..at + n]));
             at += n;
         }
         if !self.successors.is_empty() {

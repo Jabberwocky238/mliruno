@@ -23,33 +23,6 @@ pub struct Switch {
     pub case_operand_segments: Attribute<'static>,
 }
 
-/// `^bb1` 或 `^bb1(%a, %b : t, u)`
-fn successor<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(BlockId, Vec<ValueId>), ParseError> {
-    let b = p.successor(ssa)?;
-    if !p.eat("(") {
-        return Ok((b, Vec::new()));
-    }
-    let vs = p.values(ssa)?;
-    p.expect(":")?;
-    let ts: Vec<Type<'a>> = p.types()?;
-    p.expect(")")?;
-    if vs.len() != ts.len() {
-        return p.err("as many types as operands");
-    }
-    for (v, t) in vs.iter().zip(&ts) {
-        p.typed(ssa, *v, t.clone().into_static());
-    }
-    Ok((b, vs))
-}
-
-fn print_successor(p: &Printer<'_>, ssa: &SsaCfg<'_>, b: BlockId, vs: &[ValueId]) -> String {
-    if vs.is_empty() {
-        return p.label(b);
-    }
-    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-    format!("{}({} : {})", p.label(b), p.values(vs), mlircontext::Type::join(&ts))
-}
-
 /// 分支值截断到 `ty` 的位宽后的位模式（`ty` 不是整数时按 64 位）
 fn truncate(v: i128, ty: &Type<'_>) -> (u128, u32, Signedness) {
     let (w, s) = ty.int_width().unwrap_or((64, Signedness::Signless));
@@ -103,7 +76,7 @@ impl<'a> IRParse<'a> for Switch {
         p.expect("[")?;
         p.expect_lit("default")?;
         p.expect(":")?;
-        (op.default_destination, op.default_operands) = successor(p, ssa)?;
+        (op.default_destination, op.default_operands) = p.successor_typed_args(ssa)?;
         let (mut values, mut segments) = (Vec::new(), Vec::new());
         while p.eat(",") {
             let neg = p.eat("-");
@@ -111,7 +84,7 @@ impl<'a> IRParse<'a> for Switch {
             let n = if neg { -i128::from(n) } else { i128::from(n) };
             values.push(stored(n, &flag_ty));
             p.expect(":")?;
-            let (b, vs) = successor(p, ssa)?;
+            let (b, vs) = p.successor_typed_args(ssa)?;
             op.case_destinations.push(b);
             segments.push(vs.len());
             op.case_operands.extend(vs);
@@ -132,7 +105,7 @@ impl IRPrint for Switch {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {} : {}, [", p.value(self.flag), ssa.value(self.flag).ty());
         out.push_str(&p.newline(2));
-        out.push_str(&format!("default: {}", print_successor(p, ssa, self.default_destination, &self.default_operands)));
+        out.push_str(&format!("default: {}", p.successor_typed_args(ssa, self.default_destination, &self.default_operands)));
         let sizes = self.case_operand_segments.ints().unwrap_or_default();
         let values = case_values(self.case_values.as_ref(), self.case_destinations.len());
         let mut at = 0;
@@ -141,7 +114,7 @@ impl IRPrint for Switch {
             out.push(',');
             out.push_str(&p.newline(2));
             let v = values.get(i).map_or_else(|| "0".to_string(), |v| shown(v, ssa.value(self.flag).ty()));
-            out.push_str(&format!("{v}: {}", print_successor(p, ssa, *b, &self.case_operands[at..at + n])));
+            out.push_str(&format!("{v}: {}", p.successor_typed_args(ssa, *b, &self.case_operands[at..at + n])));
             at += n;
         }
         // 没有分支时 `]` 紧跟 default（同 MLIR）

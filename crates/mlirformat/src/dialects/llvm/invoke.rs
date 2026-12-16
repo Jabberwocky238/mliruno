@@ -1,6 +1,6 @@
 use super::*;
 
-use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_successor, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_successor, print_vararg};
+use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
 
 /// `llvm.invoke cconv? (@f | %fnptr)(args) to ^normal(..) unwind ^unwind(..) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
 /// 手写，照 MLIR `InvokeOp::parse` / `print`：间接调用时函数指针是 `callee_operands` 的第一个。
@@ -47,11 +47,11 @@ impl<'a> IRParse<'a> for InvokeOp {
         if !p.eat_kw("to") {
             return p.err("expected 'to'");
         }
-        let (normal_dest, normal_dest_operands) = parse_successor(p, ssa)?;
+        let (normal_dest, normal_dest_operands) = p.successor_typed_args(ssa)?;
         if !p.eat_kw("unwind") {
             return p.err("expected 'unwind'");
         }
-        let (unwind_dest, unwind_dest_operands) = parse_successor(p, ssa)?;
+        let (unwind_dest, unwind_dest_operands) = p.successor_typed_args(ssa)?;
         let var_callee_type = parse_vararg(p)?;
         let bundles = parse_bundles(p, ssa)?;
         let dict = p.opt_dict()?;
@@ -93,8 +93,8 @@ impl IRPrint for InvokeOp {
             " {}{callee}({}) to {} unwind {}{}{}{}{}",
             print_call_keywords(&self.c_conv, None),
             p.values(args),
-            print_successor(p, ssa, self.normal_dest, &self.normal_dest_operands),
-            print_successor(p, ssa, self.unwind_dest, &self.unwind_dest_operands),
+            p.successor_typed_args(ssa, self.normal_dest, &self.normal_dest_operands),
+            p.successor_typed_args(ssa, self.unwind_dest, &self.unwind_dest_operands),
             print_vararg(&self.var_callee_type),
             print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
             p.attr_dict(&self.__attrs_with_props(&INVOKE_ELIDED), &[]),

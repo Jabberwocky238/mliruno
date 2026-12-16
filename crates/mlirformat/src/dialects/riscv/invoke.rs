@@ -90,22 +90,6 @@ impl<'a> Op<'a> for Invoke {
     }
 }
 
-/// 读 `^bb(%a, ..)`（块参数可省）
-fn parse_succ<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<(BlockId, Vec<ValueId>), ParseError> {
-    let b = p.successor(ssa)?;
-    let mut args = Vec::new();
-    if p.eat("(") && !p.eat(")") {
-        loop {
-            args.push(p.value(ssa)?);
-            if !p.eat(",") {
-                break;
-            }
-        }
-        p.expect(")")?;
-    }
-    Ok((b, args))
-}
-
 impl<'a> IRParse<'a> for Invoke {
     fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (callee, rn) = if p.at(b'%') { (Symbol::default(), Some(p.value(ssa)?)) } else { (Symbol::ir_parse(p)?, None) };
@@ -125,11 +109,11 @@ impl<'a> IRParse<'a> for Invoke {
         if !p.eat_kw("to") {
             return p.err("应为 `to`");
         }
-        let (dest, dest_args) = parse_succ(ssa, p)?;
+        let (dest, dest_args) = p.successor_args(ssa)?;
         if !p.eat_kw("unwind") {
             return p.err("应为 `unwind`");
         }
-        let (unwind, unwind_args) = parse_succ(ssa, p)?;
+        let (unwind, unwind_args) = p.successor_args(ssa)?;
         p.expect(":")?;
         let operands: Vec<ValueId> = rn.into_iter().chain(uses.iter().copied()).chain(dest_args.iter().copied()).chain(unwind_args.iter().copied()).collect();
         for (i, &v) in operands.iter().enumerate() {
@@ -161,8 +145,7 @@ impl IRPrint for Invoke {
         if !self.implicit_uses.is_empty() {
             out.push_str(&format!(" implicit({})", p.values(&self.implicit_uses)));
         }
-        let succ = |b: BlockId, args: &[ValueId]| if args.is_empty() { p.label(b) } else { format!("{}({})", p.label(b), p.values(args)) };
-        out.push_str(&format!(" to {} unwind {}", succ(self.dest, &self.dest_args), succ(self.unwind, &self.unwind_args)));
+        out.push_str(&format!(" to {} unwind {}", p.successor_args(self.dest, &self.dest_args), p.successor_args(self.unwind, &self.unwind_args)));
         let ts: Vec<String> = self.rn.iter().chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| format!("{}", ssa.value(v).ty())).collect();
         let mut rs = alloc::vec![format!("{}", Type::from(LR))];
         rs.extend(self.implicit_defs.iter().map(|&r| format!("{}", Type::from(r))));

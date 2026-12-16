@@ -1307,6 +1307,41 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if self.eat_kw("attributes") { self.dict() } else { Ok(Vec::new()) }
     }
 
+    /// 后继块与不带类型的块参数 `^bb` / `^bb(%a, %b)`（机器方言的跳转）
+    pub fn successor_args(&mut self, ssa: &mut SsaCfg<'a>) -> R<(BlockId, Vec<ValueId>)> {
+        let b = self.successor(ssa)?;
+        let mut args = Vec::new();
+        if self.eat("(") && !self.eat(")") {
+            loop {
+                args.push(self.value(ssa)?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+        }
+        Ok((b, args))
+    }
+
+    /// 后继块与带类型的块参数 `^bb` / `^bb(%a, %b : t, u)`（cf / llvm 的分支）；还没有类型的占位值取这里写的类型
+    pub fn successor_typed_args(&mut self, ssa: &mut SsaCfg<'a>) -> R<(BlockId, Vec<ValueId>)> {
+        let b = self.successor(ssa)?;
+        if !self.eat("(") {
+            return Ok((b, Vec::new()));
+        }
+        let vs = self.values(ssa)?;
+        self.expect(":")?;
+        let ts = self.types()?;
+        self.expect(")")?;
+        if vs.len() != ts.len() {
+            return self.err("as many types as operands");
+        }
+        for (v, t) in vs.iter().zip(ts) {
+            self.typed(ssa, *v, t.into_static());
+        }
+        Ok((b, vs))
+    }
+
     /// 块的使用 `^bb1`：当前 region 中该标签的块，块未读到时先建立
     pub fn successor(&mut self, ssa: &mut SsaCfg<'a>) -> R<BlockId> {
         let name: Str<'a> = self.sigil('^')?.into();

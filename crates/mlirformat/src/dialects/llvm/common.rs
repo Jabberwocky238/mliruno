@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Extended, IntoStatic, NamedAttr, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, IntoStatic, NamedAttr, Str, Type, ValueId};
 
 use super::{UnnamedAddr, Visibility};
 use crate::{Cases, Cursor, ParseError, Printer, SsaCfg};
@@ -409,34 +409,6 @@ pub(super) fn print_call_sig(ssa: &SsaCfg<'_>, fnptr: Option<ValueId>, args: &[V
     let rs = crate::function::print_results(results, res_attrs);
     out.push_str(if rs.is_empty() { " -> ()" } else { &rs });
     out
-}
-
-/// 后继块 `^bb` 或 `^bb(%a, %b : t, u)`
-pub(super) fn parse_successor<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(BlockId, Vec<ValueId>), ParseError> {
-    let b = p.successor(ssa)?;
-    if !p.eat("(") {
-        return Ok((b, Vec::new()));
-    }
-    let vs = p.values(ssa)?;
-    p.expect(":")?;
-    let ts = p.types()?;
-    p.expect(")")?;
-    if vs.len() != ts.len() {
-        return p.err("as many types as operands");
-    }
-    for (v, t) in vs.iter().zip(ts) {
-        p.typed(ssa, *v, t.into_static());
-    }
-    Ok((b, vs))
-}
-
-/// 后继块 `^bb` / `^bb(%a : t)`
-pub(super) fn print_successor(p: &Printer<'_>, ssa: &SsaCfg<'_>, b: BlockId, vs: &[ValueId]) -> String {
-    if vs.is_empty() {
-        return p.label(b);
-    }
-    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-    alloc::format!("{}({} : {})", p.label(b), p.values(vs), Type::join(&ts))
 }
 
 /// `!llvm.func<ret (args, ...)>`：结果为空时 `void`；元素类型按 llvm 类型体的写法去掉 `!llvm.` 前缀
