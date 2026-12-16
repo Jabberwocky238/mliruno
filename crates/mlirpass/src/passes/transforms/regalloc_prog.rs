@@ -185,10 +185,12 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
 /// 与固定寄存器互相拷贝的值最好就放在那个寄存器里，拷贝两端相同就删了（同 LLVM 的 copy hint）：入口实参与调用结果的
 /// 拷贝（`v ← x0`）、调用实参与返回值的拷贝（`x0 ← v`）。一个值与几个寄存器有拷贝时取次数最多的，一样多取先出现的。
 /// 与 [`def_hints`] 不同，这只是提示：值跨调用活着、或那个寄存器占着时，分配器照常选别的
-fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile) -> BTreeMap<ValueId, PReg> {
+/// `weight(b)`：块 `b` 里一次拷贝的票数（缺省各 1；试验开关 `MLIRUNO_EXP_HINTFREQ` 时为块频率 × 4^循环层数，环里的拷贝说了算）
+fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, weight: &dyn Fn(BlockId) -> f32) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
-    let mut votes: BTreeMap<ValueId, Vec<(PReg, usize)>> = BTreeMap::new();
+    let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
+        let w = weight(b);
         for c in ssa.block(b).ops() {
             let Some(s) = roles.copy_src(ssa, c) else { continue };
             let [r] = ssa.op(c).results() else { continue };
@@ -204,8 +206,8 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
             let pr = PReg::new(usize::from(n), class);
             let list = votes.entry(v).or_default();
             match list.iter_mut().find(|x| x.0 == pr) {
-                Some(x) => x.1 += 1,
-                None => list.push((pr, 1)),
+                Some(x) => x.1 += w,
+                None => list.push((pr, w)),
             }
         }
     }
@@ -230,8 +232,8 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    /// `cheap`：可重算的值（[`Function::remat_cheap`]）
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, cheap: &BTreeSet<ValueId>) -> Result<Self, String> {
+    /// `cheap`：可重算的值（[`Function::remat_cheap`]）；`hint_freq`：拷贝提示按块频率加权（[`copy_hints`]）
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, cheap: &BTreeSet<ValueId>, hint_freq: bool) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
@@ -366,7 +368,29 @@ impl Prog {
             }
         }
         p.freq = p.block_freqs(ssa, roles);
-        let prefer = copy_hints(ssa, region, isa, regs);
+        let prefer = if hint_freq {
+            // 块的循环层数：含它的自然循环（按头去重）个数
+            let mut depth: BTreeMap<BlockId, u32> = BTreeMap::new();
+            if let Some(cfg) = super::super::dialects::Cfg::new(ssa, region) {
+                for l in super::super::dialects::loops(&cfg) {
+                    let mut body: BTreeSet<usize> = BTreeSet::new();
+                    for &t in &l.latches {
+                        body.extend(l.latch_body(&cfg, t));
+                    }
+                    for k in body {
+                        *depth.entry(cfg.blocks[k]).or_default() += 1;
+                    }
+                }
+            }
+            let freq = &p.freq;
+            let weight = |b: BlockId| -> f32 {
+                let f = index.get(&b).and_then(|&k| freq.get(k)).copied().unwrap_or(1.0);
+                f * 4f32.powi(depth.get(&b).copied().unwrap_or(0).min(10) as i32)
+            };
+            copy_hints(ssa, region, isa, regs, &weight)
+        } else {
+            copy_hints(ssa, region, isa, regs, &|_| 1.0)
+        };
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
         p.cheap = p.values.iter().map(|v| cheap.contains(v)).collect();
         Ok(p)
