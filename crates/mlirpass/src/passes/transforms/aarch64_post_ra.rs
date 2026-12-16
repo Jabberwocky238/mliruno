@@ -23,13 +23,10 @@ pub struct Aarch64PostRa {
     fl: Flags,
 }
 
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPSKIP / QPOST /
-/// SLOTREG / SLOTLOAD（后两个在 machine::redundant_slot_stores）
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPSKIP / QPOST
 #[derive(Clone, Copy)]
 struct Flags {
     deadslot: bool,
-    slotreg: bool,
-    slotload: bool,
     ldpskip: bool,
     qpost: bool,
 }
@@ -37,7 +34,7 @@ struct Flags {
 impl Default for Aarch64PostRa {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), slotreg: on("MLIRUNO_EXP_SLOTREG"), slotload: on("MLIRUNO_EXP_SLOTLOAD"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
     }
 }
 
@@ -66,10 +63,7 @@ impl Pass for Aarch64PostRa {
         }
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp, |t| match reg_of(t) {
-                Some((c, Some(n))) => Some((c, n)),
-                _ => None,
-            }, self.fl.slotreg, self.fl.slotload);
+            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp);
             // 试验开关 MLIRUNO_EXP_DEADSLOT（默认关）：删死的写栈槽
             if self.fl.deadslot {
                 machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));

@@ -1339,9 +1339,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         requeue_with_reg = r;
                     }
                 }
-                if region.is_none() && self.ctx.split_calls {
-                    region = self.call_free_region_split(bundle, lowest_cost_split_conflict_point);
-                }
                 if let Some(p) = region {
                     split_at_point = p;
                 }
@@ -1439,59 +1436,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if from > start && from < end {
             self.ctx.spillsets[ss].hint = preg;
             return Some((from, PReg::invalid()));
-        }
-        None
-    }
-
-    fn call_free_region_split(&self, bundle: LiveBundleIndex, conflict: ProgPoint) -> Option<ProgPoint> {
-        let cfg = &self.ctx.cfginfo;
-        let calls = &self.ctx.block_calls;
-        let ranges = &self.ctx.bundles[bundle].ranges;
-        let start = ranges.first()?.range.from;
-        let end = ranges.last()?.range.to;
-        if conflict.inst().index() >= cfg.insn_block.len() {
-            return None;
-        }
-        let cb = cfg.insn_block[conflict.inst().index()].index();
-        if !calls.get(cb).copied().unwrap_or(false) {
-            return None;
-        }
-        let depth = cfg.approx_loop_depth[cb];
-        let first = cfg.insn_block[start.inst().index()].index();
-        let last = cfg.insn_block[end.prev().inst().index()].index();
-        let ok = |b: usize| cfg.approx_loop_depth[b] > depth && !calls[b];
-        let uses_in = |from: ProgPoint, to: ProgPoint| -> usize {
-            ranges
-                .iter()
-                .filter(|e| e.range.from < to && from < e.range.to)
-                .map(|e| self.ctx.ranges[e.index].uses.iter().filter(|u| u.pos >= from && u.pos < to).count())
-                .sum()
-        };
-        let mut best: Option<(usize, ProgPoint, ProgPoint)> = None;
-        let mut b = first;
-        while b <= last {
-            if !ok(b) {
-                b += 1;
-                continue;
-            }
-            let s = b;
-            while b < last && ok(b + 1) {
-                b += 1;
-            }
-            let from = cfg.block_entry[s];
-            let to = cfg.block_exit[b].next();
-            let n = uses_in(from, to);
-            if n > 0 && best.is_none_or(|(m, _, _)| n > m) {
-                best = Some((n, from, to));
-            }
-            b += 1;
-        }
-        let (_, from, to) = best?;
-        if from > start && from < end {
-            return Some(from);
-        }
-        if to > start && to < end {
-            return Some(to);
         }
         None
     }

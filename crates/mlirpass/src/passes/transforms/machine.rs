@@ -358,11 +358,6 @@ type Slots = Vec<((ValueId, i64, u64), ValueId)>;
 /// `narrow`：浮点 / SIMD 寄存器类型只写低几个字节、其余位清零时的字节数（aarch64 的 `b` / `h` / `s` / `d`；`q` 与通用寄存器为
 /// `None`）。一个槽的写全是 16 字节写窄值（溢出一律写满 16 字节，见 `Isa::spill`）时，槽的高位一定是 0：窄着读出来的值
 /// 按 16 字节存回也是原样（循环里读回 `ldr d`、回边上存回 `str q`）
-///
-/// `phys`：寄存器类型所在的物理寄存器。试验开关 `MLIRUNO_EXP_SLOTREG`（默认关）开着时按寄存器认"槽里装着的值"：分配后同一个
-/// 寄存器在不同前驱里是不同的值（各前驱各读一次同一个槽进同一个寄存器，汇合后用其中一个的名字），按值比交集就丢了；按寄存器比
-/// 要在寄存器被改写时作废
-#[allow(clippy::too_many_arguments)]
 pub(super) fn redundant_slot_stores(
     ssa: &mut SsaCfg<'_>,
     region: RegionId,
@@ -371,17 +366,8 @@ pub(super) fn redundant_slot_stores(
     ctx: &Context,
     is_sp: impl Fn(&Type<'_>) -> bool,
     narrow: impl Fn(&Type<'_>) -> Option<u64>,
-    phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
-    slotreg: bool,
-    slotload: bool,
 ) {
-    // 试验开关 MLIRUNO_EXP_SLOTREG / SLOTLOAD：调用方建 pass 时读一次传进来
-    let by_reg = slotreg;
-    // 两个值在同一个寄存器里、同一种类型（按寄存器认时）
-    let same = |ssa: &SsaCfg<'_>, a: ValueId, b: ValueId| -> bool {
-        a == b || (by_reg && ssa.value(a).ty_id() == ssa.value(b).ty_id() && phys(ssa.value(a).ty()).is_some())
-    };
-    let same_entry = |ssa: &SsaCfg<'_>, x: &((ValueId, i64, u64), ValueId), y: &((ValueId, i64, u64), ValueId)| x.0 == y.0 && same(ssa, x.1, y.1);
+    let same_entry = |x: &((ValueId, i64, u64), ValueId), y: &((ValueId, i64, u64), ValueId)| x == y;
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
@@ -419,31 +405,11 @@ pub(super) fn redundant_slot_stores(
     wide.retain(|&(b, off)| !other.iter().any(|k| overlaps(k, &(b, off, 16))));
     let zero_upper = |k: &(ValueId, i64, u64)| wide.contains(&(k.0, k.1));
     // 一个块从入口状态走到出口；`dead` 收集多余的写
-    // 试验开关 MLIRUNO_EXP_SLOTLOAD（默认关，要 SLOTREG 一起开）：读槽进的寄存器此刻已装着这个槽的值时删掉这次读，结果的用处改用
-    // 寄存器里那个值（分配把溢出的值在每个用处前重读：inflate decompress 的环里 `ldr x5, [sp, #0xd0]` 一圈读四次）
-    let by_load = by_reg && slotload;
-    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>, reloads: &mut Vec<(OpId, ValueId)>| -> Slots {
+    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>| -> Slots {
         for o in ssa.block(b).ops() {
             if roles.is_call(ssa, o) {
                 st.clear();
                 continue;
-            }
-            // 多余的读（先于下面按结果作废：读出的就是寄存器里已有的值，事实不变）
-            if by_load
-                && let Some((k, true)) = slot_of(ssa, o)
-                && let r = ssa.op(o).result(0)
-                && let Some(&(_, w)) = st.iter().find(|&&(x, w)| x == k && w != r && same(ssa, w, r))
-            {
-                reloads.push((o, w));
-                continue;
-            }
-            // 按寄存器认时：改写了寄存器，它装着的槽值就作废
-            if by_reg {
-                for &r in ssa.op(o).results() {
-                    if let Some(p) = phys(ssa.value(r).ty()) {
-                        st.retain(|&(_, w)| phys(ssa.value(w).ty()) != Some(p));
-                    }
-                }
             }
             match slot_of(ssa, o) {
                 Some((k, true)) => {
@@ -460,7 +426,7 @@ pub(super) fn redundant_slot_stores(
                         st.retain(|(x, _)| !overlaps(x, &k));
                         continue;
                     };
-                    if st.iter().any(|&(x, w)| x == k && same(ssa, w, v)) {
+                    if st.iter().any(|&(x, w)| x == k && w == v) {
                         dead.push(o);
                         continue;
                     }
@@ -470,9 +436,6 @@ pub(super) fn redundant_slot_stores(
                 None => {
                     // 其它写：访存不明的全部作废；写别处的不影响栈槽
                     match dialects.mem_access(ctx, ssa, o) {
-                        // 按寄存器认时：跳转类终结符（aarch64 的 b / b.cond / cbz 等只声明了 IsTerminator）不读写内存，
-                        // 不然每个块尾都把事实清空，跨块的原样存回一条也删不掉（调用已在上面处理）
-                        None if by_reg && ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) => {}
                         None => st.clear(),
                         Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
                         _ => {}
@@ -495,14 +458,13 @@ pub(super) fn redundant_slot_stores(
                 let Some(first) = it.next() else { continue };
                 let mut st = first.clone();
                 for o in it {
-                    st.retain(|e| o.iter().any(|f| same_entry(ssa, e, f)));
+                    st.retain(|e| o.iter().any(|f| same_entry(e, f)));
                 }
                 // 有前驱还没算：先按已算的走，下一轮再收紧
                 st
             };
             let mut scratch = Vec::new();
-            let mut scratch2 = Vec::new();
-            let st = walk(ssa, b, entry, &mut scratch, &mut scratch2);
+            let st = walk(ssa, b, entry, &mut scratch);
             if out[i].as_ref() != Some(&st) {
                 out[i] = Some(st);
                 changed = true;
@@ -514,11 +476,10 @@ pub(super) fn redundant_slot_stores(
         }
     }
     // 不动点之后按各块入口状态收集多余的写（没收敛就什么也不删）
-    if out.iter().any(Option::is_none) || (by_reg && !converged) {
+    if out.iter().any(Option::is_none) {
         return;
     }
     let mut dead = Vec::new();
-    let mut reloads: Vec<(OpId, ValueId)> = Vec::new();
     for (i, &b) in blocks.iter().enumerate() {
         let entry = if i == 0 || preds[i].is_empty() {
             Vec::new()
@@ -526,18 +487,13 @@ pub(super) fn redundant_slot_stores(
             let mut st = out[preds[i][0]].clone().unwrap_or_default();
             for &p in &preds[i][1..] {
                 let o = out[p].as_ref();
-                st.retain(|e| o.is_some_and(|o| o.iter().any(|f| same_entry(ssa, e, f))));
+                st.retain(|e| o.is_some_and(|o| o.iter().any(|f| same_entry(e, f))));
             }
             st
         };
-        let _ = walk(ssa, b, entry, &mut dead, &mut reloads);
+        let _ = walk(ssa, b, entry, &mut dead);
     }
     for o in dead {
-        ssa.op_mut(o).erase();
-    }
-    for (o, w) in reloads {
-        let r = ssa.op(o).result(0);
-        ssa.value_mut(r).replace_all_uses(w);
         ssa.op_mut(o).erase();
     }
 }

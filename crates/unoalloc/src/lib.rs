@@ -1692,7 +1692,6 @@ pub fn run<F: Function>(
     match options.algorithm {
         Algorithm::Ion => {
             let mut ctx = Ctx::default();
-            ctx.split_calls = options.split_calls;
             ctx.split_loops = options.split_loops;
             ion::run(func, env, &mut ctx, options.validate_ssa)?;
             Ok(ctx.output)
@@ -1716,10 +1715,6 @@ pub struct RegallocOptions {
 
     /// The register allocation algorithm to be used.
     pub algorithm: Algorithm,
-
-    /// Ion：跨调用的 bundle 要拆时，优先沿它覆盖的、不含调用的内层环的边界拆（同 LLVM greedy 的 region split），
-    /// 内层环里那段单独拿寄存器，只在调用处存回 / 读回（试验，默认关）
-    pub split_calls: bool,
 
     /// Ion：bundle 要拆时，先沿它使用最多的环（比 bundle 覆盖的最浅处深的连续块，可以含调用）的边界拆：环里那段单独拿寄存器
     /// （跨调用就拿被调者保存的），不因为环外的冲突整段溢出（试验，默认关）

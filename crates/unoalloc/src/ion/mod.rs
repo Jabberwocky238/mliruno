@@ -110,14 +110,6 @@ pub fn run<F: Function, M: Machine>(
         validate_ssa(func, &ctx.cfginfo)?;
     }
 
-    ctx.block_calls.clear();
-    if ctx.split_calls {
-        for b in 0..func.num_blocks() {
-            let r = func.block_insns(crate::Block::new(b));
-            let calls = r.iter().any(|i| !func.inst_clobbers(i).is_empty_set());
-            ctx.block_calls.push(calls);
-        }
-    }
     let mut env = Env::new(func, mach_env, ctx);
     env.init()?;
 
