@@ -121,9 +121,22 @@ impl RegionCfg {
     }
 }
 
-/// 各 region 的控制流（第一次用到时算；块的个数或入口变了时重算）
+/// 各 region 的控制流（第一次用到时算；块的个数或入口变了时重算），以及块里 op 的次序（[`in_block_order`]）
 #[derive(Default)]
-struct Cfgs(BTreeMap<RegionId, RegionCfg>);
+struct Cfgs(BTreeMap<RegionId, RegionCfg>, IdMap<OpId, u32>);
+
+/// `ops`（都在块 `b` 里）按块里的次序排好、去重。次序一次运行里每块只编一次、各槽共用（op 的 id 不复用，提升只删 op、
+/// 不挪 op，已编的次序一直对）；有缓存里没有的（新建的）op 时重编这一块。编译速度：原来每个槽都把它出现的块从头扫到尾，
+/// 全展开的 sha256 / sha512_digest_block 一个块上万条 op、上百个槽，mem2reg 一个函数 0.1 s（dev 逐 pass 计时，统筹 12-16）
+fn in_block_order(ssa: &SsaCfg<'_>, b: BlockId, order: &mut IdMap<OpId, u32>, ops: &mut Vec<OpId>) {
+    if ops.iter().any(|o| !order.contains_key(o)) {
+        for (k, o) in ssa.block(b).ops().enumerate() {
+            order.insert(o, k as u32);
+        }
+    }
+    ops.sort_by_key(|o| order[o]);
+    ops.dedup();
+}
 
 impl Cfgs {
     fn new() -> Self {
@@ -146,6 +159,9 @@ struct RegionPlan {
     phi: Vec<bool>,
     /// 里面有槽的读写、分配或要处理的区域 op 的块（改写时只扫这些块的 op）
     busy: Vec<bool>,
+    /// 各块里会起作用的 op（槽的使用者、分配、要处理的区域 op、冷逃逸），按块里的次序；不忙的块为空。别的 op 在两处
+    /// 逐块扫描里都直接跳过，只扫这些结果相同
+    ops: Vec<Vec<OpId>>,
 }
 
 /// 一个槽的提升计划：检查都通过后才动 IR
@@ -343,8 +359,9 @@ impl Mem2Reg {
         let mut dead = Vec::new();
         let mut regions = BTreeMap::new();
         for r in core::iter::once(root).chain(nested.keys().copied()) {
-            let cfg = cfgs.get(ssa, r);
-            regions.insert(r, self.plan_region(ssa, cfg, alloc, slot, &nested, &escapes, &mut dead)?);
+            cfgs.get(ssa, r);
+            let (cfg, order) = (&cfgs.0[&r], &mut cfgs.1);
+            regions.insert(r, self.plan_region(ssa, cfg, order, alloc, slot, &nested, &escapes, &mut dead)?);
         }
         Some(Plan { alloc, slot, elem, root, regions, nested, dead, discard, escapes })
     }
@@ -362,14 +379,17 @@ impl Mem2Reg {
 
     /// 一个 region 的合流点（剪枝的 SSA）。只扫有槽的读写、分配或要处理的区域 op 的块（由槽的使用者等找出），其余块不看
     #[allow(clippy::too_many_arguments)]
-    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &RegionCfg, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
+    #[allow(clippy::too_many_arguments)]
+    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &RegionCfg, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
         let blocks = &cfg.blocks;
         let n = blocks.len();
-        // 要扫的块：槽的使用者、分配、持有要处理的子 region 的 op 所在的（本 region 的）块
+        // 要扫的块：槽的使用者、分配、持有要处理的子 region 的 op 所在的（本 region 的）块；连同块里这些 op 本身
         let mut busy = vec![false; n];
+        let mut rel: Vec<Vec<OpId>> = vec![Vec::new(); n];
         let mut mark = |o: OpId| {
             if let Some(&i) = ssa.op(o).parent_block().and_then(|b| cfg.index.get(&b)) {
                 busy[i] = true;
+                rel[i].push(o);
             }
         };
         mark(alloc);
@@ -381,12 +401,18 @@ impl Mem2Reg {
                 mark(owner);
             }
         }
+        for &e in escapes {
+            mark(e);
+        }
+        for (i, ops) in rel.iter_mut().enumerate().filter(|(_, ops)| !ops.is_empty()) {
+            in_block_order(ssa, blocks[i], order, ops);
+        }
         // 各块：有没有写（分配、子 region 里写了的区域 op 都算写）、入口处第一次访问是不是读（区域 op 算读）
         let mut stores = vec![false; n];
         let mut load_first = vec![false; n];
-        for (i, &b) in blocks.iter().enumerate().filter(|&(i, _)| busy[i]) {
+        for i in (0..n).filter(|&i| busy[i]) {
             let mut seen = false;
-            for o in ssa.block(b).ops() {
+            for &o in &rel[i] {
                 let (reads, writes) = if o == alloc {
                     (false, true)
                 } else if let Some(has) = self.region_op(ssa, o, nested) {
@@ -452,7 +478,7 @@ impl Mem2Reg {
                 }
             }
         }
-        Some(RegionPlan { phi, busy })
+        Some(RegionPlan { phi, busy, ops: rel })
     }
 
     /// 沿支配树改写 region `r`：读换成当前值，写更新当前值；遇到子 region 要处理的区域 op 先交给它把值传进去，
@@ -499,9 +525,12 @@ impl Mem2Reg {
             if let Some(a) = args[i] {
                 cur = Some(a);
             }
-            // 没有槽的读写、分配与区域 op 的块不用逐个看
-            let ops: Vec<OpId> = if rp.busy[i] { ssa.block(b).ops().collect() } else { Vec::new() };
+            // 没有槽的读写、分配与区域 op 的块不用逐个看；忙的块只看会起作用的 op（plan_region 按块里的次序排好）
+            let ops: Vec<OpId> = rp.ops[i].clone();
             for o in ops {
+                if !ssa.op(o).exists() {
+                    continue;
+                }
                 if o == plan.alloc {
                     cur = Some(init);
                     continue;
