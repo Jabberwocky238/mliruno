@@ -334,17 +334,9 @@ impl<'a, X: RvXlen> Rule<'a> for FPTrunc<X> {
     }
 }
 
-/// 整数的位宽（不超过 32 的用 `si` 版本，64 位的用 `di`）
-fn int_width(t: &Type<'_>) -> Option<u32> {
-    match t {
-        Type::Integer { width, .. } if *width <= 64 => Some(*width),
-        _ => None,
-    }
-}
-
 /// 浮点转整数：`__fix{,uns}<sf|df><si|di>`；比 32 位窄的结果按约定扩展
 fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    let (Some(fw), Some(iw)) = (soft_width(rw, arg), int_width(res)) else { return false };
+    let (Some(fw), Some(iw)) = (soft_width(rw, arg), res.scalar_int_width()) else { return false };
     let name = alloc::format!("__fix{}{}{}", if signed { "" } else { "uns" }, kind(fw), if iw > 32 { "di" } else { "si" });
     if iw >= 32 {
         return libcall(rw, op, cc, name, &[arg], res);
@@ -358,7 +350,7 @@ fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: b
 
 /// 整数转浮点：`__float{,un}<si|di><sf|df>`；比 32 位窄的实参先按有无符号扩展到 32 位
 fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    let (Some(fw), Some(iw)) = (int_width(res), int_width(rw.ssa().value(arg).ty())) else { return false };
+    let (Some(fw), Some(iw)) = (res.scalar_int_width(), rw.ssa().value(arg).ty().scalar_int_width()) else { return false };
     if !matches!(fw, 32 | 64) {
         return false;
     }

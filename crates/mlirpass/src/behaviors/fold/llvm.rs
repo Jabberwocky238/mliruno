@@ -13,7 +13,7 @@ use mlircontext::{Attribute, Const, Dim, Extended, ShapedType, VectorType, IntoS
 use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::arith::{binary, bool_scalar, filled, int_width, konst, unary};
+use super::arith::{binary, bool_scalar, filled, konst, unary};
 use super::{Fold, Folded, Materialize};
 
 impl<'a> Fold<'a> for llvm::ConstantOp {
@@ -200,7 +200,7 @@ impl<'a> Fold<'a> for llvm::ShuffleVectorOp {
 
 impl<'a> Fold<'a> for llvm::ZExtOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = int_width(&self.res)?;
+        let w = self.res.elem_int_width()?;
         unary(c, &self.res, |s| Some(Scalar::Int(s.int()?.zext(w))))
     }
 }

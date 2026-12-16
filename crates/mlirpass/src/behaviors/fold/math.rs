@@ -9,7 +9,7 @@ use mlirformat::dialects::math;
 
 use alloc::vec::Vec;
 
-use super::arith::{attr, binary, bool_scalar, filled, int_width, konst, min_normal, poisoned, unary};
+use super::arith::{attr, binary, bool_scalar, filled, konst, min_normal, poisoned, unary};
 use super::{Fold,  Folded};
 
 /// C 库的 libm
@@ -368,7 +368,7 @@ impl<'a> Fold<'a> for math::AbsIOp {
 
 /// 位计数：结果与操作数同位宽
 fn count(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: fn(ApInt) -> u32) -> Option<Vec<Folded>> {
-    let w = int_width(out)?;
+    let w = out.elem_int_width()?;
     unary(c, out, |s| Some(Scalar::Int(ApInt::new(w, i128::from(f(s.int()?))))))
 }
 
@@ -427,7 +427,7 @@ fn ipow(base: ApInt, power: ApInt, w: u32) -> Option<ApInt> {
 
 impl<'a> Fold<'a> for math::IPowIOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = int_width(&self.result)?;
+        let w = self.result.elem_int_width()?;
         binary(c, &self.result, |a, b| Some(Scalar::Int(ipow(a.int()?, b.int()?, w)?)))
     }
 }

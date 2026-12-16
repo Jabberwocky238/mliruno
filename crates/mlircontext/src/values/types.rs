@@ -107,6 +107,11 @@ impl<'a> Type<'a> {
         }
     }
 
+    /// 元素（标量为它自己）是整数时的位宽，`index` 为 64
+    pub fn elem_int_width(&self) -> Option<u32> {
+        self.element_type().int_width().map(|(w, _)| w)
+    }
+
     /// 标量整数类型（1..=64 位，不含 `index`）的位宽；llvm 层 pass 按 `u64` 算常量时用
     pub fn scalar_int_width(&self) -> Option<u32> {
         match self {

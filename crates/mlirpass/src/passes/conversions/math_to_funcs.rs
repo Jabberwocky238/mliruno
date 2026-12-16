@@ -63,25 +63,18 @@ fn elem(t: &Type<'_>) -> Type<'static> {
     mlircontext::IntoStatic::into_static(t.element_type().clone())
 }
 
-fn int_width(t: &Type<'_>) -> Option<u32> {
-    match t {
-        Type::Integer { width, .. } => Some(*width),
-        _ => None,
-    }
-}
-
 impl MathToFuncs {
     /// `o` 要换时：（种类, 软件实现的函数名, 函数类型）
     fn classify(&self, ssa: &SsaCfg<'_>, o: OpId) -> Option<(Kind, String, FunctionType<'static>)> {
         let ty = |v: ValueId| elem(ssa.value(v).ty());
         if let Some(x) = ssa.op(o).get::<math::IPowIOp>() {
             let t = ty(x.lhs);
-            int_width(&t)?;
+            t.elem_int_width()?;
             return Some((Kind::IPowI, format!("__mlir_math_ipowi_{t}"), FunctionType { inputs: vec![t.clone(), t.clone()], results: vec![t] }));
         }
         if let Some(x) = ssa.op(o).get::<math::FPowIOp>() {
             let (b, p) = (ty(x.lhs), ty(x.rhs));
-            if int_width(&p)? < self.min_fpowi_width {
+            if p.elem_int_width()? < self.min_fpowi_width {
                 return None;
             }
             return Some((Kind::FPowI, format!("__mlir_math_fpowi_{b}_{p}"), FunctionType { inputs: vec![b.clone(), p], results: vec![b] }));
@@ -90,7 +83,7 @@ impl MathToFuncs {
             && let Some(x) = ssa.op(o).get::<math::CountLeadingZerosOp>()
         {
             let t = elem(&x.result);
-            int_width(&t)?;
+            t.elem_int_width()?;
             return Some((Kind::Ctlz, format!("__mlir_math_ctlz_{t}"), FunctionType { inputs: vec![t.clone()], results: vec![t] }));
         }
         None
@@ -144,7 +137,7 @@ impl<'a> B<'_, '_, 'a> {
     }
 
     fn int(&mut self, v: i128, ty: &Type<'static>) -> ValueId {
-        let w = int_width(ty).unwrap_or(64);
+        let w = ty.elem_int_width().unwrap_or(64);
         self.konst(Scalar::Int(ApInt::new(w, v)), ty)
     }
 
@@ -283,7 +276,7 @@ fn ipowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, entry: BlockId, t: &Ty
 /// 上游 `createElementFPowIFunc`
 fn fpowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: &Type<'static>, pt: &Type<'static>, base: ValueId, pow: ValueId) {
     use arith::CmpIPredicate::{eq, ne, sle};
-    let w = int_width(pt).unwrap_or(64);
+    let w = pt.elem_int_width().unwrap_or(64);
     let one_b = match Scalar::parse("1.0", bt) {
         Some(s) => b.konst(s, bt),
         None => return,
@@ -356,7 +349,7 @@ fn fpowi(b: &mut B<'_, '_, '_>, r: mlircontext::RegionId, bt: &Type<'static>, pt
 /// 上游 `createCtlzFunc`
 fn ctlz(b: &mut B<'_, '_, '_>, t: &Type<'static>, arg: ValueId) {
     use arith::CmpIPredicate::{eq, slt};
-    let w = int_width(t).unwrap_or(64);
+    let w = t.elem_int_width().unwrap_or(64);
     let width = b.int(i128::from(w), t);
     let zero = b.int(0, t);
     let is_zero = b.cmp(eq, arg, zero);

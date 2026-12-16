@@ -167,11 +167,6 @@ fn floats(f: impl Fn(ApFloat, ApFloat) -> Option<ApFloat>) -> impl Fn(Scalar, Sc
     move |a, b| Some(Scalar::Float(f(a.float()?, b.float()?)?))
 }
 
-/// 整数元素的位宽（`index` 为 64）
-pub(super) fn int_width(ty: &Type<'_>) -> Option<u32> {
-    ty.element_type().int_width().map(|(w, _)| w)
-}
-
 pub(super) fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
     match ty.element_type() {
         Type::Float(k) if ApFloat::supported(*k) => Some(*k),
@@ -707,7 +702,7 @@ impl<'a> Fold<'a> for arith::Select {
 
 impl<'a> Fold<'a> for arith::ExtSI {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = int_width(&self.out)?;
+        let w = self.out.elem_int_width()?;
         unary(c, &self.out, |s| Some(Scalar::Int(s.int()?.sext(w))))
     }
 
@@ -720,7 +715,7 @@ impl<'a> Fold<'a> for arith::ExtSI {
 
 impl<'a> Fold<'a> for arith::ExtUI {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = int_width(&self.out)?;
+        let w = self.out.elem_int_width()?;
         unary(c, &self.out, |s| Some(Scalar::Int(s.int()?.zext(w))))
     }
 
@@ -744,14 +739,14 @@ impl<'a> Fold<'a> for arith::TruncI {
         {
             return value(x);
         }
-        let w = int_width(&self.out)?;
+        let w = self.out.elem_int_width()?;
         unary(c, &self.out, |s| Some(Scalar::Int(s.int()?.trunc(w))))
     }
 
     /// trunci(ext(x)) → trunci(x)（x 比结果宽）；trunci(trunci(x)) → trunci(x)
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         if let Some(x) = ext_source(ssa, self.input) {
-            return (int_width(ssa.value(x).ty())? > int_width(&self.out)?).then(|| Self { input: x, ..self.clone() });
+            return (ssa.value(x).ty().elem_int_width()? > self.out.elem_int_width()?).then(|| Self { input: x, ..self.clone() });
         }
         let inner = def::<arith::TruncI>(ssa, self.input)?;
         Some(Self { input: inner.input, ..self.clone() })
@@ -1217,14 +1212,14 @@ impl<'a> Fold<'a> for arith::UIToFP {
 
 impl<'a> Fold<'a> for arith::FPToSI {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = int_width(&self.out)?;
+        let w = self.out.elem_int_width()?;
         unary(c, &self.out, |s| Some(Scalar::Int(float_to_int(s.float()?, w, true)?)))
     }
 }
 
 impl<'a> Fold<'a> for arith::FPToUI {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let w = int_width(&self.out)?;
+        let w = self.out.elem_int_width()?;
         unary(c, &self.out, |s| Some(Scalar::Int(float_to_int(s.float()?, w, false)?)))
     }
 }
