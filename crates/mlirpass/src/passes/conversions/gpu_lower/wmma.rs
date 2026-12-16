@@ -15,7 +15,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, OpId, Scalar, Str, Type, ValueId};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::dialects::llvm::FCmpPredicate;
 use mlirformat::Cursor;
@@ -342,7 +342,7 @@ fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: 
             let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: ty.clone(), ..Default::default() });
             let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: i1, ..Default::default() });
             let et = Cursor::fixed_type(&elem);
-            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::Float { lit: Str::from(qnan(&elem)?), ty: Some(et) }, res: ty.clone(), ..Default::default() });
+            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Scalar::parse(qnan(&elem)?, &et)?.into_attr(et), res: ty.clone(), ..Default::default() });
             Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: ty, ..Default::default() })
         }
         _ => return None,

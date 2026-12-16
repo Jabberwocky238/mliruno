@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, IntoStatic, OpId, ShapedKind, Str, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, IntoStatic, OpId, Scalar, ShapedKind, Str, Ty, Type, ValueId};
 use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
 use mlirformat::{At, Exec, SsaCfg};
@@ -265,7 +265,7 @@ impl<'a> Lower<'_, '_, 'a> {
         match &q.params {
             QuantParams::Layer(s, z) => {
                 let (input, shape) = if unranked { let (v, s) = self.flatten(input, None); (v, Some(s)) } else { (input, None) };
-                let scale = self.constant(Attribute::Float { lit: Str::from(s.clone()), ty: Some(q.expressed.clone()) }, q.expressed.clone());
+                let scale = self.constant(Scalar::parse(s, &q.expressed)?.into_attr(q.expressed.clone()), q.expressed.clone());
                 let zero = self.constant(Attribute::of_int(i128::from(*z), q.storage()), q.storage());
                 let sizes = self.dynamic_sizes(input);
                 let r = self.convert(q, input, &sizes, scale, zero);

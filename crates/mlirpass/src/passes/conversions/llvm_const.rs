@@ -1,8 +1,7 @@
 //! 建 `llvm.mlir.constant` 的局部结构体：借着重写器与插入位置，按值的种类建常量。
 
-use alloc::string::String;
 
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, OpId, Scalar, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 
 use super::{Cast, LlvmTypes};
@@ -38,7 +37,7 @@ impl<'r, 's, 'a> LlvmConst<'r, 's, 'a> {
     pub(super) fn float(self, ty: &Type<'static>, lit: &str) -> ValueId {
         let value = match ty {
             Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{lit}>")), ty: Some(ty.clone()) },
-            _ => Attribute::Float { lit: Str::from(String::from(lit)), ty: Some(ty.clone()) },
+            _ => Scalar::parse(lit, ty).expect("浮点字面量").into_attr(ty.clone()),
         };
         Cast::make(self.rw, self.before, &llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
     }

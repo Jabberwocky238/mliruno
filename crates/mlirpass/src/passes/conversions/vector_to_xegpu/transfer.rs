@@ -112,7 +112,7 @@ fn zero_constant(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let Some(c) = rw.ssa().value(v).defining::<arith::Constant>() else { return false };
     match &c.value {
         Attribute::Int { .. } => c.value.as_i64() == Some(0),
-        Attribute::Float { lit, .. } => lit.trim_start_matches('-').parse::<f64>().is_ok_and(|f| f == 0.0),
+        Attribute::Float { .. } => c.value.float_at(&c.result).is_some_and(|f| f.is_zero()),
         _ => false,
     }
 }

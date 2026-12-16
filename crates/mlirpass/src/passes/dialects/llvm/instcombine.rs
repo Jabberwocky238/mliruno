@@ -20,7 +20,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, IntoStatic, OpId, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, SsaCfg};
@@ -2357,7 +2357,9 @@ impl<'a> Rule<'a> for Bitcast {
             _ => return false,
         };
         let Some(bits) = rw.ssa().const_u64(r.arg) else { return false };
-        let value = Attribute::Float { lit: Str::from(alloc::format!("0x{bits:0digits$X}")), ty: Some(r.res.clone()) };
+        let Type::Float(kind) = r.res else { return false };
+        let Some(f) = mlircontext::ApFloat::from_bits(kind, bits) else { return false };
+        let value = Attribute::from_float(f, r.res.clone());
         rw.replace_with(op, &llvm::ConstantOp { value, res: r.res.clone(), ..Default::default() })
     }
 }

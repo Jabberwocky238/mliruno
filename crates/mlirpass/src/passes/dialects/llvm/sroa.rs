@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -1028,20 +1028,19 @@ fn splat<P: PtrWidth>(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, at: At) -
                 return None;
             }
             let w = size as u32 * 8;
-            let lit = if c == 0 {
-                String::from("0")
+            let x: i64 = if c == 0 {
+                0
             } else if c == 0xff {
-                String::from("-1")
+                -1
             } else {
                 let mut x: u64 = 0;
                 for _ in 0..size {
                     x = (x << 8) | u64::from(c);
                 }
-                let x = if w < 64 { ((x << (64 - w)) as i64) >> (64 - w) } else { x as i64 };
-                alloc::format!("{x}")
+                if w < 64 { ((x << (64 - w)) as i64) >> (64 - w) } else { x as i64 }
             };
             let int = Type::int(w);
-            let v = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(lit), ty: Some(int.clone()) }, res: int.clone(), ..Default::default() }, at);
+            let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(x), int.clone()), res: int.clone(), ..Default::default() }, at);
             Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: t.clone(), ..Default::default() }, at) })
         }
     }

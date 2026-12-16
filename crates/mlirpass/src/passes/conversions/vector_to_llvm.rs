@@ -651,7 +651,7 @@ impl<'a> Rule<'a> for ScalableInsert {
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
         let res = rw.ssa().value(dstvec).ty().clone().into_static();
         let pos = match &r.pos {
-            Attribute::Int { lit, .. } => Attribute::of_int(i128::from(lit.parse().unwrap_or(0)), Type::int(64)),
+            Attribute::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Type::int(64)),
             a => a.clone(),
         };
         Cast::replace_with(rw, op, &llvm::VectorInsertOp { dstvec, srcvec, pos, res, ..Default::default() })
@@ -664,7 +664,7 @@ impl<'a> Rule<'a> for ScalableExtract {
     fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let srcvec = Cast::operand(rw, &self.0, r.source, op);
         let pos = match &r.pos {
-            Attribute::Int { lit, .. } => Attribute::of_int(i128::from(lit.parse().unwrap_or(0)), Type::int(64)),
+            Attribute::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Type::int(64)),
             a => a.clone(),
         };
         Cast::replace_with(rw, op, &llvm::VectorExtractOp { srcvec, pos, res: self.0.convert(&r.result), ..Default::default() })

@@ -473,10 +473,7 @@ impl LlvmTypes {
     pub fn convert_attr(&self, a: &Attribute<'_>) -> Attribute<'static> {
         let ty = |t: &Option<Type<'_>>| t.as_ref().map(|t| self.convert(t));
         match a {
-            Attribute::Int { lit, ty: t } => Attribute::Int { lit: lit.clone().into_static(), ty: ty(t) },
-            Attribute::Float { lit, ty: t } => Attribute::Float { lit: lit.clone().into_static(), ty: ty(t) },
-            Attribute::Builtin { name, body, ty: t } => Attribute::Builtin { name: name.clone().into_static(), body: body.clone().into_static(), ty: ty(t) },
-            Attribute::Extended { ext, ty: t } => Attribute::Extended { ext: ext.clone().into_static(), ty: ty(t) },
+            Attribute::Int { ty: t, .. } | Attribute::Float { ty: t, .. } | Attribute::Builtin { ty: t, .. } | Attribute::Extended { ty: t, .. } => a.owned().retyped(ty(t)),
             _ => a.clone().into_static(),
         }
     }

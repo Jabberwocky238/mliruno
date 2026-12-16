@@ -102,11 +102,7 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     fn f32(&self, ssa: &mut SsaCfg<'_>, v: f32, at: At) -> ValueId {
-        let text = alloc::format!("{v:.6e}");
-        let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
-        let exp: i32 = exp.parse().unwrap_or(0);
-        let lit = alloc::format!("{mantissa}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
-        let value = Attribute::Float { lit: Str::from(lit), ty: Some(Type::Float(FloatKind::F32)) };
+        let value = Attribute::from_float(mlircontext::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }, Type::Float(FloatKind::F32));
         self.b(ssa).value(&arith::Constant { value, result: Type::Float(FloatKind::F32), ..Default::default() }, at)
     }
 

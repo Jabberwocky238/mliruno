@@ -7,7 +7,7 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::{index, llvm};
 use mlirformat::{Exec, SsaCfg};
 
@@ -333,21 +333,20 @@ impl<'a> Rule<'a> for Constant {
     type Root = index::ConstantOp;
     fn rewrite(&self, r: &index::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let res = self.0.index();
-        let value = match &r.value {
+        let value = match r.value.as_i64() {
             // 截成 index 位宽、按有符号读（同 MLIR `ConvertIndexConstant`：`value.trunc(width)`）
-            Attribute::Int { lit, .. } => {
+            Some(v) => {
                 let width = res.bit_width().unwrap_or(64);
-                let lit = match lit.trim().parse::<i128>() {
-                    Ok(v) if width < 64 => {
-                        let m = v.rem_euclid(1i128 << width);
-                        let signed = if m >= 1i128 << (width - 1) { m - (1i128 << width) } else { m };
-                        alloc::format!("{signed}")
-                    }
-                    _ => alloc::string::String::from(&**lit),
+                let v = i128::from(v);
+                let v = if width < 64 {
+                    let m = v.rem_euclid(1i128 << width);
+                    if m >= 1i128 << (width - 1) { m - (1i128 << width) } else { m }
+                } else {
+                    v
                 };
-                Attribute::Int { lit: Str::from(lit), ty: Some(res.clone()) }
+                Attribute::of_int(v, res.clone())
             }
-            a => self.0.convert_attr(a),
+            None => self.0.convert_attr(&r.value),
         };
         Cast::replace_with(rw, op, &llvm::ConstantOp { value, res, ..Default::default() })
     }

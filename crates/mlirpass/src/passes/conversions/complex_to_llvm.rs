@@ -129,7 +129,7 @@ impl Emit<'_, '_, '_> {
     /// 元素类型的浮点常量（`lit` 照 MLIR 打印的写）
     fn constant(&mut self, lit: &str) -> ValueId {
         let ty = self.ty.clone();
-        let value = Attribute::Float { lit: mlircontext::Str::from(alloc::string::String::from(lit)), ty: Some(ty.clone()) };
+        let value = mlircontext::Scalar::parse(lit, &ty).expect("浮点字面量").into_attr(ty.clone());
         Cast::make(self.rw, self.op, &llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 }

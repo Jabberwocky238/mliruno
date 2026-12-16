@@ -28,7 +28,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Extended, IntoStatic, MemRefType, OpId, ShapedType, Str, TensorType, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, Extended, IntoStatic, MemRefType, OpId, Scalar, ShapedType, Str, TensorType, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::{At, Exec, OverflowFlags, SsaCfg};
@@ -995,15 +995,8 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::PrefetchOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let addr = d.address(m, &lay, &x.indices);
-            let flag = |a: &Attribute<'_>| -> Attribute<'static> {
-                let v = match a {
-                    Attribute::Bool(true) => "1",
-                    Attribute::Bool(false) => "0",
-                    Attribute::Int { lit, .. } => if &**lit == "true" { "1" } else if &**lit == "false" { "0" } else { lit },
-                    _ => "0",
-                };
-                Attribute::Int { lit: Str::from(String::from(v)), ty: Some(Type::int(32)) }
-            };
+            // 整数照抄，true / false 为 1 / 0，别的为 0
+            let flag = |a: &Attribute<'_>| -> Attribute<'static> { Attribute::of_int(i128::from(a.as_i64().or_else(|| a.as_bool().map(i64::from)).unwrap_or(0)), Type::int(32)) };
             d.b.op(&llvm::Prefetch { addr, rw: flag(&x.is_write), hint: flag(&x.locality_hint), cache: flag(&x.is_data_cache), ..Default::default() }, d.at);
             return Some(true);
         }
@@ -1219,13 +1212,8 @@ impl MemRefToLlvm {
                 // 0 维：全局是元素类型，取出唯一（splat）的值（同上游 `getSplatValue`）
                 Some(Attribute::Builtin { name, body, .. }) if lay.sizes.is_empty() && &**name == "dense" => {
                     let lit = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
-                    let lit = Str::from(String::from(lit));
-                    match &lay.elem {
-                        Type::Float(_) => Some(Attribute::Float { lit, ty: Some(lay.elem.clone()) }),
-                        _ if &*lit == "true" => Some(Attribute::Bool(true)),
-                        _ if &*lit == "false" => Some(Attribute::Bool(false)),
-                        _ => Some(Attribute::Int { lit, ty: Some(lay.elem.clone()) }),
-                    }
+                    // 按元素类型读出再写回（i1 为 true / false）
+                    Some(Scalar::parse(lit, &lay.elem)?.into_attr(lay.elem.clone()))
                 }
                 Some(Attribute::Builtin { name, body, ty }) => Some(Attribute::Builtin {
                     name: name.clone().into_static(),
