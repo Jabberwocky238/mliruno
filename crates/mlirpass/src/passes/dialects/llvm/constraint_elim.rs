@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, OpId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
 
@@ -135,19 +135,17 @@ struct Decomp {
 /// 试验开关（建 pass 时读一次，按值传进用到的函数）：
 /// `loopinv`：MLIRUNO_EXP_LOOPINV，循环不变式归纳（[`loop_invariants`]）及它用到的几处分解（有符号比较、trunc、cttz、
 /// 带一个前提的不回绕事实）；`rangedec`：MLIRUNO_EXP_RANGEDEC，区间判断里 x 的分解带前提时也用。
-/// `joinarg`：MLIRUNO_EXP_JOINARG（只在 `loopinv` 开着时起作用），回边送进来的值是循环内汇合块的参数时按入边分别证（[`join_cases`]）。
 /// （原来还有 MLIRUNO_EXP_TRIPBOUND：计数器与指针同步走到 end 时的循环次数上界；统筹 A/B 开着时 57 个产物全部相同，已删）
 #[derive(Clone, Copy)]
 struct Flags {
     loopinv: bool,
     rangedec: bool,
-    joinarg: bool,
 }
 
 impl Flags {
     fn from_env() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Flags { loopinv: on("MLIRUNO_EXP_LOOPINV"), rangedec: on("MLIRUNO_EXP_RANGEDEC"), joinarg: on("MLIRUNO_EXP_JOINARG") }
+        Flags { loopinv: on("MLIRUNO_EXP_LOOPINV"), rangedec: on("MLIRUNO_EXP_RANGEDEC") }
     }
 }
 
@@ -708,41 +706,6 @@ impl InvMemo {
     }
 }
 
-/// 回边送进循环头 `h` 的值 `at` 里有循环内某个汇合块 `j`（多个前驱，只认一个）的参数时：对 `j` 的每条入边，把这些参数换成
-/// 那条边上送进来的值，连同那个前驱的编号（验证中：MLIRUNO_EXP_JOINARG）。每条到回边的路都从某个前驱进 `j`，那个前驱末尾
-/// 成立的事实在过边时成立，值都是 SSA 不会变：各入边分别证得出，送进来的值就满足。deflate compress_normal 的 src_pos：两条路
-/// 各自检查过 `pos + n ≤ len` 再在汇合块合成新 pos 送回头部，只看支配链时汇合块参数没有事实，`pos ≤ len` 证不出
-fn join_cases(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, at: &[ValueId]) -> Option<Vec<(usize, Vec<ValueId>)>> {
-    let mut join = None;
-    for &v in at {
-        let Def::Arg(b, _) = ssa.value(v).def() else { continue };
-        let Some(bi) = cfg.index(b) else { continue };
-        if bi == h || !cfg.dominates(h, bi) || cfg.preds[bi].len() < 2 {
-            continue;
-        }
-        if join.is_some_and(|j| j != bi) {
-            return None;
-        }
-        join = Some(bi);
-    }
-    let j = join?;
-    let jb = cfg.blocks[j];
-    cfg.preds[j]
-        .iter()
-        .map(|&q| {
-            let ea = edge_args(ssa, cfg.blocks[q], jb)?;
-            let at = at
-                .iter()
-                .map(|&v| match ssa.value(v).def() {
-                    Def::Arg(b, i) if b == jb => ea.get(i as usize).copied(),
-                    _ => Some(v),
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some((q, at))
-        })
-        .collect()
-}
-
 /// 候选不变式 `c`（`≤ 0`，含循环头参数）在头参数换成 `at` 后由 `known` 证得出：换进去的值先分解（附带事实、前提一并用）；
 /// 只含一个头参数、换进去的是 min（证下界）/ max（证上界）时两边各证一次
 fn holds_with(fl: Flags, ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &[ValueId], at: &[ValueId], split: u32) -> bool {
@@ -888,17 +851,8 @@ fn loop_invariants(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRa
         let before = cand.len();
         for (li, &l) in latches.iter().enumerate() {
             let known = facts_from(fl, ssa, cfg, l, rng, ind, Some(h), &cand);
-            // 送进来的是汇合块参数时，每条入边各自的事实（[`join_cases`]）
-            let cases: Vec<(Vec<Row>, Vec<ValueId>)> = if fl.joinarg {
-                join_cases(ssa, cfg, h, &backs[li]).unwrap_or_default().into_iter().map(|(q, at)| (facts_from(fl, ssa, cfg, q, rng, ind, Some(h), &cand), at)).collect()
-            } else {
-                Vec::new()
-            };
             let cur = cand.clone();
-            cand.retain(|c| {
-                holds_with(fl, ssa, rng, &known, c, &args, &backs[li], 2)
-                    || (!cases.is_empty() && cases.iter().all(|(k, at)| holds_with(fl, ssa, rng, k, c, &args, at, 2)))
-            });
+            cand.retain(|c| holds_with(fl, ssa, rng, &known, c, &args, &backs[li], 2));
             if cand.len() != cur.len() {
                 break;
             }
