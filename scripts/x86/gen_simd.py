@@ -891,7 +891,7 @@ def rust_op(name, rows, ir=None):
     if len(rows) > 1:
         lines += ["    /// 编码变体（0：最短）", "    #[attr]", "    pub enc: EncVariant,"]
     if gw:
-        lines += ["    /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型；比较 / 测试没有结果寄存器定宽度）", "    #[attr]", "    pub width: Option<OpWidth>,"]
+        lines += ["    /// 操作宽度（比较 / 测试 / 写内存没有结果寄存器定宽度）：读的通用寄存器按这个宽度取；必须给，`None` 编码时报错（不按值的类型猜）", "    #[attr]", "    pub width: Option<OpWidth>,"]
     for j, t in enumerate(defs):
         lines += ["    /// 结果寄存器", "    #[dtype]", "    pub %s: %s," % ("dst" if j == 0 else "dst%d" % (j + 1), t)]
     for x, t in zip(idefs, idef_tys):
@@ -911,6 +911,8 @@ def rust_op(name, rows, ir=None):
     lines.append("")
     lines.append("impl<'a> SdmInsn<'a> for %s {" % ident)
     lines.append("    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {")
+    if gw:
+        lines.append('        let Some(width) = self.width else { return Err(PrintError::new("%s：没给操作宽度 width")) };' % full)
     vals = []
     dl = ["self.%s.to_type()" % ("dst" if j == 0 else "dst%d" % (j + 1)) for j in range(len(defs))] + ["self.%s_out.to_type()" % IMPLICIT[x][2] for x in idefs] + (["self.eflags.to_type()"] if fwrite else []) + (["self.mask_out.to_type()"] if kwb else [])
     ul = ["self.src%d" % (j + 1) for j in range(len(uses))] + ["self.%s" % IMPLICIT[x][2] for x in iuses] + (["self.flags"] if fread else [])
@@ -945,8 +947,8 @@ def rust_op(name, rows, ir=None):
     if len(rows) > 1:
         vals.append("enc: self.enc")
     if gw:
-        vals.append("width: self.width")
-        vals.append("group: self.width.map_or(0, OpWidth::bits)")
+        vals.append("width: Some(width)")
+        vals.append("group: width.bits()")
     lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals) if vals else "        let v = Vals::default();")
     lines.append('        args(ROLES, FLAGS, &v, ssa, "%s")' % full)
     lines.append("    }")

@@ -33,7 +33,7 @@ pub struct XorMr {
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
-    /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型；比较 / 测试没有结果寄存器定宽度）
+    /// 操作宽度（比较 / 测试 / 写内存没有结果寄存器定宽度）：读的通用寄存器按这个宽度取；必须给，`None` 编码时报错（不按值的类型猜）
     #[attr]
     pub width: Option<OpWidth>,
     /// 条件标志结果
@@ -47,7 +47,8 @@ const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb
 
 impl<'a> SdmInsn<'a> for XorMr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, width: self.width, group: self.width.map_or(0, OpWidth::bits), ..Vals::default() };
+        let Some(width) = self.width else { return Err(PrintError::new("x86.xor_mr：没给操作宽度 width")) };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, width: Some(width), group: width.bits(), ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.xor_mr")
     }
 
