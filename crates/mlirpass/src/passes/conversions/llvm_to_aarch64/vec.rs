@@ -105,6 +105,16 @@ fn concat_halves(e: &mut Emit<'_, '_, '_>, a: ValueId, b: ValueId) -> ValueId {
 
 /// 128 位常量装进向量寄存器
 fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
+    // 各字节相同（含全 0）：`movi v.16b, #b` 一条；各 32 位元素相同且小于 256：`movi v.4s, #k` 一条（同 LLVM 用 MOVI 装
+    // splat 常量）。一条装出的常量寄存器分配可在用处重装（aarch64 remat_op），不从一个共用的常量寄存器逐个拷到各累加器的初值
+    let b0 = bits as u8;
+    if bits == u128::from_ne_bytes([b0; 16]) {
+        return e.v(&aarch64::MoviB { imm: mlirformat::UImm(u32::from(b0)), rd: aarch64::VBytes { q: true, num: None }, ..Default::default() });
+    }
+    let w0 = bits as u32;
+    if w0 < 256 && (0..4).all(|k| (bits >> (32 * k)) as u32 == w0) {
+        return e.v(&aarch64::MoviS { imm: mlirformat::UImm(w0), rd: aarch64::VReg::q(aarch64::VSize::S), ..Default::default() });
+    }
     // 低 64 位是 0 时直接从零寄存器搬（`fmov d, xzr` 一条，不先 `mov x, #0`）：一条装得出的常量寄存器分配可以在用处重装
     // （aarch64 remat_op；分配前边上重装共用的零初值，kern::ops::bounds 16 个向量累加器）
     let lo = if bits as u64 == 0 { e.zero() } else { e.li(bits as u64 as i64) };
@@ -1273,6 +1283,10 @@ fn zero_vector(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
     }
     let Some(c) = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>() else { return false };
     let [x] = c.inputs[..] else { return false };
+    // 全 0 的 `movi v.16b, #0`（const128）
+    if ssa.value(x).defining::<aarch64::MoviB>().is_some_and(|m| m.imm.0 == 0) {
+        return true;
+    }
     let Some(f) = ssa.value(x).defining::<aarch64::FmovToFp>() else { return false };
     e.is_zero_reg(f.rn) || ssa.value(f.rn).defining::<aarch64::Movz>().is_some_and(|m| m.imm16 == 0)
 }

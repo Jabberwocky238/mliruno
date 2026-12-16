@@ -1533,7 +1533,7 @@ impl Isa for Aarch64 {
         if let Some(f) = ssa.op(op).get::<aarch64::FmovToFp>() {
             return Gpr::try_from(ssa.value(f.rn).ty()).is_ok_and(|g| g.num == Some(31));
         }
-        ssa.op(op).is::<aarch64::FmovImm>()
+        ssa.op(op).is::<aarch64::FmovImm>() || ssa.op(op).is::<aarch64::MoviB>() || ssa.op(op).is::<aarch64::MoviS>()
     }
 
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
