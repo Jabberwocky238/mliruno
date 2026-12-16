@@ -43,12 +43,23 @@ fn small_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 便宜常量按块复制
-#[derive(Default)]
-pub struct RematerializeConstants;
+pub struct RematerializeConstants {
+    /// 试验开关（建 pass 时读一次）：`MLIRUNO_EXP_REMATNCD`
+    ncd: bool,
+    /// `MLIRUNO_EXP_REMATHOIST`
+    hoist: bool,
+}
 
 impl RematerializeConstants {
     pub fn new() -> Self {
-        Self
+        let on = |k: &str| std::env::var_os(k).is_some();
+        Self { ncd: on("MLIRUNO_EXP_REMATNCD"), hoist: on("MLIRUNO_EXP_REMATHOIST") }
+    }
+}
+
+impl Default for RematerializeConstants {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -119,7 +130,24 @@ impl Pass for RematerializeConstants {
             // 验证中（MLIRUNO_EXP_REMATNCD）：要三条以上指令才装得出的整数常量（64 位魔数，mov + 三条 movk）不按块各复制一份，
             // 只在各用处块的最近公共支配者放一份（同 LLVM 物化一次一直用）：ryu format64 里 10^8 / 10^4 的除法魔数在
             // 四个块里各装一次，一次调用走过其中几块，movk 执行数是 LLVM 的 2.1 倍
-            let rematncd = std::env::var_os("MLIRUNO_EXP_REMATNCD").is_some();
+            let rematncd = self.ncd;
+            // 验证中（MLIRUNO_EXP_REMATHOIST）：循环里定义的常量（之后的 pass 就地造的，如 llvm-div-by-constant 在除法处放的魔数）
+            // 先挪到入口块首，再按下面的规则复制 / 提到循环外；原来只提定义在循环外的，循环里的每圈重做（kern::json 的
+            // `% 44` 魔数 mov + 三条 movk 与 44、0x1000000 在 1677 万圈的环里每圈都装）。只挪没有 operand 的（不挪常量池的读）
+            if self.hoist
+                && let Some(&entry) = cfg.blocks.first()
+            {
+                let in_loop: Vec<OpId> = cfg
+                    .blocks
+                    .iter()
+                    .filter(|&&b| cfg.index(b).is_some_and(|k| inner[k].is_some()))
+                    .flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>())
+                    .filter(|&o| cheap(ssa, o) && ssa.op(o).operands().is_empty())
+                    .collect();
+                for c in in_loop {
+                    ssa.op_mut(c).move_to(mlirformat::At::Start(entry));
+                }
+            }
             let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
             // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
             let mut hoisted = alloc::vec![0usize; lps.len()];
