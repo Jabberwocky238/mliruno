@@ -1924,6 +1924,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - 验收：19 个 crate 的测试 mliruno 侧与 LLVM 侧结果一致（含 should_panic）；产物在不 panic 的路径上逐字节不变或更快（`.eh_frame` 是只读数据，不进热路径）。统计在完成前把 should_panic 用例单列。
 
 ### 12.23 代码质量待办（bc9850 清单，2026-12-15；全文 A–P 节存于 ~/.cache/mliruno-share/quality.md）
+- **12-15 夜进度（统筹）**：U8b 按名字判 op 51→5（5b 24febc02f，剩 transform 约束里 5 处判 transform / pdl 名字，方言不做了就留着）；J24 按地址宽拆的 12 对合成一个 IR op 名（73 d2eee5990，按模式注册，同 Riscv<X>）；J26 顶层手写 op（73）：ALU 44 个交生成器（37fc1671f + 49d31f964），call / push / pop 去 Fields（60bdf86d3），mov 与跳转一族在做（跳转带块后继，生成器不支持，保留手写、只去影子结构体）。
+- **缺口**：sparse_tensor 方言缺 sparse_tensor.coiterate（多 region 共迭代，上游 33 个 op 里唯一没做的）。
 
 - J23（用户 12-15 定）：同一族指令按宽度拆成多个 op 的，宽度做成 op 结构体的枚举参数（字段），不按 8/16/32/64 后缀拆 op；`scripts/x86/gen_simd.py` 生成的 369 族 1248 个 op 照此合并，顶层手写 `x86.adc_rr` 那种一 op 管四宽度的做法为准；汇编 / 机器码逐字节不变（mc 对拍）。待派（m5 判完后）。
 - J24：按地址宽 `_32/_64` 拆、格式相同的 12 对（invlpgb、vmrun、vmload、monitor[x]、clzero、invlpga、maskmovdqu）进类型参数 `X86<Bits..>`；J25：simd/ 里约 2188 个标量 / APX / 系统指令挪出；J26：顶层 alu/jump/mov/stack/ctrl 手写 Fields 影子结构体交宏生成；K27：gpu_type!/shape_type!/tosa_type!、any_of_tuple! 重复宏体去重。待派。
@@ -2073,6 +2075,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：排序收一份（6e0c4d，ad77ba8bc，4 个文件 +12 / −5：mlircontext NamedAttr::sort_by_name（#[inline(never)]），宏 5 处改调；比较与稳定排序不变；编译时间待 cur7）。
   - 完成：S41 读试验开关挪到建 pass 时（1f 统一改，不改语义、不删开关）：0a45f4614 constraint_elim、0029ac034 gvn、ba473d9f3 aarch64_post_ra + machine 冗余栈槽、722ee751b DEVIRT（逐块调的最热处）、dcfe18199 loop_vectorize、145adf53c sched / regalloc。剩 alias LOADPTR / FRESHBASE 等 m5 定去留；instcombine / loop_rotate 的命中是 #[test] 里按开关跳过、memory.rs CPY* 在 register 建表时读、riscv_pool POOLNEAR 每模块一次，不在热路径。
   - 新规（用户 12-15，经 bc9850）：宏生成代码里每个 op 各单态化一份的闭包 / 泛型调用只许变少；migration_check 加 X1（宏源码给重泛型算法传闭包，基线 2，均为宏自身运行时用）。
+  - 已交待核（1f 12-15 晚）：X 节 47–49 = b0b08c61e（IRVerify 钩子常量 VERIFY / PROPS）+ 51da7f6de（声明访存在 IrFns 直接存 ITEMS，手写的挂 MemAccess::ACCESS；7ffe45bef 编译期断言手写必挂）+ 472a2e136（from_op #[inline(never)]）；registry.rs 无条件每 op 包装余 8 处（migration_check X2 = 8，只许变少）。统筹下一轮用 rlib 符号数核份数、量 release mlirformat 时间。
   - 待做（bc9850 quality.md X 节 47–49，统筹 rlib 核对）：registry.rs 每 op 包装——20:16 的 rlib 里 ir_parse / ir_print / ir_verify / ir_props / ir_default_state / ir_result_names / ir_arg_names / ir_shadow_args / ir_restate / ir_mem_access 各 2628 份，asm / mc 读写各 578 份，共约 2.86 万个函数。多数 op 不覆盖 arg_names（5 个）/ shadow_args（2）/ custom print（2）/ result_names（18），却照样单态化并在运行时物化 op 再返回空。修法：仿 CUSTOM_RESULT_NAMES 加 CUSTOM_ARG_NAMES / CUSTOM_SHADOW_ARGS / CUSTOM_PRINT，宏覆盖时置 true，FnSetOf 按常量选，false 填一个非泛型共享空函数；debug_assert 移进单测；宏生成的 from_op 视情况 #[inline(never)]。派 73（x86 S3b 之后；registry / op 宏 6e0c4d 正在改，先对分界）。
   - 完成：S3b complex（6e0c4d，ca80c3042，34 个文件 +86 / −63；complex.constant 字段暂留 Type，S4 改 Materialize 时一起换）；S3b aarch64（73，4f7edde5a，asm_blob / svc 的 defs → Vec<Ty>；aarch64 / riscv 其余结果字段已无 Type）。U6 / U7 各批均不变（这几项数的是类型深拷贝与结构化比较，S3b 只改字段，预计 S4 起下降）。
   - 完成：S3b nvgpu（6e0c4d，932d488bb，20 个文件）；S3b x86（73，4711a9d3d，31 个文件 +145 / −140，含 43 托付的 ctrl.rs ints）。至此 x86 / aarch64 / riscv 三个机器方言 S3b 完成（寄存器 #[dtype] 字段留给 S4）。U6a 313 / U6b 339 / U7 148 不变。
