@@ -78,6 +78,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.output.edits.clear();
         ctx.output.coalesce = [0; 8];
         ctx.output.coalesce_fails.clear();
+        // 边捆按函数缓存：换函数时清掉
+        ctx.edge_bundles = None;
 
         Self { func, env, ctx }
     }

@@ -93,6 +93,8 @@ struct Node {
     value: i8,
     links: SmallVec<[(f32, u32); 4]>,
     sum_links: f32,
+    /// 已激活（放进了 active）
+    active: bool,
 }
 
 impl Node {
@@ -146,10 +148,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let r = entry.range;
             let first = cfg.insn_block[r.from.inst().index()].index();
             let last = cfg.insn_block[r.to.prev().inst().index()].index();
+            // 区间有序、不重叠，块号随指令单调：同一块只可能是刚放进去的最后一个（原来倒着线性找，长区间是平方级）
             for b in first..=last {
                 let live_in = r.from <= cfg.block_entry[b];
                 let live_out = r.to > cfg.block_exit[b];
-                match out.iter_mut().rev().find(|x| x.block == b) {
+                match out.last_mut().filter(|x| x.block == b) {
                     Some(x) => {
                         x.live_in |= live_in;
                         x.live_out |= live_out;
@@ -159,7 +162,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
             for u in &self.ctx.ranges[entry.index].uses {
                 let b = cfg.insn_block[u.pos.inst().index()].index();
-                if let Some(x) = out.iter_mut().rev().find(|x| x.block == b) {
+                if let Some(x) = out.binary_search_by_key(&b, |x| x.block).ok().and_then(|i| out.get_mut(i)) {
                     x.uses = Some(match x.uses {
                         None => (u.pos, u.pos),
                         Some((f, l)) => (f.min(u.pos), l.max(u.pos)),
@@ -192,16 +195,17 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     /// 对候选寄存器 `preg` 求区域拆分（SpillPlacement）：返回各边捆是否放寄存器与代价；没有一处放寄存器为 `None`
-    pub(crate) fn region_split_plan(&self, bundle: LiveBundleIndex, preg: PReg, eb: &EdgeBundles) -> Option<Plan> {
+    fn region_split_plan(&self, blocks: &[LiveBlock], preg: PReg, eb: &EdgeBundles) -> Option<Plan> {
         let cfg = &self.ctx.cfginfo;
-        let blocks = self.live_blocks(bundle);
         let pi = PRegIndex::new(preg.index());
         let freq = |b: usize| self.global_freq(b);
         let threshold = (freq(self.func.entry_block().index()) / 8192.0).max(f32::MIN_POSITIVE);
         let mut nodes: Vec<Node> = vec![Node::default(); eb.count as usize];
         let mut active: Vec<u32> = Vec::new();
+        // 激活与否记在节点上（原来 `active.contains` 是平方级），active 里的次序不变
         let activate = |n: u32, active: &mut Vec<u32>, nodes: &mut Vec<Node>| {
-            if !active.contains(&n) {
+            if !nodes[n as usize].active {
+                nodes[n as usize].active = true;
                 active.push(n);
                 nodes[n as usize].sum_links = threshold;
             }
@@ -209,7 +213,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // 约束：有使用的块按干涉定入口 / 出口；穿过的块无干涉加链接、有干涉偏向栈
         let mut static_cost = 0.0f32;
         let mut cons: Vec<(usize, Border, Border, bool)> = Vec::with_capacity(blocks.len());
-        for lb in &blocks {
+        for lb in blocks {
             let b = lb.block;
             let intf = self.block_interference(pi, b);
             let (entry, exit) = (cfg.block_entry[b], cfg.block_exit[b]);
@@ -322,9 +326,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // 代价（LLVM calcGlobalSplitCost）：有使用的块边界与约束不符的地方各一次存取；穿过的块两端位置不同一次、
         // 两端都在寄存器但块内有干涉两次
         let mut cost = static_cost;
-        for &(b, e, x, intf) in &cons {
+        // cons 与 blocks 同序一一对应（原来按块号线性找）
+        for (&(b, e, x, intf), lb) in cons.iter().zip(blocks) {
             let (ri, ro) = (in_reg[eb.of(b, false) as usize], in_reg[eb.of(b, true) as usize]);
-            let lb = blocks.iter().find(|l| l.block == b).expect("活跃块");
             if lb.uses.is_some() {
                 let mut ins = 0u32;
                 if lb.live_in {
@@ -365,7 +369,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if self.ctx.spillsets[self.ctx.bundles[bundle].spillset].splits > 0 {
             return false;
         }
-        let eb = EdgeBundles::new(self.func);
+        let eb = match self.ctx.edge_bundles.take() {
+            Some(eb) => eb,
+            None => EdgeBundles::new(self.func),
+        };
+        let blocks = self.live_blocks(bundle);
         let mut best_cost = self.bundle_use_cost(bundle);
         let mut best: Option<Plan> = None;
         let cands: Vec<PReg> = self.env.preferred(class).into_iter().chain(self.env.non_preferred(class)).collect();
@@ -373,17 +381,19 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             if limit.is_some_and(|l| preg.hw_enc() >= l) {
                 continue;
             }
-            if let Some(p) = self.region_split_plan(bundle, preg, &eb) {
+            if let Some(p) = self.region_split_plan(&blocks, preg, &eb) {
                 if p.cost < best_cost {
                     best_cost = p.cost;
                     best = Some(p);
                 }
             }
         }
-        match best {
+        let done = match best {
             Some(plan) => self.apply_region_split(bundle, &plan, &eb),
             None => false,
-        }
+        };
+        self.ctx.edge_bundles = Some(eb);
+        done
     }
 
     /// 按求解结果切 bundle（LLVM `splitAroundRegion`）：两侧边界都在寄存器、候选寄存器块内无干涉的块进寄存器段

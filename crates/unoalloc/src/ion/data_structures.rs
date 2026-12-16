@@ -540,6 +540,8 @@ pub struct Ctx {
     pub(crate) scratch_workqueue_set: FxHashSet<Block>,
 
     pub(crate) scratch_bump: UnsafeSendSync<Bump>,
+    /// 区域拆分用的边捆（只依赖 CFG）：每个函数第一次要时算一次，之后复用（原来每个要拆的 bundle 都重算全函数）
+    pub(crate) edge_bundles: Option<super::region_split::EdgeBundles>,
 }
 
 const _ASSERT_SEND_SYNC: () = {
@@ -599,6 +601,7 @@ impl Default for Ctx {
             scratch_removed_lrs: Default::default(),
             scratch_removed_lrs_vregs: Default::default(),
             scratch_workqueue_set: Default::default(),
+            edge_bundles: None,
         }
     }
 }
