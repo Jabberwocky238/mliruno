@@ -57,7 +57,14 @@ struct RotateExp {
 
 impl Default for LoopRotate {
     fn default() -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some();
+        Self::with_flags(&[])
+    }
+}
+
+impl LoopRotate {
+    /// 同 [`LoopRotate::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
+    pub fn with_flags(flags: &[&str]) -> Self {
+        let on = |n: &str| std::env::var_os(n).is_some() || flags.contains(&n);
         let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
@@ -1265,10 +1272,7 @@ mod tests {
 
     #[test]
     fn count_down_remainder() {
-        // 验证中：开关 MLIRUNO_EXP_LSR 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_LSR").is_none() {
-            return;
-        }
+        // 验证中的开关 MLIRUNO_EXP_LSR 由测试自己打开（去开关时改回 new）
         let src = r#"llvm.func @g(i64) -> i64
 llvm.func @f(%r0: i64) -> i64 {
   %k = llvm.mlir.constant(64 : i64) : i64
@@ -1294,7 +1298,7 @@ llvm.func @f(%r0: i64) -> i64 {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(LoopRotate::with_flags(&["MLIRUNO_EXP_LSR"]).exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("llvm.lshr %arg0") && got.contains("llvm.and %arg0") && got.contains(r#"llvm.icmp "ne""#), "{got}");
     }
@@ -1303,10 +1307,7 @@ llvm.func @f(%r0: i64) -> i64 {
     /// i 改成向下数（判 == 0）
     #[test]
     fn pointer_iv_lsr() {
-        // 验证中：开关 MLIRUNO_EXP_PTRIV 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_PTRIV").is_none() {
-            return;
-        }
+        // 验证中的开关 MLIRUNO_EXP_PTRIV 由测试自己打开（去开关时改回 new）
         let src = r#"llvm.func @f(%src: !llvm.ptr, %dst: !llvm.ptr, %len0: i64, %n: i64) -> i64 {
   %z = llvm.mlir.constant(0 : i64) : i64
   %one = llvm.mlir.constant(1 : i64) : i64
@@ -1331,7 +1332,7 @@ llvm.func @f(%r0: i64) -> i64 {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(LoopRotate::with_flags(&["MLIRUNO_EXP_PTRIV"]).exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         // 头参数：向下数的 c 与两个指针（长度计数没了）
         let hdr = got.lines().find(|l| l.trim_start().starts_with("^bb1(")).unwrap_or("");

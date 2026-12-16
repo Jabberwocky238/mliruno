@@ -50,8 +50,9 @@ struct Exp {
 }
 
 impl Exp {
-    fn read() -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some();
+    /// 读环境变量；`extra` 里列出的开关另外打开（与环境变量取并，见 [`InstCombine::with_flags`]）
+    fn read(extra: &[&str]) -> Self {
+        let on = |n: &str| std::env::var_os(n).is_some() || extra.contains(&n);
         Self {
             icmpor: on("MLIRUNO_EXP_ICMPOR"),
             // ROTEXIT（llvm-loop-rotate）打开时一起开：转出来的守卫和外层判断要靠 CDARGS + ICMPRANGE 合并（rand）
@@ -77,9 +78,7 @@ pub struct InstCombine {
 
 impl Default for InstCombine {
     fn default() -> Self {
-        let mut driver = Canonicalize::new();
-        register(driver.rules_mut());
-        Self { driver }
+        Self::with_flags(&[])
     }
 }
 
@@ -87,6 +86,13 @@ impl InstCombine {
     /// 登记了全部规则
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 同 [`InstCombine::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
+    pub fn with_flags(flags: &[&str]) -> Self {
+        let mut driver = Canonicalize::new();
+        register(driver.rules_mut(), Exp::read(flags));
+        Self { driver }
     }
 }
 
@@ -2673,9 +2679,8 @@ impl<'a> Rule<'a> for ThreeWay {
     }
 }
 
-fn register(t: &mut RuleTable) {
-    // 试验开关在登记时读一次（pass 建的时候），规则里不再每次调用都读环境变量
-    let x = Exp::read();
+fn register(t: &mut RuleTable, x: Exp) {
+    // 试验开关在建 pass 时读一次（[`Exp::read`]）存进规则，规则里不再每次调用都读环境变量
     t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr { x }).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     if x.cmp3 {
         t.add(ICmpThreeWay);
@@ -2703,13 +2708,18 @@ mod tests {
     use crate::{InstCombine, PassCx, PassManager};
 
     fn run(src: &str) -> String {
+        run_with(&[], src)
+    }
+
+    /// 同 [`run`]，另外打开试验开关 `flags`
+    fn run_with(flags: &[&str], src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(InstCombine::with_flags(flags)).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
@@ -3140,10 +3150,7 @@ llvm.func @f(%n: i64) {
     /// 符号位：`(x >> 63) != 0` 给分支 → `x <s 0`；同一个比较再 zext 成 i64 → `x >> 63` 本身
     #[test]
     fn sign_bit_compare_and_zext() {
-        // 验证中：开关 MLIRUNO_EXP_SIGNBIT 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_SIGNBIT").is_none() {
-            return;
-        }
+        // 验证中的开关 MLIRUNO_EXP_SIGNBIT 由测试自己打开（去开关时改回 run）
         let src = r#"llvm.func @f(%x: i64) -> i64 {
   %c63 = llvm.mlir.constant(63 : i64) : i64
   %z = llvm.mlir.constant(0 : i64) : i64
@@ -3157,17 +3164,14 @@ llvm.func @f(%n: i64) {
   llvm.return %z : i64
 }
 "#;
-        let got = run(src);
+        let got = run_with(&["MLIRUNO_EXP_SIGNBIT"], src);
         assert!(got.contains(r#"llvm.icmp "slt" %arg0"#) && !got.contains("llvm.zext") && !got.contains(r#"icmp "ne""#), "{got}");
     }
 
     /// xxh64 的形状：进来的边有 `len >=u 32`、回边有 `!(rem - 32 <u 32)`，头里 `rem <u 32` 恒假；进来的边没有守卫时不折
     #[test]
     fn block_arg_range_from_edges() {
-        // 验证中：开关 MLIRUNO_EXP_EDGERANGE 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_EDGERANGE").is_none() {
-            return;
-        }
+        // 验证中的开关 MLIRUNO_EXP_EDGERANGE 由测试自己打开（去开关时改回 run）
         let f = |guard: &str| {
             alloc::format!(
                 r#"llvm.func @p()
@@ -3193,10 +3197,10 @@ llvm.func @f(%len: i64) -> i64 {{
 "#
             )
         };
-        let got = run(&f(r#"%g = llvm.icmp "uge" %len, %c32 : i64
+        let got = run_with(&["MLIRUNO_EXP_EDGERANGE"], &f(r#"%g = llvm.icmp "uge" %len, %c32 : i64
   llvm.cond_br %g, ^bb1, ^bb4(%len : i64)"#));
         assert!(!got.contains("llvm.call @p"), "越界检查折掉：{got}");
-        let got = run(&f("llvm.br ^bb1"));
+        let got = run_with(&["MLIRUNO_EXP_EDGERANGE"], &f("llvm.br ^bb1"));
         assert!(got.contains("llvm.call @p"), "进来的边没守卫不折：{got}");
     }
 
