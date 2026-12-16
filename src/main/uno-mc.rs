@@ -176,7 +176,7 @@ fn run(cli: &Cli) -> Result<bool, String> {
         let exec = ThreadMulti::default();
         let ssa = arch.machine.read_asm(&arch.dialects, &ctx, &exec, &src).map_err(|e| format!("{name}:{e}"))?;
         let mut obj = Memory::new();
-        ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module { dialects: &arch.dialects, ctx: &ctx, ssa: &ssa, body: ssa.top() })
+        ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.top()))
             .emit(&mut obj, &exec)
             .map_err(|e| format!("{name}: {e}"))?;
         write_out(&cli.output, obj.bytes())?;

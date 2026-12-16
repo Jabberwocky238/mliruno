@@ -14,6 +14,13 @@ pub struct Module<'i, 'a> {
     pub body: BlockId,
 }
 
+impl<'i, 'a> Module<'i, 'a> {
+    /// 模块 `body`（模块的块，或 `ssa.top()`）：方言集 `dialects`、上下文 `ctx`、IR `ssa`
+    pub fn new(dialects: &'i Dialects, ctx: &'i Context, ssa: &'i SsaCfg<'a>, body: BlockId) -> Self {
+        Self { dialects, ctx, ssa, body }
+    }
+}
+
 impl Module<'_, '_> {
     /// 模块里的 op：嵌套的 `builtin.module` 展开（它本身不在内），外层的在前
     pub(crate) fn ops(&self) -> Vec<OpId> {

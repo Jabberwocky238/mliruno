@@ -355,7 +355,7 @@ impl Machine {
         // 试验中：MLIRUNO_EXP_LOOPALIGN=16 / 32 / 64（字节）最内层环头用 nop 对齐（同 LLVM prefLoopAlignment）；不设不对齐
         let loop_align = std::env::var("MLIRUNO_EXP_LOOPALIGN").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| n.is_power_of_two()).unwrap_or(0);
         let builder = ObjectBuilder::new().function_sections(own_sections).loop_align(loop_align);
-        let target = ElfObject::new(self.writer(), &builder, Module { dialects: &dialects, ctx: &ctx, ssa: &ssa, body });
+        let target = ElfObject::new(self.writer(), &builder, Module::new(&dialects, &ctx, &ssa, body));
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         target.emit(&mut out, exec).map_err(|e| e.to_string())
     }
