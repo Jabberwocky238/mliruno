@@ -2912,8 +2912,16 @@ or rax, rdx"), ty: None },
             Arch::RiscV32 | Arch::RiscV64 => <LlvmToRiscv>::vector_op(op, lane, float),
             _ => false,
         };
+        // 移位：这里还看不出移位量各道相同（`_mm_slli_*` 传的是铺满的向量，优化之后才是常量）；有均匀常量移位的目标，
+        // 选指令对别的移位量逐道兜底，所以也出向量
+        let uniform = match op {
+            VecOp::ShlVar => has(VecOp::Shl, lane),
+            VecOp::LShrVar => has(VecOp::LShr, lane),
+            VecOp::AShrVar => has(VecOp::AShr, lane),
+            _ => false,
+        };
         // 64 位道的乘：没有整向量乘法、但有 32 位加宽乘的（aarch64 umull / smull）也出向量，由选指令合成
-        has(VecOp::Load, lane) && has(VecOp::Store, lane) && (has(op, lane) || (op == VecOp::Mul && lane == 64 && has(VecOp::MulWide { signed: false }, 32)))
+        has(VecOp::Load, lane) && has(VecOp::Store, lane) && (has(op, lane) || uniform || (op == VecOp::Mul && lane == 64 && has(VecOp::MulWide { signed: false }, 32)))
     }
 
     /// 目标向量寄存器的位宽（没有向量的为 0）

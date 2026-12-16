@@ -4,7 +4,7 @@
 //!   `i1` 向量（比较的结果）在寄存器里每道展开成全 0 / 全 1，道宽 = 128 / 道数（`vector<4xi1>` 是 4 道 32 位），
 //!   正好是比较的操作数的道宽，可直接作 `select` 的掩码；内存里的 `i1` 向量是按位压紧的，不做存取（见 `mem.rs`）。
 //! - 整数：加减 `padd*` / `psub*`，按位 `pand` / `por` / `pxor`；乘 `i16` `pmullw`，`i32` / `i64` 用 `pmuludq` 拼（同 LLVM 的 SSE2 展开），
-//!   `i8` 不做。移位只认常量的均匀移位量（`psll*` / `psrl*` / `psra*` 立即数形式，`i64` 算术右移与 `i8` 不做）。
+//!   `i8` 不做。移位：常量的均匀移位量用 `psll*` / `psrl*` / `psra*` 立即数形式，别的逐道移（[`shift_lanes`]）；`i64` 算术右移与 `i8` 不做。
 //! - 比较：`pcmpeq*` / `pcmpgt*`；`ne`、`sge`、`sle` 取反（与全 1 异或），`slt` / `sle` 对调两个操作数；无符号先翻转符号位再按有符号比。
 //!   `i64` 只做 `eq` / `ne`（两半的 `pcmpeqd` 相与）。浮点 `cmpps` / `cmppd`，谓词同 LLVM（`one` / `ueq` 两次比较）。
 //! - 浮点：`addps` / `addpd` 等，取负与符号位异或；`i32` ⇄ `f32` 的转换 `cvtdq2ps` / `cvttps2dq`。
@@ -350,14 +350,49 @@ enum Shift {
     AShr,
 }
 
+/// 各道按自己的移位量移（SSE2 没有这种指令）：逐道取到通用寄存器里移，再拼回。取出的道已零扩展，算术右移先符号扩展
+fn shift_lanes(e: &mut Emit<'_, '_, '_>, k: Shift, lane: u32, a: ValueId, s: ValueId) -> ValueId {
+    let n = count(lane);
+    let mut xs = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let x = extract(e, a, lane, false, false, i);
+        let c = extract(e, s, lane, false, false, i);
+        xs.push(match k {
+            Shift::Shl => e.shl_var(x, c),
+            Shift::LShr => e.lshr_var(x, c),
+            Shift::AShr => {
+                let x = e.sext(x, lane);
+                e.ashr_var(x, c)
+            }
+        });
+    }
+    if lane == 16 {
+        let v = e.v(&x86::MovdRg { src1: xs[0], dst: VV, ..Default::default() });
+        return (1..n).fold(v, |v, i| insert(e, v, xs[i as usize], lane, false, false, i));
+    }
+    let mut vs: Vec<ValueId> = xs
+        .into_iter()
+        .map(|x| if lane == 64 { e.v(&x86::MovqRg { src1: x, dst: VV, ..Default::default() }) } else { e.v(&x86::MovdRg { src1: x, dst: VV, ..Default::default() }) })
+        .collect();
+    if lane == 32 {
+        vs = vs.chunks(2).map(|p| e.v(&x86::PunpckldqRr { src1: p[0], src2: p[1], dst: VV, ..Default::default() })).collect();
+    }
+    e.v(&x86::PunpcklqdqRr { src1: vs[0], src2: vs[1], dst: VV, ..Default::default() })
+}
+
 fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, k: Shift, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     let Some((lane, false)) = lanes(res) else { return false };
     if lane == 8 || (k == Shift::AShr && lane == 64) {
         return false;
     }
     let mut e = Emit::new(rw, op);
-    let Some(imm) = const_shift(&e, rhs, lane) else { return false };
     let Some(src1) = e.get(lhs) else { return false };
+    let Some(imm) = const_shift(&e, rhs, lane) else {
+        let Some(s) = e.get(rhs) else { return false };
+        let v = shift_lanes(&mut e, k, lane, src1, s);
+        Cast::replace(e.rw, op, &[v]);
+        return true;
+    };
     let dst = VV;
     let v = match (k, lane) {
         (Shift::Shl, 16) => e.v(&x86::PsllwRi { src1, imm, dst, ..Default::default() }),
