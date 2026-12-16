@@ -1,4 +1,4 @@
-//! ALU 一族（adc / add / and / cmp / or / sbb / sub / test / xor 的 rr / ri / rm / mr / mi）的汇编 ⇄ 机器码表：
+//! ALU 一族（adc / add / and / cmp / or / sbb / sub / test / xor 的 rr / ri / rm / mr / mi）与累加器 ⇄ moffs 的 movabs 的汇编 ⇄ 机器码表：
 //! 累加器与非累加器、r8–r15（REX）、imm8 / imm16 / imm32、8 / 16 / 32 / 64 位、内存操作数。期望字节取自 llvm-mc
 //! （`-triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding`），不是我们自己的输出。
 //! 这些 op 由生成器出（37fc1671f 删掉手写版时随之没了单测）；累加器短形式选错过一次（a4241c643）。
@@ -6,7 +6,7 @@
 //! 由 scratch 的生成脚本按 llvm-mc 的输出写成，改表时重跑 llvm-mc。
 
 use super::test_util::check_asm_mc;
-use super::{AdcMi, AdcMr, AdcRi, AdcRm, AdcRr, AddMi, AddMr, AddRi, AddRm, AddRr, AndMi, AndMr, AndRi, AndRm, AndRr, CmpMi, CmpMr, CmpRi, CmpRm, CmpRr, OrMi, OrMr, OrRi, OrRm, OrRr, SbbMi, SbbMr, SbbRi, SbbRm, SbbRr, SubMi, SubMr, SubRi, SubRm, SubRr, TestMi, TestMr, TestRi, TestRr, XorMi, XorMr, XorRi, XorRm, XorRr};
+use super::{AdcMi, AdcMr, AdcRi, AdcRm, AdcRr, AddMi, AddMr, AddRi, AddRm, AddRr, AndMi, AndMr, AndRi, AndRm, AndRr, CmpMi, CmpMr, CmpRi, CmpRm, CmpRr, MovabsFm, MovabsMf, OrMi, OrMr, OrRi, OrRm, OrRr, SbbMi, SbbMr, SbbRi, SbbRm, SbbRr, SubMi, SubMr, SubRi, SubRm, SubRr, TestMi, TestMr, TestRi, TestRr, XorMi, XorMr, XorRi, XorRm, XorRr};
 
 /// `adc` 的 mi 形式
 #[test]
@@ -449,6 +449,28 @@ fn cmp_rr() {
         ("cmp rax, rdx", &[0x48, 0x39, 0xD0]),
         ("cmp rcx, rdx", &[0x48, 0x39, 0xD1]),
         ("cmp r14, rdx", &[0x49, 0x39, 0xD6]),
+    ]);
+}
+
+/// `movabs` 的 fm 形式
+#[test]
+fn movabs_fm() {
+    check_asm_mc::<MovabsFm>(&[
+        ("movabs al, byte ptr [4886718345]", &[0xA0, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+        ("movabs ax, word ptr [4886718345]", &[0x66, 0xA1, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+        ("movabs eax, dword ptr [4886718345]", &[0xA1, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+        ("movabs rax, qword ptr [4886718345]", &[0x48, 0xA1, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+    ]);
+}
+
+/// `movabs` 的 mf 形式
+#[test]
+fn movabs_mf() {
+    check_asm_mc::<MovabsMf>(&[
+        ("movabs byte ptr [4886718345], al", &[0xA2, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+        ("movabs word ptr [4886718345], ax", &[0x66, 0xA3, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+        ("movabs dword ptr [4886718345], eax", &[0xA3, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
+        ("movabs qword ptr [4886718345], rax", &[0x48, 0xA3, 0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00]),
     ]);
 }
 
