@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.mask.compress`：AVX-512 `vcompressps` / `vpcompressd` …：按掩码把选中的元素连续放到前面。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
@@ -29,7 +29,7 @@ pub struct MaskCompressOp {
     pub a: ValueId,
     pub src: Vec<ValueId>,
     pub constant_src: Option<Attribute<'static>>,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后的身份 ----
@@ -45,8 +45,8 @@ const FORMS: [(Elem, &str, bool, u8); 4] = [(Elem::F32, "vcompressps", false, 0x
 
 impl MaskCompressOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.dst)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
     }
 
     /// 编码字段与助记符
@@ -54,9 +54,9 @@ impl MaskCompressOp {
         if self.constant_src.is_some() {
             return Err(PrintError::new(format!("{OP}: 常量 passthru（constant_src）写不成指令")));
         }
-        let (d, dn) = vreg_ty(&self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
         let Some(&(_, m, w, opcode)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 / i32 / i64 元素类型", self.dst)));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 / i32 / i64 元素类型", ssa.interners().legacy_type(self.dst))));
         };
         let (a, an) = vreg_of(ssa, self.a, OP)?;
         if a.width != d.width {
@@ -91,14 +91,14 @@ impl<'a> AsmParse<'a> for MaskCompressOp {
         let k = p.read_reg(ssa, kr.unit(), kr.to_type());
         let a = p.read_reg(ssa, a.unit(), a.to_type());
         p.def_reg(Some(d.unit()));
-        Ok(Self { k, a, src, dst: d.to_type(), ..Self::default() })
+        Ok(Self { k, a, src, dst: ssa.interners().legacy_ty(&d.to_type()), ..Self::default() })
     }
 }
 
 impl AsmPrint for MaskCompressOp {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, _) = vreg_ty(&self.dst, OP)?;
+        let (d, _) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
         let Rm::Reg(dn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         Ok(format!("{m} {}{}, {}", name(dn), mask_text(r.aaa, r.z), name(r.reg)))
@@ -126,7 +126,7 @@ impl<'a> MCParse<'a> for MaskCompressOp {
         let k = p.read_reg(ssa, kr.unit(), kr.to_type());
         let a = p.read_reg(ssa, a.unit(), a.to_type());
         p.def_reg(Some(d.unit()));
-        Ok(Self { k, a, src, dst: d.to_type(), ..Self::default() })
+        Ok(Self { k, a, src, dst: ssa.interners().legacy_ty(&d.to_type()), ..Self::default() })
     }
 }
 

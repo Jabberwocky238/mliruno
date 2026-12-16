@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.mask.scalef`：AVX-512 `vscalefps` / `vscalefpd`（带写掩码）。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
@@ -36,7 +36,7 @@ pub struct MaskScaleFOp {
     pub k: ValueId,
     #[dtype(is = i32)]
     pub rounding: ValueId,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后的身份 ----
@@ -58,14 +58,14 @@ const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl MaskScaleFOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.dst)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
     }
 
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str), PrintError> {
-        let (d, dn) = vreg_ty(&self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {
-            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", self.dst)));
+            return Err(PrintError::new(format!("{OP}: 结果 {} 没带 f32 / f64 元素类型", ssa.interners().legacy_type(self.dst))));
         };
         if vreg_of(ssa, self.src, OP)?.1 != dn {
             return Err(PrintError::new(format!("{OP}: src 须与结果同一寄存器（合并）")));
@@ -92,7 +92,7 @@ impl MaskScaleFOp {
         let kr = Kreg { num: Some(k) };
         let k = read(ssa, kr.unit(), kr.to_type());
         let rounding = make_i32(ssa, block, rc.map_or(CUR_DIRECTION, |r| 8 + i64::from(r)));
-        Self { src, a, b, k, rounding, dst: d.to_type(), ..Self::default() }
+        Self { src, a, b, k, rounding, dst: ssa.interners().legacy_ty(&d.to_type()), ..Self::default() }
     }
 }
 
@@ -134,7 +134,7 @@ impl<'a> AsmParse<'a> for MaskScaleFOp {
 impl AsmPrint for MaskScaleFOp {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (r, m) = self.raw(ssa)?;
-        let (d, dn) = vreg_ty(&self.dst, OP)?;
+        let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
         let Rm::Reg(bn) = r.rm else { unreachable!() };
         let name = |n: u8| Vreg::new(d.width, n).asm_name().unwrap_or_default();
         let rc = if r.b { format!(", {{{}}}", ROUNDING[usize::from(r.l & 3)]) } else { String::new() };

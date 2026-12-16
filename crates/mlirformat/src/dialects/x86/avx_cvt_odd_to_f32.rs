@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.avx.cvt.packed.odd.indexed_to_f32`：AVX-NE-CONVERT `vcvtneobf162ps` / `vcvtneoph2ps`：奇数下标元素转成 f32。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
@@ -23,7 +23,7 @@ use super::vreg::{Elem, VecWidth, ptr_elem};
 #[derive(PartialEq)]
 pub struct CvtPackedOddIndexedToF32Op {
     pub a: ValueId,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后的身份 ----
@@ -54,8 +54,8 @@ const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
 
 impl CvtPackedOddIndexedToF32Op {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.dst)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
     }
 
     /// 按地址寄存器带的元素类型选指令
@@ -68,7 +68,7 @@ impl CvtPackedOddIndexedToF32Op {
     }
 
     fn vops(&self) -> VOps {
-        VOps { rm: self.a, dst: self.dst.clone(), ..VOps::default() }
+        VOps { rm: self.a, dst: self.dst, ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {

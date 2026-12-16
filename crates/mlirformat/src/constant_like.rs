@@ -38,7 +38,7 @@ impl ConstQuery for SsaCfg<'_> {
             return Some(c.value().clone());
         }
         // x86 的立即数伪 op：值是字段里的整数
-        op.get::<x86::ImmOp>().map(|c| Attribute::of_int(i128::from(c.value), c.res))
+        op.get::<x86::ImmOp>().map(|c| Attribute::of_int(i128::from(c.value), self.interners().legacy_type(c.res).clone()))
     }
 
     fn const_int(&self, v: ValueId) -> Option<ApInt> {

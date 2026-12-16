@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.amx.tile_load`：AMX `tileloadd`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::string::String;
 
@@ -25,7 +25,7 @@ pub struct TileLoadOp {
     pub indices: Vec<ValueId>,
     #[dtype(is = index)]
     pub stride: Option<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后的身份 ----
@@ -49,13 +49,13 @@ const FORM: VForm = VForm {
 
 impl TileLoadOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.res)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
     }
 
     fn vops(&self) -> Result<VOps, PrintError> {
         match (self.indices.is_empty(), self.stride) {
-            (true, Some(stride)) => Ok(VOps { rm: self.base, idx: stride, dst: self.res.clone(), ..VOps::default() }),
+            (true, Some(stride)) => Ok(VOps { rm: self.base, idx: stride, dst: self.res, ..VOps::default() }),
             _ => Err(PrintError::new("x86.amx.tile_load: 寄存器形式须没有下标、带步长（地址已算好）")),
         }
     }

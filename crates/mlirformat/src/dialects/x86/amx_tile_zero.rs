@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.amx.tile_zero`：AMX `tilezero`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::string::String;
 
@@ -20,7 +20,7 @@ use super::vex::{Class, M0F38, PF2, VForm, VOps, Variant};
 )]
 #[derive(PartialEq)]
 pub struct TileZeroOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后（operand 为 x86 寄存器类型）的身份，AMX-TILE `VEX.128.F2.0F38.W0 49 11:rrr:000` ----
@@ -41,12 +41,12 @@ const FORM: VForm = VForm {
 
 impl TileZeroOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.res)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
     }
 
     fn vops(&self) -> VOps {
-        VOps { dst: self.res.clone(), ..VOps::default() }
+        VOps { dst: self.res, ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {

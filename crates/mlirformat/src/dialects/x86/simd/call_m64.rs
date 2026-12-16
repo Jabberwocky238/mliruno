@@ -4,7 +4,7 @@ use alloc::vec;
 
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{Ty, ValueId};
 
 use super::super::mem::{Addr, Mem};
 use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
@@ -38,7 +38,7 @@ pub struct CallM64 {
     pub enc: EncVariant,
     /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印
     #[dtype]
-    pub implicit_defs: Vec<Type<'static>>,
+    pub implicit_defs: Vec<Ty>,
 }
 
 const ROLES: &[Role] = &[Role::Mem];

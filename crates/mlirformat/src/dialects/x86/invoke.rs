@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, Operation, OperationState, Part, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, Interners, NamedAttr, Op, Operation, OperationState, Part, Str, Traits, Ty, Type, ValueId};
 
 use super::fixups::PLT32;
 use super::reg::Gpr;
@@ -30,7 +30,7 @@ pub struct Invoke {
     /// 隐式读（调用参数所在的物理寄存器）
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（返回值所在的物理寄存器，及 rax / rdx）
-    pub implicit_defs: Vec<Type<'static>>,
+    pub implicit_defs: Vec<Ty>,
     /// 正常返回（布局上的下一块）
     pub dest: BlockId,
     pub dest_args: Vec<ValueId>,
@@ -52,18 +52,21 @@ impl<'a> Op<'a> for Invoke {
         } else {
             alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.callee.clone())])) }]
         };
-        OperationState { attrs, ..OperationState::default() }
+        let mut s = OperationState { attrs, ..OperationState::default() }
             .operands(self.rn)
             .operands(self.rsp)
             .operands(self.implicit_uses.iter().copied())
             .operands(self.dest_args.iter().copied())
             .operands(self.unwind_args.iter().copied())
-            .results(self.implicit_defs.iter().cloned().map(Type::from))
             .successor(self.dest)
-            .successor(self.unwind)
+            .successor(self.unwind);
+        for &t in &self.implicit_defs {
+            s = s.result_ty(t);
+        }
+        s
     }
 
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, _: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 5 || op.group_sizes(Part::Results).len() != 1 {
             return Err(());
         }
@@ -83,7 +86,7 @@ impl<'a> Op<'a> for Invoke {
             rn,
             rsp,
             implicit_uses: op.operand_group(2).to_vec(),
-            implicit_defs: op.result_types().iter().map(|&t| itn.legacy_type(t).clone()).collect(),
+            implicit_defs: op.result_types().to_vec(),
             dest: op.successors()[0],
             dest_args: op.operand_group(3).to_vec(),
             unwind: op.successors()[1],
@@ -152,7 +155,7 @@ impl<'a> IRParse<'a> for Invoke {
             p.expect(")")?;
             Vec::new()
         } else {
-            p.types()?.into_iter().map(|t| t.into_static()).collect()
+            p.types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect()
         };
         Ok(Self { callee, rn, rsp, implicit_uses: uses, implicit_defs: defs, dest, dest_args, unwind, unwind_args })
     }
@@ -171,7 +174,7 @@ impl IRPrint for Invoke {
         out.push_str(&format!(" to {} unwind {}", succ(self.dest, &self.dest_args), succ(self.unwind, &self.unwind_args)));
         let ts: Vec<String> =
             self.rn.iter().chain(&self.rsp).chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| format!("{}", ssa.value(v).ty())).collect();
-        let rs: Vec<String> = self.implicit_defs.iter().map(|t| format!("{t}")).collect();
+        let rs: Vec<String> = self.implicit_defs.iter().map(|&t| format!("{}", ssa.interners().legacy_type(t))).collect();
         let rs = if rs.is_empty() { String::from("()") } else { rs.join(", ") };
         if ts.is_empty() {
             out.push_str(&format!(" : -> {rs}"));

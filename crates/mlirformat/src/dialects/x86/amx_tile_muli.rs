@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.amx.tile_muli`：AMX `tdpbssd` / `tdpbsud` / `tdpbusd` / `tdpbuud`（`zext` 标出无符号一侧）。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::string::String;
 
@@ -28,7 +28,7 @@ pub struct TileMulIOp {
     pub is_zext_lhs: bool,
     #[name = "isZextRhs"]
     pub is_zext_rhs: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后（operand 为 `!x86.tmm<n>`）的身份 ----
@@ -57,8 +57,8 @@ const fn form(mnemonic: &'static str, pp: u8) -> VForm {
 
 impl TileMulIOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.res)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
     }
 
     fn form(&self) -> &'static VForm {
@@ -66,7 +66,7 @@ impl TileMulIOp {
     }
 
     fn vops(&self) -> VOps {
-        VOps { acc: self.acc, v: self.rhs, rm: self.lhs, dst: self.res.clone(), ..VOps::default() }
+        VOps { acc: self.acc, v: self.rhs, rm: self.lhs, dst: self.res, ..VOps::default() }
     }
 
     fn from_vops(o: VOps, i: usize) -> Self {

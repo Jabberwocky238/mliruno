@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.avx.intr.dot`：AVX `vdpps`：8 × f32 两两 128 位一组的点积。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::string::String;
 
@@ -23,7 +23,7 @@ use super::vreg::{Elem, VecWidth};
 pub struct DotOp {
     pub a: ValueId,
     pub b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后（operand 为 x86 寄存器类型）的身份，`VEX.256.66.0F3A.WIG 40 /r ib`（RVMI，立即数固定 0xFF） ----
@@ -44,12 +44,12 @@ const FORM: VForm = VForm {
 
 impl DotOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.res)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
     }
 
     fn vops(&self) -> VOps {
-        VOps { v: self.a, rm: self.b, dst: self.res.clone(), ..VOps::default() }
+        VOps { v: self.a, rm: self.b, dst: self.res, ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {

@@ -258,7 +258,7 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
         if let Some(src) = at.view(r.base, &r.indices, &shape, packed) {
             let rank = at.ty(src).shape()?.len();
             let z = at.index(0);
-            return Some(at.rw.create_value(&x86::TileLoadOp { base: src, indices: vec![z; rank], res: tile, ..Default::default() }, rop));
+            return Some(at.rw.create_value(&x86::TileLoadOp { base: src, indices: vec![z; rank], res: at.rw.ssa().interners().legacy_ty(&tile), ..Default::default() }, rop));
         }
     }
     let buf_ty = memref_type(&shape, elem);
@@ -275,7 +275,7 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
     };
     e.rw.create(&w, e.before);
     let buf = if packed { e.collapse_last(buf)? } else { buf };
-    Some(e.rw.create_value(&x86::TileLoadOp { base: buf, indices: vec![z, z], res: tile, ..Default::default() }, e.before))
+    Some(e.rw.create_value(&x86::TileLoadOp { base: buf, indices: vec![z, z], res: e.rw.ssa().interners().legacy_ty(&tile), ..Default::default() }, e.before))
 }
 
 /// VNNI 的 `vector.contract` → AMX 瓦片乘（MLIR `ContractionToAMX`）
@@ -290,12 +290,12 @@ impl<'a> Rule<'a> for ContractionToAmx {
         }
         let mut e = Emit { rw, before: op };
         let (Some(lhs), Some(rhs), Some(acc)) = (load_tile(&mut e, c.lhs), load_tile(&mut e, c.rhs), load_tile(&mut e, c.acc)) else { return false };
-        let res = e.ty(acc);
+        let res = e.rw.ssa().interners().legacy_ty(&e.ty(acc));
         let float = matches!(c.result.element_type(), Type::Float(_));
         let mul = if float {
-            e.rw.create_value(&x86::TileMulFOp { lhs, rhs, acc, res: res.clone(), ..Default::default() }, op)
+            e.rw.create_value(&x86::TileMulFOp { lhs, rhs, acc, res, ..Default::default() }, op)
         } else {
-            e.rw.create_value(&x86::TileMulIOp { lhs, rhs, acc, res: res.clone(), ..Default::default() }, op)
+            e.rw.create_value(&x86::TileMulIOp { lhs, rhs, acc, res, ..Default::default() }, op)
         };
         let shape = c.result.static_shape().unwrap_or_default();
         // 只给一个合适的 transfer_write 用：直接存到它的目标

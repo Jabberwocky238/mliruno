@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Signedness, Type, ValueId};
+use mlircontext::{Context, Op, Ty, ValueId};
 
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, Printer};
@@ -22,7 +22,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, At, MCParse, MCPrint, McC
 pub struct ImmOp {
     #[attr]
     pub value: i64,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
 
 impl<'a> AsmParse<'a> for ImmOp {
@@ -55,7 +55,7 @@ impl MCPrint for ImmOp {
 
 /// 在块 `block` 末尾建一个值为 `value` 的 `i32` 立即数伪 op，给出它的结果（指令随后插在它后面）
 pub(super) fn make_i32(ssa: &mut SsaCfg<'_>, block: mlircontext::BlockId, value: i64) -> ValueId {
-    let op = ImmOp { value, res: Type::Integer { signedness: Signedness::Signless, width: 32 }, ..ImmOp::default() };
+    let op = ImmOp { value, res: Ty::I32, ..ImmOp::default() };
     let id = ssa.create("x86.imm", op.state());
     ssa.op_mut(id).insert(At::End(block));
     ssa.op(id).result(0)

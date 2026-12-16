@@ -799,7 +799,7 @@ def rust_op(name, rows):
         lines.append("use alloc::vec::Vec;")
         lines.append("")
     if near_call:
-        lines.append("use mlircontext::{Type, ValueId};")
+        lines.append("use mlircontext::{Ty, ValueId};")
         lines.append("")
     elif uses or has_mem or has_mask or fread or iuses or near_ret:
         lines.append("use mlircontext::ValueId;")
@@ -891,7 +891,7 @@ def rust_op(name, rows):
     if kwb:
         lines += ["    /// 改写后的写掩码（完成的元素清零）", "    #[dtype]", "    pub mask_out: Kreg,"]
     if near_call:
-        lines += ["    /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印", "    #[dtype]", "    pub implicit_defs: Vec<Type<'static>>,"]
+        lines += ["    /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印", "    #[dtype]", "    pub implicit_defs: Vec<Ty>,"]
     lines.append("}")
     lines.append("")
     lines.append("const ROLES: &[Role] = &[%s];" % ", ".join("Role::" + r for r in roles))

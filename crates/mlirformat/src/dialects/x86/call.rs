@@ -5,7 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Type, ValueId};
+use mlircontext::{Context, Ty, ValueId};
 
 use super::symbol::PcRel;
 use super::ctrl::{Fields, Form, Kind};
@@ -28,7 +28,7 @@ pub struct Call {
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印
     #[dtype]
-    pub implicit_defs: Vec<Type<'static>>,
+    pub implicit_defs: Vec<Ty>,
 }
 
 const FORM: Form = Form { op: "x86.call", kind: Kind::Call };

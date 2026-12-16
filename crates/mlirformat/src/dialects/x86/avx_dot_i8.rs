@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.avx.dot.i8`：AVX-VNNI-INT8 `vpdpbssd`：i8 四个一组点积累加到 i32。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::string::String;
 
@@ -24,7 +24,7 @@ pub struct DotInt8Op {
     pub w: ValueId,
     pub a: ValueId,
     pub b: ValueId,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后（operand 为 x86 寄存器类型）的身份，AVX-VNNI-INT8 `VEX.128/256.F2.0F38.W0 50 /r`（RVM，结果寄存器同时是累加的 `w`） ----
@@ -45,12 +45,12 @@ const FORM: VForm = VForm {
 
 impl DotInt8Op {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.dst)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
     }
 
     fn vops(&self) -> VOps {
-        VOps { acc: self.w, v: self.a, rm: self.b, dst: self.dst.clone(), ..VOps::default() }
+        VOps { acc: self.w, v: self.a, rm: self.b, dst: self.dst, ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {

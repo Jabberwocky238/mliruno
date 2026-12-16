@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId};
+use mlircontext::{Ty, Type, ValueId};
 
 use super::common::asm_int;
 use super::enc::{MemPhys, Rm, modrm, write_modrm};
@@ -418,7 +418,7 @@ pub(super) struct VOps {
     pub(super) v: ValueId,
     pub(super) rm: ValueId,
     pub(super) idx: ValueId,
-    pub(super) dst: Type<'static>,
+    pub(super) dst: Ty,
 }
 
 /// 一条 VEX / EVEX 指令的形式
@@ -576,7 +576,7 @@ impl VForm {
             Some((*v, d, vv, rm))
         });
         let Some((v, d, vv, rm)) = found else { return p.err(format!("{}：操作数寄存器不对", self.mnemonic)) };
-        let mut ops = VOps { dst: v.dst.reg_type(d), ..VOps::default() };
+        let mut ops = VOps { dst: ssa.interners().legacy_ty(&v.dst.reg_type(d)), ..VOps::default() };
         if self.tied {
             ops.acc = p.read_reg(ssa, v.dst.unit(d), v.dst.reg_type(d));
         }
@@ -613,7 +613,7 @@ impl VForm {
             Ok(n)
         };
         for v in self.variants {
-            let Ok(d) = num(v.dst, &ops.dst) else { continue };
+            let Ok(d) = num(v.dst, ssa.interners().legacy_type(ops.dst)) else { continue };
             if self.tied && num(v.dst, ssa.value(ops.acc).ty())? != d {
                 return Err(PrintError::new(format!("{}: 累加的源须与结果同一寄存器", self.op)));
             }
@@ -692,7 +692,7 @@ impl VForm {
             return p.err(format!("{}：编码不是本方言能逐字节读回的形式", self.op));
         }
         p.advance(n);
-        let mut ops = VOps { dst: v.dst.reg_type(ph.reg), ..VOps::default() };
+        let mut ops = VOps { dst: ssa.interners().legacy_ty(&v.dst.reg_type(ph.reg)), ..VOps::default() };
         if self.tied {
             ops.acc = p.read_reg(ssa, v.dst.unit(ph.reg), v.dst.reg_type(ph.reg));
         }

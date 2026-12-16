@@ -192,7 +192,8 @@ pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId
 /// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
 fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Type<'static>>) -> Option<Vec<ValueId>> {
     let (implicit_uses, cur_sp) = call_args(e, callee.is_err(), xs, classes, fixed);
-    let implicit_defs = ret_regs;
+    // 结果类型存驻留句柄（T45 S3b）
+    let implicit_defs: Vec<mlircontext::Ty> = ret_regs.iter().map(|t| e.rw.ssa().interners().legacy_ty(t)).collect();
     let call = match callee {
         Ok(name) => e.op(&x86::Call { target: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
         Err(f) => e.op(&x86::CallR64 { src1: f, rsp: cur_sp.expect("间接调用备了 rsp"), implicit_uses, implicit_defs, ..Default::default() }),
@@ -328,7 +329,7 @@ impl CallShape {
             let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
             for u in users {
                 let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-                let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+                let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
                 let Some(p) = parts.get(i as usize) else { continue };
                 put(rw, u, p);
             }
@@ -408,6 +409,7 @@ impl<'a> Rule<'a> for Invoke {
         };
         let (implicit_uses, rsp) = call_args(&mut e, rn.is_some(), &xs, &classes, shape.fixed);
         let callee = shape.target.clone().unwrap_or_default();
+        let implicit_defs: Vec<mlircontext::Ty> = implicit_defs.iter().map(|t| e.rw.ssa().interners().legacy_ty(t)).collect();
         let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
         let (ptr, sel) = (e.rw.ssa().op(call).result(ptr_at), e.rw.ssa().op(call).result(sel_at));
         let mut e = Emit::new(e.rw, first);
@@ -428,7 +430,7 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: 
     let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+        let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
         let Some(&p) = parts.get(i as usize) else { continue };
         Cast::replace(e.rw, u, &[p]);
     }
@@ -456,7 +458,7 @@ fn field0(e: &mut Emit<'_, '_, '_>, mut v: ValueId) -> Option<ValueId> {
             return Some(p);
         }
         let iv = e.rw.ssa().value(v).defining::<llvm::InsertValueOp>()?;
-        if iv.position.dense_values().and_then(|p| p.first().copied()) == Some(0) {
+        if iv.position.ints().and_then(|p| p.first().copied()) == Some(0) {
             return e.get(iv.value);
         }
         v = iv.container;

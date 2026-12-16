@@ -1,7 +1,7 @@
 //! 上游 MLIR x86 方言的 `x86.avx512.vp2intersect`：AVX512-VP2INTERSECT `vp2intersectd` / `vp2intersectq`：两组掩码，标出在对方里出现过的元素。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, ValueId};
 
 use alloc::format;
 use alloc::string::String;
@@ -27,9 +27,9 @@ pub struct Vp2IntersectOp {
     pub a: ValueId,
     pub b: ValueId,
     #[dtype(i1 = a)]
-    pub k1: Type<'static>,
+    pub k1: Ty,
     #[dtype(i1 = a)]
-    pub k2: Type<'static>,
+    pub k2: Ty,
 }
 
 // ---- 汇编 / 机器码：寄存器分配后的身份 ----
@@ -46,8 +46,8 @@ const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl Vp2IntersectOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(&self.k1)
+    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(ssa.interners().legacy_type(self.k1))
     }
 
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str, VecWidth), PrintError> {
@@ -58,7 +58,7 @@ impl Vp2IntersectOp {
         if a.width != b.width {
             return Err(PrintError::new(format!("{OP}: 两个源宽度不同")));
         }
-        let (k1, k2) = (Kreg::from_type(&self.k1).ok().and_then(|k| k.num), Kreg::from_type(&self.k2).ok().and_then(|k| k.num));
+        let (k1, k2) = (Kreg::from_type(ssa.interners().legacy_type(self.k1)).ok().and_then(|k| k.num), Kreg::from_type(ssa.interners().legacy_type(self.k2)).ok().and_then(|k| k.num));
         let k = match (k1, k2) {
             (Some(k), Some(k2)) if k % 2 == 0 && k2 == k + 1 => k,
             _ => return Err(PrintError::new(format!("{OP}: 结果须是一对已分配的掩码寄存器 k(2n)、k(2n+1)"))),
@@ -73,7 +73,7 @@ impl Vp2IntersectOp {
         let (k1, k2) = (Kreg { num: Some(k) }, Kreg { num: Some(k + 1) });
         def(Some(k1.unit()));
         def(Some(k2.unit()));
-        Self { a, b, k1: k1.to_type(), k2: k2.to_type(), ..Self::default() }
+        Self { a, b, k1: ssa.interners().legacy_ty(&k1.to_type()), k2: ssa.interners().legacy_ty(&k2.to_type()), ..Self::default() }
     }
 }
 
