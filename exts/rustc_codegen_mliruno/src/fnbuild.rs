@@ -24,7 +24,7 @@ use mliruno::format::{At, SsaCfg};
 
 use crate::build;
 use crate::cx::Cx;
-use crate::function::{cold_blocks, foreign_abi, unsize_pointees};
+use crate::function::{GP_POOL, Reg, cold_blocks, constraint, foreign_abi, is_empty_template, named, spell, unsize_pointees};
 use crate::globals::{Target, Unit, func_decl, symbol_ref};
 
 /// 函数里有新路径还没覆盖的构造：整个函数改走文本翻译
@@ -214,7 +214,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 Ok(())
             }
-            TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) | TerminatorKind::Drop { .. } => Ok(()),
+            TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) | TerminatorKind::Drop { .. } | TerminatorKind::InlineAsm { .. } => Ok(()),
             TerminatorKind::Assert { cond, .. } => self.covered_operand(cond),
             TerminatorKind::SwitchInt { discr, .. } => {
                 self.covered_operand(discr)?;
@@ -1632,6 +1632,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 self.assert_failed(msg)?;
                 self.pad = None;
             }
+            TerminatorKind::InlineAsm { template, operands, options, targets, .. } => self.inline_asm(template, operands, *options, targets)?,
             TerminatorKind::Call { func, args, destination, target, unwind, .. } => {
                 self.pad = self.landing(unwind);
                 self.call(func, args, *destination)?;
@@ -2684,6 +2685,145 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             _ => Err(Uncovered),
         }
+    }
+
+    /// 同 function/asm.rs 的 `asm_const`：`const` 操作数的十进制写法
+    fn asm_const(&mut self, value: &mir::ConstOperand<'tcx>) -> C<String> {
+        let cv = self.mono(value.const_);
+        let ty = cv.ty();
+        let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), value.span) else { return Err(Uncovered) };
+        let si = val.try_to_scalar().and_then(|s| s.try_to_scalar_int().ok()).ok_or(Uncovered)?;
+        let size = si.size();
+        Ok(if ty.is_signed() { si.to_int(size).to_string() } else { si.to_uint(size).to_string() })
+    }
+
+    /// 同 function/asm.rs 的 `inline_asm`（只做 aarch64；模板只有注释的任何架构都行）
+    fn inline_asm(&mut self, template: &[rustc_ast::InlineAsmTemplatePiece], operands: &[mir::InlineAsmOperand<'tcx>], options: rustc_ast::InlineAsmOptions, targets: &[BasicBlock]) -> C<()> {
+        use mir::InlineAsmOperand as O;
+        use rustc_ast::{InlineAsmOptions, InlineAsmTemplatePiece};
+        use rustc_target::asm::{AArch64InlineAsmRegClass as A, InlineAsmRegClass, InlineAsmRegOrRegClass};
+        let finish = |me: &mut Self| match targets.first() {
+            Some(&bb) if !options.contains(InlineAsmOptions::NORETURN) => me.br(bb),
+            _ => {
+                me.push(UnreachableOp::NAME, UnreachableOp::default().state());
+            }
+        };
+        if is_empty_template(template) {
+            for o in operands {
+                if let O::InOut { in_value, out_place: Some(p), .. } = o {
+                    let v = self.operand(in_value)?;
+                    let (daddr, dl) = self.place(*p)?;
+                    self.store(v, daddr, dl)?;
+                }
+            }
+            finish(self);
+            return Ok(());
+        }
+        if self.cx.tcx.sess.target.arch != rustc_target::spec::Arch::AArch64 {
+            return Err(Uncovered);
+        }
+        let explicit: Vec<Reg> = operands
+            .iter()
+            .filter_map(|o| match o {
+                O::In { reg: InlineAsmRegOrRegClass::Reg(r), .. } | O::Out { reg: InlineAsmRegOrRegClass::Reg(r), .. } | O::InOut { reg: InlineAsmRegOrRegClass::Reg(r), .. } => named(&r.name()),
+                _ => None,
+            })
+            .collect();
+        let mut gp = GP_POOL.iter().copied().filter(|n| !explicit.contains(&(false, *n)));
+        let mut fp = (16u8..32).filter(|n| !explicit.contains(&(true, *n)));
+        let mut fp_low = (0u8..8).filter(|n| !explicit.contains(&(true, *n)));
+        let mut regs: Vec<Option<Reg>> = Vec::with_capacity(operands.len());
+        for o in operands {
+            let reg = match o {
+                O::In { reg, .. } | O::Out { reg, .. } | O::InOut { reg, .. } => reg,
+                O::Label { .. } => return Err(Uncovered),
+                _ => {
+                    regs.push(None);
+                    continue;
+                }
+            };
+            let r = match reg {
+                InlineAsmRegOrRegClass::Reg(r) => named(&r.name()),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::reg)) => gp.next().map(|n| (false, n)),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg)) => fp.next().map(|n| (true, n)),
+                InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg_low16)) => fp_low.next().map(|n| (true, n)),
+                InlineAsmRegOrRegClass::RegClass(_) => return Err(Uncovered),
+            };
+            regs.push(Some(r.ok_or(Uncovered)?));
+        }
+        let mut text = String::new();
+        for piece in template {
+            match piece {
+                InlineAsmTemplatePiece::String(s) => text.push_str(s),
+                InlineAsmTemplatePiece::Placeholder { operand_idx, modifier, .. } => match (&operands[*operand_idx], regs[*operand_idx]) {
+                    (_, Some(r)) => text.push_str(&spell(r, *modifier).ok_or(Uncovered)?),
+                    (O::Const { value }, None) => {
+                        let s = self.asm_const(value)?;
+                        text.push_str(&s);
+                    }
+                    (O::SymFn { value }, None) => {
+                        let ty = self.mono(value.const_).ty();
+                        let ty::FnDef(def_id, gargs) = *ty.kind() else { return Err(Uncovered) };
+                        let gargs = gargs.no_bound_vars().ok_or(Uncovered)?;
+                        let inst = Instance::expect_resolve(self.cx.tcx, self.cx.typing_env(), def_id, gargs, rustc_span::DUMMY_SP);
+                        text.push_str(self.cx.tcx.symbol_name(inst).name);
+                    }
+                    (O::SymStatic { def_id }, None) => text.push_str(self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, *def_id)).name),
+                    _ => return Err(Uncovered),
+                },
+            }
+        }
+        let (mut ins, mut in_cons) = (Vec::new(), Vec::new());
+        let (mut outs, mut out_tys, mut out_cons) = (Vec::new(), Vec::new(), Vec::new());
+        for (o, r) in operands.iter().zip(&regs) {
+            let Some(r) = *r else { continue };
+            let (input, output) = match o {
+                O::In { value, .. } => (Some(value), None),
+                O::Out { place, .. } => (None, Some(*place)),
+                O::InOut { in_value, out_place, .. } => (Some(in_value), Some(*out_place)),
+                _ => (None, None),
+            };
+            if let Some(v) = input {
+                let l = self.layout(self.operand_ty(v));
+                let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered) };
+                self.imm_ty(s)?;
+                ins.push(self.imm(v)?);
+                in_cons.push(format!("{{{}}}", constraint(r)));
+            }
+            if let Some(place) = output {
+                let ty = match place {
+                    Some(p) => {
+                        let (_, l) = self.place(p)?;
+                        let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered) };
+                        self.imm_ty(s)?
+                    }
+                    None if r.0 => Type::Float(mliruno::context::FloatKind::F64),
+                    None => Type::int(64),
+                };
+                outs.push(place);
+                out_tys.push(ty);
+                out_cons.push(format!("={{{}}}", constraint(r)));
+            }
+        }
+        let cons: Vec<String> = out_cons.into_iter().chain(in_cons).collect();
+        let a = InlineAsmOp {
+            operands: ins,
+            asm_string: Attribute::Str { lit: Str::from(text), ty: None },
+            constraints: Attribute::Str { lit: Str::from(cons.join(",")), ty: None },
+            has_side_effects: true,
+            res: out_tys,
+            ..Default::default()
+        };
+        let op = self.ssa.create(InlineAsmOp::NAME, a.state());
+        self.ssa.op_mut(op).insert(At::End(self.cur));
+        let results: Vec<ValueId> = self.ssa.op(op).results().to_vec();
+        for (place, v) in outs.into_iter().zip(results) {
+            let Some(p) = place else { continue };
+            let (daddr, dl) = self.place(p)?;
+            self.store(V::Imm(v), daddr, dl)?;
+        }
+        finish(self);
+        Ok(())
     }
 
     /// memcmp(a, b, n) → i32（同 function.rs 里 raw_eq / compare_bytes 的调用：不展开成 invoke）

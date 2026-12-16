@@ -25,6 +25,8 @@ use rustc_span::Span;
 mod asm;
 mod llvm_intr;
 
+pub(crate) use asm::{GP_POOL, Reg, constraint, is_empty_template, named, spell};
+
 use crate::cx::Cx;
 use crate::globals::{Target, Unit, func_decl, func_head_with, sret_attrs, symbol_ref};
 
