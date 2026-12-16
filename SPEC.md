@@ -1801,6 +1801,18 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
 新原语 `Isel::replace` / `replace_many` / `LOOSE` / `jump` / `cond_jump` / `cmp_at`（原 `IselTarget` 静态钩子 + `Cast` 直接调用）。提交：9f351a408 int、134eb44e2 float、1b5cfbc30 intr + rotate、76d34076c ctrl、6d4b1ec39 wide、312b5a5db 删转出层；产物应不变（统筹回归）。
 待做：arith 直降（`arith_to_riscv`）与 riscv 并入（需 `Flags` 关联类型、`XLEN`）；泛型 `InstructionSelect<T>` pass 替换三个 `LlvmTo*` 的规则表；访存 / 调用 / 原子仍在各目标。
 
+**Select 迁移第 4–6 步进展（5b，12-15；每步只过 cargo check，产物应逐字节不变，交统筹对拍）**：
+- 第 4 步：`IntForm`（`Full` / `Word`）取代 aarch64 `X64` / `W32` 与 riscv `RvWidth`（bfbfd786a）。
+- 第 5 步（访存 / 调用 / 原子提公共骨架，`behaviors/select/mem.rs`）：5a GEP 下标折叠（7add385c5）；5b load / store（e40b1f55f，
+  `Isel::{mem_kind, addr, addr_imm, load, store, mem_fence}`，删 `load64` / `store64` / `load_n` / `store_n`）；5c addressof（354d32a00）；
+  5e fence / atomicrmw / cmpxchg 外壳（5cde22167）；5d-1 `landing_info` / `field0_source`（973ad6310）。
+  **Return / Call / Invoke / Resume / Unreachable / Trap 不公共化**：aarch64 的这几条依赖 `Abi` 类型参数（AAPCS64 / Darwin 决定返回值扩展与调用约定），
+  公共 Select 经 `Isel`（`Emit`）看不到它；要么给 `Emit` 加类型参数（上百处），要么把 `Abi` 改成运行时值（违反静态派发），都远大于十几行外壳的收益。
+  真正重复的部分（落地标记、结构体第 0 个字段）已由 5d-1 收掉。
+- 第 6 步（`arith_to_riscv` 并入 `InstructionSelect`）：6a 驱动合一（19a649516）；6b 浮点（eb4c86d5e）、比较 / 选择 / 条件跳转（behavior
+  `IntCompare` / `CondBranch` / `Choose`，15d2149ff、a0fcf0d15）、位宽转换 / 常量（0c713beca）；6c cf.br / switch（afee5327b）。
+  剩 6d / 6e：arith 专有的规则（min / max / 取整除法、带溢出位、sizeof、cmpf / fmin / fmax、RV32 i64、memref）原样挪进 `llvm_to_riscv`，删目录。
+
 **12.19 内核修正（5b，12-14；只过 cargo check，待统筹量）**：crc32 走 `llvm.aarch64.crc32*` 内建 + `crc32{b,h,w,x}` 指令（24c3736f4；bench 两边都跑查表 baseline，对它无效）；
 adler32 `mul` 只有一个 `add` / `sub` 使用者时合成 `madd` / `msub`（4ef2918d6）；hex `select(icmp ..)` 直接 cmp + csel，不再 cset + cmp + csel（87fb0575f）；
 rand / adler `trunc` 只被只看低位的使用者用时不补 sxtw、zext 算作只看低位的使用者（8f8aeccfb，91bae4d1b 修零扩展取数的边界）。
