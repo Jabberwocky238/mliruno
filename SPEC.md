@@ -1922,6 +1922,13 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
 - E15 余项：选指令中途调用的 next_block（select/ctrl.rs、llvm_to_riscv/ctrl.rs）和 conversions/mod.rs index_of 要 O(1) 只能由 mlirformat 的 region 自己维护块序号（选指令一直在拆块 / 插块，外建的表会过期）；不是瓶颈（6 万 op 的函数整个 convert-llvm-to-aarch64 约 1 s），mlirformat 暂无主人，待派。
 
+- **op 宏瘦身（用户 12-15 定，最高优先级，与 T43 / T45 同级，立即落地）**：op 宏只保留用户设计的 format、verify、asmfmt、mc 四块；其余冗余移出，不再往 op 宏加东西。
+  1. 钩子有无：不走宏参数、不用 CUSTOM_* bool 常量。钩子 trait 关联常量 `const RESULT_NAMES: Option<fn(&Self, &SsaCfg<'_>) -> ..> = None;`（ARG_NAMES / SHADOW_ARGS / 自定义 PRINT 同理），op 作者在自己的 impl 里写 `Some(Self::xxx)`；registry 的 IrFns 对应格子改 `Option<fn>`，OF 里 `T::XXX.map(..)`，None 的 op 不实例化包装（统筹按 rlib 符号数核对：改前各 2628 份）；OpRecord 加方法统一调用（None → 默认），调用方不分 custom / 非 custom；宏里 has_names 检测、CUSTOM_RESULT_NAMES 与 debug_assert 同提交删。→ 73。
+  2. OpRecord::accepts（registry.rs:228）用 restate 整个解码再重建只为 is_some，改为只检查不重建。→ 73。
+  3. sdm.rs（868 行，x86 专用 SDM 编码串解析）移出通用 op 宏：编码串原样作 op 常量，由 x86 方言自己的 sdm 模块解析 / 查表。→ 73。
+  4. mem_access.rs（187 行）移出 op 宏：访存事实由 trait / 槽位数据 + 共享函数给出，少数 op 手写 impl。→ 43（T43 第 3 步收尾后）。
+  - 分界：op 宏 / registry 由 73、43、6e0c4d（S3b 末步删 ResultTy::Type）按提交先后串行改；动手前互相告知。每步产物逐字节不变，量 mlirformat release 编译时间与 rlib 函数数。
+
 ### 12.24 常量存数值（T43）与 Context 驻留（T45）（用户 2026-12-15 定：旧迁移没做完，统筹负责完成，正则校验是否迁完）
 
 #### 12.24.1 来龙去脉
@@ -2018,7 +2025,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：mlirformat A、B（43，6fd6cbf7a，22 个文件：arith / index.constant 名字提示、affine.prefetch hint 改由 int_at(结果类型) 的有符号值生成（0x10 → c16、4294967295 : i32 → c-1_i32，与上游一致，unotest 名字差异待看）；寄存器号 / 步长 / 维度 / 标志改 as_i64 + try_from；U2 81 → 54、U3b 30 → 11、U3c 15 → 7）。留第 3 步：machine.rs 整数 PropValue 的 u64 读取（大于 i64::MAX 时需无符号读入口）。
   - 完成：后端选指令一批（43，d55e9a3fc，8 个文件：三个后端 const_int → int_at(i64).signed()、const_wide → int_at(i128).signed()；select wide u128 → int_at(i128)；GEP raw_constant_indices 与 case_values → dense_ints；parse_int 收为 llvm_lower 私有；U2 54 → 46、U3a 6 → 1、U3b 11 → 6、U3c 7 → 6）。剩余 U3：浮点 literal_bits 三处（f32 舍入路径需核对，等 5b）、index_to_llvm 截断改写、switch_table literal、complex / linalg_morph 浮点、case_values dense 原文（第 4 步再定白名单）。
   - 完成：第 3 步（一）（43，0efd7ca45，113 个文件：新增 Attribute::ints() 合并 int_values / dense_values，任一元素读不出整体 None（顺带修 T44）；int_value 按语义改 as_i64 / int_at(i128) / int_at(Type::int(w))；删 linalg broadcast / transpose 自带的 dense_values 小工具；旧接口暂留；U3e 242 → 6（口径排除选指令自己的 self.int_value）。剩：llvm_to_x86/ctrl.rs 3 处（73 S3b 顺手）、mma_sync.rs / shape/const_size.rs（6e0c4d 批次后）、types.rs 的 int() 定义）。
-  - 进行中：第 3 步（二）：外部 20 处 Attribute::int() 迁走，删 int_value / int_values / dense_values，int() 收为私有。
+  - 完成：第 3 步（二）（43，9dc23c3bd，17 个文件：外部 20 处 Attribute::int() 迁到 as_i64 / as_bool；U3e → 3）。
+  - 进行中：第 3 步收尾：删 int_value / int_values / dense_values，int() 收为私有（等 mma_sync、const_size 落地）。
 - **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容已定（无锁 CAS 表链、顺序 id、不拷贝），S0 按此修改中。
   - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
   - 完成：S0 改版（6e0c4d，55d498755：表链无锁驻留表、CAS 扩容不搬旧项、允许空洞、帮助式封存、无等待循环；mlircontext 单测 debug / release 各 7/7 过，含 concurrent_one_id_per_value、grows_without_moving，统筹跑）。
@@ -2038,7 +2046,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 新规（用户 12-15，经 bc9850）：宏生成代码里每个 op 各单态化一份的闭包 / 泛型调用只许变少；migration_check 加 X1（宏源码给重泛型算法传闭包，基线 2，均为宏自身运行时用）。
   - 待做（bc9850 quality.md X 节 47–49，统筹 rlib 核对）：registry.rs 每 op 包装——20:16 的 rlib 里 ir_parse / ir_print / ir_verify / ir_props / ir_default_state / ir_result_names / ir_arg_names / ir_shadow_args / ir_restate / ir_mem_access 各 2628 份，asm / mc 读写各 578 份，共约 2.86 万个函数。多数 op 不覆盖 arg_names（5 个）/ shadow_args（2）/ custom print（2）/ result_names（18），却照样单态化并在运行时物化 op 再返回空。修法：仿 CUSTOM_RESULT_NAMES 加 CUSTOM_ARG_NAMES / CUSTOM_SHADOW_ARGS / CUSTOM_PRINT，宏覆盖时置 true，FnSetOf 按常量选，false 填一个非泛型共享空函数；debug_assert 移进单测；宏生成的 from_op 视情况 #[inline(never)]。派 73（x86 S3b 之后；registry / op 宏 6e0c4d 正在改，先对分界）。
   - 完成：S3b complex（6e0c4d，ca80c3042，34 个文件 +86 / −63；complex.constant 字段暂留 Type，S4 改 Materialize 时一起换）；S3b aarch64（73，4f7edde5a，asm_blob / svc 的 defs → Vec<Ty>；aarch64 / riscv 其余结果字段已无 Type）。U6 / U7 各批均不变（这几项数的是类型深拷贝与结构化比较，S3b 只改字段，预计 S4 起下降）。
-  - 进行中：S3b nvgpu → shape → …（6e0c4d）；x86（73）。
+  - 完成：S3b nvgpu（6e0c4d，932d488bb，20 个文件）；S3b x86（73，4711a9d3d，31 个文件 +145 / −140，含 43 托付的 ctrl.rs ints）。至此 x86 / aarch64 / riscv 三个机器方言 S3b 完成（寄存器 #[dtype] 字段留给 S4）。U6a 313 / U6b 339 / U7 148 不变。
+  - 进行中：S3b shape → xevm → shard → ub → builtin → gpu → …（6e0c4d）；末步删 Field.handle 的 Type 分支与 ResultTy::Type。
 - **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
 - **R39 rustc 前端直接建 SsaCfg**（1f）：完成：A1 第一段（1f，b0b14dc57：build.rs 临时 SsaCfg、只收 OperationState；globals.rs 的 llvm.mlir.global 与初值 region 改 #[mlir::op] 结构体建；.o 对拍待快照；已知 section 名带 \ 或 " 时双重转义，修正待提交）。切法改为以全局量 / 声明 / 函数为粒度（统筹 12-15 定）。完成：修编译错 c4b2a5ebe；A1 第二段 992dfe60a（entry wrapper）；第三段 771b12104（cx 的 imm_ty / mem_ty / isize_ty / lower_sig 返回 Type，function.rs 33 处过渡 to_string 随旧文本路径删）。之后改为直接写按函数建 op 的新翻译器（function.rs 旁新文件，值 ValueId、类型 Type、op 经 `.state()` 建在临时 Built 再打印拼入）；函数碰到未覆盖的 MIR 构造整函数退回旧文本；覆盖率开关 MLIRUNO_R39_STATS（codegen_cgu 建时读一次）；全部覆盖时同一提交删 function.rs 文本路径、临时 Built 打印、target.rs parse 与该开关。分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
