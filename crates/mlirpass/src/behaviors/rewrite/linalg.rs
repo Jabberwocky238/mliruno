@@ -552,18 +552,6 @@ fn replace_casting_back(rw: &mut Rewriter<'_, '_>, op: OpId, new: OpId) {
     rw.replace(op, &out);
 }
 
-/// map 的结果都是不同的维（MLIR `isProjectedPermutation`，不含常量 0）
-fn projected_permutation(m: &AffineMap) -> bool {
-    let mut seen = Vec::new();
-    m.results.iter().all(|e| match e {
-        AffineExpr::Dim(d) if !seen.contains(d) => {
-            seen.push(*d);
-            true
-        }
-        _ => false,
-    })
-}
-
 struct InferStaticShapeOfOperands;
 
 impl<'a> Rule<'a> for InferStaticShapeOfOperands {
@@ -609,7 +597,7 @@ fn infer_static_shape(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId],
     {
         let operands = operands.to_vec();
         let maps = maps.to_vec();
-        if operands.len() != maps.len() || mixed(rw, &operands) || !maps.iter().all(projected_permutation) {
+        if operands.len() != maps.len() || mixed(rw, &operands) || !maps.iter().all(AffineMap::is_projected_permutation) {
             return false;
         }
         if operands.iter().any(|&v| matches!(rw.ssa().value(v).ty(), Type::Shaped(s) if s.kind == mlircontext::ShapedKind::MemRef)) {

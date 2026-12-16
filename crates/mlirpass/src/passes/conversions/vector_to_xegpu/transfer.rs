@@ -10,18 +10,6 @@ use mlirformat::dialects::{arith, vector, xegpu};
 use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank};
 use crate::{Rewriter, Rule};
 
-/// 不带 0 的投影置换（各结果是不同的维）
-fn projected_permutation(map: &AffineMap) -> bool {
-    let mut seen = vec![false; map.dims as usize];
-    map.results.iter().all(|e| match e {
-        AffineExpr::Dim(d) if (*d as usize) < seen.len() && !seen[*d as usize] => {
-            seen[*d as usize] = true;
-            true
-        }
-        _ => false,
-    })
-}
-
 /// 次恒等：结果是最内的几维、按顺序
 fn minor_identity(map: &AffineMap) -> bool {
     let (n, k) = (map.dims as usize, map.results.len());
@@ -39,7 +27,7 @@ fn preconditions(base_ty: &Type<'_>, vec_ty: &Type<'_>, mask: &[ValueId], map: &
         return false;
     }
     let rank = vec_ty.dims().map_or(0, |d| d.len());
-    if rank == 0 || (oob && rank < 2) || !projected_permutation(map) {
+    if rank == 0 || (oob && rank < 2) || !map.is_projected_permutation() {
         return false;
     }
     let n = map.dims as usize;

@@ -1549,6 +1549,18 @@ impl TryFrom<&Set<'_>> for AffineSet {
 }
 
 impl AffineMap {
+    /// 投影置换：每个结果都是不同的维（MLIR `isProjectedPermutation`，不允许常量 0）
+    pub fn is_projected_permutation(&self) -> bool {
+        let mut seen = vec![false; self.dims as usize];
+        self.results.iter().all(|e| match e {
+            AffineExpr::Dim(d) if (*d as usize) < seen.len() && !seen[*d as usize] => {
+                seen[*d as usize] = true;
+                true
+            }
+            _ => false,
+        })
+    }
+
     /// 作 vector transfer 的置换映射时，`in_bounds`（`[true, false, ..]`）里有可能越界的维：结果不是常量（广播维总在界内）、
     /// 对应项又没写 `true`（缺项按 `false`）。同 MLIR `VectorTransferOpInterface::hasOutOfBoundsDim`
     pub fn has_out_of_bounds_dim(&self, in_bounds: &Attribute<'_>) -> bool {

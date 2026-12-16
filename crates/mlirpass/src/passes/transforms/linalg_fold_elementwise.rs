@@ -11,7 +11,7 @@ use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::{Exec, SsaCfg};
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
-use super::linalg_morph::{maps_attr, move_body, place, projected_permutation, replace};
+use super::linalg_morph::{maps_attr, move_body, place, replace};
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
 
@@ -60,7 +60,7 @@ impl LinalgFoldIntoElementwise {
         let maps = maps_of(ssa, &parts);
         let (mut inputs, mut new_maps, mut changed) = (Vec::new(), Vec::new(), false);
         for (i, &v) in e.inputs.iter().enumerate() {
-            let producer = ssa.value(v).defining_op().filter(|_| projected_permutation(&maps[i]));
+            let producer = ssa.value(v).defining_op().filter(|_| maps[i].is_projected_permutation());
             // 生产者的输入及其 map
             let from = producer.and_then(|d| {
                 let p = if let Some(t) = ssa.op(d).get::<linalg::Transpose>() {

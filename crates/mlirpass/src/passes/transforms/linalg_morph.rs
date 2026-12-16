@@ -294,7 +294,7 @@ impl G {
 fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> Option<OpId> {
     let g = G::of(ssa, op)?;
     let tensors = g.inputs.iter().chain(&g.outputs).all(|&v| matches!(ssa.value(v).ty(), Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor));
-    if !tensors || (g.inputs.len() == 1 && g.outputs.len() == 1) || g.single_yield(ssa) || !g.parallel || !g.maps.iter().all(projected_permutation) {
+    if !tensors || (g.inputs.len() == 1 && g.outputs.len() == 1) || g.single_yield(ssa) || !g.parallel || !g.maps.iter().all(AffineMap::is_projected_permutation) {
         return None;
     }
     let shapes: Vec<Vec<i64>> = g.inputs.iter().chain(&g.outputs).map(|&v| ssa.value(v).ty().dims()).collect::<Option<_>>()?;
@@ -587,18 +587,6 @@ fn cast_kind(ssa: &SsaCfg<'_>, g: &G) -> Option<bool> {
     }
 }
 
-/// map 的每个结果都是不重复的维（MLIR 的 `isProjectedPermutation`，不允许常量 0）
-pub(super) fn projected_permutation(m: &AffineMap) -> bool {
-    let mut seen = Vec::new();
-    m.results.iter().all(|r| match r {
-        AffineExpr::Dim(d) if !seen.contains(d) => {
-            seen.push(*d);
-            true
-        }
-        _ => false,
-    })
-}
-
 /// map 里只出现一次、迭代类型为 `parallel` / 非 `parallel` 的维（上游 `findPermutationsIndexingOperand`）
 fn dims_of(m: &AffineMap, parallel: &[bool], want: bool) -> Vec<u32> {
     let mut out: Vec<u32> = m
@@ -625,7 +613,7 @@ fn match_operand(m: &AffineMap, row: usize, want_row: u32, want_col: u32) -> Opt
 
 /// 乘加的缩并：matmul / batch_matmul（类别形态为 `linalg.contract`）
 fn contraction(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> bool {
-    if g.inputs.len() != 2 || g.outputs.len() != 1 || g.parallel || !g.maps.iter().all(projected_permutation) || !contraction_body(cx, ssa, g) {
+    if g.inputs.len() != 2 || g.outputs.len() != 1 || g.parallel || !g.maps.iter().all(AffineMap::is_projected_permutation) || !contraction_body(cx, ssa, g) {
         return false;
     }
     let Some(unsigned) = cast_kind(ssa, g) else { return false };
@@ -761,7 +749,7 @@ fn transpose(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
         return false;
     }
     let (src, dst) = (&g.maps[0], &g.maps[1]);
-    if !dst.is_identity() || src.results.len() != src.dims as usize || !projected_permutation(src) {
+    if !dst.is_identity() || src.results.len() != src.dims as usize || !src.is_projected_permutation() {
         return false;
     }
     let mut perm = vec![0i64; src.dims as usize];

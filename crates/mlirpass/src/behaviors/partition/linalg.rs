@@ -100,18 +100,6 @@ impl<'a> Partition<'a> for linalg::Generic {
     }
 }
 
-/// 每个结果都是不重复的维（上游 `isProjectedPermutation`）
-fn projected_permutation(m: &AffineMap) -> bool {
-    let mut seen = Vec::new();
-    m.results.iter().all(|r| match r {
-        AffineExpr::Dim(d) if !seen.contains(d) => {
-            seen.push(*d);
-            true
-        }
-        _ => false,
-    })
-}
-
 /// 上游 `getGridAxisAssignmentForLoopIterators`：每个循环轴切在哪些网格轴上（没有的为空）
 fn loop_axes(v: &View, operand_shardings: &[Sharding], result_shardings: &[Sharding]) -> Vec<Vec<i64>> {
     let mut assign: Vec<Option<Vec<i64>>> = vec![None; v.iterators.len()];
@@ -170,7 +158,7 @@ fn index_const(p: &mut Partitioner<'_, '_>, x: i64) -> ValueId {
 
 /// 上游 `StructuredOpShardingInterface::partition`
 fn partition(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: &[ValueId], os: &[Sharding], rs: &[Sharding]) -> Result<Vec<ValueId>, String> {
-    if !v.maps.iter().all(projected_permutation) {
+    if !v.maps.iter().all(AffineMap::is_projected_permutation) {
         return Err(String::from("supports indexing maps that are only projected permutation."));
     }
     let axes = loop_axes(v, os, rs);
