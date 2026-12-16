@@ -1963,7 +1963,13 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 1. 句柄（mlircontext）：`Ty(u32)`、`Attr(u32)`、`Sym(u32)`（符号名、字符串属性、loc 文件名），都是 `Copy + Eq + Hash`，**不实现 Ord**（防止按编号排序进产物）。op 名不另设句柄，用已有的 `kind`。
 2. 驻留表 `Interner`（mlircontext，普通值，不是全局）：
    - `Context` 持 `Arc<Interner>`；`SsaCfg::new(&ctx)` 克隆这个 `Arc`，`fork()` 共享同一个，并行 fork 建的句柄天然一致，absorb 不用重映射。
-   - 并发：用户 12-15：**禁止使用锁，可用原子量**。写入（查重 + 分配编号）也不用 Mutex / RwLock，只用原子量做无锁结构（例如开放寻址哈希表，槽位 AtomicU32 / AtomicU64 CAS 占位；数据放只追加、不搬家的分块数组，块指针 AtomicPtr 发布、长度原子计数）；读不加锁。扩容、同时驻留同一类型时谁的编号胜出、内存序由 6e0c4d 改方案后补进这里。unsafe 只在这一个文件。
+   - 并发：用户 12-15：**禁止使用锁，可用原子量**。写入（查重 + 分配编号）也不用 Mutex / RwLock，只用原子量做无锁结构（例如开放寻址哈希表，槽位 AtomicU32 / AtomicU64 CAS 占位；数据放只追加、不搬家的分块数组，块指针 AtomicPtr 发布、长度原子计数）；读不加锁。unsafe 只在这一个文件。细节（6e0c4d 12-15）：
+     - 分块数组（存数据，下标即编号）：目录定长 `[AtomicPtr<Chunk>; 32]`，第 k 块容量 1024<<k，目录不扩容、块不搬家，`&T` 一直有效；编号 `len.fetch_add(1, Relaxed)`；块按需 CAS(null → 新块, AcqRel) 建，输的一方释放自己那块；每槽 `{ ready: AtomicBool, data }`，先写数据再 `ready.store(Release)`，析构只析构 ready 的槽。
+     - 开放寻址哈希表（查重）：槽是 `AtomicU64`（高 32 位哈希标签，低 32 位编号 + 1，0 为空），线性探测，FxHash。驻留：只读探测（Acquire）命中即返回；未命中先在数组分配编号 i 并写数据，再对空槽 CAS(0 → tag|i+1)（成功 Release、失败 Acquire）。
+     - 同时驻留同一类型：先 CAS 占住空槽的一方胜出；另一方 CAS 失败后比结构，相同就改用胜者编号，自己那一槽作废（数据留在数组里，析构照常释放），不同就继续探测。
+     - 内存序：写数据 → 槽 CAS Release，探测读 Acquire；块指针读 Acquire；编号分配 Relaxed；句柄跨线程靠 Exec 的 join 建立先后，同 ValueId。编号受调度影响不确定，所以句柄不实现 Ord。
+     - 泛型 `Interner<T>`，Type / Attribute / Sym 共用；Sym 的 `Box<str>` 经全局分配器（其内部不归我们管）。
+     - 扩容（**待用户二选一**）：A. 协作迁移：超过负载 1/2 时 CAS 挂上两倍大的新表，旧表逐槽冻结（空槽 CAS(0 → FROZEN)，有项的按原编号搬进新表），按 4096 槽一段 fetch_add 领段，想驻留的线程都先帮忙；新表等旧表全部搬完才接受新驻留，编号不变；收尾时晚到的线程要原子自旋等最后几段。B. 不扩容：初始表 2^24 槽（128 MB 虚拟地址、alloc_zeroed 懒分配），超限直接报错（一次编译通常不到 1 万个类型，2^20 槽已可容 50 万）。
    - 预置常用类型到固定编号：`Ty::NONE`=0（op 结构体 `Default` 照旧能用）、`I1 / I8 / I16 / I32 / I64 / INDEX / F16 / BF16 / F32 / F64`。
    - 接口：`ctx.ty(TypeData) -> Ty`（驻留）、`ctx.ty_data(Ty) -> &TypeData`（查）；`SsaCfg` 转调同名方法，pass 不用多传参数。
 3. 数据：现在的 `Type<'a>` 改名 `TypeData`，子类型存 `Ty`、字符串存 `Sym`，不再有 `'a`；Attribute 同理（`AttrData`，T43 之后）。
