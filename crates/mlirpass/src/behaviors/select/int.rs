@@ -235,18 +235,9 @@ fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
 
 /// 乘法 `mul` 只被一个 add / sub 用、合成乘加时给出那个 add / sub。`same_block` 只在乘法那边决定留不留时要：留下之后
 /// 中间拆块的 op（riscv 的分支式 select）可能把 add 挪到别的块，这时 add 照样要合成，不然乘法没人转
-fn fused_mul<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
-    use crate::consts::ConstQuery;
+fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let &[res] = ssa.op(mul).results() else { return None };
-    // 乘常量能拆成一条移位加减的（3、5、9、2^k …）不合成乘加 / 乘减：乘法自己拆（Isel::mul_imm），再普通加减，不占乘法单元
-    // （同 LLVM AArch64：decomposeMulByConstant 在 madd / msub 合成之前）。op_sdiv_const 的 `x % 3` = x - q·3 原来选成
-    // `msub`，与两个 smulh 抢同一条乘法流水线（A510），每元素 3 个乘法 op 对 LLVM 的 2 个
-    if let Some(m) = ssa.op(mul).get::<llvm::MulOp>()
-        && [m.lhs, m.rhs].iter().any(|&v| ssa.const_u64(v).is_some_and(|c| E::mul_imm_cheap(c as i64)))
-    {
-        return None;
-    }
     let [u] = ssa.value(res).uses() else { return None };
     let user = ssa.op(u.op);
     if same_block && user.parent_block() != ssa.op(mul).parent_block() {
@@ -454,7 +445,7 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     let (v, d, x, y) = cand.iter().find_map(|&v| {
         let d = rw.ssa().value(v).defining_op()?;
         let m = rw.ssa().op(d).get::<llvm::MulOp>()?;
-        (fused_mul::<E>(rw, d, false) == Some(op)).then_some((v, d, m.lhs, m.rhs))
+        (fused_mul(rw, d, false) == Some(op)).then_some((v, d, m.lhs, m.rhs))
     })?;
     let other = if v == rhs { lhs } else { rhs };
     let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return Some(false) };
@@ -924,7 +915,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
         if let [u] = e.rw().ssa().value(res).uses()
             && let user = u.op
             && e.rw().ssa().op(user).is::<llvm::MulOp>()
-            && fused_mul::<E>(e.rw(), user, true).is_none()
+            && fused_mul(e.rw(), user, true).is_none()
             && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
         {
             return false;
@@ -1240,7 +1231,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     where
         'a: 's,
     {
-        if fused_mul::<E>(e.rw(), op, true).is_some() {
+        if fused_mul(e.rw(), op, true).is_some() {
             return Some(false);
         }
         let parts = mul_u32_parts(e, op)?;

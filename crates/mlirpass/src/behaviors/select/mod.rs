@@ -491,14 +491,6 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mul_imm(&mut self, _a: ValueId, _c: i64) -> Option<ValueId> {
         None
     }
-    /// 乘常量 `c` 一条移位加减就做得出（[`Self::mul_imm`] 的便宜情形）：这样的乘法不合成乘加 / 乘减（见 int.rs `fused_mul`）
-    fn mul_imm_cheap(c: i64) -> bool
-    where
-        Self: Sized,
-    {
-        let _ = c;
-        false
-    }
     /// 常量移位（0..64）
     fn shl(&mut self, a: ValueId, n: u8) -> ValueId;
     fn lshr(&mut self, a: ValueId, n: u8) -> ValueId;

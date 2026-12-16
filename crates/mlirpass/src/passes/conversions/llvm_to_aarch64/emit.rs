@@ -1214,12 +1214,6 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// 逻辑左移常量位
     /// 同 LLVM AArch64 的 `decomposeMulByConstant`：`2^k`：`lsl`；`2^k + 1`：`add x, x, x, lsl #k`；`1 - 2^k`：
     /// `sub x, x, x, lsl #k`；`2^k - 1`：`lsl` 再 `sub`（两条 1 拍的整数运算，`mul` 3 拍以上，链上更短）
-    /// [`Self::mul_imm`] 的前三种（`2^k`、`2^k + 1`、`1 - 2^k`）：一条 `lsl` / `add … lsl` / `sub … lsl`
-    fn mul_imm_cheap(c: i64) -> bool {
-        let p2 = |p: u64| p.is_power_of_two() && p.trailing_zeros() < 32;
-        (c > 1 && p2(c as u64)) || (c > 2 && p2(c as u64 - 1)) || (c < -1 && p2(1u64.wrapping_sub(c as u64)))
-    }
-
     fn mul_imm(&mut self, a: ValueId, c: i64) -> Option<ValueId> {
         let bits = u32::from(self.bits());
         let k = |p: u64| (p.is_power_of_two() && p.trailing_zeros() < bits).then(|| p.trailing_zeros() as u8);
