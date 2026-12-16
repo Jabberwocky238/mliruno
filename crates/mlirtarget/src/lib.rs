@@ -15,7 +15,7 @@ mod emit;
 mod error;
 mod jit;
 mod link;
-mod module;
+mod object_builder;
 mod object;
 mod target;
 mod unwind;
@@ -26,7 +26,7 @@ pub use emit::{Memory, OsFile, TargetEmitter};
 pub use error::TargetError;
 pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitEngine, JitFn};
 pub use link::{LinkArch, Linker, RelocValue, TlsBlock, TlsGot};
-pub use module::ObjectBuilder;
+pub use object_builder::ObjectBuilder;
 pub use object::{Binding, CallFrame, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
 pub use target::{AsmText, Module, Target};
 
