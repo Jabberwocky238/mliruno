@@ -10,5 +10,5 @@ pub struct PowiOp {
     pub rhs: ValueId,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

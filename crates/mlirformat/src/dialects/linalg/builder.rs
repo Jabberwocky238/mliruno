@@ -113,11 +113,13 @@ impl RegionBuilder {
         let b = self.block;
         let f = float(&result);
         let c = complex(&result);
+        // complex op 的结果字段存驻留句柄
+        let rh = ssa.interners().legacy_ty(&result);
         let made = match name {
-            "add" if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "sub" if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "mul" if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: result.clone(), ..Default::default() }),
-            "div" if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: result.clone(), ..Default::default() }),
+            "add" if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: rh, ..Default::default() }),
+            "sub" if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: rh, ..Default::default() }),
+            "mul" if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: rh, ..Default::default() }),
+            "div" if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: rh, ..Default::default() }),
             "add" if i1(&result) => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: result.clone(), ..Default::default() }),
             "add" if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: result.clone(), ..Default::default() }),
             "add" => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: result.clone(), ..Default::default() }),

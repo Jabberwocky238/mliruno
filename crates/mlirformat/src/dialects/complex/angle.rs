@@ -10,5 +10,5 @@ pub struct AngleOp {
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
     #[dtype(map(complex, part_type))]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

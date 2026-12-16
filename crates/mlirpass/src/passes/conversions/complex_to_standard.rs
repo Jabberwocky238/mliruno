@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Str, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate};
 use mlirformat::dialects::{complex, math};
 use mlirformat::{Exec, SsaCfg};
@@ -124,6 +124,11 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.rw.ssa().value(v).ty().clone().into_static()
     }
 
+    /// 驻留类型（complex op 的结果字段存句柄）
+    fn h(&self, t: &Type<'_>) -> Ty {
+        self.rw.ssa().interners().legacy_ty(t)
+    }
+
     fn v<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
         self.rw.create_value(t, self.at)
     }
@@ -139,17 +144,18 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn re(&mut self, c: ValueId) -> ValueId {
-        let real = self.ety.clone();
+        let real = self.h(&self.ety);
         self.v(&complex::ReOp { complex: c, real, ..Default::default() })
     }
 
     fn im(&mut self, c: ValueId) -> ValueId {
-        let imaginary = self.ety.clone();
+        let imaginary = self.h(&self.ety);
         self.v(&complex::ImOp { complex: c, imaginary, ..Default::default() })
     }
 
     fn create(&mut self, ty: &Type<'static>, real: ValueId, imaginary: ValueId) -> ValueId {
-        self.v(&complex::CreateOp { real, imaginary, complex: ty.clone(), ..Default::default() })
+        let complex = self.h(ty);
+        self.v(&complex::CreateOp { real, imaginary, complex, ..Default::default() })
     }
 
     fn cst_ap(&mut self, x: ApFloat) -> ValueId {
@@ -295,16 +301,18 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     // complex 的 op（之后接着转换）
 
     fn c_abs(&mut self, c: ValueId, fm: &Fm) -> ValueId {
-        let result = self.ety.clone();
+        let result = self.h(&self.ety);
         self.v(&complex::AbsOp { complex: c, fastmath: fm.0.clone(), result, ..Default::default() })
     }
 
     fn c_mul(&mut self, ty: &Type<'static>, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
-        self.v(&complex::MulOp { lhs, rhs, fastmath: fm.0.clone(), result: ty.clone(), ..Default::default() })
+        let result = self.h(ty);
+        self.v(&complex::MulOp { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
     }
 
     fn c_add(&mut self, ty: &Type<'static>, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {
-        self.v(&complex::AddOp { lhs, rhs, fastmath: fm.0.clone(), result: ty.clone(), ..Default::default() })
+        let result = self.h(ty);
+        self.v(&complex::AddOp { lhs, rhs, fastmath: fm.0.clone(), result, ..Default::default() })
     }
 
     /// 绝对值 `|re + i·im|`，或它的平方根、平方根的倒数（上游 `computeAbs`）
@@ -369,21 +377,24 @@ impl<'a> Rule<'a> for Atan2 {
     type Root = complex::Atan2Op;
 
     fn rewrite(&self, r: &complex::Atan2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = r.result.clone();
+        let ty = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let (lhs, rhs) = (r.lhs, r.rhs);
         let rhs_sq = e.c_mul(&ty, rhs, rhs, &fm);
         let lhs_sq = e.c_mul(&ty, lhs, lhs, &fm);
         let sum = e.c_add(&ty, rhs_sq, lhs_sq, &fm);
-        let sqrt = e.v(&complex::SqrtOp { complex: sum, fastmath: fm.0.clone(), result: ty.clone(), ..Default::default() });
+        let res_ty = e.h(&ty);
+        let sqrt = e.v(&complex::SqrtOp { complex: sum, fastmath: fm.0.clone(), result: res_ty, ..Default::default() });
         let zero = e.cst(0.0);
         let one = e.cst(1.0);
         let i = e.create(&ty, zero, one);
         let i_lhs = e.c_mul(&ty, i, lhs, &fm);
         let rhs_plus = e.c_add(&ty, rhs, i_lhs, &fm);
-        let div = e.v(&complex::DivOp { lhs: rhs_plus, rhs: sqrt, fastmath: fm.0.clone(), result: ty.clone(), ..Default::default() });
-        let log = e.v(&complex::LogOp { complex: div, fastmath: fm.0.clone(), result: ty.clone(), ..Default::default() });
+        let res_ty = e.h(&ty);
+        let div = e.v(&complex::DivOp { lhs: rhs_plus, rhs: sqrt, fastmath: fm.0.clone(), result: res_ty, ..Default::default() });
+        let res_ty = e.h(&ty);
+        let log = e.v(&complex::LogOp { complex: div, fastmath: fm.0.clone(), result: res_ty, ..Default::default() });
         let neg_one = e.cst(-1.0);
         let neg_i = e.create(&ty, zero, neg_one);
         let res = e.c_mul(&ty, neg_i, log, &fm);
@@ -691,7 +702,7 @@ impl<'a> Rule<'a> for Expm1 {
     type Root = complex::Expm1Op;
 
     fn rewrite(&self, r: &complex::Expm1Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = r.result.clone();
+        let ty = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let real = e.re(r.complex);
@@ -867,7 +878,7 @@ impl<'a> Rule<'a> for Sqrt {
     type Root = complex::SqrtOp;
 
     fn rewrite(&self, r: &complex::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = r.result.clone();
+        let ty = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let fm = Fm::of(&r.fastmath);
         let none = Fm::default();
@@ -1091,13 +1102,14 @@ impl<'a> Rule<'a> for Powi {
     type Root = complex::PowiOp;
 
     fn rewrite(&self, r: &complex::PowiOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = r.result.clone();
+        let ty = rw.ssa().interners().legacy_type(r.result).clone();
         let Some(mut e) = Emit::new(rw, op, &ty) else { return false };
         let out = e.ety.clone();
         let exponent = e.v(&arith::SIToFP { input: r.rhs, out, ..Default::default() });
         let zero = e.cst(0.0);
         let complex_exponent = e.create(&ty, exponent, zero);
-        let res = e.v(&complex::PowOp { lhs: r.lhs, rhs: complex_exponent, fastmath: r.fastmath.clone(), result: ty.clone(), ..Default::default() });
+        let res_ty = e.h(&ty);
+        let res = e.v(&complex::PowOp { lhs: r.lhs, rhs: complex_exponent, fastmath: r.fastmath.clone(), result: res_ty, ..Default::default() });
         e.done(res)
     }
 }

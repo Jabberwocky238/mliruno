@@ -1,7 +1,7 @@
 //! complex 方言。注册哪些 op 由使用者负责：`ComplexDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, IntoStatic, Type, ValueId};
+use mlircontext::{Attribute, IntoStatic, Ty, Type, ValueId};
 
 use crate::mlir;
 #[allow(unused_imports)]

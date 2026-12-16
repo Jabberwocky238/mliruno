@@ -9,5 +9,5 @@ pub struct NegOp {
     pub complex: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

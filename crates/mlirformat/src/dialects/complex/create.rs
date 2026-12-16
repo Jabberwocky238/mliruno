@@ -9,5 +9,5 @@ pub struct CreateOp {
     #[dtype(map(complex, part_type))]
     pub real: ValueId,
     pub imaginary: ValueId,
-    pub complex: Type<'static>,
+    pub complex: Ty,
 }

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct BitcastOp {
     pub operand: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

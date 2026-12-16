@@ -43,7 +43,8 @@ impl<'a> Rule<'a> for FoldComponentNegRe {
 
     fn rewrite(&self, r: &complex::ReOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((a, _)) = neg_of_create(rw, r.complex) else { return false };
-        replace_with_negf(rw, op, a, &r.real)
+        let ty = rw.ssa().interners().legacy_type(r.real).clone();
+        replace_with_negf(rw, op, a, &ty)
     }
 }
 
@@ -55,7 +56,8 @@ impl<'a> Rule<'a> for FoldComponentNegIm {
 
     fn rewrite(&self, r: &complex::ImOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, b)) = neg_of_create(rw, r.complex) else { return false };
-        replace_with_negf(rw, op, b, &r.imaginary)
+        let ty = rw.ssa().interners().legacy_type(r.imaginary).clone();
+        replace_with_negf(rw, op, b, &ty)
     }
 }
 
@@ -70,11 +72,12 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
         let ssa = rw.ssa();
         let Some(d) = ssa.value(r.operand).defining_op() else { return false };
         let n = if let Some(inner) = ssa.op(d).get::<complex::BitcastOp>() {
-            if matches!(r.result, Type::Complex(_)) || matches!(ssa.value(inner.operand).ty(), Type::Complex(_)) {
+            let result = ssa.interners().legacy_type(r.result).clone();
+            if matches!(result, Type::Complex(_)) || matches!(ssa.value(inner.operand).ty(), Type::Complex(_)) {
                 rw.create(
                     &complex::BitcastOp {
                         operand: inner.operand,
-                        result: r.result.clone(),
+                        result: r.result,
                         ..Default::default()
                     },
                     op,
@@ -83,7 +86,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
                 rw.create(
                     &arith::Bitcast {
                         input: inner.operand,
-                        out: r.result.clone(),
+                        out: result,
                         ..Default::default()
                     },
                     op,
@@ -93,7 +96,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
             rw.create(
                 &complex::BitcastOp {
                     operand: inner.input,
-                    result: r.result.clone(),
+                    result: r.result,
                     ..Default::default()
                 },
                 op,
@@ -118,10 +121,11 @@ impl<'a> Rule<'a> for MergeArithBitcast {
         let Some(inner) = ssa.value(r.input).defining_op().and_then(|d| ssa.op(d).get::<complex::BitcastOp>()) else {
             return false;
         };
+        let result = ssa.interners().legacy_ty(&r.out);
         let n = rw.create(
             &complex::BitcastOp {
                 operand: inner.operand,
-                result: r.out.clone(),
+                result,
                 ..Default::default()
             },
             op,

@@ -10,5 +10,5 @@ pub struct ReOp {
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
     #[dtype(map(complex, part_type))]
-    pub real: Type<'static>,
+    pub real: Ty,
 }

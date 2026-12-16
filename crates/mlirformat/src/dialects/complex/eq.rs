@@ -9,5 +9,5 @@ pub struct EqualOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[dtype(is = i1)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
