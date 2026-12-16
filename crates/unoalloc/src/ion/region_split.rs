@@ -588,11 +588,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.ctx.scratch_bundle = scratch;
     }
 
-    /// 被调用者保存寄存器整体改名成空着的调用者保存寄存器（LLVM 的 CSRCost：首次用被调用者保存寄存器要在序言 / 尾声存取）：
-    /// 分配某段时调用者保存寄存器恰好都占着，它就落进被调用者保存寄存器；之后别的段被驱逐 / 拆开，调用者保存寄存器在它的
-    /// 范围上空了也不会回头。对每个用到的被调用者保存寄存器 P，找一个在 P 上所有段的整个范围里都空着的调用者保存寄存器 T
-    /// （调用破坏已记在 T 的冲突表里，跨调用的段自然挪不过去），把它们一起改到 T：彼此之间、与别的寄存器之间的拷贝关系
-    /// 都不变，只是 P 不再要保存。P 上有固定保留（指令直接用到 P）就不动。sext_zext：环里没有调用，却存取 7 个 d8–d15
+    /// 腾空被调用者保存寄存器（LLVM 的 CSRCost：首次用被调用者保存寄存器要在序言 / 尾声存取）：分配某段时调用者保存寄存器
+    /// 恰好都占着，它就落进被调用者保存寄存器；之后别的段被驱逐 / 拆开，调用者保存寄存器空了也不会回头。对每个用到的被调用者
+    /// 保存寄存器 P（段少的先试），把 P 上的段按 spillset 分组，每组整体改名到一个在组内各段整个范围里都空着、满足 Limit 的
+    /// 寄存器：调用者保存的，或别的已经在用（本来就要保存）的被调用者保存的；组内整体改名，拷贝关系不变。所有组都挪走 P 才
+    /// 腾空，否则全部退回。调用破坏已记在冲突表里，跨调用的段挪不到调用者保存寄存器。P 上有固定保留或别的寄存器的单元就不动。
+    /// sext_zext：环里没有调用、向量值最多同时活 27 个，却存取 7 个 d8–d15（至多需要 3 个）；整个 P 一起改名（613c07a50）时
+    /// P 上总有一段跨过压力峰值，一次都挪不动
     pub(crate) fn vacate_callee_saved(&mut self) {
         let mut on: Vec<Vec<LiveBundleIndex>> = vec![Vec::new(); self.ctx.pregs.len()];
         for b in (0..self.ctx.bundles.len()).map(LiveBundleIndex::new) {
@@ -604,66 +606,96 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         }
         let mut scratch = core::mem::take(&mut self.ctx.scratch_bundle);
         for class in [RegClass::Int, RegClass::Float, RegClass::Vector] {
-            let callee: SmallVec<[PReg; 32]> = self.env.non_preferred(class).into_iter().collect();
+            let mut callee: SmallVec<[PReg; 32]> = self.env.non_preferred(class).into_iter().collect();
             let caller: SmallVec<[PReg; 32]> = self.env.preferred(class).into_iter().collect();
-            for p in callee {
+            callee.sort_by_key(|p| on[p.index()].iter().map(|&b| self.ctx.bundles[b].ranges.len()).sum::<usize>());
+            for &p in &callee {
                 let bs = core::mem::take(&mut on[p.index()]);
                 if bs.is_empty() {
                     continue;
                 }
-                // P 上只有这些段（没有固定保留）
+                // P 上只有这些段（没有固定保留，没有别的寄存器的单元）
                 let held = self.ctx.pregs[p.index()].allocations.btree.values().filter(|lr| lr.is_valid()).count();
                 let total: usize = bs.iter().map(|&b| self.ctx.bundles[b].ranges.len()).sum();
                 if held != total || self.ctx.pregs[p.index()].allocations.btree.values().any(|lr| !lr.is_valid()) {
                     on[p.index()] = bs;
                     continue;
                 }
-                let reqs: SmallVec<[Option<usize>; 8]> = bs
-                    .iter()
-                    .map(|&b| match self.compute_requirement(b) {
-                        Ok(crate::ion::requirement::Requirement::Any | crate::ion::requirement::Requirement::Register) => Some(usize::MAX),
-                        Ok(crate::ion::requirement::Requirement::Limit(l)) => Some(l),
-                        _ => None,
-                    })
-                    .collect();
-                if reqs.iter().any(|r| r.is_none()) {
+                // 按 spillset 分组，各组的 Limit
+                let mut groups: SmallVec<[(u32, SmallVec<[LiveBundleIndex; 4]>, usize); 8]> = SmallVec::new();
+                let mut bad = false;
+                for &b in &bs {
+                    let lim = match self.compute_requirement(b) {
+                        Ok(crate::ion::requirement::Requirement::Any | crate::ion::requirement::Requirement::Register) => usize::MAX,
+                        Ok(crate::ion::requirement::Requirement::Limit(l)) => l,
+                        _ => {
+                            bad = true;
+                            break;
+                        }
+                    };
+                    let ss = self.ctx.bundles[b].spillset.index() as u32;
+                    match groups.iter_mut().find(|g| g.0 == ss) {
+                        Some(g) => {
+                            g.1.push(b);
+                            g.2 = g.2.min(lim);
+                        }
+                        None => groups.push((ss, smallvec::smallvec![b], lim)),
+                    }
+                }
+                if bad {
                     on[p.index()] = bs;
                     continue;
                 }
-                let limit = reqs.iter().map(|r| r.unwrap()).min().unwrap_or(usize::MAX);
+                // 候选：调用者保存的，再是别的已在用的被调用者保存的
+                let cands: SmallVec<[PReg; 64]> = caller
+                    .iter()
+                    .copied()
+                    .chain(callee.iter().copied().filter(|&q| q != p && !on[q.index()].is_empty()))
+                    .collect();
                 for &b in &bs {
                     self.unassign_bundle(b);
                 }
-                let mut done = None;
-                for &t in caller.iter().filter(|t| t.hw_enc() < limit) {
-                    let mut placed = 0;
-                    for &b in &bs {
-                        if matches!(self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(t.index()), None, &mut scratch), super::process::AllocRegResult::Allocated(_)) {
-                            placed += 1;
-                        } else {
+                let mut placed: SmallVec<[(usize, PReg); 8]> = SmallVec::new();
+                for (gi, g) in groups.iter().enumerate() {
+                    let mut got = None;
+                    for &t in cands.iter().filter(|t| t.hw_enc() < g.2) {
+                        let mut k = 0;
+                        for &b in &g.1 {
+                            if matches!(self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(t.index()), None, &mut scratch), super::process::AllocRegResult::Allocated(_)) {
+                                k += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        if k == g.1.len() {
+                            got = Some(t);
                             break;
                         }
+                        for &b in &g.1[..k] {
+                            self.unassign_bundle(b);
+                        }
                     }
-                    if placed == bs.len() {
-                        done = Some(t);
-                        break;
-                    }
-                    for &b in &bs[..placed] {
-                        self.unassign_bundle(b);
+                    match got {
+                        Some(t) => placed.push((gi, t)),
+                        None => break,
                     }
                 }
-                match done {
-                    Some(t) => {
-                        trace!("vacate callee-saved {:?} -> {:?}", p, t);
-                        on[t.index()].extend(bs);
+                if placed.len() == groups.len() {
+                    trace!("vacate callee-saved {:?}: {:?}", p, placed);
+                    for &(gi, t) in &placed {
+                        on[t.index()].extend(groups[gi].1.iter().copied());
                     }
-                    None => {
-                        for &b in &bs {
-                            let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(p.index()), None, &mut scratch);
-                            debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
+                } else {
+                    for &(gi, _) in &placed {
+                        for &b in &groups[gi].1 {
+                            self.unassign_bundle(b);
                         }
-                        on[p.index()] = bs;
                     }
+                    for &b in &bs {
+                        let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(p.index()), None, &mut scratch);
+                        debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
+                    }
+                    on[p.index()] = bs;
                 }
             }
         }
