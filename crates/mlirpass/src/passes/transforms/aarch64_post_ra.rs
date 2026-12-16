@@ -144,7 +144,7 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
                 // 低地址的在前
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + sz { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
                 if fits(k, sz) {
-                    let p = put(ssa, dialects, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k }, o1);
+                    let p = dialects.create_op(ssa, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k }, mlirformat::At::Before(o1));
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -164,7 +164,7 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
             {
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + 16 { (f1, f2, o1, o2, *k1) } else { (f2, f1, o2, o1, *k2) };
                 if mlirformat::PairOff::<16>::fits(k) {
-                    let p = put(ssa, dialects, &aarch64::LdpQ { rn: l1.rn, offset: mlirformat::PairOff::<16>(k), rt: lo.into(), rt2: hi.into(), ..Default::default() }, o1);
+                    let p = dialects.create_op(ssa, &aarch64::LdpQ { rn: l1.rn, offset: mlirformat::PairOff::<16>(k), rt: lo.into(), rt2: hi.into(), ..Default::default() }, mlirformat::At::Before(o1));
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -188,7 +188,7 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
             {
                 let (lo, hi, k) = if *k2 == k1 + sz { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
                 if fits(k, sz) {
-                    put(ssa, dialects, &aarch64::Stp { rt: lo, rt2: hi, wide: sz == 8, rn: s1.rn, offset: k }, o1);
+                    dialects.create_op(ssa, &aarch64::Stp { rt: lo, rt2: hi, wide: sz == 8, rn: s1.rn, offset: k }, mlirformat::At::Before(o1));
                     ssa.op_mut(o1).erase();
                     ssa.op_mut(o2).erase();
                     i += 2;
@@ -335,16 +335,16 @@ fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, 
                 .collect();
             let Some(moved) = moved else { continue };
             let p = match &head {
-                Load::One(l) => put(ssa, dialects, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k }, o),
-                Load::Pair(q) => put(ssa, dialects, &aarch64::LdpQPost { rn, offset: mlirformat::PairOff::<16>(k), rt: q.rt, rt2: q.rt2, wb: wb.into(), ..Default::default() }, o),
+                Load::One(l) => dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k }, mlirformat::At::Before(o)),
+                Load::Pair(q) => dialects.create_op(ssa, &aarch64::LdpQPost { rn, offset: mlirformat::PairOff::<16>(k), rt: q.rt, rt2: q.rt2, wb: wb.into(), ..Default::default() }, mlirformat::At::Before(o)),
             };
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
             let n1 = *news.last().unwrap_or(&r1);
             // 新建再换掉（不用就地改：改失败时旧的还读改过的寄存器，会悄悄读错）
             for (m, lm, t) in moved {
                 let q = match lm {
-                    Load::One(l) => put(ssa, dialects, &Ldr { rn: n1, offset: Lo12::Imm(t), ..l }, m),
-                    Load::Pair(x) => put(ssa, dialects, &LdpQ { rn: n1, offset: mlirformat::PairOff::<16>(t), ..x }, m),
+                    Load::One(l) => dialects.create_op(ssa, &Ldr { rn: n1, offset: Lo12::Imm(t), ..l }, mlirformat::At::Before(m)),
+                    Load::Pair(x) => dialects.create_op(ssa, &LdpQ { rn: n1, offset: mlirformat::PairOff::<16>(t), ..x }, mlirformat::At::Before(m)),
                 };
                 let (olds, newr) = (ssa.op(m).results().to_vec(), ssa.op(q).results().to_vec());
                 for (x, y) in olds.into_iter().zip(newr) {
@@ -362,16 +362,6 @@ fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, 
             ssa.op_mut(a).erase();
         }
     }
-}
-
-/// 在 `before` 前插 op `t`
-fn put<'a, T: mlircontext::Op<'a>>(ssa: &mut SsaCfg<'a>, dialects: &mlirformat::Dialects, t: &T, before: OpId) -> OpId {
-    let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
-    let mut st = t.state();
-    st.kind = dialects.kind_of(&name);
-    let op = ssa.create(name, st);
-    ssa.op_mut(op).insert(mlirformat::At::Before(before));
-    op
 }
 
 /// 只写低几个字节、其余位清零的浮点 / SIMD 寄存器类型的字节数（`b` / `h` / `s` / `d`；`q` 与通用寄存器为 `None`）

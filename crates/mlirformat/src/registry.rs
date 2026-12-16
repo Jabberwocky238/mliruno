@@ -667,6 +667,16 @@ impl Dialects {
     }
 
     /// 完整 op 名（`dialect.op`）的编号
+    /// 在 `at` 处新建 op `t`（登记的 op 编号按名字查好），返回它。不经 `Rewriter` 改 IR 的 pass（分配后的机器方言 pass 等）建 op 用
+    pub fn create_op<'a, T: Op<'a>>(&self, ssa: &mut SsaCfg<'a>, t: &T, at: crate::At) -> OpId {
+        let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
+        let mut st = t.state();
+        st.kind = self.kind_of(&name);
+        let op = ssa.create(name, st);
+        ssa.op_mut(op).insert(at);
+        op
+    }
+
     pub fn kind_of(&self, name: &str) -> Option<u32> {
         let (d, n) = split(name)?;
         // 键的 `'static` 借用缩短成查询名字的生命周期（协变），查找时不分配

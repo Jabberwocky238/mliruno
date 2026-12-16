@@ -333,7 +333,7 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
                     continue;
                 }
                 let rd = ssa.op(s).get::<SubImm>().map(|x| x.rd).unwrap_or_default();
-                let n = put(ssa, dialects, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, c);
+                let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, mlirformat::At::Before(c));
                 let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
                 let cf = ssa.op(c).result(1);
                 ssa.value_mut(sv).replace_all_uses(v);
@@ -363,7 +363,7 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
                 c
             };
             let rd = ssa.op(s).get::<SubImm>().map(|x| x.rd).unwrap_or_default();
-            let n = put(ssa, dialects, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, at);
+            let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, mlirformat::At::Before(at));
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             let (sv, cf) = (ssa.op(s).result(0), ssa.op(c).result(1));
             ssa.value_mut(sv).replace_all_uses(v);
@@ -422,7 +422,7 @@ fn tst_and(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialec
                 continue;
             }
             let and_op = ssa.value(r).defining_op();
-            let n = put(ssa, dialects, &AndsImm { rn: a.rn, rd, imm: a.imm }, c);
+            let n = dialects.create_op(ssa, &AndsImm { rn: a.rn, rd, imm: a.imm }, mlirformat::At::Before(c));
             let f = ssa.op(n).result(1);
             ssa.value_mut(flags).replace_all_uses(f);
             ssa.op_mut(c).erase();
@@ -485,9 +485,9 @@ fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
                 continue;
             }
             let n = if sub {
-                put(ssa, dialects, &SubsImm { rn: a, rd, imm12: k, lsl12: false }, c)
+                dialects.create_op(ssa, &SubsImm { rn: a, rd, imm12: k, lsl12: false }, mlirformat::At::Before(c))
             } else {
-                put(ssa, dialects, &AddsImm { rn: a, rd, imm12: k, lsl12: false }, c)
+                dialects.create_op(ssa, &AddsImm { rn: a, rd, imm12: k, lsl12: false }, mlirformat::At::Before(c))
             };
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             ssa.value_mut(r).replace_all_uses(v);
@@ -606,19 +606,19 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             let p = match kind {
                 0 => {
                     let l = ssa.op(o).get::<a64::Ldr>().unwrap_or_default();
-                    put(ssa, dialects, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k }, o)
+                    dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k }, mlirformat::At::Before(o))
                 }
                 1 => {
                     let l = ssa.op(o).get::<a64::Ldrb>().unwrap_or_default();
-                    put(ssa, dialects, &a64::LdrbPost { rt: l.rt, rn: base, wb, offset: k }, o)
+                    dialects.create_op(ssa, &a64::LdrbPost { rt: l.rt, rn: base, wb, offset: k }, mlirformat::At::Before(o))
                 }
                 2 => {
                     let l = ssa.op(o).get::<a64::Ldrh>().unwrap_or_default();
-                    put(ssa, dialects, &a64::LdrhPost { rt: l.rt, rn: base, wb, offset: k }, o)
+                    dialects.create_op(ssa, &a64::LdrhPost { rt: l.rt, rn: base, wb, offset: k }, mlirformat::At::Before(o))
                 }
                 _ => {
                     let s = ssa.op(o).get::<a64::Str>().unwrap_or_default();
-                    put(ssa, dialects, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k }, o)
+                    dialects.create_op(ssa, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k }, mlirformat::At::Before(o))
                 }
             };
             // 取数：结果依次是读出的值、回写的基址；存数只有回写的基址
@@ -647,9 +647,9 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
                     let d = k2 - k;
                     let rd = Gpr { wide: true, num: None };
                     let n = if d >= 0 {
-                        put(ssa, dialects, &AddImm { rn: wbv, rd, imm: Lo12::Imm(d), lsl12: false }, u)
+                        dialects.create_op(ssa, &AddImm { rn: wbv, rd, imm: Lo12::Imm(d), lsl12: false }, mlirformat::At::Before(u))
                     } else {
-                        put(ssa, dialects, &a64::SubImm { rn: wbv, rd, imm12: (-d) as u16, lsl12: false }, u)
+                        dialects.create_op(ssa, &a64::SubImm { rn: wbv, rd, imm12: (-d) as u16, lsl12: false }, mlirformat::At::Before(u))
                     };
                     let (old, new) = (ssa.op(u).result(0), ssa.op(n).result(0));
                     ssa.value_mut(old).replace_all_uses(new);
@@ -788,7 +788,7 @@ fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat
                 && let Some((sp, d)) = frame(ssa, l.rn)
                 && fits(d + k, bytes(kind_of(l.rt)))
             {
-                let n = put(ssa, dialects, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, o);
+                let n = dialects.create_op(ssa, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, mlirformat::At::Before(o));
                 let (old, new) = (ssa.op(o).result(0), ssa.op(n).result(0));
                 ssa.value_mut(old).replace_all_uses(new);
                 ssa.op_mut(o).erase();
@@ -797,7 +797,7 @@ fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat
                 && let Some((sp, d)) = frame(ssa, s.rn)
                 && fits(d + k, bytes(s.kind))
             {
-                put(ssa, dialects, &Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, o);
+                dialects.create_op(ssa, &Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, mlirformat::At::Before(o));
                 ssa.op_mut(o).erase();
             }
         }
@@ -862,7 +862,7 @@ fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             let (o1, o2) = (ops[i], ops[j]);
             let rn = ssa.op(o1).get::<a64::Ldr>().map(|l| l.rn).unwrap_or_default();
             let g = Gpr { wide, num: None };
-            let p = put(ssa, dialects, &a64::Ldp { rn, rt: g, rt2: g, offset: k }, o1);
+            let p = dialects.create_op(ssa, &a64::Ldp { rn, rt: g, rt2: g, offset: k }, mlirformat::At::Before(o1));
             let (lo, hi) = if k1 < k2 { (o1, o2) } else { (o2, o1) };
             let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
             let (a, c) = (ssa.op(lo).result(0), ssa.op(hi).result(0));
@@ -874,15 +874,6 @@ fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             used[j] = true;
         }
     }
-}
-
-fn put<'a, T: mlircontext::Op<'a>>(ssa: &mut SsaCfg<'a>, dialects: &mlirformat::Dialects, t: &T, before: OpId) -> OpId {
-    let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
-    let mut st = t.state();
-    st.kind = dialects.kind_of(&name);
-    let op = ssa.create(name, st);
-    ssa.op_mut(op).insert(mlirformat::At::Before(before));
-    op
 }
 
 /// 比较 `o` 与前面的 `p` 一样（同名、同属性、操作数同值），`o` 的数值结果（`cmp` 即 `subs zr, …` 丢弃的差）没人用
@@ -1013,7 +1004,7 @@ fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Di
             _ => continue,
         };
         let cond = if on_zero { s.cond.0 } else { s.cond.0 ^ 1 };
-        put(ssa, dialects, &BCond { flags, cond: Cond(cond), dest, dest_args, fall, fall_args, attrs }, t);
+        dialects.create_op(ssa, &BCond { flags, cond: Cond(cond), dest, dest_args, fall, fall_args, attrs }, mlirformat::At::Before(t));
         ssa.op_mut(t).erase();
         if !ssa.value(rt).has_uses()
             && let Some(d) = ssa.value(rt).defining_op()
@@ -1082,19 +1073,19 @@ fn cset_retest(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Di
                 let op = ssa.op(u);
                 let n = if let Some(x) = op.get::<BCond>() {
                     let cond = map(x.cond.0);
-                    put(ssa, dialects, &BCond { flags: f, cond, ..x }, u)
+                    dialects.create_op(ssa, &BCond { flags: f, cond, ..x }, mlirformat::At::Before(u))
                 } else if let Some(x) = op.get::<Csel>() {
                     let cond = map(x.cond.0);
-                    put(ssa, dialects, &Csel { flags: f, cond, ..x }, u)
+                    dialects.create_op(ssa, &Csel { flags: f, cond, ..x }, mlirformat::At::Before(u))
                 } else if let Some(x) = op.get::<Csinc>() {
                     let cond = map(x.cond.0);
-                    put(ssa, dialects, &Csinc { flags: f, cond, ..x }, u)
+                    dialects.create_op(ssa, &Csinc { flags: f, cond, ..x }, mlirformat::At::Before(u))
                 } else if let Some(x) = op.get::<Csinv>() {
                     let cond = map(x.cond.0);
-                    put(ssa, dialects, &Csinv { flags: f, cond, ..x }, u)
+                    dialects.create_op(ssa, &Csinv { flags: f, cond, ..x }, mlirformat::At::Before(u))
                 } else if let Some(x) = op.get::<Csneg>() {
                     let cond = map(x.cond.0);
-                    put(ssa, dialects, &Csneg { flags: f, cond, ..x }, u)
+                    dialects.create_op(ssa, &Csneg { flags: f, cond, ..x }, mlirformat::At::Before(u))
                 } else {
                     continue;
                 };
@@ -1140,7 +1131,7 @@ fn csel_inc_to_csinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
             } else {
                 continue;
             };
-            let n = put(ssa, dialects, &Csinc { rn: x, rm: x, flags: s.flags, rd: s.rd, cond: Cond(cond), ..Default::default() }, o);
+            let n = dialects.create_op(ssa, &Csinc { rn: x, rm: x, flags: s.flags, rd: s.rd, cond: Cond(cond), ..Default::default() }, mlirformat::At::Before(o));
             let (old, new) = (ssa.op(o).result(0), ssa.op(n).result(0));
             ssa.value_mut(old).replace_all_uses(new);
             ssa.op_mut(o).erase();
@@ -1189,7 +1180,7 @@ fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirforma
             } else {
                 continue;
             };
-            let n = put(ssa, dialects, &Csinc { rn: x, rm: x, flags: s.flags, rd: add.rd, cond: s.cond, ..Default::default() }, at);
+            let n = dialects.create_op(ssa, &Csinc { rn: x, rm: x, flags: s.flags, rd: add.rd, cond: s.cond, ..Default::default() }, mlirformat::At::Before(at));
             let r = ssa.op(n).result(0);
             let old = ssa.op(a).result(0);
             ssa.value_mut(old).replace_all_uses(r);
@@ -1339,18 +1330,18 @@ fn ccmp_chain(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
         let nzcv = mlirformat::UImm(make_true(k2));
         let cond = Cond(k1 ^ 1);
         let ccmp = match rhs {
-            Rhs::Imm(k) if k < 32 => put(ssa, dialects, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags: c1.flags, nzcv, cond, ..Default::default() }, t),
+            Rhs::Imm(k) if k < 32 => dialects.create_op(ssa, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags: c1.flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
             Rhs::Imm(k) => {
-                let m = put(ssa, dialects, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, t);
+                let m = dialects.create_op(ssa, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, mlirformat::At::Before(t));
                 let rm = ssa.op(m).result(0);
-                put(ssa, dialects, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, t)
+                dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t))
             }
-            Rhs::Reg(rm) => put(ssa, dialects, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, t),
+            Rhs::Reg(rm) => dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
         };
         let flags = ssa.op(ccmp).result(0);
         // cbz：a == 0 时跳 ⇔ k2 成立；cbnz 反过来
         let bc = if on_zero { k2 } else { k2 ^ 1 };
-        put(ssa, dialects, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, t);
+        dialects.create_op(ssa, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, mlirformat::At::Before(t));
         let (and_op, c1_op, c2_op) = (ssa.value(rt).defining_op(), ssa.value(a.rn).defining_op(), ssa.value(a.rm).defining_op());
         ssa.op_mut(t).erase();
         for o in [and_op, c1_op, c2_op].into_iter().flatten() {
@@ -1419,7 +1410,7 @@ fn const_reg(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, k: u32, wide
         }
         None => before,
     };
-    let m = put(ssa, dialects, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, at);
+    let m = dialects.create_op(ssa, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, mlirformat::At::Before(at));
     ssa.op(m).result(0)
 }
 
@@ -1528,7 +1519,7 @@ fn ccmp_tree(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dial
         let mut flags = match head {
             Some(h) => ssa.op(h).result(1),
             None => {
-                let n = put(ssa, dialects, &SubsImm { rn: leaves[0].rn, rd: Gpr { wide: leaves[0].wide, num: Some(31) }, imm12: 0, lsl12: false }, t);
+                let n = dialects.create_op(ssa, &SubsImm { rn: leaves[0].rn, rd: Gpr { wide: leaves[0].wide, num: Some(31) }, imm12: 0, lsl12: false }, mlirformat::At::Before(t));
                 ssa.op(n).result(1)
             }
         };
@@ -1538,19 +1529,19 @@ fn ccmp_tree(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dial
             let cond = Cond(prev_k ^ 1);
             let (rn, wide) = (l.rn, l.wide);
             let n = match l.rhs {
-                Rhs::Imm(k) if k < 32 => put(ssa, dialects, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags, nzcv, cond, ..Default::default() }, t),
+                Rhs::Imm(k) if k < 32 => dialects.create_op(ssa, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
                 Rhs::Imm(k) => {
                     let rm = const_reg(ssa, dialects, k, wide, t);
-                    put(ssa, dialects, &CcmpReg { wide, rn, rm, flags, nzcv, cond, ..Default::default() }, t)
+                    dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t))
                 }
-                Rhs::Reg(rm) => put(ssa, dialects, &CcmpReg { wide, rn, rm, flags, nzcv, cond, ..Default::default() }, t),
+                Rhs::Reg(rm) => dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
             };
             flags = ssa.op(n).result(0);
             prev_k = l.k;
         }
         // cbz：与树 == 0 时跳 ⇔ 最后的 k 成立；cbnz 反过来
         let bc = if on_zero { prev_k } else { prev_k ^ 1 };
-        put(ssa, dialects, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, t);
+        dialects.create_op(ssa, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, mlirformat::At::Before(t));
         ssa.op_mut(t).erase();
         // 删与树的节点、只给树用的本块 cset 和它们的比较（链头的比较若还有别的使用者就留着）
         for v in nodes {
