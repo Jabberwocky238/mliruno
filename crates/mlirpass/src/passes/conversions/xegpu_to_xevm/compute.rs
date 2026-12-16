@@ -4,7 +4,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, vector, xegpu, xevm};
 
@@ -52,18 +52,16 @@ fn fence(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::FenceOp) -> bool {
 
 /// 元素类型的 xevm 编码（同上游 `encodePrecision`）
 fn precision(t: &Type<'_>) -> Option<&'static str> {
-    Some(match t.to_string().as_str() {
-        "bf16" => "bf16",
-        "f16" => "f16",
-        "tf32" => "tf32",
-        "ui8" => "u8",
-        "i8" | "si8" => "s8",
-        "f32" => "f32",
-        "i32" | "si32" => "s32",
-        "f8E5M2" => "bf8",
-        "f8E4M3FN" => "f8",
-        "f4E2M1FN" => "e2m1",
-        _ => return None,
+    use mlircontext::Signedness::{Signed, Signless, Unsigned};
+    Some(match t {
+        Type::Float(FloatKind::BF16) => "bf16",
+        Type::Float(FloatKind::F16) => "f16",
+        Type::Float(FloatKind::TF32) => "tf32",
+        Type::Integer { signedness: Unsigned, width: 8 } => "u8",
+        Type::Integer { signedness: Signless | Signed, width: 8 } => "s8",
+        Type::Float(FloatKind::F32) => "f32",
+        Type::Integer { signedness: Signless | Signed, width: 32 } => "s32",
+        _ => return narrow(t),
     })
 }
 
@@ -152,18 +150,18 @@ fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) ->
 
 /// 微缩放窄浮点的名字（f8E5M2 / f8E4M3FN / f4E2M1FN）
 fn narrow(t: &Type<'_>) -> Option<&'static str> {
-    Some(match t.to_string().as_str() {
-        "f8E5M2" => "bf8",
-        "f8E4M3FN" => "f8",
-        "f4E2M1FN" => "e2m1",
+    Some(match t {
+        Type::Float(FloatKind::F8E5M2) => "bf8",
+        Type::Float(FloatKind::F8E4M3FN) => "f8",
+        Type::Float(FloatKind::F4E2M1FN) => "e2m1",
         _ => return None,
     })
 }
 
 fn half(t: &Type<'_>) -> Option<&'static str> {
-    match t.to_string().as_str() {
-        "f16" => Some("f16"),
-        "bf16" => Some("bf16"),
+    match t {
+        Type::Float(FloatKind::F16) => Some("f16"),
+        Type::Float(FloatKind::BF16) => Some("bf16"),
         _ => None,
     }
 }
