@@ -32,8 +32,6 @@ use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 /// 本文件规则用到的试验开关（MLIRUNO_EXP_*），登记规则时读一次存进规则
 #[derive(Debug, Clone, Copy)]
 struct Exp {
-    icmpor: bool,
-    icmprange: bool,
     shlshr: bool,
     selandor: bool,
     xorfact: bool,
@@ -49,8 +47,6 @@ struct Exp {
     nonnull: bool,
     /// MLIRUNO_EXP_SIGNRANGE（见 [`sign_range_pair`]）
     signrange: bool,
-    /// MLIRUNO_EXP_SELIDENT：`select(x == K, K, x)` → `x`（见 [`Select`]）
-    selident: bool,
     /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
     inssplat: bool,
     /// MLIRUNO_EXP_BITEQ（见 [`ICmpBitEqMask`]）
@@ -62,9 +58,6 @@ impl Exp {
     fn read(extra: &[&str]) -> Self {
         let on = |n: &str| std::env::var_os(n).is_some() || extra.contains(&n);
         Self {
-            icmpor: on("MLIRUNO_EXP_ICMPOR"),
-            // ROTEXIT（llvm-loop-rotate）打开时一起开：转出来的守卫和外层判断要靠 CDARGS + ICMPRANGE 合并（rand）
-            icmprange: on("MLIRUNO_EXP_ICMPRANGE") || on("MLIRUNO_EXP_ROTEXIT"),
             shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
             selandor: on("MLIRUNO_EXP_SELANDOR"),
             xorfact: on("MLIRUNO_EXP_XORFACT"),
@@ -77,7 +70,6 @@ impl Exp {
             signbit: on("MLIRUNO_EXP_SIGNBIT"),
             nonnull: on("MLIRUNO_EXP_NONNULL"),
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
-            selident: on("MLIRUNO_EXP_SELIDENT"),
             inssplat: on("MLIRUNO_EXP_INSSPLAT"),
             biteq: on("MLIRUNO_EXP_BITEQ"),
         }
@@ -481,10 +473,10 @@ impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq, self.x.icmpor) {
+        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq) {
             return to_value(rw, op, v);
         }
-        if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, true, self.x.icmprange) {
+        if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, true) {
             return to_value(rw, op, v);
         }
         if self.x.signrange
@@ -978,10 +970,10 @@ impl<'a> Rule<'a> for Or {
                 }
             }
         }
-        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne, self.x.icmpor) {
+        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne) {
             return to_value(rw, op, v);
         }
-        if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, false, self.x.icmprange) {
+        if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, false) {
             return to_value(rw, op, v);
         }
         if self.x.signrange
@@ -995,13 +987,10 @@ impl<'a> Rule<'a> for Or {
     }
 }
 
-/// 同一个 x 与两个不同常量的比较（试验中：开关 MLIRUNO_EXP_ICMPOR）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）
+/// 同一个 x 与两个不同常量的比较（同 LLVM InstCombine foldAndOrOfICmps 的区间合并；原试验开关 MLIRUNO_EXP_ICMPOR，照 LLVM 转默认）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）
 /// 后一个蕴含 / 被蕴含于前一个，整体就是前一个（`outer` 为 Ne 时是 or、Eq 时是 and）。hex 的 Option<char>::None 判断：
 /// `c != 0x110000 || c == 0`
-fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate, on: bool) -> Option<ValueId> {
-    if !on {
-        return None;
-    }
+fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate) -> Option<ValueId> {
     let inner = if outer == ICmpPredicate::Ne { ICmpPredicate::Eq } else { ICmpPredicate::Ne };
     let cmp = |v: ValueId| {
         let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
@@ -1017,14 +1006,11 @@ fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate, 
     None
 }
 
-/// 同一个 x 的两个无符号上界（`x <u a` / `x <=u a`）或两个无符号下界（`x >u a` / `x >=u a`）比较的与 / 或（试验中：开关
-/// MLIRUNO_EXP_ICMPRANGE）：与取更紧的那个、或取更松的那个（另一个被它蕴含 / 蕴含它），整体就是那一个比较。fastrand 的
+/// 同一个 x 的两个无符号上界（`x <u a` / `x <=u a`）或两个无符号下界（`x >u a` / `x >=u a`）比较的与 / 或（原试验开关
+/// MLIRUNO_EXP_ICMPRANGE，照 LLVM 转默认）：与取更紧的那个、或取更松的那个（另一个被它蕴含 / 蕴含它），整体就是那一个比较。fastrand 的
 /// `u32(1..1000)` 拒绝采样：`lo <u 999 && lo <u 562` → `lo <u 562`（同 LLVM InstCombine 的 icmp 范围合并）
-fn bound_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool, on: bool) -> Option<ValueId> {
+fn bound_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool) -> Option<ValueId> {
     use ICmpPredicate as P;
-    if !on {
-        return None;
-    }
     // （x，上界时为 true，排他的界：`x <u k`；`x <=u k` 记成 `x <u k + 1`。下界：`x >u k`；`x >=u k` 记成 `x >u k - 1`）
     let bound = |v: ValueId| -> Option<(ValueId, bool, i128)> {
         let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
@@ -1940,11 +1926,11 @@ impl<'a> Rule<'a> for Select {
         if r.true_value == r.false_value {
             return to_value(rw, op, r.true_value);
         }
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_SELIDENT）：`select(x == K, K, x)`、`select(x != K, x, K)` → `x`（x 可以经
+        // `select(x == K, K, x)`、`select(x != K, x, K)` → `x`（x 可以经
         // `ptrtoint` 比，K 为 0 时那一边可以是 `null`；同 LLVM InstSimplify 的 simplifySelectWithICmpCond）。serde_json
         // collect_seq 每个元素 serialize 之后的 `?`：`select(ptrtoint r == 0, null, r)` 连着两层，原来各出 `cmp; csel`
-        if self.x.selident
-            && let Some(cmp) = rw.ssa().value(r.condition).defining::<llvm::ICmpOp>()
+        // （原试验开关 MLIRUNO_EXP_SELIDENT，照 LLVM 转默认）
+        if let Some(cmp) = rw.ssa().value(r.condition).defining::<llvm::ICmpOp>()
             && matches!(cmp.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
         {
             let ssa = rw.ssa();
