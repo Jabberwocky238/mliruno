@@ -28,7 +28,7 @@ fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<
 
 /// 用 `fill` 填一个 `func.func @f` 的函数体：先在草稿里填一遍，得到入口块的 live-in 类型作为函数签名
 fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, RegionId)) -> RegionId {
-    let mut draft = SsaCfg::new();
+    let mut draft = ssa.fork();
     let dr = draft.create_region();
     fill(&mut draft, dr);
     let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
@@ -99,7 +99,7 @@ fn round_trip() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
@@ -120,7 +120,7 @@ fn round_trip() {
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
     // 机器码读回：同样的汇编与字节
-    let mut m = SsaCfg::new();
+    let mut m = SsaCfg::new(&ctx);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
@@ -150,7 +150,7 @@ fn branches() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
@@ -179,7 +179,7 @@ fn branches() {
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0).unwrap().into_parts().0, expect);
 
     // 机器码读回：call foo 只剩位移 0
-    let mut m = SsaCfg::new();
+    let mut m = SsaCfg::new(&ctx);
     let mr = m.create_region();
     ds.parse_mc("x86", &ctx, &mut m, mr, &expect).unwrap();
     assert_eq!(m.region(mr).blocks().len(), 6);
@@ -197,7 +197,7 @@ fn branch_errors() {
         src.push_str("nop\n");
     }
     src.push_str(".Lfar:\nret\n");
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = ssa.create_region();
     ds.parse_asm("x86", &ctx, &mut ssa, r, &src).unwrap();
     assert!(ds.print_mc(&ctx, &ssa, r, 0).is_err());
@@ -218,7 +218,7 @@ fn symbols() {
     let want = [(0, 1, "plt32", "foo", 0), (5, 2, "rel32", "bar", 0), (11, 3, "rel32", "bar", 8), (18, 2, "abs32s", "baz", 0), (24, 3, "rel32", "bar", 0)];
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
@@ -259,7 +259,7 @@ fn vector_dual_identity() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
@@ -279,7 +279,7 @@ fn vector_dual_identity() {
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
-    let mut m = SsaCfg::new();
+    let mut m = SsaCfg::new(&ctx);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
@@ -311,20 +311,20 @@ fn amx_sibmem() {
     .concat();
     let ctx = Context::new();
     let ds = dialects();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let mut m = SsaCfg::new();
+    let mut m = SsaCfg::new(&ctx);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), src);
     // 没有 SIB 的同一 opcode 不是 tileloadd（`[rax]` 的 ModRM 直接寻址）
-    let mut n = SsaCfg::new();
+    let mut n = SsaCfg::new(&ctx);
     let nr = n.create_region();
     assert!(ds.parse_mc("x86", &ctx, &mut n, nr, &[0xC4, 0xE2, 0x7B, 0x4B, 0x08]).is_err());
 }
@@ -332,18 +332,18 @@ fn amx_sibmem() {
 /// 整段汇编编码，再把编码读回、重新编码与打印再读入，字节都不变（`ds` 已按模式建好）
 fn check_long_tail(ds: &Dialects, src: &str, expect: &[u8]) {
     let ctx = Context::new();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap_or_else(|e| panic!("{e}"));
     });
     assert_eq!(mc_bytes(ds, &ctx, &ssa, r), expect);
     let text = ds.print_asm(&ctx, &ssa, r).unwrap();
-    let mut again = SsaCfg::new();
+    let mut again = SsaCfg::new(&ctx);
     let ar = in_func(&mut again, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     });
     assert_eq!(mc_bytes(ds, &ctx, &again, ar), expect, "{text}");
-    let mut m = SsaCfg::new();
+    let mut m = SsaCfg::new(&ctx);
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, expect).unwrap_or_else(|e| panic!("{e}"));
     });

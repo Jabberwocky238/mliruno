@@ -46,7 +46,7 @@ impl Dialects {
     /// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
     /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
     pub fn parse<'a>(&self, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         // 文本大时按长度预留 op 表、值表（每个 op 至少十几个字节）：一次分配到位，不倍增
         if src.len() >= RESERVE_FROM {
             ssa.reserve(src.len() / BYTES_PER_OP, src.len() / BYTES_PER_OP);

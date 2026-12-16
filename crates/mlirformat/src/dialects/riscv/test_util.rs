@@ -23,7 +23,7 @@ where
     for &(asm, word) in cases {
         let bytes = word.to_le_bytes();
 
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let mut p = AsmCursor::new(asm, top);
         let t = T::asm_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
@@ -32,7 +32,7 @@ where
         ssa.op_mut(op).insert(At::End(top));
         assert_eq!(ssa.op(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
 
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let mut p = McCursor::new(&bytes, top);
         let t = T::mc_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 {word:#010x}：{e}"));
@@ -48,7 +48,7 @@ where
     T: for<'a> AsmParse<'a>,
 {
     let ctx = Context::new();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let top = ssa.top();
     for &asm in cases {
         let mut p = AsmCursor::new(asm, top);
@@ -109,7 +109,7 @@ where
 {
     let ctx = Context::new();
     for &(asm, bytes) in cases {
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let mut p = AsmCursor::new(asm, top);
         let t = T::asm_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
@@ -126,7 +126,7 @@ where
 {
     let ctx = Context::new();
     for &(asm, bytes) in cases {
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let mut p = AsmCursor::new(asm, top);
         let t = T::asm_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
@@ -135,7 +135,7 @@ where
         ssa.op_mut(op).insert(At::End(top));
         assert_eq!(ssa.op(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
 
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let mut p = McCursor::new(bytes, top);
         let t = T::mc_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 {bytes:02X?}：{e}"));

@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn encoding() {
         let ctx = Context::new();
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let rn = ssa.forward(Gpr::x(16).into());
         let mut out = McOut::new();
         TailBr { rn, ..TailBr::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();

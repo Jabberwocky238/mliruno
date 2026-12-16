@@ -123,7 +123,7 @@ fn dialects() -> Dialects {
 
 #[test]
 fn create_and_get() {
-    let mut ir = SsaCfg::new();
+    let mut ir = SsaCfg::new(&mlircontext::Context::new());
     let top = ir.top();
     let c = ir.create("test.arg", OperationState::default().result(Type::int(32)));
     ir.op_mut(c).insert(At::End(top));

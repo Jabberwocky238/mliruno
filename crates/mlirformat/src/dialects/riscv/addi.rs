@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn compressed_mv() {
         let ctx = Context::new();
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let t = Addi::asm_parse(&ctx, &mut ssa, &mut AsmCursor::new("addi a0, a1, 0", top)).unwrap();
         assert_eq!(super::super::test_util::mc_c(&t, &ctx, &ssa).unwrap(), [0x2E, 0x85]);

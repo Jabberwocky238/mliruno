@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn layout() {
         let ctx = Context::new();
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let index = ssa.forward(super::super::reg::Gpr::x(BrTable::INDEX).into());
         let scratch = ssa.forward(super::super::reg::Gpr::x(BrTable::SCRATCH).into());
         let b = ssa.create_block();

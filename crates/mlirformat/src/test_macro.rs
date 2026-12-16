@@ -225,13 +225,13 @@ fn mcfmt_64_bit() {
     let asm = "t.wide a0, a1, a2";
     let word: u64 = 1 << 63 | 12 << 23 | 11 << 18 | 10 << 13 | 0x16 << 5 | 1 << 2;
     let bytes = word.to_le_bytes();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let top = ssa.top();
     let t = Wide::asm_parse(&ctx, &mut ssa, &mut AsmCursor::new(asm, top)).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
     let mut out = McOut::new();
     t.mc_print(&ctx, &ssa, &mut out).unwrap();
     assert_eq!(out.into_parts().0, bytes, "`{asm}` 的编码");
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let top = ssa.top();
     let mut p = McCursor::new(&bytes, top);
     let t = Wide::mc_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 {word:#018x}：{e}"));

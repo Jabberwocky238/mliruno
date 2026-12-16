@@ -1,7 +1,37 @@
+use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::trait_names::{known_bit, KNOWN_BITS};
-use crate::{IdMap, Operation};
+use crate::{IdMap, Interner, Operation, TypeData};
+
+/// 驻留表（类型、字符串；SPEC 12.24 T45）：[`Context`] 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
+/// 所以各处驻留出的句柄可以直接比较
+#[derive(Debug, Clone)]
+pub struct Interners {
+    types: Arc<Interner<TypeData>>,
+    syms: Arc<Interner<Box<str>>>,
+}
+
+impl Default for Interners {
+    fn default() -> Self {
+        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()) }
+    }
+}
+
+impl Interners {
+    /// 类型的驻留表
+    #[inline]
+    pub fn types(&self) -> &Interner<TypeData> {
+        &self.types
+    }
+
+    /// 字符串的驻留表
+    #[inline]
+    pub fn syms(&self) -> &Interner<Box<str>> {
+        &self.syms
+    }
+}
 
 /// 编译上下文，对应 MLIR 的 `MLIRContext`。
 ///
@@ -16,12 +46,19 @@ pub struct Context {
     bits: IdMap<&'static str, u32>,
     /// op 编号 → 位图
     ops: Vec<Vec<u64>>,
+    interners: Interners,
 }
 
 impl Context {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 驻留表（建 IR 时交给它，见 [`Interners`]）
+    #[inline]
+    pub fn interners(&self) -> &Interners {
+        &self.interners
     }
 
     /// trait `name` 的位号（第一次见到时分配）

@@ -157,7 +157,7 @@ mod tests {
         use super::super::symbol::Symbol;
 
         let ctx = Context::new();
-        let ssa = SsaCfg::new();
+        let ssa = SsaCfg::new(&ctx);
         let mut out = McOut::new();
         Bl { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }), ..Bl::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());

@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn value() {
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&mlircontext::Context::new());
         let top = ssa.top();
         let v = make_i32(&mut ssa, top, 9);
         assert_eq!(crate::ConstQuery::const_int(&ssa, v).and_then(mlircontext::ApInt::as_i64), Some(9));

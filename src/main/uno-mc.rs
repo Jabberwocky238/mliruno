@@ -102,7 +102,7 @@ impl Arch {
 
     /// 汇编一条语句：输出打印回的汇编（可能多行）与编码
     fn assemble(&self, ctx: &Context, stmt: &str, show: bool, out: &mut String) -> Result<(), (usize, String)> {
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let r = ssa.create_region();
         self.dialects.parse_asm(self.ns, ctx, &mut ssa, r, stmt).map_err(|e| (e.offset(), e.message().to_string()))?;
         let asm = self.dialects.print_asm(ctx, &ssa, r).map_err(|e| (0, e.to_string()))?;
@@ -128,7 +128,7 @@ impl Arch {
 
     /// 反汇编一行字节；`show` 时附上这行的编码（同 llvm-mc 的 `--disassemble --show-encoding`）
     fn disassemble(&self, ctx: &Context, bytes: &[u8], show: bool, out: &mut String) -> Result<(), (usize, String)> {
-        let mut ssa = SsaCfg::new();
+        let mut ssa = SsaCfg::new(&ctx);
         let r = ssa.create_region();
         self.dialects.parse_mc(self.ns, ctx, &mut ssa, r, bytes).map_err(|e| (e.offset(), e.message().to_string()))?;
         let asm = self.dialects.print_asm(ctx, &ssa, r).map_err(|e| (0, e.to_string()))?;

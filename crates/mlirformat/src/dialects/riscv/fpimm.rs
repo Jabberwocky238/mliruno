@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn parse_forms() {
         let parse = |src: &str| {
-            let ssa = crate::SsaCfg::new();
+            let ssa = crate::SsaCfg::new(&mlircontext::Context::new());
             let top = ssa.top();
             FliImm::asm_parse(&mut AsmCursor::new(src, top)).ok()
         };

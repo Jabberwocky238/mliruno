@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn low_op0() {
         let ctx = mlircontext::Context::new();
-        let mut ssa = crate::SsaCfg::new();
+        let mut ssa = crate::SsaCfg::new(&ctx);
         let top = ssa.top();
         let mut p = AsmCursor::new("msr S0_0_C0_C0_0, x0", top);
         let t = Msr::asm_parse(&ctx, &mut ssa, &mut p).unwrap();

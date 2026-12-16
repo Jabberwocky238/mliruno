@@ -20,7 +20,7 @@ mod traits;
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err, clippy::manual_div_ceil)]
 mod values;
 
-pub use context::Context;
+pub use context::{Context, Interners};
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use hash::{IdHasher, IdMap, IdSet};

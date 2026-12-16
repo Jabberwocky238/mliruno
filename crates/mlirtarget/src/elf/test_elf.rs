@@ -140,7 +140,7 @@ fn aarch64_from_module() {
     f.register_op::<FuncOp>();
     ds.add(f);
     let ctx = Context::new();
-    let mut ssa = SsaCfg::new();
+    let mut ssa = SsaCfg::new(&ctx);
     let top = ssa.top();
     for (name, vis, src) in [
         ("f", None, Some("bl ext\nadrp x0, sym\nadd x0, x0, :lo12:sym\nldr x1, [x0, :lo12:sym]\nret\n")),

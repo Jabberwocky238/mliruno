@@ -52,7 +52,7 @@ use core::fmt;
 use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
-use mlircontext::{Attribute, BlockId, IdSet, Ids, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
 
 use self::block_data::BlockData;
 use self::links::Links;
@@ -79,6 +79,8 @@ pub struct SsaCfg<'a> {
     /// 本 IR 是 [`lend`](Self::lend) 借出的时：借出的是哪个 op（顶块里的 op 可被换掉，归还时新 op 顶替它的位置）
     root: Option<OpId>,
     resources: Vec<Resource<'a>>,
+    /// 驻留表：来自建它的 [`Context`]，fork / 借出的子 IR 共享同一份
+    interners: Interners,
 }
 
 impl fmt::Debug for SsaCfg<'_> {
@@ -88,25 +90,24 @@ impl fmt::Debug for SsaCfg<'_> {
     }
 }
 
-impl Default for SsaCfg<'_> {
-    #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl<'a> SsaCfg<'a> {
-    /// An empty IR: a top block with no op
+    /// An empty IR of `ctx`: a top block with no op
     #[inline]
-    pub fn new() -> Self {
-        Self::in_segment(Arc::new(AtomicU32::new(0)))
+    pub fn new(ctx: &Context) -> Self {
+        Self::in_segment(Arc::new(AtomicU32::new(0)), ctx.interners().clone())
     }
 
-    fn in_segment(segs: Arc<AtomicU32>) -> Self {
+    fn in_segment(segs: Arc<AtomicU32>, interners: Interners) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
-        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), root: None, resources: Vec::new() };
+        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), root: None, resources: Vec::new(), interners };
         s.top = s.new_block(None);
         s
+    }
+
+    /// 驻留表（来自建它的 [`Context`]）
+    #[inline]
+    pub fn interners(&self) -> &Interners {
+        &self.interners
     }
 
     /// The block of the ops at the top
@@ -125,7 +126,7 @@ impl<'a> SsaCfg<'a> {
     /// [`absorb`](Self::absorb)
     #[inline]
     pub fn fork(&self) -> Self {
-        Self::in_segment(self.segs.clone())
+        Self::in_segment(self.segs.clone(), self.interners.clone())
     }
 
     // ---- handles ----
