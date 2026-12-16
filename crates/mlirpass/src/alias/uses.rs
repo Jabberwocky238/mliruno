@@ -57,6 +57,23 @@ pub(crate) fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [Valu
 fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     let op = ssa.op(o);
     let used = || op.results().iter().any(|&r| ssa.value(r).has_uses());
+    // 读 / 写：按名字认、只读出 volatile / 原子两个字段、按位置取操作数（读 [地址]，写 [值, 地址]），不 get 出整个结构体
+    // （统筹采样 regex_lite release：uses_of 里 LoadOp / StoreOp::from_op 约 140 样本，大半是复制别名域等属性）
+    let is_load = op.is::<llvm::LoadOp>();
+    if is_load || op.is::<llvm::StoreOp>() {
+        let slots = if is_load { <llvm::LoadOp as mlircontext::Op>::SLOTS } else { <llvm::StoreOp as mlircontext::Op>::SLOTS };
+        if let Some(volatile) = ordered_flag(op.data(), slots) {
+            if is_load {
+                return UseKind::Load { ty: mlircontext::IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile };
+            }
+            if let &[value, addr] = op.operands() {
+                if addr == v && value != v {
+                    return UseKind::Store { ty: mlircontext::IntoStatic::into_static(ssa.value(value).ty().clone()), volatile };
+                }
+                return UseKind::Other;
+            }
+        }
+    }
     if let Some(l) = op.get::<llvm::LoadOp>() {
         return UseKind::Load { ty: ssa.interners().legacy_type(l.res).clone(), volatile: l.volatile_ || l.ordering.is_some() };
     }
@@ -104,6 +121,17 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
         }
     }
     UseKind::Other
+}
+
+/// 读 / 写 op 是 volatile 或原子（同 get 出结构体后的 `volatile_ || ordering.is_some()`）：按槽位表只读出这两个字段；
+/// 槽位表里找不到这两个字段或读不出时为 `None`（调用方退回 get）
+fn ordered_flag(d: &mlircontext::Operation<'_>, slots: &[mlircontext::Slot]) -> Option<bool> {
+    let unit = mlircontext::Attribute::Unit;
+    let vs = slots.iter().find(|s| s.name == "volatile_")?;
+    let os = slots.iter().find(|s| s.name == "ordering")?;
+    let vol = <bool as mlirformat::PropValue>::from_attr(d.prop_or_attr_ref(vs.name, &unit), vs).ok()?;
+    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(d.prop_or_attr_ref(os.name, &unit), os).ok()?;
+    Some(vol || ord.is_some())
 }
 
 /// 指针 `p` 派生出的全部用处（`getelementptr` 在它的用处之前出现）；偏移按布局 `l` 算
