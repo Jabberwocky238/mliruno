@@ -369,8 +369,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &SsaCfg<'_>, operands: &[Value
             if vs.is_empty() {
                 return alloc::format!("{tag}()");
             }
-            let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-            alloc::format!("{tag}({} : {})", p.values(vs), Type::join(&ts))
+            alloc::format!("{tag}({} : {})", p.values(vs), Type::join(vs.iter().map(|v| ssa.value(*v).ty())))
         })
         .collect();
     alloc::format!(" [{}]", parts.join(", "))

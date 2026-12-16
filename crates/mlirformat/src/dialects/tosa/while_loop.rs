@@ -43,8 +43,7 @@ impl IRPrint for WhileOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.cond_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
-        let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
+        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(self.input_list.iter().map(|v| ssa.value(*v).ty()))));
         let output_list: Vec<Type<'static>> = self.output_list.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
         match &output_list[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),

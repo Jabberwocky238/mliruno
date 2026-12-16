@@ -43,8 +43,7 @@ impl IRPrint for While {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let entry = ssa.region(self.before).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = super::print_assignments(p, " ", &entry, &self.inits);
-        let ins: Vec<Type<'_>> = self.inits.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
+        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(self.inits.iter().map(|v| ssa.value(*v).ty()))));
         let results: Vec<Type<'_>> = self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
         match &results[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),

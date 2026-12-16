@@ -1010,8 +1010,7 @@ impl<'p> Printer<'p> {
         if vs.is_empty() {
             return self.label(b);
         }
-        let ts: Vec<mlircontext::Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-        format!("{}({} : {})", self.label(b), self.values(vs), mlircontext::Type::join(&ts))
+        format!("{}({} : {})", self.label(b), self.values(vs), mlircontext::Type::join(vs.iter().map(|v| ssa.value(*v).ty())))
     }
 
     /// 块的标签：`^bb1`

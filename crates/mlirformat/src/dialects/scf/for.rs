@@ -69,8 +69,7 @@ impl IRPrint for For {
         out.push_str(&format!(" {iv} = {} to {} step {}", p.value(self.lower_bound), p.value(self.upper_bound), p.value(self.step)));
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));
         if !self.init_args.is_empty() {
-            let ts: Vec<Type<'_>> = self.init_args.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&ts)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(self.init_args.iter().map(|v| ssa.value(*v).ty()))));
         }
         out.push(' ');
         let ty = ssa.value(self.lower_bound).ty();

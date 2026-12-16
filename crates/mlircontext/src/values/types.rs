@@ -336,10 +336,16 @@ impl<'a> Type<'a> {
         matches!(self, Type::Shaped(s) if s.kind == crate::ShapedKind::Tensor).then_some(self)
     }
 
-    /// 以 `, ` 分隔的类型
-    pub fn join(ts: &[Type<'_>]) -> String {
-        let parts: Vec<String> = ts.iter().map(|t| format!("{t}")).collect();
-        parts.join(", ")
+    /// 以 `, ` 分隔的类型；收切片或借来的类型的迭代器（打印时不必先复制一份）
+    pub fn join<'t, 'b: 't>(ts: impl IntoIterator<Item = &'t Type<'b>>) -> String {
+        let mut out = String::new();
+        for (i, t) in ts.into_iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&format!("{t}"));
+        }
+        out
     }
 
     pub fn i1_like(&self) -> Type<'a> {

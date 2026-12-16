@@ -76,8 +76,7 @@ fn print_operands(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, vs: &[ValueId]) -
     if vs.is_empty() {
         return String::new();
     }
-    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
-    format!(" {kw}({} : {})", p.values(vs), mlircontext::Type::join(&ts))
+    format!(" {kw}({} : {})", p.values(vs), mlircontext::Type::join(vs.iter().map(|v| ssa.value(*v).ty())))
 }
 
 /// 打印：`maps` 只在与缺省值不同时写出；`props` 是命名 op 自己写进 attr-dict 的 property（如 `cast`）

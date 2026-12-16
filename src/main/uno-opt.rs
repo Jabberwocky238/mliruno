@@ -1042,6 +1042,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             }
             Ok(Box::new(ArithEmulateWideInt::new(widest)) as Box<dyn Pass>)
         }
+        "memref-emulate-wide-int" => {
+            let mut widest = 32;
+            for (k, v) in &kv {
+                match *k {
+                    "widest-int-supported" => widest = v.parse().map_err(|_| format!("{name} 的 {k} 应是正整数：{v}"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
+                }
+            }
+            Ok(Box::new(ArithEmulateWideInt::memref(widest)) as Box<dyn Pass>)
+        }
         "int-range-optimizations" => no_opts(&kv).map(|()| Box::new(IntRangeOptimizations::new()) as Box<dyn Pass>),
         "arith-unsigned-when-equivalent" => no_opts(&kv).map(|()| Box::new(UnsignedWhenEquivalent::new()) as Box<dyn Pass>),
         "arith-int-range-narrowing" => {
@@ -1071,16 +1081,6 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                 }
             }
             Ok(Box::new(UseDefaultVisibility::new(vis)) as Box<dyn Pass>)
-        }
-        "memref-emulate-wide-int" => {
-            let mut widest = 32;
-            for (k, v) in &kv {
-                match *k {
-                    "widest-int-supported" => widest = v.parse().map_err(|_| format!("{name} 的 {k} 应是正整数：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
-                }
-            }
-            Ok(Box::new(ArithEmulateWideInt::memref(widest)) as Box<dyn Pass>)
         }
         "convert-tensor-to-linalg" => no_opts(&kv).map(|()| Box::new(TensorToLinalg::new()) as Box<dyn Pass>),
         "convert-math-to-emitc" => {
@@ -1991,9 +1991,9 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Emitc));
     d.add(dialect!(Quant));
     d.add(dialect!(Shape));
-    d.add(dialect!(Async));
     d.add(dialect!(Shard));
     d.add(dialect!(Mpi));
+    d.add(dialect!(Async));
     d.add(dialect!(Xegpu));
     d.add(dialect!(Ub));
     d.add(dialect!(Vector));
