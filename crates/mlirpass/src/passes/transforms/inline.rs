@@ -1321,6 +1321,25 @@ fn is_ptr(t: &Type<'_>) -> bool {
 /// 改写别名分析 op 的 alias_scopes / noalias_scopes
 fn set_alias_info(ssa: &mut SsaCfg<'_>, o: OpId, scopes: Option<Attribute<'static>>, noalias: Option<Attribute<'static>>) {
     let op = ssa.op(o);
+    // 最常见的读 / 写：两个别名域都是 property 时按槽位直接改这两项，不 get 出整个结构体再 update 写回（结果相同）。
+    // 统筹采样（rel-prof-1216i，CYCLIC1 转默认后 regex_lite 单线程 inline 132 → 447）：inline_call 里 alias_scopes 75%，
+    // 其中 set_alias_info 七成，几乎全在 LoadOp / StoreOp 的 from_op 与 update
+    if op.is::<llvm::LoadOp>() || op.is::<llvm::StoreOp>() {
+        let done = ssa.op_mut(o).edit_attrs(|n, itn| {
+            let (Some(ks), Some(kn)) = (n.prop_index(itn, "alias_scopes"), n.prop_index(itn, "noalias_scopes")) else { return false };
+            let props = n.props_mut();
+            if ks >= props.len() || kn >= props.len() {
+                return false;
+            }
+            props[ks] = scopes.as_ref().map(|a| itn.legacy_attr_id(a));
+            props[kn] = noalias.as_ref().map(|a| itn.legacy_attr_id(a));
+            true
+        });
+        if done {
+            return;
+        }
+    }
+    let op = ssa.op(o);
     let r = if let Some(mut x) = op.get::<llvm::LoadOp>() {
         (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
         ssa.op_mut(o).update(&x)
