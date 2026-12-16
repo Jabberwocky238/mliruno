@@ -3,7 +3,7 @@ use super::*;
 /// `ml_program.global_load_graph @g ordering(%t -> !ml_program.token) : type`：按令牌排序的读
 #[mlir::op(
     "ml_program.global_load_graph",
-    traits(ReadsAny)
+    traits(ReadsAny, SymbolRefAttr(global), AnyTypeOf<MLProgram_TokenType>(consume_tokens), AnyType(result), AnyTypeOf<MLProgram_TokenType>(produce_token))
 )]
 pub struct GlobalLoadGraphOp {
     pub global: Attribute<'static>,

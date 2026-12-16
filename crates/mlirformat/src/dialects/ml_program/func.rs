@@ -3,7 +3,7 @@ use super::*;
 /// `ml_program.func [private] @name(%arg0: t, ..) [-> (r, ..)] [attributes {..}] [{ body }]`：SSACFG 函数，以 `ml_program.return` 结束
 #[mlir::op(
     "ml_program.func",
-    traits(IsIsolatedFromAbove)
+    traits(IsIsolatedFromAbove, DictArrayAttr(arg_attrs), DictArrayAttr(res_attrs))
 )]
 pub struct FuncOp {
     pub sym_name: String,

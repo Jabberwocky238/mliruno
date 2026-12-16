@@ -9,6 +9,12 @@ use crate::function::{parse_args, parse_results, per_value, print_args, print_re
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
+mod constraints;
+#[cfg(test)]
+mod test_verify;
+#[allow(unused_imports)]
+use constraints::{ImmutableHasValue, MLProgram_TokenType, OutputMatchesSubgraph, ReturnMatchesFunc};
+
 #[mlir::dialect("ml_program")]
 pub struct MlProgramDialect;
 

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "ml_program.global_load_const",
     format = "$global `:` type($result) attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SymbolRefAttr(global))
 )]
 pub struct GlobalLoadConstOp {
     pub global: Attribute<'static>,

@@ -3,7 +3,10 @@ use super::*;
 /// `ml_program.global private [mutable] @name[(初值)] : type {attrs}`
 ///
 /// 可见性必须写（`custom<SymbolVisibility>`）；初值带自己的类型，可比 `type` 窄（`custom<TypedInitialValue>`）。
-#[mlir::op("ml_program.global")]
+#[mlir::op(
+    "ml_program.global",
+    traits(ImmutableHasValue(is_mutable, value))
+)]
 pub struct GlobalOp {
     pub sym_name: String,
     #[name = "type"]

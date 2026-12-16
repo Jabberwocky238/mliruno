@@ -3,7 +3,7 @@ use super::*;
 /// `ml_program.global_store_graph @g = %v ordering(%t -> !ml_program.token) : type`：按令牌排序的写
 #[mlir::op(
     "ml_program.global_store_graph",
-    traits(ReadsAny)
+    traits(ReadsAny, SymbolRefAttr(global), AnyType(value), AnyTypeOf<MLProgram_TokenType>(consume_tokens), AnyTypeOf<MLProgram_TokenType>(produce_token))
 )]
 pub struct GlobalStoreGraphOp {
     pub global: Attribute<'static>,
