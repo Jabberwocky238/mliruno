@@ -69,7 +69,10 @@ CHECKS = [
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
-ALLOW = set()
+# (编号, 文件相对路径)：确认不是旧写法的命中
+ALLOW = {
+    ("U1", "crates/mlirpass/src/passes/dialects/llvm/constraint_elim.rs"),  # Lin::konst 是线性式构造器，不是常量小工具（统筹 12-15）
+}
 
 
 def files(dirs):
