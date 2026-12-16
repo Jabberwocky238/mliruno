@@ -235,7 +235,7 @@ pub(super) fn copy_prop(
     reg: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
     plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
     sp: u8,
-    saved: impl Fn(u8) -> bool,
+    saved: impl Fn((RegClass, u8)) -> bool,
 ) {
     let phys = |ssa: &SsaCfg<'_>, v: ValueId| reg(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
@@ -336,13 +336,13 @@ fn dead_at_end(
     at: OpId,
     r: (RegClass, u8),
     phys: &impl Fn(&SsaCfg<'_>, ValueId) -> Option<(RegClass, u8)>,
-    saved: &impl Fn(u8) -> bool,
+    saved: &impl Fn((RegClass, u8)) -> bool,
 ) -> bool {
     let mut next = ssa.op(at).next();
     let mut last = at;
     while let Some(x) = next {
         // 被重写，或被（不保存它的）调用破坏：regex search 调用前 `add x18, x8, #0`，x18 没人读就被 bl 破坏（cg-r21 2.1M）
-        if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) || (roles.is_call(ssa, x) && !saved(r.1)) {
+        if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) || (roles.is_call(ssa, x) && !saved(r)) {
             return true;
         }
         last = x;
@@ -378,7 +378,7 @@ fn dead_at_end(
             }
             // 调用可以就是终结符（invoke：正常后继与 landing pad），先记下再看是否破坏 `r`
             end = Some(x);
-            if roles.is_call(ssa, x) && !saved(r.1) {
+            if roles.is_call(ssa, x) && !saved(r) {
                 continue 'blocks;
             }
         }

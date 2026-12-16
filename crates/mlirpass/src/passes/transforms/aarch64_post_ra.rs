@@ -59,7 +59,13 @@ impl Pass for Aarch64PostRa {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31, |n| (19..=29).contains(&n));
+            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31, |(c, n)| match c {
+                // 被调用者保存：x19–x29、d8–d15（v8–v15 只保存低 64 位，按 d 看的值算保存；第二十五轮 libm sincos 的
+                // `fmov d11, d0` 原来按编号只认 19–29，被当成调用者保存、过调用就判死删掉，sin 的结果丢了）
+                unoalloc::RegClass::Int => (19..=29).contains(&n),
+                unoalloc::RegClass::Float => (8..=15).contains(&n),
+                _ => false,
+            });
         }
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };

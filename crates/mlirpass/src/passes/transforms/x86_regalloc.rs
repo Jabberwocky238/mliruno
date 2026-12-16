@@ -80,7 +80,7 @@ fn post_ra(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, op: OpId, roles: &Roles) {
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
-        super::machine::copy_prop(ssa, region, roles, phys, |_, _| false, RSP, |n| matches!(n, 3 | 5 | 12..=15));
+        super::machine::copy_prop(ssa, region, roles, phys, |_, _| false, RSP, |(c, n)| c == RegClass::Int && matches!(n, 3 | 5 | 12..=15));
         super::machine::redundant_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, |_| None);
         super::machine::redundant_slot_loads(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, phys, &[]);
     }
