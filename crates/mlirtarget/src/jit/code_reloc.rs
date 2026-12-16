@@ -6,11 +6,11 @@ use alloc::string::String;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeReloc {
     /// 块内的位置（ELF 的 `r_offset`）
-    pub offset: u64,
+    pub(crate) offset: u64,
     /// ELF 重定位类型号
-    pub r_type: u32,
+    pub(crate) r_type: u32,
     /// 目标符号：块内的（[`CodeBlock::symbols`](crate::CodeBlock::symbols) / [`CodeBlock::locals`](crate::CodeBlock::locals)）、
     /// 缓存里已装的，或宿主进程里的
-    pub symbol: String,
-    pub addend: i64,
+    pub(crate) symbol: String,
+    pub(crate) addend: i64,
 }

@@ -7,24 +7,24 @@ use crate::ElfArch;
 #[derive(Debug, Clone, Copy)]
 pub struct RelocValue {
     /// 被改的位置（P）
-    pub place: u64,
+    pub(crate) place: u64,
     /// 符号地址（S）；未定义的弱符号为 0
-    pub symbol: u64,
+    pub(crate) symbol: u64,
     /// addend（A）
-    pub addend: i64,
+    pub(crate) addend: i64,
     /// 符号的 GOT 槽地址（只在 [`LinkArch::uses_got`] 的重定位上有）
-    pub got_slot: u64,
+    pub(crate) got_slot: u64,
     /// `_GLOBAL_OFFSET_TABLE_`（x86 为 `.got.plt` 的起点，其余为 `.got` 的起点）
-    pub got: u64,
+    pub(crate) got: u64,
     /// 符号是未定义的弱符号
-    pub undefined_weak: bool,
+    pub(crate) undefined_weak: bool,
     /// 配对的高位部分算出的值（RISC-V `pcrel_lo12` 取它的低 12 位）
-    pub hi: i64,
+    pub(crate) hi: i64,
     /// 线程局部符号相对线程指针的偏移（lld 的 `getTlsTpOffset`，不含 A；别的符号为 0）。线程局部符号的
     /// [`symbol`](Self::symbol) 是它在 `PT_TLS` 里的偏移（同 lld 的 `getVA`）
-    pub tp: i64,
+    pub(crate) tp: i64,
     /// 链接松弛开着（只影响套用时顺手做的指令改写，如 AArch64 的 `TLSLE_ADD_TPREL_HI12` → `nop`）
-    pub relax: bool,
+    pub(crate) relax: bool,
 }
 
 impl RelocValue {
@@ -52,9 +52,9 @@ impl RelocValue {
 /// 线程局部存储段（`PT_TLS`）
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TlsBlock {
-    pub addr: u64,
-    pub memsz: u64,
-    pub align: u64,
+    pub(crate) addr: u64,
+    pub(crate) memsz: u64,
+    pub(crate) align: u64,
 }
 
 /// 静态可执行文件里，TLS 重定位要的 GOT 项（lld 的 `NEEDS_TLSGD` / `NEEDS_TLSIE`）

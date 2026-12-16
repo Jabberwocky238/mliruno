@@ -83,7 +83,7 @@ pub struct ElfSegment {
 /// 符号（名字已从字符串表取出；节符号的名字为空，需要时用节名）
 #[derive(Debug, Clone)]
 pub struct ElfSymbol {
-    pub name: String,
+    pub(crate) name: String,
     pub value: u64,
     pub size: u64,
     /// `STB_*`

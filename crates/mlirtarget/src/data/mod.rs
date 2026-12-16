@@ -38,26 +38,26 @@ pub enum Init {
 /// 数据里的一处地址：`offset` 处放符号 `symbol` 的地址加 `addend`，宽度为 [`Layout::ptr_bytes`]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataReloc {
-    pub offset: u64,
-    pub symbol: String,
-    pub addend: i64,
+    pub(crate) offset: u64,
+    pub(crate) symbol: String,
+    pub(crate) addend: i64,
 }
 
 /// 一个全局变量 / 常量
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Global {
-    pub name: String,
+    pub(crate) name: String,
     /// 链接属性：决定符号绑定（[`Binding::of`]），可合并的（linkonce / weak）单独成节并放进 COMDAT 节组
-    pub linkage: Linkage,
-    pub init: Init,
+    pub(crate) linkage: Linkage,
+    pub(crate) init: Init,
     /// 对齐（字节）
-    pub align: u64,
+    pub(crate) align: u64,
     /// 只读：放 `.rodata`
-    pub read_only: bool,
+    pub(crate) read_only: bool,
     /// 指定的节名；`None` 按种类放 `.data` / `.rodata` / `.bss`
-    pub section: Option<String>,
+    pub(crate) section: Option<String>,
     /// 线程局部：放 `.tdata` / `.tbss`，符号为 `STT_TLS`
-    pub thread_local: bool,
+    pub(crate) thread_local: bool,
 }
 
 /// 行为"全局数据"：按具体 op 实现

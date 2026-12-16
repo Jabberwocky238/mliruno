@@ -8,8 +8,8 @@ use super::CodeId;
 /// [`CodeCache::invalidate`](crate::CodeCache::invalidate) 时把依赖它的代码全部转为 `NotEntrant`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
-    pub code: CodeId,
-    pub on: DependsOn,
+    pub(crate) code: CodeId,
+    pub(crate) on: DependsOn,
 }
 
 /// 依赖的前提

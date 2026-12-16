@@ -27,30 +27,30 @@ pub enum SectionKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
     /// 指针（与 `index`）的字节数
-    pub ptr_bytes: u8,
-    pub big_endian: bool,
+    pub(crate) ptr_bytes: u8,
+    pub(crate) big_endian: bool,
     /// 函数在代码节里的对齐
-    pub code_align: u64,
+    pub(crate) code_align: u64,
     /// 代码对齐时的填充字节
-    pub code_fill: u8,
+    pub(crate) code_fill: u8,
     /// 调用帧信息（`.eh_frame` 的 CIE）；`None` 为这个目标不出展开信息
-    pub unwind: Option<CallFrame>,
+    pub(crate) unwind: Option<CallFrame>,
 }
 
 /// 目标的 DWARF 调用帧约定：`.eh_frame` 里 CIE 的参数与初始规则（进入函数时的 CFA）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallFrame {
     /// 代码对齐因子（指令长度的公约数：aarch64 为 4）
-    pub code_align: u8,
+    pub(crate) code_align: u8,
     /// 数据对齐因子（保存寄存器的偏移按它缩放：64 位为 -8）
-    pub data_align: i8,
+    pub(crate) data_align: i8,
     /// 返回地址所在的 DWARF 寄存器列
-    pub ra_column: u8,
+    pub(crate) ra_column: u8,
     /// 进入时 CFA = 寄存器 `cfa_reg` + `cfa_offset`
-    pub cfa_reg: u8,
-    pub cfa_offset: u8,
+    pub(crate) cfa_reg: u8,
+    pub(crate) cfa_offset: u8,
     /// 进入时返回地址存在 CFA + 这个偏移处（x86 的 `call` 压在栈上）；`None` 为在 `ra_column` 寄存器里
-    pub ra_saved: Option<i8>,
+    pub(crate) ra_saved: Option<i8>,
 }
 
 /// 节在 [`Object`] 里的编号
@@ -106,15 +106,15 @@ pub enum RelocTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reloc {
     /// 所在指令在节里的字节偏移
-    pub insn: u64,
+    pub(crate) insn: u64,
     /// 所在指令的字节数
-    pub len: u32,
+    pub(crate) len: u32,
     /// 地址字段在指令内的字节偏移
-    pub at: u32,
+    pub(crate) at: u32,
     /// fixup 种类（方言给出；数据重定位用 [`FixupKind::ABS64`] 等共用种类）
-    pub fixup: FixupKind,
-    pub target: RelocTarget,
-    pub addend: i64,
+    pub(crate) fixup: FixupKind,
+    pub(crate) target: RelocTarget,
+    pub(crate) addend: i64,
 }
 
 #[derive(Debug, Clone)]

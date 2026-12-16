@@ -8,14 +8,14 @@ use crate::{CallFrame, Layout, Reloc, SectionKind, TargetError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ElfReloc {
     /// 在节里的字节偏移（`r_offset`）
-    pub offset: u64,
+    pub(crate) offset: u64,
     /// 重定位类型（`R_*`）
-    pub r_type: u32,
-    pub addend: i64,
+    pub(crate) r_type: u32,
+    pub(crate) addend: i64,
     /// 是否引用 fixup 的目标符号；`false` 时符号下标为 0（如 `R_RISCV_RELAX`）
-    pub symbol: bool,
+    pub(crate) symbol: bool,
     /// 地址字段的字节数：REL 格式（没有 addend 字段）把 addend 写进节内容时用
-    pub size: u8,
+    pub(crate) size: u8,
 }
 
 /// 一种架构在 ELF 里的差异。Linux 上 glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段。
