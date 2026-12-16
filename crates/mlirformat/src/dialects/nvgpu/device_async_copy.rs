@@ -25,5 +25,5 @@ pub struct DeviceAsyncCopyOp {
     pub bypass_l1: bool,
     #[name = "asyncToken"]
     #[dtype(is = "!nvgpu.device.async.token")]
-    pub async_token: Type<'static>,
+    pub async_token: Ty,
 }

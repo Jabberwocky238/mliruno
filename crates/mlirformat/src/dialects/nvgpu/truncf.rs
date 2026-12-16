@@ -17,5 +17,5 @@ pub struct TruncfOp {
     pub relu: Option<Attribute<'static>>,
     #[dtype(is = i32)]
     pub random_bits: Option<ValueId>,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

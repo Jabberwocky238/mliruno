@@ -13,5 +13,5 @@ pub struct TmaCreateDescriptorOp {
     pub box_dimensions: Vec<ValueId>,
     #[name = "tensorMap"]
     #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
-    pub tensor_map: Type<'static>,
+    pub tensor_map: Ty,
 }

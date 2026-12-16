@@ -11,5 +11,5 @@ pub struct DeviceAsyncCreateGroupOp {
     pub input_tokens: Vec<ValueId>,
     #[name = "asyncToken"]
     #[dtype(is = "!nvgpu.device.async.token")]
-    pub async_token: Type<'static>,
+    pub async_token: Ty,
 }

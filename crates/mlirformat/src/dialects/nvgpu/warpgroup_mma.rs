@@ -24,5 +24,5 @@ pub struct WarpgroupMmaOp {
     pub matrix_c: ValueId,
     #[name = "matrixD"]
     #[dtype(stripped = "!nvgpu.warpgroup.accumulator")]
-    pub matrix_d: Type<'static>,
+    pub matrix_d: Ty,
 }

@@ -16,5 +16,5 @@ pub struct MmaSyncOp {
     pub mma_shape: Attribute<'static>,
     #[name = "tf32Enabled"]
     pub tf32_enabled: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

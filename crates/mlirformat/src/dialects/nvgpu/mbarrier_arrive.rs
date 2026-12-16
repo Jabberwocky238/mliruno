@@ -13,5 +13,5 @@ pub struct MBarrierArriveOp {
     #[dtype(is = index)]
     pub mbar_id: ValueId,
     #[dtype(stripped = "!nvgpu.mbarrier.token")]
-    pub token: Type<'static>,
+    pub token: Ty,
 }

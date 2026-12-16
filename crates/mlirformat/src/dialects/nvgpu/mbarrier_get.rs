@@ -13,5 +13,5 @@ pub struct MBarrierGetOp {
     #[dtype(is = index)]
     pub mbar_id: ValueId,
     #[name = "mbarrierPointer"]
-    pub mbarrier_pointer: Type<'static>,
+    pub mbarrier_pointer: Ty,
 }

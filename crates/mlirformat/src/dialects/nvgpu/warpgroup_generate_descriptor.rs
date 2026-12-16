@@ -12,5 +12,5 @@ pub struct WarpgroupGenerateDescriptorOp {
     #[dtype(stripped = "!nvgpu.tensormap.descriptor")]
     pub tensor_map: ValueId,
     #[dtype(stripped = "!nvgpu.warpgroup.descriptor")]
-    pub descriptor: Type<'static>,
+    pub descriptor: Ty,
 }

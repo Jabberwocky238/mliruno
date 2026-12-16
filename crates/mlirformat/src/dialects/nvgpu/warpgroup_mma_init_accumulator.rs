@@ -9,5 +9,5 @@ use super::*;
 pub struct WarpgroupMmaInitAccumulatorOp {
     #[name = "matrixC"]
     #[dtype(stripped = "!nvgpu.warpgroup.accumulator")]
-    pub matrix_c: Type<'static>,
+    pub matrix_c: Ty,
 }

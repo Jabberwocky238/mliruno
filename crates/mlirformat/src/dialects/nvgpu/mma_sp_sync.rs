@@ -22,5 +22,5 @@ pub struct MmaSparseSyncOp {
     pub sparsity_selector: Option<Attribute<'static>>,
     #[name = "tf32Enabled"]
     pub tf32_enabled: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

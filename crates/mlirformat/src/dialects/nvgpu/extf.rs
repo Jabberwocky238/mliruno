@@ -13,5 +13,5 @@ pub struct ExtfOp {
     pub rnd: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

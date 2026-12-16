@@ -164,7 +164,7 @@ pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) ->
         let (Some(a), Some(b), Some(acc)) = (map.get(c.lhs), map.get(c.rhs), map.get(c.acc)) else { return false };
         let (ls, rs) = (fixed_dims(&rw.ty_of(c.lhs)).unwrap_or_default(), fixed_dims(&rw.ty_of(c.rhs)).unwrap_or_default());
         let (m, n, k) = (ls[0], rs[0], ls[1]);
-        let res = rw.ty_of(acc);
+        let res = rw.ssa().interners().legacy_ty(&rw.ty_of(acc));
         let old = r.result(0);
         let shape = Attribute::Array(vec![Attribute::integer(i128::from(m), Type::int(64)), Attribute::integer(i128::from(n), Type::int(64)), Attribute::integer(i128::from(k), Type::int(64))]);
         let v = rw.create_value(&nvgpu::MmaSyncOp { matrix_a: a, matrix_b: b, matrix_c: acc, mma_shape: shape, res, ..Default::default() }, op);
@@ -228,7 +228,7 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
         indices,
         transpose: Attribute::Bool(transpose),
         num_tiles: Attribute::integer(i128::from(tiles), Type::int(32)),
-        res: operand_type(&f),
+        res: rw.ssa().interners().legacy_ty(&operand_type(&f)),
         ..Default::default()
     };
     let v = rw.create_value(&ld, op);

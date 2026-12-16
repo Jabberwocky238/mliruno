@@ -15,5 +15,5 @@ pub struct MBarrierArriveNoCompleteOp {
     #[dtype(is = index)]
     pub count: ValueId,
     #[dtype(stripped = "!nvgpu.mbarrier.token")]
-    pub token: Type<'static>,
+    pub token: Ty,
 }

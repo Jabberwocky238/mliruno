@@ -15,5 +15,5 @@ pub struct RcpOp {
     pub approx: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'static>>,
-    pub out: Type<'static>,
+    pub out: Ty,
 }

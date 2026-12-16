@@ -16,5 +16,5 @@ pub struct MBarrierTestWaitOp {
     pub mbar_id: ValueId,
     #[name = "waitComplete"]
     #[dtype(is = i1)]
-    pub wait_complete: Type<'static>,
+    pub wait_complete: Ty,
 }

@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct MBarrierCreateOp {
     #[dtype(stripped = "!nvgpu.mbarrier.group")]
-    pub barriers: Type<'static>,
+    pub barriers: Ty,
 }

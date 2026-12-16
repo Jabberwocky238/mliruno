@@ -108,10 +108,10 @@ fn int_array(v: &[i64]) -> Attribute<'static> {
 /// 标量 / 多维 / 需补齐的输入先变成补齐的一维向量再转换（上游 `NVGPUFPCanonicalizePattern`）；改写了返回新的 nvgpu op
 fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let (input, out, trunc) = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
-        (r.in_, r.out.clone(), true)
+        (r.in_, b.ssa.interners().legacy_type(r.out).clone(), true)
     } else {
         let r = b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
-        (r.in_, r.out.clone(), false)
+        (r.in_, b.ssa.interners().legacy_type(r.out).clone(), false)
     };
     let in_ty = b.ty(input);
     let se = in_ty.element_type().clone().into_static();
@@ -146,7 +146,7 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
         let zero = b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: "<0.000000e+00>".into(), ty: Some(pt.clone()) }, result: pt.clone(), ..Default::default() }, at);
         v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: int_array(&[0]), strides: int_array(&[1]), result: pt, ..Default::default() }, at);
     }
-    let ct = vec_of(if pad { padded } else { n }, de.clone());
+    let ct = b.ssa.interners().legacy_ty(&vec_of(if pad { padded } else { n }, de.clone()));
     let new = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
         b.op(&nvgpu::TruncfOp { in_: v, out: ct, ..r }, at)
     } else {
@@ -256,22 +256,23 @@ impl Em<'_, '_, '_> {
     fn truncf(&mut self, o: OpId) -> Option<()> {
         let r = self.b.ssa.op(o).get::<nvgpu::TruncfOp>()?;
         let in_ty = self.b.ty(r.in_);
-        if in_ty.dims()?.len() != 1 || r.out.dims()?.len() != 1 {
+        let out = self.b.ssa.interners().legacy_type(r.out).clone();
+        if in_ty.dims()?.len() != 1 || out.dims()?.len() != 1 {
             return None;
         }
         let mut se = in_ty.element_type().clone().into_static();
-        let de = r.out.element_type().clone().into_static();
+        let de = out.element_type().clone().into_static();
         let (mut sb, db) = (bits(&se), bits(&de));
         let n: i64 = in_ty.dims()?.iter().product();
         let rnd = r.rnd.clone().unwrap_or_else(|| ext("nvvm.fp_rnd_mode", "<rn>"));
         let sat = r.sat.clone().unwrap_or_else(|| ext("nvvm.sat_mode", "<satfinite>"));
-        let conv_out = self.t.convert(&r.out);
+        let conv_out = self.t.convert(&out);
         let conv_in = self.t.convert(&in_ty);
         let mut input = self.b.cast_to(r.in_, &conv_in, self.at);
         if sb == 64 {
             if db >= 16 {
                 let v = self.put(&llvm::FPTruncOp { arg: input, res: conv_out, ..Default::default() });
-                let v = self.b.cast_to(v, &r.out, self.at);
+                let v = self.b.cast_to(v, &out, self.at);
                 self.b.ssa.op_mut(o).replace(&[v]);
                 return Some(());
             }
@@ -319,7 +320,7 @@ impl Em<'_, '_, '_> {
         } else {
             self.bc(dst, conv_out)
         };
-        let res = self.b.cast_to(res, &r.out, self.at);
+        let res = self.b.cast_to(res, &out, self.at);
         self.b.ssa.op_mut(o).replace(&[res]);
         Some(())
     }
@@ -345,21 +346,22 @@ impl Em<'_, '_, '_> {
     fn extf(&mut self, o: OpId) -> Option<()> {
         let r = self.b.ssa.op(o).get::<nvgpu::ExtfOp>()?;
         let in_ty = self.b.ty(r.in_);
-        if in_ty.dims()?.len() != 1 || r.out.dims()?.len() != 1 {
+        let out = self.b.ssa.interners().legacy_type(r.out).clone();
+        if in_ty.dims()?.len() != 1 || out.dims()?.len() != 1 {
             return None;
         }
         let se = in_ty.element_type().clone().into_static();
-        let de = r.out.element_type().clone().into_static();
+        let de = out.element_type().clone().into_static();
         let (sb, db) = (bits(&se), bits(&de));
         let n: i64 = in_ty.dims()?.iter().product();
-        let conv_out = self.t.convert(&r.out);
+        let conv_out = self.t.convert(&out);
         let conv_in = self.t.convert(&in_ty);
         if sb >= 16 && db >= 32 {
             let mut v = self.b.cast_to(r.in_, &conv_in, self.at);
             if se != de {
                 v = self.put(&llvm::FPExtOp { arg: v, res: conv_out, ..Default::default() });
             }
-            let v = self.b.cast_to(v, &r.out, self.at);
+            let v = self.b.cast_to(v, &out, self.at);
             self.b.ssa.op_mut(o).replace(&[v]);
             return Some(());
         }
@@ -414,7 +416,7 @@ impl Em<'_, '_, '_> {
         } else {
             self.bc(dst, conv_out)
         };
-        let res = self.b.cast_to(res, &r.out, self.at);
+        let res = self.b.cast_to(res, &out, self.at);
         self.b.ssa.op_mut(o).replace(&[res]);
         Some(())
     }

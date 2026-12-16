@@ -14,5 +14,5 @@ pub struct LdMatrixOp {
     #[name = "numTiles"]
     #[attr(int = "i32")]
     pub num_tiles: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
