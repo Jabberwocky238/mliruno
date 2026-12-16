@@ -37,7 +37,7 @@ fn return_matches_func() {
     );
     err::<ml_program::ReturnOp>(
         "ml_program.func @return_type_match(%arg0 : i64) -> i32 {\n  ml_program.return %arg0 : i64\n}",
-        "type of return operand 0 (i64) doesn't match function result type (i32) in function @return_type_match",
+        "type of return operand 0 ('i64') doesn't match function result type ('i32') in function @return_type_match",
     );
     assert_eq!(verify::<ml_program::ReturnOp>("ml_program.func @f(%arg0 : i32) -> i32 {\n  ml_program.return %arg0 : i32\n}"), Ok(()));
 }
@@ -50,7 +50,7 @@ fn output_matches_subgraph() {
     );
     err::<ml_program::OutputOp>(
         "ml_program.subgraph @output_type_match(%arg0 : i64) -> i32 {\n  ml_program.output %arg0 : i64\n}",
-        "type of output operand 0 (i64) doesn't match function result type (i32) in function @output_type_match",
+        "type of output operand 0 ('i64') doesn't match function result type ('i32') in function @output_type_match",
     );
     assert_eq!(verify::<ml_program::OutputOp>("ml_program.subgraph @g(%arg0 : i32) -> i32 {\n  ml_program.output %arg0 : i32\n}"), Ok(()));
 }
