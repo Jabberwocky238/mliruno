@@ -531,6 +531,8 @@ pub struct Ctx {
     pub(crate) scratch_bundle: LiveBundleVec,
     /// [`crate::RegallocOptions::split_loops`]
     pub(crate) split_loops: bool,
+    /// [`crate::RegallocOptions::split_cold_calls`]
+    pub(crate) split_cold_calls: bool,
     pub(crate) scratch_vreg_ranges: Vec<LiveRangeIndex>,
     pub(crate) scratch_spillset_pool: Vec<SpillSetRanges>,
 
@@ -595,6 +597,7 @@ impl Default for Ctx {
             scratch_conflicts: Default::default(),
             scratch_bundle: Default::default(),
             split_loops: false,
+            split_cold_calls: false,
             scratch_vreg_ranges: Default::default(),
             scratch_spillset_pool: Default::default(),
             scratch_workqueue: Default::default(),

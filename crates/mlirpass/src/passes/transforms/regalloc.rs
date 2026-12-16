@@ -440,6 +440,9 @@ impl State {
 pub(super) struct Exp {
     /// `MLIRUNO_EXP_LOOPSPLIT`：交给 unoalloc 的 RegallocOptions（按循环切分活跃区间）
     loop_split: bool,
+    /// `MLIRUNO_EXP_COLDSPLIT`：跨冷调用的值不拿被调者保存的寄存器，在冷调用处拆开（unoalloc 的
+    /// RegallocOptions::split_cold_calls；冷热用 BLOCKFREQ 的块频率）
+    cold_split: bool,
     /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
     cmp_narrow: bool,
     /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
@@ -488,6 +491,7 @@ impl Exp {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
             loop_split: on("MLIRUNO_EXP_LOOPSPLIT"),
+            cold_split: on("MLIRUNO_EXP_COLDSPLIT"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
@@ -586,7 +590,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, self.exp.hint_freq)?;
-        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split };
+        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split, split_cold_calls: self.exp.cold_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
