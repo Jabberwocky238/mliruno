@@ -701,9 +701,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
     pub(crate) fn int_attr(&mut self, ty: Type<'a>) -> R<Attribute<'a>> {
         let bare = self.bare;
         let at = self.pos;
-        if let Attribute::Int { lit, ty: None } = self.attr_bare()? {
+        if let a @ Attribute::Int { ty: None, .. } = self.attr_bare()? {
             let t = if bare { None } else { self.opt_ty()? };
-            return Ok(canonical_number(Attribute::Int { lit, ty: Some(t.unwrap_or(ty)) }));
+            return Ok(a.retyped(Some(t.unwrap_or(ty))));
         }
         self.pos = at;
         if bare { self.attr_bare() } else { self.attr() }
@@ -841,9 +841,12 @@ impl<'s, 'a> Cursor<'s, 'a> {
             }
             float
         };
-        let lit = Str::from(self.since(start));
+        let lit = self.since(start);
         if bare {
-            return Ok(if float { Attribute::Float { lit, ty: None } } else { Attribute::Int { lit, ty: None } });
+            return match bare_number(lit, float) {
+                Some(a) => Ok(a),
+                None => self.err(format!("bad number `{lit}`")),
+            };
         }
         // 不写类型时同 MLIR：整数 i64、浮点 f64
         let ty = match self.opt_ty()? {
@@ -851,7 +854,13 @@ impl<'s, 'a> Cursor<'s, 'a> {
             None if float => Type::Float(FloatKind::F64),
             None => Type::Integer { signedness: Signedness::Signless, width: 64 },
         };
-        Ok(canonical_number(if float { Attribute::Float { lit, ty: Some(ty) } } else { Attribute::Int { lit, ty: Some(ty) } }))
+        match mlircontext::Scalar::parse(lit, &ty) {
+            Some(v) => Ok(v.into_attr(ty)),
+            None => match bare_number(lit, float) {
+                Some(a) => Ok(a.retyped(Some(ty))),
+                None => self.err(format!("bad number `{lit}`")),
+            },
+        }
     }
 
     pub fn symbol(&mut self) -> R<&'a str> {
@@ -1562,28 +1571,25 @@ impl<'s, 'a> Cursor<'s, 'a> {
 
 /// 带类型的数字面量换成 MLIR 打印的规范写法：整数按位宽回绕成有符号数（`ui` 类型无符号）、`i1` 为 `true` / `false`、
 /// 浮点按 APFloat 的打印规则（`4.300000e+01`，丢精度时全精度或十六进制）。已经规范的十进制整数原样留着（不分配）
-fn canonical_number(a: Attribute<'_>) -> Attribute<'_> {
-    if let Attribute::Int { lit, ty: Some(Type::Integer { signedness, width }) } = &a {
-        if *width > 1 && *width <= 64 && is_canonical_int(lit, *signedness, *width) {
-            return a;
-        }
+/// 不写类型的数（bare 模式，或还没读到类型）：整数存原值（十进制 / `0x` 十六进制 / 负数，放不进 i128 为 `None`），浮点按 `f64`
+fn bare_number(lit: &str, float: bool) -> Option<Attribute<'static>> {
+    if float {
+        let f = mlircontext::ApFloat::parse(FloatKind::F64, lit)?;
+        return Some(Attribute::Float { value: mlircontext::FloatBits::Narrow(f), ty: None });
     }
+    let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
+    let v = match digits.strip_prefix("0x") {
+        Some(hex) => i128::from_str_radix(hex, 16).ok()?,
+        None => digits.parse::<i128>().ok()?,
+    };
+    Some(Attribute::Int { value: mlircontext::IntBits::of(if neg { -v } else { v }), ty: None })
+}
+
+fn canonical_number(a: Attribute<'_>) -> Attribute<'_> {
     match mlircontext::Const::try_from(&a) {
         Ok(c) => c.into(),
         Err(()) => a,
     }
-}
-
-/// `lit` 是不带前导零、在类型范围内的十进制整数（规范写法就是它本身）
-fn is_canonical_int(lit: &str, signedness: Signedness, width: u32) -> bool {
-    let digits = lit.strip_prefix('-').unwrap_or(lit);
-    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) || (digits.len() > 1 && digits.starts_with('0')) || lit == "-0" {
-        return false;
-    }
-    let Ok(v) = lit.parse::<i128>() else { return false };
-    let unsigned = signedness == Signedness::Unsigned;
-    let (lo, hi) = if unsigned { (0, (1i128 << width) - 1) } else { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) };
-    (lo..=hi).contains(&v)
 }
 
 /// `dense_resource<"键">`：键是合法的 bare-id 时同 MLIR 不加引号（`dense_resource<blob1>`）。已经规范时为 `None`
@@ -1816,11 +1822,7 @@ fn quant_param(p: &str) -> Option<String> {
 
 /// scale 的写法：同 MLIR `AsmPrinter::printFloat`（与 f64 浮点属性一样：6 位有效数字能还原时写 `5.000000e-01`，否则写全精度）
 fn float_text(lit: &str) -> Option<String> {
-    let a = canonical_number(Attribute::Float { lit: Str::from(lit), ty: Some(Type::Float(FloatKind::F64)) });
-    match a {
-        Attribute::Float { lit, .. } => Some(String::from(&*lit)),
-        _ => None,
-    }
+    Some(mlircontext::Scalar::parse(lit, &Type::Float(FloatKind::F64))?.print(&Type::Float(FloatKind::F64)))
 }
 
 /// 按最外层第一个 `,` 分成两段（`<..>`、`{..}` 里的不算）

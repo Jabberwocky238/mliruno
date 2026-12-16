@@ -387,15 +387,8 @@ impl Scalar {
         }
         match self {
             Scalar::Int(i) if matches!(ty, Type::Integer { width: 1, .. }) => Attribute::Bool(!i.is_zero()),
-            v @ Scalar::Int(_) => Attribute::Int { lit: Str::Owned(v.print(&ty)), ty: Some(ty) },
-            v @ (Scalar::Float(_) | Scalar::Wide(_)) => {
-                let lit = v.print(&ty);
-                if lit.starts_with("0x") {
-                    Attribute::Int { lit: Str::Owned(lit), ty: Some(ty) }
-                } else {
-                    Attribute::Float { lit: Str::Owned(lit), ty: Some(ty) }
-                }
-            }
+            Scalar::Int(i) => Attribute::Int { value: crate::IntBits::of_typed(i, &ty), ty: Some(ty) },
+            v @ (Scalar::Float(_) | Scalar::Wide(_)) => Attribute::Float { value: crate::FloatBits::of_scalar(v).expect("浮点标量"), ty: Some(ty) },
             Scalar::Complex(..) | Scalar::ComplexFloat(..) => unreachable!("built from parts"),
         }
     }
@@ -416,7 +409,25 @@ impl<'a> TryFrom<&Attribute<'a>> for Const<'a> {
                 let v = Scalar::complex(re.values[0], im.values[0]).ok_or(())?;
                 Ok(Const::scalar(v, Type::Complex(re.ty.into())))
             }
-            Attribute::Int { lit, ty: Some(ty) } | Attribute::Float { lit, ty: Some(ty) } => Scalar::parse(lit, ty).map(|v| Const::scalar(v, ty.clone())).ok_or(()),
+            Attribute::Int { value, ty: Some(ty) } => {
+                let v = match ty {
+                    Type::Float(k) if WideFloat::wide(*k) => WideFloat::of(*k, value.value().ok_or(())? as f64).map(Scalar::Wide),
+                    Type::Float(k) => ApFloat::from_f64(*k, value.value().ok_or(())? as f64).map(Scalar::Float),
+                    t => t.int_width().map(|(w, _)| Scalar::Int(value.to_apint(w))),
+                };
+                v.map(|v| Const::scalar(v, ty.clone())).ok_or(())
+            }
+            Attribute::Float { value, ty: Some(ty) } => {
+                let Type::Float(k) = ty else { return Err(()) };
+                let v = if value.kind() == *k {
+                    value.to_scalar()
+                } else if WideFloat::wide(*k) {
+                    value.to_f64().and_then(|x| WideFloat::of(*k, x)).map(Scalar::Wide)
+                } else {
+                    value.to_f64().and_then(|x| ApFloat::from_f64(*k, x)).map(Scalar::Float)
+                };
+                v.map(|v| Const::scalar(v, ty.clone())).ok_or(())
+            }
             Attribute::Builtin { name, body, ty: Some(ty) } if name == "dense" => {
                 let elem = ty.element_type();
                 let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or(())?.trim();

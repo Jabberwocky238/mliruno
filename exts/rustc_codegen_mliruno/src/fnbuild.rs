@@ -328,8 +328,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 浮点类型 `ty`、位型为 `bits`（`width` 位）的常量属性，写成十六进制位型（解析器读十六进制浮点时也是这个形状）。
     /// 只给 ApFloat 装不下的宽浮点（f128）用；mlircontext 给出 128 位位型的构造后换掉
     fn float_bits_attr(bits: u128, width: u64, ty: &Type<'static>) -> Attribute<'static> {
-        let digits = (width / 4) as usize;
-        Attribute::Int { lit: Str::from(format!("0x{bits:0digits$X}")), ty: Some(ty.clone()) }
+        let _ = width;
+        Attribute::float_bits(bits, ty.clone()).expect("浮点类型的位型")
     }
 
     /// 同 function.rs 的 `int_const`

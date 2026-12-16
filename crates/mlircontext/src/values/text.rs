@@ -80,9 +80,9 @@ impl Display for Shaped<'_> {
         for a in &self.extras {
             match a {
                 _ if memref && a.is_identity_map() => {}
-                Attribute::Int { lit, ty } if memref && i64_or_none(ty) && lit.trim().parse::<i128>() == Ok(0) => {}
-                Attribute::Int { lit, ty } if memref && i64_or_none(ty) => write!(f, ", {lit}")?,
-                Attribute::Int { lit, ty: None } if !memref => write!(f, ", {lit} : i64")?,
+                Attribute::Int { value, ty } if memref && i64_or_none(ty) && value.value() == Some(0) => {}
+                Attribute::Int { value, ty } if memref && i64_or_none(ty) => write!(f, ", {}", value.text(ty.as_ref()))?,
+                Attribute::Int { value, ty: None } if !memref => write!(f, ", {} : i64", value.text(None))?,
                 Attribute::Builtin { name, body, ty: None } if memref && name == "strided" => write!(f, ", strided{}", strided_body(body))?,
                 a => write!(f, ", {a}")?,
             }
@@ -147,7 +147,8 @@ impl Display for Attribute<'_> {
         match self {
             Self::Unit => f.write_str("unit"),
             Self::Bool(b) => b.fmt(f),
-            Self::Int { lit, ty } | Self::Float { lit, ty } => write!(f, "{lit}{}", TySuffix(ty)),
+            Self::Int { value, ty } => write!(f, "{}{}", value.text(ty.as_ref()), TySuffix(ty)),
+            Self::Float { value, ty } => write!(f, "{}{}", value.text(), TySuffix(ty)),
             Self::Str { lit, ty } => write!(f, "\"{}\"{}", Escaped(lit), TySuffix(ty)),
             Self::Type(t) => t.fmt(f),
             Self::Array(xs) => {
@@ -158,7 +159,8 @@ impl Display for Attribute<'_> {
                     }
                     // 同 MLIR：数组元素里 i64 整数、f64 浮点不写类型
                     match x {
-                        Self::Int { lit, ty: Some(Type::Integer { signedness: Signedness::Signless, width: 64 }) } | Self::Float { lit, ty: Some(Type::Float(FloatKind::F64)) } => f.write_str(lit)?,
+                        Self::Int { value, ty: t @ Some(Type::Integer { signedness: Signedness::Signless, width: 64 }) } => f.write_str(&value.text(t.as_ref()))?,
+                        Self::Float { value, ty: Some(Type::Float(FloatKind::F64)) } => f.write_str(&value.text())?,
                         x => x.fmt(f)?,
                     }
                 }
@@ -236,7 +238,8 @@ pub struct Untyped<'s, 'a>(pub &'s Attribute<'a>);
 impl Display for Untyped<'_, '_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => f.write_str(lit),
+            Attribute::Int { value, ty } => f.write_str(&value.text(ty.as_ref())),
+            Attribute::Float { value, .. } => f.write_str(&value.text()),
             Attribute::Str { lit, .. } => write!(f, "\"{}\"", Escaped(lit)),
             Attribute::Builtin { name, body, .. } => write!(f, "{name}{body}"),
             Attribute::Extended { ext, .. } => write!(f, "#{ext}"),

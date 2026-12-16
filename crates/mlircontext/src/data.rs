@@ -107,8 +107,8 @@ ast! {
     pub enum Attribute<'a> {
         Unit,
         Bool(bool),
-        Int { lit: Str<'a>, ty: Option<Type<'a>> },
-        Float { lit: Str<'a>, ty: Option<Type<'a>> },
+        Int { value: crate::IntBits, ty: Option<Type<'a>> },
+        Float { value: crate::FloatBits, ty: Option<Type<'a>> },
         Str { lit: Str<'a>, ty: Option<Type<'a>> },
         Type(Type<'a>),
         Array(Vec<Attribute<'a>>),

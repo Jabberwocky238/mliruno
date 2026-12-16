@@ -21,6 +21,7 @@ pub use memref_type::MemRefType;
 pub use shaped_type::ShapedType;
 pub use tensor_type::TensorType;
 pub use vector_type::VectorType;
+pub use attr_num::{FloatBits, IntBits};
 pub use num::{ApFloat, ApInt, WideFloat};
 pub use error::Error;
 pub use owned::{IntoStatic, Reborrow};

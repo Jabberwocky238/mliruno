@@ -69,7 +69,7 @@ macro_rules! static_as_is {
     )*};
 }
 
-static_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim);
+static_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim, crate::IntBits, crate::FloatBits);
 
 macro_rules! static_fields {
     ($($name:ident { $($f:ident),* })*) => {$(
@@ -105,7 +105,7 @@ static_fields! {
     @enum
     Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
     Attribute {
-        Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
+        Unit, Bool(x), Int { value, ty }, Float { value, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
         SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
     }
 }
@@ -184,7 +184,7 @@ macro_rules! reborrow_as_is {
     )*};
 }
 
-reborrow_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim);
+reborrow_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim, crate::IntBits, crate::FloatBits);
 
 macro_rules! reborrow_fields {
     ($($name:ident { $($f:ident),* })*) => {$(
@@ -220,7 +220,7 @@ reborrow_fields! {
     @enum
     Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
     Attribute {
-        Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
+        Unit, Bool(x), Int { value, ty }, Float { value, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
         SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
     }
 }
@@ -255,8 +255,8 @@ impl Attribute<'_> {
         match self {
             Attribute::Unit => Attribute::Unit,
             Attribute::Bool(b) => Attribute::Bool(*b),
-            Attribute::Int { lit, ty: t } => Attribute::Int { lit: own(lit), ty: ty(t) },
-            Attribute::Float { lit, ty: t } => Attribute::Float { lit: own(lit), ty: ty(t) },
+            Attribute::Int { value, ty: t } => Attribute::Int { value: value.clone(), ty: ty(t) },
+            Attribute::Float { value, ty: t } => Attribute::Float { value: value.clone(), ty: ty(t) },
             Attribute::Str { lit, ty: t } => Attribute::Str { lit: own(lit), ty: ty(t) },
             Attribute::Type(t) => Attribute::Type(t.owned()),
             Attribute::Array(xs) => Attribute::Array(xs.iter().map(Attribute::owned).collect()),
@@ -291,7 +291,7 @@ impl Attribute<'_> {
 
     #[inline]
     pub fn of_int<'t>(value: i128, ty: Type<'t>) -> Attribute<'t> {
-        Attribute::Int { lit: Str::Owned(value.to_string()), ty: Some(ty) }
+        Attribute::Int { value: crate::IntBits::of(value), ty: Some(ty) }
     }
 
     pub fn str(s: &str) -> Attribute<'static> {
@@ -311,16 +311,37 @@ impl<'a> Attribute<'a> {
     /// 换成类型 `ty`（`None` 为去掉类型）。整数 / 浮点常量按新类型规范化，不保留原文（如不带类型的 `1.5` 换成 `f64` 后
     /// 写 `1.500000e+00`，`i1` 写成 `true` / `false`）；按新类型读不出时原文不动、只换类型。其余属性只换自带的类型。
     /// 现在属性里存的是文本，按文本实现；常量改存数值后只改这里
+    /// 整数值按类型 `ty` 读成的标量（浮点类型按数值换成浮点）
+    fn retype_int(v: &crate::IntBits, ty: &Type<'_>) -> Option<super::Scalar> {
+        match ty {
+            Type::Float(k) if crate::WideFloat::wide(*k) => crate::WideFloat::of(*k, v.value()? as f64).map(super::Scalar::Wide),
+            Type::Float(k) => crate::ApFloat::from_f64(*k, v.value()? as f64).map(super::Scalar::Float),
+            t => Some(super::Scalar::Int(v.to_apint(t.int_width()?.0))),
+        }
+    }
+
+    /// 浮点值按浮点类型 `ty` 读成的标量（种类相同时原值；不是浮点类型为 `None`）
+    fn retype_float(v: &crate::FloatBits, ty: &Type<'_>) -> Option<super::Scalar> {
+        let Type::Float(k) = ty else { return None };
+        if v.kind() == *k {
+            return v.to_scalar();
+        }
+        if crate::WideFloat::wide(*k) {
+            return crate::WideFloat::of(*k, v.to_f64()?).map(super::Scalar::Wide);
+        }
+        crate::ApFloat::from_f64(*k, v.to_f64()?).map(super::Scalar::Float)
+    }
+
     pub fn retyped(self, ty: Option<Type<'a>>) -> Self {
         let Some(ty) = ty else { return self.untyped() };
         match self {
-            Self::Int { lit, .. } => match super::Scalar::parse(&lit, &ty) {
+            Self::Int { value, .. } => match Self::retype_int(&value, &ty) {
                 Some(v) => v.into_attr(ty),
-                None => Self::Int { lit, ty: Some(ty) },
+                None => Self::Int { value, ty: Some(ty) },
             },
-            Self::Float { lit, .. } => match super::Scalar::parse(&lit, &ty) {
+            Self::Float { value, .. } => match Self::retype_float(&value, &ty) {
                 Some(v) => v.into_attr(ty),
-                None => Self::Float { lit, ty: Some(ty) },
+                None => Self::Float { value, ty: Some(ty) },
             },
             Self::Str { lit, .. } => Self::Str { lit, ty: Some(ty) },
             Self::Builtin { name, body, .. } => Self::Builtin { name, body, ty: Some(ty) },
@@ -331,8 +352,8 @@ impl<'a> Attribute<'a> {
 
     pub fn untyped(self) -> Self {
         match self {
-            Self::Int { lit, .. } => Self::Int { lit, ty: None },
-            Self::Float { lit, .. } => Self::Float { lit, ty: None },
+            Self::Int { value, .. } => Self::Int { value, ty: None },
+            Self::Float { value, .. } => Self::Float { value, ty: None },
             Self::Str { lit, .. } => Self::Str { lit, ty: None },
             Self::Builtin { name, body, .. } => Self::Builtin { name, body, ty: None },
             Self::Extended { ext, .. } => Self::Extended { ext, ty: None },
@@ -345,7 +366,7 @@ impl<'a> NamedAttr<'a> {
     /// 不带类型的整数属性 `name = v`（机器方言 op 的立即数字段这样写）
     #[inline]
     pub fn int(name: &'a str, v: i64) -> NamedAttr<'a> {
-        NamedAttr { name: Str::Borrowed(name), value: Some(Attribute::Int { lit: Str::Owned(v.to_string()), ty: None }) }
+        NamedAttr { name: Str::Borrowed(name), value: Some(Attribute::Int { value: crate::IntBits::Small(v), ty: None }) }
     }
 
     #[inline]

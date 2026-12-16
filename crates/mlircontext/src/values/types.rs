@@ -182,13 +182,13 @@ impl<'a> Attribute<'a> {
     pub fn integer(v: i128, ty: Type<'a>) -> Attribute<'a> {
         match ty {
             Type::Integer { width: 1, .. } => Attribute::Bool(v != 0),
-            _ => Attribute::Int { lit: Str::Owned(format!("{v}")), ty: Some(ty) },
+            _ => Attribute::Int { value: crate::IntBits::of(v), ty: Some(ty) },
         }
     }
 
     #[inline]
     pub fn index(v: i64) -> Attribute<'a> {
-        Attribute::Int { lit: Str::Owned(format!("{v}")), ty: Some(Type::Index) }
+        Attribute::Int { value: crate::IntBits::Small(v), ty: Some(Type::Index) }
     }
 
     #[inline]
@@ -214,7 +214,7 @@ impl<'a> Attribute<'a> {
 
     #[inline]
     pub fn int_array(v: &[i64]) -> Attribute<'a> {
-        Attribute::Array(v.iter().map(|x| Attribute::Int { lit: Str::Owned(format!("{x}")), ty: None }).collect())
+        Attribute::Array(v.iter().map(|&x| Attribute::Int { value: crate::IntBits::Small(x), ty: None }).collect())
     }
 
     #[inline]
@@ -288,11 +288,7 @@ impl Attribute<'_> {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Attribute::Bool(b) => Some(*b),
-            Attribute::Int { lit, .. } => match lit.trim() {
-                "true" => Some(true),
-                "false" => Some(false),
-                _ => self.int().map(|v| v != 0),
-            },
+            Attribute::Int { .. } => self.int().map(|v| v != 0),
             _ => None,
         }
     }
@@ -304,14 +300,8 @@ impl Attribute<'_> {
 
     /// 整数字面量不按类型位宽截断的原值（`as_bool` / `as_i64` 用；对外读整数走 `int_at` / `int_own` / `as_i64`）
     fn int(&self) -> Option<i128> {
-        let Attribute::Int { lit, .. } = self else { return None };
-        let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
-        let v = match digits.strip_prefix("0x") {
-            Some(hex) => i128::from_str_radix(hex, 16),
-            None => digits.parse(),
-        }
-        .ok()?;
-        Some(if neg { -v } else { v })
+        let Attribute::Int { value, .. } = self else { return None };
+        value.value()
     }
 
     pub fn text(&self) -> Result<String, Error> {

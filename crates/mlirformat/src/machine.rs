@@ -136,7 +136,11 @@ macro_rules! int_value {
             fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
                 match a {
                     None => Ok(0),
-                    Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| ()),
+                    Some(a @ Attribute::Int { .. }) => {
+                        // 按自带类型（不带类型时按 i64）读，再按本类型的符号取值
+                        let i = a.int_own().or_else(|| a.int_at(&Type::Integer { signedness: Signedness::Signless, width: 64 })).ok_or(())?;
+                        <$t>::try_from(if $signed { i.signed() } else { i.unsigned() as i128 }).map_err(|_| ())
+                    }
                     Some(_) => Err(()),
                 }
             }
@@ -144,7 +148,7 @@ macro_rules! int_value {
             fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
                 // 带上类型（缺省 i64，同读入不带类型的数）：打印后再读回来是同一个属性
                 let ty = spec.int.and_then(mlircontext::Slot::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
-                Some(Attribute::Int { lit: Str::from(format!("{self}")), ty })
+                Some(Attribute::of_int(*self as i128, ty.unwrap_or(Type::Integer { signedness: Signedness::Signless, width: 64 })))
             }
 
             fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {

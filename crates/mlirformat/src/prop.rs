@@ -47,7 +47,13 @@ fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
             };
             Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(body), params: Vec::new() }), ty: None }
         }
-        None => Attribute::Int { lit: Str::from(d), ty: spec.int_type() },
+        None => {
+            let v: i128 = d.parse().unwrap_or_default();
+            match spec.int_type() {
+                Some(t) => Attribute::of_int(v, t),
+                None => Attribute::bare_int(v as i64),
+            }
+        }
     })
 }
 
@@ -207,7 +213,7 @@ impl PropValue for Attribute<'static> {
         }
         match (spec.dialect, self) {
             (Some(ns), _) => print_dialect_attr(self, ns),
-            (None, Attribute::Int { lit, ty: Some(t) }) if spec.int_type().as_ref() == Some(t) => String::from(&**lit),
+            (None, Attribute::Int { ty: Some(t), .. }) if spec.int_type().as_ref() == Some(t) => format!("{}", mlircontext::Untyped(self)),
             (None, _) => format!("{self}"),
         }
     }
@@ -479,8 +485,8 @@ fn enum_attr<E: Cases>(e: E, spec: &Slot) -> Attribute<'static> {
         let body = Some(Str::from(format!("<{mn}{}>", e.word())));
         return Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body, params: Vec::new() }), ty: None };
     }
-    let ty = spec.int.or(E::INT).and_then(Slot::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
-    Attribute::Int { lit: Str::from(format!("{}", e.index())), ty }
+    let ty = spec.int.or(E::INT).and_then(Slot::int_type_of).unwrap_or(Type::Integer { signedness: Signedness::Signless, width: 64 });
+    Attribute::of_int(e.index() as i128, ty)
 }
 
 /// 关键字的写法：不是合法标识符（`vector-transfer`）时加引号（MLIR 的 `printKeywordOrString`）
