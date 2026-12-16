@@ -75,6 +75,9 @@ pub(crate) struct IselExp {
     pub(crate) selconst: bool,
     pub(crate) tbl2: bool,
     pub(crate) frameoff: bool,
+    pub(crate) fselfuse: bool,
+    pub(crate) ubfx64: bool,
+    pub(crate) li2: bool,
 }
 
 impl IselExp {
@@ -106,6 +109,9 @@ impl IselExp {
             selconst: on("MLIRUNO_EXP_SELCONST"),
             tbl2: on("MLIRUNO_EXP_TBL2"),
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
+            fselfuse: on("MLIRUNO_EXP_FSELFUSE"),
+            ubfx64: on("MLIRUNO_EXP_UBFX64"),
+            li2: on("MLIRUNO_EXP_LI2"),
         }
     }
 }

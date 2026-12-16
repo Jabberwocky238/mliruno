@@ -602,6 +602,21 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && (!same_block || ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())).then_some(u.op)
 }
 
+/// 试验开关（验证中，默认关，MLIRUNO_EXP_FSELFUSE）：整数比较只被同一块里的一个浮点 select 当条件用一次：留给 select
+/// （[`fselect`](super::float::fselect) 在跟前重发比较、`fcsel` 读标志）。原来只认整数 / 指针结果的 select
+/// （[`fused_into_select`]），浮点的只在比较有两个以上使用者时（[`flag_users`]）才合成，单用的先 `cset` 再
+/// `cmp`（libm log1p 的 `cmp; cset; cmp; fcsel` → `cmp; fcsel`，同 LLVM）
+fn fused_into_fselect<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> bool {
+    let ssa = rw.ssa();
+    let Some(c) = int_compare(ssa, cmp) else { return false };
+    if wide_of::<E>(ssa.value(c.lhs).ty()) {
+        return false;
+    }
+    let v = ssa.op(cmp).result(0);
+    let [u] = ssa.value(v).uses() else { return false };
+    choice(ssa, u.op).is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && FpWidth::of(&s.res).is_some() && ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())
+}
+
 /// 比较 `cmp`（icmp，或只要一个条件码的 fcmp）只当条件用：每个使用者都是 select（整数 / 指针 / 浮点结果）或 `cond_br`
 /// 的条件，且（`same_block` 时，比较那边决定留不留）都在比较所在的块。这时比较不物化成 0 / 1，每个使用者在自己跟前
 /// 重发比较、直接读标志（同 LLVM 的 `fcmp; cinc; fcsel`，不 `cset` 再 `cmp`）。icmp 只有一个使用者时走
@@ -673,8 +688,9 @@ impl<'a> Select<'a> for llvm::ICmpOp {
             return true;
         }
         let r = self;
+        let fsel = e.exp().fselfuse;
         let rw = &*e.rw();
-        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
+        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || (fsel && fused_into_fselect::<E>(rw, op)) || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
             return false;
         }
         let Some((flags, cond)) = icmp(e, &r.int_cmp()) else { return false };

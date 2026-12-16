@@ -143,6 +143,69 @@ pub(super) const fn fv(size: FpSize) -> FloatReg {
 }
 
 /// 64 位的逻辑立即数（`and` / `orr` / `eor` 的 `#imm`）能编码：某个 2..64 位的元素重复而成，元素是一段循环连续的 1
+/// ORR + MOVK：把第 `hw` 个半字换成另一个半字（或 0 / 0xFFFF）后是逻辑立即数 `x`：`orr #x` 再 `movk` 回第 `hw` 个半字
+/// （同 LLVM AArch64ExpandImm 的 tryOrrMovk）
+fn orr_movk(u: u64) -> Option<(u64, u8)> {
+    let half = |x: u64, hw: u8| (x >> (16 * hw)) & 0xFFFF;
+    for hw in 0..4u8 {
+        let mut cands: Vec<u64> = (0..4u8).filter(|&k| k != hw).map(|k| half(u, k)).collect();
+        cands.extend([0, 0xFFFF]);
+        for c in cands {
+            let x = (u & !(0xFFFF << (16 * hw))) | (c << (16 * hw));
+            if x != u && logical_imm(x) {
+                return Some((x, hw));
+            }
+        }
+    }
+    None
+}
+
+/// ORR + ORR：`u` 是 2..=32 位单元的重复、单元里（循环地看）恰有两段 1：两段各自重复成逻辑立即数 `a`、`b`，`a | b == u`
+/// （同 LLVM AArch64ExpandImm 的 tryOrrOfLogicalImmediates；0x5c5c… = 0x1c1c… | 0x4444…）
+fn orr_orr(u: u64) -> Option<(u64, u64)> {
+    let rep = |e: u64, size: u32| (0..64 / size).fold(0u64, |acc, i| acc | (e << (i * size)));
+    for size in [2u32, 4, 8, 16, 32] {
+        let mask = (1u64 << size) - 1;
+        let e = u & mask;
+        if rep(e, size) != u || e == 0 || e == mask {
+            continue;
+        }
+        // 单元内（不循环）各段 1：（起点，长度）
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        let mut i = 0;
+        while i < size {
+            if e >> i & 1 == 1 {
+                let s = i;
+                while i < size && e >> i & 1 == 1 {
+                    i += 1;
+                }
+                runs.push((s, i - s));
+            } else {
+                i += 1;
+            }
+        }
+        // 首段从第 0 位起、末段到最高位：循环地是一段
+        let wrap = runs.len() >= 2 && runs[0].0 == 0 && runs.last().is_some_and(|&(s, l)| s + l == size);
+        let segs: Vec<u64> = if wrap {
+            let mut v: Vec<u64> = runs[1..runs.len() - 1].iter().map(|&(s, l)| ((1u64 << l) - 1) << s).collect();
+            let (s0, l0) = runs[0];
+            let (s1, l1) = runs[runs.len() - 1];
+            v.push((((1u64 << l0) - 1) << s0) | (((1u64 << l1) - 1) << s1));
+            v
+        } else {
+            runs.iter().map(|&(s, l)| ((1u64 << l) - 1) << s).collect()
+        };
+        if segs.len() != 2 {
+            continue;
+        }
+        let (a, b) = (rep(segs[0], size), rep(segs[1], size));
+        if logical_imm(a) && logical_imm(b) {
+            return Some((a, b));
+        }
+    }
+    None
+}
+
 pub(super) fn logical_imm(v: u64) -> bool {
     if v == 0 || v == u64::MAX {
         return false;
@@ -351,6 +414,20 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if zeros < 3 && ones < 3 && logical_imm(u) {
             let z = self.zero();
             return self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: u });
+        }
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_LI2）：movz / movn + movk 要 3 条以上时，照 LLVM AArch64ExpandImm 再试两种
+        // 两条式（json skip_to_escape 的 SWAR 掩码 4 条 → 2 条）
+        if self.x.li2 && zeros.max(ones) < 2 {
+            if let Some((x, hw)) = orr_movk(u) {
+                let z = self.zero();
+                let r = self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: x });
+                return self.v(&aarch64::Movk { rd_in: r, rd: XV, imm16: half(u, hw), hw });
+            }
+            if let Some((a, b)) = orr_orr(u) {
+                let z = self.zero();
+                let r = self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: a });
+                return self.v(&aarch64::OrrImm { rn: r, rd: XV, imm: b });
+            }
         }
         let (mut r, skip) = if ones > zeros {
             // movn：从全 1 出发，第一个不是 0xFFFF 的半字（全是 0xFFFF 时取 0）
@@ -887,6 +964,25 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
                 _ => {}
             }
         }
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_UBFX64）：W 形式的 `and` 读的是只给它用的 64 位逻辑右移 `lsr x, #k`
+        // （`k` ≥ 32，[`Self::shifted`] 不当 32 位移位认），掩码是低 `n` 位、`k + n` ≤ 64：一条 64 位 `ubfx x, x, #k, #n`
+        // （结果只有低 `n` 位，W 的使用者照读）。libm rem_pio2 / exp 取指数 `lsr x, #52; and w, #0x7ff` → `ubfx`（同 LLVM）。
+        // 移位还有别的使用者时照样从源取（移位留给它们；它们也合成了就没人用，最后删掉）
+        if W::W32
+            && self.x.ubfx64
+            && let Some(n) = low(imm)
+        {
+            let val = self.rw.ssa().value(a);
+            if let Some(b) = val.defining::<aarch64::Ubfm>()
+                && b.rd.wide
+                && b.rd.num.is_none()
+                && b.imms == 63
+                && b.immr >= 32
+                && u32::from(b.immr) + n <= 64
+            {
+                return self.v(&aarch64::Ubfm { rn: b.rn, rd: XV, immr: b.immr, imms: (u32::from(b.immr) + n - 1) as u8 });
+            }
+        }
         self.v(&aarch64::AndImm { rn: a, rd: self.xv(), imm })
     }
 
@@ -1136,6 +1232,20 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn lshr(&mut self, a: ValueId, s: u8) -> ValueId {
         if s == 0 {
             return a;
+        }
+        // 试验开关（UBFX64）：W 形式右移 64 位的 `lsr x, #k`（`k` ≥ 32）：一条 `lsr x, #(k + s)`（结果不到 32 位）。
+        // libm exp 的 `lsr x, #32; lsr w, #31` → `lsr x, #63`（同 LLVM）
+        if W::W32 && self.x.ubfx64 {
+            let val = self.rw.ssa().value(a);
+            if let Some(b) = val.defining::<aarch64::Ubfm>()
+                && b.rd.wide
+                && b.rd.num.is_none()
+                && b.imms == 63
+                && b.immr >= 32
+                && u32::from(b.immr) + u32::from(s) < 64
+            {
+                return self.v(&aarch64::Ubfm { rn: b.rn, rd: XV, immr: b.immr + s, imms: 63 });
+            }
         }
         self.v(&aarch64::Ubfm { rn: a, rd: self.xv(), immr: s, imms: self.bits() - 1 })
     }
