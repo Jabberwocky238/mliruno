@@ -361,15 +361,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let why = self.merge_bundles_why(from_bundle, to_bundle);
             self.ctx.output.coalesce[why] += 1;
             if why == OVERLAP {
-                // 诊断：两个 vreg 自己的区间在哪个块里重叠（实参所在块 / 块参数所在块）
-                let BlockparamOut { from_block, to_block, .. } = self.blockparam_outs[i];
-                let span = |b: crate::Block| CodeRange { from: self.cfginfo.block_entry[b.index()], to: self.cfginfo.block_exit[b.index()].next() };
-                let meet = |r: CodeRange| {
-                    self.vregs[from_vreg].ranges.iter().any(|a| a.range.overlaps(&r) && self.vregs[to_vreg].ranges.iter().any(|b| b.range.overlaps(&r) && a.range.overlaps(&b.range)))
+                // 诊断：按定义点分（SSA 里两个值的活跃区间相交，必有一个在另一个的定义处活着）：
+                // [4] 块参数（旧值）在实参（新值）定义处还活着；[5] 实参在块参数定义处（后继块入口）还活着
+                let BlockparamOut { to_block, .. } = self.blockparam_outs[i];
+                let def_of = |v: VRegIndex| -> Option<ProgPoint> {
+                    let b = self.vregs[v].blockparam;
+                    if b.is_valid() {
+                        return Some(self.cfginfo.block_entry[b.index()]);
+                    }
+                    self.vregs[v].ranges.iter().flat_map(|e| self.ranges[e.index].uses.iter()).find(|u| u.operand.kind() == OperandKind::Def).map(|u| u.pos)
                 };
-                let (in_from, in_to) = (meet(span(from_block)), meet(span(to_block)));
-                self.ctx.output.coalesce[4] += u32::from(in_from);
-                self.ctx.output.coalesce[5] += u32::from(in_to);
+                let live_at = |v: VRegIndex, p: ProgPoint| self.vregs[v].ranges.iter().any(|e| e.range.contains_point(p));
+                let old_at_new = def_of(from_vreg).is_some_and(|d| live_at(to_vreg, d));
+                let new_at_old = live_at(from_vreg, self.cfginfo.block_entry[to_block.index()]);
+                self.ctx.output.coalesce[4] += u32::from(old_at_new);
+                self.ctx.output.coalesce[5] += u32::from(new_at_old);
             }
         }
 
