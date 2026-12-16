@@ -138,11 +138,13 @@ pub struct Inline {
     big_caller: bool,
     /// 试验开关 MLIRUNO_EXP_CYCLIC1：环里的被调者只剩一处引用时照常内联（见 should_inline），建 pass 时读一次
     cyclic1: bool,
+    /// 只内联 `alwaysinline` 的被调者（同 LLVM -O0 的 AlwaysInliner）：rustc 后端 `-Copt-level=0` 的短流水线用
+    always_only: bool,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), cyclic1: std::env::var_os("MLIRUNO_EXP_CYCLIC1").is_some() }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), cyclic1: std::env::var_os("MLIRUNO_EXP_CYCLIC1").is_some(), always_only: false }
     }
 }
 
@@ -172,6 +174,12 @@ impl Inline {
     /// 被调者 op 数上限
     pub fn callee_limit(mut self, ops: Option<usize>) -> Self {
         self.callee_limit = ops;
+        self
+    }
+
+    /// 只内联 `alwaysinline` 的被调者（同 LLVM -O0 的 AlwaysInliner；`#[inline(always)]`、NEON 内建这类不展开就不对的）
+    pub fn always_only(mut self, on: bool) -> Self {
+        self.always_only = on;
         self
     }
 
@@ -825,6 +833,9 @@ impl Inline {
         }
         // `alwaysinline` 不受上限；`inlinehint` 上限放宽一倍（同 LLVM 的 InlineHintThreshold）
         let (always, hint) = ssa.op(target).get::<llvm::LLVMFuncOp>().map_or((false, false), |f| (f.always_inline, f.inline_hint));
+        if self.always_only && !always {
+            return false;
+        }
         let limit = self.callee_limit.map(|l| if hint { l * 2 } else { l });
         // 被调者带 cold（#[cold]）：不内联（同 LLVM 对冷被调者的极低门限，结果是不内联）。原来按 COLD_LIMIT 的 op 数放行，
         // 小的冷函数（RawVec 的 do_reserve_and_handle）内联后，它里面对 grow_amortized / finish_grow 的调用落在普通块里不再算冷，
