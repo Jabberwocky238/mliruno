@@ -60,6 +60,8 @@ CHECKS = [
      [r"\bDominators\b"]),
     ("W1", "用户 12-15：禁止使用锁（可用原子量）：Mutex / RwLock / Condvar", ["crates", "exts/rustc_codegen_mliruno/src", "src"],
      [r"\b(Mutex|RwLock|Condvar)\b"]),
+    ("U3e", "T43 读接口收敛：Attribute 读整数只留 int_at / int_own / as_i64；.int() / .int_value() / .int_values() 应为 0", PASS_DIRS,
+     [r"\.int(_value|_values)?\(\)"]),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
