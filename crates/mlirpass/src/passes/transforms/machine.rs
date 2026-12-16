@@ -872,17 +872,25 @@ mod tests {
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 
-    /// 同一个值连着两次写进同一个栈槽：第二次多余，删掉（redundant_slot_stores）
+    /// 同一个值连着两次写进同一个栈槽：第二次多余，删掉（redundant_slot_stores）。之后读一次槽，免得被当死写删掉
     #[test]
     fn drops_repeated_slot_store() {
-        let out = run("str x0, [sp, #16]\nstr x0, [sp, #16]\nret\n");
+        let out = run("str x0, [sp, #16]\nstr x0, [sp, #16]\nldr x3, [sp, #16]\nret\n");
         assert_eq!(out.matches("str ").count(), 1, "{out}");
     }
 
-    /// 写进同一个栈槽的是不同的值：两次都留
+    /// 写进同一个栈槽的是不同的值、每次写后都读：两次都留
     #[test]
     fn keeps_store_of_different_value() {
-        let out = run("str x0, [sp, #16]\nstr x2, [sp, #16]\nret\n");
+        let out = run("str x0, [sp, #16]\nldr x3, [sp, #16]\nstr x2, [sp, #16]\nldr x4, [sp, #16]\nret\n");
         assert_eq!(out.matches("str ").count(), 2, "{out}");
+    }
+
+    /// 写进栈槽后任何路径都不再读（下一次写整个覆盖它，或走到返回）：死写，删掉（dead_slot_stores，750c0ae2f 转默认）
+    #[test]
+    fn drops_dead_slot_stores() {
+        let out = run("str x0, [sp, #16]\nstr x2, [sp, #16]\nldr x4, [sp, #16]\nstr x5, [sp, #24]\nret\n");
+        assert_eq!(out.matches("str ").count(), 1, "{out}");
+        assert!(out.contains("x2"), "{out}");
     }
 }
