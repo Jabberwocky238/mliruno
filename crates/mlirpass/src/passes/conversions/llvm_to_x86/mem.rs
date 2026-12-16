@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
-use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size};
+use mlirformat::dialects::x86::{self, Addr, Disp, Size};
 
 use crate::behaviors::Isel as _;
 use super::super::Cast;
@@ -43,24 +43,13 @@ pub(super) fn mem_kind(t: &mlircontext::Type<'_>) -> Option<Class> {
     matches!(c, Class::X(1 | 8 | 16 | 32 | 64) | Class::F32 | Class::F64 | Class::V { .. }).then_some(c)
 }
 
-/// `op`（llvm.load）的结果只给 `llvm.sext` 用：取数直接符号扩展（`movsx` / `movsxd`）
-pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
-    let ssa = rw.ssa();
-    let uses = ssa.value(ssa.op(op).result(0)).uses();
-    !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<llvm::SExtOp>())
-}
-
-/// 读：窄整数零扩展取（`movzx` / `mov r32`，高 32 位清零）；`sext`：符号扩展取（只给 `llvm.sext` 用时）
-pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, (b, addr): (ValueId, Addr), sext: bool) -> ValueId {
+/// 读（窄整数符号扩展）
+pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, (b, addr): (ValueId, Addr)) -> ValueId {
     let base = Some(b);
-    let d = Gpr { size: Size::D, num: None };
     match c {
-        Class::X(1 | 8) if sext => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 1, dst: XV, ..Default::default() }),
-        Class::X(16) if sext => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() }),
-        Class::X(32) if sext => e.v(&x86::MovsxdRm { base, index: None, addr, dst: XV, ..Default::default() }),
-        Class::X(1 | 8) => e.v(&x86::MovzxRm32 { base, index: None, addr, msize: 1, dst: d, ..Default::default() }),
-        Class::X(16) => e.v(&x86::MovzxRm32 { base, index: None, addr, msize: 2, dst: d, ..Default::default() }),
-        Class::X(32) => e.v(&x86::MovRm { base, addr, rd: d, ..Default::default() }),
+        Class::X(1 | 8) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 1, dst: XV, ..Default::default() }),
+        Class::X(16) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() }),
+        Class::X(32) => e.v(&x86::MovsxdRm { base, index: None, addr, dst: XV, ..Default::default() }),
         Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
         Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
         Class::F64 => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
