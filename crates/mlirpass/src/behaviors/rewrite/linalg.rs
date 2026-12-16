@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::ConstQuery;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 use mlirformat::{At, Mapping, SsaCfg};
@@ -202,11 +202,6 @@ fn is_tensor(t: &Type<'_>) -> bool {
     matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)
 }
 
-/// 张量结果换成 splat 常量
-fn splat_constant(rw: &mut Rewriter<'_, '_>, op: OpId, s: Scalar, ty: &Type<'static>) -> bool {
-    rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty.clone(), ..Default::default() })
-}
-
 /// 新建 transpose / broadcast 的函数体：只交出输入的元素
 fn yield_input_body(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, init: ValueId) {
     let r = rw.ssa().op(op).region(0);
@@ -256,7 +251,7 @@ impl<'a> Rule<'a> for FoldTransposeSplatConstant {
         let [ty] = &r.result[..] else { return false };
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
-        splat_constant(rw, op, s, &ty)
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty, ..Default::default() })
     }
 }
 
@@ -352,7 +347,7 @@ impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
         }
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
-        splat_constant(rw, op, s, &ty)
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty, ..Default::default() })
     }
 }
 

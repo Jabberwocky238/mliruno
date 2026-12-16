@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::ConstQuery;
-use mlircontext::{Attribute, Const, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{Attribute, Const, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 
@@ -71,10 +71,6 @@ fn same_tiling(rw: &Rewriter<'_, '_>, pos_a: &Attribute<'_>, perm_a: Option<&Att
         return false;
     }
     tiles_a.len() == tiles_b.len() && tiles_a.into_iter().zip(tiles_b).all(|(a, b)| same_tile(rw, a, b))
-}
-
-fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, s: Scalar, t: &Type<'static>) -> bool {
-    rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: t.clone(), ..Default::default() })
 }
 
 fn is_static(t: &Type<'_>) -> bool {
@@ -272,7 +268,7 @@ impl<'a> Rule<'a> for PackSplat {
                 return false;
             }
         }
-        constant(rw, op, s, &t)
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: t, ..Default::default() })
     }
 }
 
@@ -405,6 +401,6 @@ impl<'a> Rule<'a> for UnPackSplat {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };
-        constant(rw, op, s, &t)
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: t, ..Default::default() })
     }
 }
