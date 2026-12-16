@@ -250,7 +250,7 @@ struct At2<'r, 's, 'a> {
 
 impl At2<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Type::Index, ..Default::default() };
+        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 
@@ -299,12 +299,13 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, o: OpId, map: &mut IdMap<ValueId, Vec<Valu
     let ssa = rw.ssa();
     if let Some(c) = ssa.op(o).get::<arith::Constant>() {
         let r = ssa.op(o).result(0);
-        let Some(s) = Split::of(&c.result) else { return false };
+        let Some(s) = Split::of(rw.ssa().interners().legacy_type(c.result)) else { return false };
         let value = match &c.value {
             Attribute::Builtin { name, body, .. } => Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(s.tile.clone()) },
             _ => return false,
         };
-        let t = rw.create_value(&arith::Constant { value, result: s.tile.clone(), ..Default::default() }, o);
+        let h_result = rw.ssa().interners().legacy_ty(&s.tile);
+        let t = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, o);
         map.insert(r, vec![t; s.count()]);
         return true;
     }
@@ -728,7 +729,8 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         let step = at.index(1);
         let zero = if matches!(elem, Type::Float(_)) { "0.000000e+00" } else { "0" };
         let init_v = Attribute::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(col_ty.clone()) };
-        let init = at.rw.create_value(&arith::Constant { value: init_v, result: col_ty.clone(), ..Default::default() }, op);
+        let h1 = at.rw.ssa().interners().legacy_ty(&col_ty);
+        let init = at.rw.create_value(&arith::Constant { value: init_v, result: h1, ..Default::default() }, op);
         let col_h = at.rw.ssa().interners().legacy_ty(&col_ty);
         let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_h], ..Default::default() }, op);
         let body = at.rw.add_block(at.rw.ssa().op(lp).region(0));

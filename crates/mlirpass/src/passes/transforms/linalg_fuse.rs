@@ -434,7 +434,8 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
                 return false;
             }
             let ty = scalar.ty.clone();
-            let c = rw.create(&arith::Constant { value: scalar.into(), result: ty.owned(), ..Default::default() }, op);
+            let h_result = rw.ssa().interners().legacy_ty(&ty);
+            let c = rw.create(&arith::Constant { value: scalar.into(), result: h_result, ..Default::default() }, op);
             let cv = rw.ssa().op(c).result(0);
             let inputs: Vec<ValueId> = (0..n).filter(|&k| k != i).map(|k| ge.inputs[k]).collect();
             let new = create_generic(rw, inputs, ge.outputs.clone(), &maps, ge.iterators.clone(), op);
@@ -489,7 +490,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             let mut dynamic = Vec::new();
             for (d, dim) in shape.iter().enumerate() {
                 if matches!(dim, Dim::Dynamic) {
-                    let c = rw.create(&arith::Constant { value: Attribute::of_int(d as i128, Type::Index), result: Type::Index, ..Default::default() }, op);
+                    let c = rw.create(&arith::Constant { value: Attribute::of_int(d as i128, Type::Index), result: Ty::INDEX, ..Default::default() }, op);
                     let cv = rw.ssa().op(c).result(0);
                     let dm = rw.create(&tensor::DimOp { source: v, index: cv, result: Ty::INDEX, ..Default::default() }, op);
                     dynamic.push(rw.ssa().op(dm).result(0));
@@ -792,7 +793,8 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
         out[dst] = values[src];
     }
     let folded = Const { ty: out_ty.clone(), values: out, elements: true };
-    let k = rw.create(&arith::Constant { value: folded.into(), result: out_ty, ..Default::default() }, op);
+    let h_result = rw.ssa().interners().legacy_ty(&out_ty);
+    let k = rw.create(&arith::Constant { value: folded.into(), result: h_result, ..Default::default() }, op);
     let v = rw.ssa().op(k).result(0);
     rw.replace(op, &[v]);
     true

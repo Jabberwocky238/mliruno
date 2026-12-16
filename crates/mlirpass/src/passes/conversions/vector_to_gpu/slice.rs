@@ -250,7 +250,7 @@ fn supported(_cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId, nv: bool) -> bool {
         return is_gemm(&c) && maps(&c).is_some_and(|m| m == want);
     }
     if let Some(k) = r.get::<arith::Constant>() {
-        return fixed_dims(&k.result).is_some_and(|d| d.len() == 2) && mlircontext::Const::try_from(&k.value).is_ok_and(|c| c.elements && c.is_splat());
+        return fixed_dims(ssa.interners().legacy_type(k.result)).is_some_and(|d| d.len() == 2) && mlircontext::Const::try_from(&k.value).is_ok_and(|c| c.elements && c.is_splat());
     }
     if let Some(b) = r.get::<vector::BroadcastOp>() {
         return fixed_dims(ssa.interners().legacy_type(b.vector)).is_some_and(|d| d.len() == 2);

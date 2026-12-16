@@ -30,7 +30,7 @@ pub(super) fn split_mixed(xs: &[Ofr]) -> (Vec<ValueId>, Attribute<'static>) {
 }
 
 pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 pub(super) fn value_of(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {

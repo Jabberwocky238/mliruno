@@ -105,7 +105,7 @@ fn fixed_dims(ty: &Type<'_>) -> Option<Vec<i64>> {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 次恒等：结果是最内的几维、按顺序（MLIR `isMinorIdentity`）

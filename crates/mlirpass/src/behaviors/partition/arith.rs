@@ -20,12 +20,12 @@ fn tensor_rank(ty: &Type<'_>) -> Option<usize> {
 
 /// 张量常量像别的张量一样切；标量常量总是全复制
 impl<'a> Partition<'a> for arith::Constant {
-    fn loop_iterators(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
-        vec![IteratorType::Parallel; tensor_rank(&self.result).unwrap_or(0)]
+    fn loop_iterators(&self, ssa: &SsaCfg<'a>, _: OpId) -> Vec<IteratorType> {
+        vec![IteratorType::Parallel; tensor_rank(ssa.interners().legacy_type(self.result)).unwrap_or(0)]
     }
 
-    fn indexing_maps(&self, _: &SsaCfg<'a>, _: OpId) -> Vec<AffineMap> {
-        tensor_rank(&self.result).map(|r| vec![AffineMap::identity(u32::try_from(r).unwrap_or(0))]).unwrap_or_default()
+    fn indexing_maps(&self, ssa: &SsaCfg<'a>, _: OpId) -> Vec<AffineMap> {
+        tensor_rank(ssa.interners().legacy_type(self.result)).map(|r| vec![AffineMap::identity(u32::try_from(r).unwrap_or(0))]).unwrap_or_default()
     }
 
     fn partition(&self, p: &mut Partitioner<'_, 'a>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Result<Vec<ValueId>, String> {
@@ -42,9 +42,10 @@ impl<'a> Partition<'a> for arith::Constant {
         let Some(s) = result_shardings.first().filter(|s| s.grid().is_some() && splat) else {
             return Err(String::from("only splat tensor constants with a result sharding can be partitioned"));
         };
-        let ty = p.shard_type(&self.result, s);
+        let ty = p.shard_type(p.ssa().interners().legacy_type(self.result), s);
         let value = Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(ty.clone()) };
-        let c = p.create(&arith::Constant { value, result: ty, ..Default::default() });
+        let h_result = p.ssa().interners().legacy_ty(&ty);
+        let c = p.create(&arith::Constant { value, result: h_result, ..Default::default() });
         Ok(p.ssa().op(c).results().to_vec())
     }
 }

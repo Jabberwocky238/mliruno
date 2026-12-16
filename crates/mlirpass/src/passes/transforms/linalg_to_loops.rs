@@ -118,7 +118,7 @@ struct Lower<'r, 's, 'a> {
 impl Lower<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
         let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-        self.rw.create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, self.op)
+        self.rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.op)
     }
 
     /// 各循环的大小（上游 `createLoopRanges`：按操作数、维的次序取第一个直接以该循环为下标的维）

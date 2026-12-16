@@ -106,7 +106,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     fn constant(&mut self, value: Attribute<'static>, ty: Type<'static>) -> ValueId {
-        self.val(&arith::Constant { value, result: ty, ..Default::default() })
+        self.val(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     fn index(&mut self, k: i64) -> ValueId {

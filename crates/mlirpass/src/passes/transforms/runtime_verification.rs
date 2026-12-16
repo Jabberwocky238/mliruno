@@ -85,7 +85,7 @@ impl Gen<'_, '_, '_> {
 
     fn index(&mut self, k: i64) -> ValueId {
         let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-        let c = self.rw.create_at(&arith::Constant { value, result: Type::Index, ..Default::default() }, self.at);
+        let c = self.rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.at);
         self.rw.ssa().op(c).result(0)
     }
 
@@ -244,7 +244,7 @@ impl Gen<'_, '_, '_> {
                 g.in_bounds(last, zero, dim_size)
             }, |g| {
                 let value = Attribute::from(Const::int(ApInt::new(1, 1), Type::I1));
-                let c = g.rw.create_at(&arith::Constant { value, result: Type::I1, ..Default::default() }, g.at);
+                let c = g.rw.create_at(&arith::Constant { value, result: Ty::I1, ..Default::default() }, g.at);
                 g.rw.ssa().op(c).result(0)
             });
             self.assert(check, &alloc::format!("subview runs out-of-bounds along dimension {i}"));

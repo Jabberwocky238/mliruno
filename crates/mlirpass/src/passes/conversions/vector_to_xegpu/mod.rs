@@ -82,7 +82,7 @@ enum Ofr {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 常量定义的 index 值取成常数（MLIR `getAsOpFoldResult`）

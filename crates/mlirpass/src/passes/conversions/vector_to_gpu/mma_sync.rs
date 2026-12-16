@@ -183,7 +183,8 @@ fn constant(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()
     let k = rw.ssa().op(op).get::<arith::Constant>()?;
     let cv = Const::try_from(&k.value).ok().filter(|c| c.elements && c.is_splat())?;
     let t = operand_type(&f);
-    let v = rw.create_value(&arith::Constant { value: Attribute::from(Const::splat(cv.values[0], t.clone())), result: t, ..Default::default() }, op);
+    let h_result = rw.ssa().interners().legacy_ty(&t);
+    let v = rw.create_value(&arith::Constant { value: Attribute::from(Const::splat(cv.values[0], t.clone())), result: h_result, ..Default::default() }, op);
     map.set(rw.ssa().op(op).result(0), v);
     Some(())
 }
@@ -244,7 +245,8 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     let vt = operand_type(&f);
     let ve = vt.element_type().owned();
-    let fill = rw.create_value(&arith::Constant { value: Attribute::from(Const { ty: ve.clone(), values: vec![Scalar::zero(&ve)?], elements: false }), result: ve.clone(), ..Default::default() }, op);
+    let h_result = rw.ssa().interners().legacy_ty(&ve);
+    let fill = rw.create_value(&arith::Constant { value: Attribute::from(Const { ty: ve.clone(), values: vec![Scalar::zero(&ve)?], elements: false }), result: h_result, ..Default::default() }, op);
     let vector_ty = rw.ssa().interners().legacy_ty(&vt);
     let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vector_ty, ..Default::default() }, op);
     let vshape = fixed_dims(&vt)?;

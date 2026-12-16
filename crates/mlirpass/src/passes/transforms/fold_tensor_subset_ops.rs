@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, tensor, vector};
 use mlirformat::{Exec, SsaCfg};
 
@@ -92,7 +92,7 @@ fn resolve(b: &mut ComposedApply<'_, '_, '_>, parts: &SubViewParts, dropped: &[u
             Ofr::V(v) => v,
             Ofr::C(k) => {
                 let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-                let c = b.rw().create(&arith::Constant { value, result: Type::Index, ..Default::default() }, before);
+                let c = b.rw().create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before);
                 b.rw().ssa().op(c).result(0)
             }
         });

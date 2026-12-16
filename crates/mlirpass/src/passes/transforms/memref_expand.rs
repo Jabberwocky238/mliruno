@@ -32,7 +32,7 @@ impl Pass for MemRefExpand {
 
 fn index(b: &mut Build<'_, '_>, k: i64, at: OpId) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-    b.value(&arith::Constant { value, result: Type::Index, ..Default::default() }, At::Before(at))
+    b.value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, At::Before(at))
 }
 
 fn expand(b: &mut Build<'_, '_>, op: OpId) {

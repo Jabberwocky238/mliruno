@@ -39,7 +39,8 @@ fn base64(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
 /// 基址加 `offset * bytes`（同上游 `addOffsetToBaseAddr`）
 fn add_offset(b: &mut Build<'_, '_>, base: ValueId, offset: ValueId, bytes: i64, at: At) -> ValueId {
     let t = b.ty(base);
-    let size = b.value(&arith::Constant { value: Attribute::of_int(bytes.into(), t.clone()), result: t.clone(), ..Default::default() }, at);
+    let h_result = b.ssa.interners().legacy_ty(&t);
+    let size = b.value(&arith::Constant { value: Attribute::of_int(bytes.into(), t.clone()), result: h_result, ..Default::default() }, at);
     let result_ty = b.ssa.interners().legacy_ty(&t);
     let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: result_ty, ..Default::default() }, at);
     b.value(&arith::AddI { lhs: base, rhs: off, result: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)
@@ -81,7 +82,8 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let e = res.shape().map_or(res.clone(), |_| res.element_type().clone());
     let zero = if let Type::Float(kind) = e { Attribute::from_float(mlircontext::ApFloat { kind, bits: 0 }, e.clone()) } else { Attribute::of_int(i128::from(0), Type::int(bits(&e) as u32)) };
     let zero = if res.shape().is_some() { Attribute::Builtin { name: "dense".into(), body: alloc::format!("<{}>", if matches!(e, Type::Float(_)) { "0.000000e+00" } else { "0" }).into(), ty: Some(res.clone()) } } else { zero };
-    let z = b.value(&arith::Constant { value: zero, result: res.clone(), ..Default::default() }, At::End(else_b));
+    let h_result = b.ssa.interners().legacy_ty(&res);
+    let z = b.value(&arith::Constant { value: zero, result: h_result, ..Default::default() }, At::End(else_b));
     b.op(&scf::YieldOp { results: vec![z], ..Default::default() }, At::End(else_b));
     let v = b.ssa.op(n).result(0);
     Conv::replace(b, o, v);

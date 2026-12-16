@@ -103,7 +103,7 @@ impl Pass for BufferizationToMemRef {
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-    let o = rw.create_at(&arith::Constant { value, result: Type::Index, ..Default::default() }, at);
+    let o = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
     rw.ssa().op(o).result(0)
 }
 

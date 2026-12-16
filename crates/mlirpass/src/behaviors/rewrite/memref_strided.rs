@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, OpId, Shaped, ShapedKind, StridedLayout, Type};
+use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, OpId, Shaped, ShapedKind, StridedLayout, Ty, Type};
 use mlirformat::dialects::{arith, memref};
 
 use super::super::fold::strides_and_offset;
@@ -80,7 +80,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
             return true;
         }
         let dest_ty = r.result;
-        let v = if src_ty == rw.ssa().interners().legacy_type(r.result).clone() { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if src_ty == *rw.ssa().interners().legacy_type(r.result) { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -148,7 +148,7 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
             if !rw.ssa().value(v).has_uses() {
                 continue;
             }
-            let k = rw.create_value(&arith::Constant { value: Attribute::of_int(n as i128, Type::Index), result: Type::Index, ..Default::default() }, op);
+            let k = rw.create_value(&arith::Constant { value: Attribute::of_int(n as i128, Type::Index), result: Ty::INDEX, ..Default::default() }, op);
             rw.replace_all_uses(v, k);
             changed = true;
         }

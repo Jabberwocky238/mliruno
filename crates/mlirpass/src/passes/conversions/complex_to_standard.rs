@@ -160,7 +160,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     fn cst_ap(&mut self, x: ApFloat) -> ValueId {
         let ty = self.ety.clone();
-        self.v(&arith::Constant { value: Attribute::from(Const::scalar(Scalar::Float(x), ty.clone())), result: ty, ..Default::default() })
+        self.v(&arith::Constant { value: Attribute::from(Const::scalar(Scalar::Float(x), ty.clone())), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     fn cst(&mut self, x: f64) -> ValueId {
@@ -174,7 +174,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn true_i1(&mut self) -> ValueId {
-        self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(1, 1), Type::I1)), result: Type::I1, ..Default::default() })
+        self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(1, 1), Type::I1)), result: Ty::I1, ..Default::default() })
     }
 
     fn addf(&mut self, lhs: ValueId, rhs: ValueId, fm: &Fm) -> ValueId {

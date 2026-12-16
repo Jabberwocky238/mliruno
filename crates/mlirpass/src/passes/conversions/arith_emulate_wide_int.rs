@@ -343,7 +343,8 @@ impl Emu<'_, '_, '_> {
         let w = t.element_type().int_width().map_or(64, |(w, _)| w);
         let v = Scalar::Int(ApInt::new(w, k));
         let value = if vshape(t).is_some() { Attribute::from(Const::splat(v, t.owned())) } else { Attribute::from(Const::scalar(v, t.owned())) };
-        let o = self.rw.create_at(&arith::Constant { value, result: t.owned(), ..Default::default() }, self.at);
+        let h_result = self.rw.ssa().interners().legacy_ty(&t);
+        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -357,7 +358,8 @@ impl Emu<'_, '_, '_> {
         }
         let v = Scalar::Float(f.unwrap_or_else(|| ApFloat::from_f64(mlircontext::FloatKind::F64, x).unwrap_or_else(|| unreachable!())));
         let value = if vshape(t).is_some() { Attribute::from(Const::splat(v, t.owned())) } else { Attribute::from(Const::scalar(v, t.owned())) };
-        let o = self.rw.create_at(&arith::Constant { value, result: t.owned(), ..Default::default() }, self.at);
+        let h_result = self.rw.ssa().interners().legacy_ty(&t);
+        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -427,7 +429,8 @@ impl Emu<'_, '_, '_> {
             parts.truncate(1);
         }
         let value = Attribute::from(Const { ty: new.clone(), values: parts, elements: true });
-        let o = self.rw.create_at(&arith::Constant { value, result: new, ..Default::default() }, self.at);
+        let h_result = self.rw.ssa().interners().legacy_ty(&new);
+        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         Some(self.r(o))
     }
 

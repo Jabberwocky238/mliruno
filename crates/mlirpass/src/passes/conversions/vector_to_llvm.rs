@@ -956,7 +956,7 @@ impl<'a> Rule<'a> for CreateMask {
         let mut bound = r.mask_dim_sizes[0];
         let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
         if self.force_32bit {
-            let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Type::Index, ..Default::default() });
+            let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Ty::INDEX, ..Default::default() });
             let h = rw.ssa().interners().legacy_ty(&bound_ty);
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: h, ..Default::default() });
         }

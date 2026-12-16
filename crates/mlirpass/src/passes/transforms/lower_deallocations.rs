@@ -120,12 +120,12 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn index(&mut self, n: i64) -> ValueId {
-        let o = self.rw.create_at(&arith::Constant { value: Attribute::index(n), result: Type::Index, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::Constant { value: Attribute::index(n), result: Ty::INDEX, ..Default::default() }, self.at);
         self.result(o)
     }
 
     fn boolean(&mut self, b: bool) -> ValueId {
-        let o = self.rw.create_at(&arith::Constant { value: Attribute::Bool(b), result: Type::I1, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&arith::Constant { value: Attribute::Bool(b), result: Ty::I1, ..Default::default() }, self.at);
         self.result(o)
     }
 

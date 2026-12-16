@@ -28,7 +28,7 @@ impl BufferCast<'_, '_, '_> {
         let mut dynamic = Vec::new();
         for (i, d) in dest.shape().unwrap_or_default().iter().enumerate() {
             if matches!(d, mlircontext::Dim::Dynamic) {
-                let index = self.rw.create_value(&arith::Constant { value: Attribute::index(i as i64), result: Type::Index, ..Default::default() }, before);
+                let index = self.rw.create_value(&arith::Constant { value: Attribute::index(i as i64), result: Ty::INDEX, ..Default::default() }, before);
                 dynamic.push(self.rw.create_value(&memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before));
             }
         }

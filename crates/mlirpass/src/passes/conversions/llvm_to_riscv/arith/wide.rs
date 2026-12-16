@@ -289,7 +289,8 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_constant::<X>(rw, op, &r.result)
+        let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+        wide_constant::<X>(rw, op, &h1)
     }
 }
 

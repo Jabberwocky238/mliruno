@@ -404,7 +404,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
     let mut kind: Option<(&str, bool)> = None;
     if unary {
         let lhs_one = || {
-            ssa.value(operands[0]).defining_op().and_then(|d| ssa.op(d).get::<mlirformat::dialects::arith::Constant>()).is_some_and(|c| matches!(&c.value, Attribute::Float { .. }) && c.value.float_at(&c.result).is_some_and(|f| f.to_f64() == 1.0))
+            ssa.value(operands[0]).defining_op().and_then(|d| ssa.op(d).get::<mlirformat::dialects::arith::Constant>()).is_some_and(|c| matches!(&c.value, Attribute::Float { .. }) && c.value.float_at(ssa.interners().legacy_type(c.result)).is_some_and(|f| f.to_f64() == 1.0))
         };
         kind = match name.as_str() {
             "math.exp" => Some(("exp", true)),

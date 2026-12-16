@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, Type};
+use mlircontext::{Attribute, IntoStatic, OpId, Ty, Type};
 use mlirformat::dialects::{arith, shape};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -40,7 +40,7 @@ impl Pass for ShapeToShapeLowering {
             let one = Attribute::of_int(1.into(), Type::Index);
             let mut b = Build::new(ssa, cx.dialects());
             let init = if ty == Type::Index {
-                b.value(&arith::Constant { value: one, result: Type::Index, ..Default::default() }, At::Before(op))
+                b.value(&arith::Constant { value: one, result: Ty::INDEX, ..Default::default() }, At::Before(op))
             } else {
                 let result = b.ssa.interners().legacy_ty(&ty);
                 b.value(&shape::ConstSizeOp { value: one, result, ..Default::default() }, At::Before(op))

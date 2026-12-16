@@ -51,7 +51,7 @@ impl Pass for SparseBufferRewrite {
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-    let c = rw.create_at(&arith::Constant { value, result: Type::Index, ..Default::default() }, at);
+    let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
     rw.ssa().op(c).result(0)
 }
 
@@ -60,7 +60,8 @@ fn zero(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, at: At) -> ValueId {
         Type::Float(k) => Scalar::Float(mlircontext::ApFloat::from_f64(*k, 0.0).expect("能表示 0")),
         t => Scalar::Int(ApInt::new(t.int_width().map_or(64, |(w, _)| w), 0)),
     };
-    let c = rw.create_at(&arith::Constant { value: Attribute::from(Const::scalar(s, ty.clone())), result: ty.clone(), ..Default::default() }, at);
+    let h_result = rw.ssa().interners().legacy_ty(&ty);
+    let c = rw.create_at(&arith::Constant { value: Attribute::from(Const::scalar(s, ty.clone())), result: h_result, ..Default::default() }, at);
     rw.ssa().op(c).result(0)
 }
 

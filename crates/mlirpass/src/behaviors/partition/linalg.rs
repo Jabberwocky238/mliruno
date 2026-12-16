@@ -152,7 +152,7 @@ fn neutral(name: &str, ty: &Type<'_>) -> Option<Attribute<'static>> {
 
 fn index_const(p: &mut Partitioner<'_, '_>, x: i64) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Type::Index));
-    let c = p.create(&arith::Constant { value, result: Type::Index, ..Default::default() });
+    let c = p.create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() });
     p.ssa().op(c).result(0)
 }
 
@@ -211,7 +211,7 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
         if d == Dim::DYNAMIC {
             let idx = {
                 let value = Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index));
-                let k = p.create_in(eb, &arith::Constant { value, result: Type::Index, ..Default::default() });
+                let k = p.create_in(eb, &arith::Constant { value, result: Ty::INDEX, ..Default::default() });
                 p.ssa().op(k).result(0)
             };
             let dop = p.create_in(eb, &tensor::DimOp { source: part_init, index: idx, result: Ty::INDEX, ..Default::default() });
@@ -221,7 +221,8 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let result_ty = p.ssa().interners().legacy_ty(&init_ty.clone());
     let empty = p.create_in(eb, &tensor::EmptyOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() });
     let empty = p.ssa().op(empty).result(0);
-    let k = p.create_in(eb, &arith::Constant { value, result: elem.clone().into_static(), ..Default::default() });
+    let h_result = p.ssa().interners().legacy_ty(&elem.clone());
+    let k = p.create_in(eb, &arith::Constant { value, result: h_result, ..Default::default() });
     let k = p.ssa().op(k).result(0);
     let fill = p.create_in(eb, &linalg::Fill { inputs: vec![k], outputs: vec![empty], result_tensors: vec![p.ssa().interners().legacy_ty(&init_ty.clone().into_static())], ..Default::default() });
     let fill = p.ssa().op(fill).result(0);

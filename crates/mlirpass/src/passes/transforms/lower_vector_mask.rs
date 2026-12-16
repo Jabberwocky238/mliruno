@@ -106,7 +106,7 @@ impl<'a> Rule<'a> for MaskedGather {
                 let ty = rw.ssa().interners().legacy_type(g.result).clone();
                 let zero = if matches!(ty.element_type(), Type::Float(_)) { "0.000000e+00" } else { "0" };
                 let value = Attribute::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(ty.clone()) };
-                rw.create_value(&arith::Constant { value, result: ty, ..Default::default() }, op)
+                rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op)
             }
         };
         let v = rw.create_value(&vector::GatherOp { mask: m.mask, pass_thru, ..g }, op);

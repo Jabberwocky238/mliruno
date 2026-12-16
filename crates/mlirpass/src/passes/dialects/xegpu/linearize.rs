@@ -303,12 +303,13 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         return true;
     }
     if let Some(c) = op.get::<arith::Constant>() {
-        if !linearizable(&c.result) {
+        if !linearizable(rw.ssa().interners().legacy_type(c.result)) {
             return false;
         }
         let Ok(k) = Const::try_from(&c.value) else { return false };
-        let value = Attribute::from(Const { ty: flat(&c.result), ..k });
-        let lin = rw.create_value(&arith::Constant { value, result: flat(&c.result), ..Default::default() }, o);
+        let value = Attribute::from(Const { ty: flat(rw.ssa().interners().legacy_type(c.result)), ..k });
+        let h_result = rw.ssa().interners().legacy_ty(&flat(rw.ssa().interners().legacy_type(c.result)));
+        let lin = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, o);
         finish(rw, casts, o, lin);
         return true;
     }
@@ -463,7 +464,7 @@ fn slice_indices_at(rw: &mut Rewriter<'_, '_>, indices: &[ValueId], offsets: &[i
     let skip = indices.len() - offsets.len();
     let mut out = indices.to_vec();
     for (i, &off) in offsets.iter().enumerate() {
-        let k = rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(off), Type::Index), result: Type::Index, ..Default::default() }, before);
+        let k = rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(off), Type::Index), result: Ty::INDEX, ..Default::default() }, before);
         out[skip + i] = rw.create_value(&arith::AddI { lhs: indices[skip + i], rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     }
     out
@@ -480,7 +481,8 @@ impl<'a> Rule<'a> for UnrollLoad {
         let elem = rw.ssa().interners().legacy_type(l.result).element_type().owned();
         let Some(zero) = mlircontext::Scalar::zero(&elem) else { return false };
         let value = Attribute::from(Const::splat(zero, rw.ssa().interners().legacy_type(l.result).clone()));
-        let mut res = rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_type(l.result).clone(), ..Default::default() }, op);
+        let h_result = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(l.result));
+        let mut res = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, op);
         let tile_ty = Type::vector(&tile, &[], elem);
         let ones = vec![1; tile.len()];
         for off in tile_offsets(&shape, &tile) {
@@ -564,7 +566,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         if delinearize {
             for (d, &n) in base_shape.iter().enumerate() {
                 if n == Dim::DYNAMIC {
-                    let k = rw.create_value(&arith::Constant { value: Attribute::integer(d as i128, Type::Index), result: Type::Index, ..Default::default() }, op);
+                    let k = rw.create_value(&arith::Constant { value: Attribute::integer(d as i128, Type::Index), result: Ty::INDEX, ..Default::default() }, op);
                     basis.0.push(rw.create_value(&memref::DimOp { source: g.base, index: k, result: Ty::INDEX, ..Default::default() }, op));
                 }
                 basis.1.push(n);

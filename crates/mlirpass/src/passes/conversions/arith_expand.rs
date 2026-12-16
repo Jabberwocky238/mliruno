@@ -129,7 +129,7 @@ impl B<'_, '_, '_> {
 
     fn konst(&mut self, ty: &Type<'static>, s: Scalar) -> ValueId {
         let value = if ty.shaped().is_some() { Attribute::from(Const::splat(s, ty.clone())) } else { Attribute::from(Const::scalar(s, ty.clone())) };
-        self.rw.create_value(&arith::Constant { value, result: ty.clone(), ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.at)
     }
 
     fn cmpi(&mut self, predicate: CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {

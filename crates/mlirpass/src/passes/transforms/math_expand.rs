@@ -162,17 +162,17 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     fn splat(&mut self, ty: &Type<'static>, s: Scalar, shape_ref: Option<ValueId>) -> ValueId {
         let elem = ty.element_type().clone();
         if ty.shaped().is_none() {
-            return self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: elem, ..Default::default() });
+            return self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() });
         }
         if !dynamic(ty) {
-            return self.v(&arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: ty.clone(), ..Default::default() });
+            return self.v(&arith::Constant { value: Attribute::from(Const::splat(s, ty.clone())), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
         }
-        let scalar = self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: elem, ..Default::default() });
+        let scalar = self.v(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() });
         let source = shape_ref.expect("动态形状的常量要有形状来源");
         let mut sizes = Vec::new();
         for (i, d) in ty.shape().unwrap_or(&[]).iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
-                let index = self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index)), result: Type::Index, ..Default::default() });
+                let index = self.v(&arith::Constant { value: Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index)), result: Ty::INDEX, ..Default::default() });
                 sizes.push(self.v(&tensor::DimOp { source, index, result: Ty::INDEX, ..Default::default() }));
             }
         }

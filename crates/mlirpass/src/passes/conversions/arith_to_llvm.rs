@@ -115,12 +115,12 @@ impl<'a> Rule<'a> for Constant {
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // n 维向量常量也转：结果类型是嵌套数组，属性照搬（同 MLIR）
-        let nd_ok = nd_lead(&r.result).is_some() && matches!(&r.result, Type::Shaped(s) if self.0.direct(&s.elem));
-        if !self.0.direct(&r.result) && !nd_ok {
+        let nd_ok = nd_lead(rw.ssa().interners().legacy_type(r.result)).is_some() && matches!(rw.ssa().interners().legacy_type(r.result), Type::Shaped(s) if self.0.direct(&s.elem));
+        if !self.0.direct(rw.ssa().interners().legacy_type(r.result)) && !nd_ok {
             return false;
         }
         // 属性原样搬（`42 : index` 留着 index，同 MLIR 的 `oneToOneRewrite`），只转结果类型
-        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: rw.ssa().interners().legacy_ty(&self.0.convert(&r.result)), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ConstantOp { value: r.value.clone(), res: rw.ssa().interners().legacy_ty(&self.0.convert(rw.ssa().interners().legacy_type(r.result))), ..Default::default() })
     }
 }
 

@@ -222,7 +222,7 @@ fn dim_of(rw: &mut Rewriter<'_, '_>, v: ValueId, i: usize, before: OpId) -> Opti
 
 fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-    rw.create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// `out[i] = v[perm[i]]`（上游 `applyPermutationToVector`）
@@ -462,7 +462,7 @@ fn make_pack(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, spec: &PackSpec) -
             Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0)?),
             _ => Scalar::Int(ApInt::new(elem.int_width().map_or(64, |(w, _)| w), 0)),
         };
-        vec![rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(zero, elem.clone())), result: elem.clone(), ..Default::default() }, op)]
+        vec![rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(zero, elem.clone())), result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op)]
     } else {
         Vec::new()
     };

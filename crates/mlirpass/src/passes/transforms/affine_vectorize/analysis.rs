@@ -3,7 +3,7 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, BlockId, MemRefType, OpId, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, BlockId, MemRefType, OpId, ShapedType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{affine, arith};
 use mlirformat::{Def, SsaCfg};
 
@@ -68,7 +68,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     pub(super) fn compose(&self, v: ValueId, leaves: &mut Vec<ValueId>) -> AffineExpr {
         if let Some(d) = self.ssa.value(v).defining_op() {
             if let Some(c) = self.ssa.op(d).get::<arith::Constant>()
-                && matches!(c.result, Type::Index)
+                && c.result == Ty::INDEX
                 && let Some(n) = c.value.as_i64()
                 && let Ok(n) = i64::try_from(n)
             {

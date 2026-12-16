@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, BlockId, Const, IntoStatic, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{ApInt, BlockId, Const, IntoStatic, OpId, RegionId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, scf, tensor};
 use mlirformat::{At, SsaCfg};
 
@@ -157,7 +157,7 @@ fn create_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
     let c = rw.create(
         &arith::Constant {
             value: Const::int(ApInt::new(1, i128::from(b)), Type::I1).into(),
-            result: Type::I1,
+            result: Ty::I1,
             ..Default::default()
         },
         before,
@@ -801,7 +801,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let res = rw.ssa().op(op).results()[k];
             let Some(c) = rw.ssa().value(init).defining::<tensor::CastOp>() else { continue };
             let src_ty = rw.ssa().value(c.source).ty().clone().into_static();
-            if src_ty == rw.ssa().interners().legacy_type(c.dest).clone() || !super::bounds::preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
+            if src_ty == *rw.ssa().interners().legacy_type(c.dest) || !super::bounds::preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
                 continue;
             }
             if rw.ssa().value(res).uses().len() != 1 {

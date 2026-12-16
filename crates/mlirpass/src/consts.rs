@@ -1,6 +1,6 @@
 //! pass 层建常量（12.17.4-2）：新建常量 / 取值类型挂在改 IR 的句柄上；常量查询是 mlirformat 的 [`ConstQuery`]。所有 pass 只经这两个操作 trait，不各写一份。
 
-use mlircontext::{Attribute, Op, Type, ValueId};
+use mlircontext::{Attribute, Op, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, llvm};
 use mlirformat::{At, SsaCfg};
 
@@ -22,13 +22,13 @@ pub(crate) trait IrBuild<'a> {
 
     /// `arith.constant k : index`
     fn index_const(&mut self, k: i64, at: At) -> ValueId {
-        self.new_value(&arith::Constant { value: Attribute::index(k), result: Type::Index, ..Default::default() }, at)
+        self.new_value(&arith::Constant { value: Attribute::index(k), result: Ty::INDEX, ..Default::default() }, at)
     }
 
     /// `arith.constant k : i<w>`（`i1` 写成 `true` / `false`）
     fn int_const(&mut self, w: u32, k: i64, at: At) -> ValueId {
         let ty = Type::int(w);
-        self.new_value(&arith::Constant { value: Attribute::integer(i128::from(k), ty.clone()), result: ty, ..Default::default() }, at)
+        self.new_value(&arith::Constant { value: Attribute::integer(i128::from(k), ty.clone()), result: self.ir().interners().legacy_ty(&ty), ..Default::default() }, at)
     }
 
     /// `llvm.mlir.constant`：`w` 位整数常量，值取位模式 `v` 的低 `w` 位，按有符号写；`i1` 写成 `true` / `false`

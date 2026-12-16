@@ -137,7 +137,8 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     }
     if pad {
         let pt = vec_of(padded, se.clone());
-        let zero = b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: "<0.000000e+00>".into(), ty: Some(pt.clone()) }, result: pt.clone(), ..Default::default() }, at);
+        let h_result = b.ssa.interners().legacy_ty(&pt);
+        let zero = b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: "<0.000000e+00>".into(), ty: Some(pt.clone()) }, result: h_result, ..Default::default() }, at);
         v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: int_array(&[0]), strides: int_array(&[1]), result: b.ssa.interners().legacy_ty(&pt), ..Default::default() }, at);
     }
     let ct = b.ssa.interners().legacy_ty(&vec_of(if pad { padded } else { n }, de.clone()));

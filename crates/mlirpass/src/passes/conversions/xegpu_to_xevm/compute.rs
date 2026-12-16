@@ -79,7 +79,7 @@ fn per_dword(p: &str) -> Option<i64> {
 /// `t` 型的零向量常量
 fn zeros(b: &mut Build<'_, '_>, t: &Type<'static>, at: At) -> ValueId {
     let body = if matches!(t.element_type(), Type::Float(_)) { "<0.000000e+00>" } else { "<0>" };
-    b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: body.into(), ty: Some(t.clone()) }, result: t.clone(), ..Default::default() }, at)
+    b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: body.into(), ty: Some(t.clone()) }, result: b.ssa.interners().legacy_ty(&t), ..Default::default() }, at)
 }
 
 fn mma_attrs(m: i64, pa: &str, pb: &str, pc: &str, pd: &str) -> Option<(Attribute<'static>, Attribute<'static>)> {

@@ -257,7 +257,7 @@ impl<'c> Lowering<'c> {
             let mut b = self.build(ssa);
             b.op(&async_::RuntimeAwaitOp { operand, ..Default::default() }, At::Before(op));
             let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Ty::I1, ..Default::default() }, At::Before(op));
-            let one = b.value(&arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, At::Before(op));
+            let one = b.value(&arith::Constant { value: Attribute::Bool(true), result: Ty::I1, ..Default::default() }, At::Before(op));
             let not_error = b.value(&arith::XOrI { lhs: is_error, rhs: one, result: Ty::I1, ..Default::default() }, At::Before(op));
             b.op(&cf::Assert { arg: not_error, msg: String::from("Awaited async operand is in error state"), ..Default::default() }, At::Before(op));
             at = At::Before(op);

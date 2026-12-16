@@ -282,7 +282,7 @@ impl SubViewType {
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&memref::SubViewOp { source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
         let dest_ty = old.result;
-        let v = if ty != rw.ssa().interners().legacy_type(old.result).clone() { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) } else { n };
+        let v = if ty != *rw.ssa().interners().legacy_type(old.result) { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) } else { n };
         rw.replace(op, &[v]);
     }
 }
@@ -330,7 +330,7 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 有常量操作数时先让常量折叠来
-        if rw.ssa().op(op).operands().iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| c.result == Type::Index)) {
+        if rw.ssa().op(op).operands().iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| c.result == rw.ssa().interners().legacy_ty(&Type::Index))) {
             return false;
         }
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.source) else { return false };
@@ -341,7 +341,7 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
         let n = rw.create_value(&memref::SubViewOp { source, result: result_ty, ..r.clone() }, op);
         // 同类型的 cast 会被折掉，不建
         let dest_ty = r.result;
-        let v = if ty == rw.ssa().interners().legacy_type(r.result).clone() { n } else { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) };
+        let v = if ty == *rw.ssa().interners().legacy_type(r.result) { n } else { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -368,7 +368,7 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
             return false;
         }
         let dest_ty = r.result;
-        let v = if src == rw.ssa().interners().legacy_type(r.result).clone() { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if src == *rw.ssa().interners().legacy_type(r.result) { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }

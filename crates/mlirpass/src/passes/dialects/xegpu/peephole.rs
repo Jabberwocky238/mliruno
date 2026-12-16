@@ -139,7 +139,7 @@ fn mixed_sizes(rw: &Rewriter<'_, '_>, c: &xegpu::CreateNdDescOp) -> Option<(Vec<
 
 fn zeros(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, before: OpId) -> Option<ValueId> {
     let value = Attribute::from(Const::splat(Scalar::zero(ty.element_type())?, ty.clone()));
-    Some(rw.create_value(&arith::Constant { value, result: ty.clone(), ..Default::default() }, before))
+    Some(rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before))
 }
 
 /// 按硬件块形状逐块读，拼进 `data`（MLIR `generateLoads`）
@@ -362,7 +362,8 @@ impl<'a> Rule<'a> for SplitReduction2d {
             _ => return false,
         };
         let Some(init) = neutral(kind, &acc_ty) else { return false };
-        let init = rw.create_value(&arith::Constant { value: init, result: acc_ty.clone(), ..Default::default() }, op);
+        let h_result = rw.ssa().interners().legacy_ty(&acc_ty);
+        let init = rw.create_value(&arith::Constant { value: init, result: h_result, ..Default::default() }, op);
         let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: Attribute::dense_i64(&[intra]), dest: rw.ssa().interners().legacy_ty(&acc_ty), ..m.clone() };
         let first = rw.create_value(&first, op);
         let second = vector::MultiDimReductionOp { source: first, reduction_dims: Attribute::dense_i64(&[cross]), ..m.clone() };

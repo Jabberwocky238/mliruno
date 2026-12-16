@@ -150,7 +150,6 @@ impl RegionBuilder {
     pub fn unary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, x: Typed) -> Typed {
         let (operand, result) = (x.0, x.1.clone());
         let b = self.block;
-        let r = result.clone();
         let rh = ssa.interners().legacy_ty(&result);
         let made = match name {
             "exp" => p.emit(ssa, b, &math::ExpOp { operand, result: rh, ..Default::default() }),
@@ -179,7 +178,7 @@ impl RegionBuilder {
             "square" => return self.binary(p, ssa, "mul", x.clone(), x),
             "reciprocal" => {
                 let Some(one) = mlircontext::Scalar::parse("1.000000e+00", &result).map(|v| v.into_attr(result.clone())) else { return x };
-                let Some(c) = p.emit(ssa, b, &arith::Constant { value: one, result: r, ..Default::default() }) else { return x };
+                let Some(c) = p.emit(ssa, b, &arith::Constant { value: one, result: rh, ..Default::default() }) else { return x };
                 return self.binary(p, ssa, "div", (c, result), x);
             }
             _ => None,
@@ -213,7 +212,8 @@ impl RegionBuilder {
     pub fn constant<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, lit: &str, ty: Type<'static>) -> Typed {
         // 按类型读出字面量再写回（规范写法，同上游建出的常量）
         let Some(value) = mlircontext::Scalar::parse(lit, &ty).map(|v| v.into_attr(ty.clone())) else { return (self.args[0].0, ty) };
-        let v = p.emit(ssa, self.block, &arith::Constant { value, result: ty.clone(), ..Default::default() });
+        let h = ssa.interners().legacy_ty(&ty);
+        let v = p.emit(ssa, self.block, &arith::Constant { value, result: h, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), ty)
     }
 

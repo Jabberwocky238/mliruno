@@ -198,7 +198,8 @@ impl Lower<'_, '_, '_> {
     fn constant(&mut self, k: i64, ty: Type<'static>) -> ValueId {
         let w = ty.bit_width().unwrap_or(64);
         let value = Attribute::from(Const::int(ApInt::new(w, i128::from(k)), ty.clone()));
-        let o = self.rw.create_at(&arith::Constant { value, result: ty, ..Default::default() }, self.at);
+        let h_result = self.rw.ssa().interners().legacy_ty(&ty);
+        let o = self.rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, self.at);
         self.v(o)
     }
 

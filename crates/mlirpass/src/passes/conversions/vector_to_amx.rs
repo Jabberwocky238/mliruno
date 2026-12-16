@@ -14,7 +14,7 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, IntoStatic, ShapedKind, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, IntoStatic, OpId, ShapedKind, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
 use mlirformat::{Exec, SsaCfg};
 
@@ -151,7 +151,7 @@ struct Emit<'r, 's, 'a> {
 
 impl Emit<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Type::Index, ..Default::default() };
+        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Type::Index), result: Ty::INDEX, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 

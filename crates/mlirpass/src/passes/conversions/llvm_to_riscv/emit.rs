@@ -236,7 +236,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         let (value, ty) = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
             (c.value, c.res)
         } else if let Some(c) = ssa.value(v).defining::<arith::Constant>() {
-            (c.value, ssa.interners().legacy_ty(&c.result))
+            (c.value, c.result)
         } else if let Some(c) = ssa.value(v).defining::<index::ConstantOp>() {
             (c.value, c.result)
         } else if let Some(c) = ssa.value(v).defining::<index::BoolConstantOp>() {

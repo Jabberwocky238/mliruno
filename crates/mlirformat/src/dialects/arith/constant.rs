@@ -9,7 +9,7 @@ use super::*;
 pub struct Constant {
     pub value: Attribute<'static>,
     #[dtype(of = value)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl Constant {
@@ -21,8 +21,8 @@ impl Constant {
 
 /// MLIR 的 `arith::ConstantOp::getAsmResultNames`：`i1` 为 `%true` / `%false`，其它整数为 `%c<值>_<类型>`
 /// （`index` 不带类型），其余为 `%cst`
-fn names(op: &Constant, _: &SsaCfg<'_>) -> Vec<Option<String>> {
-    let name = match (&op.value, &op.result) {
+fn names(op: &Constant, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    let name = match (&op.value, ssa.interners().legacy_type(op.result)) {
         (Attribute::Bool(b), _) => String::from(if *b { "true" } else { "false" }),
         (a @ Attribute::Int { .. }, t @ Type::Integer { width: 1, .. }) => match a.int_at(t) {
             Some(v) => String::from(if v.bits() == 0 { "false" } else { "true" }),

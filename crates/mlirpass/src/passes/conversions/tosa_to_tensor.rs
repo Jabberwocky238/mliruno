@@ -66,7 +66,7 @@ pub(super) fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>>
 
 pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-    rw.create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// `tensor.dim v, d`（下标常量先建）
@@ -382,7 +382,7 @@ impl<'a> Rule<'a> for Pad {
             .and_then(|c| Const::elements_attr(&c.values))
             .map(|c| c.at(0));
         let pad_value = match folded {
-            Some(s) => rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: elem, ..Default::default() }, op),
+            Some(s) => rw.create_value(&arith::Constant { value: Attribute::from(Const::scalar(s, elem.clone())), result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op),
             None => rw.create_value(&tensor::ExtractOp { tensor: p.pad_const, indices: vec![zero], result: rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, op),
         };
         let (mut low, mut high) = (Vec::new(), Vec::new());

@@ -72,7 +72,7 @@ struct Expansion<'r, 's, 'a> {
 
 impl Expansion<'_, '_, '_> {
     fn constant(&mut self, n: i64, at: At) -> ValueId {
-        let c = self.rw.create_at(&arith::Constant { value: Attribute::index(n), result: Type::Index, ..Default::default() }, at);
+        let c = self.rw.create_at(&arith::Constant { value: Attribute::index(n), result: Ty::INDEX, ..Default::default() }, at);
         self.rw.ssa().op(c).result(0)
     }
 

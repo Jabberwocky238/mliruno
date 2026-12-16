@@ -391,7 +391,7 @@ fn mixed(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at
             out.extend(dyn_it.next().copied());
         } else {
             let value = Attribute::of_int(v as i128, Type::Index);
-            out.push(b.value(&arith::Constant { value, result: Type::Index, ..Default::default() }, at));
+            out.push(b.value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at));
         }
     }
     out

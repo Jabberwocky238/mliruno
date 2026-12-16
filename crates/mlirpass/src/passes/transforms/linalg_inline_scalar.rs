@@ -8,7 +8,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OpId, OperationState, Str, TensorType, Type};
+use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OperationState, OpId, Str, TensorType, Ty, Type};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -88,7 +88,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
             let mut indices = Vec::new();
             for &c in idx {
                 let value = Attribute::of_int(c as i128, Type::Index);
-                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Type::Index, ..Default::default() }.state(), op, at);
+                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Ty::INDEX, ..Default::default() }.state(), op, at);
                 indices.push(ssa.op(k).result(0));
             }
             let elem = ssa.value(value).ty().element_type().owned();

@@ -329,10 +329,10 @@ impl<'a> Rule<'a> for ConstantRule {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.result.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::MemRef) {
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::MemRef) {
             return false;
         }
-        let Some(ty) = convert(&r.result) else { return false };
+        let Some(ty) = convert(rw.ssa().interners().legacy_type(r.result)) else { return false };
         Cast::replace_with(rw, op, &emitc::ConstantOp { value: r.value.clone(), result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
     }
 }

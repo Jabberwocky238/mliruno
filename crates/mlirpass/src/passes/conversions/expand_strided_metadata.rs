@@ -185,7 +185,7 @@ impl<'a> Ex<'_, '_, 'a> {
     /// `arith.constant <c> : index`
     fn cst(&mut self, c: i64) -> ValueId {
         let value = Attribute::of_int(c as i128, Type::Index);
-        let o = self.b.op(&arith::Constant { value, result: Type::Index, ..Default::default() }, self.at);
+        let o = self.b.op(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.at);
         self.b.ssa.op(o).result(0)
     }
 

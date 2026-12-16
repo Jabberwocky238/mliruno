@@ -164,7 +164,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         let ivs: Vec<ValueId> = (0..n).map(|_| rw.add_arg(b, Type::Index)).collect();
         let term = rw.create_at(&scf::ReduceOp::default(), At::End(b));
         let at = At::Before(term);
-        let mut inbound = value(rw, &arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, at);
+        let mut inbound = value(rw, &arith::Constant { value: Attribute::Bool(true), result: Ty::I1, ..Default::default() }, at);
         for i in 0..n {
             let m = value(rw, &arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Ty::INDEX, ..Default::default() }, at);
             let idx = value(rw, &arith::AddI { lhs: m, rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);

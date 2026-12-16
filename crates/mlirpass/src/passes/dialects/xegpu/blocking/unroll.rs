@@ -118,7 +118,8 @@ pub(super) struct Chain {
 impl Chain {
     pub(super) fn new(rw: &mut Rewriter<'_, '_>, full: &Type<'static>, before: OpId) -> Option<Self> {
         let value = Attribute::from(Const::splat(Scalar::zero(full.element_type())?, full.clone()));
-        let acc = rw.create_value(&arith::Constant { value, result: full.clone(), ..Default::default() }, before);
+        let h_result = rw.ssa().interners().legacy_ty(&full);
+        let acc = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, before);
         Some(Self { acc, full: full.clone() })
     }
 
@@ -146,7 +147,8 @@ impl Chain {
 pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: &Type<'static>, tile: &[i64], at: At) -> Option<(ValueId, OpId)> {
     let dims = fixed_dims(full)?;
     let value = Attribute::from(Const::splat(Scalar::zero(full.element_type())?, full.clone()));
-    let c = rw.create_at(&arith::Constant { value, result: full.clone(), ..Default::default() }, at);
+    let h_result = rw.ssa().interners().legacy_ty(&full);
+    let c = rw.create_at(&arith::Constant { value, result: h_result, ..Default::default() }, at);
     let mut acc = rw.ssa().op(c).result(0);
     let mut last = c;
     let strides = vec![1; tile.len()];
@@ -735,7 +737,8 @@ pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
     for off in tile_offsets(&shape, tile) {
         let Some(k) = elem.int_width().map(|(w, _)| Scalar::Int(mlircontext::ApInt::new(w, i128::from(off[0])))) else { return false };
         let value = Attribute::from(Const::splat(k, ty.clone()));
-        let c = rw.create_value(&arith::Constant { value, result: ty.clone(), ..Default::default() }, op);
+        let h_result = rw.ssa().interners().legacy_ty(&ty);
+        let c = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, op);
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);

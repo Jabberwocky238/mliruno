@@ -128,7 +128,7 @@ impl DeallocUpdate {
     }
 
     pub(super) fn constant_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
-        rw.create_value(&arith::Constant { value: mlircontext::Attribute::Bool(b), result: Type::I1, ..Default::default() }, before)
+        rw.create_value(&arith::Constant { value: mlircontext::Attribute::Bool(b), result: Ty::I1, ..Default::default() }, before)
     }
 }
 

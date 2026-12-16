@@ -55,7 +55,7 @@ fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound>
             continue;
         }
         let k = Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index));
-        let index = put(rw, &arith::Constant { value: k, result: Type::Index, ..Default::default() }, at);
+        let index = put(rw, &arith::Constant { value: k, result: Ty::INDEX, ..Default::default() }, at);
         let dim = if is_memref {
             put(rw, &memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, at)
         } else {

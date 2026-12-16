@@ -79,7 +79,7 @@ fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: Ty) -> b
             continue;
         }
         let src_dim = d.min(3);
-        let c = rw.create_value(&mlirformat::dialects::arith::Constant { value: mlircontext::Attribute::from(mlircontext::Const::int(mlircontext::ApInt::new(64, src_dim as i128), Type::Index)), result: Type::Index, ..Default::default() }, op);
+        let c = rw.create_value(&mlirformat::dialects::arith::Constant { value: mlircontext::Attribute::from(mlircontext::Const::int(mlircontext::ApInt::new(64, src_dim as i128), Type::Index)), result: Ty::INDEX, ..Default::default() }, op);
         output_shape.push(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, op));
     }
     let static_output_shape = mlircontext::Attribute::dense_i64(&dims);

@@ -33,7 +33,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
     /// `arith.constant <c>`，类型为 `ty`（向量时是 splat）
     fn constant_of(&mut self, c: i64, ty: Type<'static>) -> ValueId {
         let k = Const { ty: ty.clone(), values: vec![Scalar::Int(ApInt::new(64, i128::from(c)))], elements: ty != Type::Index };
-        self.put(&arith::Constant { value: Attribute::from(k).into_static(), result: ty, ..Default::default() })
+        self.put(&arith::Constant { value: Attribute::from(k).into_static(), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     /// `arith.constant <c> : index`

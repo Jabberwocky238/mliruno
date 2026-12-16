@@ -31,7 +31,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let ty = &self.result;
+        let ty = &b.ssa().interners().legacy_type(self.result).clone();
         if !TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {
             return Err(BufferizeError::from(""));
         }

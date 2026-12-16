@@ -114,7 +114,7 @@ fn broadcast(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, source: ValueId, at:
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, k: Const<'static>, at: OpId) -> ValueId {
-    let result = k.ty.clone();
+    let result = rw.ssa().interners().legacy_ty(&k.ty);
     value(rw, &arith::Constant { value: Attribute::from(k), result, ..Default::default() }, at)
 }
 

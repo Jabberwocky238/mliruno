@@ -259,7 +259,8 @@ impl<'a> Rule<'a> for TwoDimToReduction {
         let Some(z) = Scalar::zero(rw.ssa().interners().legacy_type(dest).element_type()) else { return false };
         let (root, mask) = root(rw, op);
         let value = Attribute::from(Const::splat(z, rw.ssa().interners().legacy_type(dest).clone()));
-        let mut result = rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_type(dest).clone(), ..Default::default() }, root);
+        let h_result = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(dest));
+        let mut result = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, root);
         let elem = rw.ssa().interners().legacy_type(dest).element_type().clone();
         for i in 0..d[0] {
             let v = extract(rw, r.source, i, root);

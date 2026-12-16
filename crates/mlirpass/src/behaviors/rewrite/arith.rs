@@ -89,7 +89,7 @@ fn constant(rw: &mut Rewriter<'_, '_>, k: Const<'static>, before: OpId) -> Value
     let c = rw.create(
         &arith::Constant {
             value: k.into(),
-            result,
+            result: rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         },
         before,

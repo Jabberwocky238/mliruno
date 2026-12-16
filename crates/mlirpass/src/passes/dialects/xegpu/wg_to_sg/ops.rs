@@ -439,7 +439,7 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(k) = c.rw.ssa().op(op).get::<arith::Constant>() else { return false };
-    let Some(wg_shape) = fixed_dims(&k.result) else { return false };
+    let Some(wg_shape) = fixed_dims(c.rw.ssa().interners().legacy_type(k.result)) else { return false };
     let Some((l, sub, nt, n)) = result_split(c, op) else { return false };
     let Ok(cv) = Const::try_from(&k.value) else { return false };
     if !cv.elements {
@@ -448,7 +448,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let res = c.rw.ssa().op(op).result(0);
     if cv.is_splat() {
         let a = Attribute::from(Const::splat(cv.values[0], nt.clone()));
-        let ps = (0..n).map(|_| c.rw.create_value(&arith::Constant { value: a.clone(), result: nt.clone(), ..Default::default() }, op)).collect();
+        let ps = (0..n).map(|_| c.rw.create_value(&arith::Constant { value: a.clone(), result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op)).collect();
         c.st.set(res, ps);
         return true;
     }
@@ -457,7 +457,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         c.st.set(res, vec![v]);
         return true;
     }
-    if *k.result.element_type() != Type::Index || wg_shape.len() > 2 {
+    if *c.rw.ssa().interners().legacy_type(k.result).element_type() != Type::Index || wg_shape.len() > 2 {
         return false;
     }
     let vals: Option<Vec<i64>> = cv.values.iter().map(|s| s.int().map(|x| x.signed() as i64)).collect();
@@ -476,7 +476,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let (tr, tc) = if sub.len() == 1 { (1, sub[0]) } else { (sub[0], sub[sub.len() - 1]) };
     let base_vals: Vec<Scalar> = (0..tr).flat_map(|r| (0..tc).map(move |q| (r, q))).map(|(r, q)| cv.values[(r * cols + q) as usize]).collect();
     let base_attr = Attribute::from(Const { ty: nt.clone(), values: base_vals, elements: true });
-    let base = c.rw.create_value(&arith::Constant { value: base_attr, result: nt.clone(), ..Default::default() }, op);
+    let base = c.rw.create_value(&arith::Constant { value: base_attr, result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &wg_shape, op) else { return false };
     let mut strides = vec![c.rw.index_const(col_stride, At::Before(op))];
@@ -654,7 +654,7 @@ fn neutral(c: &mut Cx<'_, '_, '_>, ty: &Type<'static>, kind: &str, op: OpId) -> 
     };
     let s = Scalar::parse(lit, &elem)?;
     let value = if fixed_dims(ty).is_some() { Attribute::from(Const::splat(s, ty.clone())) } else { Attribute::from(Const { ty: ty.clone(), values: vec![s], elements: false }) };
-    Some(c.rw.create_value(&arith::Constant { value, result: ty.clone(), ..Default::default() }, op))
+    Some(c.rw.create_value(&arith::Constant { value, result: c.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op))
 }
 
 fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {

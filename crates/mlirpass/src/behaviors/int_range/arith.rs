@@ -60,8 +60,8 @@ impl From<CmpIPredicate> for CmpPred {
 
 /// 常量：标量取它的值，整数 dense 取各元素的并
 impl<'a> InferIntRange<'a> for arith::Constant {
-    fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(&self.result);
+    fn infer(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        let w = ConstantIntRanges::storage_width(ssa.interners().legacy_type(self.result));
         if w == 0 {
             return vec![None];
         }

@@ -51,7 +51,8 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let src_ty = b.ty(r.source);
     let i32t = Type::int(32);
     let payload_ty = vec_of(8, i32t.clone());
-    let mut payload = b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: "<0>".into(), ty: Some(payload_ty.clone()) }, result: payload_ty.clone(), ..Default::default() }, at);
+    let h_result = b.ssa.interners().legacy_ty(&payload_ty);
+    let mut payload = b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: "<0>".into(), ty: Some(payload_ty.clone()) }, result: h_result, ..Default::default() }, at);
     let memref = MemRefType::try_from(&src_ty).ok();
     let mut base = c.operand(b, r.source);
     if memref.is_none() && b.ty(base) != Type::int(64) {
@@ -204,10 +205,11 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     let i64t = Type::int(64);
     let off = Conv::ofr(b, &offsets[0], &i64t, at);
     let ebs_n = ebits / 8;
-    let ebs = b.value(&arith::Constant { value: Attribute::of_int(i128::from(ebs_n), Type::int(64)), result: i64t.clone(), ..Default::default() }, at);
+    let h_result = b.ssa.interners().legacy_ty(&i64t);
+    let ebs = b.value(&arith::Constant { value: Attribute::of_int(i128::from(ebs_n), Type::int(64)), result: h_result, ..Default::default() }, at);
     // createOrFold：常量相乘、乘 1、加 0 直接折掉
     let byte_off = match (b.ssa.const_int(off).map(ApInt::signed), ebs_n) {
-        (Some(k), n) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k as i64 * n), Type::int(64)), result: i64t.clone(), ..Default::default() }, at),
+        (Some(k), n) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k as i64 * n), Type::int(64)), result: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at),
         (None, 1) => off,
         _ => b.value(&arith::MulI { lhs: off, rhs: ebs, result: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at),
     };

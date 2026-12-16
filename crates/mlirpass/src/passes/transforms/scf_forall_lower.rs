@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -142,7 +142,7 @@ impl Lowering<'_, '_, '_> {
             if x == i64::MIN {
                 out.extend(d.next().copied());
             } else {
-                out.push(self.rw.create_value(&arith::Constant { value: Attribute::index(x), result: Type::Index, ..Default::default() }, self.op));
+                out.push(self.rw.create_value(&arith::Constant { value: Attribute::index(x), result: Ty::INDEX, ..Default::default() }, self.op));
             }
         }
         out

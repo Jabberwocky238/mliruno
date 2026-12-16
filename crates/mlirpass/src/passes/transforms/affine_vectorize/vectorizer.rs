@@ -128,10 +128,10 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     /// 标量常量 → splat 向量常量，建在最内层的向量循环开头（MLIR `vectorizeConstant`）
     fn constant(&mut self, o: OpId) -> Option<ValueId> {
         let c = self.ssa().op(o).get::<arith::Constant>()?;
-        if !Analysis::valid_elem(&c.result) {
+        if !Analysis::valid_elem(self.rw.ssa().interners().legacy_type(c.result)) {
             return None;
         }
-        let vty = self.vec_type(&c.result);
+        let vty = self.vec_type(self.rw.ssa().interners().legacy_type(c.result));
         let k = Const::try_from(&c.value).ok()?;
         let splat = Const { ty: vty.clone(), values: k.values.clone(), elements: true };
         let ssa = self.ssa();
@@ -146,10 +146,10 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let body = ssa.region(ssa.op(l).region(0)).blocks()[0];
         let saved = self.at;
         self.at = Cursor::start(ssa, body);
-        let n = self.put(&arith::Constant { value: Attribute::from(splat), result: vty, ..Default::default() });
+        let n = self.put(&arith::Constant { value: Attribute::from(splat), result: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
         self.register_op(o, n);
-        if matches!(c.result, Type::Index) {
-            let s = self.put_value(&arith::Constant { value: c.value.clone(), result: Type::Index, ..Default::default() });
+        if c.result == Ty::INDEX {
+            let s = self.put_value(&arith::Constant { value: c.value.clone(), result: Ty::INDEX, ..Default::default() });
             self.val_scalar.insert(self.ssa().op(o).result(0), s);
         }
         self.at = saved;
@@ -351,7 +351,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     fn is_neutral(&self, k: Kind, v: ValueId) -> bool {
         let ssa = self.ssa();
         let Some(c) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<arith::Constant>()) else { return false };
-        let Some(id) = Self::identity_const(k, &c.result, None) else { return false };
+        let Some(id) = Self::identity_const(k, self.rw.ssa().interners().legacy_type(c.result), None) else { return false };
         match (Const::try_from(&c.value), Const::try_from(&id)) {
             (Ok(a), Ok(b)) => a.values == b.values,
             _ => false,
@@ -410,7 +410,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 }
                 let vty = self.vec_type(&ty);
                 let Some(value) = Self::identity_const(r.kind, &ty, Some(&vty)) else { return false };
-                inits.push(self.put_value(&arith::Constant { value, result: vty, ..Default::default() }));
+                inits.push(self.put_value(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() }));
             }
         }
         let types: Vec<Type<'static>> = inits.iter().map(|&v| self.ssa().value(v).ty().owned()).collect();

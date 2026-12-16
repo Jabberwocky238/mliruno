@@ -104,7 +104,7 @@ fn zero(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, before: OpId) -> ValueId 
 /// 标量或 splat 常量（MLIR `createScalarOrSplatConstant`）
 fn constant(rw: &mut Rewriter<'_, '_>, v: Scalar, ty: &Type<'static>, before: OpId) -> ValueId {
     let value = if ty.shaped().is_some() { Attribute::from(Const::splat(v, ty.clone())) } else { v.into_attr(ty.clone()) };
-    rw.create_value(&arith::Constant { value, result: ty.clone(), ..Default::default() }, before)
+    rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before)
 }
 
 fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, pos: &[i64], result: Type<'static>, before: OpId) -> ValueId {

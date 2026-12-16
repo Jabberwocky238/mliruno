@@ -212,7 +212,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         let ty = Type::int(32);
         let value = Attribute::from(Const::int(ApInt::new(32, i128::from(v)), ty.clone()));
         let at = At::Start(self.front());
-        let c = self.b.value(&arith::Constant { value, result: ty, ..Default::default() }, at);
+        let h_result = self.b.ssa.interners().legacy_ty(&ty);
+        let c = self.b.value(&arith::Constant { value, result: h_result, ..Default::default() }, at);
         if self.switch.len() <= v as usize {
             self.switch.resize(v as usize + 1, None);
         }

@@ -137,11 +137,12 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         map.set(old, v);
     } else if let Some(k) = r.get::<arith::Constant>() {
         let Ok(cv) = Const::try_from(&k.value) else { return };
-        let elem = k.result.element_type().owned();
+        let elem = rw.ssa().interners().legacy_type(k.result).element_type().owned();
         let scalar = Attribute::from(Const { ty: elem.clone(), values: alloc::vec![cv.values[0]], elements: false });
-        let s = rw.create_value(&arith::Constant { value: scalar, result: elem.clone(), ..Default::default() }, op);
+        let h_result = rw.ssa().interners().legacy_ty(&elem);
+        let s = rw.create_value(&arith::Constant { value: scalar, result: h_result, ..Default::default() }, op);
         let frag = frag_type(cx, rw, op);
-        let shape = fixed_dims(&k.result).unwrap_or_default();
+        let shape = fixed_dims(rw.ssa().interners().legacy_type(k.result)).unwrap_or_default();
         let res_ty = rw.ssa().interners().legacy_ty(&mma_type(&shape, &format!("{elem}"), frag));
         let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: s, res: res_ty, ..Default::default() }, op);
         map.set(rw.ssa().op(op).result(0), v);

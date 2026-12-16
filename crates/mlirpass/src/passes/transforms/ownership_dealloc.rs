@@ -393,7 +393,7 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn boolean(&mut self, v: bool, at: At) -> ValueId {
-        let c = self.rw.create_at(&arith::Constant { value: Attribute::Bool(v), result: Type::I1, ..Default::default() }, at);
+        let c = self.rw.create_at(&arith::Constant { value: Attribute::Bool(v), result: Ty::I1, ..Default::default() }, at);
         self.rw.ssa().op(c).result(0)
     }
 

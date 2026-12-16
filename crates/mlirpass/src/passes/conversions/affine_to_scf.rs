@@ -221,7 +221,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
         self.b.value(
             &arith::Constant {
                 value: Attribute::of_int(v as i128, Type::Index),
-                result: Type::Index,
+                result: Ty::INDEX,
                 ..Default::default()
             },
             self.at,
@@ -383,7 +383,7 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
         }
         match acc {
             Some(a) => a,
-            None => e.b.value(&arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, at),
+            None => e.b.value(&arith::Constant { value: Attribute::Bool(true), result: Ty::I1, ..Default::default() }, at),
         }
     };
     let results = result_types(b, op);
@@ -458,7 +458,7 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     for (&k, &r) in kinds.iter().zip(&results) {
         let ty = b.ty(r);
         let Some(value) = identity(k, &ty) else { return };
-        init_vals.push(b.value(&arith::Constant { value, result: ty, ..Default::default() }, at));
+        init_vals.push(b.value(&arith::Constant { value, result: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at));
     }
     let tys: Vec<Type<'static>> = results.iter().map(|&r| b.ty(r)).collect();
     let results_ty: Vec<Ty> = (&tys).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();

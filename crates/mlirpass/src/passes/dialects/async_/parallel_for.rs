@@ -98,12 +98,13 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     fn index(&self, ssa: &mut SsaCfg<'_>, v: i64, at: At) -> ValueId {
-        self.b(ssa).value(&arith::Constant { value: Attribute::of_int(v.into(), Type::Index), result: Type::Index, ..Default::default() }, at)
+        self.b(ssa).value(&arith::Constant { value: Attribute::of_int(v.into(), Type::Index), result: Ty::INDEX, ..Default::default() }, at)
     }
 
     fn f32(&self, ssa: &mut SsaCfg<'_>, v: f32, at: At) -> ValueId {
         let value = Attribute::from_float(mlircontext::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }, Type::Float(FloatKind::F32));
-        self.b(ssa).value(&arith::Constant { value, result: Type::Float(FloatKind::F32), ..Default::default() }, at)
+        let h1 = ssa.interners().legacy_ty(&Type::Float(FloatKind::F32));
+        self.b(ssa).value(&arith::Constant { value, result: h1, ..Default::default() }, at)
     }
 
     fn bin<T: for<'x> mlircontext::Op<'x>>(&self, ssa: &mut SsaCfg<'_>, t: &T, at: At) -> ValueId {

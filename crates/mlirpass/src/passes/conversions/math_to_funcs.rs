@@ -139,7 +139,7 @@ impl<'a> B<'_, '_, 'a> {
 
     fn konst(&mut self, s: Scalar, ty: &Type<'static>) -> ValueId {
         let c = Const::scalar(s, ty.clone());
-        self.value(&arith::Constant { value: Attribute::from(c), result: ty.clone(), ..Default::default() })
+        self.value(&arith::Constant { value: Attribute::from(c), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
     }
 
     fn int(&mut self, v: i128, ty: &Type<'static>) -> ValueId {
@@ -435,7 +435,8 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
     let et = elem(&rty);
     let Some(z) = Scalar::zero(&et) else { return };
     let init = Const { ty: rty.clone(), values: vec![z], elements: true };
-    let mut acc = rw.create_value(&arith::Constant { value: Attribute::from(init), result: rty.clone(), ..Default::default() }, o);
+    let h_result = rw.ssa().interners().legacy_ty(&rty);
+    let mut acc = rw.create_value(&arith::Constant { value: Attribute::from(init), result: h_result, ..Default::default() }, o);
     let n: i64 = dims.iter().product();
     for lin in 0..n {
         let mut pos = vec![0i64; dims.len()];

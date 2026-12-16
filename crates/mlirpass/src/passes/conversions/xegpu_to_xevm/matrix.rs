@@ -46,7 +46,8 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
     let lin = layout.linear(b, &offsets, at);
     let out_ty = mlircontext::Ty::I32;
     let lin = b.value(&arith::IndexCastUI { input: lin, out: out_ty, ..Default::default() }, at);
-    let size = b.value(&arith::Constant { value: Attribute::of_int((eb / 8).into(), Type::int(32)), result: Type::int(32), ..Default::default() }, at);
+    let h_result = b.ssa.interners().legacy_ty(&Type::int(32));
+    let size = b.value(&arith::Constant { value: Attribute::of_int((eb / 8).into(), Type::int(32)), result: h_result, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
     let off = b.value(&arith::MulI { lhs: lin, rhs: size, result: result_ty, ..Default::default() }, at);
     let result_ty = mlircontext::Ty::I32;
@@ -133,7 +134,7 @@ impl MemStrides {
     }
 
     fn index(b: &mut Build<'_, '_>, k: i64, at: At) -> ValueId {
-        b.value(&arith::Constant { value: Attribute::index(k), result: Type::Index, ..Default::default() }, at)
+        b.value(&arith::Constant { value: Attribute::index(k), result: Ty::INDEX, ..Default::default() }, at)
     }
 
     fn value(b: &mut Build<'_, '_>, x: &Ofr, at: At) -> ValueId {

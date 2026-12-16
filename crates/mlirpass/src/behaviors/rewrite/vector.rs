@@ -189,7 +189,8 @@ impl<'a> Rule<'a> for StridedSliceCreateMaskFolder {
         let mut dims = mask.mask_dim_sizes.clone();
         for (d, &off) in dims.iter_mut().zip(&offsets) {
             let ty = rw.ssa().value(*d).ty().clone().into_static();
-            let c = rw.create(&arith::Constant { value: Attribute::of_int(off.into(), ty.clone()), result: ty.clone(), ..Default::default() }, op);
+            let h_result = rw.ssa().interners().legacy_ty(&ty);
+            let c = rw.create(&arith::Constant { value: Attribute::of_int(off.into(), ty.clone()), result: h_result, ..Default::default() }, op);
             let c = rw.ssa().op(c).result(0);
             let result_ty = rw.ssa().interners().legacy_ty(&ty);
             let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: result_ty, ..Default::default() }, op);
@@ -397,7 +398,8 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
             values.truncate(1);
         }
         let k = Const { ty: dest_ty.clone(), values, elements: true };
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(k).into_static(), result: dest_ty, ..Default::default() });
+        let h_result = rw.ssa().interners().legacy_ty(&dest_ty);
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(k).into_static(), result: h_result, ..Default::default() });
         true
     }
 }
@@ -558,7 +560,8 @@ fn broadcastable(src: &Type<'_>, dst: &Type<'_>) -> bool {
 /// 类型为 `ty`、全是 `b` 的 i1 常量（向量为 splat）
 fn bool_constant<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, ty: &Type<'static>, b: bool) {
     let k = Const { ty: ty.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(b)))], elements: ty.shaped().is_some() };
-    rw.replace_with(op, &arith::Constant { value: Attribute::from(k).into_static(), result: ty.clone(), ..Default::default() });
+    let h_result = rw.ssa().interners().legacy_ty(&ty);
+    rw.replace_with(op, &arith::Constant { value: Attribute::from(k).into_static(), result: h_result, ..Default::default() });
 }
 
 /// `extract(broadcast(x))`（结果是向量、`x` 能直接 broadcast 到结果）→ `broadcast(x)`。MLIR `ExtractOpFromBroadcast`
@@ -1572,7 +1575,8 @@ impl<'a> Rule<'a> for StepCompareFolder {
                 continue;
             }
             let k = Const { ty: cmp_ty.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(splat)))], elements: true };
-            let o = rw.create_at(&arith::Constant { value: Attribute::from(k).into_static(), result: cmp_ty, ..Default::default() }, mlirformat::At::After(u.op));
+            let h_result = rw.ssa().interners().legacy_ty(&cmp_ty);
+            let o = rw.create_at(&arith::Constant { value: Attribute::from(k).into_static(), result: h_result, ..Default::default() }, mlirformat::At::After(u.op));
             let v = rw.ssa().op(o).result(0);
             rw.replace(u.op, &[v]);
             return true;

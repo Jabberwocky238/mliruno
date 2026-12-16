@@ -91,11 +91,11 @@ struct Body<'r, 's, 'a> {
 impl<'a> Body<'_, '_, 'a> {
     fn i32(&mut self, v: i64) -> ValueId {
         let ty = Type::int(32);
-        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), ty.clone()), result: ty, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), ty.clone()), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.at)
     }
 
     fn index(&mut self, v: i64) -> ValueId {
-        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), Type::Index), result: Type::Index, ..Default::default() }, self.at)
+        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(v), Type::Index), result: Ty::INDEX, ..Default::default() }, self.at)
     }
 
     /// 元素类型 `ty` 的常量 `v`（整数或浮点）
@@ -105,7 +105,7 @@ impl<'a> Body<'_, '_, 'a> {
             Type::Integer { width, .. } => Scalar::Int(ApInt::new(*width, v as i128)),
             _ => return None,
         };
-        Some(self.rw.create_value(&arith::Constant { value: s.into_attr(ty.clone()), result: ty.clone(), ..Default::default() }, self.at))
+        Some(self.rw.create_value(&arith::Constant { value: s.into_attr(ty.clone()), result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, self.at))
     }
 
     fn linalg_index(&mut self, d: i64) -> ValueId {

@@ -189,7 +189,7 @@ impl Conv {
     fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: &Type<'static>, at: At) -> ValueId {
         let v = match *x {
             Ofr::Value(v) => v,
-            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Type::int(64)), result: Type::int(64), ..Default::default() }, at),
+            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Type::int(64)), result: b.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() }, at),
         };
         Self::cast_int(b, v, to, at)
     }
@@ -274,7 +274,7 @@ impl Conv {
         let (addr, offset) = match off {
             Some(off) => {
                 let addr = c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Ty::INDEX, ..Default::default() });
-                (addr, c.put(b, &arith::Constant { value: Attribute::index(off), result: Type::Index, ..Default::default() }))
+                (addr, c.put(b, &arith::Constant { value: Attribute::index(off), result: Ty::INDEX, ..Default::default() }))
             }
             None => {
                 // 偏移是动态的：取步长元数据里的基缓冲与偏移
@@ -292,7 +292,7 @@ impl Conv {
         let a = c.put(b, &arith::IndexCastUI { input: addr, out: h, ..Default::default() });
         let h = b.ssa.interners().legacy_ty(&to);
         let o = c.put(b, &arith::IndexCastUI { input: offset, out: h, ..Default::default() });
-        let bs = c.put(b, &arith::Constant { value: Attribute::of_int(elem_bytes.into(), to.clone()), result: to.clone(), ..Default::default() });
+        let bs = c.put(b, &arith::Constant { value: Attribute::of_int(elem_bytes.into(), to.clone()), result: b.ssa.interners().legacy_ty(&to), ..Default::default() });
         let h = b.ssa.interners().legacy_ty(&to);
         let bo = c.put(b, &arith::MulI { lhs: o, rhs: bs, result: h, ..Default::default() });
         let h = b.ssa.interners().legacy_ty(&to);

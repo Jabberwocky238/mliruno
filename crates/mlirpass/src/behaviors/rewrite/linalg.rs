@@ -251,7 +251,7 @@ impl<'a> Rule<'a> for FoldTransposeSplatConstant {
         let [ty] = &r.result[..] else { return false };
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, rw.ssa().interners().legacy_type(ty).clone())), result: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, rw.ssa().interners().legacy_type(ty).clone())), result: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(ty)), ..Default::default() })
     }
 }
 
@@ -350,7 +350,7 @@ impl<'a> Rule<'a> for FoldBroadcastSplatConstant {
         }
         let Some(s) = rw.ssa().const_splat(r.input) else { return false };
         let ty = ty.clone();
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, rw.ssa().interners().legacy_type(ty).clone())), result: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, rw.ssa().interners().legacy_type(ty).clone())), result: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(ty)), ..Default::default() })
     }
 }
 

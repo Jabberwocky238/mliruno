@@ -39,9 +39,9 @@ impl Gen<'_, '_, '_> {
     fn dim(&mut self, block: bool, d: &str, at: OpId) -> ValueId {
         let dimension = ext("gpu", &alloc::format!("<dim {d}>"));
         let v = if block {
-            self.rw.create_value(&gpu::BlockDimOp { dimension, result: self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(Ty::INDEX)), ..Default::default() }, at)
+            self.rw.create_value(&gpu::BlockDimOp { dimension, result: Ty::INDEX, ..Default::default() }, at)
         } else {
-            self.rw.create_value(&gpu::ThreadIdOp { dimension, result: self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(Ty::INDEX)), ..Default::default() }, at)
+            self.rw.create_value(&gpu::ThreadIdOp { dimension, result: Ty::INDEX, ..Default::default() }, at)
         };
         self.rw.create_value(&arith::IndexCast { input: v, out: self.rw.ssa().interners().legacy_ty(&self.i32), ..Default::default() }, at)
     }
@@ -247,7 +247,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let biased = g.add(wg, mask, at);
     let nsub = g.div_subgroup(biased, at);
     let valid = g.cmp(arith::CmpIPredicate::slt, inv, nsub, at);
-    let zero_idx = g.rw.create_value(&arith::Constant { value: Attribute::integer(0, Type::Index), result: Type::Index, ..Default::default() }, at);
+    let zero_idx = g.rw.create_value(&arith::Constant { value: Attribute::integer(0, Type::Index), result: Ty::INDEX, ..Default::default() }, at);
     g.branch(
         valid,
         at,

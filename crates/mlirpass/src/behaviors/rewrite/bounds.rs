@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, ShapedType, TensorType, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, ShapedType, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::arith;
 
 use super::super::region_branch::{Bound, trip_count};
@@ -73,7 +73,7 @@ pub(super) fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) ->
     let c = rw.create(
         &arith::Constant {
             value: Const::int(ApInt::new(64, i128::from(k)), Type::Index).into(),
-            result: Type::Index,
+            result: Ty::INDEX,
             ..Default::default()
         },
         before,

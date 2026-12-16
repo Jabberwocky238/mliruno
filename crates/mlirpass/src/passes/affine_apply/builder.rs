@@ -90,7 +90,7 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
             Ofr::V(v) => v,
             Ofr::C(c) => {
                 let value = Attribute::from(Const::int(ApInt::new(64, i128::from(c)), Type::Index)).into_static();
-                let o = self.rw.create(&arith::Constant { value, result: Type::Index, ..Default::default() }, self.before);
+                let o = self.rw.create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.before);
                 self.rw.ssa().op(o).result(0)
             }
         }

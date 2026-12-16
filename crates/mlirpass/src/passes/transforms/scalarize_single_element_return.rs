@@ -188,7 +188,7 @@ fn rewrite(rw: &mut Rewriter<'_, '_>, behaviors: &Behaviors, f: OpId, ty: &Type<
     if rank != 0 {
         let Some(&entry) = rw.ssa().region(fo.body).blocks().first() else { return };
         let value = Attribute::from(Const::int(ApInt::new(64, 0), Type::Index));
-        let zero = rw.create_at(&arith::Constant { value, result: Type::Index, ..Default::default() }, At::Start(entry));
+        let zero = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, At::Start(entry));
         let z = rw.ssa().op(zero).result(0);
         indices = vec![z; rank];
     }

@@ -272,7 +272,7 @@ impl<'a> Rule<'a> for PackSplat {
                 return false;
             }
         }
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: t, ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: rw.ssa().interners().legacy_ty(&t), ..Default::default() })
     }
 }
 
@@ -409,6 +409,6 @@ impl<'a> Rule<'a> for UnPackSplat {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: t, ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: rw.ssa().interners().legacy_ty(&t), ..Default::default() })
     }
 }

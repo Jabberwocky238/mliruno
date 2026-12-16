@@ -143,7 +143,7 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
                 None => At::Before(lp),
             };
             let value = Attribute::of_int(c as i128, Type::Index);
-            Build::new(ssa, cx.dialects()).value(&arith::Constant { value, result: Type::Index, ..Default::default() }, at)
+            Build::new(ssa, cx.dialects()).value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at)
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
         } else {

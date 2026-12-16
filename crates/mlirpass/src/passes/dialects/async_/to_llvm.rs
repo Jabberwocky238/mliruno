@@ -398,7 +398,8 @@ impl<'c> Conv<'c> {
     fn ref_count(&self, ssa: &mut SsaCfg<'_>, op: OpId, f: &str, operand: ValueId, count: &Attribute<'_>) {
         let at = At::Before(op);
         let n = count.as_i64().map_or(1, i128::from);
-        let c = self.b(ssa).value(&arith::Constant { value: Attribute::of_int(n, Type::int(64)), result: Type::int(64), ..Default::default() }, at);
+        let h1 = ssa.interners().legacy_ty(&Type::int(64));
+        let c = self.b(ssa).value(&arith::Constant { value: Attribute::of_int(n, Type::int(64)), result: h1, ..Default::default() }, at);
         self.call(ssa, f, alloc::vec![operand, c], Vec::new(), at);
         ssa.op_mut(op).erase();
     }

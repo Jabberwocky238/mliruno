@@ -105,7 +105,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前建 index 常量
     pub fn index(&mut self, i: i64, before: OpId) -> ValueId {
         let value = Attribute::of_int(i as i128, Type::Index);
-        self.rw.create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
+        self.rw.create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
     }
 
     /// `v` 各动态维的大小（memref 用 `memref.dim`，张量用 `tensor.dim`）（上游 `populateDynamicDimSizes`）

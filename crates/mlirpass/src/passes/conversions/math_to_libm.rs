@@ -119,7 +119,8 @@ impl MathToLibm {
                         continue;
                     }
                     let zero = Attribute::Builtin { name: Str::from("dense"), body: Str::from("<0.000000e+00>"), ty: Some(ty.clone()) };
-                    let mut acc = b.value(&arith::Constant { value: zero, result: ty.clone(), ..Default::default() }, at);
+                    let h_result = b.ssa.interners().legacy_ty(&ty);
+                    let mut acc = b.value(&arith::Constant { value: zero, result: h_result, ..Default::default() }, at);
                     let n: i64 = shape.iter().product();
                     for lin in 0..n {
                         let mut pos = alloc::vec![0i64; shape.len()];

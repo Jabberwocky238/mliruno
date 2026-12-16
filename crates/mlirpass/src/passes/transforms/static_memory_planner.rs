@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, OpId, Shaped, ShapedKind, ShapedType, Type, ValueId};
+use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, OpId, Shaped, ShapedKind, ShapedType, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, func, memref};
 use mlirformat::{Exec, SsaCfg};
 
@@ -109,7 +109,7 @@ impl Planning<'_, '_, '_> {
         let arena = self.arena_value(candidates[0].alloc, total, align)?;
         for (c, &off) in candidates.iter().zip(&offsets) {
             let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).result(0)).ty().clone().into_static();
-            let shift = self.rw.create_value(&arith::Constant { value: Attribute::index(off), result: Type::Index, ..Default::default() }, c.alloc);
+            let shift = self.rw.create_value(&arith::Constant { value: Attribute::index(off), result: Ty::INDEX, ..Default::default() }, c.alloc);
             let result_ty = self.rw.ssa().interners().legacy_ty(&ty);
             let view = self.rw.create_value(&memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: result_ty, ..Default::default() }, c.alloc);
             self.rw.replace(c.alloc, &[view]);

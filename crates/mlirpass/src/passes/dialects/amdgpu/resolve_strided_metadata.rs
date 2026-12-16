@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{amdgpu, arith, memref};
 use mlirformat::{Exec, SsaCfg};
 
@@ -76,7 +76,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
             }
         }
         if cast.reset_offset {
-            results.push(Some(rw.create_value(&arith::Constant { value: Attribute::integer(0, Type::Index), result: Type::Index, ..Default::default() }, op)));
+            results.push(Some(rw.create_value(&arith::Constant { value: Attribute::integer(0, Type::Index), result: Ty::INDEX, ..Default::default() }, op)));
         } else {
             results.push(Some(nr[1]));
         }

@@ -329,7 +329,7 @@ impl CondBranchTruthPropagation {
                 let n = rw.create(
                     &arith::Constant {
                         value: Const::int(ApInt::new(1, i128::from(value)), Type::I1).into(),
-                        result: Type::I1,
+                        result: rw.ssa().interners().legacy_ty(&Type::I1),
                         ..Default::default()
                     },
                     op,

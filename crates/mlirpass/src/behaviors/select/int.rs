@@ -2185,7 +2185,7 @@ impl<'a> Select<'a> for arith::Constant {
     where
         'a: 's,
     {
-        llvm::ConstantOp { value: self.value.clone(), res: e.ir().interners().legacy_ty(&self.result), ..Default::default() }.select(op, e)
+        llvm::ConstantOp { value: self.value.clone(), res: self.result, ..Default::default() }.select(op, e)
     }
 }
 

@@ -51,7 +51,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
             Ofr::C(k) => {
                 let before = self.ap.before();
                 let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
-                self.rw().create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
+                self.rw().create_value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, before)
             }
         }
     }

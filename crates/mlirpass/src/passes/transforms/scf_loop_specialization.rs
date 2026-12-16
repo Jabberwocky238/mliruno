@@ -40,7 +40,8 @@ fn compare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, bound: ValueId, c: i6
     let ty = ssa.value(bound).ty().clone();
     let ty: Type<'static> = mlircontext::IntoStatic::into_static(ty);
     let mut b = Build::new(ssa, cx.dialects());
-    let k = b.value(&arith::Constant { value: Attribute::of_int(c.into(), ty.clone()), result: ty, ..Default::default() }, At::Before(op));
+    let h_result = b.ssa.interners().legacy_ty(&ty);
+    let k = b.value(&arith::Constant { value: Attribute::of_int(c.into(), ty.clone()), result: h_result, ..Default::default() }, At::Before(op));
     let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
     (cmp, k)
 }

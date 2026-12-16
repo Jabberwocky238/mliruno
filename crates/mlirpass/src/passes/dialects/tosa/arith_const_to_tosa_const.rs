@@ -54,15 +54,15 @@ impl<'a> Rule<'a> for ArithConstantToTosaConst {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Type::Shaped(s) = &r.result else { return false };
-        if s.kind != mlircontext::ShapedKind::Tensor || !r.result.dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC)) || !supported(&s.elem) {
+        let Type::Shaped(s) = rw.ssa().interners().legacy_type(r.result) else { return false };
+        if s.kind != mlircontext::ShapedKind::Tensor || !rw.ssa().interners().legacy_type(r.result).dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC)) || !supported(&s.elem) {
             return false;
         }
         // 值须是同类型的元素属性（`dense` / `dense_resource` / `sparse` 等）
         let mlircontext::Attribute::Builtin { ty: Some(ty), .. } = &r.value else { return false };
-        if *ty != r.result {
+        if *ty != *rw.ssa().interners().legacy_type(r.result) {
             return false;
         }
-        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(rw.ssa().interners().legacy_ty(&r.result))), ..Default::default() })
+        rw.replace_with(op, &tosa::ConstOp { values: r.value.clone(), output: rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.result)), ..Default::default() })
     }
 }

@@ -79,7 +79,7 @@ fn out_of_bounds(ssa: &SsaCfg<'_>, memref: ValueId, indices: &[ValueId], bounds_
 fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'static>) -> bool {
     let Some(z) = Scalar::zero(ty.element_type()) else { return false };
     let value = if ty.dims().is_some() { Attribute::from(Const::splat(z, ty.clone())) } else { Attribute::from(Const { ty: ty.clone(), values: alloc::vec![z], elements: false }) };
-    rw.replace_with(op, &arith::Constant { value, result: ty.clone(), ..Default::default() })
+    rw.replace_with(op, &arith::Constant { value, result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() })
 }
 
 struct OobLoad;
