@@ -659,13 +659,14 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
             if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() || free_op(ssa, o) {
                 continue;
             }
-            if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
-                if local.contains(&g.base) && g.dynamic_indices.is_empty() {
+            // 只看基址 / 地址：按字段读，不转整个结构体（被内联的函数体里每个 op 都要过一遍）
+            if let Some(base) = llvm::GEPOp::base_of(ssa, o) {
+                if local.contains(&base) && llvm::GEPOp::dynamic_indices_of(ssa, o).is_some_and(<[ValueId]>::is_empty) {
                     local.insert(ssa.op(o).result(0));
                     continue;
                 }
             }
-            if ssa.op(o).get::<llvm::LoadOp>().is_some_and(|l| local.contains(&l.addr)) || ssa.op(o).get::<llvm::StoreOp>().is_some_and(|st| local.contains(&st.addr)) {
+            if llvm::LoadOp::addr_of(ssa, o).is_some_and(|a| local.contains(&a)) || llvm::StoreOp::addr_of(ssa, o).is_some_and(|a| local.contains(&a)) {
                 continue;
             }
             n += ssa.op(o).preorder().count();
@@ -678,9 +679,10 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
                 work.push(dest);
                 continue;
             }
-        } else if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
-            if let Some(taken) = cond_of(br.condition) {
-                work.push(if taken { br.true_dest } else { br.false_dest });
+        } else if let Some(cond) = llvm::CondBrOp::condition_of(ssa, t) {
+            if let Some(taken) = cond_of(cond) {
+                let dest = if taken { llvm::CondBrOp::true_dest_of(ssa, t) } else { llvm::CondBrOp::false_dest_of(ssa, t) };
+                work.extend(dest);
                 continue;
             }
         }
