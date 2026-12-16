@@ -11,7 +11,7 @@ pub struct GlobalStoreGraphOp {
     #[name = "consumeTokens"]
     pub consume_tokens: Vec<ValueId>,
     #[name = "produceToken"]
-    pub produce_token: Type<'static>,
+    pub produce_token: Ty,
 }
 
 impl<'a> IRParse<'a> for GlobalStoreGraphOp {
@@ -24,13 +24,13 @@ impl<'a> IRParse<'a> for GlobalStoreGraphOp {
         let ty = p.ty()?;
         p.typed(ssa, value, ty);
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-        Ok(GlobalStoreGraphOp { global, value, consume_tokens, produce_token: produce.unwrap_or_else(token_type), attrs })
+        Ok(GlobalStoreGraphOp { global, value, consume_tokens, produce_token: ssa.interners().legacy_ty(&produce.unwrap_or_else(token_type)), attrs })
     }
 }
 
 impl IRPrint for GlobalStoreGraphOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let ordering = print_ordering(p, &self.consume_tokens, &Some(self.produce_token.clone()));
+        let ordering = print_ordering(p, &self.consume_tokens, &Some(ssa.interners().legacy_type(self.produce_token).clone()));
         format!(" {} = {}{ordering} : {}{}", self.global, p.value(self.value), ssa.value(self.value).ty(), p.attr_dict(&self.attrs, &[]))
     }
 }

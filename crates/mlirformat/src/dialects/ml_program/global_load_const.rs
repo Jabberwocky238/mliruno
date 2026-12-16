@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct GlobalLoadConstOp {
     pub global: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

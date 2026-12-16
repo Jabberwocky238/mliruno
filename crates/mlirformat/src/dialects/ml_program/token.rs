@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct TokenOp {
     #[dtype(is = "!ml_program.token")]
-    pub token: Type<'static>,
+    pub token: Ty,
 }

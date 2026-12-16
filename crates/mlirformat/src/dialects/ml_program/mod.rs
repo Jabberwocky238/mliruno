@@ -2,7 +2,7 @@
 //! 注册哪些 op 由使用者负责：`MlProgramDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, Extended, FunctionType, IntoStatic, NamedAttr, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, Context, Extended, FunctionType, IntoStatic, NamedAttr, RegionId, Str, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};

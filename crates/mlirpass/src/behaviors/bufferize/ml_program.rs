@@ -80,7 +80,8 @@ impl<'a> Bufferize<'a> for ml_program::GlobalLoadOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let v = get_global(b, &self.global, &self.result, op)?;
+        let tensor = b.rw().ssa().interners().legacy_type(self.result).clone();
+        let v = get_global(b, &self.global, &tensor, op)?;
         b.replace(op, &[v]);
         Ok(())
     }
