@@ -107,7 +107,18 @@ pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId, devir
     // xxh64 收尾循环的 `read = if aligned { get_aligned_chunk } else { get_unaligned_chunk }`：条件是常量 false，头参数
     // 只收 addressof @get_unaligned_chunk 与它自己，换掉后间接调用才能去虚化、内联
     let exp = devirt;
-    if preds.is_empty() || (preds.len() == 1 && !exp) {
+    if preds.is_empty() {
+        return false;
+    }
+    // 只有一个前驱、开关关着时只换常量：json 跳空白的 switch 缺省边给块参数传常量 true，块里 `xor %arg, true` 再分支，
+    // 选指令后成了 `mov x0, #1; eor x0, x0, x0; cbz x0`（每次跳完空白都判一次恒为假的条件）。switch 的后继不能并进前驱，
+    // 块参数一直留着；换成常量后 xor 与分支折掉
+    // （只在 llvm 方言的分支上：cf 方言照 MLIR 的 simplifyUniformBlockArgs，上游对拍）
+    let single_const = preds.len() == 1 && !exp && {
+        let t = rw.ssa().op(preds[0].op);
+        t.is::<mlirformat::dialects::llvm::SwitchOp>() || t.is::<mlirformat::dialects::llvm::CondBrOp>()
+    };
+    if preds.len() == 1 && !exp && !single_const {
         return false;
     }
     let mut changed = false;
@@ -140,6 +151,9 @@ pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId, devir
             if bad {
                 break;
             }
+        }
+        if single_const && common.is_some_and(|c| rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), c).is_none()) {
+            continue;
         }
         if !bad
             && let Some(c) = common

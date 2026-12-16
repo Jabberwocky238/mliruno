@@ -1531,6 +1531,36 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
+    /// serde_json 跳空白：switch 的缺省边给只有这一个前驱的块传常量 true，块里 `xor %arg, true` 再分支：块参数换成常量后
+    /// xor 折成 false，分支折成直接跳
+    #[test]
+    fn switch_single_pred_const_arg() {
+        let src = r#"llvm.func @g()
+llvm.func @h()
+llvm.func @f(%b: i8) {
+  %t = llvm.mlir.constant(true) : i1
+  llvm.switch %b : i8, ^bb2(%t : i1) [
+    32: ^bb1,
+    10: ^bb1
+  ]
+^bb1:
+  llvm.call @g() : () -> ()
+  llvm.return
+^bb2(%x: i1):
+  %y = llvm.xor %x, %t : i1
+  llvm.cond_br %y, ^bb3, ^bb4
+^bb3:
+  llvm.call @g() : () -> ()
+  llvm.return
+^bb4:
+  llvm.call @h() : () -> ()
+  llvm.return
+}
+"#;
+        let out = run(src);
+        assert!(!out.contains("llvm.xor") && !out.contains("llvm.cond_br"), "{out}");
+    }
+
     /// serde_json 的数字判断：peek 的 Option<u8> 空的那条路传（0，poison）、有的那条传（1，字节），合流后判
     /// `trunc(标志) && 字节 − '0' < 10`。空的那条边上载荷算不出，但 and 的一边是 0，条件定为假：线程化到假的去向，
     /// 合流块只剩一个前驱、标志成常量 1，trunc / and 都折掉
