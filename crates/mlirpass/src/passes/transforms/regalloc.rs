@@ -1789,6 +1789,30 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 self.cx.ssa.op_mut(c).set_operand(i, x);
             }
         }
+        // 两地址 op（结果与某个 operand 绑定，如 aarch64 `ins v.s[0], w`）绑定的 operand 是装得出、另有别的用处的常量时，同样就地
+        // 重装一份给它（同 LLVM TwoAddressInstruction 对可重装定义的处理）：否则绑定要求先拷一份，kern::ops::mul32 四个累加器
+        // `movi v4.4s, #1` 后各 `mov v21.16b, v4.16b; mov v21.s[0], w8`，LLVM 是各自 `movi v21.4s, #1` 再 ins
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            for (at, &o) in ops.iter().enumerate() {
+                for (_, k) in roles.tied_defs(self.ssa(), o) {
+                    let Some(&s) = self.ssa().op(o).operands().get(k) else { continue };
+                    if !matches!(self.isa.reg_of(self.ssa().value(s).ty()), Some((_, None))) {
+                        continue;
+                    }
+                    let Some(d) = self.ssa().value(s).defining_op() else { continue };
+                    let single = self.ssa().op(d).operands().iter().all(|&x| self.ssa().value(x).defining_op().is_none());
+                    let cheap = roles.remat(self.ssa(), d) || self.isa.remat_op(self.ssa(), d);
+                    // 这里之后还要用（别的块里、或本块里在它之后）才需要拷贝；是最后一次用就不必重装
+                    let later = self.ssa().value(s).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at));
+                    if !cheap || !single || !later {
+                        continue;
+                    }
+                    let x = self.remat_before(d, o);
+                    self.cx.ssa.op_mut(o).set_operand(k, x);
+                }
+            }
+        }
         // 没人用了的原常量删掉
         for b in self.ssa().region(self.region).blocks().to_vec() {
             for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
