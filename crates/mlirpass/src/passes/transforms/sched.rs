@@ -28,7 +28,7 @@ use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use unoalloc::RegClass;
 
-use crate::alias::{AliasResult, FuncAlias, MemEffects, MemLoc, P64};
+use crate::alias::{AliasExp, AliasResult, FuncAlias, MemEffects, MemLoc, P64};
 use crate::PassCx;
 
 /// op 的类别
@@ -92,11 +92,13 @@ pub(super) struct Model {
     pressure: [usize; 2],
     /// 试验开关 MLIRUNO_EXP_LDCLUSTER（见 [`schedule`]）：建模型（即建 pass）时读一次
     cluster: bool,
+    /// 别名层的试验开关（[`AliasExp`]），建模型时读一次
+    alias: AliasExp,
 }
 
 impl Model {
     pub(super) fn new(width: u32, pressure: [usize; 2]) -> Self {
-        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some() }
+        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read() }
     }
 
     /// 登记 `T`；登记过的换掉（一个 op 一项，后登记的算数：宿主可以改登记目标表里的 op）
@@ -181,7 +183,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let through = live_through(ssa, t, region);
-        let fa = FuncAlias::<P64>::new(ssa, f, region);
+        let fa = FuncAlias::<P64>::new(ssa, f, region, t.model().alias);
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();

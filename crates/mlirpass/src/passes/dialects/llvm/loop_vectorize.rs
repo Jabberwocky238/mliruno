@@ -55,7 +55,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 }
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{gep_offset, AliasResult, FuncAlias, LlvmLayout, P64};
+use crate::alias::{gep_offset, AliasExp, AliasResult, FuncAlias, LlvmLayout, P64};
 use crate::behaviors::{IselTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -76,6 +76,8 @@ pub struct LoopVectorize {
     target: Target,
     /// 试验开关 MLIRUNO_EXP_ICEXT（见 [`Plan::budget_ic`]），建 pass 时读一次
     icext: bool,
+    /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
+    alias: AliasExp,
     /// 各逐元素 op 怎么换成向量版（行为表，op 自己实现）
     widen: WidenTable,
 }
@@ -89,12 +91,12 @@ enum Target {
 impl LoopVectorize {
     /// AArch64（NEON，128 位）
     pub fn aarch64() -> Self {
-        Self { target: Target::Aarch64, icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(), widen: WidenTable::upstream() }
+        Self { target: Target::Aarch64, icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(), alias: AliasExp::read(), widen: WidenTable::upstream() }
     }
 
     /// x86-64（SSE2，128 位）
     pub fn x86() -> Self {
-        Self { target: Target::X86, icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(), widen: WidenTable::upstream() }
+        Self { target: Target::X86, icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(), alias: AliasExp::read(), widen: WidenTable::upstream() }
     }
 }
 
@@ -115,8 +117,8 @@ impl Pass for LoopVectorize {
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
-                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.icext),
-                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, op, r, &self.widen, self.icext),
+                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.icext, self.alias),
+                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, op, r, &self.widen, self.icext, self.alias),
             }
         }
         Ok(())
@@ -124,7 +126,7 @@ impl Pass for LoopVectorize {
 }
 
 /// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
-fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable, icext: bool) {
+fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable, icext: bool, alias: AliasExp) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -150,7 +152,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: O
             done.push(hb);
             mixed_mul_to_signed::<T>(cx, ssa, &cfg, l);
             narrow_mul::<T>(cx, ssa, &cfg, l);
-            if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false, icext).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true, icext)) {
+            if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false, icext, alias).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true, icext, alias)) {
                 // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
                 // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
                 if plan.const_trip(ssa).is_some_and(|n| n <= UNROLL_MAX_TRIP && n.saturating_mul(plan.body_ops(ssa)) <= UNROLL_MAX_OPS) {
@@ -246,7 +248,7 @@ struct Plan<'w, T> {
 
 impl<'w, T: IselTarget> Plan<'w, T> {
     #[allow(clippy::too_many_arguments)]
-    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool, icext: bool) -> Option<Self> {
+    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool, icext: bool, alias: AliasExp) -> Option<Self> {
         let [latch] = l.latches[..] else { return None };
         let pre = l.entering(cfg)?;
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[pre]);
@@ -443,7 +445,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             plan.store(ssa, r, st, &mut lanes)?;
         }
         if !stores.is_empty() {
-            let fa = FuncAlias::<P64>::new(ssa, func, r);
+            let fa = FuncAlias::<P64>::new(ssa, func, r, alias);
             let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
             let mem: Vec<OpId> = plan.order.iter().copied().filter(|&o| addr(o).is_some()).collect();
             for (i, &st) in stores.iter().enumerate() {

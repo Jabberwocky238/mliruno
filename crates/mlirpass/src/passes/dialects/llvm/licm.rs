@@ -25,7 +25,7 @@ use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg}
 use super::super::super::conversions::Build;
 
 use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{AliasResult, FuncAlias, PtrWidth, P64};
+use crate::alias::{AliasExp, AliasResult, FuncAlias, PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -39,11 +39,13 @@ pub struct LoopHoist<P = P64> {
     sink2: bool,
     /// 试验开关 MLIRUNO_EXP_SINKFIRST（见 [`sink`] 的 `first`），建 pass 时读一次
     sinkfirst: bool,
+    /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
+    alias: AliasExp,
 }
 
 impl<P> Default for LoopHoist<P> {
     fn default() -> Self {
-        Self { width: PhantomData, sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some(), sink2: std::env::var_os("MLIRUNO_EXP_SINK2").is_some(), sinkfirst: std::env::var_os("MLIRUNO_EXP_SINKFIRST").is_some() }
+        Self { width: PhantomData, sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some(), sink2: std::env::var_os("MLIRUNO_EXP_SINK2").is_some(), sinkfirst: std::env::var_os("MLIRUNO_EXP_SINKFIRST").is_some(), alias: AliasExp::read() }
     }
 }
 
@@ -78,7 +80,7 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
                 }
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let fa = FuncAlias::<P>::new(ssa, op, r);
+            let fa = FuncAlias::<P>::new(ssa, op, r, self.alias);
             let mem = Mem { ctx, fa: &fa, dialects: cx.dialects() };
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);

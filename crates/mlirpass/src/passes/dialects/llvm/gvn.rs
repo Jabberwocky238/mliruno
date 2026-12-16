@@ -31,7 +31,7 @@ use super::super::super::conversions::{Build, case_values};
 use super::super::super::transforms::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{clobbers, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, Reach, P64};
+use crate::alias::{clobbers, reaching, same_gep, AliasExp, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, Reach, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -52,12 +52,14 @@ pub struct GlobalValueNumbering<P = P64> {
     phitr: bool,
     /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
     selprop: bool,
+    /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
+    alias: AliasExp,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP") }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
     }
 }
 
@@ -161,7 +163,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
 
         // 2. 冗余读
-        let mem = FuncAlias::<P>::new(ssa, func, r);
+        let mem = FuncAlias::<P>::new(ssa, func, r, self.gvn.alias);
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
             self.loads(ssa, &mem, blocks[b], &mut known);

@@ -119,20 +119,35 @@ pub(crate) struct FuncAlias<P = P64> {
     deref: Vec<(ValueId, u64)>,
     /// 逃逸了、但只是传给了直接调用里不被捕获（`llvm.nocapture`）的参数的 `alloca`：只有拿到它的那次调用改得到它
     passed: IdSet<ValueId>,
-    /// 试验开关 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（见 [`Base::Loaded`]、[`Base::Fresh`]），建表时读一次
+    /// 试验开关 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（见 [`Base::Loaded`]、[`Base::Fresh`]），建 pass 时读（[`AliasExp`]）
     loadptr: bool,
     fresh: bool,
 }
 
+/// 别名层的试验开关（验证中，默认关）：用到 [`FuncAlias`] 的 pass 在建 pass 时 [`AliasExp::read`] 一次，建表时传进来
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AliasExp {
+    loadptr: bool,
+    fresh: bool,
+}
+
+impl AliasExp {
+    /// 读环境变量 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（建 pass 时调一次）
+    pub(crate) fn read() -> Self {
+        let on = |name: &str| std::env::var_os(name).is_some();
+        Self { loadptr: on("MLIRUNO_EXP_LOADPTR"), fresh: on("MLIRUNO_EXP_FRESHBASE") }
+    }
+}
+
 impl<P: PtrWidth> FuncAlias<P> {
     /// 函数 `func` 的第 `region` 个 region（通常是函数体）；指针宽 `P::BITS` 位
-    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId) -> Self {
+    /// `exp`：试验开关（[`AliasExp`]，建 pass 时读好的）
+    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId, exp: AliasExp) -> Self {
         let args: Vec<ValueId> = ssa.region(r).blocks().first().map_or_else(Vec::new, |&b| ssa.block(b).args().to_vec());
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
         let mut deref = Vec::new();
-        let loadptr = std::env::var_os("MLIRUNO_EXP_LOADPTR").is_some();
-        let fresh = std::env::var_os("MLIRUNO_EXP_FRESHBASE").is_some();
+        let AliasExp { loadptr, fresh } = exp;
         // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
