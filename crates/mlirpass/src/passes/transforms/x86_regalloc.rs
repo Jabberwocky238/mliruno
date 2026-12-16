@@ -86,6 +86,60 @@ fn post_ra(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, op: OpId, roles: &Roles) {
     }
 }
 
+/// `cmovCC dst(=src1), src2` 换成 `cmov!CC dst(=src2), src1`（条件取反、两个源对调，结果相同），新 op 放在原处之前，返回新结果
+fn invert_cmov(cx: &mut Cx<'_, '_>, o: OpId) -> Option<ValueId> {
+    let mut c = Cursor { at: mlirformat::At::Before(o) };
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovoRr>() {
+        return Some(cx.val(&mut c, &x86::CmovnoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovnoRr>() {
+        return Some(cx.val(&mut c, &x86::CmovoRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovbRr>() {
+        return Some(cx.val(&mut c, &x86::CmovaeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovaeRr>() {
+        return Some(cx.val(&mut c, &x86::CmovbRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmoveRr>() {
+        return Some(cx.val(&mut c, &x86::CmovneRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovneRr>() {
+        return Some(cx.val(&mut c, &x86::CmoveRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovbeRr>() {
+        return Some(cx.val(&mut c, &x86::CmovaRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovaRr>() {
+        return Some(cx.val(&mut c, &x86::CmovbeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovsRr>() {
+        return Some(cx.val(&mut c, &x86::CmovnsRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovnsRr>() {
+        return Some(cx.val(&mut c, &x86::CmovsRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovpRr>() {
+        return Some(cx.val(&mut c, &x86::CmovnpRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovnpRr>() {
+        return Some(cx.val(&mut c, &x86::CmovpRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovlRr>() {
+        return Some(cx.val(&mut c, &x86::CmovgeRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovgeRr>() {
+        return Some(cx.val(&mut c, &x86::CmovlRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovleRr>() {
+        return Some(cx.val(&mut c, &x86::CmovgRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    if let Some(m) = cx.ssa.op(o).get::<x86::CmovgRr>() {
+        return Some(cx.val(&mut c, &x86::CmovleRr { src1: m.src2, src2: m.src1, flags: m.flags, enc: m.enc, dst: m.dst, ..Default::default() }));
+    }
+    None
+}
+
 /// 栈指针、帧指针的编号
 const RSP: u8 = 4;
 const RBP: u8 = 5;
@@ -355,6 +409,24 @@ impl Isa for X86 {
         for b in cx.ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
             for (at, &o) in ops.iter().enumerate() {
+                // cmov：绑定结果的 src1（条件不成立时的值）之后还要用、src2 在这里用完时，条件取反、两源对调（同 LLVM
+                // TwoAddressInstruction 对 CMOV 的交换）：kern::ops::minmax 原来 `mov rsi, rbp; cmovb rsi, rbx`，读入值 rbp 之后还要用，
+                // LLVM `cmovae rdx, r10` 直接绑定环里的累加器
+                if let [s1, s2, _] = cx.ssa.op(o).operands()[..]
+                    && s1 != s2
+                    && cx.ssa.op(o).name().starts_with("x86.cmov")
+                {
+                    let later = |v: ValueId| {
+                        cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
+                    };
+                    let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
+                    if later(s1) && local && !later(s2) && let Some(n) = invert_cmov(cx, o) {
+                        let old = cx.ssa.op(o).result(0);
+                        cx.ssa.value_mut(old).replace_all_uses(n);
+                        cx.ssa.op_mut(o).erase();
+                    }
+                    continue;
+                }
                 let r = cx.ssa.op(o);
                 let commutes = r.is::<x86::AddRr>() || r.is::<x86::AndRr>() || r.is::<x86::OrRr>() || r.is::<x86::XorRr>() || r.is::<x86::ImulRr>();
                 let [s1, s2] = r.operands()[..] else { continue };
@@ -364,7 +436,8 @@ impl Isa for X86 {
                 let later = |v: ValueId| {
                     cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
                 };
-                let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d));
+                // 在这里用完：本块里先定义（或就是本块的块参数，如环里的累加器）、之后没人用
+                let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
                 if later(s1) && local && !later(s2) {
                     cx.ssa.op_mut(o).set_operand(0, s2);
                     cx.ssa.op_mut(o).set_operand(1, s1);
