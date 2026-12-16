@@ -469,9 +469,8 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
         if let Some(i) = extra {
             // 外部标量成了第 i 个输入：函数体补对应的块参数并改用它
             let block = ssa.region(ssa.op(new).region(0)).blocks()[0];
-            let ty = ssa.value(operands[i]).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&ty);
-            let arg = ssa.block_mut(block).insert_arg(i, h_ty, None);
+            let ty = ssa.value(operands[i]).ty_id();
+            let arg = ssa.block_mut(block).insert_arg(i, ty, None);
             ssa.op_mut(payload).set_operand(i, arg);
         }
         new

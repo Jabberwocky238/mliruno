@@ -316,9 +316,8 @@ pub(super) fn copy_prop(
             if ops[j + 1..i].iter().any(|&x| ssa.op(x).exists() && touches(x)) {
                 continue;
             }
-            let ty = ssa.value(dst).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&ty);
-            ssa.value_mut(src).set_ty(h_ty);
+            let ty = ssa.value(dst).ty_id();
+            ssa.value_mut(src).set_ty(ty);
             ssa.value_mut(dst).replace_all_uses(src);
             ssa.op_mut(c).erase();
         }
@@ -380,7 +379,7 @@ pub(super) fn redundant_slot_stores(
     let by_reg = slotreg;
     // 两个值在同一个寄存器里、同一种类型（按寄存器认时）
     let same = |ssa: &SsaCfg<'_>, a: ValueId, b: ValueId| -> bool {
-        a == b || (by_reg && ssa.value(a).ty() == ssa.value(b).ty() && phys(ssa.value(a).ty()).is_some())
+        a == b || (by_reg && ssa.value(a).ty_id() == ssa.value(b).ty_id() && phys(ssa.value(a).ty()).is_some())
     };
     let same_entry = |ssa: &SsaCfg<'_>, x: &((ValueId, i64, u64), ValueId), y: &((ValueId, i64, u64), ValueId)| x.0 == y.0 && same(ssa, x.1, y.1);
     let blocks = ssa.region(region).blocks().to_vec();

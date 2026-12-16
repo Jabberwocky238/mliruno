@@ -442,8 +442,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             self.at = Cursor::after(self.ssa(), n);
             for (i, r) in reds.iter().enumerate() {
                 let vres = self.ssa().op(n).result(i);
-                let scalar_ty = self.ssa().value(f.inits[i]).ty().owned();
-                let red = self.put(&vector::ReductionOp { vector: vres, kind: Attribute::dialect_with("vector.kind", r.kind.vector_kind()), dest: self.rw.ssa().interners().legacy_ty(&scalar_ty), ..Default::default() });
+                let scalar_ty = self.ssa().value(f.inits[i]).ty_id();
+                let red = self.put(&vector::ReductionOp { vector: vres, kind: Attribute::dialect_with("vector.kind", r.kind.vector_kind()), dest: scalar_ty, ..Default::default() });
                 self.outside.push(red);
                 let mut fin = self.ssa().op(red).result(0);
                 if !self.is_neutral(r.kind, f.inits[i]) {
@@ -522,8 +522,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 let neutral = self.ssa().op(parent).operand(self.ssa().op(parent).operands().len() - n + i);
                 let saved = self.at;
                 self.at = Cursor::Before(comb);
-                let ty = self.ssa().value(reduced).ty().owned();
-                let sel = self.put_value(&arith::Select { condition: mask, true_value: reduced, false_value: neutral, result: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() });
+                let ty = self.ssa().value(reduced).ty_id();
+                let sel = self.put_value(&arith::Select { condition: mask, true_value: reduced, false_value: neutral, result: ty, ..Default::default() });
                 self.at = saved;
                 let k = self.ssa().op(comb).operands().iter().position(|&v| v == reduced).expect("合并 op 用到归约值");
                 self.rw.set_operand(comb, k, sel);

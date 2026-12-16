@@ -1084,7 +1084,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         if let Some((cl, Some(n))) = self.isa.reg_of(self.ssa().value(v).ty())
                             && let Some(&w) = last.get(&(cl, n))
                             && w != v
-                            && self.ssa().value(w).ty() == self.ssa().value(v).ty()
+                            && self.ssa().value(w).ty_id() == self.ssa().value(v).ty_id()
                         {
                             self.cx.ssa.op_mut(c).set_operand(k, w);
                         }
@@ -1875,7 +1875,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     let Some(d) = self.ssa().value(v).defining_op() else { continue };
                     let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) else { continue };
                     let Some(b) = self.ssa().op(d).parent_block() else { continue };
-                    if base != p || self.ssa().value(v).ty() != self.ssa().value(p).ty() {
+                    if base != p || self.ssa().value(v).ty_id() != self.ssa().value(p).ty_id() {
                         continue;
                     }
                     let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
@@ -1906,7 +1906,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         if u.op == d {
                             continue;
                         }
-                        let same_ty = self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty() == self.ssa().value(p).ty());
+                        let same_ty = self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty_id() == self.ssa().value(p).ty_id());
                         match ops.iter().position(|&o| o == u.op) {
                             Some(j) if j < at => {}
                             Some(_) if same_ty => later.push(u.op),

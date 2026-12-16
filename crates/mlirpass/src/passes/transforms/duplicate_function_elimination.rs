@@ -134,7 +134,7 @@ impl Equiv<'_, '_> {
         // 先对上块与块参数（后继可能指向后面的块）
         for (&x, &y) in lb.iter().zip(&rb) {
             let (xa, ya) = (self.ssa.block(x).args(), self.ssa.block(y).args());
-            if xa.len() != ya.len() || xa.iter().zip(ya).any(|(&p, &q)| self.ssa.value(p).ty() != self.ssa.value(q).ty()) {
+            if xa.len() != ya.len() || xa.iter().zip(ya).any(|(&p, &q)| self.ssa.value(p).ty_id() != self.ssa.value(q).ty_id()) {
                 return false;
             }
             self.blocks.insert(x, y);
@@ -157,7 +157,7 @@ impl Equiv<'_, '_> {
             return false;
         }
         let (lr, rr) = (self.ssa.op(l).results(), self.ssa.op(r).results());
-        if lr.len() != rr.len() || lr.iter().zip(rr).any(|(&p, &q)| self.ssa.value(p).ty() != self.ssa.value(q).ty()) {
+        if lr.len() != rr.len() || lr.iter().zip(rr).any(|(&p, &q)| self.ssa.value(p).ty_id() != self.ssa.value(q).ty_id()) {
             return false;
         }
         let (lo, ro) = (self.ssa.op(l).operands(), self.ssa.op(r).operands());

@@ -951,9 +951,8 @@ impl Dealloc<'_, '_, '_> {
         if let Ownership::Unique(ind) = self.st.get(m, b) {
             return (m, ind);
         }
-        let ty = self.rw.ssa().value(m).ty().owned();
-        let output_ty = self.rw.ssa().interners().legacy_ty(&ty);
-        let c = self.rw.create_at(&bufferization::CloneOp { input: m, output: output_ty, ..Default::default() }, at);
+        let ty = self.rw.ssa().value(m).ty_id();
+        let c = self.rw.create_at(&bufferization::CloneOp { input: m, output: ty, ..Default::default() }, at);
         let c = self.result(c, 0);
         let t = self.boolean(true, at);
         self.update(c, Ownership::Unique(t), None);
@@ -967,16 +966,15 @@ impl Dealloc<'_, '_, '_> {
         if self.rw.ssa().const_int(cond).is_some_and(ApInt::is_one) {
             return n;
         }
-        let ty = self.rw.ssa().value(n).ty().owned();
-        let results_ty: Vec<Ty> = vec![self.rw.ssa().interners().legacy_ty(&ty)];
+        let ty = self.rw.ssa().value(n).ty_id();
+        let results_ty: Vec<Ty> = vec![ty];
         let i = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let then_r = self.rw.ssa().op(i).region(0);
         let then_b = self.rw.add_block(then_r);
         self.rw.create_at(&scf::YieldOp { results: vec![n], ..Default::default() }, At::End(then_b));
         let else_r = self.rw.ssa().op(i).region(1);
         let else_b = self.rw.add_block(else_r);
-        let output_ty = self.rw.ssa().interners().legacy_ty(&ty);
-        let c = self.rw.create_at(&bufferization::CloneOp { input: n, output: output_ty, ..Default::default() }, At::End(else_b));
+        let c = self.rw.create_at(&bufferization::CloneOp { input: n, output: ty, ..Default::default() }, At::End(else_b));
         let c = self.result(c, 0);
         self.rw.create_at(&scf::YieldOp { results: vec![c], ..Default::default() }, At::End(else_b));
         let r = self.result(i, 0);

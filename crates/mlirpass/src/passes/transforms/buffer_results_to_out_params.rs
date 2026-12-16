@@ -174,7 +174,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
                             // 分配用到的大小都是函数参数时记下参数序号（上游 `getDynamicSize`）
                             let mut sizes = Vec::new();
                             for &s in self.ssa().op(d).operands() {
-                                if self.ssa().value(s).ty() != &Type::Index {
+                                if self.ssa().value(s).ty_id() != mlircontext::Ty::INDEX {
                                     continue;
                                 }
                                 match (self.ssa().value(s).def(), args_now.iter().position(|&a| a == s)) {

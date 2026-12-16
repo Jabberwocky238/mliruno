@@ -507,10 +507,10 @@ fn equivalent(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
     {
         return false;
     }
-    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value(x).ty() != ssa.value(y).ty()) {
+    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value(x).ty_id() != ssa.value(y).ty_id()) {
         return false;
     }
-    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value(x).ty() == ssa.value(y).ty())
+    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value(x).ty_id() == ssa.value(y).ty_id())
 }
 
 /// 要并进同一个块的一组块（MLIR 的 `BlockMergeCluster`）
@@ -560,7 +560,7 @@ impl Cluster {
                 if x == y {
                     continue;
                 }
-                if ssa.value(x).ty() != ssa.value(y).ty() {
+                if ssa.value(x).ty_id() != ssa.value(y).ty_id() {
                     return false;
                 }
                 let (lin, rin) = (ssa.value(x).block() == Some(lb), ssa.value(y).block() == Some(rb));
@@ -610,10 +610,9 @@ impl Cluster {
                     let v = ssa.op(block_ops[i]).operand(k);
                     new_args[c].push(v);
                     if c == 0 {
-                        let ty = ssa.value(v).ty().clone();
+                        let ty = ssa.value(v).ty_id();
                         let loc = ssa.value(v).loc().cloned();
-                        let h_ty = ssa.interners().legacy_ty(&ty);
-                        let a = ssa.block_mut(leader).add_arg(h_ty, loc);
+                        let a = ssa.block_mut(leader).add_arg(ty, loc);
                         ssa.op_mut(block_ops[i]).set_operand(k, a);
                     }
                 }

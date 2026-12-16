@@ -163,9 +163,8 @@ impl<'a> Rule<'a> for InsertSliceOfTransferWrite {
         let Some(map) = expand_map(&w.permutation_map, rank, &dropped) else { return false };
         let mut b = ComposedApply::new(rw, op);
         let Some(indices) = resolve(&mut b, &parts, &dropped, &w.indices, op) else { return false };
-        let dest_ty = b.rw().ssa().value(x.dest).ty().owned();
-        let h1 = b.rw().ssa().interners().legacy_ty(&dest_ty);
-        let new = vector::TransferWriteOp { value_to_store: w.value_to_store, base: x.dest, indices, mask: Vec::new(), permutation_map: map, in_bounds: w.in_bounds.clone(), result: alloc::vec![h1], ..Default::default() };
+        let dest_ty = b.rw().ssa().value(x.dest).ty_id();
+        let new = vector::TransferWriteOp { value_to_store: w.value_to_store, base: x.dest, indices, mask: Vec::new(), permutation_map: map, in_bounds: w.in_bounds.clone(), result: alloc::vec![dest_ty], ..Default::default() };
         b.rw().replace_with(op, &new)
     }
 }

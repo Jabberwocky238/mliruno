@@ -461,10 +461,9 @@ impl Cleanup {
             if !ssa.value(v).has_uses() {
                 return;
             }
-            let ty = ssa.value(v).ty().clone();
+            let ty = ssa.value(v).ty_id();
             let mut rw = Rewriter::new(ssa, ctx, dialects, b);
-            let h_result = rw.ssa().interners().legacy_ty(&ty);
-            let p = rw.create(&ub::PoisonOp { result: h_result, ..Default::default() }, before);
+            let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, before);
             let pv = rw.ssa().op(p).result(0);
             rw.replace_all_uses(v, pv);
             poisons.push(p);
@@ -477,10 +476,9 @@ impl Cleanup {
             }
             for i in indices(mask) {
                 let v = ssa.op(*o).operands()[i];
-                let ty = ssa.value(v).ty().clone();
+                let ty = ssa.value(v).ty_id();
                 let mut rw = Rewriter::new(ssa, ctx, dialects, b);
-                let h_result = rw.ssa().interners().legacy_ty(&ty);
-                let p = rw.create(&ub::PoisonOp { result: h_result, ..Default::default() }, *o);
+                let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, *o);
                 let pv = rw.ssa().op(p).result(0);
                 rw.set_operand(*o, i, pv);
                 poisons.push(p);

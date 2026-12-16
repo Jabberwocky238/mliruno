@@ -171,7 +171,7 @@ impl<'a> Rule<'a> for Peel {
             return false;
         }
         // 界不是 index 时 affine.apply 不能用
-        if *rw.ssa().value(r.lower_bound).ty() != Type::Index {
+        if rw.ssa().value(r.lower_bound).ty_id() != mlircontext::Ty::INDEX {
             return false;
         }
         if self.peel_front {

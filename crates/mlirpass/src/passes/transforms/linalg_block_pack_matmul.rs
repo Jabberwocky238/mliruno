@@ -383,7 +383,7 @@ impl Packer {
             let Some(p) = make_pack(rw, op, v, &packs[k]) else { return false };
             packed.push(p);
         }
-        let init_ty = rw.ssa().interners().legacy_ty(rw.ssa().value(packed[2]).ty());
+        let init_ty = rw.ssa().value(packed[2]).ty_id();
         let g = linalg::Generic {
             inputs: packed[..2].to_vec(),
             outputs: vec![packed[2]],

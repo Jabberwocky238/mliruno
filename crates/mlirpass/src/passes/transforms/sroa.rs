@@ -480,9 +480,8 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
 /// 去掉挡路的使用；返回要不要删这个 op（上游 `removeBlockingUses`）
 fn remove_blocking(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId) -> bool {
     if let Some(d) = ssa.op(o).get::<llvm::DbgValueOp>() {
-        let ty = mlircontext::IntoStatic::into_static(ssa.value(d.value).ty().clone());
-        let h2 = ssa.interners().legacy_ty(&ty);
-        let u = Build::new(ssa, cx.dialects()).value(&llvm::UndefOp { res: h2, ..Default::default() }, At::Before(o));
+        let ty = ssa.value(d.value).ty_id();
+        let u = Build::new(ssa, cx.dialects()).value(&llvm::UndefOp { res: ty, ..Default::default() }, At::Before(o));
         ssa.op_mut(o).set_operand(0, u);
         return false;
     }
@@ -571,11 +570,10 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
 fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Type<'static>)>, dst: ValueId, src: ValueId) {
     let is_dst = dst == slot.ptr;
     let other = if is_dst { src } else { dst };
-    let ptr_ty = mlircontext::IntoStatic::into_static(ssa.value(slot.ptr).ty().clone());
+    let ptr_ty = ssa.value(slot.ptr).ty_id();
     for (i, (sub, ty)) in subs {
         let Index::Field(k) = i else { continue };
-        let h_res = ssa.interners().legacy_ty(&ptr_ty);
-        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: Attribute::Type(slot.elem.clone()), res: h_res, ..Default::default() };
+        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: Attribute::Type(slot.elem.clone()), res: ptr_ty, ..Default::default() };
         let p = Build::new(ssa, cx.dialects()).value(&gep, At::Before(o));
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
         let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);

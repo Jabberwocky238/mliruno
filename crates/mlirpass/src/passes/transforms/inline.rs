@@ -921,7 +921,7 @@ impl Inline {
         let entry = *ssa.region(body).blocks().first()?;
         let args = ssa.block(entry).args().to_vec();
         let operands = ssa.op(call).operands().to_vec();
-        if args.len() != operands.len() || args.iter().zip(&operands).any(|(a, o)| ssa.value(*a).ty() != ssa.value(*o).ty()) {
+        if args.len() != operands.len() || args.iter().zip(&operands).any(|(a, o)| ssa.value(*a).ty_id() != ssa.value(*o).ty_id()) {
             return None;
         }
         let results = ssa.op(call).results().to_vec();
@@ -936,7 +936,7 @@ impl Inline {
         for &b in ssa.region(body).blocks() {
             let Some(ret) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
             let vals = ssa.op(ret).operands();
-            if vals.len() != results.len() || vals.iter().zip(&results).any(|(v, r)| ssa.value(*v).ty() != ssa.value(*r).ty()) {
+            if vals.len() != results.len() || vals.iter().zip(&results).any(|(v, r)| ssa.value(*v).ty_id() != ssa.value(*r).ty_id()) {
                 return None;
             }
         }
@@ -986,9 +986,8 @@ impl Inline {
                     if byval_args.contains(&i) {
                         continue;
                     }
-                    let ty = mlircontext::IntoStatic::into_static(ssa.value(*o).ty().clone());
-                    let h_res = ssa.interners().legacy_ty(&ty);
-                    let c = Build::new(ssa, cx.dialects()).op(&llvm::SSACopyOp { operand: *o, res: h_res, ..Default::default() }, At::Before(call));
+                    let ty = ssa.value(*o).ty_id();
+                    let c = Build::new(ssa, cx.dialects()).op(&llvm::SSACopyOp { operand: *o, res: ty, ..Default::default() }, At::Before(call));
                     *o = ssa.op(c).result(0);
                     copies.push((c, noalias[i]));
                 }
@@ -1665,10 +1664,9 @@ fn handle_byval(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, entry: mlircon
     let arg = ssa.op(call).operands()[b.arg];
     let align = b.align.max(b.abi);
     let loc = value_loc(ssa, arg);
-    let ptr = mlircontext::IntoStatic::into_static(ssa.value(arg).ty().clone());
+    let ptr = ssa.value(arg).ty_id();
     let one = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(1), res: mlircontext::Ty::I64, ..Default::default() }, At::Start(entry));
-    let h_res = ssa.interners().legacy_ty(&ptr);
-    let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(align)), elem_type: Attribute::Type(b.elem.clone()), res: h_res, ..Default::default() };
+    let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(align)), elem_type: Attribute::Type(b.elem.clone()), res: ptr, ..Default::default() };
     let one_op = ssa.value(one).defining_op().expect("constant");
     let copy = Build::new(ssa, cx.dialects()).value(&alloca, At::After(one_op));
     let size = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(b.size), res: mlircontext::Ty::I64, ..Default::default() }, At::Before(call));

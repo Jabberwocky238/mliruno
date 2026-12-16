@@ -688,7 +688,7 @@ fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchT
         for (k, &a) in args.iter().enumerate() {
             let mut vals = incoming.iter().map(|vs| vs[k]).filter(|&v| v != a);
             let Some(x) = vals.next() else { continue };
-            if vals.all(|v| v == x) && in_entry.contains(&x) && ssa.value(a).ty() == ssa.value(x).ty() {
+            if vals.all(|v| v == x) && in_entry.contains(&x) && ssa.value(a).ty_id() == ssa.value(x).ty_id() {
                 ssa.value_mut(a).replace_all_uses(x);
             }
         }
