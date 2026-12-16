@@ -229,10 +229,10 @@ impl<'a> Rule<'a> for Broadcast {
             _ => None,
         };
         let read = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
-            let t = rw.ssa().value(v).ty().owned();
+            let t = rw.ssa().value(v).ty_id();
             match lane {
-                Some(l) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: v, src1: l, res: rw.ssa().interners().legacy_ty(&t), ..Default::default() }),
-                None => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src: v, res: rw.ssa().interners().legacy_ty(&t), ..Default::default() }),
+                Some(l) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: v, src1: l, res: t, ..Default::default() }),
+                None => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src: v, res: t, ..Default::default() }),
             }
         };
         if readlane_ok(&ty) {
@@ -335,8 +335,7 @@ impl<'a> Rule<'a> for Shuffle {
                 let h_res = rw.ssa().interners().legacy_ty(&v2);
                 acc = Cast::make(rw, op, &llvm::InsertElementOp { vector: acc, value: p, position: idx, res: h_res, ..Default::default() });
             }
-            let h_res = ty;
-            Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: h_res, ..Default::default() })
+            Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: ty, ..Default::default() })
         };
         Cast::replace(rw, op, &[v, active]);
         true

@@ -158,7 +158,7 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     let mut inits = f.init_args.clone();
     inits.extend(&extra);
     let mut results_ty = f.results.clone();
-    results_ty.extend(extra.iter().map(|&v| rw.ssa().interners().legacy_ty(rw.ssa().value(v).ty())));
+    results_ty.extend(extra.iter().map(|&v| rw.ssa().value(v).ty_id()));
     let n = rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
     let (a, b) = (rw.ssa().op(op).region(0), rw.ssa().op(n).region(0));
     rw.swap_regions(a, b);

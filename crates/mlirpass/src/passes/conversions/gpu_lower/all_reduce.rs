@@ -81,9 +81,8 @@ impl Gen<'_, '_, '_> {
         let ve = else_f(self, be);
         self.rw.update(be, &cf::Br { dest: cont, dest_operands: ve, ..Default::default() });
         vt.iter().map(|&v| {
-            let t = self.rw.ssa().value(v).ty().owned();
-            let h_ty = self.rw.ssa().interners().legacy_ty(&t);
-            self.rw.add_arg(cont, h_ty)
+            let t = self.rw.ssa().value(v).ty_id();
+            self.rw.add_arg(cont, t)
         }).collect()
     }
 
@@ -120,9 +119,8 @@ impl Gen<'_, '_, '_> {
             self.rw.create(&cf::Br { dest: split, dest_operands: vec![v], ..Default::default() }, t);
             self.rw.erase(t);
         }
-        let ty = self.rw.ssa().value(a).ty().owned();
-        let h_ty = self.rw.ssa().interners().legacy_ty(&ty);
-        self.rw.add_arg(split, h_ty)
+        let ty = self.rw.ssa().value(a).ty_id();
+        self.rw.add_arg(split, ty)
     }
 
     fn shuffle(&mut self, v: ValueId, offset: ValueId, width: ValueId, at: OpId) -> (ValueId, ValueId) {

@@ -655,8 +655,8 @@ impl Cast {
             rw.erase(root);
             return;
         }
-        let ty = rw.ssa().value(old).ty().clone().into_static();
-        let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&ty)];
+        let ty = rw.ssa().value(old).ty_id();
+        let h_outputs = alloc::vec![ty];
         let c = rw.create(&UnrealizedConversionCast { inputs: parts.to_vec(), outputs: h_outputs, ..Default::default() }, root);
         let v = rw.ssa().op(c).result(0);
         rw.replace(root, &[v]);
@@ -1135,9 +1135,8 @@ impl<'s, 'a> Build<'s, 'a> {
     pub(super) fn split_at(&mut self, op: OpId) -> BlockId {
         let cont = self.ssa.op_mut(op).split_block();
         for r in self.ssa.op(op).results().to_vec() {
-            let ty = self.ssa.value(r).ty().clone();
-            let h_ty = self.ssa.interners().legacy_ty(&ty);
-            let a = self.ssa.block_mut(cont).add_arg(h_ty, None);
+            let ty = self.ssa.value(r).ty_id();
+            let a = self.ssa.block_mut(cont).add_arg(ty, None);
             self.ssa.value_mut(r).replace_all_uses(a);
         }
         cont

@@ -637,9 +637,8 @@ impl<'a> Rule<'a> for Insert {
                 dest
             };
             let p = if dest_rank == 0 { index_const_typed(rw, t, 0, op) } else { position_value(rw, *pos.last().expect("至少一个下标"), op) };
-            let ty = rw.ssa().value(into).ty().clone().into_static();
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
-            src = Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value, position: p, res: h_res, ..Default::default() });
+            let ty = rw.ssa().value(into).ty_id();
+            src = Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value, position: p, res: ty, ..Default::default() });
         }
         let mut result = src;
         if nested {
