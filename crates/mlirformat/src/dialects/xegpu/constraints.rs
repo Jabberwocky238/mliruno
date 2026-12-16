@@ -6,8 +6,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, OpId, ShapedKind, Type, ValueId};
 
+use super::{DistributeLayout, LayoutAttr, TensorDesc};
 use crate::{Constraint, SsaCfg, VerifyMsg};
 
 /// 类型正文按顶层逗号切开（去掉外层 `<..>`）
@@ -63,20 +64,10 @@ struct TDesc {
 }
 
 fn tdesc(ty: &Type<'_>) -> Option<TDesc> {
-    let Type::Extended(e) = ty else { return None };
-    if &*e.name != "xegpu.tensor_desc" {
-        return None;
-    }
-    let body = e.body.as_deref()?;
-    let ps = parts(body);
-    let vec = crate::text::parse_type(&format!("vector<{}>", ps.first()?)).ok()?;
-    let array_length = field(body, "array_length").and_then(|v| v.parse().ok()).unwrap_or(1);
-    let memory_space = match field(body, "memory_space") {
-        Some("slm") | Some("3") => 3,
-        _ => 0,
-    };
-    let has_layout = ps.iter().any(|p| p.starts_with("#xegpu.layout"));
-    Some(TDesc { shape: vec.dims().unwrap_or_default(), elem: vec.element_type().clone().into(), array_length, memory_space, has_layout })
+    // 有动态维的不查（同原先按 vector 形状读的口径）
+    let t = TensorDesc::of(ty).filter(|t| !t.shape.contains(&Dim::DYNAMIC))?;
+    let has_layout = matches!(t.layout, Some(DistributeLayout::Plain(_)));
+    Some(TDesc { shape: t.shape, elem: t.elem, array_length: t.array_length, memory_space: if t.slm { 3 } else { 0 }, has_layout })
 }
 
 /// 上游 `getShapeOf`：shaped 取形状，标量为 `[1]`
@@ -94,11 +85,6 @@ fn is_vector(ty: &Type<'_>) -> bool {
 /// 上游 `makeString`
 fn make_string(v: &[i64]) -> String {
     format!("[{}]", v.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
-}
-
-/// `#xegpu.layout<..>` 的一个整数数组字段
-fn layout_ints(text: &str, key: &str) -> Option<Vec<i64>> {
-    field(text, key).map(ints)
 }
 
 /// 上游 `computeDistributedShape`：`layout` 与 `sub`（sg_data / lane_data）
@@ -127,27 +113,26 @@ fn distribute(shape: &[i64], layout: &[i64], sub: &[i64]) -> Option<Vec<i64>> {
 
 /// 上游 `DistributeLayoutAttr::isDistributable`；拿不准时为真
 fn distributable(layout: &Attribute<'_>, shape: &[i64]) -> bool {
-    distributable_text(&layout.to_string(), shape)
+    match DistributeLayout::of(layout) {
+        Some(DistributeLayout::Plain(l)) => distributable_layout(&l, shape),
+        _ => true,
+    }
 }
 
-fn distributable_text(text: &str, shape: &[i64]) -> bool {
-    let text = String::from(text);
-    if !text.starts_with("#xegpu.layout") {
-        return true;
-    }
+fn distributable_layout(l: &LayoutAttr, shape: &[i64]) -> bool {
     let mut cur = shape.to_vec();
-    let (sg_layout, sg_data) = (layout_ints(&text, "sg_layout"), layout_ints(&text, "sg_data"));
-    let inst = layout_ints(&text, "inst_data");
-    let (lane_layout, lane_data) = (layout_ints(&text, "lane_layout"), layout_ints(&text, "lane_data"));
-    if let Some(sl) = &sg_layout {
-        let Some(sd) = &sg_data else { return true };
+    let (sg_layout, sg_data) = (&l.sg_layout, &l.sg_data);
+    let inst = &l.inst_data;
+    let (lane_layout, lane_data) = (&l.lane_layout, &l.lane_data);
+    if let Some(sl) = sg_layout {
+        let Some(sd) = sg_data else { return true };
         let Some(next) = distribute(&cur, sl, sd) else { return false };
         cur = next;
         if inst.is_none() && lane_layout.is_none() {
             return true;
         }
     }
-    if let Some(id) = &inst {
+    if let Some(id) = inst {
         if id.len() != cur.len() {
             return true;
         }
@@ -159,7 +144,7 @@ fn distributable_text(text: &str, shape: &[i64]) -> bool {
             return true;
         }
     }
-    match (&lane_layout, &lane_data) {
+    match (lane_layout, lane_data) {
         (Some(ll), Some(ld)) => distribute(&cur, ll, ld).is_some(),
         _ => true,
     }
@@ -557,10 +542,9 @@ pub struct ConvertLayout;
 
 impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>)> for ConvertLayout {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, input, target): (&ValueId, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
-        let (it, tt) = (input.to_string(), target.to_string());
-        let wg = |t: &str| field(t, "sg_layout").is_some();
-        let sg = |t: &str| !wg(t);
-        if (!wg(&it) || !wg(&tt)) && (!sg(&it) || !sg(&tt)) {
+        let wg = |a: &Attribute<'_>| DistributeLayout::of(a).is_some_and(|d| d.root().sg_layout.is_some());
+        let sg = |a: &Attribute<'_>| !wg(a);
+        if (!wg(input) || !wg(target)) && (!sg(input) || !sg(target)) {
             return Err(String::from("expected input layout and target layout be WgLayout or SgLayout at the same time.").into());
         }
         let ty = ssa.value(*source).ty();
@@ -599,8 +583,9 @@ fn matrix(data: &Type<'_>, md: &Type<'_>, block_io: bool, layout: &Option<Attrib
     let Some((mshape, block, strides)) = mem_desc(md) else { return Ok(()) };
     let ds = shape_of(data);
     if block_io && let Some(l) = layout {
-        let t = l.to_string();
-        if let (Some(ld), Some(ll)) = (layout_ints(&t, "lane_data"), layout_ints(&t, "lane_layout"))
+        // 切片布局看根布局的各项（同原先在整段文字里找）
+        let root = DistributeLayout::of(l).map(|d| d.root().clone()).unwrap_or_default();
+        if let (Some(ld), Some(ll)) = (root.lane_data, root.lane_layout)
             && !ld.is_empty()
         {
             if !ld[..ld.len() - 1].iter().all(|&x| x == 1) {
@@ -795,31 +780,26 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for Fence {
 
 /// 上游 `TensorDescType::verify`（类型自身的校验；读入类型时上游就查，这里在用到它的 op 上查）
 fn tdesc_type(ty: &Type<'_>) -> Result<(), crate::VerifyMsg> {
-    let Type::Extended(e) = ty else { return Ok(()) };
-    if &*e.name != "xegpu.tensor_desc" {
-        return Ok(());
-    }
-    let Some(body) = e.body.as_deref() else { return Ok(()) };
-    let ps = parts(body);
-    let Some(v) = ps.first().and_then(|p| crate::text::parse_type(&format!("vector<{p}>")).ok()) else { return Ok(()) };
-    let shape = v.dims().unwrap_or_default();
+    // 读不出或有动态维的不查（同原先按 vector 形状读的口径）
+    let Some(t) = TensorDesc::of(ty).filter(|t| !t.shape.contains(&Dim::DYNAMIC)) else { return Ok(()) };
+    let shape = &t.shape;
     if shape.is_empty() {
         return Err(VerifyMsg::plain(String::from("expected non-zero rank tensor")));
     }
-    if ps.iter().any(|p| p.starts_with("#xegpu.block_tdesc_attr")) && shape.len() > 1 && field(body, "memory_space") == Some("slm") {
+    if t.slm && shape.len() > 1 {
         return Err(VerifyMsg::plain(String::from("SLM is only supported for 1D block tensor")));
     }
-    let elem = v.element_type();
+    let elem = &t.elem;
     if !matches!(elem, Type::Integer { .. } | Type::Float(_)) {
         return Err(VerifyMsg::plain(format!("unsupported element type '{elem}': expected integer or float")));
     }
-    if let Some(l) = ps.iter().find(|p| p.starts_with("#xegpu.layout")) {
-        let rank = ["sg_layout", "inst_data", "lane_layout", "sg_data", "lane_data"].iter().find_map(|k| layout_ints(l, k)).map(|v| v.len());
+    if let Some(DistributeLayout::Plain(l)) = &t.layout {
+        let rank = [&l.sg_layout, &l.inst_data, &l.lane_layout, &l.sg_data, &l.lane_data].into_iter().find_map(|v| v.as_ref()).map(Vec::len);
         if rank.is_some_and(|r| r != shape.len()) {
             return Err(VerifyMsg::plain(String::from("expected layout rank to match tensor rank")));
         }
-        if !distributable_text(l, &shape) {
-            return Err(VerifyMsg::plain(format!("cannot distribute [{}] using {l}", shape.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))));
+        if !distributable_layout(l, shape) {
+            return Err(VerifyMsg::plain(format!("cannot distribute [{}] using {}", shape.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "), l.text())));
         }
     }
     Ok(())
