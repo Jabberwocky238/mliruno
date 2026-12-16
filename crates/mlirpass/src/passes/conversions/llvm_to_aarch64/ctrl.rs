@@ -780,9 +780,7 @@ impl<'a> Rule<'a> for Resume {
 }
 
 /// llvm.unreachable：`brk #1`（同 LLVM 开 `TrapUnreachable` 时的陷入），块到此结束
-struct Unreachable {
-    x: IselExp,
-}
+struct Unreachable;
 
 impl<'a> Rule<'a> for Unreachable {
     type Root = llvm::UnreachableOp;
@@ -795,9 +793,7 @@ impl<'a> Rule<'a> for Unreachable {
 }
 
 /// llvm.intr.trap：`brk #1`（同 `unreachable`）；后面的指令照常转换
-struct Trap {
-    x: IselExp,
-}
+struct Trap;
 
 impl<'a> Rule<'a> for Trap {
     type Root = llvm::Trap;
@@ -812,5 +808,5 @@ impl<'a> Rule<'a> for Trap {
 /// 登记本文件的规则，按调用约定 `A`（见 [`Abi`]）
 pub(super) fn register<A: Abi>(t: &mut RuleTable, x: IselExp) {
     crate::behaviors::register_ctrl(t, super::isel::Aarch64 { x });
-    t.add(Return::<A>(core::marker::PhantomData, x)).add(Call::<A>(core::marker::PhantomData, x)).add(Invoke::<A>(core::marker::PhantomData, x)).add(Resume { x }).add(Unreachable { x }).add(Trap { x });
+    t.add(Return::<A>(core::marker::PhantomData, x)).add(Call::<A>(core::marker::PhantomData, x)).add(Invoke::<A>(core::marker::PhantomData, x)).add(Resume { x }).add(Unreachable).add(Trap);
 }

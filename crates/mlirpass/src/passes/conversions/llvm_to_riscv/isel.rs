@@ -17,6 +17,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
 use super::super::Cast;
+use super::super::llvm_lower::Ty;
 use super::abi::{Conv, FloatAbi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};
@@ -360,6 +361,26 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
 
     fn value_width(&self, v: ValueId) -> Option<u32> {
         Self::width_of(self.e.rw.ssa().value(v).ty())
+    }
+
+    fn layout_ty(t: &Type<'_>) -> Option<Ty> {
+        Ty::of_xlen::<X::Ptr>(t)
+    }
+
+    /// `slli` + `add`（元素大小是 2 的幂），否则乘了再加；两倍 XLEN 宽的下标（RV32 上的 `i64`）取低半：地址只有 XLEN 位
+    fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
+        let e = &mut self.e;
+        let x = if super::emit::wide::<X>(e.rw.ssa().value(v).ty()).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
+        let x = x?;
+        let scaled = match scale {
+            1 => x,
+            s if s > 0 && (s as u64).is_power_of_two() => e.slli(x, s.trailing_zeros() as u8),
+            s => {
+                let k = e.li(s);
+                e.mul(x, k)
+            }
+        };
+        Some(e.add(acc, scaled))
     }
 
     fn imm_arith(k: i64) -> bool {

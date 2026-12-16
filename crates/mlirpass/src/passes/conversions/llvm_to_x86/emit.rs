@@ -20,7 +20,7 @@ use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
-use super::super::llvm_lower::{normalize, parse_int};
+use super::super::llvm_lower::{Ty, normalize, parse_int};
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器
@@ -667,6 +667,23 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     fn value_width(&self, v: ValueId) -> Option<u32> {
         Class::of(self.rw.ssa().value(v).ty()).and_then(Class::width)
+    }
+
+    fn layout_ty(t: &Type<'_>) -> Option<Ty> {
+        Ty::of(t)
+    }
+
+    /// `lea [acc + v·s]`（s = 1 / 2 / 4 / 8），否则乘了再加
+    fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
+        let x = self.get(v)?;
+        Some(match scale {
+            1 | 2 | 4 | 8 => self.add_scaled(acc, x, scale as u8),
+            s => {
+                let k = self.li(s);
+                let z = self.mul(x, k);
+                self.add(acc, z)
+            }
+        })
     }
 
     fn imm_arith(k: i64) -> bool {

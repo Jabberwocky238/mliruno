@@ -14,7 +14,7 @@ use mlirformat::dialects::x86::{self, Addr, Disp, Size};
 
 use crate::behaviors::Isel as _;
 use super::super::Cast;
-use super::super::llvm_lower::{Ty, parse_int};
+use super::super::llvm_lower::Ty;
 use super::emit::{Class, Emit, VV, XV, at, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -112,72 +112,6 @@ impl<'a> Rule<'a> for Store {
     }
 }
 
-/// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
-const DYNAMIC: i64 = i32::MIN as i64;
-
-/// llvm.getelementptr
-struct Gep;
-
-impl<'a> Rule<'a> for Gep {
-    type Root = llvm::GEPOp;
-
-    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::Type(t) = &r.elem_type else { return false };
-        let Some(elem) = Ty::of(t) else { return false };
-        let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
-        let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
-
-        let mut e = Emit::new(rw, op);
-        // 常量偏移，以及（动态下标，元素大小）
-        let mut off: i64 = 0;
-        let mut terms: Vec<(ValueId, i64)> = Vec::new();
-        let mut dynamic = r.dynamic_indices.iter();
-        let mut cur = &elem;
-        for (i, &k) in raw.iter().enumerate() {
-            let idx = if k == DYNAMIC {
-                let Some(&v) = dynamic.next() else { return false };
-                e.const_int(v).map_or(Err(v), Ok)
-            } else {
-                Ok(k)
-            };
-            let (scale, next) = if i == 0 {
-                (cur.size() as i64, cur)
-            } else if let Ty::Struct { .. } = cur {
-                let Ok(k) = idx else { return false };
-                let Some(fo) = cur.field_offset(k as usize) else { return false };
-                off += fo as i64;
-                cur = cur.element(Some(k as usize)).expect("field_offset 已检查");
-                continue;
-            } else {
-                let Some(next) = cur.element(None) else { return false };
-                (next.size() as i64, next)
-            };
-            match idx {
-                Ok(k) => off = off.wrapping_add(k.wrapping_mul(scale)),
-                Err(v) => terms.push((v, scale)),
-            }
-            cur = next;
-        }
-
-        let Some(mut acc) = e.get(r.base) else { return false };
-        for (v, scale) in terms {
-            let Some(x) = e.get(v) else { return false };
-            acc = match scale {
-                0 => continue,
-                1 | 2 | 4 | 8 => e.add_scaled(acc, x, scale as u8),
-                s => {
-                    let k = e.li(s);
-                    let z = e.mul(x, k);
-                    e.add(acc, z)
-                }
-            };
-        }
-        acc = e.add_imm(acc, off);
-        Cast::replace(e.rw, op, &[acc]);
-        true
-    }
-}
-
 /// llvm.mlir.addressof：`lea rd, [rip + sym]`
 struct AddressOf;
 
@@ -197,7 +131,7 @@ impl<'a> Rule<'a> for AddressOf {
 
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(Load).add(Store).add(Gep).add(AddressOf);
+    t.add(Load).add(Store).add(AddressOf);
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 rsp"之下（`rsp_in - 偏移`，按对齐向下排；

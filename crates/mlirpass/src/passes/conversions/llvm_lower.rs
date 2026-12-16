@@ -120,7 +120,7 @@ impl Ty {
     }
 
     /// 结构体第 `i` 个字段的偏移
-    pub(in crate::passes) fn field_offset(&self, i: usize) -> Option<u64> {
+    pub(crate) fn field_offset(&self, i: usize) -> Option<u64> {
         let Self::Struct { packed, fields } = self else { return None };
         Self::layout(fields, *packed)?.offsets.get(i).copied()
     }
@@ -131,7 +131,7 @@ impl Ty {
     }
 
     /// 聚合类型里第 `i` 个元素的类型（数组任意 `i` 都是元素类型）
-    pub(in crate::passes) fn element(&self, i: Option<usize>) -> Option<&Self> {
+    pub(crate) fn element(&self, i: Option<usize>) -> Option<&Self> {
         match self {
             Self::Array(_, e) => Some(e),
             Self::Struct { fields, .. } => fields.get(i?),

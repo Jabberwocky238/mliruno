@@ -84,6 +84,7 @@ impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
         atomic::register(&mut rules, x);
         asm::register(&mut rules, x);
         crate::behaviors::register_wide(&mut rules, isel::Aarch64 { x });
+        crate::behaviors::register_mem(&mut rules, isel::Aarch64 { x });
         vec::register(&mut rules, x);
         Self::with_rules(Aarch64Select { abi: core::marker::PhantomData, x }, rules)
     }

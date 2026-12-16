@@ -17,7 +17,7 @@ use super::super::Cast;
 use super::abi::frame_depth;
 use super::agg;
 use super::emit::{Class, Emit, fits12, symbol_name};
-use super::super::llvm_lower::{Ty, parse_int};
+use super::super::llvm_lower::Ty;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
@@ -147,85 +147,6 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     }
 }
 
-/// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
-const DYNAMIC: i64 = i32::MIN as i64;
-
-/// llvm.getelementptr
-struct Gep<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Gep<X> {
-    type Root = llvm::GEPOp;
-
-    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::Type(t) = &r.elem_type else { return false };
-        let Some(elem) = Ty::of_xlen::<X::Ptr>(t) else { return false };
-        let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
-        let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
-
-        let mut e = Emit::<X>::new(rw, op);
-        // 常量偏移，以及（动态下标，元素大小）
-        let mut off: i64 = 0;
-        let mut terms: Vec<(ValueId, i64)> = Vec::new();
-        let mut dynamic = r.dynamic_indices.iter();
-        let mut cur = &elem;
-        for (i, &k) in raw.iter().enumerate() {
-            let idx = if k == DYNAMIC {
-                let Some(&v) = dynamic.next() else { return false };
-                e.const_int(v).map_or(Err(v), Ok)
-            } else {
-                Ok(k)
-            };
-            let (scale, next) = if i == 0 {
-                (cur.size() as i64, cur)
-            } else if let Ty::Struct { .. } = cur {
-                // 结构体字段的下标必须是常量
-                let Ok(k) = idx else { return false };
-                let Some(fo) = cur.field_offset(k as usize) else { return false };
-                off += fo as i64;
-                cur = cur.element(Some(k as usize)).expect("field_offset 已检查");
-                continue;
-            } else {
-                let Some(next) = cur.element(None) else { return false };
-                (next.size() as i64, next)
-            };
-            match idx {
-                Ok(k) => off = off.wrapping_add(k.wrapping_mul(scale)),
-                Err(v) => terms.push((v, scale)),
-            }
-            cur = next;
-        }
-
-        let Some(mut acc) = e.get(r.base) else { return false };
-        for (v, scale) in terms {
-            // 两倍 XLEN 宽的下标（RV32 上的 `i64`）：地址只有 XLEN 位，取低半
-            let x = if super::emit::wide::<X>(e.rw.ssa().value(v).ty()).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
-            let Some(x) = x else { return false };
-            let scaled = match scale {
-                0 => continue,
-                1 => x,
-                s if s > 0 && (s as u64).is_power_of_two() => e.slli(x, s.trailing_zeros() as u8),
-                s => {
-                    let k = e.li(s);
-                    e.mul(x, k)
-                }
-            };
-            acc = e.add(acc, scaled);
-        }
-        if off != 0 {
-            acc = if fits12(off) {
-                e.addi(acc, off)
-            } else {
-                let k = e.li(off);
-                e.add(acc, k)
-            };
-        }
-        Cast::replace(e.rw, op, &[acc]);
-        true
-    }
-}
-
 /// 基址 `base` + 偏移 `off`：放得进 12 位的留作访存偏移，否则先加到基址上
 fn based<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, base: ValueId, off: u64) -> (ValueId, Lo12) {
     let off = off as i64;
@@ -301,7 +222,7 @@ impl<'a, X: RvXlen> Rule<'a> for AddressOf<X> {
 
 /// 登记本文件的规则
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(Gep::<X> { _x: core::marker::PhantomData }).add(AddressOf::<X> { _x: core::marker::PhantomData });
+    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(AddressOf::<X> { _x: core::marker::PhantomData });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，

@@ -123,6 +123,7 @@ impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {
         crate::behaviors::register_float(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
         // 两倍寄存器宽的取数 / 存数：公共的 Select（`isel.rs` 的 load64 / store64 把 `addi` 来的地址折进偏移）
         crate::behaviors::register_wide(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
+        crate::behaviors::register_mem(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
         int::register::<X>(&mut rules);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);

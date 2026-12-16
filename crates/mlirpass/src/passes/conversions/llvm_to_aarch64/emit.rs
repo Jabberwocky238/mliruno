@@ -20,7 +20,7 @@ use super::ctrl::{Aapcs64, Conv, emit_call};
 use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::aarch64::GprX;
 use super::super::Cast;
-use super::super::llvm_lower::{normalize, parse_int};
+use super::super::llvm_lower::{Ty, normalize, parse_int};
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器
@@ -1579,6 +1579,24 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     fn value_width(&self, v: ValueId) -> Option<u32> {
         Class::of(self.rw.ssa().value(v).ty()).and_then(Class::width)
+    }
+
+    fn layout_ty(t: &Type<'_>) -> Option<Ty> {
+        Ty::of(t)
+    }
+
+    /// `add x, x, w, lsl #s`（元素大小是不到 64 的 2 的幂），否则乘了再加
+    fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
+        let mut e = self.view::<Full>();
+        let x = e.get(v)?;
+        Some(match scale {
+            s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
+            s => {
+                let k = e.li(s);
+                let z = e.mul(x, k);
+                e.add(acc, z)
+            }
+        })
     }
 
     fn imm_arith(k: i64) -> bool {

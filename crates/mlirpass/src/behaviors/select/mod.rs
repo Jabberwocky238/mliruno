@@ -12,6 +12,7 @@
 mod cmp;
 mod ctrl;
 mod float;
+mod mem;
 mod int;
 mod intr;
 mod rotate;
@@ -29,6 +30,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use ctrl::{register as register_ctrl, register_cf};
+pub(crate) use mem::register_mem;
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use ctrl::{next_block, three_way_part};
 
@@ -380,6 +382,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn const_wide(&self, v: ValueId) -> Option<i128>;
     /// `v` 是整数常量时按其位宽规范化后的值
     fn const_int(&self, v: ValueId) -> Option<i64>;
+    /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
+    fn layout_ty(t: &Type<'_>) -> Option<crate::passes::LlvmTy>;
+    /// getelementptr 的一个动态下标：`acc + v·scale`（`v` 还没转换；`scale` 非 0）
+    fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId>;
     /// `v` 是 `x - d`（`d` 为正的立即数）时的（x，d）；目标没有时 `None`
     fn minus_imm(&self, _v: ValueId) -> Option<(ValueId, i64)> {
         None
