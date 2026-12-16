@@ -3451,6 +3451,17 @@ or rax, rdx"), ty: None },
                 Ok(true)
             }
             "simd_shuffle" => {
+                // 浮点道（`__m128` 拼 `__m256` 的 `_mm256_set_m128` 等）：只走常量下标、逐道直接取
+                if self.simd_arg(&args[0].node, true).is_err() {
+                    let (a, n, s, _) = self.simd_arg(&args[0].node, false)?;
+                    let (b, _, _, _) = self.simd_arg(&args[1].node, false)?;
+                    let idx = self.const_u32s(&args[2].node).ok_or_else(Uncovered::any)?;
+                    let mut vals = Vec::with_capacity(idx.len());
+                    for k in idx.into_iter().map(u64::from) {
+                        vals.push(if k < n { self.lane(a, s, k)? } else { self.lane(b, s, k - n)? });
+                    }
+                    return out(self, vals);
+                }
                 let (a, n, s, _) = self.simd_arg(&args[0].node, true)?;
                 let (b, _, _, _) = self.simd_arg(&args[1].node, true)?;
                 let t = self.mem_ty(s)?;
