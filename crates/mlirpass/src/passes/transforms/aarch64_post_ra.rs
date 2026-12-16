@@ -23,10 +23,9 @@ pub struct Aarch64PostRa {
     fl: Flags,
 }
 
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPSKIP / QPOST
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_LDPSKIP / QPOST
 #[derive(Clone, Copy)]
 struct Flags {
-    deadslot: bool,
     ldpskip: bool,
     qpost: bool,
 }
@@ -34,7 +33,7 @@ struct Flags {
 impl Default for Aarch64PostRa {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self { fl: Flags { ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
     }
 }
 
@@ -75,10 +74,9 @@ impl Pass for Aarch64PostRa {
                 unoalloc::RegClass::Float => (8..=15).contains(&n),
                 _ => false,
             });
-            // 试验开关 MLIRUNO_EXP_DEADSLOT（默认关）：删死的写栈槽
-            if self.fl.deadslot {
-                machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
-            }
+            // 删死的写栈槽（原试验开关 MLIRUNO_EXP_DEADSLOT 转默认）：b1ab5f460 读回可重算值改为就地重算后，那次溢出存栈
+            // 再没人读；其它原因的死存（槽复用后值在寄存器里用完）一并删
+            machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
         }
         pair_ldst(self.fl, ssa, cx.dialects(), op);
         post_index(self.fl, ssa, cx.dialects(), op);
