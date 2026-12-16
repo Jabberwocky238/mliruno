@@ -128,6 +128,8 @@ struct FnB<'s, 'tcx, 'u> {
     /// 试验开关（同 function.rs 里读环境变量的两处）
     indnoalias: bool,
     move_arg: bool,
+    /// 试验开关 MLIRUNO_EXP_NEONINTR（见 [`FnB::neon_call`]）
+    neon_intr: bool,
     /// 入口块（alloca 与形参落地）
     entry: BlockId,
     /// MIR 基本块对应的块
@@ -139,9 +141,9 @@ struct FnB<'s, 'tcx, 'u> {
 }
 
 /// 翻译一个函数，建在 `part`（从模块派生的一部分）里；有不支持的构造时报 [`Unsupported`]（带当时的源码位置）。
-/// `indnoalias` / `move_arg`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG（建 CGU 时读一次）。
+/// `indnoalias` / `move_arg` / `neon_intr`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG / MLIRUNO_EXP_NEONINTR（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool) -> Result<Built<'s>, Unsupported> {
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, neon_intr: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
@@ -163,6 +165,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
         foreign,
         indnoalias,
         move_arg,
+        neon_intr,
         entry: BlockId::default(),
         blocks: Vec::new(),
         cur: BlockId::default(),
@@ -1257,6 +1260,27 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             _ => return Err(Uncovered::any()),
         };
         Ok(V::Imm(r))
+    }
+
+    /// 试验开关 MLIRUNO_EXP_NEONINTR：两个操作数、结果同型（n 道 `t`）的 NEON 内建 `name`（`aarch64.neon.sqdmulh.v8i16` 等）
+    /// 不逐道展开：两边按向量读出来，交成 `llvm.call_intrinsic "llvm.<name>"`，结果按向量写回 `daddr`，由选指令对到一条机器指令
+    /// （sqdmulh / tbl / umaxp…；同 x86 那套 f36465549）。zmij 的 vqdmulhq_n_s16 原来每道 sext → mul → ashr → 饱和 → trunc，
+    /// 8 道 50 多条，LLVM 一条
+    fn neon_call(&mut self, name: &str, n: u64, t: Type<'static>, a: ValueId, b: ValueId, daddr: ValueId) {
+        let vt = Type::vector(&[n as i64], &[false], t);
+        let vty = self.ssa.interners().legacy_ty(&vt);
+        let one = || Some(build::int_attr(1, 64));
+        let va = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, alignment: one(), res: vty, ..Default::default() }.state(self.ssa.interners()));
+        let vb = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: b, alignment: one(), res: vty, ..Default::default() }.state(self.ssa.interners()));
+        let c = CallIntrinsicOp {
+            args: vec![va, vb],
+            intrin: Attribute::Str { lit: Str::from(format!("llvm.{name}")), ty: None },
+            op_bundle_sizes: build::dense_array(32, &[]),
+            results: vec![vty],
+            ..Default::default()
+        };
+        let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state(self.ssa.interners()));
+        self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr: daddr, alignment: one(), ..Default::default() }.state(self.ssa.interners()));
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId, res: Type<'static>) -> ValueId {
@@ -2602,6 +2626,10 @@ or rax, rdx"), ty: None },
                 let (a, b) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
+                if self.neon_intr {
+                    self.neon_call(&name, n, t, a, b, daddr);
+                    return Ok(());
+                }
                 let sz = s.size(&self.cx).bytes();
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
@@ -2622,6 +2650,10 @@ or rax, rdx"), ty: None },
                 let (a, b) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
+                if self.neon_intr {
+                    self.neon_call(&name, n, t, a, b, daddr);
+                    return Ok(());
+                }
                 let sz = s.size(&self.cx).bytes();
                 let w = sz * 8;
                 let t2 = Type::int((w * 2) as u32);
@@ -2649,6 +2681,11 @@ or rax, rdx"), ty: None },
                 let (n, s, daddr) = simd_dest(self)?;
                 let (tab, idx) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
+                if self.neon_intr {
+                    let t = self.mem_ty(s)?;
+                    self.neon_call(&name, n, t, tab, idx, daddr);
+                    return Ok(());
+                }
                 let isz = self.cx.isize_ty();
                 let i8_ = Type::int(8);
                 let (k15, k16, zero) = (self.int_const(&i8_, 15), self.int_const(&i8_, 16), self.int_const(&i8_, 0));

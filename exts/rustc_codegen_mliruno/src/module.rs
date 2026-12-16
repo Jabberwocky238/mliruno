@@ -27,9 +27,10 @@ pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Op
     let cx = Cx { tcx };
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
-    // 两个试验开关建 CGU 时读一次
+    // 试验开关建 CGU 时读一次
     let indnoalias = std::env::var_os("MLIRUNO_EXP_INDNOALIAS").is_some();
     let move_arg = std::env::var_os("MLIRUNO_EXP_MOVEARG").is_some();
+    let neon_intr = std::env::var_os("MLIRUNO_EXP_NEONINTR").is_some();
     let mut m = ModuleIr::new();
     let parts: Vec<IntoDynSyncSend<Built<'s>>> = items.iter().map(|_| IntoDynSyncSend(m.part())).collect();
     let translated: Vec<_> = par_map(items.iter().zip(parts), |((item, data), part)| {
@@ -39,7 +40,7 @@ pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Op
         }
         let sym = tcx.symbol_name(instance).name.to_string();
         let mut local = Unit::local(cx);
-        let done = fnbuild::translate(cx, part.0, instance, &mut local, &sym, data.linkage == Linkage::Internal, unwind, indnoalias, move_arg);
+        let done = fnbuild::translate(cx, part.0, instance, &mut local, &sym, data.linkage == Linkage::Internal, unwind, indnoalias, move_arg, neon_intr);
         Some((sym, done.map(|f| (IntoDynSyncSend(f), local))))
     });
     let mut funcs = Vec::new();
