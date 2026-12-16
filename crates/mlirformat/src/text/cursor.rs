@@ -1824,7 +1824,7 @@ fn float_text(lit: &str) -> Option<String> {
 }
 
 /// 按最外层第一个 `,` 分成两段（`<..>`、`{..}` 里的不算）
-fn split_top(s: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_top(s: &str) -> Option<(&str, &str)> {
     let mut depth = 0i32;
     for (i, c) in s.char_indices() {
         match c {

@@ -11,7 +11,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, FloatKind, IntoStatic, OpId, ShapedKind, Signedness, Str, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, IntoStatic, OpId, ShapedKind, Str, Ty, Type, ValueId};
+use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -50,130 +51,6 @@ impl Pass for LowerQuantOps {
         }
         Ok(())
     }
-}
-
-/// 量化参数的排布
-enum Params {
-    /// 每层：一对 scale / zero point
-    Layer(String, i64),
-    /// 每通道：通道轴，各通道的 scale / zero point
-    Axis(usize, Vec<(String, i64)>),
-    /// sub-channel：各维的块大小（维, 块大小），scale / zero point 张量的形状与元素
-    Sub(Vec<(usize, i64)>, Vec<i64>, Vec<(String, i64)>),
-}
-
-/// `!quant.uniform<..>`（上游 `UniformQuantizedType` 一族）
-struct Quantized {
-    signed: bool,
-    width: u32,
-    /// 存储类型显式写了范围时的 (min, max)
-    bounds: Option<(i64, i64)>,
-    expressed: Type<'static>,
-    params: Params,
-}
-
-impl Quantized {
-    fn from_type(t: &Type<'_>) -> Option<Self> {
-        let e = t.extended()?;
-        if &*e.name != "quant.uniform" {
-            return None;
-        }
-        let inner = e.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')?.trim();
-        let (head, params) = split_top(inner)?;
-        let end = head.find([':', '<'])?;
-        let (storage, mut rest) = head.split_at(end);
-        let signed = storage.starts_with('i');
-        if !signed && !storage.starts_with('u') {
-            return None;
-        }
-        let width: u32 = storage[1..].parse().ok()?;
-        let mut bounds = None;
-        if let Some(r) = rest.strip_prefix('<') {
-            let (b, after) = r.split_once('>')?;
-            let (lo, hi) = b.split_once(':')?;
-            bounds = Some((lo.trim().parse().ok()?, hi.trim().parse().ok()?));
-            rest = after;
-        }
-        let rest = rest.strip_prefix(':')?.trim();
-        let params = params.trim();
-        let (expressed, params) = if let Some((ex, blocks)) = rest.split_once(":{") {
-            let blocks = blocks.strip_suffix('}')?;
-            let blocks = blocks.split(',').map(|b| b.split_once(':').and_then(|(d, s)| Some((d.trim().parse().ok()?, s.trim().parse().ok()?)))).collect::<Option<Vec<_>>>()?;
-            let mut shape = Vec::new();
-            let mut leaves = Vec::new();
-            nested(params, 0, &mut shape, &mut leaves)?;
-            (ex, Params::Sub(blocks, shape, leaves.into_iter().map(param).collect::<Option<_>>()?))
-        } else if let Some(list) = params.strip_prefix('{') {
-            let (ex, axis) = rest.rsplit_once(':')?;
-            let ps = list.strip_suffix('}')?.split(',').map(param).collect::<Option<Vec<_>>>()?;
-            (ex, Params::Axis(axis.trim().parse().ok()?, ps))
-        } else {
-            let (s, z) = param(params)?;
-            (rest, Params::Layer(s, z))
-        };
-        let expressed = match expressed.trim() {
-            "f16" => Type::Float(FloatKind::F16),
-            "bf16" => Type::Float(FloatKind::BF16),
-            "f32" => Type::Float(FloatKind::F32),
-            "f64" => Type::Float(FloatKind::F64),
-            _ => return None,
-        };
-        Some(Self { signed, width, bounds, expressed, params })
-    }
-
-    /// 存储类型（无符号的也是无符号性不定的整数）
-    fn storage(&self) -> Type<'static> {
-        Type::Integer { signedness: Signedness::Signless, width: self.width }
-    }
-}
-
-/// `{..}` 嵌套的参数表：形状记进 `shape`（每层一维），叶子记进 `leaves`
-fn nested<'s>(s: &'s str, depth: usize, shape: &mut Vec<i64>, leaves: &mut Vec<&'s str>) -> Option<()> {
-    let s = s.trim();
-    let Some(inner) = s.strip_prefix('{') else {
-        leaves.push(s);
-        return Some(());
-    };
-    let inner = inner.strip_suffix('}')?;
-    let mut parts = Vec::new();
-    let mut rest = inner;
-    while let Some((a, b)) = split_top(rest) {
-        parts.push(a);
-        rest = b;
-    }
-    parts.push(rest);
-    let n = parts.len() as i64;
-    match shape.get(depth) {
-        Some(&k) if k != n => return None,
-        Some(_) => {}
-        None => shape.push(n),
-    }
-    for p in parts {
-        nested(p, depth + 1, shape, leaves)?;
-    }
-    Some(())
-}
-
-/// `scale[:zero_point]`
-fn param(p: &str) -> Option<(String, i64)> {
-    match p.trim().split_once(':') {
-        Some((s, z)) => Some((String::from(s.trim()), z.trim().parse().ok()?)),
-        None => Some((String::from(p.trim()), 0)),
-    }
-}
-
-/// 按最外层第一个 `,` 分成两段
-fn split_top(s: &str) -> Option<(&str, &str)> {
-    let mut depth = 0i32;
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' | '{' | '(' | '[' => depth += 1,
-            '>' | '}' | ')' | ']' => depth -= 1,
-            ',' if depth == 0 => return Some((&s[..i], &s[i + 1..])),
-            _ => {}
-        }
-    }
-    None
 }
 
 fn tensor_of(shape: Vec<Dim>, elem: Type<'static>) -> Type<'static> {
@@ -267,7 +144,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     /// 上游 `quantizeValue` / `dequantizeValue`
-    fn convert(&mut self, q: &Quantized, input: ValueId, sizes: &[ValueId], scale: ValueId, zero: ValueId) -> ValueId {
+    fn convert(&mut self, q: &UniformQuantized, input: ValueId, sizes: &[ValueId], scale: ValueId, zero: ValueId) -> ValueId {
         let in_ty = self.ty(input);
         let scale = self.splat(scale, &in_ty, sizes);
         let scale_ty = self.ty(scale);
@@ -347,7 +224,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     /// 按通道 / 块取 scale 与 zero point 的 `linalg.generic`（`map` 是 scale / zero point 的索引映射）
-    fn generic(&mut self, q: &Quantized, input: ValueId, scales: ValueId, zeros: ValueId, map: AffineMap) -> ValueId {
+    fn generic(&mut self, q: &UniformQuantized, input: ValueId, scales: ValueId, zeros: ValueId, map: AffineMap) -> ValueId {
         let in_ty = self.ty(input);
         let rank = in_ty.shaped().and_then(|s| s.shape.as_ref()).map_or(0, Vec::len) as u32;
         let elem = if self.quantize { q.storage() } else { q.expressed.clone() };
@@ -383,10 +260,10 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     /// 上游 `convertQuantized`
-    fn quantized(&mut self, q: &Quantized, input: ValueId) -> Option<ValueId> {
+    fn quantized(&mut self, q: &UniformQuantized, input: ValueId) -> Option<ValueId> {
         let unranked = self.ty(input).shaped().is_some_and(|s| s.shape.is_none());
         match &q.params {
-            Params::Layer(s, z) => {
+            QuantParams::Layer(s, z) => {
                 let (input, shape) = if unranked { let (v, s) = self.flatten(input, None); (v, Some(s)) } else { (input, None) };
                 let scale = self.constant(Attribute::Float { lit: Str::from(s.clone()), ty: Some(q.expressed.clone()) }, q.expressed.clone());
                 let zero = self.constant(Attribute::of_int(i128::from(*z), q.storage()), q.storage());
@@ -397,7 +274,7 @@ impl<'a> Lower<'_, '_, 'a> {
                     None => r,
                 })
             }
-            Params::Axis(axis, ps) => {
+            QuantParams::Axis(axis, ps) => {
                 let (input, shape, axis) = if unranked {
                     let (v, s) = self.flatten(input, Some((*axis, ps.len() as i64)));
                     (v, Some(s), 1)
@@ -417,7 +294,7 @@ impl<'a> Lower<'_, '_, 'a> {
                     None => r,
                 })
             }
-            Params::Sub(blocks, shape, ps) => {
+            QuantParams::Sub(blocks, shape, ps) => {
                 if unranked {
                     return None;
                 }
@@ -442,7 +319,7 @@ impl<'a> Lower<'_, '_, 'a> {
         let result = self.rw.ssa().op(o).result(0);
         let qty = if self.quantize { self.ty(result) } else { self.ty(input) };
         let scalar = qty.shaped().map_or(qty.clone(), |s| s.elem.as_ref().clone().into_static());
-        let Some(q) = Quantized::from_type(&scalar) else { return false };
+        let Some(q) = UniformQuantized::of(&scalar) else { return false };
         let res_ty = self.ty(result);
         if self.quantize {
             let Some(r) = self.quantized(&q, input) else { return false };

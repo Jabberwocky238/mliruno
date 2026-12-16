@@ -4,5 +4,5 @@ mod cursor;
 mod printer;
 
 pub use cursor::{parse_attr, parse_type, Cursor};
-pub(crate) use cursor::fastmath_body;
+pub(crate) use cursor::{fastmath_body, split_top};
 pub use printer::{PrintFlags, Printer};

@@ -32,7 +32,9 @@ use constraints::{Dcast, IntegerAndQuantizedCombination, Qcast, SameScalarOrTens
 mod dcast;
 mod qcast;
 mod scast;
+mod uniform;
 
 pub use dcast::DequantizeCastOp;
+pub use uniform::{QuantParams, UniformQuantized};
 pub use qcast::QuantizeCastOp;
 pub use scast::StorageCastOp;
