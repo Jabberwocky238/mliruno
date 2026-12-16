@@ -92,6 +92,8 @@ struct Exp {
     icext: bool,
     /// MLIRUNO_EXP_LANEDIV（见 [`Mode::Lanes`]）；只给 AArch64：SSE2 没有把通用寄存器插进第 1 道的指令
     lanediv: bool,
+    /// MLIRUNO_EXP_VLOOPCNT（见 [`Plan::trip_count`]）
+    vloopcnt: bool,
 }
 
 /// 循环怎么向量化
@@ -126,6 +128,7 @@ impl LoopVectorize {
         let exp = Exp {
             icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(),
             lanediv: matches!(target, Target::Aarch64) && std::env::var_os("MLIRUNO_EXP_LANEDIV").is_some(),
+            vloopcnt: std::env::var_os("MLIRUNO_EXP_VLOOPCNT").is_some(),
         };
         Self { target, exp, alias: AliasExp::read(), widen: WidenTable::upstream() }
     }
@@ -190,7 +193,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: O
                 if plan.const_trip(ssa).is_some_and(|n| n <= UNROLL_MAX_TRIP && n.saturating_mul(plan.body_ops(ssa)) <= UNROLL_MAX_OPS) {
                     continue;
                 }
-                plan.build(cx, ssa);
+                plan.build(cx, ssa, exp.vloopcnt);
                 changed = true;
                 break;
             }
@@ -1096,7 +1099,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         parts.insert(res, vecs);
     }
 
-    fn build(self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>) {
+    fn build(self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, vloopcnt: bool) {
         let (k, ic) = (self.vf * self.ic, self.ic);
         let args = ssa.block(self.header).args().to_vec();
         let r = ssa.block(self.header).parent().expect("循环头在 region 里");
@@ -1127,9 +1130,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let ok = self.no_overlap(&mut b, ck);
             go = b.value(&llvm::AndOp { lhs: go, rhs: ok, res: mlircontext::Ty::I1, ..Default::default() }, ck);
         }
+        // 试验开关 MLIRUNO_EXP_VLOOPCNT：出口的归纳变量换成向量圈数计数器（见 [`Self::trip_count`]）
+        let cnt = if vloopcnt && !self.iv_data.contains(&args[self.exit.iv]) { self.trip_count(&mut b, k, ck) } else { None };
         let mut entry = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             match self.roles[i] {
+                Role::Iv(_) if i == self.exit.iv && cnt.is_some() => entry.push(cnt.expect("刚判过").0),
                 Role::Iv(_) | Role::Ord(..) => entry.push(self.init[i]),
                 Role::Red(kind, ..) => {
                     let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
@@ -1177,6 +1183,15 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let mut next_iv: Vec<Option<ValueId>> = vec![None; args.len()];
         for (i, &a) in args.iter().enumerate() {
             match self.roles[i] {
+                Role::Iv(_) if i == self.exit.iv && cnt.is_some() => {
+                    let c = vargs[i][0];
+                    let ty_id = b.ssa.value(c).ty_id();
+                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(c).ty().clone());
+                    let one = int_const(&mut b, &ty, 1, bt);
+                    let n = b.value(&llvm::SubOp { lhs: c, rhs: one, res: ty_id, ..Default::default() }, bt);
+                    next_iv[i] = Some(n);
+                    back.push(n);
+                }
                 Role::Iv(step) => {
                     let iv = vargs[i][0];
                     let n = match step {
@@ -1227,7 +1242,13 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             }
         }
         let iv_next = next_iv[self.exit.iv].expect("出口的归纳变量");
-        let again = self.enough(&mut b, iv_next, k, bt);
+        let again = if cnt.is_some() {
+            let ty = mlircontext::IntoStatic::into_static(b.ssa.value(iv_next).ty().clone());
+            let zero = int_const(&mut b, &ty, 0, bt);
+            b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ne, lhs: iv_next, rhs: zero, res: mlircontext::Ty::I1, ..Default::default() }, bt)
+        } else {
+            self.enough(&mut b, iv_next, k, bt)
+        };
         b.op(&llvm::CondBrOp { condition: again, true_dest: body, true_dest_operands: back.clone(), false_dest: tail, false_dest_operands: Vec::new(), ..Default::default() }, bt);
         // ---- 收尾：合并、归约，进原循环做剩下的圈 ----
         let tt = At::End(tail);
@@ -1235,6 +1256,20 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let mut at_back = 0usize;
         for (i, &a) in args.iter().enumerate() {
             match self.roles[i] {
+                // 计数器：原归纳变量做到的值 = 初值 ± n·K·|步长|（左移；n·K 圈都做完了）
+                Role::Iv(_) if i == self.exit.iv && let Some((n, sh, up)) = cnt => {
+                    let ty_id = b.ssa.value(a).ty_id();
+                    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
+                    let c = int_const(&mut b, &ty, i64::from(sh), tt);
+                    let off = b.value(&llvm::ShlOp { lhs: n, rhs: c, res: ty_id, ..Default::default() }, tt);
+                    let end = if up {
+                        b.value(&llvm::AddOp { lhs: self.init[i], rhs: off, res: ty_id, ..Default::default() }, tt)
+                    } else {
+                        b.value(&llvm::SubOp { lhs: self.init[i], rhs: off, res: ty_id, ..Default::default() }, tt)
+                    };
+                    cont.push(end);
+                    at_back += 1;
+                }
                 Role::Iv(_) | Role::Ord(..) => {
                     cont.push(back[at_back]);
                     at_back += 1;
@@ -1347,6 +1382,69 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             ok = b.value(&llvm::AndOp { lhs: ok, rhs: apart, res: mlircontext::Ty::I1, ..Default::default() }, at);
         }
         ok
+    }
+
+    /// 试验开关 MLIRUNO_EXP_VLOOPCNT：向量循环要做的圈数 n（在次数检查块里，从进入时的出口归纳变量算），向量循环里出口的
+    /// 归纳变量换成从 n 数到 0 的计数器（`sub` + `cbnz`，同 LLVM 先算向量圈数；原来每圈 `sub` 前进再 `cmp` 阈值 `b.hs`），收尾按 n
+    /// 推回原归纳变量。只认：整数归纳变量、无符号比较朝出口走（递增 `ult` / `ule` / `ne`，递减 `ugt` / `uge` / `ne`），|步长| 与 K 都是
+    /// 2 的幂；非严格比较要 |步长| ≥ 2（剩余圈数 floor(d/a) + 1 不会溢出）。调用方另保证出口的归纳变量在循环体里没有别的用处。
+    /// 返回（n，收尾左移的位数 log2(|步长|·K)，是否递增）；n 只在进得了向量循环（[`Self::enough`] 为真）时有意义
+    fn trip_count(&self, b: &mut Build<'_, '_>, k: u64, at: At) -> Option<(ValueId, u32, bool)> {
+        use ICmpPredicate as P;
+        let Role::Iv(Step::Int(s)) = self.roles[self.exit.iv] else { return None };
+        let x = self.init[self.exit.iv];
+        let bound = self.exit.bound;
+        let ty_id = b.ssa.value(x).ty_id();
+        let ty = mlircontext::IntoStatic::into_static(b.ssa.value(x).ty().clone());
+        ty.scalar_int_width()?;
+        let a = s.unsigned_abs();
+        if !a.is_power_of_two() || !k.is_power_of_two() {
+            return None;
+        }
+        let (la, lk) = (a.trailing_zeros(), k.trailing_zeros());
+        let pred = self.exit.pred;
+        let up = s > 0 && matches!(pred, P::Ult | P::Ule | P::Ne);
+        let down = s < 0 && matches!(pred, P::Ugt | P::Uge | P::Ne);
+        if !(up || down) {
+            return None;
+        }
+        let strict = matches!(pred, P::Ult | P::Ugt);
+        if matches!(pred, P::Ule | P::Uge) && a < 2 {
+            return None;
+        }
+        // 离出口的距离 d（按值）
+        let d = if up {
+            b.value(&llvm::SubOp { lhs: bound, rhs: x, res: ty_id, ..Default::default() }, at)
+        } else {
+            b.value(&llvm::SubOp { lhs: x, rhs: bound, res: ty_id, ..Default::default() }, at)
+        };
+        let shr = |b: &mut Build<'_, '_>, v: ValueId, n: u32| -> ValueId {
+            if n == 0 {
+                return v;
+            }
+            let c = int_const(b, &ty, i64::from(n), at);
+            b.value(&llvm::LShrOp { lhs: v, rhs: c, res: ty_id, ..Default::default() }, at)
+        };
+        // 剩余的原循环圈数 R：ne：d / a；严格：ceil(d / a)；非严格：floor(d / a) + 1
+        let q = shr(b, d, la);
+        let r = if pred == P::Ne {
+            q
+        } else if strict {
+            if a > 1 {
+                let m = int_const(b, &ty, (a - 1) as i64, at);
+                let low = b.value(&llvm::AndOp { lhs: d, rhs: m, res: ty_id, ..Default::default() }, at);
+                let z = int_const(b, &ty, 0, at);
+                let nz = b.value(&llvm::ICmpOp { predicate: P::Ne, lhs: low, rhs: z, res: mlircontext::Ty::I1, ..Default::default() }, at);
+                let e = b.value(&llvm::ZExtOp { arg: nz, res: ty_id, ..Default::default() }, at);
+                b.value(&llvm::AddOp { lhs: q, rhs: e, res: ty_id, ..Default::default() }, at)
+            } else {
+                q
+            }
+        } else {
+            let one = int_const(b, &ty, 1, at);
+            b.value(&llvm::AddOp { lhs: q, rhs: one, res: ty_id, ..Default::default() }, at)
+        };
+        Some((shr(b, r, lk), la + lk, up))
     }
 
     /// 从归纳变量的当前值 `x` 起还能做满 `k` 圈（留在循环里的条件对 `x, x + s, …, x + (k - 1)·s` 都成立）
@@ -2236,6 +2334,38 @@ mod tests {
         assert_eq!(got.matches("llvm.load").count(), 9, "{got}");
         assert_eq!(got.lines().filter(|l| l.contains("llvm.sub") && l.contains("vector<2xi64>")).count(), 4, "{got}");
         assert!(got.contains("vector.reduce.add"), "{got}");
+    }
+
+    /// 开关 MLIRUNO_EXP_VLOOPCNT：按剩余字节数往下数的环（`n ≥ 8`、每圈 n − 8，指针另走）——向量循环里出口的归纳变量换成
+    /// 向量圈数计数器（次数检查里 lshr 算出 n，回边 `icmp ne c − 1, 0`），收尾按 n 推回剩余字节数；关着时照旧
+    #[test]
+    fn vloopcnt_counts_down_to_zero() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %len: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c8 = llvm.mlir.constant(8 : i64) : i64
+  %cm8 = llvm.mlir.constant(-8 : i64) : i64
+  llvm.br ^bb1(%p, %len, %c0 : !llvm.ptr, i64, i64)
+^bb1(%q: !llvm.ptr, %n: i64, %s: i64):
+  %go = llvm.icmp "uge" %n, %c8 : i64
+  llvm.cond_br %go, ^bb2, ^bb3
+^bb2:
+  %x = llvm.load %q {alignment = 8 : i64} : !llvm.ptr -> i64
+  %s2 = llvm.add %s, %x : i64
+  %n2 = llvm.add %n, %cm8 : i64
+  %q2 = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %n2, %s2 : !llvm.ptr, i64, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let off = run_with(src, LoopVectorize::aarch64());
+        let mut pass = LoopVectorize::aarch64();
+        pass.exp.vloopcnt = true;
+        let on = run_with(src, pass);
+        assert!(off.contains("vector<2xi64>") && on.contains("vector<2xi64>"), "{off}\n{on}");
+        assert!(!off.contains("llvm.lshr"), "{off}");
+        assert!(on.contains("llvm.lshr") && on.contains("llvm.shl"), "{on}");
+        assert!(on.contains("llvm.icmp \"ne\""), "{on}");
     }
 
     /// 归约链 `s = (s + a) + b`（sext_zext 的样子）：重排成 `s += a + b`，向量化
