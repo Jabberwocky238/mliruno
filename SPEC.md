@@ -1145,7 +1145,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
     - 比较类型只许比句柄 `ValueRef::ty_id()`（U7 的正则继续抓 `.ty() ==`）；`ty() -> &Type` 只用来看结构，只借用。
     - 建 op、改类型、加块参数都传句柄；不再新增 `.ty().clone()`。
     - `set_ty` / `add_arg` / `insert_arg` / `forward` / `set_result_type` / `set_arg_type` 只收 `Ty`（7724f286b）。
-- S5 属性驻留（设计稿，6e0c4d，待统筹定）：
+- S5 属性驻留（定稿 2026-12-16，6e0c4d 做）：
   - 动机（rel-prof-1216d，单线程 regex_lite）：`PropValue::from_attr` 累计 7.8%、`Operation::groups` 4.7%、`Operation::prop` 2.5% + memcmp 2.1%（按名字找属性）、别名层为读一两个字段整个 `get::<GEPOp>()` 约 6%；`Type::clone` 自身只剩 0.6%，S4 剩下的 U6 改为碰到再改。
   - 存储：
     - `Attr(u32)` 句柄已有；`Interners` 加一张属性表（同类型表：先以结构化 `Attribute<'static>` 驻留，`legacy_attr(Attr) -> &Attribute`、`legacy_attr_id(&Attribute) -> Attr`）。`Attribute` 只派生了 `PartialEq`：浮点已存位（`FloatBits`），补派生 `Eq` / `Hash`（或手写按位的哈希），NaN 按位相等，与驻留的"相等 ⇔ 同句柄"一致。
@@ -1162,7 +1162,10 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
     - S5b `Operation` 存 `(Sym, Attr)`，properties 按槽位次序；`prop(name)` / `attrs()` 的公开签名换成句柄，调用处跟着改（mlirpass 里直接读属性的约 200 处，脚本 + 编译报错逐个改）。
     - S5c `PropValue` 改收 / 出句柄；宏生成的 `from_op` / `state` 按槽位序号取放。
     - S5d 方言 op 的 `Attribute` 字段改 `Attr`（同 S3b，按方言分批）；别名层、simplify_cfg 的按字段读法。
-  - 待定：S5b 是否顺带把名字 `Str<'a>` 换成 `Sym`（S7 的一部分，`'a` 留到 S7 再删）；properties 未登记的 op（解析出的通用格式）是否也按名字排序存，以便二分。
+  - 定了的两点（统筹 12-16）：
+    - 属性名 S5b 就换成 `Sym`（存储已是 `(Sym, Attr)`，名字留 `Str<'a>` 等于多维护一种形态）；`'a` 的删除仍归 S7。
+    - 没有"未登记的 op"（禁止 allowUnknownOperations，未注册 op 解析即报错，test 方言经 Plugin 注册）：通用格式读入的也按槽位次序放 properties；properties 里出现槽位表没有的名字一律报错（同上游 verify 的 unknown property）。可丢弃属性保持写入次序（打印逐字节一致），按 `Sym` 线性找，不排序。
+  - 约束：驻留表只用原子量、不许锁；S5a 先量驻留后 regex_lite 单线程编译时间（基准约 2.4 s），确认驻留本身不拖慢再往下；每步产物逐字节不变，主 workspace 与后端都 check 过再提交，大窗口按目录拆、提前通知。
 
 - 验收：U6–U8 归 0 或进白名单，`<'static>` 只剩白名单。
 
