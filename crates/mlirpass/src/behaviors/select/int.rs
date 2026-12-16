@@ -235,26 +235,12 @@ fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
 
 /// 乘法 `mul` 只被一个 add / sub 用、合成乘加时给出那个 add / sub。`same_block` 只在乘法那边决定留不留时要：留下之后
 /// 中间拆块的 op（riscv 的分支式 select）可能把 add 挪到别的块，这时 add 照样要合成，不然乘法没人转
-///
-/// `lanemul`（试验开关 MLIRUNO_EXP_LANEMUL，三个调用点都传 `e.exp().lanemul`，乘法与加减两边判断一致）：乘数是 2^k + 1 的常量、
-/// 且 add / sub 的结果只给 `insertelement` 用时不合成——乘法走立即数路径成 `add t, q, q, lsl #k`，add / sub 照常。只认这种
-/// 形状是因为它正是循环向量化 LANEDIV 的标量道（逐道做的除 / 取余拼回向量）：那里累加挪到了向量，瓶颈是乘法器（每个元素
-/// 2 smulh + msub），移位加把余数的乘法从乘法器上拿下来（同 LLVM）；全标量时这样拆实测更慢（07d93fa75 已撤），不动
-fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool, lanemul: bool) -> Option<OpId> {
+fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let &[res] = ssa.op(mul).results() else { return None };
     let [u] = ssa.value(res).uses() else { return None };
     let user = ssa.op(u.op);
     if same_block && user.parent_block() != ssa.op(mul).parent_block() {
-        return None;
-    }
-    if lanemul
-        && let Some(m) = ssa.op(mul).get::<llvm::MulOp>()
-        && [m.lhs, m.rhs].iter().any(|&x| mlirformat::ConstQuery::const_int(ssa, x).and_then(|c| c.as_i64()).is_some_and(|c| c > 2 && (c - 1).count_ones() == 1))
-        && let &[r] = user.results()
-        && !ssa.value(r).uses().is_empty()
-        && ssa.value(r).uses().iter().all(|w| ssa.op(w.op).is::<llvm::InsertElementOp>())
-    {
         return None;
     }
     let ok = match (user.get::<llvm::AddOp>(), user.get::<llvm::SubOp>()) {
@@ -464,12 +450,11 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     loose: bool,
     acc: MulAcc,
 ) -> Option<bool> {
-    let lanemul = e.exp().lanemul;
     let rw = &*e.rw();
     let (v, d, x, y) = cand.iter().find_map(|&v| {
         let d = rw.ssa().value(v).defining_op()?;
         let m = rw.ssa().op(d).get::<llvm::MulOp>()?;
-        (fused_mul(rw, d, false, lanemul) == Some(op)).then_some((v, d, m.lhs, m.rhs))
+        (fused_mul(rw, d, false) == Some(op)).then_some((v, d, m.lhs, m.rhs))
     })?;
     let other = if v == rhs { lhs } else { rhs };
     let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return Some(false) };
@@ -936,11 +921,10 @@ impl<'a> Select<'a> for llvm::ZExtOp {
         }
         // 只被一次能用 `umull` 的乘法用到：留给乘法直接读源
         let res = e.rw().ssa().op(op).result(0);
-        let lanemul = e.exp().lanemul;
         if let [u] = e.rw().ssa().value(res).uses()
             && let user = u.op
             && e.rw().ssa().op(user).is::<llvm::MulOp>()
-            && fused_mul(e.rw(), user, true, lanemul).is_none()
+            && fused_mul(e.rw(), user, true).is_none()
             && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
         {
             return false;
@@ -1257,8 +1241,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     where
         'a: 's,
     {
-        let lanemul = e.exp().lanemul;
-        if fused_mul(e.rw(), op, true, lanemul).is_some() {
+        if fused_mul(e.rw(), op, true).is_some() {
             return Some(false);
         }
         let parts = mul_u32_parts(e, op)?;

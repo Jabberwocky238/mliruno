@@ -82,8 +82,6 @@ pub(crate) struct IselExp {
     pub(crate) li2: bool,
     /// MLIRUNO_EXP_JTFREE：跳转表下标不固定 x16（见 aarch64 emit.rs 的 `jump_table`）
     pub(crate) jtfree: bool,
-    /// MLIRUNO_EXP_LANEMUL：见 int.rs 的 `fused_mul`
-    pub(crate) lanemul: bool,
 }
 
 impl IselExp {
@@ -118,7 +116,6 @@ impl IselExp {
             ubfx64: on("MLIRUNO_EXP_UBFX64"),
             li2: on("MLIRUNO_EXP_LI2"),
             jtfree: on("MLIRUNO_EXP_JTFREE"),
-            lanemul: on("MLIRUNO_EXP_LANEMUL"),
         }
     }
 }
