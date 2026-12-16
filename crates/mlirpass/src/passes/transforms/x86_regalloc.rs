@@ -65,7 +65,24 @@ impl Pass for X86RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &X86 { unwind: self.unwind, ..X86::new() }, self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))
+        let isa = X86 { unwind: self.unwind, ..X86::new() };
+        regalloc::run(ssa, cx.dialects(), op, &isa, self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))?;
+        post_ra(ssa, cx, op, isa.roles());
+        Ok(())
+    }
+}
+
+/// 分配后清理（同 aarch64-post-ra 的次序，x86 没有单独的分配后 pass）：删死拷贝（跨块看寄存器活跃性）、删多余的写栈槽、
+/// 删多余的读栈槽。x86 的 op 没登记"operand 寄存器可任意换"，复制传播只删拷贝、不改读者
+fn post_ra(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, op: OpId, roles: &Roles) {
+    let phys = |t: &Type<'_>| reg_of(t).and_then(|(c, n)| Some((c, n?)));
+    let is_sp = |t: &Type<'_>| reg_of(t) == Some((RegClass::Int, Some(RSP)));
+    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+    for f in funcs {
+        let Some(&region) = ssa.op(f).regions().first() else { continue };
+        super::machine::copy_prop(ssa, region, roles, phys, |_, _| false, RSP, |n| matches!(n, 3 | 5 | 12..=15));
+        super::machine::redundant_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, |_| None);
+        super::machine::redundant_slot_loads(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, phys, &[]);
     }
 }
 
@@ -205,6 +222,10 @@ impl<'a> MachineOp<'a> for x86::MovRm {
 }
 
 impl<'a> MachineOp<'a> for x86::MovMr {
+    fn stored_value(&self) -> Option<ValueId> {
+        Some(self.src)
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }

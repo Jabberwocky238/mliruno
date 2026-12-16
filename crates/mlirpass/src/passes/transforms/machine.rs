@@ -606,7 +606,9 @@ pub(super) fn redundant_slot_loads(
                 Some((k, true)) => {
                     let r = ssa.op(o).result(0);
                     let rt = ssa.value(r).ty();
-                    if let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && phys(ssa.value(v).ty()) == phys(rt) && phys(rt).is_some() && ssa.value(v).ty() == rt) {
+                    // 只读基址一个 operand 的（x86 8 / 16 位读并入旧值、带变址的不算）
+                    if ssa.op(o).operands().len() == 1
+                        && let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && phys(ssa.value(v).ty()) == phys(rt) && phys(rt).is_some() && ssa.value(v).ty() == rt) {
                         dead.push((o, v));
                         continue;
                     }
