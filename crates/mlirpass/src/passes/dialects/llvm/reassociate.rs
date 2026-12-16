@@ -12,13 +12,13 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{ApInt, IdMap, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::mask;
+
 use super::loops::Cfg;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -245,8 +245,8 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             }
         };
         let mut items: Vec<(ValueId, bool)> = rest;
-        if let Some(c) = folded.filter(|&c| !(k == Kind::Add && mask(c, w) == 0)) {
-            let cv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((mask(c, w) as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
+        if let Some(c) = folded.filter(|&c| !(k == Kind::Add && ApInt::low_bits(c, w) == 0)) {
+            let cv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((ApInt::low_bits(c, w) as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
             // 常量秩最低、最先合进来（同 LLVM：秩高的最后加，常量在最里层）——sha1 每轮 K 先和 e + w 加好，
             // 依赖上一轮 a 的 rotl(a, 5) 最后一次加上，不再拖着 + K
             items.insert(items.len().min(1), (cv, false));

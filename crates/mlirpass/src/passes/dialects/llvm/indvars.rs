@@ -18,13 +18,13 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::mask;
+
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -143,10 +143,10 @@ impl IndVarSimplify {
                         continue;
                     }
                     let Some(k) = offset_from(ssa, next[j], args[i]) else { continue };
-                    let d = mask(k.wrapping_sub(c), w);
+                    let d = ApInt::low_bits(k.wrapping_sub(c), w);
                     let (bi, oi) = split(init[i]);
                     let (bj, oj) = split(init[j]);
-                    if bi != bj || mask(oj.wrapping_sub(oi), w) != d {
+                    if bi != bj || ApInt::low_bits(oj.wrapping_sub(oi), w) != d {
                         continue;
                     }
                     let b = args[j];
@@ -236,7 +236,7 @@ impl IndVarSimplify {
                 .filter_map(|j| {
                     let w = ssa.value(args[j]).ty().scalar_int_width().filter(|&w| w <= 64)?;
                     let st = offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)?;
-                    Some((j, w, mask(st, w)))
+                    Some((j, w, ApInt::low_bits(st, w)))
                 })
                 .collect();
             for (x, &(i, wi, si)) in ivs.iter().enumerate() {
@@ -259,7 +259,7 @@ impl IndVarSimplify {
                     let d = if init[i] == init[j] {
                         D::Const(0)
                     } else if let (Some(a), Some(b)) = (ssa.const_u64(init[i]), ssa.const_u64(init[j])) {
-                        D::Const(mask(b.wrapping_sub(a), wi))
+                        D::Const(ApInt::low_bits(b.wrapping_sub(a), wi))
                     } else {
                         let Some(pt) = ssa.block(pb).last_op() else { continue };
                         let ty = mlircontext::IntoStatic::into_static(ssa.value(args[j]).ty().clone());
@@ -326,7 +326,7 @@ impl IndVarSimplify {
                     let c0 = ssa.const_u64(init[k])?;
                     (offset_from(ssa, next[k], a) == Some(1)).then_some(())?;
                     let end = c0.checked_add(trip)?;
-                    (end <= mask(u64::MAX, w)).then_some((a, end))
+                    (end <= ApInt::low_bits(u64::MAX, w)).then_some((a, end))
                 });
                 let Some((i, end)) = counter else { continue };
                 let ty = mlircontext::IntoStatic::into_static(ssa.value(i).ty().clone());
@@ -352,7 +352,7 @@ struct Range {
 
 impl Range {
     fn full(w: u32) -> Self {
-        Self { lo: 0, hi: mask(u64::MAX, w) }
+        Self { lo: 0, hi: ApInt::low_bits(u64::MAX, w) }
     }
 
     fn one(k: u64) -> Self {
@@ -371,7 +371,7 @@ impl Range {
 
     /// 都不超过有符号最大值（有符号比较等同无符号）
     fn nonneg(self, w: u32) -> bool {
-        self.hi <= mask(u64::MAX, w) >> 1
+        self.hi <= ApInt::low_bits(u64::MAX, w) >> 1
     }
 }
 
@@ -536,7 +536,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
         let y = if add.lhs == x { add.rhs } else { add.lhs };
         let bb = self.def_block(sum)?;
         let (rx, ry) = (self.range(x, bb, DEPTH)?, self.range(y, bb, DEPTH)?);
-        rx.hi.checked_add(ry.hi).filter(|&h| h <= mask(u64::MAX, w))?;
+        rx.hi.checked_add(ry.hi).filter(|&h| h <= ApInt::low_bits(u64::MAX, w))?;
         match p {
             ICmpPredicate::Ult => Some(false),
             ICmpPredicate::Uge => Some(true),
@@ -573,7 +573,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
         }
         let holds = br.true_dest == hb;
         let cmp = ssa.value(br.condition).defining::<llvm::ICmpOp>()?;
-        let max = mask(u64::MAX, w);
+        let max = ApInt::low_bits(u64::MAX, w);
         for (x, add) in [(next, 0), (v, c)] {
             let (p, other) = if cmp.lhs == x && cmp.rhs != x {
                 (cmp.predicate, cmp.rhs)
@@ -721,7 +721,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
             return self.induction(v, w).unwrap_or(full);
         };
         let op = ssa.op(o);
-        let max = mask(u64::MAX, w);
+        let max = ApInt::low_bits(u64::MAX, w);
         if let Some(z) = op.get::<llvm::ZExtOp>() {
             return self.range(z.arg, b, depth).unwrap_or(full);
         }
@@ -730,7 +730,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
             // 加负常量 = 减
             for (x, y) in [(x, y), (y, x)] {
                 if y.lo == y.hi && y.lo > max >> 1 {
-                    let d = mask(y.lo.wrapping_neg(), w);
+                    let d = ApInt::low_bits(y.lo.wrapping_neg(), w);
                     return if x.lo >= d { Range { lo: x.lo - d, hi: x.hi - d } } else { full };
                 }
             }
@@ -794,7 +794,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
         let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], hb)?.2.get(j).copied()?;
         let init_r = self.range(init, e, DEPTH - 1)?;
         let mut r = init_r;
-        let max = mask(u64::MAX, w);
+        let max = ApInt::low_bits(u64::MAX, w);
         let mut up: Option<bool> = None;
         let mut step = u64::MAX;
         // 只由回边条件定上界的递增步长（最后要验证不回绕）
@@ -842,7 +842,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
                 };
                 r.hi = r.hi.max(hi);
             } else {
-                let d = mask(c.wrapping_neg(), w);
+                let d = ApInt::low_bits(c.wrapping_neg(), w);
                 step = step.min(d);
                 let lo = at.lo.checked_sub(d)?;
                 r.lo = r.lo.min(lo);
@@ -868,7 +868,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
 
 /// `v p o`（`v` 当前范围 `r`）成立时收窄 `r`
 fn narrow(r: Range, p: ICmpPredicate, o: Range, w: u32) -> Option<Range> {
-    let max = mask(u64::MAX, w);
+    let max = ApInt::low_bits(u64::MAX, w);
     let smax = max >> 1;
     let p = if r.nonneg(w) && o.nonneg(w) { unsigned(p) } else { p };
     let bound = match p {

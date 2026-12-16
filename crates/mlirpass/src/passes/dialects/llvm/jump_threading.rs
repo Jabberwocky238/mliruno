@@ -13,13 +13,13 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId};
+use mlircontext::{ApInt, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::mask;
+
 use super::loops::{block_in, loops, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -142,7 +142,7 @@ fn eval_in(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlirconte
         if ev(x.condition)? & 1 == 1 { ev(x.true_value)? } else { ev(x.false_value)? }
     } else if let Some(x) = op.get::<llvm::ICmpOp>() {
         let wo = ssa.value(x.lhs).ty().scalar_int_width().filter(|&w| w <= 64)?;
-        let (a, c) = (mask(ev(x.lhs)?, wo), mask(ev(x.rhs)?, wo));
+        let (a, c) = (ApInt::low_bits(ev(x.lhs)?, wo), ApInt::low_bits(ev(x.rhs)?, wo));
         let (sa, sc) = (sext(a, wo), sext(c, wo));
         let t = match x.predicate {
             ICmpPredicate::Eq => a == c,
@@ -160,7 +160,7 @@ fn eval_in(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlirconte
     } else {
         return None;
     };
-    Some(mask(r, w))
+    Some(ApInt::low_bits(r, w))
 }
 
 impl Pass for JumpThreading {

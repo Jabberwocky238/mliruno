@@ -19,13 +19,13 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
+use mlircontext::{ApInt, BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{compare, mask};
+
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
@@ -156,11 +156,11 @@ impl Counted {
     fn iterations(&self, max: u64) -> Option<u64> {
         let mut v = self.c0;
         for t in 0..max {
-            let x = mask(v.wrapping_add(self.off), self.w);
-            if compare(self.pred, x, self.k, self.w) == self.exit_on_true {
+            let x = ApInt::low_bits(v.wrapping_add(self.off), self.w);
+            if self.pred.holds(x, self.k, self.w) == self.exit_on_true {
                 return Some(t + 1);
             }
-            v = mask(v.wrapping_add(self.step), self.w);
+            v = ApInt::low_bits(v.wrapping_add(self.step), self.w);
         }
         None
     }
@@ -173,10 +173,10 @@ const SIM_DEPTH: u32 = 12;
 fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>], depth: u32) -> Option<u64> {
     let w = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)?;
     if let Some(i) = args.iter().position(|&a| a == v) {
-        return env[i].map(|x| mask(x, w));
+        return env[i].map(|x| ApInt::low_bits(x, w));
     }
     if let Some(c) = ssa.const_u64(v) {
-        return Some(mask(c, w));
+        return Some(ApInt::low_bits(c, w));
     }
     if depth == 0 {
         return None;
@@ -211,7 +211,7 @@ fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>],
     } else {
         return None;
     };
-    Some(mask(r, w))
+    Some(ApInt::low_bits(r, w))
 }
 
 /// 归纳变量不是仿射的计数循环：计数出口的比较两边、及它们用到的头参数在回边上的新值，都能由常量初值经纯整数运算算出时，
@@ -243,7 +243,7 @@ fn simulate(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId
                 ok = false;
                 break;
             };
-            if compare(cmp.predicate, a, b, w) == !in_t {
+            if cmp.predicate.holds(a, b, w) == !in_t {
                 return Some(t + 1);
             }
             // 有值的参数按回边算下一圈（算不出的变 None：之后用到就停）
@@ -714,15 +714,15 @@ impl LoopUnroll {
         let mut b = Build::new(ssa, dialects);
         let m = match b.ssa.const_u64(st) {
             Some(s) => {
-                let Some(m) = s.checked_mul(factor - 1).filter(|&m| m <= mask(u64::MAX, w)) else { return false };
+                let Some(m) = s.checked_mul(factor - 1).filter(|&m| m <= ApInt::low_bits(u64::MAX, w)) else { return false };
                 k_of(&mut b, m, at)
             }
             None => {
-                let lim = k_of(&mut b, mask(u64::MAX, w) / (factor - 1), at);
+                let lim = k_of(&mut b, ApInt::low_bits(u64::MAX, w) / (factor - 1), at);
                 let ovf = b.value(&llvm::ICmpOp { lhs: st, rhs: lim, predicate: P::Ugt, res: mlircontext::Type::I1, ..Default::default() }, at);
                 let f1 = k_of(&mut b, factor - 1, at);
                 let mul = b.value(&llvm::MulOp { lhs: st, rhs: f1, res: ty.clone(), ..Default::default() }, at);
-                let ones = k_of(&mut b, mask(u64::MAX, w), at);
+                let ones = k_of(&mut b, ApInt::low_bits(u64::MAX, w), at);
                 b.value(&llvm::SelectOp { condition: ovf, true_value: ones, false_value: mul, res: ty.clone(), ..Default::default() }, at)
             }
         };

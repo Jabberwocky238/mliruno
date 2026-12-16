@@ -16,7 +16,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
+use mlircontext::{ApInt, BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, Mapping, SsaCfg, Use};
@@ -264,7 +264,7 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             if !k_ok {
                 continue;
             }
-            todo.push((o, other, super::instcombine::mask(c.wrapping_add(k), w)));
+            todo.push((o, other, ApInt::low_bits(c.wrapping_add(k), w)));
         }
     }
     for (ic_op, step, nc) in todo {

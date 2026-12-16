@@ -19,13 +19,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Attribute, BlockId, IdMap, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, IdMap, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::mask;
+
 
 /// 值 `v` 的整数位宽
 fn wv(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
@@ -1221,9 +1221,9 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         // 无符号比较、朝出口走：折成和阈值比一次（同 LLVM 先算向量圈数）。c = a·(k-1)：
         // 递增 x <u B / x ≤u B：x 与 B − c 比（B < c 时做不满）；递减 x ≥u B / x >u B：x 与 B + c 比（回绕时做不满）
         if let Some(w) = ty.scalar_int_width()
-            && let Some(c) = a.checked_mul(k - 1).filter(|&c| c <= mask(u64::MAX, w))
+            && let Some(c) = a.checked_mul(k - 1).filter(|&c| c <= ApInt::low_bits(u64::MAX, w))
         {
-            let max = mask(u64::MAX, w);
+            let max = ApInt::low_bits(u64::MAX, w);
             let up = s > 0 && matches!(self.exit.pred, P::Ult | P::Ule);
             let down = s < 0 && matches!(self.exit.pred, P::Uge | P::Ugt);
             let pred = self.exit.pred;

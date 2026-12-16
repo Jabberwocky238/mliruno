@@ -15,7 +15,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{ApInt, BlockId, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, Mapping, SsaCfg};
@@ -187,7 +187,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
         let lim = if c.k == 0 {
             c.m
         } else {
-            if c.k > super::instcombine::mask(u64::MAX, w) {
+            if c.k > ApInt::low_bits(u64::MAX, w) {
                 return false;
             }
             let kc = k_of(&mut b, c.k);

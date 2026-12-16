@@ -169,6 +169,26 @@ pub enum ICmpPredicate {
     Uge,
 }
 
+impl ICmpPredicate {
+    /// 两个 `w` 位整数（位模式 `a` / `b` 的低 `w` 位）比较的结果；有符号比较按 `w` 位符号扩展
+    pub fn holds(self, a: u64, b: u64, w: u32) -> bool {
+        let signed = |v: u64| if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) };
+        let (sa, sb) = (signed(a), signed(b));
+        match self {
+            Self::Eq => a == b,
+            Self::Ne => a != b,
+            Self::Slt => sa < sb,
+            Self::Sle => sa <= sb,
+            Self::Sgt => sa > sb,
+            Self::Sge => sa >= sb,
+            Self::Ult => a < b,
+            Self::Ule => a <= b,
+            Self::Ugt => a > b,
+            Self::Uge => a >= b,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[cases(int = "i64")]
 pub enum RoundingMode {

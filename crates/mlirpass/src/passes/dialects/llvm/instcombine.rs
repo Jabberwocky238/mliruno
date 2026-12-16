@@ -20,7 +20,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, SsaCfg};
@@ -104,11 +104,6 @@ impl Pass for InstCombine {
     }
 }
 
-/// 低 `w` 位
-pub(super) const fn mask(v: u64, w: u32) -> u64 {
-    if w >= 64 { v } else { v & ((1u64 << w) - 1) }
-}
-
 /// 低 `w` 位按有符号解释
 const fn signed(v: u64, w: u32) -> i64 {
     if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) }
@@ -178,7 +173,7 @@ impl Bin {
             Self::SRem if sb != 0 && !(sa == signed(1 << (w - 1), w) && sb == -1) => sa.wrapping_rem(sb) as u64,
             _ => return None,
         };
-        Some(mask(r, w))
+        Some(ApInt::low_bits(r, w))
     }
 }
 
@@ -245,7 +240,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     }
     let Some(w) = res.scalar_int_width() else { return false };
     let (ca, cb) = (rw.ssa().const_u64(lhs), rw.ssa().const_u64(rhs));
-    let ones = mask(u64::MAX, w);
+    let ones = ApInt::low_bits(u64::MAX, w);
     if let (Some(a), Some(b)) = (ca, cb) {
         return match k.eval(a, b, w) {
             Some(v) => to_const(rw, op, w, v),
@@ -282,7 +277,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     let ty = res.clone().into_static();
     // x - C → x + (-C)
     if k == Bin::Sub {
-        let n = rw.llvm_const_bits(w, mask(c.wrapping_neg(), w), At::Before(op));
+        let n = rw.llvm_const_bits(w, ApInt::low_bits(c.wrapping_neg(), w), At::Before(op));
         return rw.replace_with(op, &llvm::AddOp { lhs, rhs: n, res: ty, ..Default::default() });
     }
     // 2 的幂：乘 → 左移、无符号除 → 逻辑右移、无符号取余 → 与
@@ -428,7 +423,7 @@ impl<'a> Rule<'a> for Sub {
             let (ba, oa) = crate::alias::decompose(rw.ssa(), x.arg);
             let (bb, ob) = crate::alias::decompose(rw.ssa(), y.arg);
             if ba == bb {
-                return to_const(rw, op, w, mask(oa.wrapping_sub(ob) as u64, w));
+                return to_const(rw, op, w, ApInt::low_bits(oa.wrapping_sub(ob) as u64, w));
             }
         }
         // (x + y) - x → y、(x + y) - y → x（切片 `s[i..i + N]` 的长度：省下后面逐字节的边界检查）
@@ -486,7 +481,7 @@ impl<'a> Rule<'a> for And {
             let ty = rw.ssa().value(x).ty().clone().into_static();
             let lo_c = rw.llvm_const_bits(w, lo, At::Before(op));
             let d = rw.create_value(&llvm::SubOp { lhs: x, rhs: lo_c, res: ty, ..Default::default() }, op);
-            let n = rw.llvm_const_bits(w, mask(hi.wrapping_sub(lo).wrapping_add(1), w), At::Before(op));
+            let n = rw.llvm_const_bits(w, ApInt::low_bits(hi.wrapping_sub(lo).wrapping_add(1), w), At::Before(op));
             return rw.replace_with(op, &llvm::ICmpOp { lhs: d, rhs: n, predicate: ICmpPredicate::Ult, res: Type::int(1), ..Default::default() });
         }
         if let Some(w) = r.res.scalar_int_width().filter(|&w| w <= 64) {
@@ -501,7 +496,7 @@ impl<'a> Rule<'a> for And {
             for (x, c) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
                 let Some(c) = ssa.const_u64(c) else { continue };
                 let ones = maybe_one(ssa, x, w, MAYBE_ONE_DEPTH);
-                if ones & !c & mask(u64::MAX, w) == 0 {
+                if ones & !c & ApInt::low_bits(u64::MAX, w) == 0 {
                     return to_value(rw, op, x);
                 }
                 if ones & c == 0 {
@@ -514,7 +509,7 @@ impl<'a> Rule<'a> for And {
                     continue;
                 }
                 for (y, z) in [(o.lhs, o.rhs), (o.rhs, o.lhs)] {
-                    if maybe_one(ssa, z, w, MAYBE_ONE_DEPTH) & !c & mask(u64::MAX, w) == 0 && ssa.const_u64(y).is_none() {
+                    if maybe_one(ssa, z, w, MAYBE_ONE_DEPTH) & !c & ApInt::low_bits(u64::MAX, w) == 0 && ssa.const_u64(y).is_none() {
                         let ty = r.res.clone();
                         let cv = if x == r.lhs { r.rhs } else { r.lhs };
                         let na = rw.create_value(&llvm::AndOp { lhs: y, rhs: cv, res: ty.clone(), ..Default::default() }, op);
@@ -526,9 +521,9 @@ impl<'a> Rule<'a> for And {
             // 全是 0 就是 y。serde_json 的 SWAR（每字节只要 bit7）：~(x ^ 0x22…) 与 ~(x ^ 0x5c…) 都成 ~x，再提公因式成一条 bic
             for (x, c) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
                 let Some(c) = ssa.const_u64(c) else { continue };
-                if let Some((user, i, y, flip)) = demanded_xor(ssa, x, mask(c, w), w, DEMANDED_DEPTH) {
+                if let Some((user, i, y, flip)) = demanded_xor(ssa, x, ApInt::low_bits(c, w), w, DEMANDED_DEPTH) {
                     let v = if flip {
-                        let ones = rw.llvm_const_bits(w, mask(u64::MAX, w), At::Before(user));
+                        let ones = rw.llvm_const_bits(w, ApInt::low_bits(u64::MAX, w), At::Before(user));
                         rw.create_value(&llvm::XOrOp { lhs: y, rhs: ones, res: r.res.clone(), ..Default::default() }, user)
                     } else {
                         y
@@ -569,8 +564,8 @@ fn demanded_xor(ssa: &SsaCfg<'_>, v: ValueId, d: u64, w: u32, depth: u32) -> Opt
         {
             for (y, kc) in [(x.lhs, x.rhs), (x.rhs, x.lhs)] {
                 let Some(kc) = ssa.const_u64(kc) else { continue };
-                let kc = mask(kc, w);
-                if kc == mask(u64::MAX, w) {
+                let kc = ApInt::low_bits(kc, w);
+                if kc == ApInt::low_bits(u64::MAX, w) {
                     continue;
                 }
                 let idx = ssa.op(o).operands().iter().position(|&z| z == k).unwrap_or(i);
@@ -635,7 +630,7 @@ const LOW_ZERO_DEPTH: u32 = 8;
 /// （`assume` 里的块参数当作已满足，归纳：循环里 rem = rem - 8 自己传回自己）
 fn low_zeros(ssa: &SsaCfg<'_>, v: ValueId, w: u32, assume: &mut Vec<(ValueId, u32)>, depth: u32) -> u32 {
     if let Some(c) = ssa.const_u64(v) {
-        let c = mask(c, w);
+        let c = ApInt::low_bits(c, w);
         return if c == 0 { w } else { c.trailing_zeros().min(w) };
     }
     if let Some(&(_, k)) = assume.iter().find(|(a, _)| *a == v) {
@@ -699,9 +694,9 @@ fn low_zeros(ssa: &SsaCfg<'_>, v: ValueId, w: u32, assume: &mut Vec<(ValueId, u3
         // x - (x & (2^k - 1))：低 k 位清掉（chunks_exact 的 n - n % 8）
         if let Some(m) = ssa.value(a.rhs).defining::<llvm::AndOp>()
             && let Some(c) = [(m.lhs, m.rhs), (m.rhs, m.lhs)].iter().find(|(x, _)| *x == a.lhs).and_then(|&(_, c)| ssa.const_u64(c))
-            && (mask(c, w).wrapping_add(1)).is_power_of_two()
+            && (ApInt::low_bits(c, w).wrapping_add(1)).is_power_of_two()
         {
-            return mask(c, w).wrapping_add(1).trailing_zeros().min(w);
+            return ApInt::low_bits(c, w).wrapping_add(1).trailing_zeros().min(w);
         }
         return lz(a.lhs).min(lz(a.rhs));
     }
@@ -723,8 +718,8 @@ fn range_of_and(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> Option<(ValueId, u6
             return None;
         }
         let w = ssa.value(c.lhs).ty().scalar_int_width().filter(|&w| w <= 64)?;
-        let k = mask(ssa.const_u64(c.rhs)?, w);
-        let max = mask(u64::MAX, w);
+        let k = ApInt::low_bits(ssa.const_u64(c.rhs)?, w);
+        let max = ApInt::low_bits(u64::MAX, w);
         match c.predicate {
             ICmpPredicate::Uge => Some((c.lhs, Some(k), None, w)),
             ICmpPredicate::Ugt if k < max => Some((c.lhs, Some(k + 1), None, w)),
@@ -740,7 +735,7 @@ fn range_of_and(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> Option<(ValueId, u6
     }
     let lo = la.or(lb)?;
     let hi = ha.or(hb)?;
-    if la.is_some() == lb.is_some() || lo > hi || (lo == 0 && hi == mask(u64::MAX, wa)) {
+    if la.is_some() == lb.is_some() || lo > hi || (lo == 0 && hi == ApInt::low_bits(u64::MAX, wa)) {
         return None;
     }
     Some((xa, lo, hi, wa))
@@ -749,7 +744,7 @@ fn range_of_and(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> Option<(ValueId, u6
 /// `v` 是 `~x`（`xor x, -1`）时的 `x`
 fn not_of(ssa: &SsaCfg<'_>, v: ValueId, w: u32) -> Option<ValueId> {
     let x = ssa.value(v).defining::<llvm::XOrOp>()?;
-    [(x.lhs, x.rhs), (x.rhs, x.lhs)].into_iter().find(|&(_, c)| ssa.const_u64(c).map(|c| mask(c, w)) == Some(mask(u64::MAX, w))).map(|(y, _)| y)
+    [(x.lhs, x.rhs), (x.rhs, x.lhs)].into_iter().find(|&(_, c)| ssa.const_u64(c).map(|c| ApInt::low_bits(c, w)) == Some(ApInt::low_bits(u64::MAX, w))).map(|(y, _)| y)
 }
 
 /// [`maybe_one`] 看的层数：u64::from_le_bytes 的 8 字节 or 树（7 层 or + shl + zext）连同 sroa 插入的 and 掩码要看到底
@@ -757,22 +752,22 @@ const MAYBE_ONE_DEPTH: u32 = 10;
 
 /// `w` 位的值 `v` 可能为 1 的位（看 `depth` 层：常量、zext、常量移位、and、or；其余都可能为 1）。zext 不必再往下看就知道高位是 0
 fn maybe_one(ssa: &SsaCfg<'_>, v: ValueId, w: u32, depth: u32) -> u64 {
-    let all = mask(u64::MAX, w);
+    let all = ApInt::low_bits(u64::MAX, w);
     if let Some(c) = ssa.const_u64(v) {
-        return mask(c, w);
+        return ApInt::low_bits(c, w);
     }
     let Some(o) = ssa.value(v).defining_op() else { return all };
     let op = ssa.op(o);
     if let Some(z) = op.get::<llvm::ZExtOp>() {
         return match ssa.value(z.arg).ty().scalar_int_width() {
-            Some(n) if n < w && depth == 0 => mask(u64::MAX, n),
-            Some(n) if n < w => maybe_one(ssa, z.arg, n, depth - 1) & mask(u64::MAX, n),
+            Some(n) if n < w && depth == 0 => ApInt::low_bits(u64::MAX, n),
+            Some(n) if n < w => maybe_one(ssa, z.arg, n, depth - 1) & ApInt::low_bits(u64::MAX, n),
             _ => all,
         };
     }
     // 数位的内建函数：结果不超过位宽 w，只有表示 w 要的低几位可能为 1（i64 的 cttz 只用低 7 位）
     if op.is::<llvm::CountTrailingZerosOp>() || op.is::<llvm::CountLeadingZerosOp>() || op.is::<llvm::CtPopOp>() {
-        return mask(u64::MAX, 64 - u64::from(w).leading_zeros()) & all;
+        return ApInt::low_bits(u64::MAX, 64 - u64::from(w).leading_zeros()) & all;
     }
     if depth == 0 {
         return all;
@@ -923,7 +918,7 @@ impl<'a> Rule<'a> for Or {
             && let Some(b) = byte_splat(rw.ssa(), op, w)
         {
             // 同一个字节铺满每个字节位置（[b; 8] 读成 u64，hashbrown 的 h2 组匹配）：一次乘法
-            let k = rw.llvm_const_bits(w, mask(0x0101_0101_0101_0101, w), At::Before(op));
+            let k = rw.llvm_const_bits(w, ApInt::low_bits(0x0101_0101_0101_0101, w), At::Before(op));
             return rw.replace_with(op, &llvm::MulOp { lhs: b, rhs: k, res: r.res.clone(), ..Default::default() });
         }
         // 提公因式：or(and(a, n), and(b, n)) → and(or(a, b), n)（两个 and 只此一处用；n 是同一个值、或同一个 x 的两个 ~x）
@@ -1071,7 +1066,7 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
     // v 的三个可能值里哪些满足 `P v, C`（v 按 wv 位有符号 / 无符号解释）
     let holds = |k: i64| -> Option<bool> {
         let (ks, cs) = (k, c);
-        let (ku, cu) = (mask(k as u64, wv), mask(c as u64, wv));
+        let (ku, cu) = (ApInt::low_bits(k as u64, wv), ApInt::low_bits(c as u64, wv));
         Some(match r.predicate {
             P::Eq => ks == cs,
             P::Ne => ks != cs,
@@ -1150,7 +1145,7 @@ fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<
             }
             let res = r.res.clone();
             let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res: res.clone(), ..Default::default() }, op);
-            let ones = rw.llvm_const_bits(w, mask(u64::MAX, w), At::Before(op));
+            let ones = rw.llvm_const_bits(w, ApInt::low_bits(u64::MAX, w), At::Before(op));
             let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res: res.clone(), ..Default::default() }, op);
             let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res: res.clone(), ..Default::default() }, op);
             return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res, ..Default::default() }, op));
@@ -1329,23 +1324,6 @@ const fn swapped(p: ICmpPredicate) -> ICmpPredicate {
     }
 }
 
-/// 常量比较
-pub(super) fn compare(p: ICmpPredicate, a: u64, b: u64, w: u32) -> bool {
-    let (sa, sb) = (signed(a, w), signed(b, w));
-    match p {
-        ICmpPredicate::Eq => a == b,
-        ICmpPredicate::Ne => a != b,
-        ICmpPredicate::Slt => sa < sb,
-        ICmpPredicate::Sle => sa <= sb,
-        ICmpPredicate::Sgt => sa > sb,
-        ICmpPredicate::Sge => sa >= sb,
-        ICmpPredicate::Ult => a < b,
-        ICmpPredicate::Ule => a <= b,
-        ICmpPredicate::Ugt => a > b,
-        ICmpPredicate::Uge => a >= b,
-    }
-}
-
 /// llvm.icmp
 struct ICmp {
     x: Exp,
@@ -1413,7 +1391,7 @@ impl<'a> Rule<'a> for ICmp {
         let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
         let (ca, cb) = (rw.ssa().const_u64(r.lhs), rw.ssa().const_u64(r.rhs));
         if let (Some(a), Some(b)) = (ca, cb) {
-            return to_const(rw, op, 1, u64::from(compare(r.predicate, a, b, w)));
+            return to_const(rw, op, 1, u64::from(r.predicate.holds(a, b, w)));
         }
         if r.lhs == r.rhs {
             let t = matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Sle | ICmpPredicate::Sge | ICmpPredicate::Ule | ICmpPredicate::Uge);
@@ -1456,7 +1434,7 @@ impl<'a> Rule<'a> for ICmp {
             let ssa = rw.ssa();
             // select(a <u C 或 a ≤u C, a, K) == 0，K ≠ 0：a == 0 时条件一定成立，就是 a == 0（slice::chunks 的 min(len, 16)）
             if let Some(sel) = ssa.value(r.lhs).defining::<llvm::SelectOp>()
-                && ssa.const_u64(sel.false_value).is_some_and(|k| mask(k, w) != 0)
+                && ssa.const_u64(sel.false_value).is_some_and(|k| ApInt::low_bits(k, w) != 0)
                 && let Some(c) = ssa.value(sel.condition).defining::<llvm::ICmpOp>()
                 && c.lhs == sel.true_value
                 && (c.predicate == ICmpPredicate::Ule || (c.predicate == ICmpPredicate::Ult && ssa.const_u64(c.rhs).is_some_and(|k| k != 0)))
@@ -1488,10 +1466,10 @@ impl<'a> Rule<'a> for ICmp {
             let known = |v: ValueId| -> Option<bool> {
                 let ssa = rw.ssa();
                 if let Some(a) = ssa.const_u64(v) {
-                    return Some((mask(a, w) == mask(k, w)) == eq);
+                    return Some((ApInt::low_bits(a, w) == ApInt::low_bits(k, w)) == eq);
                 }
                 // C 有一位这一臂不可能为 1：一定不等
-                (mask(k, w) & !maybe_one(ssa, v, w, MAYBE_ONE_DEPTH) != 0).then_some(!eq)
+                (ApInt::low_bits(k, w) & !maybe_one(ssa, v, w, MAYBE_ONE_DEPTH) != 0).then_some(!eq)
             };
             let (ka, kb) = (known(sel.true_value), known(sel.false_value));
             let one = |rw: &mut Rewriter<'_, 'a>, b: bool| rw.llvm_const_bits(1, u64::from(b), At::Before(op));
@@ -1557,7 +1535,7 @@ impl<'a> Rule<'a> for ICmp {
                 // zext x == C（C 放得进 x 的宽度）→ x == C（i1 的 C = 0 由下面的规则做）
                 if let Some(z) = ssa.value(r.lhs).defining::<llvm::ZExtOp>()
                     && let Some(w0) = ssa.value(z.arg).ty().scalar_int_width().filter(|&w0| w0 > 1 && w0 < w)
-                    && c == mask(c, w0)
+                    && c == ApInt::low_bits(c, w0)
                 {
                     let x = z.arg;
                     let k = rw.llvm_const_bits(w0, c, At::Before(op));
@@ -1569,7 +1547,7 @@ impl<'a> Rule<'a> for ICmp {
                     && let Some(c1) = ssa.const_u64(a.rhs)
                 {
                     let x = a.lhs;
-                    let k = rw.llvm_const_bits(w, mask(c.wrapping_sub(c1), w), At::Before(op));
+                    let k = rw.llvm_const_bits(w, ApInt::low_bits(c.wrapping_sub(c1), w), At::Before(op));
                     return rw.update(op, &llvm::ICmpOp { lhs: x, rhs: k, ..r.clone() });
                 }
             }
@@ -1716,7 +1694,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &Type<'
     if from == 128 && to <= 64 && k == Cast::Trunc
         && let Some(c) = cint128(rw.ssa(), arg)
     {
-        return to_const(rw, op, to, mask(c as u64, to));
+        return to_const(rw, op, to, ApInt::low_bits(c as u64, to));
     }
     if from > 64 || to > 64 {
         return cast_wide(rw, op, k, arg, res, to);
@@ -1726,7 +1704,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &Type<'
             Cast::ZExt | Cast::Trunc => c,
             Cast::SExt => signed(c, from) as u64,
         };
-        return to_const(rw, op, to, mask(v, to));
+        return to_const(rw, op, to, ApInt::low_bits(v, to));
     }
     let Some((inner, x)) = cast_of(rw.ssa(), arg) else { return false };
     match (k, inner) {
@@ -1789,7 +1767,7 @@ impl<'a> Rule<'a> for ZExt {
         if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
             && *rw.ssa().value(t.arg).ty() == r.res
             && let (Some(wx), Some(wn)) = (r.res.scalar_int_width(), rw.ssa().value(r.arg).ty().scalar_int_width())
-            && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !mask(u64::MAX, wn) == 0
+            && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !ApInt::low_bits(u64::MAX, wn) == 0
         {
             return to_value(rw, op, t.arg);
         }
@@ -1989,7 +1967,7 @@ impl<'a> Rule<'a> for GepSplitConst {
 /// 值 `v` 经入边 `from → to` 送进来时，那条边的分支条件给出的无符号范围（下界，上界）；`from` 以 `llvm.br` 结束且只有一个前驱时
 /// 往上看前驱的条件（v 是 `from` 的块参数时换成前驱送进来的实参），至多 3 层
 fn edge_bounds(ssa: &SsaCfg<'_>, mut from: mlircontext::BlockId, mut to: mlircontext::BlockId, mut v: ValueId, w: u32) -> (u64, u64) {
-    let top = mask(u64::MAX, w);
+    let top = ApInt::low_bits(u64::MAX, w);
     for _ in 0..3 {
         let Some(t) = ssa.block(from).last_op() else { break };
         if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
@@ -2418,7 +2396,7 @@ impl<'a> Rule<'a> for ThreeWay {
         }
         let (lt, gt) = if signed { (P::Slt, P::Sgt) } else { (P::Ult, P::Ugt) };
         let eq = r.predicate == P::Eq;
-        let pred = if c == mask(u64::MAX, w) {
+        let pred = if c == ApInt::low_bits(u64::MAX, w) {
             if eq { lt } else if signed { P::Sge } else { P::Uge }
         } else if c == 0 {
             if eq { P::Eq } else { P::Ne }

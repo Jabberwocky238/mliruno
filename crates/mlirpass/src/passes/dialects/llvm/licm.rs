@@ -17,13 +17,13 @@
 use core::marker::PhantomData;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
+use mlircontext::{ApInt, Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::mask;
+
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{AliasResult, FuncAlias, PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
@@ -178,7 +178,7 @@ fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
     // 除法 / 取余：除数是非零常量（有符号的还不能是 -1）
     let divisor = |rhs, signed: bool| {
         let Some(w) = ssa.value(rhs).ty().scalar_int_width() else { return false };
-        ssa.const_u64(rhs).is_some_and(|c| c != 0 && !(signed && c == mask(u64::MAX, w)))
+        ssa.const_u64(rhs).is_some_and(|c| c != 0 && !(signed && c == ApInt::low_bits(u64::MAX, w)))
     };
     if let Some(d) = op.get::<llvm::UDivOp>() {
         divisor(d.rhs, false)

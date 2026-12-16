@@ -14,13 +14,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::{case_values, Build};
-use super::instcombine::mask;
+
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// case 值跨度的上限
@@ -62,7 +62,7 @@ fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: Bloc
 /// 整数值 `v` 无符号的上界（看不出时取位宽的全 1）
 fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
     let w = ssa.value(v).ty().scalar_int_width()?;
-    let all = mask(u64::MAX, w);
+    let all = ApInt::low_bits(u64::MAX, w);
     if let Some(c) = ssa.const_u64(v) {
         return Some(c);
     }

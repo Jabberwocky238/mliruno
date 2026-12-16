@@ -171,6 +171,12 @@ impl ApInt {
         Self { width, bits: bits.and(Self::mask(width)) }
     }
 
+    /// 位模式 `v` 的低 `w` 位（`w >= 64` 时原样）：llvm 层 pass 按 `u64` 算 `w` 位整数时用
+    #[inline]
+    pub const fn low_bits(v: u64, w: u32) -> u64 {
+        if w >= 64 { v } else { v & ((1u64 << w) - 1) }
+    }
+
     #[inline]
     pub fn new(width: u32, value: i128) -> Self {
         Self::of(width, Wide::of_signed(value))
