@@ -31,7 +31,7 @@ use super::super::super::conversions::{Build, case_values};
 use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{clobbers, reaching, same_gep, AliasExp, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, Reach, P64};
+use crate::alias::{clobbers, reaching, same_gep, AliasExp, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -41,13 +41,6 @@ pub struct GlobalValueNumbering<P = P64> {
     branches: BranchTable,
     /// 试验开关 MLIRUNO_EXP_LDSEL（见 [`Func::loads`]），建 pass 时读一次
     ldsel: bool,
-    /// 试验开关 MLIRUNO_EXP_REACHJOIN2 / MLIRUNO_EXP_REACHPRE2（见 [`Func::join_forward`]），建 pass 时读一次
-    reachjoin: bool,
-    reachpre: bool,
-    /// 诊断开关 MLIRUNO_EXP_RJDIAG：REACHJOIN2 放弃时往 stderr 打原因（不改产物）
-    rjdiag: bool,
-    /// 试验开关 MLIRUNO_EXP_REACHPREDOM：REACHPRE2 补读时地址只要支配补读处（不必在入口块里定义）
-    predom: bool,
     /// 试验开关 MLIRUNO_EXP_PHITR：沿块参数的读做地址翻译（见 [`Func::phi_load_up`]）
     phitr: bool,
     /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
@@ -59,7 +52,7 @@ pub struct GlobalValueNumbering<P = P64> {
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
     }
 }
 
@@ -186,7 +179,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 3. 沿块参数的读
         let mut budget = 4 * n;
-        let mut memo = PhiMemo::new(n, !self.gvn.reachjoin);
+        let mut memo = PhiMemo::new(n, true);
         while budget > 0
             && (self.phi_load(ssa, &blocks, &preds, &mem, &mut memo) || {
                 let up = self.phi_load_up(ssa, &blocks, &preds, &mem);
@@ -333,9 +326,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         let branches = &self.gvn.branches;
         for (h, &hb) in blocks.iter().enumerate().skip(1) {
             let args: Vec<ValueId> = ssa.block(hb).args().to_vec();
-            // REACHJOIN2 开着时没有块参数的合流块也看（地址在 H 外的读用不到 H 的块参数）
-            let reachjoin = self.gvn.reachjoin;
-            if (args.is_empty() && !reachjoin) || preds[h].is_empty() {
+            if args.is_empty() || preds[h].is_empty() {
                 continue;
             }
             // 上次整个头都没做成、它看得到的块之后都没改过：这次也做不成（编译速度：每成功一次都从头重扫，块数 × 成功次数）
@@ -359,17 +350,6 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 let outside = k.is_none() && ssa.value(l.addr).defining_op().map_or_else(|| !args.contains(&l.addr), |d| ssa.op(d).parent_block() != Some(hb));
                 if k.is_none() && !outside {
                     continue;
-                }
-                // 验证中（MLIRUNO_EXP_REACHJOIN2）：地址在 H 外时穿过合流块找值——各前驱末尾往上找，碰到合流块就接着找
-                // 它各前驱末尾的值，需要处加块参数（REACHPRE2 关时只转发、不补读：哪里碰到可能改到它的 op 就整个不做）。
-                // 原 REACHJOIN（4a11436c7 删）：regex epsilon_closure；kern::map 插入环（配 LOADPTR：桶写不再算改到 map，
-                // 只有冷路径上的 reserve_rehash 改得到，那条路补读）
-                if outside
-                    && reachjoin
-                    && let Some(acc) = self.access(ssa, o)
-                    && self.join_forward(ssa, blocks, preds, mem, h, o, &acc)
-                {
-                    return true;
                 }
                 let mut plan = Vec::new();
                 let mut fresh = false;
@@ -453,155 +433,6 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
         false
     }
-
-    /// [`Self::phi_load`] 的穿过合流块：头 `h` 里的读 `o`（地址在 H 外）换成 H 的块参数，各前驱末尾的值沿 CFG 往上找
-    /// （[`reaching`]），碰到合流块 J 就在 J 加块参数、接着找 J 各前驱末尾的值。先算完整个计划（哪里找不到就整个不做），再改 IR
-    #[allow(clippy::too_many_arguments)]
-    fn join_forward(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, h: usize, o: OpId, acc: &Access) -> bool {
-        let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else { return false };
-        let (addr, ty) = (l.addr, ssa.interners().legacy_type(l.res).clone());
-        let branches = &self.gvn.branches;
-        // 块（下标）末尾的值：读写到的值，或某个合流块（下标）的块参数
-        #[derive(Clone, Copy)]
-        enum Node {
-            Leaf(ValueId),
-            Phi(usize),
-            /// 验证中（MLIRUNO_EXP_REACHPRE2）：块末尾补读一次（往上先碰到了可能改到它的 op）
-            Reload(usize),
-        }
-        // 补读的前提：地址证得出可访问（提前读不会出错），且在入口块定义 / 是函数参数（支配补读处）
-        let pre_base = self.gvn.reachpre && mem.dereferenceable(&mem.loc(ssa, acc));
-        let pre_ok = pre_base && ssa.value(addr).block().is_none_or(|b| b == blocks[0]);
-        // 验证中（MLIRUNO_EXP_REACHPREDOM）：地址所在的块支配补读处即可（从入口出发绕开它走不到那里）。regex epsilon_closure
-        // 的 stack.len / visited.len：地址 gep %arg[16] 在第二个块里算，原来一律不补读（RJDIAG：regex 4238 次放弃全是 pre_ok=false）
-        let addr_blk = ssa.value(addr).block().and_then(|b| self.bidx.get(&b).copied());
-        let mut dom_cache: Vec<Option<bool>> = alloc::vec![None; blocks.len()];
-        let mut dominated = |b: usize| -> bool {
-            let Some(ab) = addr_blk else { return true };
-            if let Some(v) = dom_cache[b] {
-                return v;
-            }
-            // 入口出发、不进 ab，走得到 b 就不被支配；succs 由 preds 反过来
-            let mut seen = alloc::vec![false; blocks.len()];
-            let mut work = vec![0usize];
-            let mut hit = false;
-            while let Some(x) = work.pop() {
-                if x == ab || core::mem::replace(&mut seen[x], true) {
-                    continue;
-                }
-                if x == b {
-                    hit = true;
-                    break;
-                }
-                for (y, ps) in preds.iter().enumerate() {
-                    if ps.contains(&x) {
-                        work.push(y);
-                    }
-                }
-            }
-            let v = b == ab || !hit;
-            dom_cache[b] = Some(v);
-            v
-        };
-        let mut end: Vec<(usize, Node)> = Vec::new();
-        let mut phis: Vec<usize> = alloc::vec![h];
-        let mut work: Vec<usize> = preds[h].clone();
-        for &q in &preds[h] {
-            if edge_operands(ssa, branches, blocks[q], blocks[h]).is_none() {
-                return false;
-            }
-        }
-        let same = |a: ValueId| a == addr || same_gep(ssa, a, addr);
-        while let Some(b) = work.pop() {
-            if end.iter().any(|(x, _)| *x == b) {
-                continue;
-            }
-            if end.len() >= JOIN_NODES {
-                if self.gvn.rjdiag {
-                    std::eprintln!("rj2 放弃：节点超过 {JOIN_NODES}（头 {h}，读 {o:?}）");
-                }
-                return false;
-            }
-            let n = match reaching(self.ctx, self.cx.dialects(), ssa, blocks[b], &same, &ty, (blocks, preds, blocks[0], &self.bidx), Some((acc, mem)), JOIN_UP) {
-                Reach::Value(v) => Node::Leaf(v),
-                Reach::Join(jb) => {
-                    let Some(&j) = self.bidx.get(&jb) else { return false };
-                    if !phis.contains(&j) {
-                        for &q in &preds[j] {
-                            if edge_operands(ssa, branches, blocks[q], jb).is_none() {
-                                return false;
-                            }
-                            work.push(q);
-                        }
-                        phis.push(j);
-                    }
-                    Node::Phi(j)
-                }
-                Reach::Clobber if pre_ok || (self.gvn.predom && pre_base && dominated(b)) => Node::Reload(b),
-                r => {
-                    if self.gvn.rjdiag {
-                        let why = match r {
-                            Reach::Clobber => "碰到可能改到它的 op，不能补读（REACHPRE2 关 / 地址不可访问 / 地址不在入口块）",
-                            _ => "往上找不到（链太长或走到入口）",
-                        };
-                        std::eprintln!("rj2 放弃：{why}；块 {b}，头 {h}，读 {o:?}，pre_ok={pre_ok}");
-                    }
-                    return false;
-                }
-            };
-            end.push((b, n));
-        }
-        if !end.iter().any(|(_, n)| matches!(n, Node::Leaf(_))) {
-            if self.gvn.rjdiag {
-                std::eprintln!("rj2 放弃：没有现成的值（头 {h}，读 {o:?}）");
-            }
-            return false;
-        }
-        // 补读：各块末尾（终结符前）复制一份这次读
-        let mut reloads: Vec<(usize, ValueId)> = Vec::new();
-        for &(b, n) in &end {
-            if let Node::Reload(_) = n {
-                let Some(term) = ssa.block(blocks[b]).last_op() else { return false };
-                let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
-                ssa.op_mut(copy).insert(At::Before(term));
-                reloads.push((b, ssa.op(copy).result(0)));
-            }
-        }
-        let args: Vec<(usize, ValueId)> = phis.iter().map(|&j| (j, { let h_ty = ssa.interners().legacy_ty(&ty); ssa.block_mut(blocks[j]).add_arg(h_ty, None) })).collect();
-        let arg_of = |j: usize| args.iter().find(|(x, _)| *x == j).map(|&(_, a)| a);
-        for &j in &phis {
-            for &q in &preds[j] {
-                let Some(&(_, n)) = end.iter().find(|(x, _)| *x == q) else { continue };
-                let v = match n {
-                    Node::Leaf(v) => v,
-                    Node::Phi(k) => match arg_of(k) {
-                        Some(a) => a,
-                        None => continue,
-                    },
-                    Node::Reload(rb) => match reloads.iter().find(|(x, _)| *x == rb) {
-                        Some(&(_, r)) => r,
-                        None => continue,
-                    },
-                };
-                let Some((term, i, mut ins)) = edge_operands(ssa, branches, blocks[q], blocks[j]) else { continue };
-                ins.push(v);
-                if let Some(hd) = branches.get(ssa.op(term).data().name()) {
-                    hd.set_operands(ssa, term, i, ins);
-                }
-            }
-        }
-        let Some(ha) = arg_of(h) else { return false };
-        let res = ssa.op(o).result(0);
-        ssa.value_mut(res).replace_all_uses(ha);
-        ssa.op_mut(o).erase();
-        true
-    }
-
-/// [`Func::join_forward`] 至多找多少个块的末尾值
-const JOIN_NODES: usize = 256;
-
-/// [`Func::join_forward`] 每次沿单前驱链往上至多走的块数
-const JOIN_UP: usize = 32;
 
     /// 沿块参数的读的推广：读在只有一个前驱的块里、地址在外面定义时，沿唯一前驱往上
     /// 走到第一个有多个前驱的块 H（途中的写按位置判断改不到它），在 H 上加块参数接各前驱末尾已有的值（至多一个前驱
@@ -982,15 +813,9 @@ const JOIN_UP: usize = 32;
 /// [`Func::available`] 沿单前驱链往上找的块数上限
 const UP_BLOCKS: usize = 4;
 
-/// [`Func::join_forward`] 至多找多少个块的末尾值
-const JOIN_NODES: usize = 256;
-
-/// [`Func::join_forward`] 每次沿单前驱链往上至多走的块数
-const JOIN_UP: usize = 32;
-
 /// [`Func::phi_load`] 的"做不成"记忆（编译速度，产物不变）：头 h 上次整个扫完没做成时记下时刻；之后它看得到的块
 /// （它自己、各前驱、各前驱往上的单前驱链至多 [`UP_BLOCKS`] 块——`available` 找值的范围）都没被改过，再扫也做不成。
-/// 每次做成记下改到的块的时刻。REACHJOIN2 开着时 join_forward 看得更远，不用记忆
+/// 每次做成记下改到的块的时刻
 struct PhiMemo {
     on: bool,
     now: u64,
