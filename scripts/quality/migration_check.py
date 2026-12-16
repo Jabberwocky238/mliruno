@@ -64,6 +64,8 @@ CHECKS = [
      [r"(?<!self)\.(int_value|int_values|dense_values)\(", r"pub fn int\(&self\) -> Result"]),
     ("X1", "宏源码里给重泛型算法传闭包（生成代码里每个 op 各单态化一整份，如 ad77ba8bc 前的 sort_by 7519 份）；只许变少", ['crates/mlirformat/macros/src', 'crates/moremath/macros/src'],
      [r"\.(sort_by|sort_unstable_by|sort_by_key|sort_by_cached_key|dedup_by|dedup_by_key|retain|retain_mut|binary_search_by|binary_search_by_key)\(\s*(move\s*)?\|"]),
+    ("Q37", "只判 op 种类却整个物化：.get::<T>().is_some() / .is_none()（应改 is::<T>()）；只许变少", PASS_DIRS + TARGET_DIRS + RUSTC_DIRS,
+     [r"\.get::<[^>]+>\(\)\s*\.\s*is_(some|none)\(\)"]),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里

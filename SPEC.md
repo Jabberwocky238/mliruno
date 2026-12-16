@@ -1922,6 +1922,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
 - E15 余项：选指令中途调用的 next_block（select/ctrl.rs、llvm_to_riscv/ctrl.rs）和 conversions/mod.rs index_of 要 O(1) 只能由 mlirformat 的 region 自己维护块序号（选指令一直在拆块 / 插块，外建的表会过期）；不是瓶颈（6 万 op 的函数整个 convert-llvm-to-aarch64 约 1 s），mlirformat 暂无主人，待派。
 
+- Q37 / Q38（用户批，T43 读接口落地后做）→ 1f：Q37 只判种类的 get::<T>().is_some()/is_none() 机械换 is::<T>()；Q38 is::<T>() 改比注册表稠密编号 kind。migration_check Q37 计数只许变少。
 - **op 宏瘦身（用户 12-15 定，最高优先级，与 T43 / T45 同级，立即落地）**：op 宏只保留用户设计的 format、verify、asmfmt、mc 四块；其余冗余移出，不再往 op 宏加东西。
   1. 钩子有无：不走宏参数、不用 CUSTOM_* bool 常量。钩子 trait 关联常量 `const RESULT_NAMES: Option<fn(&Self, &SsaCfg<'_>) -> ..> = None;`（ARG_NAMES / SHADOW_ARGS / 自定义 PRINT 同理），op 作者在自己的 impl 里写 `Some(Self::xxx)`；registry 的 IrFns 对应格子改 `Option<fn>`，OF 里 `T::XXX.map(..)`，None 的 op 不实例化包装（统筹按 rlib 符号数核对：改前各 2628 份）；OpRecord 加方法统一调用（None → 默认），调用方不分 custom / 非 custom；宏里 has_names 检测、CUSTOM_RESULT_NAMES 与 debug_assert 同提交删。→ 73。
   2. OpRecord::accepts（registry.rs:228）用 restate 整个解码再重建只为 is_some，改为只检查不重建。→ 73。
