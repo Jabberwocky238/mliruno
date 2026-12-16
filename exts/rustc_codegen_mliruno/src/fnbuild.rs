@@ -2638,97 +2638,37 @@ or rax, rdx"), ty: None },
                 }
                 Ok(())
             }
-            // `pshufb`：每道取下标 b[i]，最高位为 1 时得 0，否则取 a[b[i] & 15]（同 tbl1 按道展开）
-            "x86.ssse3" if name == "x86.ssse3.pshuf.b.128" => {
+            // x86 目标特性内建：向量操作数读成向量、出 `llvm.call_intrinsic`，由选指令直接选成一条机器指令
+            // （llvm_to_x86/intr.rs 的 X86Intrinsic；调用它的函数带 target_feature）。只做 128 位
+            _ if matches!(name, "x86.ssse3.pshuf.b.128" | "x86.sse2.pmulhu.w" | "x86.pclmulqdq" | "x86.sha256msg1" | "x86.sha256msg2" | "x86.sha256rnds2") => {
                 let (n, s, daddr) = simd_dest(self)?;
-                let (tab, idx) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
-                let isz = self.cx.isize_ty();
-                let i8_ = Type::int(8);
-                let (k15, zero) = (self.int_const(&i8_, 15), self.int_const(&i8_, 0));
-                let mut vals = Vec::with_capacity(n as usize);
-                for i in 0..n {
-                    let pi = self.gep_in(self.cur, idx, i);
-                    let j = self.load_scalar(pi, s)?;
-                    let ok = self.icmp(P::Sge, j, zero);
-                    let jm = self.bin(Bin::And, j, k15, i8_.clone());
-                    let jz = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: jm, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
-                    let pt = self.gep_dyn(tab, jz, 1, GEP_INBOUNDS_NUW);
-                    let x = self.load_scalar(pt, s)?;
-                    vals.push(self.select(ok, x, zero, i8_.clone()));
-                }
-                for (i, v) in vals.into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, i as u64);
-                    self.store_scalar_in(self.cur, v, p, s)?;
-                }
-                Ok(())
-            }
-            // `pmulhuw`：每道无符号 16 位相乘取高 16 位（零扩展到 32 位乘、右移 16、截断）
-            "x86.sse2" if name == "x86.sse2.pmulhu.w" => {
-                let (n, s, daddr) = simd_dest(self)?;
-                let (a, b) = mems(self)?;
-                let Some(daddr) = daddr else { return Ok(()) };
-                let (i16_, i32_) = (Type::int(16), Type::int(32));
-                let k16 = self.int_const(&i32_, 16);
-                let mut vals = Vec::with_capacity(n as usize);
-                for i in 0..n {
-                    // gep_in 的偏移是字节：每道 2 字节
-                    let (pa, pb) = (self.gep_in(self.cur, a, 2 * i), self.gep_in(self.cur, b, 2 * i));
-                    let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
-                    let [x, y] = [x, y].map(|v| self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I32, ..Default::default() }.state()));
-                    let m = self.bin(Bin::Mul, x, y, i32_.clone());
-                    let h = self.bin(Bin::LShr, m, k16, i32_.clone());
-                    vals.push(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: h, res: self.ssa.interners().legacy_ty(&i16_), ..Default::default() }.state()));
-                }
-                for (i, v) in vals.into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, 2 * i as u64);
-                    self.store_scalar_in(self.cur, v, p, s)?;
-                }
-                Ok(())
-            }
-            // `pclmulqdq`：立即数第 0 位选 a 的哪一半、第 4 位选 b 的哪一半，64 × 64 位无进位乘成 128 位（低、高两道）。
-            // 逐位展开：b 的第 i 位为 1 时低半异或 a << i、高半异或 a >> (64 - i)（立即数是常量，选半的 select 会被折掉）
-            "x86.pclmulqdq" if name == "x86.pclmulqdq" => {
-                let (n, s, daddr) = simd_dest(self)?;
-                if n != 2 {
+                let t = self.mem_ty(s)?;
+                if n * s.size(&self.cx).bits() != 128 || self.vector_bits() != 128 {
                     return Err(Uncovered::any());
                 }
-                let (a, b) = mems(self)?;
-                let Some(daddr) = daddr else { return Ok(()) };
-                let (imm, it, _) = self.int_arg(&args[2].node)?;
-                let i64_ = Type::int(64);
-                let (k1, k16, kz) = (self.int_const(&it, 1), self.int_const(&it, 16), self.int_const(&it, 0));
-                let (m1, m16) = (self.bin(Bin::And, imm, k1, it.clone()), self.bin(Bin::And, imm, k16, it.clone()));
-                let (sa, sb) = (self.icmp(P::Ne, m1, kz), self.icmp(P::Ne, m16, kz));
-                let half = |me: &mut Self, p: ValueId, sel: ValueId| -> C<ValueId> {
-                    // gep_in 的偏移是字节：每半 8 字节
-                    let (p0, p1) = (me.gep_in(me.cur, p, 0), me.gep_in(me.cur, p, 8));
-                    let (v0, v1) = (me.load_scalar(p0, s)?, me.load_scalar(p1, s)?);
-                    Ok(me.select(sel, v1, v0, i64_.clone()))
-                };
-                let x = half(self, a, sa)?;
-                let y = half(self, b, sb)?;
-                let (one, zero) = (self.int_const(&i64_, 1), self.int_const(&i64_, 0));
-                let (mut lo, mut hi) = (zero, zero);
-                for i in 0..64i128 {
-                    let ki = self.int_const(&i64_, i);
-                    let yi = self.bin(Bin::LShr, y, ki, i64_.clone());
-                    let bit = self.bin(Bin::And, yi, one, i64_.clone());
-                    let mask = self.bin(Bin::Sub, zero, bit, i64_.clone());
-                    let xl = self.bin(Bin::Shl, x, ki, i64_.clone());
-                    let xl = self.bin(Bin::And, xl, mask, i64_.clone());
-                    lo = self.bin(Bin::Xor, lo, xl, i64_.clone());
-                    if i > 0 {
-                        let kr = self.int_const(&i64_, 64 - i);
-                        let xh = self.bin(Bin::LShr, x, kr, i64_.clone());
-                        let xh = self.bin(Bin::And, xh, mask, i64_.clone());
-                        hi = self.bin(Bin::Xor, hi, xh, i64_.clone());
+                let mut vs = Vec::with_capacity(args.len());
+                for a in args.iter() {
+                    if self.operand_ty(&a.node).is_simd() {
+                        let (p, an, as_, _) = self.simd_arg(&a.node, false)?;
+                        let at = self.mem_ty(as_)?;
+                        if an * as_.size(&self.cx).bits() != 128 {
+                            return Err(Uncovered::any());
+                        }
+                        vs.push(self.vload(p, an, as_, &at));
+                    } else {
+                        vs.push(self.imm(&a.node)?);
                     }
                 }
-                for (i, v) in [lo, hi].into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, 8 * i as u64);
-                    self.store_scalar_in(self.cur, v, p, s)?;
-                }
+                let c = CallIntrinsicOp {
+                    args: vs,
+                    intrin: Attribute::Str { lit: Str::from(format!("llvm.{name}")), ty: None },
+                    op_bundle_sizes: build::dense_array(32, &[]),
+                    results: vec![self.ssa.interners().legacy_ty(&Self::vec_ty(n, &t))],
+                    ..Default::default()
+                };
+                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state());
+                self.vstore(v, daddr, n, s);
                 Ok(())
             }
             _ => Err(Uncovered::what(format!("LLVM 内建函数 `llvm.{name}`"))),
