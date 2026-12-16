@@ -13,6 +13,10 @@ use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::moremath::ThreadMulti;
 
+use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
+use mliruno::format::dialects::llvm::{AddressOfOp, CallOp, ConstantOp, LLVMFuncOp, ReturnOp, SExtOp, TruncOp};
+
+use crate::build::{self, Built};
 use crate::cx::Cx;
 use crate::function::{FnCx, Unsupported};
 use crate::globals::Unit;
@@ -84,7 +88,7 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &Th
     for d in &decls {
         text.push_str(d);
     }
-    if let Some(w) = entry_wrapper(tcx, cgu, &defined, &decls) {
+    if let Some(w) = entry_wrapper(tcx, cgu, &defined, &decls, exec) {
         text.push_str(&w);
     }
     text.push_str("}\n");
@@ -106,7 +110,7 @@ pub(crate) fn validate(text: &str, exec: &ThreadMulti) -> Result<String, String>
 
 /// C 的 `main(argc, argv)`：调 `std::rt::lang_start::<T>(rust_main, argc, argv, sigpipe)`，结果截成 i32
 /// （同 rustc_codegen_ssa 的 `maybe_create_entry_wrapper`；本地 main 所在的 CGU 或主 CGU 生成）
-fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<'tcx>, defined: &std::collections::HashSet<String>, decls: &[String]) -> Option<String> {
+fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<'tcx>, defined: &std::collections::HashSet<String>, decls: &[String], exec: &ThreadMulti) -> Option<String> {
     use rustc_attr_ir::LangItem;
     use rustc_middle::ty::{Instance, TypingEnv};
     use rustc_session::config::EntryFnType;
@@ -127,27 +131,46 @@ fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<
     let start = Instance::expect_resolve(tcx, env, start_def, tcx.mk_args(&[ret.into()]), rustc_span::DUMMY_SP);
     let main_sym = tcx.symbol_name(instance).name.to_string();
     let start_sym = tcx.symbol_name(start).name.to_string();
-    let isz = format!("i{}", tcx.data_layout.pointer_size().bits());
-    let ptr = "!llvm.ptr".to_string();
-    let mut out = String::new();
+    let isz = Type::int(tcx.data_layout.pointer_size().bits() as u32);
+    let ptr = build::ptr();
     let declared = |sym: &str| defined.contains(sym) || decls.iter().any(|d| d.contains(&format!("sym_name = {}", crate::globals::quote(sym))));
+    let mut b = Built::new();
+    let func = |sym: &str, params: &[Type<'static>], ret: &Type<'static>| LLVMFuncOp {
+        sym_name: Attribute::Str { lit: Str::from(sym.to_string()), ty: None },
+        function_type: Attribute::Type(build::func_type(params, Some(ret))),
+        ..Default::default()
+    };
     if !declared(&main_sym) {
-        out.push_str(&crate::globals::func_decl(&main_sym, &[], None));
+        let f = LLVMFuncOp {
+            sym_name: Attribute::Str { lit: Str::from(main_sym.clone()), ty: None },
+            function_type: Attribute::Type(build::func_type(&[], None)),
+            ..Default::default()
+        };
+        b.top(LLVMFuncOp::NAME, f.state());
     }
     if !declared(&start_sym) {
-        out.push_str(&crate::globals::func_decl(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), "i8".to_string()], Some(&isz)));
+        b.top(LLVMFuncOp::NAME, func(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), Type::int(8)], &isz).state());
     }
-    let head = crate::globals::func_head("main", &["i32".to_string(), ptr.clone()], Some("i32"), false, None);
-    out.push_str(&format!(
-        "{head} ({{\n^entry(%argc: i32, %argv: !llvm.ptr):\n\
-  %f = llvm.mlir.addressof {main} : !llvm.ptr\n\
-  %n = llvm.sext %argc : i32 to {isz}\n\
-  %s = llvm.mlir.constant({sigpipe} : i8) : i8\n\
-  %r = \"llvm.call\"(%f, %n, %argv, %s) <{{callee = {start}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 4, 0>}}> : (!llvm.ptr, {isz}, !llvm.ptr, i8) -> {isz}\n\
-  %t = llvm.trunc %r : {isz} to i32\n\
-  llvm.return %t : i32\n}}) : () -> ()\n",
-        main = crate::globals::symbol_ref(&main_sym),
-        start = crate::globals::symbol_ref(&start_sym),
-    ));
+    let i32_ = Type::int(32);
+    let main = b.top(LLVMFuncOp::NAME, func("main", &[i32_.clone(), ptr.clone()], &i32_).state());
+    let e = b.add_block(main, 0);
+    let argc = b.arg(e, i32_.clone());
+    let argv = b.arg(e, ptr.clone());
+    let res = |v: Option<ValueId>| v.expect("op 有结果");
+    let global_name = Attribute::SymbolRef(vec![Str::from(crate::globals::symbol_ref(&main_sym)[1..].to_string())]);
+    let f = res(b.push(e, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone() }.state()));
+    let n = res(b.push(e, SExtOp::NAME, SExtOp { arg: argc, res: isz.clone() }.state()));
+    let s = res(b.push(e, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8) }.state()));
+    let call = CallOp {
+        callee_operands: vec![f, n, argv, s],
+        callee: Some(Attribute::SymbolRef(vec![Str::from(crate::globals::symbol_ref(&start_sym)[1..].to_string())])),
+        op_bundle_sizes: build::dense_array(32, &[]),
+        result: vec![isz],
+        ..Default::default()
+    };
+    let r = res(b.push(e, CallOp::NAME, call.state()));
+    let t = res(b.push(e, TruncOp::NAME, TruncOp { arg: r, res: i32_, ..Default::default() }.state()));
+    b.push(e, ReturnOp::NAME, ReturnOp { arg: vec![t] }.state());
+    let out = b.print(exec);
     Some(out)
 }

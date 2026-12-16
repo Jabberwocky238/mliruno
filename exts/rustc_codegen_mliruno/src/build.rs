@@ -43,6 +43,12 @@ impl<'a> Built<'a> {
         op
     }
 
+    /// `block` 末尾加一个类型为 `ty` 的块参数
+    pub(crate) fn arg(&mut self, block: BlockId, ty: Type<'a>) -> ValueId {
+        let n = self.ssa.block(block).args().len();
+        self.ssa.block_mut(block).insert_arg(n, ty, None)
+    }
+
     /// `op` 的第 `i` 个 region 里新加一个块
     pub(crate) fn add_block(&mut self, op: OpId, i: usize) -> BlockId {
         let r = self.ssa.op(op).region(i);
@@ -74,6 +80,13 @@ pub(crate) fn bytes(n: usize) -> Type<'static> {
 pub(crate) fn packed(elems: &[Type<'_>]) -> Type<'static> {
     let fields: Vec<String> = elems.iter().map(ToString::to_string).collect();
     llvm_type("llvm.struct", Some(format!("<packed ({})>", fields.join(", "))))
+}
+
+/// 函数类型 `!llvm.func<ret (params)>`，没有返回值是 `void`
+pub(crate) fn func_type(params: &[Type<'_>], ret: Option<&Type<'_>>) -> Type<'static> {
+    let params: Vec<String> = params.iter().map(ToString::to_string).collect();
+    let ret = ret.map_or_else(|| "void".to_string(), ToString::to_string);
+    llvm_type("llvm.func", Some(format!("<{ret} ({})>", params.join(", "))))
 }
 
 /// llvm 方言的类型：mlirformat 里它们按名字 + 尖括号里的正文存（没有逐项的构造函数）
