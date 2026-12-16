@@ -444,6 +444,25 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    /// region `r` 的块表从下标 `from` 起重写各块的序号（块表插入 / 删除 / 搬移 / 重排之后调，与 Vec 的插删同阶）
+    fn renumber(&mut self, r: RegionId, from: usize) {
+        let n = self.region_data(r).blocks.len();
+        for i in from..n {
+            let b = self.region_data(r).blocks[i];
+            self.block_data_mut(b).pos = i as u32;
+        }
+    }
+
+    /// 把块 `b` 从它所在 region 的块表里拿掉（按序号直接删，再重写后面的序号）
+    fn unlink_block(&mut self, b: BlockId) {
+        if let Some(r) = self.block_data(b).parent {
+            let i = self.block_data(b).pos as usize;
+            debug_assert_eq!(self.region_data(r).blocks.get(i), Some(&b), "block position out of date");
+            self.region_data_mut(r).blocks.remove(i);
+            self.renumber(r, i);
+        }
+    }
+
     #[inline]
     fn region_data_mut(&mut self, r: RegionId) -> &mut RegionData {
         match self.regions.get_mut(r) {
@@ -496,9 +515,7 @@ impl<'a> SsaCfg<'a> {
                 let ops = self.op(o).preorder().collect::<Vec<_>>();
                 self.take_ops(&ops);
             }
-            if let Some(r) = self.block(b).parent() {
-                self.region_data_mut(r).blocks.retain(|x| *x != b);
-            }
+            self.unlink_block(b);
             let bd = self.blocks.take(b).expect("a block");
             assert!(bd.preds.is_empty(), "erasing a block still a successor");
             for v in bd.args {
@@ -807,7 +824,7 @@ impl<'a> SsaCfg<'a> {
 
     #[inline]
     fn block_index(&self, b: BlockId) -> usize {
-        self.block(b).parent().and_then(|r| self.region(r).blocks().iter().position(|x| *x == b)).unwrap_or(0)
+        self.block_data(b).pos as usize
     }
 }
 

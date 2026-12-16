@@ -12,6 +12,7 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use std::collections::HashMap;
 
 use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
@@ -95,13 +96,15 @@ struct Lift<'s, 'b, 'a> {
 /// 支配树（LLVM 的编号：先序 DFS，后继逆序入栈；子节点按编号）
 struct Dom {
     blocks: Vec<BlockId>,
+    /// 块 → 在 `blocks` 里的下标（建树时的快照）
+    at: HashMap<BlockId, usize>,
     idom: Vec<Option<usize>>,
     children: Vec<Vec<usize>>,
 }
 
 impl Dom {
     fn index(&self, b: BlockId) -> Option<usize> {
-        self.blocks.iter().position(|&x| x == b)
+        self.at.get(&b).copied()
     }
 
     /// `a` 支配 `b`（`b` 不可达时算被支配，同 LLVM）
@@ -365,7 +368,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
     fn dom(&self, entry: BlockId) -> Dom {
         let r = self.ssa().block(entry).parent().expect("块在 region 里");
         let blocks = self.ssa().region(r).blocks().to_vec();
-        let at = |b: BlockId| blocks.iter().position(|&x| x == b);
+        let pos: HashMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+        let at = |b: BlockId| pos.get(&b).copied();
         let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| self.succs(b).into_iter().filter_map(at).collect()).collect();
         let n = blocks.len();
         let mut num = vec![usize::MAX; n];
@@ -388,7 +392,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
                 children[p].push(v);
             }
         }
-        Dom { blocks, idom, children }
+        Dom { blocks, at: pos, idom, children }
     }
 
     /// 从 `entry` 起的强连通分量，按 LLVM `scc_iterator` 的次序逐个给出；图在两次之间可以变（后继现读）

@@ -23,9 +23,7 @@ use crate::{Rewriter, RuleTable};
 pub(crate) fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
     let ssa = rw.ssa();
     let r = ssa.block(b).parent()?;
-    let blocks = ssa.region(r).blocks();
-    let i = blocks.iter().position(|&x| x == b)?;
-    blocks.get(i + 1).copied()
+    ssa.region(r).blocks().get(ssa.block(b).index() + 1).copied()
 }
 
 /// 传给后继块的值换成寄存器里的值：与块参数的展开次序一致（见各目标的 `mod.rs`），各值的第一部分依次在前，

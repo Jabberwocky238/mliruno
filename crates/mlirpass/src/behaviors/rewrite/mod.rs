@@ -240,7 +240,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     pub fn inline_region_before(&mut self, src: RegionId, before: BlockId) {
         let r = self.ssa.block(before).parent().expect("块在 region 里");
         for b in self.ssa.region(src).blocks().to_vec() {
-            let index = self.ssa.region(r).blocks().iter().position(|&x| x == before).expect("块在它的 region 里");
+            let index = self.ssa.block(before).index();
             self.ssa.block_mut(b).move_to(r, index);
         }
     }

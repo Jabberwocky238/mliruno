@@ -984,7 +984,7 @@ impl Inline {
         let blocks = ssa.region(body).blocks().to_vec();
         let head = ssa.op(call).parent_block()?;
         let post = ssa.op_mut(call).split_block();
-        let at = ssa.region(dest).blocks().iter().position(|&b| b == post)?;
+        let at = (ssa.block(post).parent() == Some(dest)).then(|| ssa.block(post).index())?;
         // 整段挪（逐块 move_to 是平方的）
         ssa.region_mut(body).splice(dest, at);
         let new_entry = blocks[0];

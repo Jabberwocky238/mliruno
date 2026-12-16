@@ -123,7 +123,7 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, 
         return false;
     }
     let Some(r) = ssa.block(hb).parent() else { return false };
-    let at = ssa.region(r).blocks().iter().position(|&b| b == hb).unwrap_or(0);
+    let at = ssa.block(hb).index();
     let nb = ssa.region_mut(r).insert_block(at);
     let tys: Vec<_> = ssa.block(hb).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
     let args: Vec<_> = tys.into_iter().map(|ty| ssa.block_mut(nb).add_arg(ty, None)).collect();

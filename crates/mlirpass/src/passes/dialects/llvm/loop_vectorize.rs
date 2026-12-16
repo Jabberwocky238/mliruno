@@ -971,7 +971,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let (k, ic) = (self.vf * self.ic, self.ic);
         let args = ssa.block(self.header).args().to_vec();
         let r = ssa.block(self.header).parent().expect("循环头在 region 里");
-        let at = ssa.region(r).blocks().iter().position(|&b| b == self.header).unwrap_or(0);
+        let at = ssa.block(self.header).index();
         let check = ssa.region_mut(r).insert_block(at);
         let body = ssa.region_mut(r).insert_block(at + 1);
         let tail = ssa.region_mut(r).insert_block(at + 2);

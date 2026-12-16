@@ -73,6 +73,7 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
         let r = self.id;
         let b = self.ssa.new_block(Some(r));
         self.ssa.region_data_mut(r).blocks.insert(index, b);
+        self.ssa.renumber(r, index);
         b
     }
 
@@ -87,6 +88,7 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
         let dest = &mut self.ssa.region_data_mut(to).blocks;
         let index = index.min(dest.len());
         dest.insert_many(index, blocks);
+        self.ssa.renumber(to, index);
     }
 
     /// Puts the blocks of `r` in the order `order` (a permutation of them)
@@ -100,6 +102,7 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
         assert_eq!(order.len(), blocks.len(), "reorder: not a permutation of the region's blocks");
         debug_assert!(order.iter().all(|b| blocks.contains(b)), "reorder: not a permutation of the region's blocks");
         *blocks = order.into_iter().collect();
+        self.ssa.renumber(r, 0);
     }
 }
 
@@ -151,5 +154,45 @@ mod tests {
         let b = ssa.region_mut(r).add_block();
         assert_eq!(ssa.region(r).blocks(), &[ssa.region(r).blocks()[0], b]);
         assert_eq!(ssa.block(b).index(), 1);
+    }
+
+    /// 块的序号（[`BlockRef::index`](crate::BlockRef::index)）在插块、拆块、删块、搬块、整段挪、重排之后都等于块表下标
+    #[test]
+    fn block_index_tracks_edits() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ctx, &ds);
+        let fs: alloc::vec::Vec<_> = ssa.all_ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+        let (r, rg) = (ssa.op(fs[0]).region(0), ssa.op(fs[1]).region(0));
+        let check = |ssa: &SsaCfg<'_>| {
+            for reg in [r, rg] {
+                for (i, &b) in ssa.region(reg).blocks().iter().enumerate() {
+                    assert_eq!(ssa.block(b).index(), i, "{b:?}");
+                }
+            }
+        };
+        let a = ssa.region_mut(r).add_block();
+        let b = ssa.region_mut(r).insert_block(0);
+        let c = ssa.region_mut(r).insert_block(1);
+        check(&ssa);
+        // 函数体原来的入口块（现在第 3 个）从加法处拆开
+        let entry = ssa.region(r).blocks()[2];
+        let first = ssa.block(entry).ops().next().unwrap();
+        ssa.op_mut(first).split_block();
+        check(&ssa);
+        ssa.block_mut(a).move_to(r, 0);
+        check(&ssa);
+        ssa.block_mut(c).move_to(rg, 1);
+        check(&ssa);
+        let mut order = ssa.region(r).blocks().to_vec();
+        order.reverse();
+        ssa.region_mut(r).reorder(order);
+        check(&ssa);
+        ssa.block_mut(b).erase();
+        check(&ssa);
+        let tmp = ssa.create_region();
+        ssa.region_mut(tmp).add_block();
+        ssa.region_mut(tmp).add_block();
+        ssa.region_mut(tmp).splice(r, 1);
+        check(&ssa);
     }
 }

@@ -614,7 +614,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         let op = self.id;
         let b = self.ssa.op(op).parent_block().expect("the op is in no block");
         let r = self.ssa.block(b).parent().expect("the top block cannot be split");
-        let index = self.ssa.region(r).blocks().iter().position(|x| *x == b).expect("a block of its region");
+        let index = self.ssa.block(b).index();
         let nb = self.ssa.region_mut(r).insert_block(index + 1);
         let mut at = Some(op);
         while let Some(o) = at {

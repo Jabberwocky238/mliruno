@@ -1069,8 +1069,8 @@ impl<'s, 'a> Build<'s, 'a> {
 
     /// 块 `b` 在它所在 region 里的位置
     pub(super) fn index_of(&self, b: BlockId) -> usize {
-        let r = self.ssa.block(b).parent().expect("块在 region 里");
-        self.ssa.region(r).blocks().iter().position(|&x| x == b).expect("块在它的 region 里")
+        assert!(self.ssa.block(b).parent().is_some(), "块在 region 里");
+        self.ssa.block(b).index()
     }
 
     /// 把 region 的块依次挪到块 `before` 之前，返回挪过去的块

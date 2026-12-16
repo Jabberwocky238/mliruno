@@ -88,10 +88,10 @@ impl<'s, 'a> BlockRef<&'s SsaCfg<'a>> {
         BlockOps { ssa: self.ssa, at: self.ssa.block_data(b).first }
     }
 
-    /// 在所属 region 里是第几个块（不在 region 里为 0）
+    /// 在所属 region 里是第几个块（不在 region 里为 0）；O(1)，序号由块表的各种改动就地维护
     #[inline]
     pub fn index(self) -> usize {
-        self.parent().and_then(|r| self.ssa.region(r).blocks().iter().position(|x| *x == self.id)).unwrap_or(0)
+        self.ssa.block_data(self.id).pos as usize
     }
 }
 
@@ -156,13 +156,12 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
     /// Moves block `b` (and its ops) to be the `index`th of region `r`
     pub fn move_to(&mut self, r: RegionId, index: usize) {
         let b = self.id;
-        if let Some(old) = self.ssa.block(b).parent() {
-            self.ssa.region_data_mut(old).blocks.retain(|x| *x != b);
-        }
+        self.ssa.unlink_block(b);
         let blocks = &mut self.ssa.region_data_mut(r).blocks;
         let index = index.min(blocks.len());
         blocks.insert(index, b);
         self.ssa.block_data_mut(b).parent = Some(r);
+        self.ssa.renumber(r, index);
     }
 
     /// Erases block `b` and its ops
@@ -181,9 +180,7 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
         for o in ops.into_iter().rev() {
             self.ssa.op_mut(o).erase();
         }
-        if let Some(r) = self.ssa.block(b).parent() {
-            self.ssa.region_data_mut(r).blocks.retain(|x| *x != b);
-        }
+        self.ssa.unlink_block(b);
         let bd = self.ssa.blocks.take(b).expect("a block");
         assert!(bd.preds.is_empty(), "erasing a block still a successor");
         for v in bd.args {
