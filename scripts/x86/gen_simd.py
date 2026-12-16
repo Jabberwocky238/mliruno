@@ -994,6 +994,10 @@ def rust_op(name, rows):
     return "\n".join(lines) + "\n", ident
 
 
+# 注册函数每份的 op 数（见 main 里注册的生成）
+REGISTER_CHUNK = 64
+
+
 def existing_names():
     names = set()
     for f in os.listdir(X86):
@@ -1008,6 +1012,7 @@ def main():
     ap.add_argument("--json")
     ap.add_argument("--only", help="只生成这些助记符（逗号分隔）")
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--out", help="写到这个目录（缺省为方言的 simd/）")
     a = ap.parse_args()
     path = a.json or tblgen_json()
     only = set(a.only.split(",")) if a.only else None
@@ -1127,20 +1132,32 @@ def main():
     mod.append("use super::{X86, X86Mode};")
     mod.append("use crate::Dialect;")
     mod.append("")
-    mod.append("/// 注册全部向量机器 op")
+    # 注册分成每份 REGISTER_CHUNK 个 op 的小函数（#[inline(never)]）：几千个 op 的 register_op / asm / mc 全内联进一个函数时，
+    # 单个函数几百 KB（x86::simd::register::<Bits64> 381 KB），release 编译里 LLVM 的选指令与寄存器分配（region split）
+    # 对它非线性爆炸，单核 80 分钟以上
+    chunks = [idents[i:i + REGISTER_CHUNK] for i in range(0, len(idents), REGISTER_CHUNK)]
+    mod.append("/// 注册全部向量机器 op（分成 %d 个小函数，见 `register_part_*`）" % len(chunks))
     mod.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
-    for _, ident in idents:
-        mod.append("    d.register_op::<%s>();" % ident)
-        mod.append("    d.register_asm::<%s>();" % ident)
-        mod.append("    d.register_mc::<%s>();" % ident)
+    for k in range(len(chunks)):
+        mod.append("    register_part_%d(d);" % k)
     mod.append("}")
+    for k, chunk in enumerate(chunks):
+        mod.append("")
+        mod.append("#[inline(never)]")
+        mod.append("fn register_part_%d<M: X86Mode>(d: &mut X86<M>) {" % k)
+        for _, ident in chunk:
+            mod.append("    d.register_op::<%s>();" % ident)
+            mod.append("    d.register_asm::<%s>();" % ident)
+            mod.append("    d.register_mc::<%s>();" % ident)
+        mod.append("}")
     files["mod.rs"] = "\n".join(mod) + "\n"
-    os.makedirs(OUT, exist_ok=True)
-    for f in os.listdir(OUT):
+    out = a.out or OUT
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):
         if f.endswith(".rs") and f not in files:
-            os.remove(os.path.join(OUT, f))
+            os.remove(os.path.join(out, f))
     for f, src in files.items():
-        path = os.path.join(OUT, f)
+        path = os.path.join(out, f)
         if not os.path.exists(path) or open(path).read() != src:
             open(path, "w").write(src)
 
