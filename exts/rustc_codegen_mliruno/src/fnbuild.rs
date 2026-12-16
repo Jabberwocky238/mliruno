@@ -1302,8 +1302,38 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let o = self.icmp(P::Ne, back, p);
                 (r, o)
             }
+            _ if w == 64 => {
+                // 64 位乘法：在 128 位里算，看高 64 位（同 LLVM：选指令成 mul + umulh / smulh，原来用除法验算 r / y == x，
+                // 每次一条 udiv；乘数是常量 1 时（Layout::array::<u8>）整个判断折成假——json 合并后的 Value::deserialize 里两处、
+                // 各 30 万次约 20 条）。无符号：高 64 位非零；有符号：高 64 位不等于低 64 位的符号扩展
+                let wt = Type::int(128);
+                let ext = |this: &mut Self, v: ValueId| {
+                    let res = this.ssa.interners().legacy_ty(&Type::int(128));
+                    if signed {
+                        this.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: v, res, ..Default::default() }.state(this.ssa.interners()))
+                    } else {
+                        this.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res, ..Default::default() }.state(this.ssa.interners()))
+                    }
+                };
+                let xa = ext(self, x);
+                let ya = ext(self, y);
+                let p = self.bin(Bin::Mul, xa, ya, wt.clone());
+                let r = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: p, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()));
+                let c64 = self.int_const(&wt, 64);
+                let hw = self.bin(if signed { Bin::AShr } else { Bin::LShr }, p, c64, wt);
+                let hi = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: hw, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()));
+                let o = if signed {
+                    let c63 = self.int_const(&t, 63);
+                    let sign = self.bin(Bin::AShr, r, c63, t.clone());
+                    self.icmp(P::Ne, hi, sign)
+                } else {
+                    let zero = self.int_const(&t, 0);
+                    self.icmp(P::Ne, hi, zero)
+                };
+                (r, o)
+            }
             _ => {
-                // 64 / 128 位乘法：y ≠ 0 时用除法验算 r / y == x；有符号另判 MIN * -1
+                // 128 位乘法：y ≠ 0 时用除法验算 r / y == x；有符号另判 MIN * -1
                 let r = self.bin(Bin::Mul, x, y, t.clone());
                 let zero = self.int_const(&t, 0);
                 let one = self.int_const(&t, 1);
