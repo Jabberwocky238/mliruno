@@ -237,11 +237,14 @@ impl Pass for Inline {
 }
 
 /// 可调用 op（`func.func` / `llvm.func`）的函数体
+/// （只按名字认 op、取它唯一的 region，不 `get` 出整个结构体：`llvm.func` 属性多，原来每次都克隆一遍——统筹采样 regex_lite
+/// release 的 inline 里 callable_body 累计 7.7%、LLVMFuncOp::from_op 10.5%）
 fn callable_body(ssa: &SsaCfg<'_>, o: OpId) -> Option<RegionId> {
-    match ssa.op(o).get::<func::FuncOp>() {
-        Some(f) => Some(f.body),
-        None => ssa.op(o).get::<llvm::LLVMFuncOp>().map(|f| f.body),
+    let op = ssa.op(o);
+    if op.is::<func::FuncOp>() || op.is::<llvm::LLVMFuncOp>() {
+        return op.regions().first().copied();
     }
+    None
 }
 
 /// 调用图的节点：有函数体的 `func.func` / `llvm.func`
