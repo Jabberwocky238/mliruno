@@ -1,0 +1,170 @@
+//! 驻留后的句柄（SPEC 12.24 T45）：类型 [`Ty`]、属性 [`Attr`]、字符串 [`Sym`] 在 Context 的 [`Interner`] 里各存一份，
+//! IR 里只存 4 字节的句柄，比较比句柄。句柄不实现 `Ord`：编号随并行调度而不确定，不许进产物次序。
+//!
+//! [`TypeData`] 是类型驻留的值：子类型、属性、名字都已是句柄，哈希与比较都是浅的。常用的标量类型预置在固定编号
+//! （[`Ty::NONE`] 为 0，op 结构体的 `Default` 用它），不用查表。
+
+use alloc::boxed::Box;
+use core::hash::{Hash, Hasher};
+
+use crate::{Dim, FloatKind, Interner, ShapedKind, Signedness};
+
+/// 驻留的类型
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ty(u32);
+
+/// 驻留的属性
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Attr(u32);
+
+/// 驻留的字符串（符号名、字符串属性、位置的文件名等）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sym(u32);
+
+impl Ty {
+    pub const NONE: Ty = Ty(0);
+    pub const I1: Ty = Ty(1);
+    pub const I8: Ty = Ty(2);
+    pub const I16: Ty = Ty(3);
+    pub const I32: Ty = Ty(4);
+    pub const I64: Ty = Ty(5);
+    pub const INDEX: Ty = Ty(6);
+    pub const F16: Ty = Ty(7);
+    pub const BF16: Ty = Ty(8);
+    pub const F32: Ty = Ty(9);
+    pub const F64: Ty = Ty(10);
+
+    /// 驻留表给的编号
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// `none`：op 结构体以 `Default` 建出、类型还没填时的值
+impl Default for Ty {
+    #[inline]
+    fn default() -> Self {
+        Ty::NONE
+    }
+}
+
+impl Attr {
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+impl Sym {
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// 驻留的类型的值：子类型、属性、名字都存句柄
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TypeData {
+    Integer { signedness: Signedness, width: u32 },
+    Float(FloatKind),
+    Index,
+    NoneType,
+    Token,
+    Complex(Ty),
+    Tuple(Box<[Ty]>),
+    Function { inputs: Box<[Ty]>, results: Box<[Ty]> },
+    Shaped { kind: ShapedKind, shape: Option<Box<[Dim]>>, elem: Ty, extras: Box<[Attr]> },
+    Extended { name: Sym, body: Option<Sym>, params: Box<[Attr]> },
+}
+
+impl Eq for Dim {}
+
+impl Hash for Dim {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match *self {
+            Dim::Static(n) => (0u8, n).hash(state),
+            Dim::Dynamic => 1u8.hash(state),
+            Dim::Scalable(n) => (2u8, n).hash(state),
+        }
+    }
+}
+
+/// 预置的类型，次序即 [`Ty`] 常量的编号
+const PRESETS: [(Ty, TypeData); 11] = [
+    (Ty::NONE, TypeData::NoneType),
+    (Ty::I1, TypeData::Integer { signedness: Signedness::Signless, width: 1 }),
+    (Ty::I8, TypeData::Integer { signedness: Signedness::Signless, width: 8 }),
+    (Ty::I16, TypeData::Integer { signedness: Signedness::Signless, width: 16 }),
+    (Ty::I32, TypeData::Integer { signedness: Signedness::Signless, width: 32 }),
+    (Ty::I64, TypeData::Integer { signedness: Signedness::Signless, width: 64 }),
+    (Ty::INDEX, TypeData::Index),
+    (Ty::F16, TypeData::Float(FloatKind::F16)),
+    (Ty::BF16, TypeData::Float(FloatKind::BF16)),
+    (Ty::F32, TypeData::Float(FloatKind::F32)),
+    (Ty::F64, TypeData::Float(FloatKind::F64)),
+];
+
+impl Interner<TypeData> {
+    /// 类型的驻留表：预置类型已在各自的固定编号上
+    pub fn types() -> Self {
+        let t = Self::new();
+        for (ty, data) in PRESETS {
+            let id = t.intern(data);
+            debug_assert_eq!(id, ty.0);
+        }
+        t
+    }
+
+    /// 驻留类型
+    #[inline]
+    pub fn ty(&self, data: TypeData) -> Ty {
+        Ty(self.intern(data))
+    }
+
+    /// 类型的值
+    #[inline]
+    pub fn ty_data(&self, ty: Ty) -> &TypeData {
+        self.get(ty.0)
+    }
+}
+
+impl Interner<Box<str>> {
+    /// 驻留字符串
+    #[inline]
+    pub fn sym(&self, s: &str) -> Sym {
+        Sym(self.intern(Box::from(s)))
+    }
+
+    /// 字符串的值
+    #[inline]
+    pub fn sym_str(&self, sym: Sym) -> &str {
+        self.get(sym.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_at_fixed_ids() {
+        let t = Interner::types();
+        assert_eq!(t.ty(TypeData::Integer { signedness: Signedness::Signless, width: 32 }), Ty::I32);
+        assert_eq!(t.ty(TypeData::Index), Ty::INDEX);
+        assert_eq!(t.ty_data(Ty::F64), &TypeData::Float(FloatKind::F64));
+        assert_eq!(Ty::default(), Ty::NONE);
+        let v = t.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Static(4)])), elem: Ty::F32, extras: Box::from([]) });
+        assert_eq!(t.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Static(4)])), elem: Ty::F32, extras: Box::from([]) }), v);
+        assert_ne!(v, Ty::F32);
+    }
+
+    #[test]
+    fn syms() {
+        let s: Interner<Box<str>> = Interner::new();
+        let a = s.sym("main");
+        assert_eq!(s.sym("main"), a);
+        assert_ne!(s.sym("foo"), a);
+        assert_eq!(s.sym_str(a), "main");
+    }
+}
