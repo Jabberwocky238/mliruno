@@ -256,7 +256,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     /// 没拿到提示寄存器、分到了 `alloc` 时（LLVM RAGreedy::tryAssign 的 canEvictHintInterference）：提示寄存器上的干涉
-    /// `conflicts` 都能驱逐（不是固定的、权重低于本段、自己不以这个寄存器为提示）时，驱逐它们改拿提示寄存器——错过提示就要在
+    /// `conflicts` 都能挪走（不是固定的、权重低于本段、自己不以这个寄存器为提示，且各自当场有整段空闲的寄存器可去）时，把它们
+    /// 换到别的寄存器、本段改拿提示寄存器——错过提示就要在
     /// 各处多拷贝（json Value::serialize 的返回值块参数：11 个前驱各 `add x1, x0`、出口 `add x0, x1`，因为 x0 先被一个
     /// 权重更低、没有提示的段按遍历次序拿走）。返回最终的分配
     fn take_hint_by_eviction(&mut self, bundle: LiveBundleIndex, hint: PReg, alloc: Allocation, conflicts: &[LiveBundleIndex]) -> Allocation {
@@ -271,25 +272,60 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if !evictable {
             return alloc;
         }
-        self.unassign_bundle(bundle);
+        // 只换位：被驱逐的段当场各找一个整段空闲的寄存器（先试本段让出的），任何一段找不到就全部退回——不回队列，不产生新的
+        // 拆分 / 溢出（回队列的做法让 inflate decompress 栈读 330 → 393：大函数里被赶走的段找不到整段空的寄存器就被拆开溢出）
+        let mut evict: SmallVec<[(LiveBundleIndex, PReg); 4]> =
+            conflicts.iter().map(|&b| (b, self.ctx.bundles[b].allocation.as_reg().unwrap())).collect();
+        evict.sort_unstable_by_key(|e| e.0);
+        evict.dedup_by_key(|e| e.0);
+        let class = self.ctx.spillsets[self.ctx.bundles[bundle].spillset].class;
         let mut tmp = LiveBundleVec::new();
-        match self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(hint.index()), None, &mut tmp) {
-            AllocRegResult::Allocated(_) => {}
-            _ => {
-                let mut evict: SmallVec<[LiveBundleIndex; 4]> = conflicts.iter().copied().collect();
-                evict.sort_unstable();
-                evict.dedup();
-                for b in evict {
-                    self.evict_bundle(b);
+        self.unassign_bundle(bundle);
+        for &(b, _) in &evict {
+            self.unassign_bundle(b);
+        }
+        let ok = matches!(self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(hint.index()), None, &mut tmp), AllocRegResult::Allocated(_));
+        let mut placed = 0;
+        if ok {
+            let freed = alloc.as_reg().unwrap();
+            let cands: SmallVec<[PReg; 64]> = core::iter::once(freed)
+                .chain(self.env.preferred(class))
+                .chain(self.env.non_preferred(class))
+                .filter(|&r| r != hint)
+                .collect();
+            for &(b, _) in &evict {
+                let req = self.compute_requirement(b);
+                let fits = |r: PReg| match req {
+                    Ok(Requirement::Any | Requirement::Register) => true,
+                    Ok(Requirement::Limit(l)) => r.hw_enc() < l,
+                    Ok(Requirement::FixedReg(p)) => p == r,
+                    _ => false,
+                };
+                let mut done = false;
+                for &r in &cands {
+                    if fits(r) && matches!(self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(r.index()), None, &mut tmp), AllocRegResult::Allocated(_)) {
+                        done = true;
+                        break;
+                    }
                 }
-                let r = self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(hint.index()), None, &mut tmp);
-                if !matches!(r, AllocRegResult::Allocated(_)) {
-                    // 驱逐后提示寄存器仍不空（不该发生）：回到原来的寄存器
-                    let r = self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(alloc.as_reg().unwrap().index()), None, &mut tmp);
-                    debug_assert!(matches!(r, AllocRegResult::Allocated(_)));
-                    return alloc;
+                if !done {
+                    break;
                 }
+                placed += 1;
             }
+        }
+        if !ok || placed < evict.len() {
+            for &(b, _) in &evict[..placed] {
+                self.unassign_bundle(b);
+            }
+            self.unassign_bundle(bundle);
+            for &(b, orig) in &evict {
+                let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(orig.index()), None, &mut tmp);
+                debug_assert!(matches!(r, AllocRegResult::Allocated(_)));
+            }
+            let r = self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(alloc.as_reg().unwrap().index()), None, &mut tmp);
+            debug_assert!(matches!(r, AllocRegResult::Allocated(_)));
+            return alloc;
         }
         trace!(" -> took hint {:?} by evicting {:?}", hint, conflicts);
         Allocation::reg(hint)
