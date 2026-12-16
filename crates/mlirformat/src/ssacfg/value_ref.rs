@@ -31,6 +31,13 @@ impl<'s, 'a> ValueRef<&'s SsaCfg<'a>> {
         self.ssa.values.get(self.id).is_some()
     }
 
+    /// 类型的驻留句柄：比较类型、建 op / 改类型时传它（句柄相等 ⇔ 结构相等）；要看结构用 [`Self::ty`]
+    #[inline]
+    pub fn ty_id(self) -> Ty {
+        self.ssa.value_data(self.id).ty
+    }
+
+    /// 类型的结构（只借用）。比较类型用 [`Self::ty_id`]，不要复制它
     #[inline]
     pub fn ty(self) -> &'s Type<'a> {
         let v = self.id;
