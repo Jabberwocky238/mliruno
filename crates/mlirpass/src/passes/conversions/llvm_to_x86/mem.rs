@@ -1,7 +1,7 @@
 //! 访存与地址的选指令规则：`load`、`store`、`getelementptr`、`mlir.addressof`。不是 pass。
 //!
-//! - 取数按位宽：`i1` / `i8` / `i16` → `movsx r64, byte / word ptr`，`i32` → `movsxd`（符号扩展到 64 位，正合值的约定；
-//!   `i1` 存的是 0 / 1），`i64` / `ptr` → `mov r64`；`f32` / `f64` → `movss` / `movsd`。存数 `mov byte / word / dword / qword ptr`、
+//! - 取数按位宽：`i1` / `i8` / `i16` → `movzx r32, byte / word ptr`，`i32` → `mov r32`（零扩展；只给 `sext` 用时
+//!   `movsx` / `movsxd`；`i1` 存的是 0 / 1），`i64` / `ptr` → `mov r64`；`f32` / `f64` → `movss` / `movsd`。存数 `mov byte / word / dword / qword ptr`、
 //!   `movss` / `movsd`。原子的（带 `ordering`）按 x86 的 C++ 映射：取数、release 存数都是普通的 `mov`，seq_cst 存数之后一条 `mfence`。
 //! - 地址是"基址 + 常量"（`lea` 立即数）时折进访存指令的位移。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个位移，动态下标按元素大小 `lea` 缩放（1 / 2 / 4 / 8）或乘。

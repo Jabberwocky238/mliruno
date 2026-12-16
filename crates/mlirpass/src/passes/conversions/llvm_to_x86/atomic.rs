@@ -1,7 +1,7 @@
 //! 原子读改写的选指令规则：`cmpxchg`、`atomicrmw`、`fence`。不是 pass。原子取数 / 存数见 `mem.rs`（x86 的取数、存数本来就是原子的）。
 //!
 //! - `cmpxchg`：期望值放进 `rax`（按值的位宽），`lock cmpxchg [p], 新值`；旧值在 `rax`，ZF 表示相等。结果 {旧值, 相等}
-//!   只给 `extractvalue` 用：旧值按约定符号扩展，相等是紧跟着的 `sete`。
+//!   只给 `extractvalue` 用：旧值拷回虚拟寄存器（高位不定义），相等是紧跟着的 `sete`。
 //! - `atomicrmw`：`xchg` → `xchg [p], r`（带内存操作数时自带锁），`add` → `lock xadd`，`sub` → `lock xadd` 加相反数；
 //!   其余（`and` / `or` / `xor` / `nand`、最值、浮点）要 `cmpxchg` 循环，还没做（规则不匹配）。
 //! - x86 是 TSO：各种序都用同一条带锁的指令（本身就是全屏障）。
@@ -17,17 +17,15 @@ use super::super::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
 use crate::Rewriter;
 
-/// 整数 / 指针值的位宽与访存大小
-fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(u32, Size)> {
-    let w = Class::of(rw.ssa().value(v).ty())?.width()?;
-    let s = match w {
+/// 整数 / 指针值的访存大小
+fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Size> {
+    Some(match Class::of(rw.ssa().value(v).ty())?.width()? {
         8 => Size::B,
         16 => Size::W,
         32 => Size::D,
         64 => Size::Q,
         _ => return None,
-    };
-    Some((w, s))
+    })
 }
 
 /// 按位宽 `s` 的虚拟寄存器
@@ -40,14 +38,9 @@ const fn rax(s: Size) -> Gpr {
     Gpr { size: s, num: Some(0) }
 }
 
-/// 位宽 `w` 的读出值回到约定（符号扩展到 64 位）
-fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, w: u32) -> ValueId {
-    if w < 64 { e.sext(v, w) } else { e.mv_to(v, XV) }
-}
-
 /// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
 pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
-    let Some((w, s)) = int_size(rw, r.cmp) else { return false };
+    let Some(s) = int_size(rw, r.cmp) else { return false };
     let mut e = Emit::new(rw, op);
     let Some(users) = e.cmpxchg_users(op) else { return false };
     let (Some(want), Some(new), Some(p)) = (e.get(r.cmp), e.get(r.val), e.get(r.ptr)) else { return false };
@@ -64,7 +57,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     let (old, zf) = (e.rw.ssa().op(x).result(0), e.rw.ssa().op(x).result(1));
     // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
     let eq = e.setcc(zf, CC_E);
-    let old = widen(&mut e, old, w);
+    let old = e.mv_to(old, XV);
     e.deliver_cmpxchg(users, old, eq);
     e.rw.erase(op);
     true
@@ -72,7 +65,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
 
 /// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
 pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
-    let Some((w, s)) = int_size(rw, r.val) else { return false };
+    let Some(s) = int_size(rw, r.val) else { return false };
     if !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub) {
         return false;
     }
@@ -93,7 +86,7 @@ pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRM
             e.v(&x86::XaddMr { src1: x, base, index, addr, enc: EncVariant(row + 1), dst: sized(s), ..Default::default() })
         }
     };
-    let old = widen(&mut e, old, w);
+    let old = e.mv_to(old, XV);
     Cast::replace(e.rw, op, &[old]);
     true
 }

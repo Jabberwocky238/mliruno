@@ -12,7 +12,7 @@
 //! - `smax` / `smin` / `umax` / `umin`（`i64` 不做）：比较后合并。
 //! - `llvm.intr.fmuladd`（向量与标量）：先乘后加（SSE2 没有 FMA）。
 //! - 常量：按两个 64 位的半装（`mov` + `movq` + `punpcklqdq`），全 0 只装一次。
-//! - 取一道（常量下标）：`pshufd` 挪到第 0 道再 `movd` / `movq`；`i16` / `i8` 用 `pextrw`。整数按值的约定符号扩展，`i1` 取最低位。
+//! - 取一道（常量下标）：`pshufd` 挪到第 0 道再 `movd` / `movq`；`i16` / `i8` 用 `pextrw`。整数高位不定义（按值的约定），`i1` 取最低位。
 //! - 放一道（常量下标）：`i16` / `i8` 用 `pinsrw`，其余铺满后按常量掩码合并。
 //! - `shufflevector`：32 / 64 位道两个源各 `pshufd` 一次再按掩码合并；16 / 8 位道逐道取出放入。
 //!
@@ -124,7 +124,7 @@ fn splat(e: &mut Emit<'_, '_, '_>, x: ValueId, lane: u32, float: bool) -> ValueI
     }
 }
 
-/// 第 `i` 道取出成标量（按值的约定：整数在通用寄存器里符号扩展到 64 位，`i1` 为 0 / 1，浮点在 xmm 的第 0 道）
+/// 第 `i` 道取出成标量（按值的约定：整数在通用寄存器里、高位不定义，`i1` 为 0 / 1，浮点在 xmm 的第 0 道）
 fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: bool, i: u32) -> ValueId {
     let x = match (lane, float) {
         (32, true) => return pshufd(e, v, [i, 1, 2, 3]),
@@ -135,19 +135,15 @@ fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: b
         }
         (32, false) => {
             let t = pshufd(e, v, [i, 1, 2, 3]);
-            let w = e.v(&x86::MovdGr { src1: t, dst: XD, ..Default::default() });
-            e.sext(w, 32)
+            e.v(&x86::MovdGr { src1: t, dst: XD, ..Default::default() })
         }
-        (16, _) => {
-            let w = e.v(&x86::PextrwGri { src1: v, imm: i64::from(i), dst: XD, ..Default::default() });
-            e.sext(w, 16)
-        }
+        (16, _) => e.v(&x86::PextrwGri { src1: v, imm: i64::from(i), dst: XD, ..Default::default() }),
         _ => {
             let mut w = e.v(&x86::PextrwGri { src1: v, imm: i64::from(i / 2), dst: XD, ..Default::default() });
             if i % 2 == 1 {
                 w = e.lshr(w, 8);
             }
-            e.sext(w, 8)
+            w
         }
     };
     if mask { e.and_imm(x, 1) } else { x }
