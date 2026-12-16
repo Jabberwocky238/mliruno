@@ -53,6 +53,8 @@ struct Exp {
     selident: bool,
     /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
     inssplat: bool,
+    /// MLIRUNO_EXP_BITEQ（见 [`ICmpBitEqMask`]）
+    biteq: bool,
 }
 
 impl Exp {
@@ -77,6 +79,7 @@ impl Exp {
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
             selident: on("MLIRUNO_EXP_SELIDENT"),
             inssplat: on("MLIRUNO_EXP_INSSPLAT"),
+            biteq: on("MLIRUNO_EXP_BITEQ"),
         }
     }
 }
@@ -1586,6 +1589,34 @@ impl<'a> Rule<'a> for ICmpKnownLowZeros {
     }
 }
 
+/// 试验开关（验证中，默认关，MLIRUNO_EXP_BITEQ）：`icmp eq / ne (and x, 2^k), 2^k` → `icmp ne / eq (and x, 2^k), 0`
+/// （同 LLVM InstCombine 的规范形）。与 0 比的才认得成单个位测试：deflate compress_block 热环里 `and w, #1; cmp x, #1; b.eq`，
+/// LLVM 一条 `tbnz w, #0`
+struct ICmpBitEqMask;
+
+impl<'a> Rule<'a> for ICmpBitEqMask {
+    type Root = llvm::ICmpOp;
+    const BENEFIT: u16 = 10;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let np = match r.predicate {
+            ICmpPredicate::Eq => ICmpPredicate::Ne,
+            ICmpPredicate::Ne => ICmpPredicate::Eq,
+            _ => return false,
+        };
+        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width().filter(|&w| w <= 64) else { return false };
+        let Some(c) = rw.ssa().const_u64(r.rhs).filter(|c| c.is_power_of_two()) else { return false };
+        let Some(a) = rw.ssa().value(r.lhs).defining::<llvm::AndOp>() else { return false };
+        let low = |k: u64| if w < 64 { k & ((1u64 << w) - 1) } else { k };
+        let mask = [a.rhs, a.lhs].into_iter().find_map(|m| rw.ssa().const_u64(m));
+        if mask.map(low) != Some(low(c)) {
+            return false;
+        }
+        let z = rw.llvm_const_bits(w, 0, At::Before(op));
+        rw.replace_with(op, &llvm::ICmpOp { rhs: z, predicate: np, ..r.clone() })
+    }
+}
+
 /// usub.sat(a, C) 与 0 比
 struct ICmpUSubSatZero;
 
@@ -2771,6 +2802,9 @@ fn register(t: &mut RuleTable, x: Exp) {
     t.add(SplatOfExtract);
     if x.inssplat {
         t.add(InsertChainSplat);
+    }
+    if x.biteq {
+        t.add(ICmpBitEqMask);
     }
     super::simplify_cfg::register(t);
     super::memory::register(t);
