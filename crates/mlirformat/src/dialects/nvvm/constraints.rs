@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, FloatKind, OpId, Type, ValueId};
 
-use crate::{Constraint, LLVM_PointerInAddressSpace, SsaCfg, TypeConstraint, VerifyMsg};
+use crate::{Constraint, LLVM_PointerInAddressSpace, SsaCfg, StructParams, TypeConstraint, VerifyMsg};
 
 /// 枚举属性的取值名（小写；`#nvvm.tma_store_mode<im2col>`、`#nvvm<load_cache_modifier cg>` 都取最后一个词），没写时取 `default`
 fn case(a: &Option<Attribute<'static>>, default: &str) -> String {
@@ -509,12 +509,7 @@ fn enum_text(a: &Attribute<'_>) -> String {
 
 /// `#nvvm.ld_st_matrix_shape<m = 8, n = 16>` 的 (m, n)
 fn mn(a: &Attribute<'_>) -> (i64, i64) {
-    let s = a.to_string();
-    let get = |k: &str| -> i64 {
-        let Some(i) = s.find(&format!("{k} = ")) else { return 0 };
-        s[i + k.len() + 3..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
-    };
-    (get("m"), get("n"))
+    (shape_dim(a, "m"), shape_dim(a, "n"))
 }
 
 /// `!llvm.struct<(a, b)>` 的元素类型；不是字面 struct 时为 `None`
@@ -1178,9 +1173,7 @@ impl Constraint<LdRedArgs<'_>> for Tcgen05LdRed {
 
 /// `#nvvm.shape<m = 64, n = 8, k = 16>` 里 `key` 的值
 fn shape_dim(a: &Attribute<'_>, key: &str) -> i64 {
-    let s = a.to_string();
-    let Some(i) = s.find(&format!("{key} = ")) else { return 0 };
-    s[i + key.len() + 3..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
+    a.struct_param(key).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 /// `nvvm.wgmma.mma_async`（`WgmmaMmaAsyncOp::verify`）

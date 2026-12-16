@@ -98,8 +98,7 @@ impl GpuDialect {
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`，加 `_` 与维度（`%thread_id_x`）
 fn index_names(name: &str, dimension: &Attribute<'_>) -> Vec<Option<String>> {
-    let dim = format!("{dimension}");
-    let dim = dim.trim_end_matches('>').rsplit([' ', '<']).next().unwrap_or("");
+    let dim = dimension.enum_word().unwrap_or("");
     vec![Some(format!("{}_{dim}", name.strip_prefix("gpu.").unwrap_or(name)))]
 }
 

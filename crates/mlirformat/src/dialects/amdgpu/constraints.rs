@@ -691,15 +691,8 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>)> for DmaBase 
 
 /// 方言类型的类型参数（`!amdgpu.tdm_base<i32>`、`!amdgpu.tdm_gather_base<i32, i16>`），按打印出的文字取 `<..>` 里逗号分开的各项
 fn type_params(t: &Type<'_>) -> Vec<Type<'static>> {
-    if t.extended().is_none() {
-        return Vec::new();
-    }
-    let s = t.to_string();
-    let (Some(i), Some(j)) = (s.find('<'), s.rfind('>')) else { return Vec::new() };
-    if i >= j {
-        return Vec::new();
-    }
-    s[i + 1..j].split(',').map(str::trim).filter(|x| !x.is_empty()).map(Cursor::fixed_type).collect()
+    let Some(body) = t.extended().and_then(|e| e.inner()) else { return Vec::new() };
+    body.split(',').map(str::trim).filter(|x| !x.is_empty()).map(Cursor::fixed_type).collect()
 }
 
 /// 稠密数组属性的值

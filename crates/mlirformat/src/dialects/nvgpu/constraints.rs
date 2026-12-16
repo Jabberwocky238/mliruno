@@ -660,9 +660,7 @@ pub struct NVGPU_SatMode;
 
 impl crate::AttrConstraint for NVGPU_SatMode {
     fn holds(a: &Attribute<'_>) -> bool {
-        let t = a.to_string();
-        let v = t.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').find(|w| !w.is_empty()).unwrap_or("");
-        t.starts_with("#nvvm.sat_mode") && matches!(v, "none" | "satfinite")
+        matches!(a.case_of("nvvm.sat_mode").map(str::trim), Some("none" | "satfinite"))
     }
 
     fn summary() -> String {
