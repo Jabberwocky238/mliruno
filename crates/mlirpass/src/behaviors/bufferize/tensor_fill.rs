@@ -8,7 +8,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Dim, OpId, RegionId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Dim, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, linalg, tensor};
 use mlirformat::At;
 
@@ -156,7 +156,7 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
             };
             let (lo, hi) = (value(lows.get(d), b), value(highs.get(d), b));
             let map = AffineMap { dims: 0, syms: 3, results: alloc::vec![AffineExpr::Sym(0).add(AffineExpr::Sym(1)).add(AffineExpr::Sym(2))] };
-            let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: alloc::vec![src_dim, lo, hi], result: Type::Index, ..Default::default() };
+            let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: alloc::vec![src_dim, lo, hi], result: Ty::INDEX, ..Default::default() };
             // 上游也先建这些（随后分配按推出的形状，它们没人用）
             b.rw().create_value(&apply, op);
         }

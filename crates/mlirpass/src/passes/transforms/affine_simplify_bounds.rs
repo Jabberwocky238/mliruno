@@ -19,7 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Type, ValueId};
+use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Ty, Type, ValueId};
 use mlirformat::Def;
 use mlirformat::dialects::{affine, arith};
 use mlirformat::{Exec, SsaCfg};
@@ -160,14 +160,14 @@ fn match_product(rw: &Rewriter<'_, '_>, lhs: &[Ofr], lhs_tail: usize, rhs: &[Ofr
 
 fn linearize(rw: &mut Rewriter<'_, '_>, inputs: &[ValueId], basis: &[Ofr], disjoint: bool, at: OpId) -> ValueId {
     let (dynamic_basis, static_basis) = Ofr::split(basis);
-    rw.create_value(&affine::LinearizeIndexOp { multi_index: inputs.to_vec(), dynamic_basis, static_basis, disjoint, linear_index: Type::Index, ..Default::default() }, at)
+    rw.create_value(&affine::LinearizeIndexOp { multi_index: inputs.to_vec(), dynamic_basis, static_basis, disjoint, linear_index: Ty::INDEX, ..Default::default() }, at)
 }
 
 /// `delinearize_index`；`outer`：带外界（结果个数 = 基数个数，否则多一个）
 fn delinearize(rw: &mut Rewriter<'_, '_>, input: ValueId, basis: &[Ofr], outer: bool, at: OpId) -> Vec<ValueId> {
     let (dynamic_basis, static_basis) = Ofr::split(basis);
     let n = basis.len() + usize::from(!outer);
-    let o = rw.create(&affine::DelinearizeIndexOp { linear_index: input, dynamic_basis, static_basis, multi_index: vec![Type::Index; n], ..Default::default() }, at);
+    let o = rw.create(&affine::DelinearizeIndexOp { linear_index: input, dynamic_basis, static_basis, multi_index: vec![Ty::INDEX; n], ..Default::default() }, at);
     rw.ssa().op(o).results().to_vec()
 }
 

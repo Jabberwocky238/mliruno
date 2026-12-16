@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedType, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedType, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, memref};
 
 use crate::Rewriter;
@@ -91,7 +91,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
             let basis: Vec<Ofr> = group.iter().map(|&d| shape.get(d).copied()).collect::<Option<_>>()?;
             let (dynamic_basis, static_basis) = Ofr::split(&basis);
             let multi_index = group.iter().map(|&d| indices.get(d).copied()).collect::<Option<_>>()?;
-            let o = self.create(&affine::LinearizeIndexOp { multi_index, dynamic_basis, static_basis, disjoint: inbounds, linear_index: Type::Index, ..Default::default() });
+            let o = self.create(&affine::LinearizeIndexOp { multi_index, dynamic_basis, static_basis, disjoint: inbounds, linear_index: Ty::INDEX, ..Default::default() });
             out.push(self.b.rw().ssa().op(o).result(0));
         }
         Some(out)
@@ -115,7 +115,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
             }
             let basis: Vec<Ofr> = group.iter().skip(usize::from(!inbounds)).map(|&d| sizes.get(d).copied()).collect::<Option<_>>()?;
             let (dynamic_basis, static_basis) = Ofr::split(&basis);
-            let o = self.create(&affine::DelinearizeIndexOp { linear_index: index, dynamic_basis, static_basis, multi_index: alloc::vec![Type::Index; group.len()], ..Default::default() });
+            let o = self.create(&affine::DelinearizeIndexOp { linear_index: index, dynamic_basis, static_basis, multi_index: alloc::vec![Ty::INDEX; group.len()], ..Default::default() });
             out.extend_from_slice(self.b.rw().ssa().op(o).results());
         }
         if groups.groups().is_empty() {

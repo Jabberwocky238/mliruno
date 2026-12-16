@@ -10,7 +10,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, Traits, Type, ValueId};
+use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
@@ -561,7 +561,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
                 multi_index: offsets.clone(),
                 dynamic_basis: basis.0.clone(),
                 static_basis: Attribute::dense_i64(&basis.1),
-                linear_index: Type::Index,
+                linear_index: Ty::INDEX,
                 ..Default::default()
             };
             linear = Some(rw.create_value(&lin, op));
@@ -577,7 +577,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
                     linear_index: flat_idx,
                     dynamic_basis: basis.0.clone(),
                     static_basis: Attribute::dense_i64(&basis.1),
-                    multi_index: vec![Type::Index; base_shape.len()],
+                    multi_index: vec![Ty::INDEX; base_shape.len()],
                     ..Default::default()
                 };
                 let d = rw.create(&de, op);

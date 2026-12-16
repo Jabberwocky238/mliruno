@@ -15,7 +15,7 @@ impl<'a> Rule<'a> for LoadOfAlias {
         let mut f = AliasFolder::new(rw, op);
         let Some((source, indices)) = f.resolve(x.memref, &x.map, &x.indices) else { return false };
         let map = Attribute::from(&AffineMap::identity(indices.len() as u32));
-        let new = affine::LoadOp { memref: source, indices, map, result: x.result.clone(), ..Default::default() };
+        let new = affine::LoadOp { memref: source, indices, map, result: x.result, ..Default::default() };
         f.rw().replace_with(op, &new)
     }
 }

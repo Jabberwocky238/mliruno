@@ -26,7 +26,7 @@ pub struct ParallelOp {
     #[dtype(is = index)]
     pub map_operands: Vec<ValueId>,
     pub region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 /// 每组的表达式个数写成 `dense<..> : tensor<Nxi32>`（MLIR 的 `getI32TensorAttr`）
@@ -154,7 +154,7 @@ impl<'a> IRParse<'a> for ParallelOp {
         }
         op.reductions = ints(&kinds);
         if p.eat("->") {
-            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         let args = ivs.into_iter().map(|n| (n, Type::Index, None)).collect();
         op.region = p.region_with_entry(ctx, ssa, args)?;
@@ -178,7 +178,7 @@ impl IRPrint for ParallelOp {
         }
         if !self.results.is_empty() {
             let kinds: Vec<String> = ints_of(&self.reductions).into_iter().map(|k| format!("\"{}\"", AtomicRMWKind::from_index(k).map_or("", |k| k.word()))).collect();
-            out.push_str(&format!(" reduce ({}) -> ({})", kinds.join(", "), mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" reduce ({}) -> ({})", kinds.join(", "), mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out.push(' ');
         if self.results.is_empty() {

@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, scf};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -89,7 +89,7 @@ impl Peel {
 
     /// `affine.apply map(operands)`（之后由驱动折叠）
     fn apply(rw: &mut Rewriter<'_, '_>, map: AffineMap, operands: Vec<ValueId>, before: OpId) -> ValueId {
-        rw.create_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() }, before)
+        rw.create_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() }, before)
     }
 
     /// 克隆循环 `op` 放到 `at`

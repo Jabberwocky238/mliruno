@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, BlockId, AffineMap, Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, func};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -147,7 +147,7 @@ pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors,
         } else if lb.is_identity() && lb.dims == 1 {
             f.lower_bound_operands[0]
         } else {
-            let apply = affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Type::Index, ..Default::default() };
+            let apply = affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Ty::INDEX, ..Default::default() };
             Build::new(ssa, cx.dialects()).value(&apply, At::Before(lp))
         };
         ssa.value_mut(iv).replace_all_uses(new);
@@ -284,7 +284,7 @@ impl Unroller<'_> {
             }
             if ssa.value(iv).has_uses() {
                 let bump = AffineMap { dims: 1, syms: 0, results: alloc::vec![AffineExpr::Dim(0).add_const(i as i64 * step)] };
-                let apply = affine::ApplyOp { map: Attribute::from(&bump), map_operands: alloc::vec![iv], result: Type::Index, ..Default::default() };
+                let apply = affine::ApplyOp { map: Attribute::from(&bump), map_operands: alloc::vec![iv], result: Ty::INDEX, ..Default::default() };
                 let v = Build::new(ssa, self.cx.dialects()).value(&apply, At::Before(yield_op));
                 map.map_value(iv, v);
             }
@@ -311,13 +311,13 @@ impl Unroller<'_> {
         let step = f.step_value();
         // 上游 `getCleanupLoopLowerBound`：先建 lb 与各项 bump 的 affine.apply，再整体合成、化简
         let mut b = Build::new(ssa, self.cx.dialects());
-        let lb = b.value(&affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Type::Index, ..Default::default() }, At::Before(lp));
+        let lb = b.value(&affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Ty::INDEX, ..Default::default() }, At::Before(lp));
         let mut operands = alloc::vec![lb];
         let mut results = Vec::new();
         for (i, e) in tc.results.iter().enumerate() {
             let bump = e.clone().sub(e.clone().modulo(AffineExpr::Const(factor as i64))).mul_const(step);
             let m = AffineMap { dims: tc.dims, syms: tc.syms, results: alloc::vec![bump] };
-            operands.push(b.value(&affine::ApplyOp { map: Attribute::from(&m), map_operands: tc_ops.clone(), result: Type::Index, ..Default::default() }, At::Before(lp)));
+            operands.push(b.value(&affine::ApplyOp { map: Attribute::from(&m), map_operands: tc_ops.clone(), result: Ty::INDEX, ..Default::default() }, At::Before(lp)));
             results.push(AffineExpr::Dim(0).add(AffineExpr::Dim(i as u32 + 1)));
         }
         let created = operands.clone();

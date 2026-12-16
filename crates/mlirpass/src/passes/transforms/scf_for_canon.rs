@@ -12,7 +12,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, OpId, ValueId};
+use mlircontext::{AffineMap, Attribute, OpId, Ty, ValueId};
 use mlirformat::dialects::{affine, memref, scf, tensor};
 use mlirformat::{Def, Exec, SsaCfg};
 
@@ -135,7 +135,7 @@ fn extreme_result(rw: &Rewriter<'_, '_>, map: &AffineMap, operands: &[ValueId], 
 /// 换成只有第 `i` 个结果的 `affine.apply`
 fn replace_by_result(rw: &mut Rewriter<'_, '_>, op: OpId, map: &AffineMap, operands: &[ValueId], i: usize) -> bool {
     let one = AffineMap { dims: map.dims, syms: map.syms, results: vec![map.results[i].clone()] };
-    rw.replace_with(op, &affine::ApplyOp { map: Attribute::from(&one), map_operands: operands.to_vec(), result: mlircontext::Type::Index, ..Default::default() });
+    rw.replace_with(op, &affine::ApplyOp { map: Attribute::from(&one), map_operands: operands.to_vec(), result: Ty::INDEX, ..Default::default() });
     true
 }
 

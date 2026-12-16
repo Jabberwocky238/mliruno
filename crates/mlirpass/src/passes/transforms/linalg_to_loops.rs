@@ -12,7 +12,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, RegionId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, linalg, memref, scf};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -260,7 +260,7 @@ impl Lower<'_, '_, '_> {
             let renum: Vec<AffineExpr> = (0..m.dims).map(|d| AffineExpr::Dim(used.iter().position(|&u| u == d).unwrap_or(0) as u32)).collect();
             let map = AffineMap { dims: used.len() as u32, syms: 0, results: vec![e.replace(&renum, &[])] };
             let operands = used.iter().map(|&d| ivs[d as usize]).collect();
-            let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() };
+            let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() };
             let a = self.rw.create_at(&apply, at);
             out.push(self.rw.ssa().op(a).result(0));
         }
@@ -271,7 +271,8 @@ impl Lower<'_, '_, '_> {
         let elem = self.rw.ssa().value(buf).ty().element_type().owned();
         let o = if self.kind == LoopKind::Affine {
             let map = Attribute::from(&AffineMap::identity(indices.len() as u32));
-            self.rw.create_at(&affine::LoadOp { memref: buf, indices, map, result: elem, ..Default::default() }, at)
+            let result = self.rw.ssa().interners().legacy_ty(&elem);
+            self.rw.create_at(&affine::LoadOp { memref: buf, indices, map, result, ..Default::default() }, at)
         } else {
             self.rw.create_at(&memref::LoadOp { memref: buf, indices, result: elem, ..Default::default() }, at)
         };

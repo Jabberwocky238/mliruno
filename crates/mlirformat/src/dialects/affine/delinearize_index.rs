@@ -13,7 +13,7 @@ pub struct DelinearizeIndexOp {
     pub dynamic_basis: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_basis: Attribute<'static>,
-    pub multi_index: Vec<Type<'static>>,
+    pub multi_index: Vec<Ty>,
 }
 
 /// 第一个结果的类型

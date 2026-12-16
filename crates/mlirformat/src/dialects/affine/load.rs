@@ -11,7 +11,7 @@ pub struct LoadOp {
     pub indices: Vec<ValueId>,
     pub map: Attribute<'static>,
     #[dtype(el = memref)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for LoadOp {
@@ -22,7 +22,7 @@ impl<'a> IRParse<'a> for LoadOp {
         p.expect(":")?;
         let memref_ty = p.ty()?.into_static();
         p.typed(ssa, memref, memref_ty.clone());
-        let result = mlircontext::IntoStatic::into_static(memref_ty.element_type().clone());
+        let result = ssa.interners().legacy_ty(memref_ty.element_type());
         Ok(LoadOp { memref, indices, map, result, attrs })
     }
 }

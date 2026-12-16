@@ -2,7 +2,7 @@
 //! （`%m[%i + 1, symbol(%n)]`），读写见 [`syntax`]。注册哪些 op 由使用者负责：
 //! `AffineDialect::default()` 后逐个 `register_op`。
 
-use mlircontext::{AffineExpr, AffineMap, AffineSet, Attribute, Context, Dim, IntoStatic, RegionId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, AffineSet, Attribute, Context, Dim, IntoStatic, RegionId, Shaped, ShapedKind, Ty, Type, ValueId};
 
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 

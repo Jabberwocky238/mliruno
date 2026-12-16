@@ -21,7 +21,7 @@ pub struct ForOp {
     #[attr(int = "index")]
     pub step: Attribute<'static>,
     pub region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl ForOp {
@@ -56,7 +56,7 @@ impl<'a> IRParse<'a> for ForOp {
         if p.eat_kw("iter_args") {
             iters = crate::dialects::scf::assignments(p, ssa)?;
             p.expect("->")?;
-            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         if iters.len() != op.results.len() {
             return p.err("mismatch between the number of loop-carried values and results");
@@ -64,8 +64,9 @@ impl<'a> IRParse<'a> for ForOp {
         let mut args = vec![(iv, Type::Index, None)];
         for ((name, init), t) in iters.into_iter().zip(&op.results) {
             op.inits.push(init);
+            let t = ssa.interners().legacy_type(*t).clone();
             p.typed(ssa, init, t.clone());
-            args.push((name, t.clone(), None));
+            args.push((name, t, None));
         }
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "affine.yield");
@@ -86,7 +87,7 @@ impl IRPrint for ForOp {
         }
         out.push_str(&crate::dialects::scf::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.inits));
         if !self.inits.is_empty() {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out.push(' ');
         if self.inits.is_empty() {

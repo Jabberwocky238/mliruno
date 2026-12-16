@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::affine;
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -70,7 +70,7 @@ impl AffineLoopNormalize {
         nf.step = Attribute::of_int(1, Type::Index);
         ssa.op_mut(lp).update(&nf).expect("同名同形的 affine.for");
         let uses: Vec<(OpId, usize)> = ssa.value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-        let apply = affine::ApplyOp { map: Attribute::from(&old_iv), map_operands: old_iv_operands, result: Type::Index, ..Default::default() };
+        let apply = affine::ApplyOp { map: Attribute::from(&old_iv), map_operands: old_iv_operands, result: Ty::INDEX, ..Default::default() };
         let new_iv: ValueId = Build::new(ssa, cx.dialects()).value(&apply, At::Start(body));
         for (o, i) in uses {
             ssa.op_mut(o).set_operand(i, new_iv);
@@ -121,7 +121,7 @@ impl AffineLoopNormalize {
         let mut at = At::Start(body);
         for (iv, map, operands) in applies {
             let uses: Vec<(OpId, usize)> = ssa.value(iv).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() };
+            let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() };
             let v = Build::new(ssa, cx.dialects()).value(&apply, at);
             for (o, i) in uses {
                 ssa.op_mut(o).set_operand(i, v);

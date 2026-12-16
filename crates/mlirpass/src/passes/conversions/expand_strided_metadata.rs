@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, MemRefType, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, MemRefType, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -209,7 +209,7 @@ impl<'a> Ex<'_, '_, 'a> {
             Ok(r) => return r,
             Err(x) => x,
         };
-        let o = self.b.op(&affine::ApplyOp { map: Attribute::from(&map), map_operands: syms, result: Type::Index, ..Default::default() }, self.at);
+        let o = self.b.op(&affine::ApplyOp { map: Attribute::from(&map), map_operands: syms, result: Ty::INDEX, ..Default::default() }, self.at);
         self.made.push(o);
         Ofr::V(self.b.ssa.op(o).result(0))
     }

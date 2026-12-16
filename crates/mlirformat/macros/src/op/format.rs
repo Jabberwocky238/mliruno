@@ -1218,6 +1218,11 @@ impl Gen<'_> {
                     quote!(#me = (#x).as_tensor().cloned().map(::mliruno::context::IntoStatic::into_static).into_iter().collect();)
                 }
             }
+            // 映射函数收 `&[Type]`：存句柄的变长字段先取回类型
+            Infer::Map(x, fun) if x_handle(x) && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
+                let xa = self.at(x);
+                one(quote!(#fun(&#xa.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>())))
+            }
             Infer::Map(x, fun) => {
                 let x = x_ref(x);
                 one(quote!(#fun(#x)))

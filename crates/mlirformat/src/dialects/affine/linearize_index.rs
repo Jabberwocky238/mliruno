@@ -15,5 +15,5 @@ pub struct LinearizeIndexOp {
     /// MLIR 的 `UnitProp`：通用格式里为假时写 `disjoint = false`
     #[attr(default = "false")]
     pub disjoint: bool,
-    pub linear_index: Type<'static>,
+    pub linear_index: Ty,
 }

@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith};
 
 use super::{MapComposer, Ofr};
@@ -45,7 +45,7 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
     }
 
     fn create_apply(&mut self, map: AffineMap, operands: Vec<ValueId>) -> ValueId {
-        let o = self.rw.create(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() }, self.before);
+        let o = self.rw.create(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
     }
 
@@ -80,7 +80,7 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         {
             return Ofr::C(m);
         }
-        let o = self.rw.create(&affine::MaxOp { map: Attribute::from(&map), operands: values, result: Type::Index, ..Default::default() }, self.before);
+        let o = self.rw.create(&affine::MaxOp { map: Attribute::from(&map), operands: values, result: Ty::INDEX, ..Default::default() }, self.before);
         Ofr::V(self.rw.ssa().op(o).result(0))
     }
 

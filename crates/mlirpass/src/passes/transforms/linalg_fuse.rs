@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Const, Dim, MemRefType, Op as _, OpId, RegionId, ShapedType, TensorType, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Const, Dim, MemRefType, Op as _, OpId, RegionId, ShapedType, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, linalg, tensor};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -311,7 +311,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
             let Some(ix) = rw.ssa().op(o).get::<linalg::IndexOp>() else { continue };
             let Some(d) = ix.dim.as_i64() else { return false };
             let sub = AffineMap { dims: consumer_to_producer.dims, syms: consumer_to_producer.syms, results: vec![consumer_to_producer.results[d as usize].clone()] };
-            let ap = rw.create_at(&affine::ApplyOp { map: Attribute::from(&sub), map_operands: indices.clone(), result: Type::Index, ..Default::default() }, At::End(block));
+            let ap = rw.create_at(&affine::ApplyOp { map: Attribute::from(&sub), map_operands: indices.clone(), result: Ty::INDEX, ..Default::default() }, At::End(block));
             let (from, to) = (rw.ssa().op(o).result(0), rw.ssa().op(ap).result(0));
             map.map_value(from, to);
         }

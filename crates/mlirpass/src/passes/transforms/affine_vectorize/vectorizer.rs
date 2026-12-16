@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{affine, arith, ub, vector};
 use mlirformat::{Def, Mapping, SsaCfg};
 
@@ -163,7 +163,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             return false;
         }
         let map_operands = a.map_operands.iter().map(|&v| self.scalar(v)).collect();
-        let n = self.put_value(&affine::ApplyOp { map: a.map.clone(), map_operands, result: Type::Index, ..Default::default() });
+        let n = self.put_value(&affine::ApplyOp { map: a.map.clone(), map_operands, result: Ty::INDEX, ..Default::default() });
         self.val_scalar.insert(self.ssa().op(o).result(0), n);
         true
     }
@@ -247,7 +247,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let mut out = Vec::with_capacity(m.results.len());
         for r in &m.results {
             let single = AffineMap { dims: m.dims, syms: m.syms, results: vec![r.clone()] };
-            out.push(self.put_value(&affine::ApplyOp { map: Attribute::from(&single), map_operands: ops.clone(), result: Type::Index, ..Default::default() }));
+            out.push(self.put_value(&affine::ApplyOp { map: Attribute::from(&single), map_operands: ops.clone(), result: Ty::INDEX, ..Default::default() }));
         }
         Some(out)
     }
@@ -423,7 +423,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             lower_bound_map: f.lower_bound_map.clone(),
             upper_bound_map: f.upper_bound_map.clone(),
             step: Attribute::of_int(new_step as i128, Type::Index),
-            results: types.clone(),
+            results: types.iter().map(|t| self.ssa().interners().legacy_ty(t)).collect(),
             ..Default::default()
         });
         let r = self.ssa().op(n).region(0);
@@ -483,7 +483,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             (AffineMap { dims: nd + 1, syms: ub.syms, results: vec![e.simplify(nd + 1, ub.syms)] }, ops)
         } else {
             let top = ub_ops.iter().all(|&v| self.top_level(v));
-            let m = self.put_value(&affine::MinOp { map: f.upper_bound_map.clone(), operands: ub_ops, result: Type::Index, ..Default::default() });
+            let m = self.put_value(&affine::MinOp { map: f.upper_bound_map.clone(), operands: ub_ops, result: Ty::INDEX, ..Default::default() });
             // 同上游 canonicalize：`affine.min` 的操作数都是合法符号时它的结果也是，提为符号
             if top {
                 (AffineMap { dims: 1, syms: 1, results: vec![AffineExpr::Sym(0).sub(AffineExpr::Dim(0)).simplify(1, 1)] }, vec![iv, m])
@@ -491,7 +491,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 (AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0).sub(AffineExpr::Dim(1))] }, vec![m, iv])
             }
         };
-        let left = self.put_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() });
+        let left = self.put_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() });
         let mty = Type::vector(self.sizes, &[], Type::I1);
         let mask = self.put_value(&vector::CreateMaskOp { mask_dim_sizes: vec![left], result: mty, ..Default::default() });
         self.masks.insert(n, mask);

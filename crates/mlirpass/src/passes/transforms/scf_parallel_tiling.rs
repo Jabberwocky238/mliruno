@@ -14,7 +14,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -153,7 +153,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
             need_check = true;
             continue;
         }
-        bounds.push(value(rw, &affine::MinOp { map: Attribute::from(&min_map), operands: vec![new_steps[i], ub, outer_ivs[i]], result: Type::Index, ..Default::default() }, at));
+        bounds.push(value(rw, &affine::MinOp { map: Attribute::from(&min_map), operands: vec![new_steps[i], ub, outer_ivs[i]], result: Ty::INDEX, ..Default::default() }, at));
     }
     let inner = rw.create_at(&scf::ParallelOp { lower_bound: vec![zero; n], upper_bound: bounds, step: x.step.clone(), ..Default::default() }, at);
     let inner_r = rw.ssa().op(inner).regions()[0];

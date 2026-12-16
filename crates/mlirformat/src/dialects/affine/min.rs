@@ -10,14 +10,14 @@ pub struct MinOp {
     #[dtype(is = index)]
     pub operands: Vec<ValueId>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for MinOp {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (map, operands) = read_mapped(p, ssa, false)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-        Ok(MinOp { map, operands, result: Type::Index, attrs })
+        Ok(MinOp { map, operands, result: Ty::INDEX, attrs })
     }
 }
 

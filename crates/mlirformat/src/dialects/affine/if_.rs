@@ -13,7 +13,7 @@ pub struct IfOp {
     pub then_region: RegionId,
     #[name = "elseRegion"]
     pub else_region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for IfOp {
@@ -27,7 +27,7 @@ impl<'a> IRParse<'a> for IfOp {
             return p.err("affine.if: operand count and integer set dim / symbol count must match");
         }
         if p.eat("->") {
-            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         op.then_region = p.region(ctx, ssa)?;
         p.close_region(ssa, op.then_region, "affine.yield");
@@ -45,7 +45,7 @@ impl<'a> IRParse<'a> for IfOp {
 impl IRPrint for IfOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let dims = AffineSet::try_from(&self.condition).map_or(0, |s| s.dims as usize);
-        let mut out = format!(" {}{}{} ", self.condition, show_call(p, &self.operands, dims), show_arrow(&self.results));
+        let mut out = format!(" {}{}{} ", self.condition, show_call(p, &self.operands, dims), show_arrow(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>()));
         let region = |r| if self.results.is_empty() { p.region_eliding(ctx, ssa, r, false, "affine.yield") } else { p.region(ctx, ssa, r, false) };
         out.push_str(&region(self.then_region));
         if !ssa.region(self.else_region).blocks().is_empty() {

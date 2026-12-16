@@ -11,14 +11,14 @@ pub struct ApplyOp {
     #[dtype(is = index)]
     pub map_operands: Vec<ValueId>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for ApplyOp {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let (map, map_operands) = read_mapped(p, ssa, true)?;
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-        Ok(ApplyOp { map, map_operands, result: Type::Index, attrs })
+        Ok(ApplyOp { map, map_operands, result: Ty::INDEX, attrs })
     }
 }
 
