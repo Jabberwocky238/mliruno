@@ -58,7 +58,7 @@ impl ArithExpand {
         if ILLEGAL.contains(&name) {
             return true;
         }
-        let elem = |v: ValueId| float_kind(ssa.value(v).ty());
+        let elem = |v: ValueId| ssa.value(v).ty().elem_float_kind();
         let (inp, out) = match (o.operands().first(), o.results().first()) {
             (Some(&i), Some(&r)) => (elem(i), elem(r)),
             _ => return false,
@@ -225,13 +225,6 @@ impl B<'_, '_, '_> {
     fn done(self, with: ValueId) -> bool {
         self.rw.replace(self.at, &[with]);
         true
-    }
-}
-
-fn float_kind(t: &Type<'_>) -> Option<FloatKind> {
-    match t.element_type() {
-        Type::Float(k) => Some(*k),
-        _ => None,
     }
 }
 
@@ -431,7 +424,7 @@ impl<'a> Rule<'a> for ExtFExpand {
     fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let in_ty = b.ty(r.input);
-        let (Some(ik), Some(ok)) = (float_kind(&in_ty), float_kind(&r.out)) else { return false };
+        let (Some(ik), Some(ok)) = (in_ty.elem_float_kind(), r.out.elem_float_kind()) else { return false };
         if self.0.bf16 && ik == FloatKind::BF16 && ok == FloatKind::F32 {
             let i16 = b.like(&in_ty, Type::int(16));
             let i32 = b.like(&in_ty, Type::int(32));
@@ -514,7 +507,7 @@ impl<'a> Rule<'a> for TruncFExpand {
     fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let in_ty = b.ty(r.input);
-        let (Some(ik), Some(ok)) = (float_kind(&in_ty), float_kind(&r.out)) else { return false };
+        let (Some(ik), Some(ok)) = (in_ty.elem_float_kind(), r.out.elem_float_kind()) else { return false };
         if self.0.bf16 && ik == FloatKind::F32 && ok == FloatKind::BF16 && r.roundingmode.is_none() {
             let i16 = b.like(&in_ty, Type::int(16));
             let i32 = b.like(&in_ty, Type::int(32));
@@ -619,7 +612,7 @@ impl<'a> Rule<'a> for TruncFExpand {
 /// 缩放因子位宽 ≥ 16 时先截成 f8E8M0FNU；之后必须是 f8E8M0FNU
 fn scale_to_e8m0(b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: &Option<Attribute<'static>>) -> Option<ValueId> {
     let ty = b.ty(scale);
-    let k = float_kind(&ty)?;
+    let k = ty.elem_float_kind()?;
     if k.bits() >= 16 {
         let t = b.like(&ty, Type::Float(FloatKind::F8E8M0FNU));
         return Some(b.truncf(t, scale, None, fastmath.clone()));
@@ -652,7 +645,7 @@ impl<'a> Rule<'a> for ScalingExtFExpand {
     fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let scale_ty = b.ty(r.scale);
-        if float_kind(&scale_ty).is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
+        if scale_ty.elem_float_kind().is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
             return false;
         }
         let Some(scale) = scale_to_e8m0(&mut b, r.scale, &r.fastmath) else { return false };
@@ -672,7 +665,7 @@ impl<'a> Rule<'a> for ScalingTruncFExpand {
     fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let scale_ty = b.ty(r.scale);
-        if float_kind(&scale_ty).is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
+        if scale_ty.elem_float_kind().is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
             return false;
         }
         let Some(scale) = scale_to_e8m0(&mut b, r.scale, &r.fastmath) else { return false };
@@ -707,7 +700,7 @@ impl<'a> Rule<'a> for FlushDenormalsExpand {
     fn rewrite(&self, r: &arith::FlushDenormals, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let ty = b.ty(r.operand);
-        let Some((total, man)) = float_kind(&ty).and_then(ieee_like) else { return false };
+        let Some((total, man)) = ty.elem_float_kind().and_then(ieee_like) else { return false };
         let exp = total - 1 - man;
         let int_ty = b.like(&ty, Type::int(total));
         let bits = b.bitcast(int_ty.clone(), r.operand);

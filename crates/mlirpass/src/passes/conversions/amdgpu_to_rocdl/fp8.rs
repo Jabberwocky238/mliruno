@@ -34,13 +34,6 @@ fn has_fp8(c: Chipset) -> bool {
     c == GFX942 || ocp_fp8(c)
 }
 
-fn float_kind(t: &Type<'_>) -> Option<FloatKind> {
-    match t.element_type() {
-        Type::Float(k) => Some(*k),
-        _ => None,
-    }
-}
-
 /// `_bf8` 指令对应的 E5M2 变体（MLIR `typeIsExpectedBf8ForChipset`）
 fn is_bf8(c: Chipset, k: FloatKind) -> bool {
     (c == GFX942 && k == FloatKind::F8E5M2FNUZ) || (ocp_fp8(c) && k == FloatKind::F8E5M2)
@@ -102,7 +95,7 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let Some(k) = float_kind(&st) else { return false };
+        let Some(k) = st.elem_float_kind() else { return false };
         let (bf8, fp8) = (is_bf8(self.1, k), is_fp8(self.1, k));
         if !bf8 && !fp8 {
             return false;
@@ -136,7 +129,7 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         if !has_fp8(self.1) {
             return false;
         }
-        let Some(k) = float_kind(&r.res) else { return false };
+        let Some(k) = r.res.elem_float_kind() else { return false };
         let (bf8, fp8) = (is_bf8(self.1, k), is_fp8(self.1, k));
         if !bf8 && !fp8 {
             return false;
@@ -170,7 +163,7 @@ impl<'a> Rule<'a> for PackedStochRoundFp8 {
         if !has_fp8(self.1) {
             return false;
         }
-        let Some(k) = float_kind(&r.res) else { return false };
+        let Some(k) = r.res.elem_float_kind() else { return false };
         let (bf8, fp8) = (is_bf8(self.1, k), is_fp8(self.1, k));
         if !bf8 && !fp8 {
             return false;
@@ -197,7 +190,7 @@ enum Wide {
 }
 
 fn wide(t: &Type<'_>) -> Option<Wide> {
-    match float_kind(t)? {
+    match t.elem_float_kind()? {
         FloatKind::F32 => Some(Wide::F32),
         FloatKind::F16 => Some(Wide::F16),
         FloatKind::BF16 => Some(Wide::Bf16),
@@ -216,7 +209,7 @@ impl<'a> Rule<'a> for ScaledExtPacked {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let (Some(k), Some(w)) = (float_kind(&st), wide(&r.res)) else { return false };
+        let (Some(k), Some(w)) = (st.elem_float_kind(), wide(&r.res)) else { return false };
         let packed = match k {
             FloatKind::F8E5M2 | FloatKind::F8E4M3FN => Type::vector(&[4], &[], int(8)),
             FloatKind::F4E2M1FN => Type::vector(&[8], &[], int(4)),
@@ -258,7 +251,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let (Some(k), Some(w)) = (float_kind(&r.res), wide(&st)) else { return false };
+        let (Some(k), Some(w)) = (r.res.elem_float_kind(), wide(&st)) else { return false };
         if !matches!(k, FloatKind::F8E5M2 | FloatKind::F8E4M3FN | FloatKind::F4E2M1FN) {
             return false;
         }
@@ -321,7 +314,7 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
             return false;
         }
         let st = rw.ty_of(r.source);
-        let (Some(k), Some(w)) = (float_kind(&st), wide(&r.res)) else { return false };
+        let (Some(k), Some(w)) = (st.elem_float_kind(), wide(&r.res)) else { return false };
         let (packed, bits) = match k {
             FloatKind::F4E2M1FN => (I32, 4),
             FloatKind::F8E4M3FN | FloatKind::F8E5M2 => (Type::vector(&[2], &[], I32), 8),

@@ -112,6 +112,14 @@ impl<'a> Type<'a> {
         self.element_type().int_width().map(|(w, _)| w)
     }
 
+    /// 元素类型（标量为自身）是浮点时的种类
+    pub fn elem_float_kind(&self) -> Option<FloatKind> {
+        match self.element_type() {
+            Type::Float(k) => Some(*k),
+            _ => None,
+        }
+    }
+
     /// 标量整数类型（1..=64 位，不含 `index`）的位宽；llvm 层 pass 按 `u64` 算常量时用
     pub fn scalar_int_width(&self) -> Option<u32> {
         match self {

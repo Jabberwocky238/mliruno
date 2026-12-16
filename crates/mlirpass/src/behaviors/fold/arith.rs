@@ -168,9 +168,7 @@ fn floats(f: impl Fn(ApFloat, ApFloat) -> Option<ApFloat>) -> impl Fn(Scalar, Sc
 }
 
 pub(super) fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
-    match ty.element_type() {
-        Type::Float(k) if ApFloat::supported(*k) => Some(*k),
-        _ => None}
+    ty.elem_float_kind().filter(|k| ApFloat::supported(*k))
 }
 
 /// `v` 由 op `T` 定义时取出它

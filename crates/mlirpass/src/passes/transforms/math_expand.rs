@@ -134,13 +134,6 @@ fn float_layout(k: FloatKind) -> Option<(u32, u32, i64, bool)> {
     })
 }
 
-fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
-    match ty.element_type() {
-        Type::Float(k) => Some(*k),
-        _ => None,
-    }
-}
-
 /// 在被展开的 op 之前建 op
 struct Emit<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
@@ -187,7 +180,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     fn fconst(&mut self, ty: &Type<'static>, x: f64, shape_ref: Option<ValueId>) -> ValueId {
-        let k = float_kind(ty).expect("浮点类型");
+        let k = ty.elem_float_kind().expect("浮点类型");
         self.fconst_ap(ty, ApFloat::from_f64(k, x).expect("支持的浮点格式"), shape_ref)
     }
 
@@ -507,7 +500,7 @@ impl<'a> Rule<'a> for Ceil {
         if unranked(&ty) {
             return false;
         }
-        let Some((width, mant, bias, nan_neg_zero)) = float_kind(&ty).and_then(float_layout) else { return false };
+        let Some((width, mant, bias, nan_neg_zero)) = ty.elem_float_kind().and_then(float_layout) else { return false };
         let ity = ty.with_element(Type::int(width));
         let bits = e.bitcast(x, ity.clone());
         let mask = e.iconst(&ity, ((1u64 << (width - 1)) - 1) as i64, Some(x));
@@ -550,7 +543,7 @@ impl<'a> Rule<'a> for FPowI {
         if dynamic(&ty) {
             return false;
         }
-        let Some(k) = float_kind(&ty) else { return false };
+        let Some(k) = ty.elem_float_kind() else { return false };
         let n = n.signed();
         let mut abs = n.unsigned_abs();
         let one = e.fconst(&ty, 1.0, None);
@@ -672,7 +665,7 @@ impl<'a> Rule<'a> for Round {
         let x = r.operand;
         let mut e = Emit::new(rw, op);
         let ty = e.ty(x);
-        if unranked(&ty) || float_kind(&ty) != Some(FloatKind::F32) {
+        if unranked(&ty) || ty.elem_float_kind() != Some(FloatKind::F32) {
             return false;
         }
         let i32t = ty.with_element(Type::int(32));
@@ -746,7 +739,7 @@ impl<'a> Rule<'a> for RoundEven {
         if unranked(&ty) {
             return false;
         }
-        let Some((width, mant, _, _)) = float_kind(&ty).and_then(float_layout) else { return false };
+        let Some((width, mant, _, _)) = ty.elem_float_kind().and_then(float_layout) else { return false };
         if mant == 0 {
             return false;
         }
@@ -820,7 +813,7 @@ impl<'a> Rule<'a> for Rsqrt {
         let x = r.operand;
         let mut e = Emit::new(rw, op);
         let ty = e.ty(x);
-        if unranked(&ty) || float_kind(&ty).is_none() {
+        if unranked(&ty) || ty.elem_float_kind().is_none() {
             return false;
         }
         let one = e.fconst(&ty, 1.0, Some(x));
