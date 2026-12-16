@@ -140,8 +140,11 @@ pub trait MemAccess {
     /// `traits(..)` 里声明的访存项（`#[mlir::op]` 按声明生成的数据，槽位下标指 [`Op::SLOTS`](mlircontext::Op::SLOTS)）；
     /// 非空时由 [`MemItem::accesses`] 照它直接从 op 读出访存，不走 [`Self::mem_access`]
     const ITEMS: &'static [MemItem] = &[];
-    /// 手写访存（`CustomMemAccess`）的钩子：手写了 [`Self::mem_access`] 的 op 写 `Some(Self::mem_access)`；
-    /// `None` 的 op 注册表不实例化包装
+    /// 手写访存（`CustomMemAccess`）的钩子：手写了 [`Self::mem_access`] 的 op 必须同时写 `Some(Self::mem_access)`；
+    /// `None` 的 op 注册表不实例化包装，也就不会调到手写的 `mem_access`。**忘了写不报错**，访存悄悄变成"未声明"
+    /// （别名分析按什么都可能读写处理）。`#[mlir::op]` 里声明了 `CustomMemAccess` 的，宏在编译期断言它为 `Some`；
+    /// 不经宏、整个手写的 op（riscv / x86 的指令等）要自己记得写。
+    /// 声明项（[`Self::ITEMS`]）优先于它：两者都有时只用声明项
     const ACCESS: Option<MemAccessFn<Self>> = None;
 
     /// 手写的访存（`CustomMemAccess`）：声明了访存事实时为 `Some`（`self` 的全部访存）；没声明为 `None`

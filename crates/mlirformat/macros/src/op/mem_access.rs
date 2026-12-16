@@ -19,7 +19,13 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     let ident = &s.ident;
     let mem = items.iter().filter(|(c, _, _)| NAMES.iter().any(|n| c == n));
     if mem.clone().any(|(c, _, _)| c == "CustomMemAccess") {
-        return Ok(quote!());
+        // 手写的 `impl MemAccess` 忘了挂钩子时访存会悄悄变成"未声明"（别名分析按什么都可能读写处理）：编译期就拦下
+        return Ok(quote! {
+            const _: () = ::core::assert!(
+                <#ident as ::mliruno::format::MemAccess>::ACCESS.is_some(),
+                "CustomMemAccess：手写的 impl MemAccess 要写 const ACCESS: Option<MemAccessFn<Self>> = Some(Self::mem_access)"
+            );
+        });
     }
     let mut out = Vec::new();
     for (c, _, fs) in mem {
