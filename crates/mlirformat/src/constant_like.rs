@@ -48,7 +48,10 @@ impl ConstQuery for SsaCfg<'_> {
     }
 
     fn const_int(&self, v: ValueId) -> Option<ApInt> {
-        self.const_attr(v)?.int_at(self.value(v).ty())
+        match const_attr_ref(self, v) {
+            Some(a) => a.int_at(self.value(v).ty()),
+            None => self.const_attr(v)?.int_at(self.value(v).ty()),
+        }
     }
 
     fn const_u64(&self, v: ValueId) -> Option<u64> {
@@ -59,7 +62,10 @@ impl ConstQuery for SsaCfg<'_> {
     }
 
     fn const_splat(&self, v: ValueId) -> Option<Scalar> {
-        let k = Const::try_from(&self.const_attr(v)?).ok()?;
+        let k = match const_attr_ref(self, v) {
+            Some(a) => Const::try_from(a).ok()?,
+            None => Const::try_from(&self.const_attr(v)?).ok()?,
+        };
         let first = *k.values.first()?;
         k.values.iter().all(|x| *x == first).then_some(first)
     }
@@ -72,3 +78,15 @@ impl ConstQuery for SsaCfg<'_> {
     }
 }
 
+/// 四种常量 op（`arith.constant`、`llvm.mlir.constant`、`index.constant`、`index.bool.constant`）的值属性，直接从 op 上借用：
+/// 只按名字认 op（`is`），不经 `get` 建结构体、不克隆属性。别的（`x86.imm` 等）为 `None`，由调用方退回 [`ConstQuery::const_attr`]。
+/// 编译速度：`const_int` / `const_splat` 原来每次都 `get` 出整个常量结构体（克隆值属性）再克隆一遍，只为读一个整数（统筹采样：
+/// regex_lite release instcombine 里 ConstQuery::const_int / const_attr 累计 6.8%，经 from_attr 克隆 Attribute 约 3%）
+fn const_attr_ref<'s, 'a>(ssa: &'s SsaCfg<'a>, v: ValueId) -> Option<&'s Attribute<'a>> {
+    let op = ssa.op(ssa.value(v).defining_op()?);
+    if !(op.is::<arith::Constant>() || op.is::<llvm::ConstantOp>() || op.is::<index::ConstantOp>() || op.is::<index::BoolConstantOp>()) {
+        return None;
+    }
+    let d = op.data();
+    d.prop("value").or_else(|| d.attr("value"))?.value.as_ref()
+}
