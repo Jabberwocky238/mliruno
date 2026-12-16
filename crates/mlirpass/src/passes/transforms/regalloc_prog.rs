@@ -221,17 +221,91 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
     // 定义它的寄存器——入口那段就待在传进来的寄存器里、直接从那里存栈 / 用，不先搬（同 LLVM：greedy 拆段后各段按段内的
     // 拷贝取提示，入口段留在 x2）。原来按次数投票，几处调用的实参寄存器压过入口那一次，整个值偏好 x0：regex
     // epsilon_closure 入口 7 个形参每次调用都 `add x0, x2, #0` 一类地搬（cg-r19 约 26M 条搬运，LLVM 入口只有 1 条）
+    // 值活过调用、提示的寄存器又被调用破坏时不给提示（同 LLVM greedy：提示寄存器跨调用要付 CSR 代价时不采纳），
+    // 让分配器直接挑被调用者保存的：regex epsilon_closure 里环不变的 `lsl x, x2, #3` 只拷进 memcpy 的长度实参 x2 一次，
+    // 提示 x2，值落在调用者保存的寄存器，每次过调用 `add x27, x18` 倒出去再倒回来（cg-r21 两条各约 4M）
+    let across = live_across_call(ssa, region, isa);
+    let clobbered = regs.clobbered_by_call();
     votes
         .into_iter()
         .filter_map(|(v, l)| {
-            if to_fixed.get(&v).copied().unwrap_or(0) >= 2
+            let pick = if to_fixed.get(&v).copied().unwrap_or(0) >= 2
                 && let Some(&d) = from_def.get(&v)
             {
-                return Some((v, d));
-            }
-            Some((v, l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0))
+                d
+            } else {
+                l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0
+            };
+            (!(clobbered.contains(pick) && across.contains(&v))).then_some((v, pick))
         })
         .collect()
+}
+
+/// 活过某次调用的虚拟寄存器值（调用之后还要用、不是调用自己的结果）：按块做 SSA 值的后向活跃性（终结符的 operand 含传给
+/// 后继的实参，块参数是块入口的定义），再在各块里从块末往回走到每个调用
+fn live_across_call<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I) -> BTreeSet<ValueId> {
+    let roles = isa.roles();
+    let blocks = ssa.region(region).blocks().to_vec();
+    let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+    let virt = |v: ValueId| isa.reg_of(ssa.value(v).ty()).is_some_and(|(_, n)| n.is_none());
+    let succs: Vec<Vec<usize>> = blocks
+        .iter()
+        .map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
+        .collect();
+    // 块内：向上暴露的使用、定义
+    let mut gen_: Vec<BTreeSet<ValueId>> = Vec::with_capacity(blocks.len());
+    let mut kill: Vec<BTreeSet<ValueId>> = Vec::with_capacity(blocks.len());
+    for &b in &blocks {
+        let (mut g, mut k) = (BTreeSet::new(), BTreeSet::new());
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for &o in ops.iter().rev() {
+            for &r in ssa.op(o).results() {
+                g.remove(&r);
+                k.insert(r);
+            }
+            g.extend(ssa.op(o).operands().iter().copied().filter(|&v| virt(v)));
+        }
+        for &a in ssa.block(b).args() {
+            g.remove(&a);
+            k.insert(a);
+        }
+        gen_.push(g);
+        kill.push(k);
+    }
+    let mut live_in: Vec<BTreeSet<ValueId>> = gen_.clone();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for i in (0..blocks.len()).rev() {
+            let mut add: Vec<ValueId> = Vec::new();
+            for &s in &succs[i] {
+                for &v in &live_in[s] {
+                    if !kill[i].contains(&v) && !live_in[i].contains(&v) {
+                        add.push(v);
+                    }
+                }
+            }
+            if !add.is_empty() {
+                live_in[i].extend(add);
+                changed = true;
+            }
+        }
+    }
+    let mut across = BTreeSet::new();
+    for (i, &b) in blocks.iter().enumerate() {
+        let mut live: BTreeSet<ValueId> = succs[i].iter().flat_map(|&s| live_in[s].iter().copied()).collect();
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for &o in ops.iter().rev() {
+            for r in ssa.op(o).results() {
+                live.remove(r);
+            }
+            if roles.is_call(ssa, o) {
+                across.extend(live.iter().copied());
+            }
+            live.extend(ssa.op(o).operands().iter().copied().filter(|&v| virt(v)));
+        }
+    }
+    across
 }
 
 /// 交给 unoalloc 的函数
