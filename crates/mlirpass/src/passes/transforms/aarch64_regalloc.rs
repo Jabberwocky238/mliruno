@@ -1442,19 +1442,19 @@ impl Isa for Aarch64 {
         cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false });
     }
 
-    /// 浮点 / SIMD 寄存器一律按 128 位写满 16 字节的槽：写 `b` / `h` / `s` / `d` 的指令都把寄存器其余位清零，
-    /// 写满不改值；共用这个槽的块参数可能是 `q`，按 128 位读回（op_add64 的向量累加器：初值 `d`，只写 8 字节时高半是栈上的旧值）
+    /// 溢出一律写满槽：浮点 / SIMD 按 128 位写 16 字节，通用寄存器按 64 位写 8 字节。写 `w` / `b` / `h` / `s` / `d` 的
+    /// 指令都把寄存器其余位清零，写满不改值；共用这个槽的值可能更宽，按宽的读回（op_add64 的向量累加器：初值 `d`、块参数 `q`；
+    /// BTreeMap::insert 的搜索下标：块参数 64 位，"没找到"那条边传的是 `ldrh` 出来的 32 位节点长度，只写 4 字节时
+    /// `ldr x` 读回的高半截是栈上的旧值，当下标写到野地址）
     fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        if Fpr::try_from(cx.ssa.value(v).ty()).is_err() {
-            return self.store(cx, c, v, base, off);
-        }
-        let (base, off) = self.addr(cx, c, base, off, 16);
-        cx.put(c, &aarch64::Str { data: v, kind: DataKind::Fp(FpSize::Q), rn: base, offset: Lo12::Imm(off), unscaled: false });
+        let (kind, size) = if Fpr::try_from(cx.ssa.value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
+        let (base, off) = self.addr(cx, c, base, off, size);
+        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false });
     }
 
     /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
     fn reg_bytes(&self, t: &Type<'_>) -> u32 {
-        // 通用寄存器一律当 8：溢出按值本身的宽度写（str w 只写 4 字节），读回不能按别的值放宽（读回取头一个，同 0c44ad6cd 之前）
+        // 通用寄存器一律当 8（溢出写满 8 字节，读 `w` / `x` 都对；读回取头一个）
         match (Gpr::try_from(t), Fpr::try_from(t)) {
             (Ok(_), _) => 8,
             (_, Ok(f)) => match f.size {

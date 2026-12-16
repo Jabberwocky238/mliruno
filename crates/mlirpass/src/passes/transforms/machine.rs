@@ -554,7 +554,8 @@ pub(super) fn forward_slot_reloads(
             let slot = slot_of(ssa, o);
             if let Some((k, true)) = slot {
                 let r = ssa.op(o).result(0);
-                if let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && same_kind(ssa.value(v).ty(), ssa.value(r).ty()) && reg(ssa, v).is_some_and(|p| Some(p.0) == reg(ssa, r).map(|q| q.0))) {
+                // 同基址同偏移、写的不比读的窄（小端：读低几个字节就是同种寄存器里的值；溢出写满槽，见 `Isa::spill`）
+                if let Some(&(_, v)) = st.iter().find(|&&(x, v)| x.0 == k.0 && x.1 == k.1 && x.2 >= k.2 && same_kind(ssa.value(v).ty(), ssa.value(r).ty()) && reg(ssa, v).is_some_and(|p| Some(p.0) == reg(ssa, r).map(|q| q.0))) {
                     hits.push((o, v));
                 }
             }
