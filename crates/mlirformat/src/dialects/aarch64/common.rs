@@ -19,17 +19,6 @@ pub(super) fn flag_attr(op: &Operation<'_>, name: &str) -> Result<bool, ()> {
     }
 }
 
-/// 整数属性
-pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
-    NamedAttr {
-        name: Str::from(name),
-        value: Some(Attribute::Int {
-            lit: Str::from(format!("{v}")),
-            ty: None,
-        }),
-    }
-}
-
 /// 开关属性（只在为真时写）
 pub(super) fn flag<'a>(name: &'static str) -> NamedAttr<'a> {
     NamedAttr { name: Str::from(name), value: None }

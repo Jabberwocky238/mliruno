@@ -12,9 +12,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Type, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -55,7 +55,7 @@ impl<'a> Op<'a> for Extr {
 
     fn state(&self) -> OperationState<'a> {
         OperationState {
-            attrs: vec![int("lsb", self.lsb.into())],
+            attrs: vec![NamedAttr::int("lsb", self.lsb.into())],
             ..OperationState::default()
         }
         .operand(self.rn)

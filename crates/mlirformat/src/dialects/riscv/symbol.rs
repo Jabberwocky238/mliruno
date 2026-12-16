@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str, ValueId};
 
-use super::common::{IrRef, asm_int, int};
+use super::common::{IrRef, asm_int};
 use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S};
 use crate::{AsmCursor, AsmPrinter, Cursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
@@ -42,7 +42,7 @@ impl Symbol {
     pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
         let mut a = alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())])) }];
         if self.addend != 0 {
-            a.push(int("addend", self.addend));
+            a.push(NamedAttr::int("addend", self.addend));
         }
         a
     }
@@ -150,7 +150,7 @@ impl Lo12 {
     /// 属性：数为 `<imm_name> = v`，符号为 `symbol` / `addend`，`%pcrel_lo` 没有（是 operand）
     pub(super) fn attrs<'a>(&self, imm_name: &'static str) -> Vec<NamedAttr<'a>> {
         match self {
-            Self::Imm(v) => alloc::vec![int(imm_name, *v)],
+            Self::Imm(v) => alloc::vec![NamedAttr::int(imm_name, *v)],
             Self::Symbol(s) => s.attrs(),
             Self::PcrelLo(_) => Vec::new(),
         }
@@ -301,7 +301,7 @@ impl PcRel {
     pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
         match self {
             Self::Symbol(s) => s.attrs(),
-            Self::Offset(o) => alloc::vec![int("offset", *o)],
+            Self::Offset(o) => alloc::vec![NamedAttr::int("offset", *o)],
         }
     }
 

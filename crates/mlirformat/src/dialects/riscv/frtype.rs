@@ -19,9 +19,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, ValueId};
+use mlircontext::{Interners, Operation, OperationState, ValueId, NamedAttr};
 
-use super::common::{IrParts, int, ir_parse, ir_print, reg_name, reg_of, reg_phys, reg_result};
+use super::common::{IrParts, ir_parse, ir_print, reg_name, reg_of, reg_phys, reg_result};
 use super::reg::{Fpr, Gpr, Reg};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -91,7 +91,7 @@ impl Form {
         if let Some(d) = self.rm
             && f.rm != d
         {
-            s.attrs.push(int("rm", i64::from(f.rm)));
+            s.attrs.push(NamedAttr::int("rm", i64::from(f.rm)));
         }
         s.result(f.rd.ty())
     }

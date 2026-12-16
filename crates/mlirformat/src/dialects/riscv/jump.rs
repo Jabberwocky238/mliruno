@@ -23,9 +23,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Interners, Operation, OperationState, Part, ValueId};
+use mlircontext::{BlockId, Interners, Operation, OperationState, Part, ValueId, NamedAttr};
 
-use super::common::{asm_gpr, gpr_of, int, name, phys, rs1_of, rs2_of};
+use super::common::{asm_gpr, gpr_of, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
 use super::reg::Gpr;
 use super::rvc::{self, L_B, L_J};
@@ -131,7 +131,7 @@ impl Form {
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let mut s = OperationState::default();
         if self.conditional() {
-            s = OperationState { attrs: vec![int("cond", f.cond.into())], ..s }.operand(f.rs1);
+            s = OperationState { attrs: vec![NamedAttr::int("cond", f.cond.into())], ..s }.operand(f.rs1);
         }
         if self.srcs() == 2 {
             s = s.operand(f.rs2);

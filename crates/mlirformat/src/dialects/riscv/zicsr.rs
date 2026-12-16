@@ -23,9 +23,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::csr::Csr;
 use super::reg::{Frm, Gpr};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -106,9 +106,9 @@ impl Form {
     }
 
     fn attrs<'a>(&self, f: &Fields) -> Vec<mlircontext::NamedAttr<'a>> {
-        let mut v = alloc::vec![int("csr", i64::from(f.csr.0))];
+        let mut v = alloc::vec![NamedAttr::int("csr", i64::from(f.csr.0))];
         if self.imm() {
-            v.push(int("uimm", i64::from(f.uimm)));
+            v.push(NamedAttr::int("uimm", i64::from(f.uimm)));
         }
         v
     }

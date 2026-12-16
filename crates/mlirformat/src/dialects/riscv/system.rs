@@ -14,9 +14,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState};
+use mlircontext::{Interners, Operation, OperationState, NamedAttr};
 
-use super::common::{IrParts, int, ir_parse, ir_print};
+use super::common::{IrParts, ir_parse, ir_print};
 use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
@@ -82,7 +82,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let attrs = if self.fence { alloc::vec![int("pred", f.pred.into()), int("succ", f.succ.into())] } else { Vec::new() };
+        let attrs = if self.fence { alloc::vec![NamedAttr::int("pred", f.pred.into()), NamedAttr::int("succ", f.succ.into())] } else { Vec::new() };
         OperationState { attrs, ..OperationState::default() }
     }
 

@@ -12,10 +12,10 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Interners, Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type, NamedAttr};
 
 use super::branch::{LD_LO19, decode_offset, encode_offset};
-use super::common::{asm_gpr, int, name, phys};
+use super::common::{asm_gpr, name, phys};
 use super::prefetch::{asm_prfop, prfop_name};
 use super::reg::{Gpr, R31};
 use super::symbol::PcRel;
@@ -80,7 +80,7 @@ impl Form {
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let mut attrs = f.target.attrs();
         if self.kind == Kind::Prfm {
-            attrs.push(int("prfop", f.prfop.into()));
+            attrs.push(NamedAttr::int("prfop", f.prfop.into()));
             OperationState { attrs, ..OperationState::default() }
         } else {
             OperationState { attrs, ..OperationState::default() }.result(f.rt.into())

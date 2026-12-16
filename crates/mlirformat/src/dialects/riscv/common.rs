@@ -4,22 +4,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Interners, NamedAttr, Str, Ty, Type, ValueId};
+use mlircontext::{Interners, Ty, Type, ValueId};
 
 use super::reg::{Gpr, Reg};
 use super::symbol::Symbol;
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
-
-/// 整数属性
-pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
-    NamedAttr {
-        name: Str::from(name),
-        value: Some(Attribute::Int {
-            lit: Str::from(format!("{v}")),
-            ty: None,
-        }),
-    }
-}
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {

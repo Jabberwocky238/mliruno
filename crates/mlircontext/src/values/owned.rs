@@ -321,6 +321,12 @@ impl<'a> Attribute<'a> {
 }
 
 impl<'a> NamedAttr<'a> {
+    /// 不带类型的整数属性 `name = v`（机器方言 op 的立即数字段这样写）
+    #[inline]
+    pub fn int(name: &'a str, v: i64) -> NamedAttr<'a> {
+        NamedAttr { name: Str::Borrowed(name), value: Some(Attribute::Int { lit: Str::Owned(v.to_string()), ty: None }) }
+    }
+
     #[inline]
     pub fn of(name: &'a str, value: Attribute<'a>) -> NamedAttr<'a> {
         NamedAttr { name: Str::Borrowed(name), value: (value != Attribute::Unit).then_some(value) }

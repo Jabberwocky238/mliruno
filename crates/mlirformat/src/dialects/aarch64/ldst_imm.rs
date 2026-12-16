@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use mlircontext::{Interners, NamedAttr, OperationState, Ty, Type, ValueId};
 
 use super::branch::ldst_lo12;
-use super::common::{IrOpt, asm_data, asm_gpr, data_read, dname, dphys, gpr_read, int, ir_parse_opt, ir_print_sym, name, phys};
+use super::common::{IrOpt, asm_data, asm_gpr, data_read, dname, dphys, gpr_read, ir_parse_opt, ir_print_sym, name, phys};
 use super::reg::{DataKind, DataReg, Gpr, R31};
 use super::symbol::{Lo12, Symbol};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
@@ -287,7 +287,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut attrs: Vec<NamedAttr<'a>> = self.attrs(f).into_iter().map(|(k, v)| int(k, v as i64)).collect();
+        let mut attrs: Vec<NamedAttr<'a>> = self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)).collect();
         if let Lo12::Symbol(s) = &f.offset {
             attrs.extend(s.attrs());
         }

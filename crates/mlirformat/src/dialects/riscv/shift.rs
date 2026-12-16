@@ -13,9 +13,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
 use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -66,7 +66,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let s = OperationState::default().operand(f.rs1).result(f.rd.into());
-        let attrs = alloc::vec![int("shamt", f.shamt.into())];
+        let attrs = alloc::vec![NamedAttr::int("shamt", f.shamt.into())];
         OperationState { attrs, ..s }
     }
 

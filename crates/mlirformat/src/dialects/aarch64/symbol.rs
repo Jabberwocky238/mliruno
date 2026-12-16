@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str};
 
-use super::common::{int};
+
 use crate::{AsmCursor, Cursor, ParseError};
 
 /// 符号 + addend
@@ -52,7 +52,7 @@ impl Symbol {
     pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
         let mut a = alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())])) }];
         if self.addend != 0 {
-            a.push(int("addend", self.addend));
+            a.push(NamedAttr::int("addend", self.addend));
         }
         a
     }
@@ -113,7 +113,7 @@ impl PcRel {
     pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
         match self {
             Self::Symbol(s) => s.attrs(),
-            Self::Offset(o) => alloc::vec![int("offset", *o)],
+            Self::Offset(o) => alloc::vec![NamedAttr::int("offset", *o)],
         }
     }
 

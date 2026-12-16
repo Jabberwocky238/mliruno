@@ -14,9 +14,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type, NamedAttr};
 
-use super::common::{IrParts, asm_fpr, fname, fphys, fpr_result, int, ir_parse, ir_print};
+use super::common::{IrParts, asm_fpr, fname, fphys, fpr_result, ir_parse, ir_print};
 use super::reg::Fpr;
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -61,7 +61,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let mut st = OperationState::default().result(f.rd.into());
-        st.attrs.push(int("imm8", f.imm8.into()));
+        st.attrs.push(NamedAttr::int("imm8", f.imm8.into()));
         st
     }
 

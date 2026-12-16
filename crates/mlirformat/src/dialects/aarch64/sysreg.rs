@@ -19,9 +19,9 @@ use alloc::vec::Vec;
 
 use super::sysreg_table::{BY_NAME, FEATURE, READ, SYSREGS, WRITE};
 
-use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, gpr_read, int, ir_parse, ir_print, name, phys, read_nzcv};
+use super::common::{IrParts, asm_gpr, gpr_read, ir_parse, ir_print, name, phys, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -145,7 +145,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut s = OperationState { attrs: vec![int("sysreg", f.sysreg.into())], ..OperationState::default() };
+        let mut s = OperationState { attrs: vec![NamedAttr::int("sysreg", f.sysreg.into())], ..OperationState::default() };
         for v in self.operands(f) {
             s = s.operand(v);
         }

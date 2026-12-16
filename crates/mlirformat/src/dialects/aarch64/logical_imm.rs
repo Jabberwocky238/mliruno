@@ -18,9 +18,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, int, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
+use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -135,7 +135,7 @@ impl Form {
             results.push(Nzcv.into());
         }
         OperationState {
-            attrs: vec![int("imm", f.imm as i64)],
+            attrs: vec![NamedAttr::int("imm", f.imm as i64)],
             ..OperationState::default()
         }
         .operand(f.rn)

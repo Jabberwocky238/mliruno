@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Interners, NamedAttr, Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of, rs2_of};
+use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, ir_parse, ir_print, name, phys, rd_of, rs1_of, rs2_of};
 use super::reg::Gpr;
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -79,10 +79,10 @@ impl Form {
     fn attrs<'a>(f: &Fields) -> Vec<NamedAttr<'a>> {
         let mut a = Vec::new();
         if f.aq {
-            a.push(int("aq", 1));
+            a.push(NamedAttr::int("aq", 1));
         }
         if f.rl {
-            a.push(int("rl", 1));
+            a.push(NamedAttr::int("rl", 1));
         }
         a
     }

@@ -12,9 +12,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, gpr_result, int, ir_parse, ir_print, name, phys, rd_of};
+use super::common::{IrParts, asm_gpr, gpr_result, ir_parse, ir_print, name, phys, rd_of};
 use super::reg::Gpr;
 use super::rvc::{self, Ops, Rvc};
 use super::symbol::{Hi20, Symbol};
@@ -56,7 +56,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let attrs = match &f.imm {
-            Hi20::Imm(v) => alloc::vec![int("imm", *v)],
+            Hi20::Imm(v) => alloc::vec![NamedAttr::int("imm", *v)],
             Hi20::Symbol(s) => s.attrs(),
         };
         OperationState { attrs, ..OperationState::default().result(f.rd.into()) }

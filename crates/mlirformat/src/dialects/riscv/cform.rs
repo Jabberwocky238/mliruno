@@ -11,9 +11,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, int, ir_parse, ir_print, reg_of, reg_phys};
+use super::common::{IrParts, ir_parse, ir_print, reg_of, reg_phys};
 use super::reg::{AnyReg, Fpr, Gpr, Reg};
 use super::rvc::{Ops, Rvc, Shape};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -85,7 +85,7 @@ impl Form {
         if let Some(r) = f.rd {
             s = s.result(r.into());
         }
-        let attrs = if self.rvc.has_imm() { alloc::vec![int("imm", f.imm)] } else { Vec::new() };
+        let attrs = if self.rvc.has_imm() { alloc::vec![NamedAttr::int("imm", f.imm)] } else { Vec::new() };
         OperationState { attrs, ..s }
     }
 

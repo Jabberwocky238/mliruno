@@ -18,9 +18,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Interners, Operation, OperationState, Part, Type, ValueId};
+use mlircontext::{BlockId, Interners, Operation, OperationState, Part, Type, ValueId, NamedAttr};
 
-use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, int, name, phys, read_nzcv};
+use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, name, phys, read_nzcv};
 use super::reg::{Gpr, Nzcv, R31};
 use crate::{AsmCursor, AsmPrinter, Cursor, Fixup, FixupKind, Fixups, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
 
@@ -240,7 +240,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut s = OperationState { attrs: self.attr(f).map(|(k, v)| int(k, v as i64)).into_iter().collect(), ..OperationState::default() };
+        let mut s = OperationState { attrs: self.attr(f).map(|(k, v)| NamedAttr::int(k, v as i64)).into_iter().collect(), ..OperationState::default() };
         if self.has_source() {
             s = s.operand(self.source(f));
         }

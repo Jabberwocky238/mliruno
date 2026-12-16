@@ -18,9 +18,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
 
-use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -93,7 +93,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         OperationState {
-            attrs: vec![int("option", f.option.into()), int("amount", f.amount.into())],
+            attrs: vec![NamedAttr::int("option", f.option.into()), NamedAttr::int("amount", f.amount.into())],
             ..OperationState::default()
         }
         .operand(f.rn)
