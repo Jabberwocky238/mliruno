@@ -211,10 +211,22 @@ fn splat(e: &mut Emit<'_, '_, '_>, x: ValueId, lane: u32, float: bool) -> ValueI
     // 标量是一条装出的小常量（`movz #k`，k < 256，或零寄存器）：8 位道 `movi v.16b, #k`、32 位道 `movi v.4s, #k`（同 LLVM），
     // 不先装进通用寄存器再 dup——一条装出的向量常量寄存器分配可在用处重装（kern::ops::mul32 的 splat(1) 作四个累加器的初值，
     // 原来 `mov x4, #1; dup v16.4s, w4` 再逐个 `mov v.16b, v16.16b`）
+    // 标量常量可能还没选成 movz：还是包着 llvm 常量的 unrealized_conversion_cast（同 [`dup_const`]）
     let small = if e.is_zero_reg(x) {
         Some(0u32)
+    } else if let Some(m) = e.rw.ssa().value(x).defining::<aarch64::Movz>() {
+        (m.hw == 0 && m.imm16 < 256).then_some(u32::from(m.imm16))
     } else {
-        e.rw.ssa().value(x).defining::<aarch64::Movz>().filter(|m| m.hw == 0 && m.imm16 < 256).map(|m| u32::from(m.imm16))
+        e.rw
+            .ssa()
+            .value(x)
+            .defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            .and_then(|c| match c.inputs[..] {
+                [y] => e.const_int(y),
+                _ => None,
+            })
+            .and_then(|k| u32::try_from(k).ok())
+            .filter(|&k| k < 256)
     };
     if let Some(k) = small {
         match lane {
