@@ -421,6 +421,25 @@ impl Isa for X86 {
                 let Some(&o) = ops.get(at) else { break };
                 at += 1;
                 let at = at - 1;
+                // `and r, imm` 的结果没人用、只用它的标志（选指令把 `and` 后的 `cmp 0` 省掉、直接读 `and` 的标志）：换成 `test r, imm`
+                // ——and 两地址会破坏 r，r 之后还要用就得先拷（kern::ops::minmax 奇偶测试 `mov x3, x11; and x3, 1; cmovne`）；
+                // 标志一样（ZF / SF / PF 按结果，CF = OF = 0）
+                if let Some(a) = cx.ssa.op(o).get::<x86::AndRi>()
+                    && let [r, f] = cx.ssa.op(o).results()[..]
+                    && !cx.ssa.value(r).has_uses()
+                {
+                    let width = Gpr::try_from(cx.ssa.value(r).ty()).ok().map(|g| match g.size {
+                        Size::B => x86::OpWidth::W8,
+                        Size::W => x86::OpWidth::W16,
+                        Size::D => x86::OpWidth::W32,
+                        Size::Q => x86::OpWidth::W64,
+                    });
+                    let mut c = Cursor { at: mlirformat::At::Before(o) };
+                    let t = cx.val(&mut c, &x86::TestRi { src1: a.src1, imm: a.imm, width, ..Default::default() });
+                    cx.ssa.value_mut(f).replace_all_uses(t);
+                    cx.ssa.op_mut(o).erase();
+                    continue;
+                }
                 // cmov：绑定结果的 src1（条件不成立时的值）之后还要用、src2 在这里用完时，条件取反、两源对调（同 LLVM
                 // TwoAddressInstruction 对 CMOV 的交换）：kern::ops::minmax 原来 `mov rsi, rbp; cmovb rsi, rbx`，读入值 rbp 之后还要用，
                 // LLVM `cmovae rdx, r10` 直接绑定环里的累加器
