@@ -13,7 +13,8 @@ use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 
 use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
-    AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, PtrToIntOp, SelectOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
+    FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, UIToFPOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -22,7 +23,7 @@ use mliruno::format::{At, SsaCfg};
 
 use crate::build;
 use crate::cx::Cx;
-use crate::function::{cold_blocks, foreign_abi};
+use crate::function::{cold_blocks, foreign_abi, unsize_pointees};
 use crate::globals::{Target, Unit, func_decl, symbol_ref};
 
 /// 函数里有新路径还没覆盖的构造：整个函数改走文本翻译
@@ -244,16 +245,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     K::IntToInt | K::PtrToPtr | K::FnPtrToPtr | K::Subtype | K::BoxDerefTransmute | K::Transmute | K::PointerExposeProvenance | K::PointerWithExposedProvenance => {
                         self.covered_operand(op)
                     }
-                    K::IntToFloat | K::FloatToInt | K::FloatToFloat | K::PointerCoercion(..) => Err(Uncovered),
+                    K::IntToFloat | K::FloatToInt | K::FloatToFloat | K::PointerCoercion(..) => self.covered_operand(op),
                 }
             }
             Rvalue::BinaryOp(op, ab) => {
                 self.covered_operand(&ab.0)?;
                 self.covered_operand(&ab.1)?;
                 let lty = self.operand_ty(&ab.0);
-                if lty.is_floating_point() {
-                    return Err(Uncovered);
-                }
                 let Repr::Scalar(_) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
                 use BinOp::*;
                 match op {
@@ -820,9 +818,6 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             });
         }
         let ty = self.operand_ty(a);
-        if ty.is_floating_point() {
-            return Err(Uncovered);
-        }
         let x = self.imm(a)?;
         let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
         let t = self.imm_ty(ds)?;
@@ -835,6 +830,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let m = self.int_const(&t, -1);
                 self.bin(Bin::Xor, x, m, t)
             }
+            mir::UnOp::Neg if ty.is_floating_point() => self.val(FNegOp::NAME, FNegOp { operand: x, res: t, ..Default::default() }.state()),
             mir::UnOp::Neg => {
                 let z = self.int_const(&t, 0);
                 self.bin(Bin::Sub, z, x, t)
@@ -999,7 +995,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let v = ((bits << (128 - w)) as i128) >> (128 - w);
                 self.int_const(&t, v)
             }
-            Primitive::Float(_) => return Err(Uncovered),
+            Primitive::Float(f) => {
+                // 同 function.rs：按位模式写十六进制
+                let digits = (f.size().bits() / 4) as usize;
+                let value = Attribute::Int { lit: Str::from(format!("0x{bits:0digits$X}")), ty: Some(t.clone()) };
+                self.val(ConstantOp::NAME, ConstantOp { value, res: t, ..Default::default() }.state())
+            }
             Primitive::Pointer(_) if bits == 0 => self.val(ZeroOp::NAME, ZeroOp { res: build::ptr(), ..Default::default() }.state()),
             Primitive::Pointer(_) => {
                 let isz = self.cx.isize_ty();
@@ -1093,15 +1094,15 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `binary`（整数与指针标量；浮点、带溢出、offset、胖指针比较还没覆盖）
     fn binary(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
         let lty = self.operand_ty(a);
-        if lty.is_floating_point() {
-            return Err(Uncovered);
-        }
         let x = self.imm(a)?;
         let y = self.imm(b)?;
         let Repr::Scalar(ls) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
         let t = self.imm_ty(ls)?;
         let signed = lty.is_signed();
         use BinOp::*;
+        if lty.is_floating_point() {
+            return self.float_binary(op, x, y, t);
+        }
         Ok(V::Imm(match op {
             Add | AddUnchecked => self.bin(Bin::Add, x, y, t),
             Sub | SubUnchecked => self.bin(Bin::Sub, x, y, t),
@@ -1242,10 +1243,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `cast`（浮点的转换与指针强转还没覆盖）
     fn cast(&mut self, kind: rustc_middle::mir::CastKind, op: &Operand<'tcx>, to: Ty<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
         use rustc_middle::mir::CastKind as K;
-        let _ = to;
         let from = self.operand_ty(op);
-        if let K::PointerCoercion(..) = kind {
-            return Err(Uncovered);
+        if let K::PointerCoercion(c, _) = kind {
+            return self.coerce(c, op, from, to);
         }
         let v = self.operand(op)?;
         // 表示不同的 transmute：经一块栈内存中转，按源布局写、按目标布局读
@@ -1280,6 +1280,19 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let ptr = build::ptr();
         Ok(V::Imm(match kind {
             K::IntToInt => self.int_resize(x, &ft, &tt, from.is_signed()),
+            K::FloatToInt => self.float_to_int(x, &ft, &tt, to.is_signed()),
+            K::IntToFloat if from.is_signed() => self.val(SIToFPOp::NAME, SIToFPOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::IntToFloat => self.val(UIToFPOp::NAME, UIToFPOp { arg: x, res: tt, ..Default::default() }.state()),
+            K::FloatToFloat => {
+                let (fb, tb) = (self.layout(from).size.bits(), dest.size.bits());
+                if fb < tb {
+                    self.val(FPExtOp::NAME, FPExtOp { arg: x, res: tt, ..Default::default() }.state())
+                } else if fb > tb {
+                    self.val(FPTruncOp::NAME, FPTruncOp { arg: x, res: tt, ..Default::default() }.state())
+                } else {
+                    x
+                }
+            }
             K::PointerExposeProvenance => self.val(PtrToIntOp::NAME, PtrToIntOp { arg: x, res: tt, ..Default::default() }.state()),
             K::PointerWithExposedProvenance => self.val(IntToPtrOp::NAME, IntToPtrOp { arg: x, res: tt, ..Default::default() }.state()),
             K::PtrToPtr | K::FnPtrToPtr | K::Subtype | K::BoxDerefTransmute => x,
@@ -1287,8 +1300,129 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             K::Transmute if ft == ptr => self.val(PtrToIntOp::NAME, PtrToIntOp { arg: x, res: tt, ..Default::default() }.state()),
             K::Transmute if tt == ptr => self.val(IntToPtrOp::NAME, IntToPtrOp { arg: x, res: tt, ..Default::default() }.state()),
             K::Transmute => self.val(BitcastOp::NAME, BitcastOp { arg: x, res: tt, ..Default::default() }.state()),
-            K::IntToFloat | K::FloatToInt | K::FloatToFloat | K::PointerCoercion(..) => return Err(Uncovered),
+            K::PointerCoercion(..) => unreachable!("前面已处理"),
         }))
+    }
+
+    /// 同 function.rs 的 `binary` 的浮点部分
+    fn float_binary(&mut self, op: BinOp, x: ValueId, y: ValueId, t: Type<'static>) -> C<V> {
+        use BinOp::*;
+        use FCmpPredicate as P;
+        let (lhs, rhs, res) = (x, y, t);
+        Ok(V::Imm(match op {
+            Add | AddUnchecked => self.val(FAddOp::NAME, FAddOp { lhs, rhs, res, ..Default::default() }.state()),
+            Sub | SubUnchecked => self.val(FSubOp::NAME, FSubOp { lhs, rhs, res, ..Default::default() }.state()),
+            Mul | MulUnchecked => self.val(FMulOp::NAME, FMulOp { lhs, rhs, res, ..Default::default() }.state()),
+            Div => self.val(FDivOp::NAME, FDivOp { lhs, rhs, res, ..Default::default() }.state()),
+            Rem => self.val(FRemOp::NAME, FRemOp { lhs, rhs, res, ..Default::default() }.state()),
+            Eq | Ne | Lt | Le | Gt | Ge => {
+                let p = match op {
+                    Eq => P::Oeq,
+                    Ne => P::Une,
+                    Lt => P::Olt,
+                    Le => P::Ole,
+                    Gt => P::Ogt,
+                    _ => P::Oge,
+                };
+                self.fcmp(p, x, y)
+            }
+            _ => return Err(Uncovered),
+        }))
+    }
+
+    fn fcmp(&mut self, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
+        self.val(FCmpOp::NAME, FCmpOp { lhs, rhs, predicate, res: Type::int(1), ..Default::default() }.state())
+    }
+
+    /// 同 function.rs 的 `float_to_int`：饱和、NaN 为 0
+    fn float_to_int(&mut self, x: ValueId, ft: &Type<'static>, tt: &Type<'static>, signed: bool) -> ValueId {
+        let Type::Integer { width: w, .. } = *tt else { unreachable!("整数类型") };
+        let f32_ = *ft == Type::Float(mliruno::context::FloatKind::F32);
+        let pow2 = |me: &mut Self, e: i32, neg: bool| -> ValueId {
+            let v = if neg { -(2f64.powi(e)) } else { 2f64.powi(e) };
+            let lit = if f32_ { format!("0x{:08X}", (v as f32).to_bits()) } else { format!("0x{:016X}", v.to_bits()) };
+            let value = Attribute::Int { lit: Str::from(lit), ty: Some(ft.clone()) };
+            me.val(ConstantOp::NAME, ConstantOp { value, res: ft.clone(), ..Default::default() }.state())
+        };
+        let r = if signed {
+            self.val(FPToSIOp::NAME, FPToSIOp { arg: x, res: tt.clone(), ..Default::default() }.state())
+        } else {
+            self.val(FPToUIOp::NAME, FPToUIOp { arg: x, res: tt.clone(), ..Default::default() }.state())
+        };
+        let (lo, hi, min, max) = if signed {
+            (pow2(self, w as i32 - 1, true), pow2(self, w as i32 - 1, false), i128::MIN >> (128 - w), i128::MAX >> (128 - w))
+        } else {
+            let value = Attribute::Float { lit: Str::from("0.0"), ty: Some(ft.clone()) };
+            let z = self.val(ConstantOp::NAME, ConstantOp { value, res: ft.clone(), ..Default::default() }.state());
+            (z, pow2(self, w as i32, false), 0, -1)
+        };
+        let under = self.fcmp(FCmpPredicate::Olt, x, lo);
+        let over = self.fcmp(FCmpPredicate::Oge, x, hi);
+        let nan = self.fcmp(FCmpPredicate::Uno, x, x);
+        let (kmin, kmax, zero) = (self.int_const(tt, min), self.int_const(tt, max), self.int_const(tt, 0));
+        let r = self.select(under, kmin, r, tt.clone());
+        let r = self.select(over, kmax, r, tt.clone());
+        self.select(nan, zero, r, tt.clone())
+    }
+
+    /// 同 function.rs 的 `coerce`：函数项 / 闭包取地址、数组与 trait 对象的 unsize、只改类型的几种
+    fn coerce(&mut self, c: rustc_middle::ty::adjustment::PointerCoercion, op: &Operand<'tcx>, from: Ty<'tcx>, to: Ty<'tcx>) -> C<V> {
+        use rustc_middle::ty::adjustment::PointerCoercion as PC;
+        let tcx = self.cx.tcx;
+        let fn_addr = |this: &mut Self, inst: Instance<'tcx>| -> C<V> {
+            let sym = this.unit.fn_addr(inst).map_err(|_| Uncovered)?;
+            Ok(V::Imm(this.val(AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: build::ptr(), ..Default::default() }.state())))
+        };
+        match c {
+            PC::ReifyFnPointer(_) => {
+                let ty::FnDef(def_id, args) = *from.kind() else { return Err(Uncovered) };
+                let args = args.no_bound_vars().ok_or(Uncovered)?;
+                let inst = Instance::resolve_for_fn_ptr(tcx, self.cx.typing_env(), def_id, args).ok_or(Uncovered)?;
+                fn_addr(self, inst)
+            }
+            PC::ClosureFnPointer(_) => {
+                let ty::Closure(def_id, args) = *from.kind() else { return Err(Uncovered) };
+                let inst = Instance::resolve_closure(tcx, def_id, args, ty::ClosureKind::FnOnce);
+                fn_addr(self, inst)
+            }
+            PC::UnsafeFnPointer | PC::MutToConstPointer | PC::ArrayToPointer => self.operand(op),
+            PC::Unsize => {
+                let (src, dst) = unsize_pointees(self.cx, from, to).ok_or(Uncovered)?;
+                let (src, dst) = tcx.struct_lockstep_tails_for_codegen(src, dst, self.cx.typing_env());
+                let (p, old) = match self.operand(op)? {
+                    V::Imm(p) => (p, None),
+                    V::Pair(p, m) => (p, Some(m)),
+                    _ => return Err(Uncovered),
+                };
+                let meta = match (src.kind(), dst.kind()) {
+                    (ty::Array(_, len), ty::Slice(_)) => {
+                        let n = len.try_to_target_usize(tcx).ok_or(Uncovered)?;
+                        let isz = self.cx.isize_ty();
+                        self.int_const(&isz, i128::from(n))
+                    }
+                    (ty::Dynamic(a, _), ty::Dynamic(b, _)) => {
+                        let m = old.ok_or(Uncovered)?;
+                        if a.principal_def_id() == b.principal_def_id() || b.principal_def_id().is_none() {
+                            m
+                        } else if let Some(idx) = tcx.supertrait_vtable_slot((src, dst)) {
+                            // 同 vtable_slot：虚表第 idx 项
+                            let psize = tcx.data_layout.pointer_size().bytes();
+                            let a = self.gep_in(self.cur, m, idx as u64 * psize);
+                            self.val(LoadOp::NAME, LoadOp { addr: a, res: build::ptr(), ..Default::default() }.state())
+                        } else {
+                            m
+                        }
+                    }
+                    (_, ty::Dynamic(data, _)) => {
+                        let principal = data.principal().map(|p| tcx.instantiate_bound_regions_with_erased(p));
+                        let name = self.unit.vtable(src, principal);
+                        self.val(AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: build::ptr(), ..Default::default() }.state())
+                    }
+                    _ => return Err(Uncovered),
+                };
+                Ok(V::Pair(p, meta))
+            }
+        }
     }
 
     // ---------- 终结符 ----------
