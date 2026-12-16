@@ -363,7 +363,8 @@ fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Know
             break;
         }
         let op = ssa.op(o);
-        let pure = op.is::<llvm::TruncOp>() || op.is::<llvm::ZExtOp>() || op.is::<llvm::XOrOp>() || op.is::<llvm::ICmpOp>();
+        // lifetime.end 也放行（见 [`skippable_marker`]）
+        let pure = op.is::<llvm::TruncOp>() || op.is::<llvm::ZExtOp>() || op.is::<llvm::XOrOp>() || op.is::<llvm::ICmpOp>() || skippable_marker(op);
         if !pure || !op.results().iter().all(|&r| local_only(r)) {
             return None;
         }
@@ -402,13 +403,23 @@ fn pure_defs(ssa: &SsaCfg<'_>, succ: BlockId, t: OpId) -> Option<Vec<ValueId>> {
             || op.is::<llvm::AndOp>()
             || op.is::<llvm::OrOp>()
             || op.is::<llvm::ICmpOp>()
-            || op.is::<llvm::SelectOp>();
+            || op.is::<llvm::SelectOp>()
+            || skippable_marker(op);
         if !pure {
             return None;
         }
         defined.extend(op.results().iter().copied());
     }
     Some(defined)
+}
+
+/// 线程化时可以绕过（新边上不执行）的标记：`llvm.intr.lifetime.end`。绕过它只是让那个栈槽在这条路上活得更久，栈着色
+/// 少合并一点，不影响正确性；`lifetime.start` 不能绕（绕过后槽在这条路上没开始就被用，栈着色可能把它与别的对象合在一起）。
+/// regex PikeVM::epsilon_closure 里 `^bb(%f: i8): trunc; lifetime.end; cond_br`，两个前驱各传常量 0 / 1：标记挡着，八次
+/// instcombine 都没线程化，到栈着色删掉标记以后已没有 instcombine，留成每圈 `mov x13,#0 … and x0,x13,#1; cbz`（同 LLVM
+/// JumpThreading 把 lifetime 标记当作可以复制 / 绕过的指令，见 jump_threading.rs 的 JTLIFE 开关）
+fn skippable_marker(op: mlirformat::OpRef<&SsaCfg<'_>>) -> bool {
+    op.is::<llvm::LifetimeEndOp>()
 }
 
 /// `succ` 定义的值 `defined` 在 `succ` 外的某个用处，从 `dest` 出发（不经过 `succ`）走得到（或走太远判不了）
@@ -1976,6 +1987,32 @@ llvm.func @f(%n: i64, %c: i1) {
 
     /// 跳转线程（FoldCondBranchOnValueKnownInPredecessor）：c 为假时汇合块的条件已知为真（常量 1 截成 i1），c 为真时是
     /// trunc (zext d) = d；两条去向又共用出口，合成一个分支：只有 c && !d 时返回 y（同 LLVM FoldBranchToCommonDest）
+    /// 汇合块里夹着 lifetime.end 也照样线程化（regex epsilon_closure 的样子）：两个前驱各传常量，汇合块只有 trunc、
+    /// lifetime.end、cond_br——两条边都直接改到去向，i8 标志块参数没了
+    #[test]
+    fn thread_past_lifetime_end() {
+        let src = r#"llvm.func @g()
+llvm.func @f(%c: i1, %p: !llvm.ptr, %x: i64, %y: i64) -> i64 {
+  %z = llvm.mlir.constant(0 : i8) : i8
+  %o = llvm.mlir.constant(1 : i8) : i8
+  llvm.cond_br %c, ^bb1(%z : i8), ^bb2
+^bb2:
+  llvm.call @g() : () -> ()
+  llvm.br ^bb1(%o : i8)
+^bb1(%f: i8):
+  %b = llvm.trunc %f : i8 to i1
+  llvm.intr.lifetime.end %p : !llvm.ptr
+  llvm.cond_br %b, ^bb3, ^bb4
+^bb3:
+  llvm.return %x : i64
+^bb4:
+  llvm.return %y : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.trunc") && !got.contains(": i8)"), "两条边都绕过汇合块：{got}");
+    }
+
     #[test]
     fn thread_known_condition() {
         let src = r#"llvm.func @f(%c: i1, %d: i1, %x: i64, %y: i64) -> i64 {
