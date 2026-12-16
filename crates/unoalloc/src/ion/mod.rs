@@ -98,6 +98,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.process_bundles()?;
         self.try_allocating_regs_for_spilled_bundles();
         self.rejoin_split_siblings();
+        self.vacate_callee_saved();
         self.allocate_spillslots();
         let moves = self.apply_allocations_and_insert_moves();
         Ok(self.resolve_inserted_moves(moves))

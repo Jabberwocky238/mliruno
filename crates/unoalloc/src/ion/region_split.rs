@@ -588,6 +588,88 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.ctx.scratch_bundle = scratch;
     }
 
+    /// 被调用者保存寄存器整体改名成空着的调用者保存寄存器（LLVM 的 CSRCost：首次用被调用者保存寄存器要在序言 / 尾声存取）：
+    /// 分配某段时调用者保存寄存器恰好都占着，它就落进被调用者保存寄存器；之后别的段被驱逐 / 拆开，调用者保存寄存器在它的
+    /// 范围上空了也不会回头。对每个用到的被调用者保存寄存器 P，找一个在 P 上所有段的整个范围里都空着的调用者保存寄存器 T
+    /// （调用破坏已记在 T 的冲突表里，跨调用的段自然挪不过去），把它们一起改到 T：彼此之间、与别的寄存器之间的拷贝关系
+    /// 都不变，只是 P 不再要保存。P 上有固定保留（指令直接用到 P）就不动。sext_zext：环里没有调用，却存取 7 个 d8–d15
+    pub(crate) fn vacate_callee_saved(&mut self) {
+        let mut on: Vec<Vec<LiveBundleIndex>> = vec![Vec::new(); self.ctx.pregs.len()];
+        for b in (0..self.ctx.bundles.len()).map(LiveBundleIndex::new) {
+            if let Some(r) = self.ctx.bundles[b].allocation.as_reg() {
+                if !self.ctx.bundles[b].ranges.is_empty() {
+                    on[r.index()].push(b);
+                }
+            }
+        }
+        let mut scratch = core::mem::take(&mut self.ctx.scratch_bundle);
+        for class in [RegClass::Int, RegClass::Float, RegClass::Vector] {
+            let callee: SmallVec<[PReg; 32]> = self.env.non_preferred(class).into_iter().collect();
+            let caller: SmallVec<[PReg; 32]> = self.env.preferred(class).into_iter().collect();
+            for p in callee {
+                let bs = core::mem::take(&mut on[p.index()]);
+                if bs.is_empty() {
+                    continue;
+                }
+                // P 上只有这些段（没有固定保留）
+                let held = self.ctx.pregs[p.index()].allocations.btree.values().filter(|lr| lr.is_valid()).count();
+                let total: usize = bs.iter().map(|&b| self.ctx.bundles[b].ranges.len()).sum();
+                if held != total || self.ctx.pregs[p.index()].allocations.btree.values().any(|lr| !lr.is_valid()) {
+                    on[p.index()] = bs;
+                    continue;
+                }
+                let reqs: SmallVec<[Option<usize>; 8]> = bs
+                    .iter()
+                    .map(|&b| match self.compute_requirement(b) {
+                        Ok(crate::ion::requirement::Requirement::Any | crate::ion::requirement::Requirement::Register) => Some(usize::MAX),
+                        Ok(crate::ion::requirement::Requirement::Limit(l)) => Some(l),
+                        _ => None,
+                    })
+                    .collect();
+                if reqs.iter().any(|r| r.is_none()) {
+                    on[p.index()] = bs;
+                    continue;
+                }
+                let limit = reqs.iter().map(|r| r.unwrap()).min().unwrap_or(usize::MAX);
+                for &b in &bs {
+                    self.unassign_bundle(b);
+                }
+                let mut done = None;
+                for &t in caller.iter().filter(|t| t.hw_enc() < limit) {
+                    let mut placed = 0;
+                    for &b in &bs {
+                        if matches!(self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(t.index()), None, &mut scratch), super::process::AllocRegResult::Allocated(_)) {
+                            placed += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if placed == bs.len() {
+                        done = Some(t);
+                        break;
+                    }
+                    for &b in &bs[..placed] {
+                        self.unassign_bundle(b);
+                    }
+                }
+                match done {
+                    Some(t) => {
+                        trace!("vacate callee-saved {:?} -> {:?}", p, t);
+                        on[t.index()].extend(bs);
+                    }
+                    None => {
+                        for &b in &bs {
+                            let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(p.index()), None, &mut scratch);
+                            debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
+                        }
+                        on[p.index()] = bs;
+                    }
+                }
+            }
+        }
+        self.ctx.scratch_bundle = scratch;
+    }
+
     /// 重新着色时让干涉方换位（同 LLVM tryHintRecoloring）：已拆下的 `b` 要去 `target`，那里被 `conflicts` 占着；它们都不是
     /// 固定的、不是同组的段、自己不以 `target` 为提示、放得进 `b` 让出的 `orig` 时，把它们换到 `orig`、`b` 放进 `target`，
     /// 返回 true。否则恢复原样（`conflicts` 留在 `target`，`b` 仍拆着）返回 false。regex search：%10 穿过内环，内环里的段
