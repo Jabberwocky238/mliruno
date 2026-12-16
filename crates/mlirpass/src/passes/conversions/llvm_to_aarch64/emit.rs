@@ -357,18 +357,31 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// 同 [`Self::shifted`]，再加循环右移（`ror` 即 `extr x, x, x, #r`，shift 字段 3）：`and` / `orr` / `eor` 用，`add` / `sub` 没有
-    fn shifted_logic(&self, v: ValueId) -> Option<(ValueId, u8, u8)> {
+    /// `other`：按位运算的另一个操作数
+    fn shifted_logic(&self, v: ValueId, other: ValueId) -> Option<(ValueId, u8, u8)> {
         if let Some(s) = self.shifted(v) {
             return Some(s);
         }
-        // 试验开关（验证中，默认关）：循环移位不折进按位运算（sha1 每轮的 `eor w, w, w, ror #2`：带 ror 的移位操作数
-        // 在有的核上多一拍，而它正在相邻轮的依赖链上；LLVM 那里 rol 30 是单独一条）
-        if self.x.noror {
+        let ssa = self.rw.ssa();
+        let val = ssa.value(v);
+        let x = val.defining::<aarch64::Extr>()?;
+        if !(val.uses().len() == 1 && x.rn == x.rm && x.lsb != 0 && x.rd.num.is_none() && x.rd.wide == (W::BITS == 64)) {
             return None;
         }
-        let val = self.rw.ssa().value(v);
-        let x = val.defining::<aarch64::Extr>()?;
-        (val.uses().len() == 1 && x.rn == x.rm && x.lsb != 0 && x.rd.num.is_none() && x.rd.wide == (W::BITS == 64)).then_some((x.rn, 3, x.lsb))
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_RORDEP；取代 NOROR 的一律不折）：被循环移位的值比另一个操作数"晚"（在本块里、
+        // 定义在另一个操作数之后）时不折——移位操作数的那一路多一拍，它正在依赖链上（sha1 每轮 `eor w2, w13, w2, ror #2` 的 b
+        // 刚算出来）；被移位的是早就有的值、另一个操作数才是刚算出来的时照折，省一条（siphash `add x20, x20, x16;
+        // eor x16, x20, x16, ror #51` 移的是旧的 v1）。统筹 A/B：NOROR 一律不折时 sha1/256/512 各 −4%、sip +6%
+        if self.x.rordep {
+            let cur = ssa.op(val.defining_op()?).parent_block();
+            let here = |w: ValueId| ssa.value(w).defining_op().filter(|&d| ssa.op(d).parent_block() == cur);
+            if let Some(dr) = here(x.rn)
+                && here(other).is_none_or(|d| ssa.op(d).is_before(dr))
+            {
+                return None;
+            }
+        }
+        Some((x.rn, 3, x.lsb))
     }
 
     /// `v` 是只被一处用的常量移位（`lsl` / `lsr` 即 `ubfm`，`asr` 即 `sbfm`，同宽）时的（源，shift 字段，位数）：
@@ -952,7 +965,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if let Some(x) = self.inverted(a) {
             return self.v(&aarch64::BicShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
-        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b, a), self.shifted_logic(a, b)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
@@ -1042,7 +1055,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if let Some(x) = self.inverted(a) {
             return self.v(&aarch64::OrnShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
-        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b, a), self.shifted_logic(a, b)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
@@ -1062,7 +1075,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if let Some(x) = self.inverted(a) {
             return self.v(&aarch64::EonShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
-        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b, a), self.shifted_logic(a, b)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
