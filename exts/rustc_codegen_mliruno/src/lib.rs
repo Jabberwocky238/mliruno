@@ -156,7 +156,7 @@ impl CodegenBackend for MlirunoBackend {
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
         // 整个后端共用的线程池：缺省按 CPU 数；`MLIRUNO_THREADS=n` 指定线程数（对比单 / 多线程的产物与编译时间用）
         let exec = std::env::var("MLIRUNO_THREADS").ok().and_then(|s| s.parse::<usize>().ok()).and_then(core::num::NonZeroUsize::new).map_or_else(ThreadMulti::default, ThreadMulti::from);
-        let job = |idx: usize, name: String, kind: ModuleKind, module: ModuleIr<'_>| Job {
+        let job = |idx: usize, name: String, kind: ModuleKind, module: ModuleIr<'static>| Job {
             idx,
             ir: (want_ir && kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, &name)),
             obj: machine.is_some().then(|| outputs.temp_path_for_cgu(OutputType::Object, &name)),
@@ -172,11 +172,11 @@ impl CodegenBackend for MlirunoBackend {
         let allocator_kind = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx).filter(|_| machine.is_some());
         let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
         let n_jobs = units.len() + usize::from(allocator_kind.is_some());
-        let slots: Vec<AtomicPtr<Option<Job>>> = (0..n_jobs).map(|_| AtomicPtr::new(core::ptr::null_mut())).collect();
+        let slots: Vec<AtomicPtr<Option<Job<'static>>>> = (0..n_jobs).map(|_| AtomicPtr::new(core::ptr::null_mut())).collect();
         let next = AtomicUsize::new(0);
         // 生成端结束（含 panic）：之后还空的槽当作没有任务，消费线程不再等
         let produced = AtomicBool::new(false);
-        let put = |idx: usize, j: Option<Job>| {
+        let put = |idx: usize, j: Option<Job<'static>>| {
             let old = slots[idx].swap(Box::into_raw(Box::new(j)), Ordering::Release);
             debug_assert!(old.is_null(), "一个序号只放一次");
         };
