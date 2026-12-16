@@ -183,14 +183,20 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
 }
 
 /// 与固定寄存器互相拷贝的值最好就放在那个寄存器里，拷贝两端相同就删了（同 LLVM 的 copy hint）：入口实参与调用结果的
-/// 拷贝（`v ← x0`）、调用实参与返回值的拷贝（`x0 ← v`）。一个值与几个寄存器有拷贝时取次数最多的，一样多取先出现的。
-/// 与 [`def_hints`] 不同，这只是提示：值跨调用活着、或那个寄存器占着时，分配器照常选别的
-fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile) -> BTreeMap<ValueId, PReg> {
+/// 拷贝（`v ← x0`）、调用实参与返回值的拷贝（`x0 ← v`）。一个值与几个寄存器有拷贝时，按拷贝所在块的频率（`freq`）加权
+/// 投票，取最重的（同 LLVM RAGreedy 按 MBFI 算提示代价：最热的拷贝决定提示）；一样重取先出现的。
+/// 值活过调用、选出的寄存器又被调用破坏时不给提示（同 LLVM greedy：提示寄存器跨调用要付 CSR 代价时不采纳），让分配器直接挑
+/// 被调用者保存的（regex epsilon_closure 环不变的 `lsl x, x2, #3` 只当 memcpy 长度实参一次，提示 x2 时落在调用者保存的
+/// 寄存器，每次过调用倒出去再倒回来）。
+/// 原来按次数投票（入口形参被几处冷调用的实参寄存器压过，4680c464a 特判"定义它的寄存器"；be57ae9b8 又让那条特判不受活过
+/// 调用的过滤）。按频率加权后不再特判：入口那次拷贝按入口频率计入，环里调用的实参拷贝更热就由它定（cg-r26 epsilon_closure
+/// x2 形参在环里当 memcpy 的 x1，提示 x2 落在 x13，每次调用多 `add x1, x13`，3.96M）。
+/// 与 [`def_hints`] 不同，这只是提示：那个寄存器占着时，分配器照常选别的
+fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
-    let mut votes: BTreeMap<ValueId, Vec<(PReg, usize)>> = BTreeMap::new();
-    let mut from_def: BTreeMap<ValueId, PReg> = BTreeMap::new();
-    let mut to_fixed: BTreeMap<ValueId, usize> = BTreeMap::new();
+    let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
+        let w = freq.get(&b).copied().unwrap_or(1.0);
         for c in ssa.block(b).ops() {
             let Some(s) = roles.copy_src(ssa, c) else { continue };
             let [r] = ssa.op(c).results() else { continue };
@@ -206,37 +212,16 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
             let pr = PReg::new(usize::from(n), class);
             let list = votes.entry(v).or_default();
             match list.iter_mut().find(|x| x.0 == pr) {
-                Some(x) => x.1 += 1,
-                None => list.push((pr, 1)),
-            }
-            // 值由固定寄存器拷来（入口形参、调用的返回值）：记下定义它的寄存器；拷进固定寄存器（调用实参）：数一下
-            if v == *r {
-                from_def.insert(v, pr);
-            } else {
-                *to_fixed.entry(v).or_default() += 1;
+                Some(x) => x.1 += w,
+                None => list.push((pr, w)),
             }
         }
     }
-    // 值由固定寄存器拷来、又要拷进两处以上的固定寄存器（在几次调用里当实参，必然跨调用活着，实参寄存器留不住它）：提示取
-    // 定义它的寄存器——入口那段就待在传进来的寄存器里、直接从那里存栈 / 用，不先搬（同 LLVM：greedy 拆段后各段按段内的
-    // 拷贝取提示，入口段留在 x2）。原来按次数投票，几处调用的实参寄存器压过入口那一次，整个值偏好 x0：regex
-    // epsilon_closure 入口 7 个形参每次调用都 `add x0, x2, #0` 一类地搬（cg-r19 约 26M 条搬运，LLVM 入口只有 1 条）
-    // 值活过调用、提示的寄存器又被调用破坏时不给提示（同 LLVM greedy：提示寄存器跨调用要付 CSR 代价时不采纳），
-    // 让分配器直接挑被调用者保存的：regex epsilon_closure 里环不变的 `lsl x, x2, #3` 只拷进 memcpy 的长度实参 x2 一次，
-    // 提示 x2，值落在调用者保存的寄存器，每次过调用 `add x27, x18` 倒出去再倒回来（cg-r21 两条各约 4M）
     let across = live_across_call(ssa, region, isa);
     let clobbered = regs.clobbered_by_call();
     votes
         .into_iter()
         .filter_map(|(v, l)| {
-            if to_fixed.get(&v).copied().unwrap_or(0) >= 2
-                && let Some(&d) = from_def.get(&v)
-            {
-                // 定义它的寄存器（入口形参、调用结果）照旧提示，即使活过调用：入口那段本来就在那里（同 LLVM 入口段留在 x2）。
-                // 去掉它时分配器换了试寄存器的次序：regex search 的字节串基址（x2 拷来）被溢出，热路径每圈重装（cg-r23 栈读 +9.4M），
-                // 带着提示时整段落在 x24
-                return Some((v, d));
-            }
             let pick = l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0;
             (!(clobbered.contains(pick) && across.contains(&v))).then_some((v, pick))
         })
@@ -461,7 +446,8 @@ impl Prog {
             }
         }
         p.freq = p.block_freqs(ssa, roles);
-        let prefer = copy_hints(ssa, region, isa, regs);
+        let freq: BTreeMap<BlockId, f32> = p.blocks.iter().map(|b| b.id).zip(p.freq.iter().copied()).collect();
+        let prefer = copy_hints(ssa, region, isa, regs, &freq);
         p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
         Ok(p)
     }
