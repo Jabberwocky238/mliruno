@@ -13,7 +13,7 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, ValueId};
+use mlircontext::{IntoStatic, OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Gpr};
@@ -21,12 +21,7 @@ use mlirformat::dialects::riscv::{self, Gpr};
 use super::super::Cast;
 use super::agg;
 use super::emit::{Class, Emit};
-use crate::{Rewriter, Rule, RuleTable};
-
-/// 单线程作用域
-fn single_thread(scope: Option<&Attribute<'_>>) -> bool {
-    matches!(scope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread")
-}
+use crate::Rewriter;
 
 /// 排序对应的（aq，rl）
 const fn bits(o: AtomicOrdering) -> (bool, bool) {
