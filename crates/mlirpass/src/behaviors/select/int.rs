@@ -588,8 +588,7 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
     if matches!(pred, P::Eq | P::Ne)
         && w == E::XLEN
         && let Some(k) = e.const_int(c.rhs).filter(|&k| k != 0)
-        && let Some(d) = minus_const(e, c, k, w)
-        && let Some(a) = e.get(d)
+        && let Some(a) = minus_const(e, c, k, w)
     {
         return Some((e.test(a), E::int_cond(pred, w)));
     }
@@ -597,24 +596,39 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
     Some((flags, E::int_cond(c.predicate, w)))
 }
 
-/// 比较 `c`（`x` 与常量 `k`，`w` 位）同块里的 `x - k`（`llvm.add x, -k` / `llvm.sub x, k`）的结果：它在比较之前，或者比较只给
-/// 同块的条件跳转用（标志在跳转处算）时才算，保证差在用的地方已经有了
-fn minus_const<'s, 'a, E: Isel<'s, 'a>>(e: &E, c: &IntCmp, k: i64, w: u32) -> Option<ValueId> {
+/// 比较 `c`（`x` 与常量 `k`，`w` 位）同块里的 `x - k` 在寄存器里的值：还没转换的 `llvm.add x, -k` / `llvm.sub x, k`，或已经选成
+/// 目标指令的（[`Isel::minus_imm`]：`add` 在比较之前时多半已经转换了，原值的用处换成了类型转换）。差要在比较之前，或者比较只给
+/// 同块的条件跳转用（标志在跳转处算），保证差在用的地方已经有了
+fn minus_const<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp, k: i64, w: u32) -> Option<ValueId> {
     let ssa = e.ir();
     let x = c.lhs;
-    let uses: Vec<OpId> = ssa.value(x).uses().iter().map(|u| u.op).collect();
-    let cmp = uses.iter().copied().find(|&o| ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|i| i.lhs == x && i.rhs == c.rhs))?;
+    let cmp = ssa.value(x).uses().iter().map(|u| u.op).find(|&o| ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|i| i.lhs == x && i.rhs == c.rhs))?;
     let b = ssa.op(cmp).parent_block()?;
-    let neg = crate::passes::normalize(k.wrapping_neg(), w);
-    let d = uses.iter().copied().find(|&o| {
-        ssa.op(o).parent_block() == Some(b)
-            && (ssa.op(o).get::<llvm::AddOp>().is_some_and(|a| a.lhs == x && e.const_int(a.rhs) == Some(neg) || a.rhs == x && e.const_int(a.lhs) == Some(neg))
-                || ssa.op(o).get::<llvm::SubOp>().is_some_and(|s| s.lhs == x && e.const_int(s.rhs) == Some(k)))
-    })?;
-    let pos = |o: OpId| ssa.block(b).ops().position(|p| p == o);
     let r = ssa.op(cmp).result(0);
     let at_branch = matches!(ssa.value(r).uses(), [u] if ssa.op(u.op).parent_block() == Some(b) && cond_branch_condition(ssa, u.op) == Some(r));
-    (at_branch || pos(d) < pos(cmp)).then(|| ssa.op(d).result(0))
+    let neg = crate::passes::normalize(k.wrapping_neg(), w);
+    let before = |ssa: &mlirformat::SsaCfg<'a>, o: OpId| {
+        ssa.op(o).parent_block() == Some(b) && (at_branch || ssa.block(b).ops().position(|p| p == o) < ssa.block(b).ops().position(|p| p == cmp))
+    };
+    let llvm_d = ssa.value(x).uses().iter().map(|u| u.op).find(|&o| {
+        before(ssa, o)
+            && (ssa.op(o).get::<llvm::AddOp>().is_some_and(|a| a.lhs == x && e.const_int(a.rhs) == Some(neg) || a.rhs == x && e.const_int(a.lhs) == Some(neg))
+                || ssa.op(o).get::<llvm::SubOp>().is_some_and(|s| s.lhs == x && e.const_int(s.rhs) == Some(k)))
+    });
+    if let Some(d) = llvm_d {
+        let d = ssa.op(d).result(0);
+        return e.get(d);
+    }
+    // 已转换：x 在寄存器里的值的用处里找 `x - k`
+    let a = e.get(x)?;
+    let ssa = e.ir();
+    ssa.value(a)
+        .uses()
+        .iter()
+        .map(|u| u.op)
+        .filter(|&o| before(ssa, o))
+        .flat_map(|o| ssa.op(o).results().iter().copied())
+        .find(|&v| e.minus_imm(v) == Some((a, k)))
 }
 
 /// `icmp` / `fcmp` 的结果只给一个 `cond_br` 当条件时，返回那个 `cond_br`。不要求同块：比较只有这一个使用者，

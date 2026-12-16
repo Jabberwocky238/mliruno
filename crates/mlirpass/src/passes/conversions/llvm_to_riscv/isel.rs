@@ -408,6 +408,15 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         self.e.const_int(v)
     }
 
+    /// `addi x, -d`（XLEN 宽，不是 `addiw`）
+    fn minus_imm(&self, v: ValueId) -> Option<(ValueId, i64)> {
+        let a = self.e.rw.ssa().value(v).defining::<riscv::Addi>()?;
+        match a.imm {
+            Lo12::Imm(k) if k < 0 => Some((a.rs1, -k)),
+            _ => None,
+        }
+    }
+
     fn li(&mut self, k: i64) -> ValueId {
         self.e.li(k)
     }

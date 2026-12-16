@@ -815,6 +815,23 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
 
+    /// `sub x, d` / `add x, -d` / `lea [x - d]`（64 位）
+    fn minus_imm(&self, v: ValueId) -> Option<(ValueId, i64)> {
+        let val = self.rw.ssa().value(v);
+        let q = |g: &Gpr| g.size == Size::Q;
+        if let Some(s) = val.defining::<x86::SubRi>().filter(|s| q(&s.dst) && s.imm > 0) {
+            return Some((s.src1, s.imm));
+        }
+        if let Some(a) = val.defining::<x86::AddRi>().filter(|a| q(&a.dst) && a.imm < 0) {
+            return Some((a.src1, -a.imm));
+        }
+        let l = val.defining::<x86::LeaRm>().filter(|l| l.width == x86::OpWidth::W64 && l.index.is_none() && l.src1.is_none())?;
+        match l.addr.disp {
+            x86::Disp::Imm(k) if k < 0 && !l.addr.rip => Some((l.base?, -k)),
+            _ => None,
+        }
+    }
+
     fn width_of(t: &Type<'_>) -> Option<u32> {
         Class::of(t).and_then(Class::width)
     }
