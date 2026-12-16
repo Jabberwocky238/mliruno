@@ -42,7 +42,7 @@
   库内不自行选择执行器。直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
 - 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
 - 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `&dyn Exec`（见 6.2）。
-- 全仓库使用 **std**，不再支持 `no_std`。
+- 全仓库使用 **std**（moremath、unoalloc 自身可以不带 std 编译，别处不要求）。
 - **禁止使用锁**（`Mutex`、`RwLock`、`Condvar`）；并发共享只用原子量，且尽可能少用。现有的：`SsaCfg` 的 id 段计数器、驻留表（12.24.4）、rustc 后端的任务分派。
 - **库不读环境变量来决定行为**。例外只有两类，都在建 pass 时读一次：默认关的试验开关 `MLIRUNO_EXP_*`（判完即删，见第 11 章）与诊断（计时、逐 pass 写 IR，见 12.18.1）。
 - 允许 `unsafe`；目标是**极致速度**。
@@ -1127,7 +1127,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 没有等待循环；两个线程同时驻留同一新值时允许编号空洞。unsafe 只在这一个文件。
 - 步骤：
   - 完成：S0–S2（驻留表、`SsaCfg` 共享、存储改 `Ty`）、S3a（`from_op` 取代 `TryFrom`）。
-  - 进行中 S3b：op 结构体的结果字段改 `Ty`。已完成 24 个方言与三个机器方言；剩 arith、llvm（43），vector、linalg、tosa、transform、nvvm、rocdl（6e0c4d）。
+  - 进行中 S3b：op 结构体的结果字段改 `Ty`。已完成 25 个方言（含 arith，`arith.constant` 留 S4）与三个机器方言；剩 llvm（43），vector、linalg、tosa、transform、nvvm、rocdl（6e0c4d）。
     最后一个方言迁完的同一提交删掉宏对 `Type` 字段的支持。
   - 待做：S4 pass 层不再深拷贝、结构化比较类型（U6、U7 归 0）；S5 属性驻留；S6 op 名改按编号比（`is::<T>()` 比编号，删 `Operation.name`）；S7 剩余 `Str<'a>` → `Sym`，删 `'a`。
 - 验收：U6–U8 归 0 或进白名单，`<'static>` 只剩白名单。
