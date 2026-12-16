@@ -2001,6 +2001,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 
 格式：`完成：第 N 步 / Sx（谁，提交号，脚本数字 前→后，mlirformat release 编译时间 前→后）`；未完成的写当前状态与卡点。数字取 `python3 scripts/quality/migration_check.py`。
 
+**build / test 只由统筹跑（用户 12-15）**：后端快照（release mlirformat / rustc 后端）、kern 编译与 objdump 对拍、单测、unotest、bench、采样一律只由统筹跑；43 / 1f / 5b / 73 / 6e0c4d 只跑 `cargo check`，check 过即按规矩提交，把要核对的提交号报统筹排队。统筹的顺序：T45 / T43 每步 > 查 mlirformat release 超大函数（73 看代码，采样数据由统筹出）> 其余。
+
 **优先级（用户 12-15）**：mlircontext 落地（T45 S0–S7 + T43 第 0–4 步）最高优先级，影响编译与调试速度。6e0c4d 专做 T45（块频率、json 溢出等让路）；43 收完 E16 第二批即转 T43（排在 Q37/Q38、S41/S42/T44 之前）；data.rs 两人按提交先后串行改；统筹每步优先量编译时间（mlirformat release + dev check）与产物逐字节，排在 m4/m5 之前。扩容 A/B 定之前 S0 按固定上限、不扩容做。
 
 起点（12-15，HEAD 54d6db89c）：U1 27、U2 214、U3 13/49/29/66、U4 99、U5 4、U6 314/340、U7 148、U8 1/54；V1 77、V2 87、V3 40、V4 4、V5 2、V6 53、V7 5、V8 12、V9 5；W1 3。
