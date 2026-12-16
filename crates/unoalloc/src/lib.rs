@@ -1241,12 +1241,6 @@ pub trait Function {
         None
     }
 
-    /// `vreg` 溢出了也不用读栈槽：在用处重算一两条指令就有（常量、表地址）。整个 bundle 都是这种值时溢出代价按
-    /// [`REMAT_SPILL_FACTOR`] 算，抢寄存器时先让给读回要访存的值。缺省不是
-    fn remat_cheap(&self, _vreg: VReg) -> bool {
-        false
-    }
-
     /// Get the number of `VReg` in use in this function.
     fn num_vregs(&self) -> usize;
 
@@ -1720,9 +1714,6 @@ pub struct RegallocOptions {
     /// （跨调用就拿被调者保存的），不因为环外的冲突整段溢出（试验，默认关）
     pub split_loops: bool,
 }
-
-/// 可重算的 bundle 的溢出代价比例（[`Function::remat_cheap`]）：重算一两条不访存的指令，比读回栈槽便宜
-pub const REMAT_SPILL_FACTOR: f32 = 0.25;
 
 pub(crate) trait VecExt<T> {
     /// Fills `self` with `value` up to `len` and return the mutable slice to the values.
