@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, Type};
+use mlircontext::Type;
 use mlirformat::dialects::llvm::{LlvmStruct, LlvmType};
 
 use super::LlvmTypes;
@@ -20,51 +20,57 @@ use super::LlvmTypes;
 const LLVM_KEEP: [&str; 9] = ["llvm.ptr", "llvm.array", "llvm.vec", "llvm.func", "llvm.void", "llvm.token", "llvm.label", "llvm.metadata", "llvm.target"];
 
 impl LlvmTypes {
-    /// `!llvm.struct<..>` 按元素转换；`renames` 是外层正在转换的具名结构体的改名。元素都没变时原样返回（比的是 `Type` 本身，不经打印）
-    fn struct_conv(&self, t: &Type<'_>, renames: &mut Vec<(String, String)>) -> Type<'static> {
-        let Some(s) = t.llvm_struct_fields() else { return t.clone().into_static() };
-        let Some(fields) = s.fields.clone() else {
+    /// `!llvm.struct<..>` 按元素转换后的类型；没有变化（或不是结构体）为 `None`，调用方沿用原类型，不复制。
+    /// `renames` 是外层正在转换的具名结构体的改名。有没有变化比的是 `Type` 本身，不经打印
+    fn struct_conv(&self, t: &Type<'_>, renames: &mut Vec<(String, String)>) -> Option<Type<'static>> {
+        let LlvmStruct { name, packed, opaque, fields } = t.llvm_struct_fields()?;
+        let Some(fields) = fields else {
             // 只写名字的引用 / opaque：外层改了名就跟着改
-            if let Some(to) = s.name.as_ref().and_then(|n| renames.iter().rev().find(|(from, _)| from == n)).map(|(_, to)| to.clone()) {
-                return LlvmStruct { name: Some(to), ..s }.to_type();
-            }
-            return t.clone().into_static();
+            let to = name.as_ref().and_then(|n| renames.iter().rev().find(|(from, _)| from == n)).map(|(_, to)| to.clone())?;
+            return Some(LlvmStruct { name: Some(to), packed, opaque, fields: None }.to_type());
         };
-        let Some(n) = s.name.clone() else {
-            let out: Vec<Type<'static>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
-            return if out == fields { t.clone().into_static() } else { LlvmStruct { fields: Some(out), ..s }.to_type() };
+        let Some(n) = name else {
+            let out = self.struct_fields(&fields, renames)?;
+            return Some(LlvmStruct { name: None, packed, opaque, fields: Some(merge(fields, out)) }.to_type());
         };
         // 先不改名转一遍：没有变化就原样
         renames.push((n.clone(), n.clone()));
-        let same: Vec<Type<'static>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
+        let same = self.struct_fields(&fields, renames);
         renames.pop();
-        if same == fields {
-            return t.clone().into_static();
-        }
+        same?;
         let to = format!("_Converted.{n}");
         renames.push((n, to.clone()));
-        let out: Vec<Type<'static>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
+        let out = self.struct_fields(&fields, renames).unwrap_or_else(|| alloc::vec![None; fields.len()]);
         renames.pop();
-        LlvmStruct { name: Some(to), fields: Some(out), ..s }.to_type()
+        Some(LlvmStruct { name: Some(to), packed, opaque, fields: Some(merge(fields, out)) }.to_type())
     }
 
-    /// 结构体的一个元素转换后的类型
-    fn struct_elem(&self, e: &Type<'_>, renames: &mut Vec<(String, String)>) -> Type<'static> {
+    /// 各字段转换后的类型（没变的为 `None`）；全都没变时为 `None`
+    fn struct_fields(&self, fields: &[Type<'static>], renames: &mut Vec<(String, String)>) -> Option<Vec<Option<Type<'static>>>> {
+        let out: Vec<Option<Type<'static>>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
+        out.iter().any(Option::is_some).then_some(out)
+    }
+
+    /// 结构体的一个元素转换后的类型；没变为 `None`
+    fn struct_elem(&self, e: &Type<'_>, renames: &mut Vec<(String, String)>) -> Option<Type<'static>> {
         if e.llvm_struct_fields().is_some() {
             return self.struct_conv(e, renames);
         }
         if e.extended().is_some_and(|x| LLVM_KEEP.contains(&&*x.name)) {
-            return e.clone().into_static();
+            return None;
         }
-        self.convert(e)
+        Some(self.convert(e)).filter(|c| c != e)
     }
 
     /// `!llvm.struct<..>` 转换后的类型；不用转为 `None`
     pub(super) fn convert_struct(&self, ty: &Type<'_>) -> Option<Type<'static>> {
-        ty.llvm_struct_fields()?;
-        let out = self.struct_conv(ty, &mut Vec::new());
-        (out != *ty).then_some(out)
+        self.struct_conv(ty, &mut Vec::new()).filter(|out| out != ty)
     }
+}
+
+/// 原字段与转换结果合起来：没变的沿用原字段（移入，不复制）
+fn merge(fields: Vec<Type<'static>>, out: Vec<Option<Type<'static>>>) -> Vec<Type<'static>> {
+    fields.into_iter().zip(out).map(|(f, o)| o.unwrap_or(f)).collect()
 }
 
 /// 类型文本里出现的具名结构体定义（名字 → 体），先出现的为准
