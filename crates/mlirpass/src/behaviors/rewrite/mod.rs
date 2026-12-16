@@ -106,7 +106,8 @@ pub struct Rewriter<'s, 'a> {
 }
 
 /// 某个 region 的支配关系（块按 region 里的次序编号，只看从入口走得到的块）：先序区间 `[pre, post)`，a 支配 b ⇔
-/// `pre[a] <= pre[b] < post[a]`；不可达的块 `pre` 为 `usize::MAX`。`reach` 是从入口走得到的块数
+/// `pre[a] <= pre[b] < post[a]`；不可达的块 `pre` 为 `usize::MAX`。`reach` 是从入口走得到的块数。
+/// `blocks` / `succ` / `succ_end` 记下算的时候的控制流（各块与各块终结符的后继），复用前拿来核对（见 [`DomMemo::get`]）
 #[derive(Debug, Clone)]
 pub(crate) struct DomFacts {
     pub(crate) region: RegionId,
@@ -114,28 +115,104 @@ pub(crate) struct DomFacts {
     pub(crate) pre: Vec<usize>,
     pub(crate) post: Vec<usize>,
     pub(crate) reach: usize,
+    blocks: Vec<BlockId>,
+    /// 各块终结符的后继依次排开；第 i 块的是 `succ[succ_end[i - 1]..succ_end[i]]`
+    succ: Vec<BlockId>,
+    succ_end: Vec<usize>,
+}
+
+impl DomFacts {
+    /// region `r` 的支配关系：块按 region 里的次序编号，后继取各块终结符的后继
+    pub(crate) fn build(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
+        let blocks = ssa.region(r).blocks().to_vec();
+        if blocks.is_empty() {
+            return None;
+        }
+        let mut index = mlircontext::IdMap::default();
+        for (i, &b) in blocks.iter().enumerate() {
+            index.insert(b, i);
+        }
+        let (mut succ, mut succ_end) = (Vec::new(), Vec::with_capacity(blocks.len()));
+        for &b in &blocks {
+            if let Some(t) = ssa.block(b).last_op() {
+                succ.extend(ssa.op(t).successors().iter().copied());
+            }
+            succ_end.push(succ.len());
+        }
+        let succs: Vec<Vec<usize>> = (0..blocks.len()).map(|i| succ[if i == 0 { 0 } else { succ_end[i - 1] }..succ_end[i]].iter().filter_map(|s| index.get(s).copied()).collect()).collect();
+        let dom = moremath::DomTree::new(&succs[..], 0);
+        let n = blocks.len();
+        let (mut pre, mut post) = (alloc::vec![usize::MAX; n], alloc::vec![0; n]);
+        let mut t = 0;
+        let mut stack = alloc::vec![(0usize, false)];
+        while let Some((v, done)) = stack.pop() {
+            if done {
+                post[v] = t;
+                continue;
+            }
+            pre[v] = t;
+            t += 1;
+            stack.push((v, true));
+            for &c in dom.children(v).iter().rev() {
+                stack.push((c, false));
+            }
+        }
+        Some(DomFacts { region: r, index, pre, post, reach: t, blocks, succ, succ_end })
+    }
+
+    /// 控制流还与算的时候一样（块与次序、各块终结符的后继逐个相同）：支配关系只由这些定，一样就照样对
+    fn matches(&self, ssa: &SsaCfg<'_>) -> bool {
+        let blocks = ssa.region(self.region).blocks();
+        if blocks != self.blocks.as_slice() {
+            return false;
+        }
+        let mut from = 0;
+        for (i, &b) in blocks.iter().enumerate() {
+            let now: &[BlockId] = match ssa.block(b).last_op() {
+                Some(t) => ssa.op(t).successors(),
+                None => &[],
+            };
+            if now != &self.succ[from..self.succ_end[i]] {
+                return false;
+            }
+            from = self.succ_end[i];
+        }
+        true
+    }
+
+    /// `a` 支配 `b`（两块都从入口走得到）；不在这个 region 的块为假
+    pub(crate) fn dominates(&self, a: BlockId, b: BlockId) -> bool {
+        let (Some(&x), Some(&y)) = (self.index.get(&a), self.index.get(&b)) else { return false };
+        self.pre[x] != usize::MAX && self.pre[y] != usize::MAX && self.pre[x] <= self.pre[y] && self.pre[y] < self.post[x]
+    }
 }
 
 /// 两次改动 IR 之间共用的支配关系缓存：由重写驱动持有，凡是改了 IR（规则改写成功、折叠、删 op、区域化简……）就
-/// [`DomMemo::clear`]；规则在改 IR 之前查询（规则匹配不上时不改 IR），所以查到的总是当前 IR 的
+/// [`DomMemo::clear`]；规则在改 IR 之前查询（规则匹配不上时不改 IR），所以查到的总是当前 IR 的。
+/// 编译速度：多数改写不动控制流，作废后下次用时先按记下的控制流逐个核对（块数 + 边数次比较，不分配），一样就接着用，
+/// 不一样才重算（原来每改一次 IR 就丢掉、下次查询重建支配树：regex parse_inner 的 instcombine 里 dom_facts / DomTree::new
+/// 合计约一成）
 #[derive(Debug, Default)]
 pub(crate) struct DomMemo {
     slot: core::cell::RefCell<Option<DomFacts>>,
+    /// 改过 IR、还没核对过
+    stale: core::cell::Cell<bool>,
 }
 
 impl DomMemo {
-    /// 作废
+    /// IR 改过了：下次用前核对
     pub(crate) fn clear(&self) {
-        *self.slot.borrow_mut() = None;
+        self.stale.set(true);
     }
 
-    /// region `r` 的支配关系：缓存的是这个 region 的就用，否则用 `make` 现算、存下
-    pub(crate) fn get(&self, r: RegionId, make: impl FnOnce() -> Option<DomFacts>) -> Option<core::cell::Ref<'_, DomFacts>> {
-        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r);
+    /// region `r` 的支配关系：缓存的是这个 region 的、且（改过 IR 时）控制流核对一样就用，否则现算、存下
+    pub(crate) fn get(&self, ssa: &SsaCfg<'_>, r: RegionId) -> Option<core::cell::Ref<'_, DomFacts>> {
+        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r && (!self.stale.get() || f.matches(ssa)));
         if !hit {
-            let f = make()?;
+            let f = DomFacts::build(ssa, r)?;
             *self.slot.borrow_mut() = Some(f);
         }
+        self.stale.set(false);
         core::cell::Ref::filter_map(self.slot.borrow(), Option::as_ref).ok()
     }
 }

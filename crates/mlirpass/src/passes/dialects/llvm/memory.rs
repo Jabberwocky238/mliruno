@@ -322,6 +322,14 @@ impl MemcpyForward {
             // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
             // 块首）；两个块不在经过中间块的环上
             let Some(r) = ssa.block(blk).parent() else { return false };
+            // 先用驱动的支配关系缓存排掉第一次所在块不支配第二次所在块的（同下面 cfg.dominates 的判断，纯判断提前）：
+            // 免得每个跨块的 memcpy 都建一遍整个 CFG（regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）
+            if let Some(m) = rw.dom_memo()
+                && let Some(f) = m.get(ssa, r)
+                && !f.dominates(b1, blk)
+            {
+                return false;
+            }
             let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
             let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
             if !cfg.dominates(i1, i2) {

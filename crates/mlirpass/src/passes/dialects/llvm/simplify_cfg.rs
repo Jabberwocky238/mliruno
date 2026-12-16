@@ -20,7 +20,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{Def, SsaCfg};
 
 use super::super::super::conversions::case_values;
-use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
+use crate::behaviors::{uniform_block_args, DomMemo};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -764,7 +764,7 @@ fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
     // 有前驱不在其中（不可达，或被 b 支配）→ 回边。大函数上省掉每次一遍从入口的遍历（regex parse_inner 的 instcombine）
     if let Some(m) = memo
         && let Some(r) = ssa.block(b).parent()
-        && let Some(f) = m.get(r, || dom_facts(ssa, r))
+        && let Some(f) = m.get(ssa, r)
         && let Some(&bi) = f.index.get(&b)
     {
         let b_reach = f.pre[bi] != usize::MAX;
@@ -794,40 +794,6 @@ fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
     }
     // 有前驱走不到 → 它被 b 支配 → 那条边是回边
     preds.iter().any(|p| !seen.contains(p))
-}
-
-/// region `r` 的支配关系（见 [`DomFacts`]）：块按 region 里的次序编号，后继取各块终结符的后继
-fn dom_facts(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> Option<DomFacts> {
-    let blocks = ssa.region(r).blocks().to_vec();
-    if blocks.is_empty() {
-        return None;
-    }
-    let mut index = mlircontext::IdMap::default();
-    for (i, &b) in blocks.iter().enumerate() {
-        index.insert(b, i);
-    }
-    let succs: Vec<Vec<usize>> = blocks
-        .iter()
-        .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
-        .collect();
-    let dom = moremath::DomTree::new(&succs[..], 0);
-    let n = blocks.len();
-    let (mut pre, mut post) = (alloc::vec![usize::MAX; n], alloc::vec![0; n]);
-    let mut t = 0;
-    let mut stack = alloc::vec![(0usize, false)];
-    while let Some((v, done)) = stack.pop() {
-        if done {
-            post[v] = t;
-            continue;
-        }
-        pre[v] = t;
-        t += 1;
-        stack.push((v, true));
-        for &c in dom.children(v).iter().rev() {
-            stack.push((c, false));
-        }
-    }
-    Some(DomFacts { region: r, index, pre, post, reach: t })
 }
 
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
@@ -1178,10 +1144,9 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
         let Some(r) = ssa.block(arm).parent() else { return false };
         // 驱动给了支配关系缓存时用它（同 Cfg::dominates：两块都走得到、先序区间包含），不再每次建 CFG
         if let Some(m) = rw.dom_memo()
-            && let Some(f) = m.get(r, || dom_facts(ssa, r))
+            && let Some(f) = m.get(ssa, r)
         {
-            let (Some(&d), Some(&h)) = (f.index.get(&br.dest), f.index.get(&here)) else { return false };
-            return f.pre[d] != usize::MAX && f.pre[h] != usize::MAX && f.pre[d] <= f.pre[h] && f.pre[h] < f.post[d];
+            return f.dominates(br.dest, here);
         }
         let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
         matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
