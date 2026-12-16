@@ -82,6 +82,8 @@ pub(crate) struct IselExp {
     pub(crate) li2: bool,
     /// MLIRUNO_EXP_JTFREE：跳转表下标不固定 x16（见 aarch64 emit.rs 的 `jump_table`）
     pub(crate) jtfree: bool,
+    /// MLIRUNO_EXP_GEPMADD：aarch64 GEP 下标的非 2 的幂比例用 `madd`（见 emit.rs 的 `gep_index`）
+    pub(crate) gepmadd: bool,
 }
 
 impl IselExp {
@@ -116,6 +118,7 @@ impl IselExp {
             ubfx64: on("MLIRUNO_EXP_UBFX64"),
             li2: on("MLIRUNO_EXP_LI2"),
             jtfree: on("MLIRUNO_EXP_JTFREE"),
+            gepmadd: on("MLIRUNO_EXP_GEPMADD"),
         }
     }
 }

@@ -1653,6 +1653,12 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
             // 负的 2 的幂（倒着走的指针 `p - i * 16`）：`sub x, base, x, lsl #4`（同 LLVM），不装常量再乘
             s if s < 0 && s.unsigned_abs().is_power_of_two() && s.unsigned_abs() < 1 << 6 => e.sub_lsl(acc, x, s.unsigned_abs().trailing_zeros() as u8),
+            // 试验开关（验证中，默认关，MLIRUNO_EXP_GEPMADD）：别的比例 `madd acc + x * k` 一条（同 LLVM），不先 `mul` 再 `add`
+            // （serde_json 遍历 BTreeMap 节点的 24 字节一项）
+            s if e.x.gepmadd => {
+                let k = e.li(s);
+                e.mul_add(x, k, acc)
+            }
             s => {
                 let k = e.li(s);
                 let z = e.mul(x, k);
