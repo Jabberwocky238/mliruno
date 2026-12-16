@@ -28,7 +28,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(Br { devirt }).add(SinkCommonTail);
     // ROTEXIT（llvm-loop-rotate）打开时一起开（见 instcombine 的 Exp）
     let on = |n: &str| std::env::var_os(n).is_some();
-    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
+    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT"), cdbonus: on("MLIRUNO_EXP_CDBONUS") });
     t.add(Switch { devirt });
     t.add(EdgeSelect);
     t.add(ThreeWaySwitch { on: on("MLIRUNO_EXP_CMP3") });
@@ -649,7 +649,12 @@ const COMMON_DEST_OPS: usize = 4;
 /// 块参数，里面只有几个纯运算和 `cond_br c2, Y, F`（或 `F, Y`），两条到 F 的边实参相同：T 的运算挪进本块，跳转成
 /// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
 /// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
-fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, cdargs: bool) -> bool {
+///
+/// `bonus`（试验开关 MLIRUNO_EXP_CDBONUS）：挪进来的运算除比较与常量外至多 1 个（同 LLVM 的 BonusInstThreshold = 1）。合并后每个
+/// 条件都要算、按位与，原来要走短路分支才算的也算了：deflate find_match 的 `next == 0 || dist > max || len - 1 >= 258` 第二个条件
+/// 要 sub + and 0xffff + icmp，LLVM 不合、留着短路分支，我们合成 cmp / cset 三份再 and（compress_inner 里 cset 1856 万次，LLVM 0；
+/// cmp 5710 万对 2775 万）
+fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, cdargs: bool, bonus: bool) -> bool {
     let ssa = rw.ssa();
     let Some(home) = ssa.op(op).parent_block() else { return false };
     let cheap = |o: OpId| {
@@ -686,6 +691,9 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, 
         let Some(cb) = ssa.op(tt).get::<llvm::CondBrOp>() else { continue };
         let ops: Vec<OpId> = ssa.block(t).ops().filter(|&o| o != tt).collect();
         if ops.len() > COMMON_DEST_OPS || !ops.iter().all(|&o| cheap(o)) {
+            continue;
+        }
+        if bonus && ops.iter().filter(|&&o| !ssa.op(o).is::<llvm::ICmpOp>() && !ssa.op(o).is::<llvm::ConstantOp>()).count() > 1 {
             continue;
         }
         // T 的 cond_br 有一边是 F（实参相同），另一边是 Y
@@ -973,6 +981,8 @@ struct CondBr {
     devirt: bool,
     /// 试验开关 MLIRUNO_EXP_CDARGS（见 [`fold_to_common_dest`]），登记规则时读一次
     cdargs: bool,
+    /// 试验开关 MLIRUNO_EXP_CDBONUS（见 [`fold_to_common_dest`]），登记规则时读一次
+    cdbonus: bool,
 }
 
 impl<'a> Rule<'a> for CondBr {
@@ -1083,7 +1093,7 @@ impl<'a> Rule<'a> for CondBr {
         if fold_arms(rw, op, r) {
             return true;
         }
-        if fold_to_common_dest(rw, op, r, self.cdargs) {
+        if fold_to_common_dest(rw, op, r, self.cdargs, self.cdbonus) {
             return true;
         }
         if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
