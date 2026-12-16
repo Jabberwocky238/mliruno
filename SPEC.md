@@ -1158,8 +1158,8 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 别名层的 GEP：`decompose` / `uses_of` / `loc_at` 只读基址、常量下标、元素类型，改用按槽位序号取单个字段的读法（`Operation` 上按序号取 property），不 `get` 整个结构体；同理 `CondBr` 读条件和两个去向。
   - 并发：属性表与类型表同一个无锁 `Interner`，不加锁；编号不进产物次序。
   - 分步（每步都编得过，产物逐字节不变）：
-    - S5a 属性表与 `Attr` API、`Attribute` 的 `Eq` / `Hash`；`group_sizes` 取代 segment 属性（读入时转、打印时写回）。
-    - S5b `Operation` 存 `(Sym, Attr)`，properties 按槽位次序；`prop(name)` / `attrs()` 的公开签名换成句柄，调用处跟着改（mlirpass 里直接读属性的约 200 处，脚本 + 编译报错逐个改）。
+    - 完成 S5a（2926f8179）：属性表与 `Attr` API、`Attribute` 的 `Eq` / `Hash`；`from_op` 的分组按编译期组数直接从 `group_sizes` 算（通用格式读入后 `regroup` 已整理好分组，快路径总命中）。
+    - S5b `Operation` 存 `(Sym, Attr)`，properties 按槽位次序；segment 属性不再存（读入时转 `group_sizes`，打印通用格式时在它的槽位次序上由 `group_sizes` 写回，挪到这步是为了和按槽位存一起保证打印逐字节一致）；`prop(name)` / `attrs()` 的公开签名换成句柄，调用处跟着改（mlirpass 里直接读属性的约 200 处，脚本 + 编译报错逐个改）。
     - S5c `PropValue` 改收 / 出句柄；宏生成的 `from_op` / `state` 按槽位序号取放。
     - S5d 方言 op 的 `Attribute` 字段改 `Attr`（同 S3b，按方言分批）；别名层、simplify_cfg 的按字段读法。
   - 定了的两点（统筹 12-16）：
