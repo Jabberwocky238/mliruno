@@ -469,9 +469,6 @@ pub(super) struct Exp {
     /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
     /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
     rebase_out: bool,
-    /// `MLIRUNO_EXP_IVMERGE`：块参数在每条进来的边上都等于另一个块参数加同一个常量时，它的用处改从那个块参数算（访存偏移
-    /// 并进立即数），删掉这个块参数（[`Func::iv_merge`]）
-    iv_merge: bool,
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
@@ -499,7 +496,6 @@ impl Exp {
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
-            iv_merge: on("MLIRUNO_EXP_IVMERGE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             remat_depth: on("MLIRUNO_EXP_REMATDEPTH"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
@@ -555,9 +551,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     self.isa.narrow_ext_cmp(&mut self.cx, o);
                 }
             }
-        }
-        if self.exp.iv_merge {
-            self.iv_merge();
         }
         self.iv_rebase();
         if self.exp.edge_arg_sink || self.exp.edge_arg_sink2 {
@@ -1933,96 +1926,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let dead: Vec<BlockId> = blocks.into_iter().filter(|b| !seen.contains(b)).collect();
         if !dead.is_empty() {
             self.cx.ssa.erase_blocks(&dead);
-        }
-    }
-
-    /// 值 `v` 写成（根，常量）：沿"某值 + 立即数"（[`Isa::imm_offset`]）与后变址写回的基址（[`Isa::post_inc`]）往上找，
-    /// 至多 4 层
-    fn iv_root(&self, mut v: ValueId) -> (ValueId, i64) {
-        let roles = self.isa.roles();
-        let mut acc = 0i64;
-        for _ in 0..4 {
-            let Some(d) = self.ssa().value(v).defining_op() else { break };
-            if let Some((base, k)) = self.isa.imm_offset(self.ssa(), d) {
-                v = base;
-                acc += k;
-                continue;
-            }
-            let Some(inc) = self.isa.post_inc(self.ssa(), d) else { break };
-            let Some(&(_, k)) = roles.tied_defs(self.ssa(), d).iter().find(|&&(ri, _)| self.ssa().op(d).results().get(ri) == Some(&v)) else { break };
-            let Some(&base) = self.ssa().op(d).operands().get(k) else { break };
-            v = base;
-            acc += inc;
-        }
-        (v, acc)
-    }
-
-    /// 同一归纳变量的两个块参数合成一个（同 LLVM IndVarSimplify / LSR 把同步长的归纳变量收成一个）：块参数 `a` 在每条进来的边上
-    /// 都等于块参数 `b` 加同一个常量 `d`（两边的实参按 [`Self::iv_root`] 同根），`a` 的用处全能改以 `b` 为基址、偏移加 `d`
-    /// （[`Isa::rebase`]）时就改，删掉 `a` 与各边上它的实参；实参没别人用、是"某值 + 立即数"的一并删。
-    /// kern quicksort 的分区环：空位指针一直是读指针 - 8（每圈 `add x2, x1, #8`、回边 `mov x5, x2`，回边还因此拆出一个块），
-    /// LLVM 是 `stur x16, [x12, #-8]`
-    fn iv_merge(&mut self) {
-        let blocks = self.ssa().region(self.region).blocks().to_vec();
-        let mut edges: BTreeMap<BlockId, Vec<(OpId, usize)>> = BTreeMap::new();
-        for &b in &blocks {
-            let Some(t) = self.ssa().block(b).ops().last() else { continue };
-            for (k, &s) in self.ssa().op(t).successors().iter().enumerate() {
-                edges.entry(s).or_default().push((t, k));
-            }
-        }
-        for &h in &blocks[1..] {
-            let Some(ins) = edges.get(&h).cloned() else { continue };
-            let mut i = self.ssa().block(h).args().len();
-            while i > 0 {
-                i -= 1;
-                let a = self.ssa().block(h).args()[i];
-                if !self.isa.reg_of(self.ssa().value(a).ty()).is_some_and(|(_, n)| n.is_none()) {
-                    continue;
-                }
-                let n = self.ssa().block(h).args().len();
-                let found = (0..n).filter(|&j| j != i).find_map(|j| {
-                    let b = self.ssa().block(h).args()[j];
-                    if self.ssa().value(b).ty_id() != self.ssa().value(a).ty_id() {
-                        return None;
-                    }
-                    let mut delta = None;
-                    for &(t, k) in &ins {
-                        let xs = self.branches.operands(self.ssa(), t, k)?;
-                        let (ra, ka) = self.iv_root(*xs.get(i)?);
-                        let (rb, kb) = self.iv_root(*xs.get(j)?);
-                        if ra != rb || delta.is_some_and(|d| d != ka - kb) {
-                            return None;
-                        }
-                        delta = Some(ka - kb);
-                    }
-                    let d = delta?;
-                    let uses: Vec<OpId> = self.ssa().value(a).uses().iter().map(|u| u.op).collect();
-                    uses.iter().all(|&u| self.isa.rebase(&mut self.cx, u, a, b, d, false)).then_some((b, d, uses))
-                });
-                let Some((b, d, mut uses)) = found else { continue };
-                uses.dedup();
-                for u in uses {
-                    let done = self.isa.rebase(&mut self.cx, u, a, b, d, true);
-                    debug_assert!(done, "检查过能改");
-                }
-                let mut dead = Vec::new();
-                for &(t, k) in &ins {
-                    let Some(mut xs) = self.branches.operands(self.ssa(), t, k) else { continue };
-                    dead.push(xs.remove(i));
-                    self.branches.set_operands(self.cx.ssa, t, k, xs);
-                }
-                self.cx.ssa.block_mut(h).erase_arg(i);
-                for v in dead {
-                    if let Some(o) = self.ssa().value(v).defining_op()
-                        && !self.ssa().value(v).has_uses()
-                        && self.ssa().op(o).results().len() == 1
-                        && self.isa.imm_offset(self.ssa(), o).is_some()
-                    {
-                        self.cx.ssa.op_mut(o).erase();
-                    }
-                }
-            }
         }
     }
 
