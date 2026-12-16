@@ -591,6 +591,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         self.remat_edge_consts();
         self.remat_fixed_copies();
+        self.sink_call_arg_copies();
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split, split_cold_calls: self.exp.cold_split };
@@ -1783,6 +1784,41 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
                 if roles.remat(self.ssa(), o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
                     self.cx.ssa.op_mut(o).erase();
+                }
+            }
+        }
+    }
+
+    /// 调用的实参拷贝（虚拟寄存器拷进固定寄存器、只给这次调用用）挪到紧挨调用之前（同 LLVM：实参的 CopyToReg 粘在调用上）。
+    /// 原来调度会把它放在源值别的用处之前：`sub x3, x29, #0x308; add x1, x3, #0; str x2, [x3]; …; bl`——拷贝之后源值还活着，
+    /// 和那个固定寄存器重叠，分配器只好另给一个寄存器再拷；挪到调用前，拷贝就是源值最后一次用，源值能直接分到实参寄存器
+    /// （拷贝提示），拷贝两端相同被删掉（serde_json Value::deserialize 调用前的拷贝 139 条里约三成是这种）。
+    /// 拷贝和调用之间有读写同一个物理寄存器的 op 时不挪
+    fn sink_call_arg_copies(&mut self) {
+        let roles = self.isa.roles();
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            for (ci, &call) in ops.iter().enumerate() {
+                if !roles.is_call(self.ssa(), call) {
+                    continue;
+                }
+                for x in self.ssa().op(call).operands().to_vec() {
+                    let Some(c) = self.ssa().value(x).defining_op() else { continue };
+                    // 源是虚拟寄存器（物理寄存器的源可能在中间被改写）
+                    let Some(src) = roles.copy_src(self.ssa(), c) else { continue };
+                    if self.ssa().value(x).uses().len() != 1 || !matches!(self.isa.reg_of(self.ssa().value(src).ty()), Some((_, None))) {
+                        continue;
+                    }
+                    let Some(ki) = ops[..ci].iter().position(|&o| o == c) else { continue };
+                    let Some((_, Some(n))) = self.isa.reg_of(self.ssa().value(x).ty()) else { continue };
+                    let class = self.isa.reg_of(self.ssa().value(x).ty()).map(|r| r.0);
+                    // 之间的 op 读写同一个物理寄存器（别的实参拷贝写别的寄存器，不算）
+                    let same = |v: ValueId| self.isa.reg_of(self.ssa().value(v).ty()).is_some_and(|(k, m)| Some(k) == class && m == Some(n));
+                    let clash = ops[ki + 1..ci].iter().any(|&o| self.ssa().op(o).operands().iter().chain(self.ssa().op(o).results()).any(|&v| same(v)));
+                    if clash {
+                        continue;
+                    }
+                    self.cx.ssa.op_mut(c).move_to(At::Before(call));
                 }
             }
         }
