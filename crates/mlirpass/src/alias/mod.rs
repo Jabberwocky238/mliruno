@@ -267,6 +267,11 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 两处访存的关系（含别名域）
     pub(crate) fn alias(&self, ssa: &SsaCfg<'_>, a: &Access, b: &Access) -> AliasResult {
+        self.alias_at(ssa, a, None, b)
+    }
+
+    /// 同 [`Self::alias`]，`a` 的位置 `la` 已经算好（[`Self::loc`]）时不再重算：GVN 一次写对每个已知值各问一次
+    pub(crate) fn alias_at(&self, ssa: &SsaCfg<'_>, a: &Access, la: Option<&MemLoc>, b: &Access) -> AliasResult {
         // 易变状态只与易变状态冲突
         if (a.resource == AccessResource::Volatile) != (b.resource == AccessResource::Volatile) {
             return AliasResult::No;
@@ -274,7 +279,11 @@ impl<P: PtrWidth> FuncAlias<P> {
         if scoped_no_alias(a, b) || scoped_no_alias(b, a) {
             return AliasResult::No;
         }
-        let (la, lb) = (self.loc(ssa, a), self.loc(ssa, b));
+        let la = match la {
+            Some(l) => l.clone(),
+            None => self.loc(ssa, a),
+        };
+        let lb = self.loc(ssa, b);
         match self.alias_loc(&la, &lb) {
             AliasResult::May if self.block_args_disjoint(ssa, &la, &lb) => AliasResult::No,
             r => r,

@@ -80,7 +80,7 @@ pub(crate) fn reaching<P: PtrWidth>(
     p: BlockId,
     same: &dyn Fn(ValueId) -> bool,
     ty: &Type<'_>,
-    cfg: (&[BlockId], &[Vec<usize>], BlockId),
+    cfg: (&[BlockId], &[Vec<usize>], BlockId, &mlircontext::IdMap<BlockId, usize>),
     at: Option<(&Access, &FuncAlias<P>)>,
     max_up: usize,
 ) -> Reach {
@@ -109,8 +109,9 @@ pub(crate) fn reaching<P: PtrWidth>(
                 return Reach::Clobber;
             }
         }
-        let (blocks, preds, stop) = cfg;
-        let Some(i) = blocks.iter().position(|&x| x == b) else { return Reach::Stop };
+        let (blocks, preds, stop, idx) = cfg;
+        // 块序号查表（原来每步 blocks.iter().position，块多的函数里是块数 × 步数）
+        let Some(&i) = idx.get(&b) else { return Reach::Stop };
         match preds[i].as_slice() {
             [q] => {
                 b = blocks[*q];

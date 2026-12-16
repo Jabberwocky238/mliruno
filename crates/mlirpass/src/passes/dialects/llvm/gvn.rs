@@ -80,7 +80,7 @@ impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
             return run_each(self, cx, ssa, children, exec);
         }
         for r in ssa.op(op).regions().to_vec() {
-            let mut f = Func { gvn: self, ctx, cx };
+            let mut f = Func { gvn: self, ctx, cx, bidx: mlircontext::IdMap::default() };
             f.region(ssa, op, r);
         }
         Ok(())
@@ -101,6 +101,8 @@ struct Func<'g, 'c, P> {
     gvn: &'g GlobalValueNumbering<P>,
     ctx: &'c Context,
     cx: PassCx<'c>,
+    /// 当前 region 的块 → 序号（[`Self::region`] 开头建；原来各处 blocks.iter().position 线性查）
+    bidx: mlircontext::IdMap<BlockId, usize>,
 }
 
 impl<P: PtrWidth> Func<'_, '_, P> {
@@ -109,7 +111,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         if blocks.is_empty() {
             return;
         }
-        let index = |b: BlockId| blocks.iter().position(|&x| x == b);
+        self.bidx = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+        let bidx = &self.bidx;
+        let index = |b: BlockId| bidx.get(&b).copied();
         let succs: Vec<Vec<usize>> = blocks
             .iter()
             .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|&s| index(s)).collect()))
@@ -141,7 +145,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 stack.push((c, false));
             }
         }
-        let tree = Tree { blocks: &blocks, pre, post };
+        let tidx = self.bidx.clone();
+        let tree = Tree { blocks: &blocks, idx: &tidx, pre, post };
 
         // 1. 分支条件传播
         for b in 0..n {
@@ -158,11 +163,15 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             self.loads(ssa, &mem, blocks[b], &mut known);
             for &c in &children[b] {
                 let mut k = known.clone();
-                if preds[c] != [b] {
-                    // 写的位置用到时现取：前面块里的读被换掉、删掉后，写的地址可能已改成替换的值（预先取的会指向删掉的值）
-                    for p in paths_between(&preds, b, c) {
+                if preds[c] != [b] && !k.is_empty() {
+                    // 写的位置用到时现取：前面块里的读被换掉、删掉后，写的地址可能已改成替换的值（预先取的会指向删掉的值）。
+                    // 已经什么都不知道了就不必再求路径、取写（大函数里每个多前驱的子块都要扫一遍路径上的块）
+                    'paths: for p in paths_between(&preds, b, c) {
                         for cl in &self.block_clobbers(ssa, blocks[p]) {
                             forget(ssa, &mem, &mut k, cl);
+                            if k.is_empty() {
+                                break 'paths;
+                            }
                         }
                     }
                 }
@@ -172,7 +181,17 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 3. 沿块参数的读
         let mut budget = 4 * n;
-        while budget > 0 && (self.phi_load(ssa, &blocks, &preds, &mem) || self.phi_load_up(ssa, &blocks, &preds, &mem)) {
+        let mut memo = PhiMemo::new(n, !self.gvn.reachjoin);
+        while budget > 0
+            && (self.phi_load(ssa, &blocks, &preds, &mem, &mut memo) || {
+                let up = self.phi_load_up(ssa, &blocks, &preds, &mem);
+                // phi_load_up 改了哪些块不细记：记住的失败全部作废
+                if up {
+                    memo.forget_all();
+                }
+                up
+            })
+        {
             budget -= 1;
         }
     }
@@ -187,11 +206,12 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 同 [`Self::available`]，"同址"由 `same` 判断（地址翻译到前驱后按形状比）
     fn available_with(&self, ssa: &SsaCfg<'_>, p: BlockId, same: &dyn Fn(ValueId) -> bool, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId), at: Option<(&Access, &FuncAlias<P>)>) -> Option<ValueId> {
-        reaching(self.ctx, self.cx.dialects(), ssa, p, same, ty, cfg, at, UP_BLOCKS).value()
+        let (b, pr, stop) = cfg;
+        reaching(self.ctx, self.cx.dialects(), ssa, p, same, ty, (b, pr, stop, &self.bidx), at, UP_BLOCKS).value()
     }
 
     /// 做一处沿块参数的读；做了返回 `true`
-    fn phi_load(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
+    fn phi_load(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, memo: &mut PhiMemo) -> bool {
         /// 前驱的着落
         enum Src {
             Have(ValueId),
@@ -204,6 +224,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             // REACHJOIN2 开着时没有块参数的合流块也看（地址在 H 外的读用不到 H 的块参数）
             let reachjoin = self.gvn.reachjoin;
             if (args.is_empty() && !reachjoin) || preds[h].is_empty() {
+                continue;
+            }
+            // 上次整个头都没做成、它看得到的块之后都没改过：这次也做不成（编译速度：每成功一次都从头重扫，块数 × 成功次数）
+            if memo.still_fails(h, preds) {
                 continue;
             }
             let ops: Vec<OpId> = ssa.block(hb).ops().collect();
@@ -291,10 +315,25 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     branches.get(ssa.op(term).data().name()).expect("checked").set_operands(ssa, term, i, ins);
                 }
                 let res = ssa.op(o).result(0);
+                // 改到的块：这个头、各前驱（终结符的实参、补读 / select）、读的结果的使用者所在的块（往外找到本 region 的块）
+                let mut touched: Vec<usize> = alloc::vec![h];
+                touched.extend(preds[h].iter().copied());
+                for u in ssa.value(res).uses() {
+                    let mut x = Some(u.op);
+                    while let Some(y) = x {
+                        if let Some(&i) = ssa.op(y).parent_block().and_then(|b| self.bidx.get(&b)) {
+                            touched.push(i);
+                            break;
+                        }
+                        x = ssa.op(y).parent_op();
+                    }
+                }
                 ssa.value_mut(res).replace_all_uses(arg);
                 ssa.op_mut(o).erase();
+                memo.changed(&touched);
                 return true;
             }
+            memo.failed(h);
         }
         false
     }
@@ -319,7 +358,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         let pre_ok = pre_base && ssa.value(addr).block().is_none_or(|b| b == blocks[0]);
         // 验证中（MLIRUNO_EXP_REACHPREDOM）：地址所在的块支配补读处即可（从入口出发绕开它走不到那里）。regex epsilon_closure
         // 的 stack.len / visited.len：地址 gep %arg[16] 在第二个块里算，原来一律不补读（RJDIAG：regex 4238 次放弃全是 pre_ok=false）
-        let addr_blk = ssa.value(addr).block().and_then(|b| blocks.iter().position(|&x| x == b));
+        let addr_blk = ssa.value(addr).block().and_then(|b| self.bidx.get(&b).copied());
         let mut dom_cache: Vec<Option<bool>> = alloc::vec![None; blocks.len()];
         let mut dominated = |b: usize| -> bool {
             let Some(ab) = addr_blk else { return true };
@@ -367,10 +406,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 }
                 return false;
             }
-            let n = match reaching(self.ctx, self.cx.dialects(), ssa, blocks[b], &same, &ty, (blocks, preds, blocks[0]), Some((acc, mem)), JOIN_UP) {
+            let n = match reaching(self.ctx, self.cx.dialects(), ssa, blocks[b], &same, &ty, (blocks, preds, blocks[0], &self.bidx), Some((acc, mem)), JOIN_UP) {
                 Reach::Value(v) => Node::Leaf(v),
                 Reach::Join(jb) => {
-                    let Some(j) = blocks.iter().position(|&x| x == jb) else { return false };
+                    let Some(&j) = self.bidx.get(&jb) else { return false };
                     if !phis.contains(&j) {
                         for &q in &preds[j] {
                             if edge_operands(ssa, branches, blocks[q], jb).is_none() {
@@ -829,16 +868,75 @@ const JOIN_NODES: usize = 256;
 /// [`Func::join_forward`] 每次沿单前驱链往上至多走的块数
 const JOIN_UP: usize = 32;
 
+/// [`Func::phi_load`] 的"做不成"记忆（编译速度，产物不变）：头 h 上次整个扫完没做成时记下时刻；之后它看得到的块
+/// （它自己、各前驱、各前驱往上的单前驱链至多 [`UP_BLOCKS`] 块——`available` 找值的范围）都没被改过，再扫也做不成。
+/// 每次做成记下改到的块的时刻。REACHJOIN2 开着时 join_forward 看得更远，不用记忆
+struct PhiMemo {
+    on: bool,
+    now: u64,
+    /// 块最后被改的时刻
+    ver: Vec<u64>,
+    /// 头最后一次整个没做成的时刻（0：没有）
+    fail: Vec<u64>,
+}
+
+impl PhiMemo {
+    fn new(n: usize, on: bool) -> Self {
+        Self { on, now: 1, ver: alloc::vec![0; n], fail: alloc::vec![0; n] }
+    }
+
+    fn failed(&mut self, h: usize) {
+        if self.on {
+            self.fail[h] = self.now;
+        }
+    }
+
+    fn changed(&mut self, blocks: &[usize]) {
+        self.now += 1;
+        for &b in blocks {
+            self.ver[b] = self.now;
+        }
+        self.now += 1;
+    }
+
+    fn forget_all(&mut self) {
+        self.fail.iter_mut().for_each(|f| *f = 0);
+    }
+
+    /// 头 `h` 上次没做成、之后它看得到的块都没改过
+    fn still_fails(&self, h: usize, preds: &[Vec<usize>]) -> bool {
+        let t = self.fail[h];
+        if !self.on || t == 0 || self.ver[h] >= t {
+            return false;
+        }
+        for &p in &preds[h] {
+            let mut b = p;
+            for _ in 0..=UP_BLOCKS {
+                if self.ver[b] >= t {
+                    return false;
+                }
+                match preds[b].as_slice() {
+                    [q] if *q != h => b = *q,
+                    _ => break,
+                }
+            }
+        }
+        true
+    }
+}
+
 /// 支配树（先序区间）
 struct Tree<'b> {
     blocks: &'b [BlockId],
+    /// 块 → 序号（[`Func::bidx`]）
+    idx: &'b mlircontext::IdMap<BlockId, usize>,
     pre: Vec<usize>,
     post: Vec<usize>,
 }
 
 impl Tree<'_> {
     fn index(&self, b: BlockId) -> Option<usize> {
-        self.blocks.iter().position(|&x| x == b)
+        self.idx.get(&b).copied()
     }
 
     fn dominates(&self, a: usize, b: usize) -> bool {
@@ -864,8 +962,16 @@ fn paths_between(preds: &[Vec<usize>], d: usize, b: usize) -> Vec<usize> {
 
 /// 写 `cl` 之后忘掉可能被改的值
 fn forget<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &FuncAlias<P>, known: &mut Vec<Known>, cl: &Clobber) {
+    if known.is_empty() {
+        return;
+    }
+    // 写的位置只算一次（原来对每个已知值各算一遍）
+    let wloc = match cl {
+        Clobber::Write(w) => Some(mem.loc(ssa, w)),
+        Clobber::Escaped(_) => None,
+    };
     known.retain(|k| match cl {
-        Clobber::Write(w) => mem.alias(ssa, w, &k.acc) == AliasResult::No,
+        Clobber::Write(w) => mem.alias_at(ssa, w, wloc.as_ref(), &k.acc) == AliasResult::No,
         // 只传给了不被捕获的参数的栈对象，没拿到它的调用改不到（见 FuncAlias::op_clobbers）
         Clobber::Escaped(o) => !mem.op_clobbers(ssa, *o, &k.loc),
     });

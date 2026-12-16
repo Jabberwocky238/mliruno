@@ -584,9 +584,9 @@ fn in_loop(ssa: &SsaCfg<'_>, call: OpId) -> bool {
 fn has_loop(ssa: &SsaCfg<'_>, f: OpId) -> bool {
     let Some(body) = callable_body(ssa, f) else { return false };
     let blocks = ssa.region(body).blocks();
-    blocks.iter().enumerate().any(|(i, &b)| {
-        ssa.block(b).last_op().is_some_and(|t| ssa.op(t).successors().iter().any(|s| blocks.iter().position(|x| x == s).is_some_and(|j| j <= i)))
-    })
+    // 块序号查表（原来每个后继 blocks.iter().position：块数²）
+    let idx: IdMap<mlircontext::BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    blocks.iter().enumerate().any(|(i, &b)| ssa.block(b).last_op().is_some_and(|t| ssa.op(t).successors().iter().any(|s| idx.get(s).is_some_and(|&j| j <= i))))
 }
 
 fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
