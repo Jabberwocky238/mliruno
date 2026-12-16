@@ -135,21 +135,9 @@ impl ElfArch for Riscv {
 
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
         let r_type = lookup("riscv", RELOCS, r)?;
-        let mut out = vec![ElfReloc {
-            offset: r.insn,
-            r_type,
-            addend: r.addend,
-            symbol: true,
-            size: 4,
-        }];
+        let mut out = vec![ElfReloc::new(r.insn, r_type, r.addend, 4)];
         if self.relax && relaxable(r_type) {
-            out.push(ElfReloc {
-                offset: r.insn,
-                r_type: R_RISCV_RELAX,
-                addend: 0,
-                symbol: false,
-                size: 0,
-            });
+            out.push(ElfReloc::new(r.insn, R_RISCV_RELAX, 0, 0).without_symbol());
         }
         Ok(out)
     }

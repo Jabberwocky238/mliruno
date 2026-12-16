@@ -45,13 +45,7 @@ fn x86(arch: &str, table: &[Row], r: &Reloc) -> Result<Vec<ElfReloc>, TargetErro
     let &(_, r_type, size, pc) = table.iter().find(|row| row.0 == r.fixup).ok_or_else(|| TargetError::new(alloc::format!("{arch}：不认识的 fixup 种类 {}", r.fixup.0)))?;
     // PC 相对：链接器算的是 S + A - P（P 为字段地址），而 CPU 的基准是指令末尾
     let addend = if pc { r.addend - i64::from(r.len - r.at) } else { r.addend };
-    Ok(vec![ElfReloc {
-        offset: r.insn + u64::from(r.at),
-        r_type,
-        addend,
-        symbol: true,
-        size,
-    }])
+    Ok(vec![ElfReloc::new(r.insn + u64::from(r.at), r_type, addend, size)])
 }
 
 impl X86_64 {

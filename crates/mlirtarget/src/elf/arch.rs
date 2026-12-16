@@ -18,6 +18,20 @@ pub struct ElfReloc {
     pub(crate) size: u8,
 }
 
+impl ElfReloc {
+    /// 节里偏移 `offset` 处、类型 `r_type`、加数 `addend`、地址字段 `size` 字节、引用 fixup 目标符号的重定位。
+    /// 外部 crate 实现 [`ElfArch::relocs`] 时经它建
+    pub fn new(offset: u64, r_type: u32, addend: i64, size: u8) -> Self {
+        Self { offset, r_type, addend, symbol: true, size }
+    }
+
+    /// 不引用符号（符号下标为 0，如 `R_RISCV_RELAX`）
+    pub fn without_symbol(mut self) -> Self {
+        self.symbol = false;
+        self
+    }
+}
+
 /// 一种架构在 ELF 里的差异。Linux 上 glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段。
 pub trait ElfArch: Send + Sync {
     /// `e_machine`

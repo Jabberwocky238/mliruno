@@ -80,12 +80,6 @@ impl ElfArch for Aarch64 {
 
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
         let r_type = lookup("aarch64", RELOCS, r)?;
-        Ok(vec![ElfReloc {
-            offset: r.insn,
-            r_type,
-            addend: r.addend,
-            symbol: true,
-            size: if r.fixup == FixupKind::ABS64 { 8 } else { 4 },
-        }])
+        Ok(vec![ElfReloc::new(r.insn, r_type, r.addend, if r.fixup == FixupKind::ABS64 { 8 } else { 4 })])
     }
 }

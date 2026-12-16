@@ -43,6 +43,13 @@ pub struct DataReloc {
     pub(crate) addend: i64,
 }
 
+impl DataReloc {
+    /// 数据里偏移 `offset` 处放符号 `symbol` 的地址加 `addend`（指针大小）。外部 crate 建 [`Init::Bytes`] 时用
+    pub fn new(offset: u64, symbol: impl Into<String>, addend: i64) -> Self {
+        Self { offset, symbol: symbol.into(), addend }
+    }
+}
+
 /// 一个全局变量 / 常量
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Global {
@@ -58,6 +65,33 @@ pub struct Global {
     pub(crate) section: Option<String>,
     /// 线程局部：放 `.tdata` / `.tbss`，符号为 `STT_TLS`
     pub(crate) thread_local: bool,
+}
+
+impl Global {
+    /// 名为 `name`、链接属性 `linkage`、初值 `init`、对齐 `align`（字节）的全局数据：可写、按种类放 `.data` / `.bss`、
+    /// 不是线程局部（其余用 [`Global::read_only`] / [`Global::section`] / [`Global::thread_local`] 改）。外部 crate 实现
+    /// [`GlobalData`] 时经它建
+    pub fn new(name: impl Into<String>, linkage: Linkage, init: Init, align: u64) -> Self {
+        Self { name: name.into(), linkage, init, align, read_only: false, section: None, thread_local: false }
+    }
+
+    /// 只读：放 `.rodata`
+    pub fn read_only(mut self, on: bool) -> Self {
+        self.read_only = on;
+        self
+    }
+
+    /// 指定的节名；`None` 按种类放 `.data` / `.rodata` / `.bss`
+    pub fn section(mut self, name: Option<String>) -> Self {
+        self.section = name;
+        self
+    }
+
+    /// 线程局部：放 `.tdata` / `.tbss`，符号为 `STT_TLS`
+    pub fn thread_local(mut self, on: bool) -> Self {
+        self.thread_local = on;
+        self
+    }
 }
 
 /// 行为"全局数据"：按具体 op 实现

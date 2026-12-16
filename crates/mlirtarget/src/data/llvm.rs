@@ -48,15 +48,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
             Some(Attribute::Str { lit, .. }) => Some(String::from(&**lit)),
             _ => None,
         };
-        Ok(Global {
-            name: String::from(&*self.sym_name),
-            linkage: self.linkage(),
-            init,
-            align,
-            read_only: self.constant,
-            section,
-            thread_local: self.thread_local_,
-        })
+        Ok(Global::new(String::from(&*self.sym_name), self.linkage(), init, align).read_only(self.constant).section(section).thread_local(self.thread_local_))
     }
 }
 
@@ -151,7 +143,7 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], 
             let Attribute::SymbolRef(path) = &a.global_name else { return Err("addressof 的不是符号".into()) };
             // 不是裸标识符的名字（`@".str"`）带着引号，去掉（同 `sym_name`）
             let symbol = path.last().map(|s| String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))).ok_or("空的符号")?;
-            relocs.push(DataReloc { offset: at, symbol, addend: 0 });
+            relocs.push(DataReloc::new(at, symbol, 0));
             Ok(())
         }
         "llvm.insertvalue" => {

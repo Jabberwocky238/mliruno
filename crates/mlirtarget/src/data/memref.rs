@@ -47,14 +47,6 @@ impl<'a> GlobalData<'a> for GlobalOp {
                 }
             }
         };
-        Ok(Global {
-            name: String::from(&*self.sym_name),
-            linkage: self.linkage(),
-            init,
-            align,
-            read_only: self.constant,
-            section: None,
-            thread_local: false,
-        })
+        Ok(Global::new(String::from(&*self.sym_name), self.linkage(), init, align).read_only(self.constant))
     }
 }
