@@ -174,6 +174,8 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 
 /// 调度 `root` 里每个 `func.func` 的每个块
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
+    // 试验开关 MLIRUNO_EXP_LDCLUSTER（见 [`schedule`]）：每趟读一次，传给各块
+    let cluster = std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some();
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
@@ -182,7 +184,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem)?;
+            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, cluster)?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
@@ -228,7 +230,7 @@ fn live_through(ssa: &SsaCfg<'_>, t: &dyn Target, region: RegionId) -> IdMap<Blo
 }
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>]) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], cluster: bool) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -341,7 +343,6 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
 
     // 试验开关（验证中，默认关，MLIRUNO_EXP_LDCLUSTER）：上一条发的是读时，就绪的读里有同基址、偏移紧挨着的先发
     // （同 LLVM MachineScheduler 的读聚拢，好让分配后配成 ldp）：sha1 的 16 个消息字原来被拆散到各自的用处前
-    let cluster = std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some();
     // 每条读的位置（别名层的基对象 + 偏移，看穿 `add x, y, #k` 拷贝），以及紧挨在它前、后的同宽位置
     let near: Vec<Option<(u64, [MemLoc; 3])>> = if cluster {
         (0..n)

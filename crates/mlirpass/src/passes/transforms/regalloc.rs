@@ -440,6 +440,9 @@ impl State {
 /// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，每个函数分配开始时读一次（成对快照只要一份后端）
 #[derive(Clone, Copy, Default)]
 struct Exp {
+    /// `MLIRUNO_EXP_CALLSPLIT` / `MLIRUNO_EXP_LOOPSPLIT`：交给 unoalloc 的 RegallocOptions（跨调用 / 按循环切分活跃区间）
+    call_split: bool,
+    loop_split: bool,
     /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
     cmp_narrow: bool,
     /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
@@ -481,6 +484,8 @@ impl Exp {
     fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
+            call_split: on("MLIRUNO_EXP_CALLSPLIT"),
+            loop_split: on("MLIRUNO_EXP_LOOPSPLIT"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
@@ -575,7 +580,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
-        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: std::env::var_os("MLIRUNO_EXP_CALLSPLIT").is_some(), split_loops: std::env::var_os("MLIRUNO_EXP_LOOPSPLIT").is_some() };
+        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: self.exp.call_split, split_loops: self.exp.loop_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
