@@ -149,16 +149,10 @@ struct Tdesc {
 
 impl Tdesc {
     fn of(t: &Type<'_>) -> Option<Self> {
-        let s = t.to_string();
-        let body = s.strip_prefix("!xegpu.tensor_desc<")?.strip_suffix('>')?;
-        let (shape, rest) = match body.find(',') {
-            Some(i) => (&body[..i], &body[i..]),
-            None => (body, ""),
-        };
-        let v = mlirformat::Cursor::fixed_type(&format!("vector<{}>", shape.trim()));
-        let dims = v.shape()?.iter().map(|d| if let Dim::Static(k) = d { *k } else { 1 }).collect();
-        let array_len = rest.split_once("array_length = ").and_then(|(_, r)| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).unwrap_or(1);
-        Some(Self { dims, elem: v.element_type().clone(), array_len, slm: rest.contains("memory_space = slm") })
+        let d = mlirformat::dialects::xegpu::TensorDesc::of(t)?;
+        // 动态维按 1（同原先按 vector 形状读的口径）
+        let dims = d.shape.iter().map(|&k| if k == Dim::DYNAMIC { 1 } else { k }).collect();
+        Some(Self { dims, elem: d.elem, array_len: d.array_length, slm: d.slm })
     }
 }
 
@@ -268,10 +262,7 @@ impl Conv {
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
     fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &MemRefType<'_, '_>) -> Option<ValueId> {
         let shared = m.memory_space().is_some_and(|s| {
-            s.as_i64() == Some(3) || {
-                let s = s.to_string();
-                s.contains("shared") || s.contains("workgroup")
-            }
+            s.as_i64() == Some(3) || matches!(s.enum_word(), Some("shared" | "workgroup"))
         });
         let to = if shared { Type::int(32) } else { self.index.clone() };
         let elem_bytes = bits(m.elem()) / 8;

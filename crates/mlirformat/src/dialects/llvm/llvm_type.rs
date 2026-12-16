@@ -39,6 +39,35 @@ pub struct LlvmStruct {
     pub fields: Option<Vec<Type<'static>>>,
 }
 
+/// `!llvm.array<len x elem>`
+pub struct LlvmArray {
+    pub len: u64,
+    pub elem: Type<'static>,
+}
+
+impl LlvmArray {
+    /// 按结构建类型（元素是 llvm 类型时照 llvm 类型体的写法省略 `!llvm.` 前缀）
+    pub fn to_type(&self) -> Type<'static> {
+        let e = alloc::format!("{}", self.elem);
+        let e = e.strip_prefix("!llvm.").unwrap_or(&e);
+        crate::text::parse_type(&alloc::format!("!llvm.array<{} x {e}>", self.len)).unwrap_or(Type::NoneType)
+    }
+}
+
+/// `!llvm.func<ret (args, ...)>`（结果为空时 `void`）
+pub struct LlvmFunc {
+    pub inputs: Vec<Type<'static>>,
+    pub result: Option<Type<'static>>,
+    pub variadic: bool,
+}
+
+impl LlvmFunc {
+    /// 按结构建类型
+    pub fn to_type(&self) -> Type<'static> {
+        super::common::llvm_func_type(&self.inputs, self.result.as_ref(), self.variadic)
+    }
+}
+
 impl LlvmStruct {
     /// 按结构建 `!llvm.struct<..>`（字段里的 llvm 类型照 llvm 类型体的写法省略 `!llvm.` 前缀）
     pub fn to_type(&self) -> Type<'static> {

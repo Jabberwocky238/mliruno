@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec;
 
 use mlircontext::{Dim, OpId, Type};
+use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::dialects::xevm;
 
 use super::super::Build;
@@ -14,8 +15,7 @@ use super::{FuncAttrs, device_call, type_mangling};
 
 /// 指针类型的地址空间（`!llvm.ptr<n>`）
 fn space(t: &Type<'_>) -> u32 {
-    let s = t.to_string();
-    s.strip_prefix("!llvm.ptr<").and_then(|r| r.strip_suffix('>')).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+    t.llvm_ptr_space().unwrap_or(0)
 }
 
 /// 换掉了就返回 `true`

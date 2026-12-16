@@ -140,13 +140,7 @@ fn table_block(ssa: &SsaCfg<'_>, op: OpId) -> Option<mlircontext::BlockId> {
 #[allow(clippy::too_many_arguments)]
 fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Type<'static>>, arg_tys: &[Type<'static>], args: Vec<ValueId>, param_attrs: &[(usize, &str)], fa: FuncAttrs, call_mem: bool) -> Option<OpId> {
     let top = table_block(b.ssa, op)?;
-    // llvm 方言类型里嵌套的 llvm 类型不带 `!llvm.` 前缀
-    let inner = |t: &Type<'_>| {
-        let s = t.to_string();
-        s.strip_prefix("!llvm.").map_or(s.clone(), String::from)
-    };
-    let ret_s = ret.as_ref().map_or(String::from("void"), inner);
-    let fty = mlirformat::Cursor::fixed_type(&format!("!llvm.func<{ret_s} ({})>", arg_tys.iter().map(inner).collect::<Vec<_>>().join(", ")));
+    let fty = llvm::LlvmFunc { inputs: arg_tys.to_vec(), result: ret.clone(), variadic: false }.to_type();
     let arg_attrs = (!param_attrs.is_empty()).then(|| {
         let dicts: Vec<Attribute<'static>> = (0..arg_tys.len())
             .map(|i| Attribute::Dict(param_attrs.iter().filter(|(k, _)| *k == i).map(|(_, n)| NamedAttr { name: Str::from(String::from(*n)), value: None }).collect()))

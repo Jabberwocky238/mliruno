@@ -364,7 +364,7 @@ impl LlvmDialect {
 
 mod common;
 mod llvm_type;
-pub use llvm_type::{LlvmStruct, LlvmType};
+pub use llvm_type::{LlvmArray, LlvmFunc, LlvmStruct, LlvmType};
 mod constraints;
 #[cfg(test)]
 mod test_verify;

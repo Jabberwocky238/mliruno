@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::At;
-use mlirformat::dialects::llvm;
+use mlirformat::dialects::llvm::{self, LlvmStruct, LlvmType};
 
 use super::super::Build;
 
@@ -19,52 +19,23 @@ pub(super) enum Mod {
     ReadWrite,
 }
 
-/// `!llvm.struct<(a, b)>` 的各成员类型
+/// 字面、不 packed 的 `!llvm.struct<(a, b)>` 的各成员类型
 pub(super) fn struct_body(t: &Type<'_>) -> Option<Vec<Type<'static>>> {
-    let s = t.to_string();
-    let body = s.strip_prefix("!llvm.struct<(")?.strip_suffix(")>")?;
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0i32, 0usize);
-    for (i, ch) in body.char_indices() {
-        match ch {
-            '<' | '(' | '[' => depth += 1,
-            '>' | ')' | ']' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(field(&body[start..i]));
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if !body.trim().is_empty() {
-        out.push(field(&body[start..]));
-    }
-    Some(out)
-}
-
-/// 结构体成员：llvm 类型去掉了 `!llvm.` 前缀，补回来再解析
-fn field(s: &str) -> Type<'static> {
-    let s = s.trim();
-    let llvm_kind = ["ptr", "struct<", "array<", "void", "func<", "token", "label", "metadata"];
-    if llvm_kind.iter().any(|k| s.starts_with(k)) {
-        mlirformat::Cursor::fixed_type(&format!("!llvm.{s}"))
-    } else {
-        mlirformat::Cursor::fixed_type(s)
-    }
+    t.llvm_struct_fields().filter(|s| s.name.is_none() && !s.packed)?.fields
 }
 
 /// 标量类型的寄存器约束字母
 fn scalar_reg(t: &Type<'_>) -> Option<char> {
-    let s = t.to_string();
-    Some(match s.as_str() {
-        "i1" => 'b',
-        "i16" => 'h',
-        "i32" => 'r',
-        "i64" => 'l',
-        "f32" => 'f',
-        "f64" => 'd',
-        "!llvm.ptr<3>" => 'r',
-        _ if s.starts_with("!llvm.ptr") => 'l',
+    use mlircontext::{FloatKind, Signedness::Signless};
+    Some(match t {
+        Type::Integer { signedness: Signless, width: 1 } => 'b',
+        Type::Integer { signedness: Signless, width: 16 } => 'h',
+        Type::Integer { signedness: Signless, width: 32 } => 'r',
+        Type::Integer { signedness: Signless, width: 64 } => 'l',
+        Type::Float(FloatKind::F32) => 'f',
+        Type::Float(FloatKind::F64) => 'd',
+        _ if t.llvm_ptr_space() == Some(3) => 'r',
+        _ if t.llvm_ptr_space().is_some() => 'l',
         _ => return None,
     })
 }
@@ -175,11 +146,7 @@ impl Ptx {
         } else {
             let mut packed: Vec<Type<'static>> = rw_vals.iter().map(|&v| b.ty(v)).collect();
             packed.extend(results.iter().cloned());
-            let inner: Vec<String> = packed.iter().map(|t| {
-                let s = t.to_string();
-                s.strip_prefix("!llvm.").map_or(s.clone(), String::from)
-            }).collect();
-            alloc::vec![mlirformat::Cursor::fixed_type(&format!("!llvm.struct<({})>", inner.join(", ")))]
+            alloc::vec![LlvmStruct { name: None, packed: false, opaque: false, fields: Some(packed) }.to_type()]
         };
         if self.constraints.ends_with(',') {
             self.constraints.pop();
