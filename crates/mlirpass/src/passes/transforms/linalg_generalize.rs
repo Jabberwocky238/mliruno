@@ -12,7 +12,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Extended, Op, OpId, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{AffineMap, Attribute, Extended, Op, OpId, RegionId, Str, Ty, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::{At, Exec, SsaCfg};
 
