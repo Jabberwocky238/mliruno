@@ -234,7 +234,8 @@ impl<'tcx> Unit<'tcx> {
         let bytes = a.inspect_with_uninit_and_ptr_outside_interpreter(0..len).to_vec();
         let ptr_size = self.cx.tcx.data_layout.pointer_size().bytes() as usize;
         let ptrs: Vec<(usize, AllocId)> = a.provenance().ptrs().iter().map(|&(o, p)| (o.bytes() as usize, p.alloc_id())).collect();
-        let section = self.section.as_ref().map(|s| Attribute::Str { lit: Str::from(escape(s)), ty: None });
+        // 字符串属性存原文（打印时才转义）；符号名存转义后的（同读入时）
+        let section = self.section.as_ref().map(|s| Attribute::Str { lit: Str::from(s.clone()), ty: None });
         let global = |global_type: Type<'static>, value: Option<Attribute<'static>>| GlobalOp {
             global_type,
             constant,
