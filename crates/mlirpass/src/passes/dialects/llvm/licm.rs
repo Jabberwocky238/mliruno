@@ -85,6 +85,14 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
             }
+            // 用处都在同一个后继块（它只有本块一个前驱，或它不再跳往别处）的纯运算沉到那个块（同 LLVM InstCombine 的
+            // tryToSinkInstruction，默认做，不看收益）
+            for _ in 0..8 {
+                let Some(cfg) = Cfg::new(ssa, r) else { break };
+                if !sink_to_user_block(ssa, r, &cfg, &mem) {
+                    break;
+                }
+            }
             // 试验中（开关 MLIRUNO_EXP_SINK）：只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
             if self.sink || self.sink2 {
                 for _ in 0..8 {
@@ -406,6 +414,54 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
     moved
 }
 
+/// 照 LLVM InstCombine 的代码下沉（`InstCombinerImpl::run` 里的 getOptionalSinkBlockForInst + tryToSinkInstruction，
+/// 笔记 ~/.cache/mliruno-share/llvm-study/midend-licm-sink.md）：块 b 里的纯运算（没有访存、不会陷入、单结果、没有 region），
+/// 结果的所有用处都在同一个块 U（U ≠ b）里，U 的前驱只有 b（不用拆关键边），或者 U 不再跳往别处（返回 / unreachable：
+/// 至多执行一次）时，挪到 U 的开头。每个块倒着扫，链上的运算一轮里接连沉下去。只做 llvm 方言（机器方言的常量物化
+/// 是有意放的）。json 转义扫描环：迭代器的"剩余长度""下一个地址"只在找到要转义的字节、出环之后才用，原来每个字节都算。
+/// LLVM 也沉读（块里读之后没有写时），这里先只做纯运算
+fn sink_to_user_block<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, mem: &Mem<'_, P>) -> bool {
+    let mut moved = false;
+    for b in 0..cfg.blocks.len() {
+        let bb = cfg.blocks[b];
+        let ops: Vec<OpId> = ssa.block(bb).ops().collect();
+        for &o in ops.iter().rev() {
+            if ssa.op(o).data().dialect() != "llvm" || ssa.op(o).operands().is_empty() || !hoistable(ssa, mem, o) {
+                continue;
+            }
+            let res = ssa.op(o).result(0);
+            // 只沉标量结果、标量操作数的（同 [`sink`]：结构体 / 向量值挪动后，之后的化简可能改成跨块传整个结构体，选指令放不进寄存器）
+            let scalar = |t: &Type<'_>| t.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(t) || matches!(t, Type::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            if !scalar(ssa.value(res).ty()) || !ssa.op(o).operands().iter().all(|&v| scalar(ssa.value(v).ty())) {
+                continue;
+            }
+            let mut user = None;
+            let mut ok = true;
+            for u in ssa.value(res).uses() {
+                match block_in(ssa, u.op, r).and_then(|x| cfg.index(x)) {
+                    Some(x) if user.is_none_or(|y| y == x) => user = Some(x),
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            let Some(u) = user.filter(|&u| ok && u != b) else { continue };
+            if !(cfg.preds[u].iter().all(|&p| p == b) && !cfg.preds[u].is_empty()) && !cfg.succs[u].is_empty() {
+                continue;
+            }
+            if !cfg.dominates(b, u) {
+                continue;
+            }
+            let ub = cfg.blocks[u];
+            let at = ssa.block(ub).first_op().map_or(At::End(ub), At::Before);
+            ssa.op_mut(o).move_to(at);
+            moved = true;
+        }
+    }
+    moved
+}
+
 /// 把块 `b` 里的 `o`（结果只在 b 之外用，`uses` 是用处所在的块）复制到 b 的各个后继：每个用处都要被某个只有 b 一个前驱、
 /// 不是循环头的后继支配；每个这样的后继开头放一份，它支配的用处改用这份，原 op 删掉。做了返回真
 fn split_into_succs(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, b: usize, o: OpId, uses: &[usize]) -> bool {
@@ -655,5 +711,45 @@ llvm.func @f(%p: !llvm.ptr{attr}, %q: !llvm.ptr, %n: i64) -> i64 {{
         assert!(!in_loop(&got), "{got}");
         let got = run(&f(" {llvm.dereferenceable = 16 : i64}"));
         assert!(in_loop(&got), "{got}");
+    }
+
+    /// 照 LLVM InstCombine 的下沉：转义扫描环里"剩余长度"`n - 1 - i` 与"下一个地址"`p + i + 1` 只在出环的块里用，
+    /// 那个块只有环体一个前驱：沉过去，环体里只剩读、查表、比较、加一
+    #[test]
+    fn sink_exit_only_values() {
+        let src = r#"llvm.func @g(i64, !llvm.ptr)
+llvm.func @f(%p: !llvm.ptr, %t: !llvm.ptr, %n: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %m1 = llvm.mlir.constant(-1 : i64) : i64
+  %z = llvm.mlir.constant(0 : i8) : i8
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  %more = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %more, ^bb2, ^bb4
+^bb2:
+  %a = llvm.getelementptr inbounds %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %rest0 = llvm.add %n, %m1 : i64
+  %rest = llvm.sub %rest0, %i : i64
+  %next = llvm.getelementptr inbounds %a[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  %b = llvm.load %a : !llvm.ptr -> i8
+  %bz = llvm.zext %b : i8 to i64
+  %e = llvm.getelementptr inbounds %t[%bz] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %x = llvm.load %e : !llvm.ptr -> i8
+  %i1 = llvm.add %i, %c1 : i64
+  %plain = llvm.icmp "eq" %x, %z : i8
+  llvm.cond_br %plain, ^bb1(%i1 : i64), ^bb3
+^bb3:
+  llvm.call @g(%rest, %next) : (i64, !llvm.ptr) -> ()
+  llvm.return
+^bb4:
+  llvm.return
+}
+"#;
+        let out = run(src);
+        let body = &out[out.find("^bb2").unwrap()..out.find("^bb3").unwrap()];
+        assert!(!body.contains("llvm.sub") && body.matches("llvm.getelementptr").count() == 2, "{out}");
+        let exit = &out[out.find("^bb3").unwrap()..];
+        assert!(exit.contains("llvm.sub") && exit.contains("[1]"), "{out}");
     }
 }
