@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.print",
     format = "($source^ `:` type($source))? oilist(`str` $stringLiteral | `punctuation` $punctuation) attr-dict",
-    traits(WritesAny)
+    traits(WritesAny, PrintString(source, punctuation, string_literal))
 )]
 pub struct PrintOp {
     pub source: Vec<ValueId>,

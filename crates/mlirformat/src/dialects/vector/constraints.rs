@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, ShapedKind, ShapedType as _, Type, ValueId};
 
+use crate::constraint::type_constraint;
 use crate::{Constraint, SsaCfg};
 
 /// vector 类型的各维与 scalable 标记
@@ -670,6 +671,99 @@ impl Constraint<(&ValueId, &Type<'static>)> for TypeCast {
         };
         if flat(src) != flat(result) {
             return Err(format!("expects concatenated result and operand shapes to be equal: {result}"));
+        }
+        Ok(())
+    }
+}
+
+// ---- vector.contract / print / scalable.extract / step（SPEC 12.13 补齐）----
+
+type_constraint!(
+    #[doc = "`VectorStepElementType`：`index` 或至少 8 位的无符号性整数（`vector.step` 的结果元素）"]
+    VectorStepElementType,
+    "index or signless integer of at least 8 bits",
+    |ty| matches!(ty, Type::Index) || matches!(ty, Type::Integer { signedness: mlircontext::Signedness::Signless, width } if *width >= 8)
+);
+
+/// `vector.contract`（`ContractionOp` 的两条 PredOpTrait 与 `verify` 的前半）：lhs / rhs 元素类型相同、acc / 结果元素类型相同、
+/// 整数元素须无符号性；三个索引映射各自没有符号、输入个数是迭代器个数、输出个数是对应操作数的秩、是投影置换；至少一对收缩维。
+/// 收缩 / 批维映射的配对、acc 与结果的形状、组合方式与元素类型的搭配（`verifyDimMap` / `verifyOutputShape` /
+/// `isSupportedCombiningKind`）还没搬
+pub struct Contract;
+
+impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for Contract {
+    fn check(
+        _: &Context,
+        ssa: &SsaCfg<'_>,
+        _: OpId,
+        (lhs, rhs, acc, maps, iters, result): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>),
+    ) -> Result<(), String> {
+        let (lt, rt, at) = (ssa.value(*lhs).ty(), ssa.value(*rhs).ty(), ssa.value(*acc).ty());
+        if lt.element_type() != rt.element_type() {
+            return Err(String::from("failed to verify that lhs and rhs have same element type"));
+        }
+        if result.element_type() != at.element_type() {
+            return Err(String::from("failed to verify that third operand acc and result have same element type"));
+        }
+        if matches!(lt.element_type(), Type::Integer { signedness, .. } if *signedness != mlircontext::Signedness::Signless) {
+            return Err(String::from("only supports signless integer types"));
+        }
+        let Attribute::Array(ms) = maps else { return Ok(()) };
+        if ms.len() != 3 {
+            return Err(String::from("expected an indexing map for each vector operand"));
+        }
+        let Attribute::Array(its) = iters else { return Ok(()) };
+        let n = its.len();
+        let mut am = Vec::new();
+        for (i, (m, t)) in ms.iter().zip([lt, rt, at]).enumerate() {
+            let Ok(m) = mlircontext::AffineMap::try_from(m) else { return Ok(()) };
+            if m.syms != 0 {
+                return Err(format!("expected indexing map {i} to have no symbols"));
+            }
+            let r = rank(t).unwrap_or(0);
+            if m.dims as usize != n {
+                return Err(format!("expected indexing map {i} to have {n} number of inputs"));
+            }
+            if m.results.len() != r {
+                return Err(format!("expected indexing map {i} to have {r} number of outputs"));
+            }
+            if !m.is_projected_permutation() {
+                return Err(format!("expected indexing map {i} to be a projected permutation of its inputs"));
+            }
+            am.push(m);
+        }
+        // 收缩维：迭代器是 reduction、lhs 与 rhs 的映射都用到它（上游 getContractingDimMap）
+        let reduction = |d: usize| its.get(d).and_then(|x| x.case_of("vector.iterator_type")) == Some("reduction");
+        let uses = |m: &mlircontext::AffineMap, d: usize| m.results.iter().any(|e| matches!(e, mlircontext::AffineExpr::Dim(x) if *x as usize == d));
+        if !(0..n).any(|d| reduction(d) && uses(&am[0], d) && uses(&am[1], d)) {
+            return Err(String::from("expected at least one contracting dimension pair"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.scalable.extract`：位置是结果长度的倍数（ODS 的 PredOpTrait）
+pub struct ScalableExtract;
+
+impl Constraint<(&Attribute<'static>, &Type<'static>)> for ScalableExtract {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (pos, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let (Some(p), Some((dims, _))) = (pos.as_i64(), vector(result)) else { return Ok(()) };
+        let len: i64 = dims.iter().product();
+        if len != 0 && p % len != 0 {
+            return Err(String::from("failed to verify that position is a multiple of the result length."));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.print`：打印字符串时不能给 source、标点只能是缺省的换行（ODS 的 PredOpTrait）
+pub struct PrintString;
+
+impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PrintString {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (source, punct, lit): (&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let newline = punct.as_ref().is_none_or(|p| p.case_of("vector.punctuation") == Some("newline"));
+        if lit.is_some() && (!source.is_empty() || !newline) {
+            return Err(String::from("failed to verify that `source` or `punctuation` are not set when printing strings"));
         }
         Ok(())
     }

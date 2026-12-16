@@ -91,7 +91,11 @@ impl Constraint<(&Vec<ValueId>,)> for YieldParent {
         if results.len() != operands.len() {
             return err("parent of yield must have same number of results as the yield operands");
         }
-        if results.iter().zip(operands).any(|(&r, &v)| ssa.value(r).ty() != ssa.value(v).ty()) {
+        let mismatch = results.iter().zip(operands).any(|(&r, &v)| {
+            let (want, got) = (ssa.value(r).ty(), ssa.value(v).ty());
+            want != got
+        });
+        if mismatch {
             return err("types mismatch between yield op and its parent");
         }
         Ok(())

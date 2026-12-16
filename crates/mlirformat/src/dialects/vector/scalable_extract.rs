@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.scalable.extract",
     format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllElementTypesMatch(source, result), ScalableExtract(pos, result))
 )]
 pub struct ScalableExtractOp {
     pub source: ValueId,

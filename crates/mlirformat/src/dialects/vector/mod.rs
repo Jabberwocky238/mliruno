@@ -100,7 +100,7 @@ mod type_cast;
 mod vscale;
 mod yield_;
 
-use constraints::{CompressStore, ExpandLoad, Gather, MaskedLoad, MaskedStore, Scatter, TypeCast, BitCast, Broadcast, ConstantMask, CreateMask, ExtractPosition, ExtractStridedSlice, InsertPosition, InsertStridedSlice, Load, MultiReduction, OuterProduct, Reduction, ShapeCast, ShuffleMask, Store, Transpose};
+use constraints::{Contract, PrintString, ScalableExtract, VectorStepElementType, CompressStore, ExpandLoad, Gather, MaskedLoad, MaskedStore, Scatter, TypeCast, BitCast, Broadcast, ConstantMask, CreateMask, ExtractPosition, ExtractStridedSlice, InsertPosition, InsertStridedSlice, Load, MultiReduction, OuterProduct, Reduction, ShapeCast, ShuffleMask, Store, Transpose};
 
 pub use bitcast::BitCastOp;
 pub use broadcast::BroadcastOp;
