@@ -1,0 +1,95 @@
+//! `x86.asm_blob`：一段内联汇编整段编好的机器码（同 LLVM：内联汇编对编译器不透明，集成汇编器出字节）。
+//!
+//! 选指令把模板整段读入、编码（段内的标签与跳转在段内解析），只留字节在 `code`（十六进制）里；
+//! 读的寄存器是 `implicit`（物理寄存器的值），写的寄存器是结果 `defs`（物理寄存器类型：约束给的输出在前，
+//! 段内另外写到的寄存器与标志在后），寄存器分配据此固定。发射时原样写出字节；汇编里打印成 `.byte`。
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, Context, Ty, ValueId};
+
+use crate::mlir;
+
+/// 整段编好的内联汇编
+#[mlir::op(
+    "x86.asm_blob",
+    format = "$code (`implicit` `(` $implicit^ `)`)? attr-dict (`:` type($implicit)^)? (`->` type($defs)^)?",
+    traits(StrAttr(code), CustomMemAccess)
+)]
+pub struct AsmBlob {
+    /// 机器码（每字节两位十六进制，依次排列）
+    pub code: Attribute<'static>,
+    /// 读的寄存器（物理寄存器的值）
+    pub implicit: Vec<ValueId>,
+    /// 写的寄存器（物理寄存器类型）
+    pub defs: Vec<Ty>,
+}
+
+/// 读写任意内存，且有序（同 volatile：不能删、不能挪、别的访存也不能越过它）：内联汇编对编译器不透明，
+/// 没有输出的（`pause` 一类）也必须留着
+impl crate::MemAccess for AsmBlob {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
+    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
+        let mut r = crate::Access::read_any(crate::AccessResource::Memory);
+        let mut w = crate::Access::write_any(crate::AccessResource::Memory);
+        r.ordered = true;
+        w.ordered = true;
+        Some(alloc::vec![r, w])
+    }
+}
+
+impl AsmBlob {
+    /// 字节 `b` 存成 `code`
+    pub fn code_of(b: &[u8]) -> Attribute<'static> {
+        let mut s = String::with_capacity(2 * b.len());
+        for x in b {
+            s.push_str(&format!("{x:02x}"));
+        }
+        Attribute::Str { lit: mlircontext::Str::from(s), ty: None }
+    }
+
+    /// `code` 里的字节
+    fn bytes(&self) -> Result<Vec<u8>, crate::PrintError> {
+        let Attribute::Str { lit, .. } = &self.code else { return Err(crate::PrintError::new("x86.asm_blob：code 不是字符串")) };
+        let s = lit.trim();
+        if s.len() % 2 != 0 {
+            return Err(crate::PrintError::new("x86.asm_blob：code 的十六进制位数是奇数"));
+        }
+        (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| crate::PrintError::new("x86.asm_blob：code 不是十六进制"))).collect()
+    }
+}
+
+// 汇编里每 16 字节一行 `.byte 0x…, …`；不从汇编 / 机器码读回（读回是逐条指令）
+impl<'a> crate::AsmParse<'a> for AsmBlob {
+    const MNEMONICS: &'static [&'static str] = &[];
+
+    fn asm_parse(_ctx: &Context, _ssa: &mut crate::SsaCfg<'a>, p: &mut crate::AsmCursor<'_>) -> Result<Self, crate::ParseError> {
+        p.err("x86.asm_blob 不从汇编读入")
+    }
+}
+
+impl crate::AsmPrint for AsmBlob {
+    fn asm_print(&self, _ctx: &Context, _ssa: &crate::SsaCfg<'_>, _p: &crate::AsmPrinter) -> Result<String, crate::PrintError> {
+        let b = self.bytes()?;
+        let lines: Vec<String> = b.chunks(16).map(|w| format!(".byte {}", w.iter().map(|x| format!("0x{x:02x}")).collect::<Vec<_>>().join(", "))).collect();
+        Ok(lines.join("\n"))
+    }
+}
+
+impl<'a> crate::MCParse<'a> for AsmBlob {
+    const MATCH: &'static [(u64, u64)] = &[];
+
+    fn mc_parse(_ctx: &Context, _ssa: &mut crate::SsaCfg<'a>, p: &mut crate::McCursor<'_>) -> Result<Self, crate::ParseError> {
+        p.err("x86.asm_blob 不从机器码读入")
+    }
+}
+
+impl crate::MCPrint for AsmBlob {
+    fn mc_print(&self, _ctx: &Context, _ssa: &crate::SsaCfg<'_>, out: &mut crate::McOut) -> Result<(), crate::PrintError> {
+        out.bytes(&self.bytes()?);
+        Ok(())
+    }
+}

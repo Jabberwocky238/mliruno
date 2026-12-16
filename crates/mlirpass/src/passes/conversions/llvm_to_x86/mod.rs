@@ -15,6 +15,7 @@
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
 //! `float.rs`（浮点）、`isel.rs`（公共选指令规则 `conversions/isel/` 要的基本指令，`i128` 拆分在那里）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`vec.rs`（128 位向量）；`emit.rs` 是生成指令的小工具。
 
+mod asm;
 mod atomic;
 mod ctrl;
 mod emit;
@@ -62,6 +63,7 @@ impl InstructionSelect<X86Select> {
         crate::behaviors::register_rotate(&mut rules, isel::X86);
         crate::behaviors::register_atomic(&mut rules, isel::X86);
         vec::register(&mut rules);
+        asm::register(&mut rules);
         Self::with_rules(X86Select, rules)
     }
 }

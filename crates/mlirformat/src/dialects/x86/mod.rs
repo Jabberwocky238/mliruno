@@ -13,6 +13,7 @@
 //! - 尚未做：`ah`/`ch`/`dh`/`bh`、移位、乘除、inc/dec/neg/not、movzx/movsx、setcc/cmovcc、SSE / AVX、立即数里的符号。
 
 mod amx_tile_load;
+mod asm_blob;
 mod amx_tile_mulf;
 mod amx_tile_muli;
 mod amx_tile_store;
@@ -105,6 +106,7 @@ fn lane_bits(t: &Type<'_>) -> Type<'static> {
 }
 
 pub use amx_tile_load::TileLoadOp;
+pub use asm_blob::AsmBlob;
 pub use sdm::{Bits16, Bits32, Bits64, X86Mode};
 pub use vinsn::OpWidth;
 pub use amx_tile_mulf::TileMulFOp;
@@ -318,6 +320,9 @@ impl<M: X86Mode> X86<M> {
         d.register_op::<MovMi>();
         d.register_asm::<MovMi>();
         d.register_sdm::<MovMi>();
+        d.register_op::<AsmBlob>();
+        d.register_asm::<AsmBlob>();
+        d.register_mc::<AsmBlob>();
         d.register_op::<Fallthrough>();
         d.register_op::<Cfi>();
         d.register_asm::<Cfi>();

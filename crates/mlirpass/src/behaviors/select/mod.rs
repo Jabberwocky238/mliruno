@@ -9,6 +9,7 @@
 //! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共的展开按这个次序写。
 
+mod asm;
 mod cmp;
 mod ctrl;
 mod float;
@@ -29,6 +30,7 @@ use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
 use crate::{Rewriter, Rule};
 
+pub(crate) use asm::{AsmReg, AsmTemplate};
 pub(crate) use ctrl::{field0_source, landing_info, register as register_ctrl, register_cf};
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
