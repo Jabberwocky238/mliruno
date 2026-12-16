@@ -23,14 +23,13 @@ pub struct Aarch64PostRa {
     fl: Flags,
 }
 
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPW / LDPSKIP / QPOST /
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPSKIP / QPOST /
 /// SLOTREG / SLOTLOAD（后两个在 machine::redundant_slot_stores）
 #[derive(Clone, Copy)]
 struct Flags {
     deadslot: bool,
     slotreg: bool,
     slotload: bool,
-    ldpw: bool,
     ldpskip: bool,
     qpost: bool,
 }
@@ -38,7 +37,7 @@ struct Flags {
 impl Default for Aarch64PostRa {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), slotreg: on("MLIRUNO_EXP_SLOTREG"), slotload: on("MLIRUNO_EXP_SLOTLOAD"), ldpw: on("MLIRUNO_EXP_LDPW"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), slotreg: on("MLIRUNO_EXP_SLOTREG"), slotload: on("MLIRUNO_EXP_SLOTLOAD"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
     }
 }
 
@@ -95,13 +94,9 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
             }
         }
     }
-    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDPW）：两条 32 位的也配（`ldp w` / `stp w`，偏移差 4）：sha1 的消息字
-    // `ldr w, [x, #8]; ldr w, [x, #12]`（LLVM 是 ldp）
-    let ldpw = fl.ldpw;
-    // 两个数据寄存器都是 64 位：8；都是 32 位（ldpw）：4
+    // 两个数据寄存器都是 64 位：8（32 位的 ldp w 试过，MLIRUNO_EXP_LDPW，统筹 A/B 叠在 NOROR 上无收益，已删）
     let width = |a: &DataReg, b: &DataReg| match (a, b) {
         (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
-        (DataReg::Gpr(x), DataReg::Gpr(y)) if ldpw && !x.wide && !y.wide => Some(4i64),
         _ => None,
     };
     let fits = |k: i64, sz: i64| k % sz == 0 && (-64 * sz..=63 * sz).contains(&k);
@@ -180,7 +175,6 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&s1.offset, &s2.offset)
                 && let Some(sz) = match (s1.kind, s2.kind) {
                     (DataKind::X, DataKind::X) => Some(8i64),
-                    (DataKind::W, DataKind::W) if ldpw => Some(4i64),
                     _ => None,
                 }
                 && !s1.unscaled && !s2.unscaled && s1.rn == s2.rn

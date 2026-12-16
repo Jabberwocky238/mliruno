@@ -15,7 +15,7 @@
 //! VF = 向量位宽 / 算式里最宽的道宽，IC 至多 4、累加器（128 位子向量）至多 [`MAX_ACCUMULATORS`] 个。目标没有对应的向量指令时（`i64` 乘、`u128` 乘法取高半）照 LLVM
 //! 只交错不向量化：VF = 1、IC = 4 个标量累加器（打断乘法 / 加法的依赖链），收尾逐个合并。
 //!
-//! 试验中（开关 MLIRUNO_EXP_LANEDIV，[`Mode::Lanes`]）：算式里只有 `i64` 除 / 取余常量没有向量指令时，除法按道做标量、结果
+//! AArch64 上（[`Mode::Lanes`]；原试验开关 MLIRUNO_EXP_LANEDIV，统筹 12 轮 A/B op_sdiv_const 0.845，已转默认）：算式里只有 `i64` 除 / 取余常量没有向量指令时，除法按道做标量、结果
 //! `insertelement` 拼成向量，其余的加减与累加走向量（同 LLVM 的 scalarize）。标量那边每个元素省下累加的 ALU 运算。
 
 use alloc::vec;
@@ -90,7 +90,7 @@ pub struct LoopVectorize {
 struct Exp {
     /// MLIRUNO_EXP_ICEXT（见 [`Plan::budget_ic`]）
     icext: bool,
-    /// MLIRUNO_EXP_LANEDIV（见 [`Mode::Lanes`]）；只给 AArch64：SSE2 没有把通用寄存器插进第 1 道的指令
+    /// 试 [`Mode::Lanes`]：只给 AArch64（SSE2 没有把通用寄存器插进第 1 道的指令）
     lanediv: bool,
     /// MLIRUNO_EXP_VLOOPCNT（见 [`Plan::trip_count`]）
     vloopcnt: bool,
@@ -127,7 +127,7 @@ impl LoopVectorize {
     fn new(target: Target) -> Self {
         let exp = Exp {
             icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(),
-            lanediv: matches!(target, Target::Aarch64) && std::env::var_os("MLIRUNO_EXP_LANEDIV").is_some(),
+            lanediv: matches!(target, Target::Aarch64),
             vloopcnt: std::env::var_os("MLIRUNO_EXP_VLOOPCNT").is_some(),
         };
         Self { target, exp, alias: AliasExp::read(), widen: WidenTable::upstream() }
@@ -2302,7 +2302,7 @@ mod tests {
         assert_eq!(got.matches("llvm.udiv").count(), 5, "{got}");
     }
 
-    /// 开关 MLIRUNO_EXP_LANEDIV：`s += x / 7 - x % 3` 按道做标量除法（8 份 + 余数循环 1 份），减法与累加走 <2 x i64>
+    /// [`Mode::Lanes`]（AArch64）：`s += x / 7 - x % 3` 按道做标量除法（8 份 + 余数循环 1 份），减法与累加走 <2 x i64>
     #[test]
     fn sdiv_lanes_vector_accumulate() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
