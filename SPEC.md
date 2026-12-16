@@ -1948,7 +1948,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - **第 4 步 换表示（U5）**：data.rs 里 `Int / Float` 改存数值（整数存位型 + 位宽，超过 128 位另议；浮点存位型），`DenseArray.values` 存数值；文本只在 parse / print 转换。打印完全复现原写法（十进制、负数、i1 的 true / false、浮点十六进制 / 十进制形式），用 unotest 往返 + kern objdump 一起验。第 4 步提交前后统筹各量一次 mlirformat release 编译时间。
 - 每步：check、编后端、编 kern（release + dev）比 objdump、`migration_check --gate`，提交报号报数字。验收：U1–U5 归 0。
 
-#### 12.24.4 T45 Context 驻留（→ 6e0c4d；方案待用户过目，点头前不动代码）
+#### 12.24.4 T45 Context 驻留（→ 6e0c4d；用户 12-15 已批（驻留表无锁、原子量），严格按 S0–S7 落地：不跳步、不合并步、不加方案外的东西）
 
 **现状**
 
