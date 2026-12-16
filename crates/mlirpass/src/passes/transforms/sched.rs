@@ -473,7 +473,17 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             } else {
                 None
             };
-            partner.unwrap_or_else(|| *now.iter().max_by_key(|&&i| (!bad(i), height[i], core::cmp::Reverse(i))).expect("非空"))
+            // 超压时不加压的里先挑减压最多的（同 LLVM GenericScheduler 超压时先比 RegExcess 的变化，再比关键路径）：原来只比高度，
+            // 净 0 的扩展（用完源的那条）高度高、排在减压的 saddw / smlal 前面，压力一直顶在阈值上降不下来（sext_zext）
+            let any_over = (0..2).any(over);
+            let relief = |i: usize| -> i64 {
+                if !any_over {
+                    return 0;
+                }
+                let d = grows(i);
+                -(0..2).filter(|&c| over(c)).map(|c| d[c]).sum::<i64>()
+            };
+            partner.unwrap_or_else(|| *now.iter().max_by_key(|&&i| (!bad(i), relief(i), height[i], core::cmp::Reverse(i))).expect("非空"))
         };
         // 中间插进来的不访存的 op（如读要用的 `add x, y, #0` 拷贝还没就绪时先发它）不打断，新的读换掉锚；别的访存清掉锚
         // ——kern::sha1 先存后读回同一缓冲：读 [8] 之后 [16] 要等存 [16]，锚留着就成了存一条读一条，stp / ldp 都配不上
