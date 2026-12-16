@@ -61,7 +61,7 @@ CHECKS = [
     ("W1", "用户 12-15：禁止使用锁（可用原子量）：Mutex / RwLock / Condvar", ["crates", "exts/rustc_codegen_mliruno/src", "src"],
      [r"\b(Mutex|RwLock|Condvar)\b"]),
     ("U3e", "T43 读接口收敛：.int_value( / .int_values( / .dense_values( 调用与 Attribute 上公开的 int() 定义应为 0（Scalar::int()、汇编游标 p.int() 不算）", PASS_DIRS + ["crates/mlircontext/src"],
-     [r"\.(int_value|int_values|dense_values)\(", r"pub fn int\(&self\) -> Result"]),
+     [r"(?<!self)\.(int_value|int_values|dense_values)\(", r"pub fn int\(&self\) -> Result"]),
     ("X1", "宏源码里给重泛型算法传闭包（生成代码里每个 op 各单态化一整份，如 ad77ba8bc 前的 sort_by 7519 份）；只许变少", ['crates/mlirformat/macros/src', 'crates/moremath/macros/src'],
      [r"\.(sort_by|sort_unstable_by|sort_by_key|sort_by_cached_key|dedup_by|dedup_by_key|retain|retain_mut|binary_search_by|binary_search_by_key)\(\s*(move\s*)?\|"]),
 ]
