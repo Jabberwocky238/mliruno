@@ -788,8 +788,10 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         for (i, &o) in ops.iter().enumerate().rev() {
             if roles.is_call(ssa, o) {
                 // 调用读栈上出参区（调用前写、给被调者读）；栈地址外泄或不知道出参区时一切都活跃
+                // 外泄的只能是帧对象的地址（溢出槽的地址从不外泄），帧对象在保存区之上、已含在 call_reads 里，所以有记录时
+                // 不必再看 leaks
                 live = match (live, outgoing, bases.first()) {
-                    (Some(mut l), Some(_), Some(&sp)) if !leaks => {
+                    (Some(mut l), Some(_), Some(&sp)) => {
                         l.extend(call_reads(sp));
                         Some(l)
                     }
@@ -829,9 +831,16 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                             }
                             let based = a.addr.and_then(|p| to_sp(ssa, &derived, p, a.offset));
                             match (a.addr, based, &a.size) {
+                                // 经别的指针读：栈地址外泄时可能读到帧对象（有记录时它们在 call_reads 那一段里），否则读不到栈槽
                                 (Some(_), None, _) => {
                                     if leaks {
-                                        live = None;
+                                        live = match (live.take(), outgoing, bases.first()) {
+                                            (Some(mut l), Some(_), Some(&sp)) => {
+                                                l.extend(call_reads(sp));
+                                                Some(l)
+                                            }
+                                            _ => None,
+                                        };
                                     }
                                 }
                                 (Some(_), Some((p, off)), AccessSize::Fixed(Some(n))) if !a.ordered => {
@@ -860,7 +869,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                 return Some(Some(Vec::new()));
             }
             return Some(match (outgoing, bases.first()) {
-                (Some(_), Some(&sp)) if !leaks => Some(call_reads(sp)),
+                (Some(_), Some(&sp)) => Some(call_reads(sp)),
                 _ => None,
             });
         }
