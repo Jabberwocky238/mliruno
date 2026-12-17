@@ -154,6 +154,13 @@ fn from_read<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> 
         if o.is::<llvm::LoadOp>() {
             return true;
         }
+        // 已选的值给还没选的 llvm op 用时隔着一层转换（`w` 寄存器 → `i8`）：穿过去看它的来源
+        if let Some(c) = o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [x] = c.inputs[..]
+        {
+            w = x;
+            continue;
+        }
         if o.data().dialect() != "llvm" {
             return rw.dialects().mem_access(rw.ctx(), ssa, d).is_some_and(|acc| !acc.is_empty() && acc.iter().all(|a| a.kind == mlirformat::AccessKind::Read));
         }
