@@ -32,7 +32,6 @@ use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 /// 本文件规则用到的试验开关（MLIRUNO_EXP_*），登记规则时读一次存进规则
 #[derive(Debug, Clone, Copy)]
 struct Exp {
-    shlshr: bool,
     selandor: bool,
     /// MLIRUNO_EXP_CMP3（见 [`three_way_cmp`]）
     cmp3: bool,
@@ -52,7 +51,6 @@ impl Exp {
     fn read(extra: &[&str]) -> Self {
         let on = |n: &str| std::env::var_os(n).is_some() || extra.contains(&n);
         Self {
-            shlshr: on("MLIRUNO_EXP_SHLSHR"),
             selandor: on("MLIRUNO_EXP_SELANDOR"),
             cmp3: on("MLIRUNO_EXP_CMP3"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
@@ -1222,19 +1220,16 @@ impl<'a> Rule<'a> for Shl {
 }
 
 /// llvm.lshr
-struct LShr {
-    x: Exp,
-}
+struct LShr;
 
 impl<'a> Rule<'a> for LShr {
     type Root = llvm::LShrOp;
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        // 试验开关（验证中，默认关）：`(X << c1) >> c2`（逻辑右移），c1 <= c2，X 是不宽于 `位宽 - c1` 位的整数零扩展来的
+        // `(X << c1) >> c2`（逻辑右移；原试验开关 MLIRUNO_EXP_SHLSHR 转默认，同 LLVM InstCombine），c1 <= c2，X 是不宽于 `位宽 - c1` 位的整数零扩展来的
         // （左移不丢位）：`X >> (c2 - c1)`，c1 = c2 时就是 X。fastrand `u8(..8)` 的旋转量 `((x as u32 as u64) << 3) >> 32`
         // → `x >> 29`（原来 ubfx; lsl; neg lsr 三条）
-        if self.x.shlshr
-            && let Some(s) = rw.ssa().value(r.lhs).defining::<llvm::ShlOp>()
+        if let Some(s) = rw.ssa().value(r.lhs).defining::<llvm::ShlOp>()
             && let (Some(c1), Some(c2)) = (rw.ssa().const_u64(s.rhs), rw.ssa().const_u64(r.rhs))
             && c1 <= c2
             && let Some((w, _)) = rw.ssa().interners().legacy_type(r.res).int_width()
@@ -2711,7 +2706,7 @@ impl<'a> Rule<'a> for ThreeWay {
 
 fn register(t: &mut RuleTable, x: Exp) {
     // 试验开关在建 pass 时读一次（[`Exp::read`]）存进规则，规则里不再每次调用都读环境变量
-    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr { x }).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
+    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     if x.cmp3 {
         t.add(ICmpThreeWay);
     }
