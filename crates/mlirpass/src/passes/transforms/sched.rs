@@ -567,13 +567,13 @@ mod tests {
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
 
-    /// 取数有延迟：后面与它无关的取数提到用它结果的 add 之前（自顶向下按延迟排）
+    /// 挑选不按延迟比（同 LLVM 只自底向上时的 NoPolicy）：与取数无关的取数和用取数结果的 add 同一拍都可排，保持原次序，
+    /// 不为藏延迟提到 add 之前
     #[test]
-    fn hoists_independent_load_over_dependent_use() {
+    fn keeps_source_order_without_latency_priority() {
         let out = run("ldr x0, [x1]\nadd x2, x0, #1\nldr x3, [x4]\nret\n");
         let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} 不在\n{out}"));
-        assert!(at("ldr x3") < at("add x2"), "{out}");
-        assert!(at("ldr x0") < at("add x2"), "{out}");
+        assert!(at("ldr x0") < at("add x2") && at("add x2") < at("ldr x3"), "{out}");
     }
 
     /// 数据依赖不被打乱：用结果的在定义之后，跳转（屏障）留在最后
