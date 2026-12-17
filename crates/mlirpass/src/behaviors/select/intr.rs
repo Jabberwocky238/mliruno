@@ -1,6 +1,6 @@
 //! llvm 内建函数的 [`Select`]（与目标无关的展开）。值的约定：窄整数符号扩展到 64 位。
 //!
-//! - `memcpy` / `memmove`：常量长度不超过 64 字节且是 8 的倍数的展开成 64 位读写（先全读再全写）；其余与 `memset` 调 C 库的同名函数（同 llc）；`lifetime.*` 删掉（同 LLVM）。
+//! - `memcpy` / `memmove`：常量长度不超过 64 字节且是 8 的倍数的展开成 64 位读写（先全读再全写）；`memset` 常量长度、常量字节值、至多 16 次字宽写的就地展开；其余调 C 库的同名函数（同 llc）；`lifetime.*` 删掉（同 LLVM）。
 //! - `ctlz`：零扩展后 64 位前导零个数，再减去高出来的 `64 - N` 位；`cttz`：窄的先在第 N 位放一个 1（0 时得 N），
 //!   这时源不为 0（[`Isel::ctz_nonzero`]）。
 //! - `ctpop`：目标有就用 [`Isel::popcount`]（aarch64 `cnt` + `addv`），否则 SWAR（两位、四位、字节一组相加，再乘 `0x0101…` 取最高字节）。
@@ -126,8 +126,55 @@ impl<'a> Select<'a> for llvm::MemsetOp {
         'a: 's,
     {
         let r = self;
-        libc(e, op, "memset", &[r.dst, r.val, r.len])
+        set_inline(e, op, r.dst, r.val, r.len, &r.is_volatile) || libc(e, op, "memset", &[r.dst, r.val, r.len])
     }
+}
+
+/// 常量长度、常量字节值的小 memset 就地展开成至多这么多次字宽写（同 LLVM 的 `MaxStoresPerMemset` = 16）
+const INLINE_SET_STORES: u64 = 16;
+
+/// 常量长度 `len`、常量字节 `val` 的小 memset：按字宽写重复字节的常量，不足一字的尾部从 `n - 字宽` 处写、与前一个字重叠；
+/// 不到一字时 1 / 2 / 4 字节写（两次重叠）。替换 `op`；不是小常量返回 `false`（miniz compress_block 的 8 / 24 / 32 / 112 字节
+/// 表清零原来都调 memset@plt，LLVM 全展开）
+fn set_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, val: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
+    let Some(n) = e.rw().ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
+    let Some(b) = e.const_int(val) else { return false };
+    let word = u64::from(E::XLEN / 8);
+    if n == 0 || n > INLINE_SET_STORES * word || volatile.as_bool() != Some(false) {
+        return false;
+    }
+    let byte = (b as u64) & 0xff;
+    let pattern = (0..word).fold(0u64, |acc, _| (acc << 8) | byte);
+    let Some(dst) = e.get(dst) else { return false };
+    if n < word {
+        let w: u8 = match n {
+            1 => 1,
+            2 | 3 => 2,
+            _ => 4,
+        };
+        let Some(k) = E::narrow_kind(w) else { return false };
+        // 窄写只用低 w 字节：常量也按 w 字节（不出 64 位立即数）
+        let v = e.li(((1u64 << (8 * u32::from(w))) - 1 & pattern) as i64);
+        let offs: alloc::vec::Vec<i32> = if n == u64::from(w) { alloc::vec![0] } else { alloc::vec![0, (n - u64::from(w)) as i32] };
+        for o in offs {
+            let a = e.addr_imm(dst, o);
+            e.store(k, &a, v);
+        }
+        e.rw().erase(op);
+        return true;
+    }
+    // 字宽 4 字节（RV32）时按 32 位有符号给 li
+    let v = e.li(if word == 8 { pattern as i64 } else { i64::from(pattern as u32 as i32) });
+    let mut offs: alloc::vec::Vec<i32> = (0..n / word).map(|i| i32::try_from(i * word).unwrap_or(0)).collect();
+    if n % word != 0 {
+        offs.push(i32::try_from(n - word).unwrap_or(0));
+    }
+    for o in offs {
+        let a = e.addr_imm(dst, o);
+        e.store(E::word_kind(), &a, v);
+    }
+    e.rw().erase(op);
+    true
 }
 
 impl<'a> Select<'a> for llvm::LifetimeStartOp {
