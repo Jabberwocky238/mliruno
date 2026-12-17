@@ -474,11 +474,16 @@ impl Isa for X86 {
                 // 两边都在这里用完时，让本块的块参数（环里的累加器）当被绑定的源，结果和它同一个寄存器回环头（同 LLVM
                 // TwoAddressInstruction::isProfitableToCommute 偏向与结果去处同寄存器的源）：kern::ops::add64 尾环原来
                 // `add r10, rax; mov rax, r10`
-                // 累加器是环头的块参数、add 常在环体块里：s2 是块参数（不限本块）、s1 不是，且结果交给本块的终结符（回边带回环头）
-                let is_arg = |v: ValueId| matches!(cx.ssa.value(v).def(), mlirformat::Def::Arg(..));
+                // 累加器是环头的块参数、add 常在环体块里：本块以无条件跳转把结果传回 s2 所在块、恰在 s2 的位置（回边重新定义 s2，
+                // s2 在本块末已死，即便环出口还用它），且 s2 在本块后面不再用
                 let res = cx.ssa.op(o).result(0);
-                let to_branch = ops.last().is_some_and(|&t| cx.ssa.value(res).uses().iter().any(|u| u.op == t));
-                let acc = !later(s1) && !later(s2) && is_arg(s2) && !is_arg(s1) && to_branch;
+                let later_here = |v: ValueId| cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_some_and(|j| j > at));
+                let back = ops.last().and_then(|&t| {
+                    let t = cx.ssa.op(t);
+                    t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args.clone())).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args.clone())))
+                });
+                let carried = back.is_some_and(|(d, args)| args.iter().position(|&a| a == res).is_some_and(|k| cx.ssa.block(d).args().get(k) == Some(&s2)));
+                let acc = !later(s1) && !later_here(s2) && carried;
                 if (later(s1) && local && !later(s2)) || acc {
                     cx.ssa.op_mut(o).set_operand(0, s2);
                     cx.ssa.op_mut(o).set_operand(1, s1);
