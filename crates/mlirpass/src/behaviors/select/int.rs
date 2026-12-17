@@ -596,11 +596,11 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
             }
         }
     }
-    // 试验开关（验证中，默认关）：窄整数的无符号比较，左边是零扩展的值减常量 `c`（`(b - c) <u k`，`b` 是 `ldrb` 读的字节），
+    // 窄整数的无符号比较，左边是零扩展的值减常量 `c`（`(b - c) <u k`，`b` 是 `ldrb` 读的字节），
     // 右边常量 `k <= 2^w - c` 时按 32 位直接比，不先 `sxtb`（`b >= c` 时两边是同一个数；`b < c` 时 32 位的差回绕得很大、
     // `w` 位的差 >= 2^w - c >= k，都不成立；同 LLVM 的 hex 解码 `sub w, w, #0x41; cmp w, #6`）
-    if e.exp().zxsub
-        && matches!(pred, P::Ult | P::Uge)
+    // json 解析数字的 `(c - '0') <u 10`（deserialize 的 sxtb 6.74M 大半在这）；原试验开关 MLIRUNO_EXP_ZXSUB 转默认
+    if matches!(pred, P::Ult | P::Uge)
         && w < 32
         && E::HighBits::anyext(w)
         && let Some(k) = e.const_int(c.rhs).map(|k| k & ((1i64 << w) - 1))
