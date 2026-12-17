@@ -521,19 +521,30 @@ impl<'a> Rule<'a> for MemSwap {
         let pty = ssa.value(a).ty_id();
         let ity = ssa.interners().legacy_ty(&Type::int(64));
         let one = || Some(Attribute::of_int(1, Type::int(64)));
-        for k in 0..n / 8 {
-            let at = |rw: &mut Rewriter<'_, 'a>, p: ValueId| {
-                if k == 0 {
-                    return p;
-                }
-                let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[(8 * k) as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
-                rw.create_value(&g, op)
-            };
-            let (pa, pb) = (at(rw, a), at(rw, b));
-            let x = rw.create_value(&llvm::LoadOp { addr: pa, alignment: one(), res: ity, ..Default::default() }, op);
-            let y = rw.create_value(&llvm::LoadOp { addr: pb, alignment: one(), res: ity, ..Default::default() }, op);
-            rw.create(&llvm::StoreOp { value: y, addr: pa, alignment: one(), ..Default::default() }, op);
-            rw.create(&llvm::StoreOp { value: x, addr: pb, alignment: one(), ..Default::default() }, op);
+        // 每 16 字节一组：先读 a 的两个字、再读 b 的两个字，再按同样次序交叉写回。同基址、偏移差 8 的两次读 / 写紧挨着，
+        // 分配后的成对合并（aarch64 pair_ldst）合成 ldp / stp，每 16 字节 4 条（同 LLVM 的两读两写 q 寄存器）；原来逐 8 字节
+        // "读 a、读 b、写 a、写 b"交错，一条也合不上，每 16 字节 8 条（regex search 交换 curr / next 每字节 48 条，LLVM 24 条）
+        let at = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
+            if off == 0 {
+                return p;
+            }
+            let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
+            rw.create_value(&g, op)
+        };
+        let mut k = 0u64;
+        while k < n {
+            let words: u64 = if n - k >= 16 { 2 } else { 1 };
+            let pa: Vec<ValueId> = (0..words).map(|j| at(rw, a, k + 8 * j)).collect();
+            let pb: Vec<ValueId> = (0..words).map(|j| at(rw, b, k + 8 * j)).collect();
+            let xs: Vec<ValueId> = pa.iter().map(|&p| rw.create_value(&llvm::LoadOp { addr: p, alignment: one(), res: ity, ..Default::default() }, op)).collect();
+            let ys: Vec<ValueId> = pb.iter().map(|&p| rw.create_value(&llvm::LoadOp { addr: p, alignment: one(), res: ity, ..Default::default() }, op)).collect();
+            for (&p, &y) in pa.iter().zip(&ys) {
+                rw.create(&llvm::StoreOp { value: y, addr: p, alignment: one(), ..Default::default() }, op);
+            }
+            for (&p, &x) in pb.iter().zip(&xs) {
+                rw.create(&llvm::StoreOp { value: x, addr: p, alignment: one(), ..Default::default() }, op);
+            }
+            k += 8 * words;
         }
         rw.erase(o3);
         rw.erase(o2);
