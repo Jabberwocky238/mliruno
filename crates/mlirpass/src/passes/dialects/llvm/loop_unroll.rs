@@ -357,14 +357,7 @@ impl LoopUnroll {
         for &b in &l.body {
             for o in ssa.block(cfg.blocks[b]).ops() {
                 for x in ssa.op(o).preorder() {
-                    // 代价按 LLVM TTI（TCK_SizeAndLatency）：地址计算（gep，折进寻址）、扩展 / 截断 / 位转换、常量不计
-                    // （crc32fast update_fast_16 的内层 0..4 一圈 118 个 op，其中 44 个 gep、16 个 zext；按 op 数 4 圈 472 超门限，
-                    // 按代价约 230，LLVM 完全展开）
-                    let xo = ssa.op(x);
-                    let free = xo.is::<llvm::GEPOp>() || xo.is::<llvm::ZExtOp>() || xo.is::<llvm::SExtOp>() || xo.is::<llvm::TruncOp>() || xo.is::<llvm::BitcastOp>() || xo.is::<llvm::PtrToIntOp>() || xo.is::<llvm::IntToPtrOp>() || xo.is::<llvm::ConstantOp>();
-                    if !free {
-                        size += 1;
-                    }
+                    size += 1;
                     if let Some(call) = ssa.op(x).get::<llvm::CallOp>() {
                         if call.noduplicate || call.convergent {
                             return false;
