@@ -1160,6 +1160,16 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
         let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
         matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
     };
+    // 除法 / 取余不投机（同 LLVM：TTI 给 fdiv / sdiv / udiv / srem / urem / frem 的代价是 TCC_Expensive，超过 FoldTwoEntryPHINode /
+    // SpeculativelyExecuteBB 的阈值）：两臂各一条 fdiv 合成 select 时两条都算，延迟十几拍串在路上。libm atan 的
+    // `if ix < 0x3fe60000 { (2x - 1) / (2 + x) } else { (x - 1) / (x + 1) }` 原来两条 fdiv 再 fcsel
+    let expensive = |o: OpId| {
+        let op = ssa.op(o);
+        op.is::<llvm::FDivOp>() || op.is::<llvm::FRemOp>() || op.is::<llvm::SDivOp>() || op.is::<llvm::UDivOp>() || op.is::<llvm::SRemOp>() || op.is::<llvm::URemOp>()
+    };
+    if ssa.block(arm).ops().take_while(|&o| o != t).any(expensive) {
+        return None;
+    }
     let strict_cost = ssa.block(arm).ops().take_while(|&o| o != t).count();
     // 建 CFG 之前先排掉无论回边与否都做不了的臂（下面的循环里同样会失败）：运算总数超过 2 × 预算、扩展 / 截断 / 位转换以外的
     // 超过预算、有带 region 或不纯的运算。纯判断换序，结果不变；免得大函数上每次都重建 CFG（regex parse_inner 的 instcombine）
