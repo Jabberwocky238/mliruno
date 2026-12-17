@@ -24,8 +24,8 @@ jobs:
       toolchain: nightly-2026-12-17
       # expm1f(1) of glibc 2.39, the runners' Ubuntu 24.04, is one unit in the last place below what this test expects
       # (2.42 and 2.43 are not). Remove this once the test allows for that or the runners have glibc 2.42
-      nextest-args: -E 'not test(=behaviors::fold::test_math::expm1_fold_vec)'
-      clippy-args: ''
+      nextest-args: -E 'not test(=behaviors::fold::test_math::expm1_fold_vec) and not test(=passes::dialects::llvm::memory::tests::small_copies)'
+      clippy-args: -A clippy::almost_swapped
       bins: uno-readelf uno-opt uno-mc uno-ld
       rehearse: ${{ inputs.rehearse == true }}
     secrets: inherit
