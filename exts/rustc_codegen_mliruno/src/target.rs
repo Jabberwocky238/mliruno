@@ -26,11 +26,6 @@ use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFi
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
 const INLINE_LIMIT: usize = 150;
 
-/// 内联器每个分量的函数化简管线（同 LLVM CGSCC 内联器：被调者先化简、按化简后的大小判；内联进来之后调用者在同一轮里再化简）
-fn cgscc_simplify<P: PtrWidth>() -> Vec<Box<dyn mliruno::pass::Pass>> {
-    vec![Box::new(ScalarReplacementOfAggregates::<P>::new()), Box::new(Mem2Reg::new()), Box::new(InstCombine::new())]
-}
-
 /// 目标机
 pub(crate) enum Machine {
     /// `x18`：x18 可分配（Linux；Darwin / Windows / Android 上是保留的平台寄存器）
@@ -232,7 +227,7 @@ impl Machine {
 
     fn passes_for<P: PtrWidth>(&self) -> PassManager {
         let pool = self.pool();
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().simplify(cgscc_simplify::<P>()).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
             // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
             // 拷贝的槽、Option 临时量）拆掉提升，第二轮按清理后的大小判（xxh3 的 accumulate_512_neon 200 → ~110 行、hex 的 next）
             .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
@@ -240,7 +235,7 @@ impl Machine {
         // 之后被调者才是 addressof（xxh64 收尾的 get_unaligned_chunk 函数指针）
         let pm = if std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some() { pm.add(ConstantCopyElim::new()) } else { pm };
         // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
-        let pm = pm.add(Inline::new().simplify(cgscc_simplify::<P>()).callee_limit(Some(INLINE_LIMIT)));
+        let pm = pm.add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         // 内联之后推出模块内函数哪些指针参数不被捕获（同 LLVM FunctionAttrs）：只传给这些参数的栈对象，别的调用改不到，
         // GVN 才敢把 hex encode 里 String 的 len 留在寄存器里跨过 next 的调用
         let pm = pm.add(FunctionAttrs::new());
