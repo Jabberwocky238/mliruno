@@ -98,7 +98,7 @@ fn model() -> Model {
     m.pure::<x86::PcmpeqdRr>(1).pure::<x86::PcmpeqwRr>(1).pure::<x86::PcmpgtbRr>(1).pure::<x86::PcmpgtdRr>(1).pure::<x86::PcmpgtwRr>(1).pure::<x86::PslldRi>(1);
     m.pure::<x86::PsllqRi>(1).pure::<x86::PsllwRi>(1).pure::<x86::PsradRi>(1).pure::<x86::PsrawRi>(1).pure::<x86::PsrldRi>(1).pure::<x86::PsrlqRi>(1);
     m.pure::<x86::PsrlwRi>(1).pure::<x86::PshufbRr>(1).pure::<x86::PshufdRri>(1).pure::<x86::PshuflwRri>(1).pure::<x86::PunpcklbwRr>(1).pure::<x86::PunpckldqRr>(1);
-    m.pure::<x86::PunpcklqdqRr>(1).pure::<x86::PunpcklwdRr>(1).pure::<x86::PackssdwRr>(1).pure::<x86::PacksswbRr>(1).pure::<x86::PackuswbRr>(1);
+    m.pure::<x86::PunpcklqdqRr>(1).pure::<x86::MovsdRr>(1).pure::<x86::PunpcklwdRr>(1).pure::<x86::PackssdwRr>(1).pure::<x86::PacksswbRr>(1).pure::<x86::PackuswbRr>(1);
     // SSE 整数乘 5 拍
     m.pure::<x86::PmulhuwRr>(5).pure::<x86::PmullwRr>(5).pure::<x86::PmuludqRr>(5).pure::<x86::PmaddubswRr>(5);
     // 浮点加减、比较 3 拍

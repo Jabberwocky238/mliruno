@@ -183,6 +183,17 @@ fn insert(e: &mut Emit<'_, '_, '_>, v: ValueId, s: ValueId, lane: u32, float: bo
             };
             e.v(&x86::PinsrwRgi { src1: v, src2: w, imm: i64::from(i / 2), dst: VV, ..Default::default() })
         }
+        // 64 位道：标量放进 xmm 的低 64 位（整数 `movq xmm, r`，浮点本来就在），第 0 道 `movsd v, x` 换低半、第 1 道
+        // `punpcklqdq v, x` 拼高半（同 LLVM SSE2 的 movsd / unpcklpd）；原来铺满再按掩码 pand / pandn / por 合并，7 条
+        // （kern::ops::add64 每个外层迭代的 [acc, 0]）
+        64 if !mask => {
+            let x = if float { s } else { e.v(&x86::MovqRg { src1: s, dst: VV, ..Default::default() }) };
+            if i == 0 {
+                e.v(&x86::MovsdRr { src1: v, src2: x, dst: VV, ..Default::default() })
+            } else {
+                e.v(&x86::PunpcklqdqRr { src1: v, src2: x, dst: VV, ..Default::default() })
+            }
+        }
         _ => {
             let sp = splat(e, s, lane, float);
             let mut sel = alloc::vec![0u128; count(lane) as usize];
