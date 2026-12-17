@@ -43,12 +43,8 @@ struct RotateExp {
     rotexit: bool,
     /// MLIRUNO_EXP_CMPNEXT：等号比较改比加过步长的值（[`cmp_via_next`]）
     cmpnext: bool,
-    /// MLIRUNO_EXP_ARGOFF：差一个常量偏移的指针块参数合并（[`offset_args`]）
-    argoff: bool,
     /// MLIRUNO_EXP_SWITCH1：只剩一个分支的 switch 换成 icmp + cond_br（[`single_case_switch`]）
     switch1: bool,
-    /// MLIRUNO_EXP_LOADCARRY：上一圈读过的元素沿回边带过来（[`carry_loads`]）
-    loadcarry: bool,
     /// MLIRUNO_EXP_ROTMULTI：多条回边先合成一个回边块再转（[`LoopRotate::merge_latches`]）
     rotmulti: bool,
 }
@@ -63,7 +59,7 @@ impl LoopRotate {
     /// 同 [`LoopRotate::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
     pub fn with_flags(flags: &[&str]) -> Self {
         let on = |n: &str| std::env::var_os(n).is_some() || flags.contains(&n);
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY"), rotmulti: on("MLIRUNO_EXP_ROTMULTI") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), switch1: on("MLIRUNO_EXP_SWITCH1"), rotmulti: on("MLIRUNO_EXP_ROTMULTI") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -107,10 +103,6 @@ impl Pass for LoopRotate {
                 count_down_eq(cx, ssa, r);
                 // 剩余量计数数到 0（原试验开关 MLIRUNO_EXP_LSR 转默认）
                 count_down_rem(cx, ssa, r);
-                // 验证中：开关 MLIRUNO_EXP_LOADCARRY
-                if self.exp.loadcarry {
-                    carry_loads(cx, ssa, r);
-                }
                 // 验证中：开关 MLIRUNO_EXP_SWITCH1
                 if self.exp.switch1 {
                     single_case_switch(cx, ssa, r);
@@ -118,10 +110,6 @@ impl Pass for LoopRotate {
                 // 验证中：开关 MLIRUNO_EXP_CMPNEXT
                 if self.exp.cmpnext {
                     cmp_via_next(cx, ssa, r);
-                }
-                // 验证中：开关 MLIRUNO_EXP_ARGOFF
-                if self.exp.argoff {
-                    offset_args(cx, ssa, r, &self.branches);
                 }
                 continue;
             }
@@ -287,121 +275,6 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
     }
 }
 
-/// 验证中（MLIRUNO_EXP_LOADCARRY）：环头里读 `B[i + c - 1]` 与 `B[i + c]`（头每圈都执行、回边块被它支配）（同一个环外的基址、同样的单个动态
-/// 下标的 gep、同类型），i 每圈加 1、环里没有可能写内存的 op 时，这一圈的 `B[i + c - 1]` 就是上一圈读到的 `B[i + c]`：头上加
-/// 一个块参数，回边传这一圈读到的 `B[i + c]`，前置块里读第一圈的 `B[i0 + c - 1]`，删掉环里那次读（同 LLVM 转环后 GVN 的
-/// 跨回边读转发）。core::slice::sort 的 drift::create_run 找升序段：`!is_less(&v[i], &v[i - 1])` 每圈两次读 → 一次
-fn carry_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
-    let Some(cfg) = Cfg::new(ssa, r) else { return };
-    let mut todo = Vec::new();
-    for l in loops(&cfg) {
-        let [latch] = l.latches[..] else { continue };
-        let hb = cfg.blocks[l.header];
-        let Some(lt) = ssa.block(cfg.blocks[latch]).last_op() else { continue };
-        let Some((next, _)) = latch_split(ssa, lt, hb) else { continue };
-        let args = ssa.block(hb).args().to_vec();
-        if next.len() != args.len() {
-            continue;
-        }
-        let Some(pre) = l.entering(&cfg) else { continue };
-        let Some(pt) = ssa.block(cfg.blocks[pre]).last_op() else { continue };
-        let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
-        if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
-            continue;
-        }
-        let ops: Vec<OpId> = ssa.block(hb).ops().collect();
-        // 环里（各块）不写内存
-        let writes = l.body.iter().any(|&bi| ssa.block(cfg.blocks[bi]).ops().any(|o| !crate::alias::clobbers(cx.ctx(), cx.dialects(), ssa, o).is_empty()));
-        if writes {
-            continue;
-        }
-        let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-        let outside = |v: ValueId| match ssa.value(v).def() {
-            mlirformat::Def::Result(d, _) => block_in(ssa, d, r).is_none_or(|b| !in_loop(b)),
-            mlirformat::Def::Arg(b, _) => !in_loop(b),
-            mlirformat::Def::Forward => false,
-        };
-        // 每圈加 1 的头参数
-        let step1 = |k: usize| ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && ssa.const_u64(a.rhs) == Some(1));
-        // 读：（op，基址，gep 的元素类型，下标相对头参数 k 的常量偏移）
-        let mut reads: Vec<(OpId, ValueId, llvm::GEPOp, usize, i64)> = Vec::new();
-        for &o in &ops {
-            let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
-            if ld.volatile_ || ld.ordering.is_some() {
-                continue;
-            }
-            let Some(g) = ssa.value(ld.addr).defining::<llvm::GEPOp>() else { continue };
-            let [idx] = g.dynamic_indices[..] else { continue };
-            let one = matches!(&g.raw_constant_indices, mlircontext::Attribute::DenseArray { values, .. } if values.len() == 1);
-            if !one || !outside(g.base) {
-                continue;
-            }
-            let (k, c) = if let Some(k) = args.iter().position(|&a| a == idx) {
-                (k, 0)
-            } else if let Some(a) = ssa.value(idx).defining::<llvm::AddOp>()
-                && let Some(k) = args.iter().position(|&x| x == a.lhs)
-                && let Some(c) = ssa.const_u64(a.rhs)
-            {
-                (k, c as i64)
-            } else {
-                continue;
-            };
-            if step1(k) {
-                reads.push((o, g.base, g, k, c));
-            }
-        }
-        'pair: for (i, (o1, b1, g1, k1, c1)) in reads.iter().enumerate() {
-            for (o2, b2, g2, k2, c2) in &reads[..] {
-                if o1 == o2 || b1 != b2 || k1 != k2 || c2.checked_sub(*c1) != Some(1) || g1.elem_type != g2.elem_type || g1.raw_constant_indices != g2.raw_constant_indices {
-                    continue;
-                }
-                let (Some(l1), Some(l2)) = (ssa.op(*o1).get::<llvm::LoadOp>(), ssa.op(*o2).get::<llvm::LoadOp>()) else { continue };
-                if l1.res != l2.res {
-                    continue;
-                }
-                todo.push((pt, lt, hb, *o1, *o2, *k1, *c1, g1.clone(), pbr.dest_operands[*k1]));
-                let _ = i;
-                break 'pair;
-            }
-        }
-    }
-    for (pt, lt, hb, o1, o2, _k, c1, g, i0) in todo {
-        let Some(l1) = ssa.op(o1).get::<llvm::LoadOp>() else { continue };
-        let ity_id = ssa.value(i0).ty_id();
-        let ity = mlircontext::IntoStatic::into_static(ssa.value(i0).ty().clone());
-        let at = At::Before(pt);
-        let mut b = Build::new(ssa, cx.dialects());
-        let idx0 = if c1 == 0 {
-            i0
-        } else {
-            let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(c1 as i128, ity.clone()), res: ity_id, ..Default::default() }, at);
-            b.value(&llvm::AddOp { lhs: i0, rhs: k, res: ity_id, ..Default::default() }, at)
-        };
-        let a0 = b.value(&llvm::GEPOp { dynamic_indices: alloc::vec![idx0], ..g }, at);
-        let v0 = b.value(&llvm::LoadOp { addr: a0, ..l1.clone() }, at);
-        let carried = ssa.op(o2).result(0);
-        let arg_ty = ssa.interners().legacy_type(l1.res).clone();
-        let h_ty = ssa.interners().legacy_ty(&arg_ty);
-        let arg = ssa.block_mut(hb).add_arg(h_ty, None);
-        // 前置块的 br、回边的 cond_br 各多送一个
-        if let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() {
-            br.dest_operands.push(v0);
-            let mut b = Build::new(ssa, cx.dialects());
-            b.op(&br, At::Before(pt));
-            ssa.op_mut(pt).erase();
-        }
-        if let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() {
-            if cb.true_dest == hb { cb.true_dest_operands.push(carried) } else { cb.false_dest_operands.push(carried) }
-            let mut b = Build::new(ssa, cx.dialects());
-            b.op(&cb, At::Before(lt));
-            ssa.op_mut(lt).erase();
-        }
-        let old = ssa.op(o1).result(0);
-        ssa.value_mut(old).replace_all_uses(arg);
-        ssa.op_mut(o1).erase();
-    }
-}
-
 /// 验证中（MLIRUNO_EXP_SWITCH1）：只有一个分支的 `llvm.switch` 换成 `icmp eq` + `cond_br`。simplify-cfg 对分支值取决于本块
 /// 块参数的留着不换（给前驱的 switch 线程化用），这里已是最后一次 CFG 化简之后：留到选指令的 switch 把 i32 值符号扩展到
 /// 64 位再比（`sub w8, w8, #1; sxtw x0, w8; cmp x0, #0; b.eq`），换成比较后合成 `subs; b.eq`。miniz_oxide find_match 的
@@ -448,105 +321,6 @@ fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             at,
         );
         ssa.op_mut(t).erase();
-    }
-}
-
-/// 沿常量偏移的 `getelementptr` 追到根：（根，字节偏移）
-fn ptr_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> (ValueId, i64) {
-    let mut off = 0i64;
-    for _ in 0..8 {
-        let Some(g) = ssa.value(v).defining::<llvm::GEPOp>() else { break };
-        let Some(d) = crate::alias::gep_offset(ssa, &g, &crate::alias::LlvmLayout::<crate::alias::P64>::new()) else { break };
-        let Some(o) = off.checked_add(d) else { break };
-        off = o;
-        v = g.base;
-    }
-    (v, off)
-}
-
-/// 验证中（MLIRUNO_EXP_ARGOFF）：块 B 的两个指针块参数 a、b，每条入边上传进来的都满足 a = b + d（d 同一个常量，按常量偏移的
-/// gep 追到同一个根比偏移）时，B 里的 a 换成 `gep b[d]`、a 从 B 与各前驱的终结符上去掉。core::slice::sort 的 partition：
-/// 出口块同时接 gap（= lst − 8）与 lst，循环里旧的 lst 因此活过回边判断、每圈多一次加法与一次拷贝；循环头上同样的形状
-/// （gap 总落后 lst 一个元素）也一并合掉
-fn offset_args(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, branches: &BranchTable) {
-    for _ in 0..32 {
-        let mut job = None;
-        'b: for &b in ssa.region(r).blocks().iter().skip(1) {
-            let args = ssa.block(b).args().to_vec();
-            if args.len() < 2 {
-                continue;
-            }
-            let mut preds: Vec<BlockId> = Vec::new();
-            for u in ssa.block(b).preds() {
-                let Some(pb) = ssa.op(u.op).parent_block() else { continue 'b };
-                if !preds.contains(&pb) {
-                    preds.push(pb);
-                }
-            }
-            let mut ins: Vec<Vec<ValueId>> = Vec::new();
-            for &pb in &preds {
-                let Some((_, _, v)) = edge_operands(ssa, branches, pb, b) else { continue 'b };
-                if v.len() != args.len() {
-                    continue 'b;
-                }
-                ins.push(v);
-            }
-            if ins.is_empty() {
-                continue;
-            }
-            let is_ptr = |v: ValueId| crate::alias::is_llvm_ptr(ssa.value(v).ty());
-            for i in 0..args.len() {
-                if !is_ptr(args[i]) {
-                    continue;
-                }
-                for j in 0..args.len() {
-                    if i == j || !is_ptr(args[j]) {
-                        continue;
-                    }
-                    let mut d: Option<i64> = None;
-                    let ok = ins.iter().all(|e| {
-                        let ((ri, oi), (rj, oj)) = (ptr_root(ssa, e[i]), ptr_root(ssa, e[j]));
-                        let Some(dd) = oi.checked_sub(oj) else { return false };
-                        ri == rj && *d.get_or_insert(dd) == dd
-                    });
-                    if let (true, Some(d)) = (ok, d)
-                        && i32::try_from(d).is_ok()
-                    {
-                        job = Some((b, i, j, d, preds.clone()));
-                        break 'b;
-                    }
-                }
-            }
-        }
-        let Some((b, i, j, d, preds)) = job else { return };
-        let (xi, xj) = (ssa.block(b).args()[i], ssa.block(b).args()[j]);
-        let repl = if d == 0 {
-            xj
-        } else {
-            let at = ssa.block(b).first_op().map_or(At::End(b), At::Before);
-            let res_id = ssa.value(xj).ty_id();
-            let res = mlircontext::IntoStatic::into_static(ssa.value(xj).ty().clone());
-            let mut bld = Build::new(ssa, cx.dialects());
-            bld.value(
-                &llvm::GEPOp {
-                    base: xj,
-                    raw_constant_indices: mlircontext::Attribute::dense_array(32, &[d]),
-                    elem_type: mlircontext::Attribute::Type(mlircontext::Type::int(8)),
-                    res: res_id,
-                    ..Default::default()
-                },
-                at,
-            )
-        };
-        ssa.value_mut(xi).replace_all_uses(repl);
-        for pb in preds {
-            let Some((term, k, mut v)) = edge_operands(ssa, branches, pb, b) else { continue };
-            v.remove(i);
-            if let Some(h) = branches.get(ssa.op(term).data().name()) {
-                h.set_operands(ssa, term, k, v);
-            }
-        }
-        ssa.block_mut(b).erase_arg(i);
     }
 }
 
