@@ -879,7 +879,14 @@ impl Inline {
         // 只剩这一处引用的不受这条限制（原试验开关 MLIRUNO_EXP_CYCLIC1，统筹第十三轮与 ODDCPY 一起转默认：json 0.928）（内联不复制代码，展不出指数；递归检查与内联历史照旧，
         // 环至多拆开一处）。serde_json 反序列化 deserialize_any → visit_seq / visit_map → next_element_seed / next_entry_seed →
         // Value::deserialize 成环、各只一处调用，LLVM 全并进 deserialize（73M），我们各自留成函数（合计 202M）
-        if self.callee_limit.is_some() && st.cyclic.contains(&target) && st.uses(ssa, target) != Some(1) {
+        // 调用点折算后很小（不超过 CYCLIC_SMALL）的照常内联：展一层只多几条，反复展开由内联历史与调用者增长预算兜住（同 LLVM
+        // 环里的小被调者照常内联、靠 InlineHistory 防同一条链上反复展开）。BTreeMap Dying 节点的 drop ↔ Value 的 drop 成环，
+        // node::Handle 的小操作（at 5–27）原来被这条挡住（LLVM 119 / 0 全内联）；Hir 一类大的仍挡
+        if self.callee_limit.is_some()
+            && st.cyclic.contains(&target)
+            && st.uses(ssa, target) != Some(1)
+            && count_ops_at(ssa, call, target).0 > CYCLIC_SMALL
+        {
             return false;
         }
         // 被调者是调用的祖先
@@ -1214,6 +1221,9 @@ impl Inline {
 
 /// 冷调用的被调者上限（op 数；同 LLVM 的 ColdThreshold = 45）
 const COLD_LIMIT: usize = 45;
+
+/// 环里不止一处调用的被调者，调用点折算后不超过这么多条时仍内联（见 [`Inline::should_inline`] 的成环规则；与冷调用上限同一量级）
+const CYCLIC_SMALL: usize = 45;
 
 /// [`cold_site`] 往后看的块数
 const COLD_WALK: usize = 8;
