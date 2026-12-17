@@ -44,7 +44,6 @@ struct Exp {
     truncpair: bool,
     gepsplit: bool,
     signbit: bool,
-    nonnull: bool,
     /// MLIRUNO_EXP_SIGNRANGE（见 [`sign_range_pair`]）
     signrange: bool,
     /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
@@ -68,7 +67,6 @@ impl Exp {
             truncpair: on("MLIRUNO_EXP_TRUNCPAIR"),
             gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
             signbit: on("MLIRUNO_EXP_SIGNBIT"),
-            nonnull: on("MLIRUNO_EXP_NONNULL"),
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
             inssplat: on("MLIRUNO_EXP_INSSPLAT"),
             biteq: on("MLIRUNO_EXP_BITEQ"),
@@ -2547,7 +2545,7 @@ const NONNULL_DEPTH: u32 = 8;
 
 /// 指针 `p` 一定不是 null（同 LLVM isKnownNonZero 对指针）：`alloca`、全局量地址、带 `llvm.nonnull` 的参数、非空指针上
 /// inbounds 的 gep、两臂都非空的 select、各入边都非空的块参数（在环上按归纳法：先假定自己非空）
-fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>, nonnull: bool) -> bool {
+fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>) -> bool {
     let ssa = rw.ssa();
     if seen.contains(&p) {
         return true;
@@ -2562,27 +2560,25 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
                 return true;
             }
             if let Some(g) = x.get::<llvm::GEPOp>().filter(gep_inbounds) {
-                // 试验中（开关 MLIRUNO_EXP_NONNULL）：inbounds 的 gep 有非零常量偏移时结果一定非空（同 LLVM isKnownNonZero：
-                // 从 null 出发、偏移非零的 inbounds gep 是 poison）——BTreeMap 节点 keys 的地址是节点指针 + 360
-                if nonnull
-                    && !null_valid(ssa, o)
+                // inbounds 的 gep 有非零常量偏移时结果一定非空（同 LLVM isKnownNonZero：从 null 出发、偏移非零的 inbounds gep
+                // 是 poison）——BTreeMap 节点 keys 的地址是节点指针 + 360，遍历器的 select(c, null, p) 与 0 比因此折成 c
+                if !null_valid(ssa, o)
                     && g.dynamic_indices.is_empty()
                     && super::loops::ptr_offset(ssa, p, g.base).is_some_and(|o| o != 0)
                 {
                     return true;
                 }
-                return known_nonnull(rw, g.base, depth - 1, seen, nonnull);
+                return known_nonnull(rw, g.base, depth - 1, seen);
             }
-            // 试验中（同上开关）：带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
+            // 带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
             if let Some(l) = x.get::<llvm::LoadOp>()
-                && nonnull
                 && !null_valid(ssa, o)
                 && l.dereferenceable.is_some()
             {
                 return true;
             }
             if let Some(sel) = x.get::<llvm::SelectOp>() {
-                return known_nonnull(rw, sel.true_value, depth - 1, seen, nonnull) && known_nonnull(rw, sel.false_value, depth - 1, seen, nonnull);
+                return known_nonnull(rw, sel.true_value, depth - 1, seen) && known_nonnull(rw, sel.false_value, depth - 1, seen);
             }
             false
         }
@@ -2597,7 +2593,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
             }
             seen.push(p);
             let ok = preds.iter().all(|u| match rw.behaviors().branch().operands(ssa, u.op, u.index as usize) {
-                Some(ops) => ops.get(i as usize).is_some_and(|&v| known_nonnull(rw, v, depth - 1, seen, nonnull)),
+                Some(ops) => ops.get(i as usize).is_some_and(|&v| known_nonnull(rw, v, depth - 1, seen)),
                 None => false,
             });
             seen.pop();
@@ -2610,9 +2606,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
 /// 判空穿过 inbounds 的 gep（同 LLVM foldGEPICmp：inbounds 的 gep 只有基址为 null 时结果才可能是 null）：
 /// `icmp eq/ne/ule/ugt (ptrtoint (gep inbounds p, ..)), 0` → 同样比 `ptrtoint p`。hashbrown 查找里
 /// `Option<Bucket>` 判空的基址是表的 ctrl 指针，剥掉后循环不变、LICM 提出去；基址是栈槽时随后折成常量
-struct GepNull {
-    x: Exp,
-}
+struct GepNull;
 
 impl<'a> Rule<'a> for GepNull {
     type Root = llvm::ICmpOp;
@@ -2626,15 +2620,15 @@ impl<'a> Rule<'a> for GepNull {
         let Some(pi) = ssa.value(r.lhs).defining::<llvm::PtrToIntOp>() else { return false };
         let is_null = matches!(r.predicate, P::Eq | P::Ule);
         // 一定非空：判空折成常量
-        if known_nonnull(rw, pi.arg, NONNULL_DEPTH, &mut Vec::new(), self.x.nonnull) {
+        if known_nonnull(rw, pi.arg, NONNULL_DEPTH, &mut Vec::new()) {
             return to_const(rw, op, 1, u64::from(!is_null));
         }
         // select c, null, x（x 非空）判空 → c；select c, x, null → !c（Option<&T> 的空指针判别：切片迭代器到头时传 null）
         if let Some(sel) = ssa.value(pi.arg).defining::<llvm::SelectOp>() {
             let null = |v: ValueId| ssa.value(v).defining::<llvm::ZeroOp>().is_some();
-            let arm = if null(sel.true_value) && known_nonnull(rw, sel.false_value, NONNULL_DEPTH, &mut Vec::new(), self.x.nonnull) {
+            let arm = if null(sel.true_value) && known_nonnull(rw, sel.false_value, NONNULL_DEPTH, &mut Vec::new()) {
                 Some(true)
-            } else if null(sel.false_value) && known_nonnull(rw, sel.true_value, NONNULL_DEPTH, &mut Vec::new(), self.x.nonnull) {
+            } else if null(sel.false_value) && known_nonnull(rw, sel.true_value, NONNULL_DEPTH, &mut Vec::new()) {
                 Some(false)
             } else {
                 None
@@ -2783,7 +2777,7 @@ fn register(t: &mut RuleTable, x: Exp) {
     }
     t.add(ICmpPtrSameBase).add(ICmpGepZero).add(ICmpConstFold).add(ICmpSameOperand).add(ICmpKnownLowZeros).add(ICmpUSubSatZero).add(ICmpSelectZero);
     t.add(ICmpConstToRhs).add(ICmpSelectSplit).add(ICmpSubZero).add(ICmpAllocaNonZero).add(ICmpCanonicalizeConst).add(ICmpZero);
-    t.add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
+    t.add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(GepSplitConst { x });
     t.add(SplatOfExtract);
     if x.inssplat {
