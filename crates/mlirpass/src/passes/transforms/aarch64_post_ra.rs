@@ -23,17 +23,16 @@ pub struct Aarch64PostRa {
     fl: Flags,
 }
 
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_LDPSKIP / QPOST
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_QPOST
 #[derive(Clone, Copy)]
 struct Flags {
-    ldpskip: bool,
     qpost: bool,
 }
 
 impl Default for Aarch64PostRa {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self { fl: Flags { qpost: on("MLIRUNO_EXP_QPOST") } }
     }
 }
 
@@ -107,10 +106,9 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
     let fits = |k: i64, sz: i64| k % sz == 0 && (-64 * sz..=63 * sz).contains(&k);
     // 两条 `ldr q` 也配成 `ldp q`（偏移差 16；同 LLVM 展开的 64 字节读）
     let q = |d: &DataReg| matches!(d, DataReg::Fpr(f) if f.size == aarch64::FpSize::Q);
-    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDPSKIP）：两条通用寄存器的读之间隔着一条存进帧（基址 sp）的 `str` 也配：
+    // 两条通用寄存器的读之间隔着一条存进帧（基址 sp）的 `str` 也配（原试验开关 MLIRUNO_EXP_LDPSKIP 转默认）：
     // 读的基址是入口块参数（进函数前就有的指针，指不到本函数的帧），`str` 不读后一条读写的寄存器——后一条提到 `str`
     // 之前不改语义。sha1 的消息字 [0] 与 [4] 之间分配插进了溢出的 `str x0, [sp, #16]`
-    let skip = fl.ldpskip;
     let entry_arg = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| match ssa.value(v).def() {
         mlirformat::Def::Arg(b, _) => ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) == Some(b) && aarch64::Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num != Some(31)),
         _ => false,
@@ -122,8 +120,7 @@ fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, r
         while i + 1 < ops.len() {
             let (o1, mut o2) = (ops[i], ops[i + 1]);
             let mut used = 2;
-            if skip
-                && i + 2 < ops.len()
+            if i + 2 < ops.len()
                 && let Some(st) = frame_store(ssa, o2)
                 && let (Some(l1), Some(l3)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(ops[i + 2]).get::<aarch64::Ldr>())
                 && l1.rn == l3.rn
