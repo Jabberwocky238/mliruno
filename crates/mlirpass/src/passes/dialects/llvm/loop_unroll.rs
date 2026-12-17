@@ -5,9 +5,9 @@
 //! - 计数出口：循环里支配回边起点的块以 `llvm.cond_br (icmp pred (iv + off), K)` 结束（`off`、`K` 为常量），一个后继在循环外。
 //!   按位宽逐轮算出第几轮走出口；别的出口（`break`、panic）只会更早离开，不影响。
 //! - 展开：循环体复制成"轮数"份首尾相接，第 k 份的回边接第 k+1 份的头，最后一份的回边接只有 `llvm.unreachable` 的块；
-//!   常量折叠、删死块留给之后的 instcombine。轮数不超过 `max-trip`；轮数 × 循环里 op 数不超过 `threshold`（缺省 200）的直接展开，
+//!   常量折叠、删死块留给之后的 instcombine。轮数不超过 `max-trip`；轮数 × 循环里 op 数不超过 `threshold`（缺省 300，同 LLVM -O3 的 UnrollThresholdAggressive）的直接展开，
 //!   不超过 `trial-threshold`（缺省 600）的先在函数的副本上展开并跑 instcombine，展开后不超过原来的 1.25 倍或多 200 个 op
-//!   （取宽的）才展开（同 LLVM 完全展开时估算化简后的大小；门限接近 LLVM 的 UnrollThreshold 300 打折）。
+//!   （取宽的）才展开（同 LLVM 完全展开时估算化简后的大小）。
 //! - 循环外直接用到的循环里的值：改由出口块的块参数传出（各份传各自的值；出口块别的前驱须被它支配，传这个参数自己）；
 //!   做不到（出口块有别的循环外前驱、定义不支配出口边）
 //!   就不展开。循环里有 `noduplicate` / `convergent` 调用的不展开。
@@ -48,7 +48,7 @@ pub struct LoopUnroll {
 
 impl Default for LoopUnroll {
     fn default() -> Self {
-        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new(), eh: std::env::var_os("MLIRUNO_EXP_UNSWITCHEH").is_some() }
+        Self { max_trip: 32, threshold: 300, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new(), eh: std::env::var_os("MLIRUNO_EXP_UNSWITCHEH").is_some() }
     }
 }
 
