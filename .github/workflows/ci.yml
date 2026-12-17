@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: ['**']
+    tags: ['mliruno-v*']
+    paths-ignore: ['**.md', 'mdbook/**']
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: Also build the release, upload it under another name and delete it again
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  rust:
+    uses: caonimaces/ci/.github/workflows/rust.yml@v1
+    with:
+      # mlirpass passes safe extern functions as closures: 1.100.1 and nightly-2026-11-01 refuse that, nightlies from
+      # 2026-11-20 on compile it. The repository asks for nightly without a date
+      toolchain: nightly-2026-12-17
+      # expm1f(1) of glibc 2.39, the runners' Ubuntu 24.04, is one unit in the last place below what this test expects
+      # (2.42 and 2.43 are not). Remove this once the test allows for that or the runners have glibc 2.42
+      nextest-args: -E 'not test(=behaviors::fold::test_math::expm1_fold_vec)'
+      clippy-args: ''
+      bins: uno-readelf uno-opt uno-mc uno-ld
+      rehearse: ${{ inputs.rehearse == true }}
+    secrets: inherit
