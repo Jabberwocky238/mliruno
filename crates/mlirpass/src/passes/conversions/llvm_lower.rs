@@ -263,7 +263,7 @@ pub(super) fn prepare(ssa: &mut SsaCfg<'_>, region: RegionId) {
 /// 比较下沉到使用它的块（同 LLVM CodeGenPrepare::sinkCmpExpression）：选指令逐块进行，比较和用它的条件跳转 / 与或链不在同一块时
 /// 只能先物化成 0 / 1 再在用处重新判（deflate compress_inner：入口块的 `icmp` 与 `^bb12` 里的 `icmp` 再 `and` 给 `cond_br`，
 /// 出 csinc + csinc + and + cbz）。每个别的块里的使用者在该块第一个使用者之前复制一份比较、改用它；原来的没人用了就删。
-/// 把它当块参数传出去的使用（`br` 的实参、`cond_br` / `switch` 的去向实参，相当于 LLVM 的 PHI 使用者）不下沉。
+/// 只下沉给能直接吃标志的使用者（条件跳转 / select 的条件、i1 的与 / 或），其余的不下沉（见函数内说明）。
 /// 用处所在的块被定义块支配，比较的操作数在那里一定可用
 fn sink_cmps(ssa: &mut SsaCfg<'_>, region: RegionId) {
     let blocks = ssa.region(region).blocks().to_vec();
@@ -278,9 +278,15 @@ fn sink_cmps(ssa: &mut SsaCfg<'_>, region: RegionId) {
             if ub == home {
                 continue;
             }
+            // 只下沉给能直接吃标志的使用者：条件跳转的条件、select 的条件、i1 的与 / 或（通向条件跳转的链）。别的使用者
+            // （zext、存、算术、当块参数传出去）下沉只会让比较的两个操作数一直活到那个块（第六十三轮 json Value::deserialize
+            // 对不下沉多 str +17、ldr +17、拷贝 +9），比留一个 0 / 1 跨块还贵
             let user = ssa.op(u.op);
-            let passes_arg = user.is::<llvm::BrOp>() || ((user.is::<llvm::CondBrOp>() || user.is::<llvm::SwitchOp>()) && u.index != 0);
-            if passes_arg {
+            let flags = (user.is::<llvm::CondBrOp>() && u.index == 0)
+                || (user.is::<llvm::SelectOp>() && u.index == 0)
+                || user.is::<llvm::AndOp>()
+                || user.is::<llvm::OrOp>();
+            if !flags {
                 continue;
             }
             match by_block.iter_mut().find(|e| e.0 == ub) {
