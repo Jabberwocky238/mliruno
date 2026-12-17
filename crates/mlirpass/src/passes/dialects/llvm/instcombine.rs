@@ -37,7 +37,6 @@ struct Exp {
     /// MLIRUNO_EXP_CMP3（见 [`three_way_cmp`]）
     cmp3: bool,
     edgerange: bool,
-    truncpair: bool,
     gepsplit: bool,
     signbit: bool,
     /// MLIRUNO_EXP_SIGNRANGE（见 [`sign_range_pair`]）
@@ -57,7 +56,6 @@ impl Exp {
             selandor: on("MLIRUNO_EXP_SELANDOR"),
             cmp3: on("MLIRUNO_EXP_CMP3"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
-            truncpair: on("MLIRUNO_EXP_TRUNCPAIR"),
             gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
             signbit: on("MLIRUNO_EXP_SIGNBIT"),
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
@@ -2098,8 +2096,7 @@ impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if self.x.truncpair
-            && let Some(v) = trunc_of_pair(rw.ssa(), r)
+        if let Some(v) = trunc_of_pair(rw.ssa(), r)
         {
             return to_value(rw, op, v);
         }
@@ -2134,7 +2131,7 @@ impl<'a> Rule<'a> for Trunc {
     }
 }
 
-/// 拼起来再拆（试验中：开关 MLIRUNO_EXP_TRUNCPAIR）：`x = zext a | (zext b << k)`，`trunc x` 取回 a（a 的宽正好是结果宽、
+/// 拼起来再拆（原试验开关 MLIRUNO_EXP_TRUNCPAIR 转默认）：`x = zext a | (zext b << k)`，`trunc x` 取回 a（a 的宽正好是结果宽、
 /// k ≥ 它），`trunc (x >> k)` 取回 b（b 的宽是结果宽、a 的宽 ≤ k）。SROA 把两个 u32 字段合成 i64 槽后留下的
 /// （sha1 process 每轮一处：orr x, lo, hi, lsl #32 + lsr #32，同 LLVM InstCombine）
 fn trunc_of_pair(ssa: &SsaCfg<'_>, r: &llvm::TruncOp) -> Option<ValueId> {
