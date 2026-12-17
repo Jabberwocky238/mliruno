@@ -166,16 +166,16 @@ fn aarch64_from_module() {
     let e = write(Aarch64::new(), &obj, "aarch64");
     assert!(e.class64);
     assert_eq!((e.machine, e.flags), (183, 0));
-    // 与 llvm-mc 相同的编码（地址字段为 0）
-    let want: [u32; 7] = [0x9400_0000, 0x9000_0000, 0x9100_0000, 0xF940_0001, 0xD65F_03C0, 0x9400_0000, 0xD65F_03C0];
+    // 与 llvm-mc 相同的编码（地址字段为 0）；函数起点 16 字节对齐（同 LLVM），f 的 20 字节之后填 12 字节 0，g 从 32 开始
+    let want: [u32; 10] = [0x9400_0000, 0x9000_0000, 0x9100_0000, 0xF940_0001, 0xD65F_03C0, 0, 0, 0, 0x9400_0000, 0xD65F_03C0];
     assert_eq!(e.text, want.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
     check_order(&e);
-    assert!(e.symbols.contains(&("g".into(), 0, 2, ".text".into(), 20, 8)));
+    assert!(e.symbols.contains(&("g".into(), 0, 2, ".text".into(), 32, 8)));
     assert!(e.symbols.contains(&("f".into(), 1, 2, ".text".into(), 0, 20)));
     assert!(e.symbols.contains(&("ext".into(), 1, 0, String::new(), 0, 0)));
     assert!(e.symbols.contains(&("sym".into(), 1, 0, String::new(), 0, 0)));
     // R_AARCH64_CALL26 / ADR_PREL_PG_HI21 / ADD_ABS_LO12_NC / LDST64_ABS_LO12_NC；g 里的 bl f 也是重定位
-    let want = [(0, 283, "ext", 0), (4, 275, "sym", 0), (8, 277, "sym", 0), (12, 286, "sym", 0), (20, 283, "f", 0)];
+    let want = [(0, 283, "ext", 0), (4, 275, "sym", 0), (8, 277, "sym", 0), (12, 286, "sym", 0), (32, 283, "f", 0)];
     assert_eq!(e.relocs, want.map(|(o, t, s, a)| (o, t, s.to_string(), a)));
     assert!(e.sections.iter().any(|s| s == ".note.GNU-stack"));
 }
