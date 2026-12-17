@@ -64,8 +64,10 @@ impl ElfArch for Aarch64 {
         self.big_endian
     }
 
+    /// 函数起点 16 字节对齐（同 LLVM AArch64 的 PrefFunctionAlignment）：原来只按 4 字节，别处函数增减几条指令就让后面所有函数的
+    /// 热环在缓存行里换位置，A/B 单项跟着飘 ±5%（第五十七轮 udiv / sdiv_const、bswap、sext_zext 指令逐条相同却慢 4–5%：整体前移 20 字节）
     fn function_align(&self) -> u64 {
-        4
+        16
     }
 
     /// AAPCS64 DWARF：返回地址在 x30，进入时 CFA = sp
