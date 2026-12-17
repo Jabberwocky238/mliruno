@@ -140,26 +140,17 @@ pub struct Inline {
     always_only: bool,
     /// 临时诊断（内联代价取证，查完连同代码删）：MLIRUNO_INLINE_STATS 时每个判定往 stderr 打一行
     stats: bool,
-    /// 每个分量的函数化简管线（同 LLVM CGSCC 内联器：被调者先化简、按化简后的大小判；内联后调用者在同一轮里再化简）。
-    /// 非空时整理跑它，代替 canonicalize
-    simplify: Vec<alloc::boxed::Box<dyn Pass>>,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), stats: std::env::var_os("MLIRUNO_INLINE_STATS").is_some(), simplify: Vec::new(), always_only: false }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), stats: std::env::var_os("MLIRUNO_INLINE_STATS").is_some(), always_only: false }
     }
 }
 
 impl Inline {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// 每个分量的整理改跑这串函数化简 pass（同 LLVM CGSCC 内联器的函数化简管线：SROA、mem2reg、instcombine……），代替 canonicalize
-    pub fn simplify(mut self, passes: Vec<alloc::boxed::Box<dyn Pass>>) -> Self {
-        self.simplify = passes;
-        self
     }
 
     /// 整理时是否跑 canonicalize
@@ -212,7 +203,7 @@ impl Pass for Inline {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
         }
-        let mut st = State { root: op, inlined_into: IdSet::default(), discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default(), sizes: IdMap::default(), callees: IdMap::default() };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default(), sizes: IdMap::default(), callees: IdMap::default() };
         st.find_discardable(ctx, ssa);
         let nodes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| is_node(ssa, o)).collect();
         let all = sccs(&mut st, ctx, ssa, &nodes);
@@ -222,11 +213,8 @@ impl Pass for Inline {
         for scc in all {
             for _ in 0..self.max_iterations.max(1) {
                 self.optimize(cx, ssa, &scc, &st, exec)?;
-                for f in &scc {
-                    st.inlined_into.remove(f);
-                }
-                if self.canonicalize || !self.simplify.is_empty() {
-                    // 规范化 / 化简会删改 op，引用计数下次重建
+                if self.canonicalize {
+                    // 规范化会删改 op，引用计数下次重建
                     st.refs = None;
                 }
                 // 整理改过分量里的函数：大小 / 调到谁的缓存作废
@@ -272,9 +260,6 @@ fn is_return(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 跑一次的状态
 struct State {
     root: OpId,
-    /// 上一轮内联进了东西的调用者：整理（[`Inline::simplify`]）只化简它们（同 LLVM 只对刚内联过的调用者再跑函数化简管线；
-    /// 别的函数在内联之前已经由模块级的 SROA / mem2reg / instcombine 化简过，每轮全化简一遍让 regex_lite 编译 2.86 → 8.26s）
-    inlined_into: IdSet<OpId>,
     /// 可丢弃的函数
     discardable: IdSet<OpId>,
     /// 已死、最后删掉的函数
@@ -719,20 +704,6 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
 impl Inline {
     /// 整理分量里的函数（MLIR `optimizeSCC`）：跳过已死的、含嵌套函数的
     fn optimize<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, scc: &[OpId], st: &State, exec: &dyn Exec) -> Result<(), PassError> {
-        if !self.simplify.is_empty() {
-            for &f in scc {
-                if !st.inlined_into.contains(&f) || st.dead.contains(&f) || !ssa.op(f).exists() || ssa.op(f).preorder().skip(1).any(|o| is_node(ssa, o)) {
-                    continue;
-                }
-                for p in &self.simplify {
-                    if !ssa.op(f).exists() {
-                        break;
-                    }
-                    p.run(cx, ssa, f, exec)?;
-                }
-            }
-            return Ok(());
-        }
         if !self.canonicalize {
             return Ok(());
         }
@@ -821,7 +792,6 @@ impl Inline {
             let call_refs = own_refs(ssa, call);
             let Some(new_ops) = self.inline_call(cx, ssa, call, target, &mut st.distinct_next) else { continue };
             st.changed(source);
-            st.inlined_into.insert(source);
             // 被调者带 personality（里面有落地块 / resume）、调用者没有：调用者取被调者的（同 LLVM 内联的要求）
             if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), ssa.op(target).get::<llvm::LLVMFuncOp>().and_then(|x| x.personality)) {
                 if f.personality.is_none() {
