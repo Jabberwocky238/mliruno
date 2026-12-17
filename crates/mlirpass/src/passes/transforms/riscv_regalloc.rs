@@ -116,6 +116,11 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         }
         regalloc::run(ssa, cx.dialects(), op, &Riscv::<X>::new(self), self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))?;
         relax_branches(ssa, cx.dialects(), op);
+        // 分配器给分配后删死写记的出参区（machine::OUTGOING_ARGS）：riscv 不跑那一步，去掉
+        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+        for f in funcs {
+            ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, super::machine::OUTGOING_ARGS));
+        }
         Ok(())
     }
 }

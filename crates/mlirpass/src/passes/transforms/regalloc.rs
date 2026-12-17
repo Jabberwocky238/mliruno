@@ -624,6 +624,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             self.used = (self.used + 15) / 16 * 16;
         }
         let slots = self.used;
+        // 栈上出参区（帧底起 `slots` 字节：调用时栈上的实参、返回地址槽；溢出槽在它之上）记在函数 op 上，给分配后删死写用：
+        // 调用只读这一段，溢出槽 / 帧对象照常判（同 LLVM 出参区与溢出槽是不同的帧对象）。删死写读完即删
+        if let Some(f) = self.ssa().region(self.region).parent() {
+            let a = mlircontext::NamedAttr { name: super::machine::OUTGOING_ARGS.into(), value: Some(mlircontext::Attribute::dense_array(64, &[slots])) };
+            self.cx.ssa.op_mut(f).edit_attrs(|o, itn| o.set_attr(itn, a));
+        }
         self.used += 8 * out.num_spillslots as i64;
         let in_regs = self.spill_regs(&prog, &out, &regs, &env)?;
         let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs, &env)?;
