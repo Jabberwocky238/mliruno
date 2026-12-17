@@ -461,7 +461,29 @@ impl Isa for X86 {
                     continue;
                 }
                 let r = cx.ssa.op(o);
-                let commutes = r.is::<x86::AddRr>() || r.is::<x86::AndRr>() || r.is::<x86::OrRr>() || r.is::<x86::XorRr>() || r.is::<x86::ImulRr>();
+                // 可交换的两地址运算（标量，与 128 位向量的：`movaps xmm3, xmm0; pcmpeqb xmm3, xmm2` 在 xmm2 用完时换成
+                // `pcmpeqb xmm2, xmm0`，memchr count_raw find_sse2）
+                let commutes = r.is::<x86::AddRr>()
+                    || r.is::<x86::AndRr>()
+                    || r.is::<x86::OrRr>()
+                    || r.is::<x86::XorRr>()
+                    || r.is::<x86::ImulRr>()
+                    || r.is::<x86::PaddbRr>()
+                    || r.is::<x86::PaddwRr>()
+                    || r.is::<x86::PadddRr>()
+                    || r.is::<x86::PaddqRr>()
+                    || r.is::<x86::PandRr>()
+                    || r.is::<x86::PorRr>()
+                    || r.is::<x86::PxorRr>()
+                    || r.is::<x86::PmullwRr>()
+                    || r.is::<x86::PmuludqRr>()
+                    || r.is::<x86::PcmpeqbRr>()
+                    || r.is::<x86::PcmpeqwRr>()
+                    || r.is::<x86::PcmpeqdRr>()
+                    || r.is::<x86::AddpsRr>()
+                    || r.is::<x86::AddpdRr>()
+                    || r.is::<x86::MulpsRr>()
+                    || r.is::<x86::MulpdRr>();
                 let [s1, s2] = r.operands()[..] else { continue };
                 if !commutes || s1 == s2 {
                     continue;
