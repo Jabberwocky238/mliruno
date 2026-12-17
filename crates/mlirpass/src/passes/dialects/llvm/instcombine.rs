@@ -34,11 +34,8 @@ use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 struct Exp {
     shlshr: bool,
     selandor: bool,
-    /// MLIRUNO_EXP_MAJ（见 [`majority_as_or`]）
-    maj: bool,
     /// MLIRUNO_EXP_CMP3（见 [`three_way_cmp`]）
     cmp3: bool,
-    chsel: bool,
     edgerange: bool,
     truncpair: bool,
     gepsplit: bool,
@@ -58,9 +55,7 @@ impl Exp {
         Self {
             shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
             selandor: on("MLIRUNO_EXP_SELANDOR"),
-            maj: on("MLIRUNO_EXP_MAJ"),
             cmp3: on("MLIRUNO_EXP_CMP3"),
-            chsel: on("MLIRUNO_EXP_CHSEL"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
             truncpair: on("MLIRUNO_EXP_TRUNCPAIR"),
             gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
@@ -1106,17 +1101,7 @@ impl<'a> Rule<'a> for Xor {
                 }
             }
         }
-        if self.x.maj
-            && let Some(v) = majority_as_or(rw, op, r)
-        {
-            return to_value(rw, op, v);
-        }
         if let Some(v) = xor_factor(rw, op, r)
-        {
-            return to_value(rw, op, v);
-        }
-        if self.x.chsel
-            && let Some(v) = choose_as_or(rw, op, r)
         {
             return to_value(rw, op, v);
         }
@@ -1183,63 +1168,6 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
         (true, false, true) => P::Ne,
     };
     Some(rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs: y, predicate: pred, res: r.res, ..Default::default() }))
-}
-
-/// 按位多数（试验中：开关 MLIRUNO_EXP_MAJ）：`(a & b) ^ (a & c) ^ (b & c)`（任意结合、交换）→ `(a & b) | (c & (a | b))`
-/// （同 LLVM InstCombine 对 SHA-1 Maj 的化简：3 and + 2 eor → 2 and + 2 orr，依赖链 3 → 3 但少一条）。三个 and 与里层 xor
-/// 只此一处用。sha1_smol process 每轮一次
-fn majority_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
-    let ssa = rw.ssa();
-    rw.ssa().interners().legacy_type(r.res).scalar_int_width()?;
-    let single = |v: ValueId| ssa.value(v).uses().len() == 1;
-    let pair = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|a| single(v) && a.lhs != a.rhs).map(|a| (a.lhs, a.rhs));
-    for (inner, third) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
-        let Some(x) = ssa.value(inner).defining::<llvm::XOrOp>().filter(|_| single(inner)) else { continue };
-        let (Some(p), Some(q), Some(t)) = (pair(x.lhs), pair(x.rhs), pair(third)) else { continue };
-        let mut all: Vec<ValueId> = Vec::new();
-        for v in [p.0, p.1, q.0, q.1, t.0, t.1] {
-            if !all.contains(&v) {
-                all.push(v);
-            }
-        }
-        let has = |e: (ValueId, ValueId), u: ValueId, w: ValueId| (e.0 == u && e.1 == w) || (e.0 == w && e.1 == u);
-        let [a, b, c] = all[..] else { continue };
-        let covered = |u, w| has(p, u, w) || has(q, u, w) || has(t, u, w);
-        if !(covered(a, b) && covered(a, c) && covered(b, c)) {
-            continue;
-        }
-        let res = r.res.clone();
-        let ab = rw.create_value(&llvm::AndOp { lhs: a, rhs: b, res, ..Default::default() }, op);
-        let aob = rw.create_value(&llvm::OrOp { lhs: a, rhs: b, res, ..Default::default() }, op);
-        let cab = rw.create_value(&llvm::AndOp { lhs: c, rhs: aob, res, ..Default::default() }, op);
-        return Some(rw.create_value(&llvm::OrOp { lhs: ab, rhs: cab, res, ..Default::default() }, op));
-    }
-    None
-}
-
-/// 按位选择（试验中：开关 MLIRUNO_EXP_CHSEL）：`d ^ (b & (c ^ d))` → `(b & c) | (d & ~b)`（b 的位为 1 取 c、为 0 取 d）。
-/// 条数一样，但 and 与 bic 并行、再 orr，依赖链 3 → 2（同 LLVM 的 SHA-1 Ch：and + bic + orr）；里层 and、xor 只此一处用
-fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
-    let ssa = rw.ssa();
-    let w = rw.ssa().interners().legacy_type(r.res).scalar_int_width().filter(|&w| w <= 64)?;
-    let single = |v: ValueId| ssa.value(v).uses().len() == 1;
-    for (d, m) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
-        let Some(a) = ssa.value(m).defining::<llvm::AndOp>().filter(|_| single(m)) else { continue };
-        for (b, x) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
-            let Some(cx) = ssa.value(x).defining::<llvm::XOrOp>().filter(|_| single(x)) else { continue };
-            let c = if cx.rhs == d { cx.lhs } else if cx.lhs == d { cx.rhs } else { continue };
-            if ssa.const_u64(b).is_some() {
-                continue;
-            }
-            let res = r.res.clone();
-            let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res, ..Default::default() }, op);
-            let ones = rw.llvm_const_bits(w, ApInt::low_bits(u64::MAX, w), At::Before(op));
-            let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res, ..Default::default() }, op);
-            let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res, ..Default::default() }, op);
-            return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res, ..Default::default() }, op));
-        }
-    }
-    None
 }
 
 /// xor 提公因式（and 对 xor 可分配，同 LLVM InstCombine 的 tryFactorization；原试验开关 MLIRUNO_EXP_XORFACT 转默认）：
