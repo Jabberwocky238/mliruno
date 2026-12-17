@@ -95,14 +95,26 @@ fn logic_of<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> O
     }
 }
 
-/// 条件链的叶子：只用一次的 32 / 64 位整数比较
+/// 条件链的叶子：只用一次的 32 / 64 位整数比较；或 8 / 16 位的 eq / ne / 无符号比较，左边是读出的值（[`from_read`]：
+/// `ldrb` / `ldrh` 已零扩展）、右边是常量——零扩展后按 32 位比与按位宽比结果相同（同 LLVM 对 `ldrb` 出的字节
+/// `cmp w8, #34; ccmp w8, w9, …`；deflate compress_inner 的"读出的字节 与 64 位条件"之与原来进不了链、也拆不了，退成
+/// cset + and + cbz）
 fn chain_leaf<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
+    use ICmpPredicate as P;
     let ssa = rw.ssa();
     if ssa.value(v).uses().len() != 1 {
         return None;
     }
     let c = int_compare(ssa, ssa.value(v).defining_op()?)?;
-    matches!(E::width_of(ssa.value(c.lhs).ty()), Some(32 | 64)).then_some(c)
+    match E::width_of(ssa.value(c.lhs).ty()) {
+        Some(32 | 64) => Some(c),
+        Some(w @ (8 | 16)) => (matches!(c.predicate, P::Eq | P::Ne | P::Ult | P::Ule | P::Ugt | P::Uge)
+            && E::HighBits::anyext(w)
+            && from_read::<E>(rw, c.lhs)
+            && mlirformat::ConstQuery::const_int(ssa, c.rhs).is_some())
+        .then_some(c),
+        _ => None,
+    }
 }
 
 /// `v` 是条件链（节点只给上一层用，每层至少一边是叶子，最多 `depth` 层）：要几条条件比较
@@ -131,6 +143,33 @@ pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
     cond_branch_condition(ssa, u.op) == Some(v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
 }
 
+/// `v` 是读出的值（经至多 4 层 zext / sext / trunc）：还没选的 `llvm.load`，或已经选成目标指令的读——选指令自上而下，读
+/// 多半在比较之前就选了（`ldrb` / `lbu` / `movzx`……），按方言声明的访存事实认，非空且只读不写的就是读
+fn from_read<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    let ssa = rw.ssa();
+    let mut w = v;
+    for _ in 0..4 {
+        let Some(d) = ssa.value(w).defining_op() else { return false };
+        let o = ssa.op(d);
+        if o.is::<llvm::LoadOp>() {
+            return true;
+        }
+        if o.data().dialect() != "llvm" {
+            return rw.dialects().mem_access(rw.ctx(), ssa, d).is_some_and(|acc| !acc.is_empty() && acc.iter().all(|a| a.kind == mlirformat::AccessKind::Read));
+        }
+        w = if let Some(z) = o.get::<llvm::ZExtOp>() {
+            z.arg
+        } else if let Some(z) = o.get::<llvm::SExtOp>() {
+            z.arg
+        } else if let Some(z) = o.get::<llvm::TruncOp>() {
+            z.arg
+        } else {
+            return false;
+        };
+    }
+    false
+}
+
 /// 照 LLVM 拆成两次跳转的条件（SelectionDAGBuilder::visitBr 的 FindMergedConditions，AArch64
 /// `getJumpConditionMergingParams` 决定拆不拆；笔记 ~/.cache/mliruno-share/llvm-study/backend-ccmp.md）：`v` 只给一个 `cond_br`
 /// 当条件，是两个整数比较的与 / 或（比较各只用这一次），且 LLVM 会拆——两个比较都比读出来的值（经 zext / sext / trunc 到
@@ -152,36 +191,7 @@ pub(crate) fn split_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
         Some(k)
     };
     let (cx, cy) = (leaf(x)?, leaf(y)?);
-    let loaded = |c: &IntCmp| {
-        [c.lhs, c.rhs].iter().any(|&w| {
-            let mut w = w;
-            for _ in 0..4 {
-                let Some(d) = ssa.value(w).defining_op() else { return false };
-                let o = ssa.op(d);
-                if o.is::<llvm::LoadOp>() {
-                    return true;
-                }
-                // 已经选成目标指令的读（选指令自上而下，读多半在比较之前就选了：`ldrb` / `lbu` / `movzx`……）：按方言声明的访存
-                // 事实认，只读不写的就是读。原来只认 `llvm.load`，按字节比较的或 / 与（json skip_to_escape 的
-                // `c == '"' || c == '\\'`）因此拆不了，i8 又进不了 ccmp 链，退成 cset + and + cbz
-                if o.data().dialect() != "llvm" {
-                    return rw.dialects().mem_access(rw.ctx(), ssa, d).is_some_and(|acc| {
-                        !acc.is_empty() && acc.iter().all(|a| a.kind == mlirformat::AccessKind::Read)
-                    });
-                }
-                w = if let Some(z) = o.get::<llvm::ZExtOp>() {
-                    z.arg
-                } else if let Some(z) = o.get::<llvm::SExtOp>() {
-                    z.arg
-                } else if let Some(z) = o.get::<llvm::TruncOp>() {
-                    z.arg
-                } else {
-                    return false;
-                };
-            }
-            false
-        })
-    };
+    let loaded = |c: &IntCmp| from_read::<E>(rw, c.lhs) || from_read::<E>(rw, c.rhs);
     let fused = |c: &IntCmp| {
         let k = |v: ValueId| mlirformat::ConstQuery::const_int(rw.ssa(), v).and_then(|a| a.as_i64());
         match c.predicate {
@@ -224,9 +234,15 @@ pub(crate) fn emit_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) -> 
     let (flags, c) = emit_chain(e, t)?;
     let lc = chain_leaf::<E>(e.rw(), l)?;
     let w = E::width_of(e.rw().ssa().value(lc.lhs).ty())?;
-    let a = e.get(lc.lhs)?;
-    let cond = E::int_cond(lc.predicate, w);
+    let mut a = e.get(lc.lhs)?;
+    // 窄叶子（[`chain_leaf`]）：零扩展到 32 位比（读出时多半已零扩展，否则补一条），常量按位宽截断
+    let narrow = w < 32;
+    if narrow && !e.zero_extended(a, w) {
+        a = e.zext(a, w);
+    }
+    let cond = E::int_cond(lc.predicate, if narrow { 32 } else { w });
     let b = match e.const_int(lc.rhs) {
+        Some(k) if narrow => Ok(k & ((1i64 << w) - 1)),
         Some(k) => Ok(k),
         None => Err(e.get(lc.rhs)?),
     };
