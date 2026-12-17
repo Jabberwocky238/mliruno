@@ -491,10 +491,6 @@ pub(super) struct Exp {
     /// （[`Func::regs_live_in_flow`]），不按值名回溯：分配后同一寄存器在不同路径上是不同名字的值，按名字回溯会把出循环之后才定义的值
     /// 算成活进出口块（ryu format64 的两个写数字环：回边与出口两边是同样的两条拷贝，却因此留着回边块 + 跳转）
     reg_live: bool,
-    /// `MLIRUNO_EXP_LEAFNOFP`：不调用的函数（叶函数）用到帧对象 / 栈上实参时不建帧指针：序言之后把经帧指针的访存与地址
-    /// （`[x29, #-k]`）改成相对序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29（同 LLVM 叶函数；libm log1p 的
-    /// force_eval 每次调用多 str x29 / add x29 / ldr x29 三条）。函数体里不改 sp（不支持动态 alloca），所以 sp 相对偏移不变
-    leaf_nofp: bool,
 }
 
 impl Exp {
@@ -507,7 +503,6 @@ impl Exp {
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
-            leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
         }
     }
 }
@@ -646,15 +641,17 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let pushed = self.isa.entry_pushed();
         let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
         let frame_size = |used| if pushed != 0 && used + frame == 0 && !calls { 0 } else { (used + frame + pushed + 15) / 16 * 16 - pushed };
-        // 叶函数不建帧指针（试验开关 LEAFNOFP）：经帧指针的每个用处都能改成相对序言之后的 sp 才行
+        // 叶函数（不调用）不建帧指针（同 LLVM；原试验开关 MLIRUNO_EXP_LEAFNOFP 转默认）：经帧指针的访存与地址（`[x29, #-k]`）改成相对
+        // 序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29；经帧指针的每个用处都能改写才做（函数体里不改 sp）。
+        // libm log1p / exp / atan 每次调用省 str x29 / add x29 / ldr x29 三条
         let mut fp_uses: Vec<OpId> = match fp {
-            Some(fp) if self.exp.leaf_nofp && !calls => self.ssa().value(fp).uses().iter().map(|u| u.op).collect(),
+            Some(fp) if !calls => self.ssa().value(fp).uses().iter().map(|u| u.op).collect(),
             _ => Vec::new(),
         };
         fp_uses.dedup();
         let sp1_at = self.sp1;
         let drop_fp = match fp {
-            Some(fp) if self.exp.leaf_nofp && !calls => {
+            Some(fp) if !calls => {
                 let n0 = frame_size(self.used);
                 fp_uses.iter().all(|&u| self.isa.rebase(&mut self.cx, u, fp, sp1_at, n0, false))
             }
