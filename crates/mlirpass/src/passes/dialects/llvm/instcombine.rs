@@ -34,7 +34,6 @@ use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 struct Exp {
     shlshr: bool,
     selandor: bool,
-    xorfact: bool,
     /// MLIRUNO_EXP_MAJ（见 [`majority_as_or`]）
     maj: bool,
     /// MLIRUNO_EXP_CMP3（见 [`three_way_cmp`]）
@@ -59,7 +58,6 @@ impl Exp {
         Self {
             shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
             selandor: on("MLIRUNO_EXP_SELANDOR"),
-            xorfact: on("MLIRUNO_EXP_XORFACT"),
             maj: on("MLIRUNO_EXP_MAJ"),
             cmp3: on("MLIRUNO_EXP_CMP3"),
             chsel: on("MLIRUNO_EXP_CHSEL"),
@@ -1113,8 +1111,7 @@ impl<'a> Rule<'a> for Xor {
         {
             return to_value(rw, op, v);
         }
-        if self.x.xorfact
-            && let Some(v) = xor_factor(rw, op, r)
+        if let Some(v) = xor_factor(rw, op, r)
         {
             return to_value(rw, op, v);
         }
@@ -1245,7 +1242,7 @@ fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<
     None
 }
 
-/// xor 提公因式（试验中：开关 MLIRUNO_EXP_XORFACT；and 对 xor 可分配，同 LLVM InstCombine 的 factorization）：
+/// xor 提公因式（and 对 xor 可分配，同 LLVM InstCombine 的 tryFactorization；原试验开关 MLIRUNO_EXP_XORFACT 转默认）：
 /// `(x & y) ^ (x & z)` → `x & (y ^ z)`；隔一层 xor 也做：`(p ^ (x & y)) ^ (x & z)` → `p ^ (x & (y ^ z))`。
 /// 被吃掉的 and、里层 xor 都只此一处用。SHA-1 的多数函数 Maj = (b&c) ^ (b&d) ^ (c&d)：5 条 → 4 条
 fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
