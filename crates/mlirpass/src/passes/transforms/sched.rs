@@ -492,6 +492,14 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             in_cycle = 0;
             continue;
         }
+        // 这一拍能排的全是"从物理寄存器拷出"的（入口形参、调用结果，biasPhysReg 要它们贴块顶 / 紧跟调用），而还有别的就绪 op
+        // 在等延迟时空等一拍，不先排拷贝：否则等延迟的（入口的栈上实参 `ldr %arg8`）反被推到拷贝上面（regex search：
+        // 入口次序这一处让分配器把环里 x23 换掉、回环头重载，栈读 38 → 45）
+        if now.iter().all(|&i| bias[i] < 0) && ready.iter().any(|&i| bias[i] >= 0) {
+            cycle += 1;
+            in_cycle = 0;
+            continue;
+        }
         let partner = if cluster {
             last_load.and_then(|l| near[l].as_ref()).and_then(|(sz, [_, before, after])| {
                 now.iter().copied().find(|&i| excess(i) <= 0 && near[i].as_ref().is_some_and(|(s2, [here, ..])| s2 == sz && (here.same(before) || here.same(after))))
