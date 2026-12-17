@@ -510,6 +510,8 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             }
             Ok(Box::new(p) as Box<dyn Pass>)
         }
+        // 流水线最后那遍只改出口用处的 LoopRotate（rustc 后端 target.rs 的 `LoopRotate::new().exit_uses_only()`）
+        "llvm-loop-exit-iv" => no_opts(&kv).map(|()| Box::new(LoopRotate::new().exit_uses_only()) as Box<dyn Pass>),
         "llvm-loop-unroll" => {
             let mut p = LoopUnroll::new();
             for (k, v) in kv {
