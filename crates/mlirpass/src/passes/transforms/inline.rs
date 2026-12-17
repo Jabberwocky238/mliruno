@@ -680,6 +680,11 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
                 continue;
             }
             n += ssa.op(o).preorder().count();
+            // 调用另罚（同 LLVM InlineCost：CallPenalty 25 + 每个实参 InstrCost 5，按我们一条 ≈ LLVM 5 的量纲折成 5 + 实参数）：
+            // 内联后被调者里的调用还是调用，代价比一条普通指令高；不罚时带多次调用的被调者显得偏小
+            if let Some(c) = ssa.op(o).get::<llvm::CallOp>() {
+                n += CALL_PENALTY + c.callee_operands.len();
+            }
         }
         let Some(t) = ssa.block(b).last_op() else { continue };
         if let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() {
@@ -1198,6 +1203,9 @@ impl Inline {
 
 /// 冷调用的被调者上限（op 数；同 LLVM 的 ColdThreshold = 45）
 const COLD_LIMIT: usize = 45;
+
+/// 被调者里每个调用另计的代价（LLVM InlineCost 的 CallPenalty 25，按一条 ≈ 5 的量纲折成 5 条；实参另各计 1）
+const CALL_PENALTY: usize = 5;
 
 /// 环里不止一处调用的被调者，调用点折算后不超过这么多条时仍内联（见 [`Inline::should_inline`] 的成环规则；与冷调用上限同一量级）
 const CYCLIC_SMALL: usize = 45;
