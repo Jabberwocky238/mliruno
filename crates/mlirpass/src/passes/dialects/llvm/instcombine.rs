@@ -3047,14 +3047,14 @@ mod tests {
         assert!(!got.contains("llvm.trunc") && !got.contains("llvm.zext"), "{got}");
     }
 
-    /// 判空穿过 inbounds 的 gep 比基址；不带 inbounds 的不动
+    /// 判空穿过 inbounds 的 gep 比基址；不带 inbounds 的不动；非零常量偏移的 inbounds gep 一定非空，判空折成常量（同 LLVM
+    /// isKnownNonZero，4f6443542 起默认）
     #[test]
     fn gep_inbounds_null() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %i: i64) -> i1 {
   %z = llvm.mlir.constant(0 : i64) : i64
   %g = llvm.getelementptr inbounds %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<16 x i8>
-  %h = llvm.getelementptr inbounds %g[-16] : (!llvm.ptr) -> !llvm.ptr, i8
-  %a = llvm.ptrtoint %h : !llvm.ptr to i64
+  %a = llvm.ptrtoint %g : !llvm.ptr to i64
   %c = llvm.icmp "ule" %a, %z : i64
   llvm.return %c : i1
 }
@@ -3065,11 +3065,21 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
   %c = llvm.icmp "ule" %a, %z : i64
   llvm.return %c : i1
 }
+llvm.func @h(%p: !llvm.ptr) -> i1 {
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %h = llvm.getelementptr inbounds %p[-16] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a = llvm.ptrtoint %h : !llvm.ptr to i64
+  %c = llvm.icmp "ule" %a, %z : i64
+  llvm.return %c : i1
+}
 "#;
         let got = run(src);
-        let f = &got[..got.find("llvm.func @g").expect("两个函数")];
+        let (gi, hi) = (got.find("llvm.func @g").expect("@g"), got.find("llvm.func @h").expect("@h"));
+        let f = &got[..gi];
         assert!(!f.contains("getelementptr") && f.contains("llvm.ptrtoint %arg0"), "{got}");
-        assert!(got[got.find("llvm.func @g").unwrap()..].contains("getelementptr"), "{got}");
+        assert!(got[gi..hi].contains("getelementptr"), "{got}");
+        let h = &got[hi..];
+        assert!(!h.contains("icmp") && h.contains("false"), "{got}");
     }
 
     /// foldhash 把 u64 拼成 u128（`(x as u128) << 0 | 0`）再取低半 / 高半：低半就是 x，高半是 0
