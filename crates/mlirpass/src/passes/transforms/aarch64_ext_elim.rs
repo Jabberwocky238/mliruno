@@ -29,12 +29,10 @@ pub struct Aarch64ExtElim {
 struct Exp {
     zrop: bool,
     subscmp: bool,
-    subscmpx: bool,
     frameoff: bool,
     prepair: bool,
     csetrt: bool,
     csinc: bool,
-    postreb: bool,
 }
 
 impl Exp {
@@ -43,12 +41,10 @@ impl Exp {
         Self {
             zrop: on("MLIRUNO_EXP_ZROP"),
             subscmp: on("MLIRUNO_EXP_SUBSCMP"),
-            subscmpx: on("MLIRUNO_EXP_SUBSCMPX"),
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
             prepair: on("MLIRUNO_EXP_PREPAIR"),
             csetrt: on("MLIRUNO_EXP_CSETRT"),
             csinc: on("MLIRUNO_EXP_CSINC"),
-            postreb: on("MLIRUNO_EXP_POSTREB"),
         }
     }
 }
@@ -82,9 +78,9 @@ impl Pass for Aarch64ExtElim {
             sink_sub_into_cmp(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）
             if self.exp.subscmp {
-                sub_with_cmp(ssa, region, cx.dialects(), self.exp.subscmpx);
+                sub_with_cmp(ssa, region, cx.dialects());
             }
-            post_index(ssa, region, cx.dialects(), self.exp.postreb);
+            post_index(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）
             // 帧对象上的整块读写（成块存储、16 字节的读）不经选指令的地址折叠：基址折回 sp_in（FRAMEOFF 的一部分）
             if self.exp.frameoff {
@@ -231,7 +227,7 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
 /// （同一个减法）。比较在前、或减法的结果只在比较之后用时放在比较处；否则放在减法处，要求两者之间不写标志。bsearch 等倒数循环的
 /// `sub x8, x3, #4; cmp x3, #4; b.ne`（LLVM 一条 `subs`）
 #[inline(never)]
-fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, subscmpx: bool) {
+fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{SubImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -248,31 +244,7 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
             };
             // 找同一块里同操作数、同立即数的 `sub`
             let found = ops.iter().enumerate().find_map(|(i, &o)| (o != c && ssa.op(o).exists() && same(ssa, o)).then_some((i, o)));
-            let Some((i, s)) = found else {
-                // 试验开关（验证中，默认关）：`sub` 在本块唯一的前驱里（循环头算减量、下一块比较：serde_json skip_to_escape 的
-                // `sub x17, x3, #8 … cmp x3, #8`），结果只在本块比较之后用时，挪到比较处合成 `subs`
-                if !subscmpx {
-                    continue;
-                }
-                let preds: Vec<OpId> = ssa.block(b).preds().iter().map(|u| u.op).collect();
-                let [t] = preds[..] else { continue };
-                let Some(p) = ssa.op(t).parent_block() else { continue };
-                let Some(s) = ssa.block(p).ops().find(|&o| ssa.op(o).exists() && same(ssa, o)) else { continue };
-                let sv = ssa.op(s).result(0);
-                let late = ssa.value(sv).uses().iter().all(|u| ops.iter().position(|&x| x == u.op).is_some_and(|q| q > j));
-                if !late {
-                    continue;
-                }
-                let rd = ssa.op(s).get::<SubImm>().map(|x| x.rd).unwrap_or_default();
-                let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, mlirformat::At::Before(c));
-                let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
-                let cf = ssa.op(c).result(1);
-                ssa.value_mut(sv).replace_all_uses(v);
-                ssa.value_mut(cf).replace_all_uses(f);
-                ssa.op_mut(s).erase();
-                ssa.op_mut(c).erase();
-                continue;
-            };
+            let Some((i, s)) = found else { continue };
             // 减法在前：结果只在比较之后用（同块更靠后，或在别的块）时放到比较处（bsearch 的倒数计数只当回边实参用，中间
             // 隔着一串比较 / csel）；否则放在减法处，要求两者之间不写标志
             let late_uses = || {
@@ -372,7 +344,7 @@ fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
 /// 与 `a` 放同一个寄存器（[`super::machine::MachineOp::tied_defs`]）。只给这两条用，所以中间没有别的读 `a`
 #[inline(never)]
-fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, rebase: bool) {
+fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64 as a64;
     // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
     // rust-analyzer hir-ty 两千块的函数一个就 300 秒
@@ -433,27 +405,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
             // 寄存器分配会先拷贝，不会错，只是不划算
             let before = |u: &OpId| dom.op_properly_dominates(ssa, *u, o);
-            // 基址加立即数（`add a, #k` / `sub a, #k`，虚拟的结果）：返回 k
-            let imm_of = |u: OpId| -> Option<i64> {
-                if let Some(x) = ssa.op(u).get::<AddImm>() {
-                    match (x.rn == base, x.imm, x.lsl12, x.rd.num) {
-                        (true, Lo12::Imm(k), false, None) => Some(k),
-                        _ => None,
-                    }
-                } else if let Some(x) = ssa.op(u).get::<a64::SubImm>() {
-                    (x.rn == base && !x.lsl12 && x.rd.num.is_none()).then(|| -i64::from(x.imm12))
-                } else {
-                    None
-                }
-            };
-            // 试验开关（验证中，默认关）：读之后另有的基址加立即数（sort 分区循环回边传的"上一位置" `p + 8`，跟在
-            // `str [p]; p' = p + 16` 后面）改成在回写的 `p'` 上加差值，不挡后变址（|k2| ≤ 3800、|k| ≤ 256，差值放得进 12 位）
-            let later: Vec<OpId> = if rebase {
-                uses.iter().copied().filter(|u| *u != o && *u != a && !before(u) && dom.op_properly_dominates(ssa, o, *u) && imm_of(*u).is_some_and(|k2| k2.abs() <= 3800)).collect()
-            } else {
-                Vec::new()
-            };
-            let ok = uses.iter().all(|u| *u == o || *u == a || before(u) || later.contains(u));
+            let ok = uses.iter().all(|u| *u == o || *u == a || before(u));
             if !ok || uses.iter().filter(|&&u| u == a).count() != 1 {
                 continue;
             }
@@ -498,34 +450,11 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
                 ssa.op_mut(p).erase();
                 continue;
             }
-            let wb_new = news.last().copied();
             for (x, y) in olds.into_iter().zip(news) {
                 ssa.value_mut(x).replace_all_uses(y);
             }
             ssa.op_mut(o).erase();
             ssa.op_mut(a).erase();
-            // 读之后的基址加立即数改到回写值上：`a + k2` = `a' + (k2 - k)`
-            if let Some(wbv) = wb_new {
-                for u in later {
-                    let k2 = if let Some(x) = ssa.op(u).get::<AddImm>() {
-                        match x.imm { Lo12::Imm(v) => v, _ => continue }
-                    } else if let Some(x) = ssa.op(u).get::<a64::SubImm>() {
-                        -i64::from(x.imm12)
-                    } else {
-                        continue;
-                    };
-                    let d = k2 - k;
-                    let rd = Gpr { wide: true, num: None };
-                    let n = if d >= 0 {
-                        dialects.create_op(ssa, &AddImm { rn: wbv, rd, imm: Lo12::Imm(d), lsl12: false }, mlirformat::At::Before(u))
-                    } else {
-                        dialects.create_op(ssa, &a64::SubImm { rn: wbv, rd, imm12: (-d) as u16, lsl12: false }, mlirformat::At::Before(u))
-                    };
-                    let (old, new) = (ssa.op(u).result(0), ssa.op(n).result(0));
-                    ssa.value_mut(old).replace_all_uses(new);
-                    ssa.op_mut(u).erase();
-                }
-            }
         }
     }
 }

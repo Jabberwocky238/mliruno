@@ -1389,23 +1389,6 @@ impl<'a> Rule<'a> for VShuffle {
             t
         };
         let uses = |src: u32| mask.iter().flatten().any(|&k| k / n == src);
-        // 试验开关（验证中，默认关）：两个源都用到时组成连号元组查一次两表 `tbl`（同 LLVM），不再两次 `tbl` 加 `orr`；
-        // 表里第二个源从字节 16 起（64 位的源高半不会被下标取到）
-        if a != b && uses(0) && uses(1) && self.x.tbl2 {
-            let mut t = 0u128;
-            for (i, &k) in mask.iter().enumerate() {
-                for j in 0..bytes {
-                    let idx = k.map_or(0xff, |k| u128::from((k / n) * 16 + (k % n) * bytes + j));
-                    t |= idx << (8 * (i as u32 * bytes + j));
-                }
-            }
-            let pair = aarch64::VRegList { n: 2, q: true, size: aarch64::VSize::B, num: None };
-            let tup = e.v(&aarch64::VTuple { parts: vec![a, b], rd: pair, ..Default::default() });
-            let idx = const128(&mut e, t);
-            let v = e.v(&aarch64::Tbl2V { rn: tup, rm: idx, rd: VB, ..Default::default() });
-            Cast::replace(e.rw, op, &[v]);
-            return true;
-        }
         let mut parts = Vec::new();
         for (s, v) in [(0, a), (1, b)] {
             if uses(s) {
