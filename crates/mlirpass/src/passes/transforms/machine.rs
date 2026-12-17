@@ -752,6 +752,17 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     }
     // 诊断（MLIRUNO_DEADSLOT_STATS，不改产物；quicksort 入口死写查清后删）：每个函数往 stderr 打一行读到的记录与各处放弃的原因
     let stats = std::env::var_os("MLIRUNO_DEADSLOT_STATS").is_some();
+    // 诊断：把活跃状态打成"一切都活跃"的 op 名与原因
+    let why: core::cell::RefCell<Vec<String>> = core::cell::RefCell::new(Vec::new());
+    let note = |ssa: &SsaCfg<'_>, o: OpId, r: &str| {
+        if stats {
+            let k = alloc::format!("{}:{r}", ssa.op(o).name());
+            let mut w = why.borrow_mut();
+            if !w.contains(&k) {
+                w.push(k);
+            }
+        }
+    };
     let fname = || ssa.region(region).parent().and_then(|f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name.to_string())).unwrap_or_default();
     if bases.len() > 1 {
         if stats {
@@ -827,7 +838,10 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                     }
                 },
                 None => match dialects.mem_access(ctx, ssa, o) {
-                    None => live = None,
+                    None => {
+                        note(ssa, o, "no-mem-facts");
+                        live = None;
+                    }
                     Some(acc) => {
                         // 成对读写（`ldp` / `stp`）等多段的：以 sp 为基址的定长读各段都活跃，写的不删也不作废（保守）；
                         // 读别处不影响栈槽；其余读（基址不明、不定长）一切都活跃
@@ -854,7 +868,10 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                                         l.push((p, off, off + *n as i64));
                                     }
                                 }
-                                _ => live = None,
+                                _ => {
+                                    note(ssa, o, if a.addr.is_none() { "read-no-addr" } else if a.ordered { "read-ordered" } else { "read-unsized" });
+                                    live = None;
+                                }
                             }
                         }
                     }
@@ -920,7 +937,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     }
     if stats {
         let all_live = ins.iter().filter(|x| matches!(x, Some(None))).count();
-        std::eprintln!("deadslot\t{}\toutgoing={outgoing:?}\tbases={}\tleaks={leaks}\tderived={}\tconverged={converged}\tunset={}\tall_live_blocks={all_live}/{}", fname(), bases.len(), derived.len(), ins.iter().filter(|x| x.is_none()).count(), blocks.len());
+        std::eprintln!("deadslot\t{}\toutgoing={outgoing:?}\tbases={}\tleaks={leaks}\tderived={}\tconverged={converged}\tunset={}\tall_live_blocks={all_live}/{}\twhy={:?}", fname(), bases.len(), derived.len(), ins.iter().filter(|x| x.is_none()).count(), blocks.len(), why.borrow());
     }
     if !converged || ins.iter().any(Option::is_none) {
         return;
