@@ -267,8 +267,8 @@ impl Dialects {
     ///
     /// `loop_align` 大于 1 时最内层环的环头（布局上后面有块跳回它、跳回的那段里没有别的环头）先用方言的空操作
     /// （[`Dialect::mc_nop`]）填到 `loop_align` 字节的整数倍（相对段首；调用方让段首至少同样对齐），同 LLVM 的
-    /// prefLoopAlignment。0 / 1 不填
-    pub fn print_mc<'d>(&'d self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId, loop_align: usize) -> Result<McOut<'d>, PrintError> {
+    /// prefLoopAlignment。0 / 1 不填。`loop_max_pad` 大于 0 时要填的字节超过它就不填（同 LLVM MaxBytesForLoopAlignment）
+    pub fn print_mc<'d>(&'d self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId, loop_align: usize, loop_max_pad: usize) -> Result<McOut<'d>, PrintError> {
         let blocks = ssa.region(region).blocks();
         let mut out = McOut::with_dialects(self);
         let mut addr = BTreeMap::new();
@@ -278,7 +278,8 @@ impl Dialects {
                 && let Some(op) = ssa.block(b).ops().next()
             {
                 let nop = self.mc_nop(ssa.op(op).data().dialect());
-                if !nop.is_empty() {
+                let need = (loop_align - out.len() % loop_align) % loop_align;
+                if !nop.is_empty() && (loop_max_pad == 0 || need <= loop_max_pad) {
                     while out.len() % loop_align != 0 && out.len() % nop.len() == 0 {
                         out.bytes(nop);
                     }

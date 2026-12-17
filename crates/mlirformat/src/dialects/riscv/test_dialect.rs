@@ -35,7 +35,7 @@ fn dialects_with<X: Xlen>(rv: Riscv<X>) -> Dialects {
 
 /// 整段编码的字节（不许剩 fixup）
 fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
-    let out = ds.print_mc(ctx, ssa, r, 0).unwrap();
+    let out = ds.print_mc(ctx, ssa, r, 0, 0).unwrap();
     assert!(out.fixups().is_empty(), "{:?}", out.fixups());
     out.into_parts().0
 }
@@ -159,7 +159,7 @@ fn branches() {
     assert_eq!((beqz.cond, beqz.dest, beqz.fall), (0, blocks[3], blocks[1]));
     assert_eq!(beqz.fall_args.len(), ssa.block(blocks[1]).args().len());
 
-    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (0x1C, 8, &Target::Symbol("foo".into())));
@@ -175,7 +175,7 @@ fn branches() {
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
-    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0).unwrap().into_parts().0, expect);
+    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0, 0).unwrap().into_parts().0, expect);
 
     // 机器码读回：call 拆成 auipc + jalr
     let mut m = SsaCfg::new(&ctx);
@@ -199,7 +199,7 @@ fn branch_errors() {
     let mut ssa = SsaCfg::new(&ctx);
     let r = ssa.create_region();
     ds.parse_asm("riscv", &ctx, &mut ssa, r, &src).unwrap();
-    assert!(ds.print_mc(&ctx, &ssa, r, 0).is_err());
+    assert!(ds.print_mc(&ctx, &ssa, r, 0, 0).is_err());
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn symbols() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), kinds.len());
     for (i, f) in fixups.iter().enumerate() {
@@ -306,7 +306,7 @@ fn tail_call() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (4, 8, &Target::Symbol("foo".into())));
@@ -370,7 +370,7 @@ fn compressed() {
 
     // 没注册 C：压缩跳转编不出，16 位机器码读不进
     let plain = dialects();
-    assert!(plain.print_mc(&ctx, &ssa, r, 0).is_err());
+    assert!(plain.print_mc(&ctx, &ssa, r, 0, 0).is_err());
     let mut m = SsaCfg::new(&ctx);
     let mr = m.create_region();
     assert!(plain.parse_mc("riscv", &ctx, &mut m, mr, expect).is_err());
@@ -381,7 +381,7 @@ fn compressed() {
     let fr = in_func(&mut f, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, &far).unwrap();
     });
-    assert!(ds.print_mc(&ctx, &f, fr, 0).is_err());
+    assert!(ds.print_mc(&ctx, &f, fr, 0, 0).is_err());
 }
 
 /// `%pcrel_lo` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 auipc 的结果值；
@@ -404,7 +404,7 @@ fn pcrel_lo() {
     assert_eq!(addi.imm, Lo12::PcrelLo(ssa.op(ops[0]).result(0)));
 
     let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
-        let (bytes, fixups) = ds.print_mc(&ctx, ssa, r, 0).unwrap().into_parts();
+        let (bytes, fixups) = ds.print_mc(&ctx, ssa, r, 0, 0).unwrap().into_parts();
         assert_eq!(bytes, expect);
         let got: Vec<_> = fixups.iter().map(|f| (f.insn, f.kind, f.target.clone(), f.addend)).collect();
         assert_eq!(
@@ -451,7 +451,7 @@ fn implicit_operands() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let plain = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts().0;
+    let plain = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts().0;
     let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
     let a0 = ssa.op(ops[0]).result(0);
 
@@ -481,7 +481,7 @@ fn implicit_operands() {
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
 
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
-    assert_eq!(ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts().0, plain);
+    assert_eq!(ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts().0, plain);
 
     // 隐式写须为物理寄存器
     let bad = ir.replace("!riscv.x<1>, !riscv.x<10>, !riscv.f<10>", "!riscv.x<1>, !riscv.x, !riscv.f<10>");
@@ -530,7 +530,7 @@ fn rv32() {
     let fr = in_func(&mut f, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, "jal foo\n").unwrap();
     });
-    let (bytes, fixups) = ds.print_mc(&ctx, &f, fr, 0).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &f, fr, 0, 0).unwrap().into_parts();
     assert_eq!(bytes, [0x01, 0x20]);
     let got: Vec<_> = fixups.iter().map(|x| (x.insn, x.kind, x.target.clone())).collect();
     assert_eq!(got, [(0, RiscvFixups::RVC_JUMP, Target::Symbol("foo".into()))]);

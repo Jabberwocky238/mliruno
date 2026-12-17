@@ -33,6 +33,9 @@ pub struct Layout {
     pub(crate) code_align: u64,
     /// 代码对齐时的填充字节
     pub(crate) code_fill: u8,
+    /// 最内层环头对齐到的字节数（0 不对齐）与最多填的字节数（0 不限），同 LLVM 的 PrefLoopAlignment / MaxBytesForLoopAlignment
+    pub(crate) loop_align: u64,
+    pub(crate) loop_max_pad: u64,
     /// 调用帧信息（`.eh_frame` 的 CIE）；`None` 为这个目标不出展开信息
     pub(crate) unwind: Option<CallFrame>,
 }

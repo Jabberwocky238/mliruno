@@ -67,6 +67,11 @@ impl ElfArch for X86_64 {
         16
     }
 
+    /// 最内层环头 16 字节对齐、不限填充（LLVM X86ISelLowering：setPrefLoopAlignment(Align(16))，MaxBytesForAlignment 缺省 0）
+    fn loop_align(&self) -> (u64, u64) {
+        (16, 0)
+    }
+
     fn code_fill(&self) -> u8 {
         0x90 // nop
     }
@@ -101,6 +106,11 @@ impl ElfArch for I386 {
 
     fn function_align(&self) -> u64 {
         16
+    }
+
+    /// 最内层环头 16 字节对齐、不限填充（LLVM X86ISelLowering：setPrefLoopAlignment(Align(16))，MaxBytesForAlignment 缺省 0）
+    fn loop_align(&self) -> (u64, u64) {
+        (16, 0)
     }
 
     fn code_fill(&self) -> u8 {

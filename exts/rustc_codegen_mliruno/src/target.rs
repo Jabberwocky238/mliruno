@@ -385,9 +385,8 @@ impl Machine {
         let top = ssa.top();
         let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
         let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
-        // 试验中：MLIRUNO_EXP_LOOPALIGN=16 / 32 / 64（字节）最内层环头用 nop 对齐（同 LLVM prefLoopAlignment）；不设不对齐
-        let loop_align = std::env::var("MLIRUNO_EXP_LOOPALIGN").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| n.is_power_of_two()).unwrap_or(0);
-        let builder = ObjectBuilder::new().function_sections(own_sections).loop_align(loop_align);
+        // 最内层环头对齐由各架构照 LLVM 给出（mlirtarget ElfArch::loop_align；原试验开关 MLIRUNO_EXP_LOOPALIGN 删除）
+        let builder = ObjectBuilder::new().function_sections(own_sections);
         let target = ElfObject::new(self.writer(), &builder, Module::new(dialects, &ctx, &ssa, body));
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         target.emit(&mut out, exec).map_err(|e| e.to_string())

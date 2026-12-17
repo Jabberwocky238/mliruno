@@ -27,14 +27,12 @@ pub struct ObjectBuilder {
     /// 每个函数、每个全局量各自成节（`.text.<名字>`、`.rodata.<名字>` ……，同 `-ffunction-sections -fdata-sections`），
     /// 链接时 `--gc-sections` 才能按符号删掉没用到的
     own_sections: bool,
-    /// 最内层环头对齐到的字节数（0 不对齐；见 [`Dialects::print_mc`](mlirformat::Dialects::print_mc)）
-    loop_align: u64,
 }
 
 impl Default for ObjectBuilder {
     /// 登记了上游方言全部实现
     fn default() -> Self {
-        Self { data: DataTable::upstream(), own_sections: false, loop_align: 0 }
+        Self { data: DataTable::upstream(), own_sections: false }
     }
 }
 
@@ -69,16 +67,9 @@ impl ObjectBuilder {
         self
     }
 
-    /// 最内层环的环头用空操作填到 `bytes` 字节对齐（同 LLVM prefLoopAlignment）；函数起点随之至少按 `bytes` 对齐。
-    /// 缺省 0：不对齐
-    pub fn loop_align(mut self, bytes: u64) -> Self {
-        self.loop_align = bytes;
-        self
-    }
-
     /// 函数起点的对齐：目标的与环头对齐取大
     fn code_layout(&self, layout: &Layout) -> Layout {
-        Layout { code_align: layout.code_align.max(self.loop_align), ..*layout }
+        Layout { code_align: layout.code_align.max(layout.loop_align), ..*layout }
     }
 
     /// "全局数据"的注册表
@@ -170,7 +161,7 @@ impl ObjectBuilder {
                 return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).data().name())));
             }
         }
-        let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f, self.loop_align as usize)).collect();
+        let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f, layout.loop_align as usize, layout.loop_max_pad as usize)).collect();
         let mut first_err = None;
         let mut frames = Vec::new();
         exec.execute_ordered(tasks, |r| {
@@ -209,9 +200,9 @@ fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
 }
 
 /// 编码一个函数（在任务里跑）
-fn encode(input: Module<'_, '_>, f: &FuncOp, loop_align: usize) -> Result<Encoded, TargetError> {
+fn encode(input: Module<'_, '_>, f: &FuncOp, loop_align: usize, loop_max_pad: usize) -> Result<Encoded, TargetError> {
     let Module { dialects, ctx, ssa, .. } = input;
-    let out = dialects.print_mc(ctx, ssa, f.body, loop_align).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?;
+    let out = dialects.print_mc(ctx, ssa, f.body, loop_align, loop_max_pad).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?;
     let cfi = cfi_rows(ssa, out.op_offsets());
     let lsda = lsda(ssa, out.op_offsets(), out.as_bytes().len() as u64);
     let (bytes, fixups) = out.into_parts();

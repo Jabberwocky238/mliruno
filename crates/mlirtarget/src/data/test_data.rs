@@ -6,7 +6,7 @@ use mlirformat::{Dialect, Dialects};
 
 use crate::{Binding, Layout, Module, ObjectBuilder, SectionKind, SymbolKind};
 
-const LE64: Layout = Layout { ptr_bytes: 8, big_endian: false, code_align: 4, code_fill: 0, unwind: None };
+const LE64: Layout = Layout { ptr_bytes: 8, big_endian: false, code_align: 4, code_fill: 0, loop_align: 0, loop_max_pad: 0, unwind: None };
 
 fn build(src: &str, layout: &Layout) -> crate::Object {
     let mut ds = Dialects::new();

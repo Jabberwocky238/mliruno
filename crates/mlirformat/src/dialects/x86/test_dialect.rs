@@ -21,7 +21,7 @@ fn dialects() -> Dialects {
 
 /// 整段编码的字节（不许剩 fixup）
 fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
-    let out = ds.print_mc(ctx, ssa, r, 0).unwrap();
+    let out = ds.print_mc(ctx, ssa, r, 0, 0).unwrap();
     assert!(out.fixups().is_empty(), "{:?}", out.fixups());
     out.into_parts().0
 }
@@ -160,7 +160,7 @@ fn branches() {
     let je = ssa.op(ssa.block(blocks[0]).last_op().unwrap()).get::<JccRel8>().unwrap();
     assert_eq!((je.cond, je.dest, je.fall), (4, blocks[3], blocks[1]));
 
-    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, fixups[0].at, &fixups[0].target), (24, 5, 1, &Target::Symbol("foo".into())));
@@ -176,7 +176,7 @@ fn branches() {
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
-    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0).unwrap().into_parts().0, expect);
+    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back), 0, 0).unwrap().into_parts().0, expect);
 
     // 机器码读回：call foo 只剩位移 0
     let mut m = SsaCfg::new(&ctx);
@@ -200,7 +200,7 @@ fn branch_errors() {
     let mut ssa = SsaCfg::new(&ctx);
     let r = ssa.create_region();
     ds.parse_asm("x86", &ctx, &mut ssa, r, &src).unwrap();
-    assert!(ds.print_mc(&ctx, &ssa, r, 0).is_err());
+    assert!(ds.print_mc(&ctx, &ssa, r, 0, 0).is_err());
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn symbols() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0, 0).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), want.len());
     for (f, &(insn, at, kind, sym, addend)) in fixups.iter().zip(&want) {

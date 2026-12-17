@@ -70,6 +70,12 @@ impl ElfArch for Aarch64 {
         16
     }
 
+    /// 最内层环头 16 字节对齐、最多填 8 字节（LLVM AArch64Subtarget：CortexA510 / A520 的 PrefLoopAlignment = 16、
+    /// MaxBytesForLoopAlignment = 8；调度模型取的就是 A510）
+    fn loop_align(&self) -> (u64, u64) {
+        (16, 8)
+    }
+
     /// AAPCS64 DWARF：返回地址在 x30，进入时 CFA = sp
     fn call_frame(&self) -> Option<CallFrame> {
         Some(CallFrame { code_align: 4, data_align: -8, ra_column: 30, cfa_reg: 31, cfa_offset: 0, ra_saved: None })

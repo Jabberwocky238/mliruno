@@ -60,6 +60,11 @@ pub trait ElfArch: Send + Sync {
     fn code_fill(&self) -> u8 {
         0
     }
+    /// 最内层环头的对齐（字节，0 不对齐）与最多填的字节数（0 不限）：照 LLVM 对该目标的 PrefLoopAlignment /
+    /// MaxBytesForLoopAlignment；缺省不对齐（LLVM RISC-V generic / spacemit-x60 的 PrefLoopAlignment 为 1）
+    fn loop_align(&self) -> (u64, u64) {
+        (0, 0)
+    }
     /// 节起点的映射符号（aarch64 / RISC-V 的 `$x` / `$d`，供反汇编器区分代码与数据）；`None` 为不生成
     fn mapping_symbol(&self, kind: SectionKind) -> Option<String> {
         let _ = kind;
@@ -72,6 +77,8 @@ pub trait ElfArch: Send + Sync {
             big_endian: self.big_endian(),
             code_align: self.function_align(),
             code_fill: self.code_fill(),
+            loop_align: self.loop_align().0,
+            loop_max_pad: self.loop_align().1,
             unwind: self.call_frame(),
         }
     }
@@ -196,6 +203,15 @@ impl ElfArch for Arch {
             Self::X86_64(a) => a.mapping_symbol(kind),
             Self::I386(a) => a.mapping_symbol(kind),
             Self::Riscv(a) => a.mapping_symbol(kind),
+        }
+    }
+
+    fn loop_align(&self) -> (u64, u64) {
+        match self {
+            Self::Aarch64(a) => a.loop_align(),
+            Self::X86_64(a) => a.loop_align(),
+            Self::I386(a) => a.loop_align(),
+            Self::Riscv(a) => a.loop_align(),
         }
     }
 
