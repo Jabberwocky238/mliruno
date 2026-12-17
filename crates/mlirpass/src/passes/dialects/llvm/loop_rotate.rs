@@ -43,8 +43,6 @@ struct RotateExp {
     rotexit: bool,
     /// MLIRUNO_EXP_PTRIV：下标 → 指针归纳变量
     ptriv: bool,
-    /// MLIRUNO_EXP_LSR
-    lsr: bool,
     /// MLIRUNO_EXP_CMPNEXT：等号比较改比加过步长的值（[`cmp_via_next`]）
     cmpnext: bool,
     /// MLIRUNO_EXP_ARGOFF：差一个常量偏移的指针块参数合并（[`offset_args`]）
@@ -67,7 +65,7 @@ impl LoopRotate {
     /// 同 [`LoopRotate::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
     pub fn with_flags(flags: &[&str]) -> Self {
         let on = |n: &str| std::env::var_os(n).is_some() || flags.contains(&n);
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY"), rotmulti: on("MLIRUNO_EXP_ROTMULTI") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY"), rotmulti: on("MLIRUNO_EXP_ROTMULTI") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -111,10 +109,8 @@ impl Pass for LoopRotate {
                     drop_lockstep(cx, ssa, r);
                     count_down_eq(cx, ssa, r);
                 }
-                // 验证中：开关 MLIRUNO_EXP_LSR
-                if self.exp.lsr {
-                    count_down_rem(cx, ssa, r);
-                }
+                // 剩余量计数数到 0（原试验开关 MLIRUNO_EXP_LSR 转默认）
+                count_down_rem(cx, ssa, r);
                 // 验证中：开关 MLIRUNO_EXP_LOADCARRY
                 if self.exp.loadcarry {
                     carry_loads(cx, ssa, r);
@@ -1331,7 +1327,6 @@ mod tests {
 
     #[test]
     fn count_down_remainder() {
-        // 验证中的开关 MLIRUNO_EXP_LSR 由测试自己打开（去开关时改回 new）
         let src = r#"llvm.func @g(i64) -> i64
 llvm.func @f(%r0: i64) -> i64 {
   %k = llvm.mlir.constant(64 : i64) : i64
@@ -1357,7 +1352,7 @@ llvm.func @f(%r0: i64) -> i64 {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(LoopRotate::with_flags(&["MLIRUNO_EXP_LSR"]).exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("llvm.lshr %arg0") && got.contains("llvm.and %arg0") && got.contains(r#"llvm.icmp "ne""#), "{got}");
     }
