@@ -456,6 +456,12 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     const ZERO_REG_SUB: bool = false;
     /// 比较的立即数还能是"12 位左移 12"（aarch64 `cmp x, #k, lsl #12`）：这种常量也交给 [`Isel::cmp_imm`]
     const CMP_LSL12: bool = false;
+    /// 有一条指令的与非 `a & ~b`（aarch64 `bic`；同 LLVM TargetLowering::hasAndNot）：掩码合并按 [`Isel::and_not`] 展开
+    const HAS_AND_NOT: bool = false;
+    /// `a & ~b` 一条指令；[`Isel::HAS_AND_NOT`] 为假时不会被调到
+    fn and_not(&mut self, a: ValueId, _b: ValueId) -> ValueId {
+        a
+    }
     /// 已转换的值 `x` 只取决于另一个值的某一位、且非零当且仅当那一位为 1（与 2 的幂、逻辑右移到只剩最高位）：（那个值，位）
     fn single_bit(&self, _x: ValueId) -> Option<(ValueId, u8)> {
         None

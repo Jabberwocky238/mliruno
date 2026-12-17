@@ -726,6 +726,11 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     const SATURATING_FCVT: bool = true;
     const CVTF_W32: bool = true;
+    const HAS_AND_NOT: bool = true;
+
+    fn and_not(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::BicShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
+    }
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);

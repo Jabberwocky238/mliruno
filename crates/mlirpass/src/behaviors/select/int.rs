@@ -1362,6 +1362,13 @@ impl<'a> IntBinary<'a> for llvm::AndOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
+    /// 掩码合并链里的 `and`：留给外层 `xor` 一起展开
+    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
+    where
+        'a: 's,
+    {
+        in_masked_merge(e, op).then_some(false)
+    }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.and(x, y)
     }
@@ -1401,10 +1408,92 @@ impl<'a> IntBinary<'a> for llvm::OrOp {
     }
 }
 
+/// 掩码合并 `((x ^ y) & m) ^ y`（各操作数次序都认）：外层 `xor` 是 `outer`，（中间的 `and`，内层的 `xor`，x，y，m）。
+/// 内层 `xor` 与 `and` 都只给这条链用、m 不是常量、宽度不超过寄存器宽时才算（同 LLVM DAGCombiner::unfoldMaskedMerge 的认法）
+fn masked_merge(ssa: &mlirformat::SsaCfg<'_>, outer: OpId) -> Option<(OpId, OpId, ValueId, ValueId, ValueId)> {
+    let o = ssa.op(outer).get::<llvm::XOrOp>()?;
+    let single = |v: ValueId| ssa.value(v).uses().len() == 1;
+    for (a, y) in [(o.lhs, o.rhs), (o.rhs, o.lhs)] {
+        let Some(and_op) = ssa.value(a).defining_op().filter(|&d| ssa.op(d).is::<llvm::AndOp>()) else { continue };
+        let and = ssa.op(and_op).get::<llvm::AndOp>()?;
+        if !single(a) {
+            continue;
+        }
+        for (b, m) in [(and.lhs, and.rhs), (and.rhs, and.lhs)] {
+            let Some(xor_op) = ssa.value(b).defining_op().filter(|&d| ssa.op(d).is::<llvm::XOrOp>()) else { continue };
+            let xo = ssa.op(xor_op).get::<llvm::XOrOp>()?;
+            let x = if xo.lhs == y {
+                xo.rhs
+            } else if xo.rhs == y {
+                xo.lhs
+            } else {
+                continue;
+            };
+            if !single(b) || ssa.value(m).defining::<llvm::ConstantOp>().is_some() || ssa.value(x).defining::<llvm::ConstantOp>().is_some() {
+                continue;
+            }
+            return Some((and_op, xor_op, x, y, m));
+        }
+    }
+    None
+}
+
+/// `op`（`and` 或内层 `xor`）是某个掩码合并链的一环、整条链由外层 `xor` 一起展开：先不转换它
+fn in_masked_merge<'s, 'a: 's, E: Isel<'s, 'a>>(e: &E, op: OpId) -> bool {
+    if !E::HAS_AND_NOT {
+        return false;
+    }
+    let ssa = e.ir();
+    let up = |o: OpId| -> Option<OpId> {
+        let r = *ssa.op(o).results().first()?;
+        match ssa.value(r).uses() {
+            [u] => Some(u.op),
+            _ => None,
+        }
+    };
+    // 自己是 `and`：唯一用处是外层；自己是内层 `xor`：唯一用处是 `and`，它的唯一用处是外层
+    let outer = if ssa.op(op).is::<llvm::AndOp>() { up(op) } else { up(op).and_then(up) };
+    // 与外层展开同样的宽度条件，否则外层不展开、这里又跳过，链上的 op 没人转换
+    let fits = |x: OpId| e.value_width(ssa.op(x).result(0)).is_some_and(|w| w > 1 && w <= E::XLEN);
+    outer.filter(|&x| fits(x)).and_then(|x| masked_merge(ssa, x)).is_some_and(|(a, b, ..)| a == op || b == op)
+}
+
+/// 掩码合并展开成 `(x & m) | (y & ~m)`（同 LLVM DAGCombiner::unfoldMaskedMerge：目标有与非时，`and` 与 `bic` 并行、再 `orr`，
+/// 掩码 m 上比 `eor; and; eor` 少一级依赖）。sha1 前 20 轮的 Ch = (b & c) | (~b & d) 被中端规范成 `((c ^ d) & b) ^ d`，b 是
+/// 上一轮刚算出的值、在关键路径上（A510 顺序核每轮多一拍）
+fn unfold_masked_merge<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> Option<bool> {
+    if !E::HAS_AND_NOT {
+        return None;
+    }
+    let (and_op, xor_op, x, y, m) = masked_merge(e.ir(), op)?;
+    let r = e.ir().op(op).result(0);
+    if !e.value_width(r).is_some_and(|w| w > 1 && w <= E::XLEN) {
+        return None;
+    }
+    let (Some(xr), Some(yr), Some(mr)) = (e.get(x), e.get(y), e.get(m)) else { return Some(false) };
+    let t = e.and(xr, mr);
+    let n = e.and_not(yr, mr);
+    let v = e.or(t, n);
+    e.replace(op, &[v]);
+    e.rw().erase(and_op);
+    e.rw().erase(xor_op);
+    Some(true)
+}
+
 impl<'a> IntBinary<'a> for llvm::XOrOp {
     const EXTEND: bool = false;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
+    }
+    /// 外层：掩码合并展开（[`unfold_masked_merge`]）；内层：留给外层
+    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
+    where
+        'a: 's,
+    {
+        if in_masked_merge(e, op) {
+            return Some(false);
+        }
+        unfold_masked_merge(e, op)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.xor(x, y)
