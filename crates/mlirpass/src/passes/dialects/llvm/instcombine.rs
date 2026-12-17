@@ -1083,6 +1083,30 @@ impl<'a> Rule<'a> for Xor {
                 let flipped = llvm::ICmpOp { predicate: c.predicate.inverse(), ..c };
                 return rw.replace_with(op, &flipped);
             }
+            // 德摩根（同 LLVM InstCombine::visitXor 对可免费取反的 and / or）：`xor (and x, y), true` → `or !x, !y`、
+            // `xor (or x, y), true` → `and !x, !y`，x、y 都是只用这一次的比较（取反只是换谓词）。deflate compress_inner 的
+            // `a && !(b && c)` 因此成为纯粹的与 / 或比较树，能进 ccmp 链（原来 xor 挡在中间，物化成 csinc / and / eor）
+            if let Some(def) = ssa.value(r.lhs).defining_op()
+                && ssa.value(r.lhs).uses().len() == 1
+                && let Some((and, x, y)) = ssa
+                    .op(def)
+                    .get::<llvm::AndOp>()
+                    .map(|o| (true, o.lhs, o.rhs))
+                    .or_else(|| ssa.op(def).get::<llvm::OrOp>().map(|o| (false, o.lhs, o.rhs)))
+            {
+                let cmp = |v: ValueId| ssa.value(v).defining::<llvm::ICmpOp>().filter(|_| ssa.value(v).uses().len() == 1);
+                if x != y
+                    && let (Some(cx), Some(cy)) = (cmp(x), cmp(y))
+                {
+                    let nx = rw.create_value(&llvm::ICmpOp { predicate: cx.predicate.inverse(), ..cx }, op);
+                    let ny = rw.create_value(&llvm::ICmpOp { predicate: cy.predicate.inverse(), ..cy }, op);
+                    return if and {
+                        rw.replace_with(op, &llvm::OrOp { lhs: nx, rhs: ny, res: r.res, ..Default::default() })
+                    } else {
+                        rw.replace_with(op, &llvm::AndOp { lhs: nx, rhs: ny, res: r.res, ..Default::default() })
+                    };
+                }
+            }
         }
         if self.x.maj
             && let Some(v) = majority_as_or(rw, op, r)
