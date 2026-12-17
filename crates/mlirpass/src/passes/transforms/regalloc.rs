@@ -1374,26 +1374,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn remat(&mut self) {
         let roles = self.isa.roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
-        // 入口能从调用走到的块
-        let mut reached: BTreeSet<BlockId> = BTreeSet::new();
-        let mut work: Vec<BlockId> = Vec::new();
-        for &b in &blocks {
-            if self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o)) {
-                work.push(b);
-            }
-        }
-        let mut seen: BTreeSet<BlockId> = BTreeSet::new();
-        while let Some(b) = work.pop() {
-            if !seen.insert(b) {
-                continue;
-            }
-            if let Some(t) = self.ssa().block(b).ops().last() {
-                for &s in self.ssa().op(t).successors() {
-                    reached.insert(s);
-                    work.push(s);
-                }
-            }
-        }
+        // 含调用的块
+        let call_blocks: BTreeSet<BlockId> = blocks.iter().copied().filter(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))).collect();
         // 含调用的循环里的块：与某个调用块互相可达
         let succs = |ssa: &SsaCfg<'_>, b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
         let mut preds: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
@@ -1451,6 +1433,32 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             // 各块块尾装着这个常量的值（`remat_pred`）：后继只有这一个前驱时直接接着用，不再重做
             // （deflate compress_inner 的越界检查 i - 1 < 0x8102、i < 0x8102 在相邻两块，各装一次 0x8102）
+            // 这个常量的"调用之后"：从它的定义往后走、先经过一个调用（定义所在块里 d 之后的调用，或能走到的含调用的块），
+            // 再走到的块。原来是"能从函数里任何调用走到"——调用在定义之前、定义到用处之间没有调用时也重做，环外提出去的
+            // 常量（bench::main 的 % 44 魔数 mov + 3 movk、表地址 adrp + add）被放回环里，每圈重装
+            let reached: BTreeSet<BlockId> = {
+                let ssa = self.ssa();
+                let after_d_call = home.is_some_and(|h| ssa.block(h).ops().skip_while(|&o| o != d).any(|o| roles.is_call(ssa, o)));
+                let mut from_home: BTreeSet<BlockId> = BTreeSet::new();
+                let mut work: Vec<BlockId> = home.map(|h| succs(ssa, h)).unwrap_or_default();
+                while let Some(b) = work.pop() {
+                    if from_home.insert(b) {
+                        work.extend(succs(ssa, b));
+                    }
+                }
+                let mut starts: Vec<BlockId> = from_home.iter().copied().filter(|b| call_blocks.contains(b)).collect();
+                if after_d_call && let Some(h) = home {
+                    starts.push(h);
+                }
+                let mut out: BTreeSet<BlockId> = BTreeSet::new();
+                let mut work: Vec<BlockId> = starts.iter().flat_map(|&c| succs(ssa, c)).collect();
+                while let Some(b) = work.pop() {
+                    if out.insert(b) {
+                        work.extend(succs(ssa, b));
+                    }
+                }
+                out
+            };
             let mut ends: BTreeMap<BlockId, ValueId> = BTreeMap::new();
             for &b in &blocks {
                 let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
