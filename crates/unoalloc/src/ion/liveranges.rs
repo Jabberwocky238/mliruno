@@ -52,16 +52,6 @@ pub fn spill_weight_from_constraint(
     SpillWeight((hot_bonus + def_bonus + constraint_bonus) * freq)
 }
 
-/// 一次读 / 写对溢出权重的贡献（同 LLVM VirtRegAuxInfo::weightCalcHelper：每次读写都按所在块的频率记一份，定义和使用
-/// 不分轻重、不看约束）：循环加成（每层 × 4）× 块频率（相对最内层循环头）。原来定义另加 2000、要求寄存器另加 2000，
-/// 入口的定义比环里的使用还重：epsilon_closure 的入口形参（入口定义、环里稀疏使用）权重被撑高，抢着被调用者保存寄存器，
-/// 环里更热的不变量反被区域拆分进调用者保存寄存器、在 memcpy 路径前后存取；LLVM 是热值占 CSR、形参整段溢出
-pub fn use_spill_weight(loop_depth: usize, freq: f32) -> SpillWeight {
-    let loop_depth = core::cmp::min(10, loop_depth);
-    let hot: f32 = (0..loop_depth).fold(1000.0, |a, _| a * 4.0);
-    SpillWeight(hot * freq)
-}
-
 impl SpillWeight {
     /// Convert a floating-point weight to a u16 that can be compactly
     /// stored in a `Use`. We simply take the top 16 bits of the f32; this
@@ -208,9 +198,16 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     pub fn insert_use_into_liverange(&mut self, into: LiveRangeIndex, mut u: Use) {
+        let operand = u.operand;
+        let constraint = operand.constraint();
         let block = self.cfginfo.insn_block[u.pos.inst().index()];
         let loop_depth = self.cfginfo.approx_loop_depth[block.index()] as usize;
-        let weight = use_spill_weight(loop_depth, self.cfginfo.block_freq[block.index()]);
+        let weight = spill_weight_from_constraint(
+            constraint,
+            loop_depth,
+            operand.kind() != OperandKind::Use,
+            self.cfginfo.block_freq[block.index()],
+        );
         u.weight = weight.to_bits();
 
         trace!(
