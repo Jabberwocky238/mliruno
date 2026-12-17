@@ -750,7 +750,13 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             }
         }
     }
+    // 诊断（MLIRUNO_DEADSLOT_STATS，不改产物；quicksort 入口死写查清后删）：每个函数往 stderr 打一行读到的记录与各处放弃的原因
+    let stats = std::env::var_os("MLIRUNO_DEADSLOT_STATS").is_some();
+    let fname = || ssa.region(region).parent().and_then(|f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name.to_string())).unwrap_or_default();
     if bases.len() > 1 {
+        if stats {
+            std::eprintln!("deadslot\t{}\toutgoing={outgoing:?}\tbases={}\tgive_up=bases", fname(), bases.len());
+        }
         return;
     }
     // 栈上的地址外泄（由 sp 算出不是 sp 的值，如帧对象的地址 `add x0, sp, #k`）时，经别的基址的读也可能读到栈槽
@@ -911,6 +917,10 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             converged = true;
             break;
         }
+    }
+    if stats {
+        let all_live = ins.iter().filter(|x| matches!(x, Some(None))).count();
+        std::eprintln!("deadslot\t{}\toutgoing={outgoing:?}\tbases={}\tleaks={leaks}\tderived={}\tconverged={converged}\tunset={}\tall_live_blocks={all_live}/{}", fname(), bases.len(), derived.len(), ins.iter().filter(|x| x.is_none()).count(), blocks.len());
     }
     if !converged || ins.iter().any(Option::is_none) {
         return;
