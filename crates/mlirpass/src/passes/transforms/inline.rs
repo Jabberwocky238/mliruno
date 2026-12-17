@@ -138,11 +138,13 @@ pub struct Inline {
     big_caller: bool,
     /// 只内联 `alwaysinline` 的被调者（同 LLVM -O0 的 AlwaysInliner）：rustc 后端 `-Copt-level=0` 的短流水线用
     always_only: bool,
+    /// 临时诊断（内联代价取证，查完连同代码删）：MLIRUNO_INLINE_STATS 时每个判定往 stderr 打一行
+    stats: bool,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), always_only: false }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), stats: std::env::var_os("MLIRUNO_INLINE_STATS").is_some(), always_only: false }
     }
 }
 
@@ -412,6 +414,14 @@ fn refs_in(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
 /// 调用（`func.call` / 直接的 `llvm.call`）的被调者名（只认扁平的 `@f`）
 /// （只按名字认调用 op、直接借 `callee` 属性，不 `get` 出整个调用结构体：`llvm.call` 属性多，调用图与 calls_in 对每个调用都查——
 /// 统筹采样 regex_lite release 的 inline 里 calls_in 累计 13%）
+/// 函数 op 的符号名（临时诊断 MLIRUNO_INLINE_STATS 用）
+fn callable_name(ssa: &SsaCfg<'_>, f: OpId) -> String {
+    match ssa.op(f).data().prop_or_attr(ssa.interners(), "sym_name") {
+        Some(a) => alloc::format!("{a:?}"),
+        None => String::new(),
+    }
+}
+
 fn callee_name(ssa: &SsaCfg<'_>, o: OpId) -> Option<String> {
     let op = ssa.op(o);
     if !(op.is::<func::Call>() || op.is::<llvm::CallOp>()) {
@@ -747,7 +757,35 @@ impl Inline {
                 let n = count_ops(ssa, source);
                 (n, n)
             });
-            if now > caller_budget(initial) || !self.should_inline(st, ctx, ssa, call, source, target) {
+            let budget_ok = now <= caller_budget(initial);
+            let ok = budget_ok && self.should_inline(st, ctx, ssa, call, source, target);
+            if self.stats {
+                // 临时诊断：调用者、被调者、去留、预算、被调者 op 数、调用点折算后的大小 / 单块、使用次数、always / hint / 冷 / 环里 / 成环
+                let name = |f: OpId| callable_name(ssa, f);
+                let (at, single) = count_ops_at(ssa, call, target);
+                let cold = llvm::LLVMFuncOp::cold_of(ssa, target) == Some(true)
+                    || llvm::CallOp::cold_of(ssa, call) == Some(true)
+                    || cold_site(ssa, call)
+                    || cold_by_weights(ssa, call);
+                std::eprintln!(
+                    "INLINE\t{}\t{}\t{}\tbudget={}\tsize={}\tat={}\tsingle_bb={}\tuses={:?}\talways={}\thint={}\tcold={}\tloop={}\tcyclic={}\tcaller={}",
+                    name(source),
+                    name(target),
+                    if ok { "yes" } else { "no" },
+                    budget_ok,
+                    count_ops(ssa, target),
+                    at,
+                    single,
+                    st.uses(ssa, target),
+                    llvm::LLVMFuncOp::always_inline_of(ssa, target) == Some(true),
+                    llvm::LLVMFuncOp::inline_hint_of(ssa, target) == Some(true),
+                    cold,
+                    in_loop(ssa, call),
+                    st.cyclic.contains(&target),
+                    st.size(ssa, source),
+                );
+            }
+            if !ok {
                 continue;
             }
             let last_use = st.uses(ssa, target) == Some(1);
