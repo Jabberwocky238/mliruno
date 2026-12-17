@@ -858,6 +858,8 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             && l.width == x86::OpWidth::W64
             && l.dst.num.is_none()
             && l.src1.is_none()
+            // b 是物理寄存器（rsp：帧对象的地址 `lea [rsp + k]`）时不折：分配器的帧改写只认不带变址的 sp lea
+            && Gpr::try_from(self.rw.ssa().value(b).ty()).is_ok_and(|g| g.num.is_none())
         {
             let k = *k;
             return Some(self.v(&x86::LeaRm { base: Some(b), index: Some(x), addr: Addr { scale: scale as u8, ..at(k) }, width: x86::OpWidth::W64, dst: XV, ..Default::default() }));
