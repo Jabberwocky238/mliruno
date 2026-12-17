@@ -835,6 +835,29 @@ impl<'a> Rule<'a> for VBitcast {
         {
             return mask_bits(rw, op, r.arg, width);
         }
+        // i128 ↔ 128 位向量：i128 是两个通用寄存器（低、高）。进：两个 `movq xmm, r` 再 `punpcklqdq` 拼；出：`movq r, xmm` 取低半、
+        // `pshufd [2, 3, 2, 3]` 后再 `movq` 取高半（同 LLVM SSE2 的 i128 bitcast；sha2 sha512 x86 compress 内联后的常量表读）
+        let res_ty = rw.ssa().interners().legacy_type(r.res);
+        let into_vec = super::emit::is_wide(ty) && lanes(res_ty).is_some() && !is_mask(res_ty);
+        let from_vec = super::emit::is_wide(res_ty) && lanes(ty).is_some() && !is_mask(ty);
+        if into_vec || from_vec {
+            let mut e = Emit::new(rw, op);
+            if into_vec {
+                let Some(ps) = e.parts(r.arg) else { return false };
+                let [lo, hi] = ps[..] else { return false };
+                let lo = e.v(&x86::MovqRg { src1: lo, dst: VV, ..Default::default() });
+                let hi = e.v(&x86::MovqRg { src1: hi, dst: VV, ..Default::default() });
+                let v = e.v(&x86::PunpcklqdqRr { src1: lo, src2: hi, dst: VV, ..Default::default() });
+                Cast::replace(e.rw, op, &[v]);
+            } else {
+                let Some(v) = e.get(r.arg) else { return false };
+                let lo = e.v(&x86::MovqGr { src1: v, dst: XV, ..Default::default() });
+                let t = pshufd(&mut e, v, [2, 3, 2, 3]);
+                let hi = e.v(&x86::MovqGr { src1: t, dst: XV, ..Default::default() });
+                Cast::replace_many(e.rw, op, &[lo, hi]);
+            }
+            return true;
+        }
         if lanes(ty).is_none() || lanes(rw.ssa().interners().legacy_type(r.res)).is_none() || is_mask(ty) || is_mask(rw.ssa().interners().legacy_type(r.res)) {
             return false;
         }
