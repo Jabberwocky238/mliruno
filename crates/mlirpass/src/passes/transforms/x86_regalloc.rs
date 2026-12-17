@@ -469,7 +469,12 @@ impl Isa for X86 {
                 };
                 // 在这里用完：本块里先定义（或就是本块的块参数，如环里的累加器）、之后没人用
                 let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
-                if later(s1) && local && !later(s2) {
+                // 两边都在这里用完时，让本块的块参数（环里的累加器）当被绑定的源，结果和它同一个寄存器回环头（同 LLVM
+                // TwoAddressInstruction::isProfitableToCommute 偏向与结果去处同寄存器的源）：kern::ops::add64 尾环原来
+                // `add r10, rax; mov rax, r10`
+                let is_arg = |v: ValueId| cx.ssa.block(b).args().contains(&v);
+                let acc = !later(s1) && !later(s2) && is_arg(s2) && !is_arg(s1);
+                if (later(s1) && local && !later(s2)) || acc {
                     cx.ssa.op_mut(o).set_operand(0, s2);
                     cx.ssa.op_mut(o).set_operand(1, s1);
                 }
