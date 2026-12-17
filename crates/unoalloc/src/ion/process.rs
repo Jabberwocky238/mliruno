@@ -1139,13 +1139,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             // Scan all pregs, or the one fixed preg, and attempt to allocate.
 
             let mut lowest_cost_evict_conflict_cost: Option<u32> = None;
-            // 驱逐代价按（会破坏的提示数，最大权重）字典序比（LLVM RAGreedy::EvictionCost 的 BrokenHints / MaxWeight）
-            let mut lowest_cost_evict_broken: u32 = u32::MAX;
-            // 本段的驱逐级联号（没有就当作下一个新号，比所有已有的都新）
-            let our_cascade = match self.ctx.spillsets[self.ctx.bundles[bundle].spillset].cascade {
-                0 => self.ctx.next_cascade,
-                c => c,
-            };
             lowest_cost_evict_conflict_set.clear();
 
             let mut lowest_cost_split_conflict_cost: Option<u32> = None;
@@ -1211,27 +1204,10 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                             hint_conflicts.extend(bundles.iter().copied());
                         }
 
-                        // LLVM canEvictInterference：干涉方的级联号不比本段旧（>= 本段）就不能驱逐——它是同一轮或更晚的
-                        // 驱逐者赶出来的，再赶回去就成了来回打转；只看次序的偶然驱逐链也就此截住
-                        // 最小段（不能再拆、必须拿到寄存器）紧急驱逐，不看级联号（同 LLVM 对不可溢出区间的 Urgent）
-                        let cascade_ok = self.minimal_bundle(bundle) || bundles.iter().all(|&b| {
-                            let c = self.ctx.spillsets[self.ctx.bundles[b].spillset].cascade;
-                            c == 0 || c < our_cascade
-                        });
-                        // 会破坏几个提示：干涉方正待在自己分配前的提示寄存器里
-                        let broken = bundles
-                            .iter()
-                            .filter(|&&b| {
-                                let ss = &self.ctx.spillsets[self.ctx.bundles[b].spillset];
-                                ss.copy_hint != PReg::invalid() && self.ctx.bundles[b].allocation.as_reg() == Some(ss.copy_hint)
-                            })
-                            .count() as u32;
-                        if cascade_ok
-                            && (lowest_cost_evict_conflict_cost.is_none()
-                                || (broken, conflict_cost) < (lowest_cost_evict_broken, lowest_cost_evict_conflict_cost.unwrap()))
+                        if lowest_cost_evict_conflict_cost.is_none()
+                            || conflict_cost < lowest_cost_evict_conflict_cost.unwrap()
                         {
                             lowest_cost_evict_conflict_cost = Some(conflict_cost);
-                            lowest_cost_evict_broken = broken;
                             lowest_cost_evict_conflict_set.clear();
                             lowest_cost_evict_conflict_set.extend(bundles);
                         }
@@ -1447,18 +1423,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 break 'outer;
             } else {
                 // Evict all bundles in `conflicting bundles` and try again.
-                // 级联号：本段没有就领一个新号，被驱逐的继承它（LLVM RAGreedy::evictInterference）
-                let ours = self.ctx.bundles[bundle].spillset;
-                if self.ctx.spillsets[ours].cascade == 0 {
-                    self.ctx.spillsets[ours].cascade = self.ctx.next_cascade;
-                    self.ctx.next_cascade += 1;
-                }
-                let cascade = self.ctx.spillsets[ours].cascade;
-                for &evicted in &lowest_cost_evict_conflict_set {
-                    trace!(" -> evicting {:?} (cascade {})", evicted, cascade);
-                    let ss = self.ctx.bundles[evicted].spillset;
-                    self.ctx.spillsets[ss].cascade = cascade;
-                    self.evict_bundle(evicted);
+                for &bundle in &lowest_cost_evict_conflict_set {
+                    trace!(" -> evicting {:?}", bundle);
+                    self.evict_bundle(bundle);
                 }
             }
         }

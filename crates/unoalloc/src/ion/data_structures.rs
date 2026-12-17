@@ -278,11 +278,6 @@ pub struct SpillSet {
     pub spill_bundle: LiveBundleIndex,
     pub required: bool,
     pub splits: u8,
-    /// 驱逐的级联号（LLVM RAGreedy 的 Cascade）：0 = 没驱逐过别人、也没被驱逐过；被驱逐时继承驱逐者的号。级联号不比对方新的
-    /// 不能驱逐对方（[`Env::process_bundle`]），驱逐链不会来回打转，被赶走的也不能反手赶走同一轮的驱逐者
-    pub cascade: u32,
-    /// 分配前的提示寄存器（`hint` 在分配成功时会被改写成刚分到的寄存器，这里留着原样）：驱逐代价里数"会破坏几个提示"用
-    pub copy_hint: PReg,
 
     /// The aggregate [`CodeRange`] of all involved [`LiveRange`]s. The effect of this abstraction
     /// is that we attempt to allocate one spill slot for the extent of a bundle. For fragmented
@@ -534,8 +529,6 @@ pub struct Ctx {
 
     pub(crate) scratch_conflicts: LiveBundleVec,
     pub(crate) scratch_bundle: LiveBundleVec,
-    /// 下一个驱逐级联号（[`SpillSet::cascade`]），从 1 起
-    pub(crate) next_cascade: u32,
     pub(crate) scratch_vreg_ranges: Vec<LiveRangeIndex>,
     pub(crate) scratch_spillset_pool: Vec<SpillSetRanges>,
 
@@ -601,7 +594,6 @@ impl Default for Ctx {
             output: Default::default(),
             scratch_conflicts: Default::default(),
             scratch_bundle: Default::default(),
-            next_cascade: 1,
             scratch_vreg_ranges: Default::default(),
             scratch_spillset_pool: Default::default(),
             scratch_workqueue: Default::default(),

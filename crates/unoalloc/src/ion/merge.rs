@@ -311,8 +311,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 hint,
                 spill_bundle: LiveBundleIndex::invalid(),
                 splits: 0,
-                cascade: 0,
-                copy_hint: PReg::invalid(),
                 range,
             });
             self.bundles[bundle].spillset = ssidx;
@@ -462,9 +460,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     pub fn queue_bundles(&mut self) {
-        for ss in self.ctx.spillsets.iter_mut() {
-            ss.copy_hint = ss.hint;
-        }
         for bundle in 0..self.bundles.len() {
             trace!("enqueueing bundle{}", bundle);
             let bundle = LiveBundleIndex::new(bundle);
