@@ -696,16 +696,24 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
-    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
+    // 访存的基址换成 sp：本身是 sp，或由 sp 加常量得来（帧指针，`derived`）时按 sp 的偏移
+    let to_sp = |ssa: &SsaCfg<'_>, derived: &IdMap<ValueId, (ValueId, i64)>, base: ValueId, off: i64| -> Option<(ValueId, i64)> {
+        if is_sp(ssa.value(base).ty()) {
+            return Some((base, off));
+        }
+        derived.get(&base).map(|&(sp, c)| (sp, c + off))
+    };
+    let slot_of = |ssa: &SsaCfg<'_>, derived: &IdMap<ValueId, (ValueId, i64)>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
         let acc = dialects.mem_access(ctx, ssa, o)?;
         let [a] = acc.as_slice() else { return None };
         let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
-        if a.ordered || !is_sp(ssa.value(base).ty()) {
+        if a.ordered {
             return None;
         }
+        let (base, off) = to_sp(ssa, derived, base, a.offset)?;
         match a.kind {
-            AccessKind::Read => Some(((base, a.offset, a.offset + *n as i64), true)),
-            AccessKind::Write => Some(((base, a.offset, a.offset + *n as i64), false)),
+            AccessKind::Read => Some(((base, off, off + *n as i64), true)),
+            AccessKind::Write => Some(((base, off, off + *n as i64), false)),
             _ => None,
         }
     };
@@ -734,14 +742,33 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     }
     // 栈上的地址外泄（由 sp 算出不是 sp 的值，如帧对象的地址 `add x0, sp, #k`）时，经别的基址的读也可能读到栈槽
     // 按 sp 那一个值认（类型认不出：aarch64 的 x<31> 也是零寄存器，如 `madd x, y, z, xzr`）
-    let leaks = bases.first().is_some_and(|&sp| {
-        blocks.iter().any(|&b| {
-            ssa.block(b).ops().any(|o| {
+    // 由 sp 算出的值只当读写的基址用（帧指针 `add x29, sp, #n` 之后只经 `[x29, #-k]` 访存）不算外泄；它（或它自己）再被
+    // 非访存的 op 用到（帧对象地址算出来当实参传走）才算。原来设帧指针本身就算外泄，有帧指针的函数里调用一律"一切都活跃"
+    // 只当基址用、又认得出 sp 加多少（`sp_offset`）的记进 `derived`，经它的访存按 sp 偏移比对；认不出偏移的仍算外泄
+    let mem_only = |r: ValueId| ssa.value(r).uses().iter().all(|u| dialects.mem_access(ctx, ssa, u.op).is_some_and(|acc| !acc.is_empty()));
+    let mut derived: IdMap<ValueId, (ValueId, i64)> = IdMap::default();
+    let mut leaks = false;
+    if let Some(&sp) = bases.first() {
+        for &b in &blocks {
+            for o in ssa.block(b).ops() {
                 let op = ssa.op(o);
-                op.operands().contains(&sp) && op.results().iter().any(|&r| !is_sp(ssa.value(r).ty())) && dialects.mem_access(ctx, ssa, o).is_none_or(|acc| acc.is_empty())
-            })
-        })
-    });
+                if !op.operands().contains(&sp) || dialects.mem_access(ctx, ssa, o).is_some_and(|acc| !acc.is_empty()) {
+                    continue;
+                }
+                for &r in op.results() {
+                    if is_sp(ssa.value(r).ty()) {
+                        continue;
+                    }
+                    match (mem_only(r), roles.sp_offset(ssa, o, sp)) {
+                        (true, Some(c)) if op.results().len() == 1 => {
+                            derived.insert(r, (sp, c));
+                        }
+                        _ => leaks = true,
+                    }
+                }
+            }
+        }
+    }
     // 一个块从出口走到入口；`dead` 收集死写
     let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut live: Live, dead: &mut Vec<OpId>| -> Live {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -763,7 +790,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             if i + 1 == ops.len() && ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) {
                 continue;
             }
-            match slot_of(ssa, o) {
+            match slot_of(ssa, &derived, o) {
                 Some((k, true)) => {
                     if let Some(l) = live.as_mut() {
                         l.push(k);
@@ -789,15 +816,16 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                             if a.kind == AccessKind::Write {
                                 continue;
                             }
-                            match (a.addr, &a.size) {
-                                (Some(p), _) if !is_sp(ssa.value(p).ty()) => {
+                            let based = a.addr.and_then(|p| to_sp(ssa, &derived, p, a.offset));
+                            match (a.addr, based, &a.size) {
+                                (Some(_), None, _) => {
                                     if leaks {
                                         live = None;
                                     }
                                 }
-                                (Some(p), AccessSize::Fixed(Some(n))) if !a.ordered => {
+                                (Some(_), Some((p, off)), AccessSize::Fixed(Some(n))) if !a.ordered => {
                                     if let Some(l) = live.as_mut() {
-                                        l.push((p, a.offset, a.offset + *n as i64));
+                                        l.push((p, off, off + *n as i64));
                                     }
                                 }
                                 _ => live = None,
