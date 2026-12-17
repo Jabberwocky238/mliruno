@@ -391,8 +391,8 @@ pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
     let ldrs = e.exp().ldrs;
     let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
-    // 试验开关（验证中，默认关）：移位的 12 位立即数（见 [`Isel::CMP_LSL12`]）
-    let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096 && e.exp().cmplsl;
+    // 移位的 12 位立即数（见 [`Isel::CMP_LSL12`]；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
+    let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096;
     let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k) || lsl12(k)) {
         Some(k) => Ok(k),
         None => {
@@ -691,7 +691,7 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && (!same_block || ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())).then_some(u.op)
 }
 
-/// 试验开关（验证中，默认关，MLIRUNO_EXP_FSELFUSE）：整数比较只被同一块里的一个浮点 select 当条件用一次：留给 select
+/// （原试验开关 MLIRUNO_EXP_FSELFUSE 转默认）整数比较只被同一块里的一个浮点 select 当条件用一次：留给 select
 /// （[`fselect`](super::float::fselect) 在跟前重发比较、`fcsel` 读标志）。原来只认整数 / 指针结果的 select
 /// （[`fused_into_select`]），浮点的只在比较有两个以上使用者时（[`flag_users`]）才合成，单用的先 `cset` 再
 /// `cmp`（libm log1p 的 `cmp; cset; cmp; fcsel` → `cmp; fcsel`，同 LLVM）
@@ -777,9 +777,8 @@ impl<'a> Select<'a> for llvm::ICmpOp {
             return true;
         }
         let r = self;
-        let fsel = e.exp().fselfuse;
         let rw = &*e.rw();
-        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || (fsel && fused_into_fselect::<E>(rw, op)) || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
+        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || fused_into_fselect::<E>(rw, op) || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
             return false;
         }
         let Some((flags, cond)) = icmp(e, &r.int_cmp()) else { return false };

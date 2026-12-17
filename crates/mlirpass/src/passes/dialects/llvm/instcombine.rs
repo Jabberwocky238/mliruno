@@ -1055,9 +1055,7 @@ fn sign_range_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool) -> Optio
 }
 
 /// llvm.xor：另有 `xor (icmp ..), true` → 取反谓词
-struct Xor {
-    x: Exp,
-}
+struct Xor;
 
 impl<'a> Rule<'a> for Xor {
     type Root = llvm::XOrOp;
@@ -2706,7 +2704,7 @@ impl<'a> Rule<'a> for ThreeWay {
 
 fn register(t: &mut RuleTable, x: Exp) {
     // 试验开关在建 pass 时读一次（[`Exp::read`]）存进规则，规则里不再每次调用都读环境变量
-    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
+    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     if x.cmp3 {
         t.add(ICmpThreeWay);
     }

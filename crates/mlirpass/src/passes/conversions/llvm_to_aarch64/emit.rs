@@ -321,12 +321,9 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// 变量移位的位数：`lslv` / `lsrv` / `asrv` 只看低 log2(位宽) 位，位数是 `and y, #imm`、`imm` 的这几位全是 1 时直接用 `y`
-    /// （试验开关 MLIRUNO_EXP_SHAMT，默认关；inflate 解码环的 `and x, y, #0x3f; lsr x, x, x`，同 LLVM）。`and` 还有别的
+    /// （原试验开关 MLIRUNO_EXP_SHAMT 转默认；inflate 解码环的 `and x, y, #0x3f; lsr x, x, x`，同 LLVM）。`and` 还有别的
     /// 使用者时照样留给它们
     fn shift_amount(&self, s: ValueId) -> ValueId {
-        if !self.x.shamt {
-            return s;
-        }
         let low = u64::from(W::BITS) - 1;
         match self.rw.ssa().value(s).defining::<aarch64::AndImm>() {
             Some(a) if a.rd.num.is_none() && a.imm & low == low => a.rn,
@@ -961,12 +958,11 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
                 _ => {}
             }
         }
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_UBFX64）：W 形式的 `and` 读的是只给它用的 64 位逻辑右移 `lsr x, #k`
+        // （原试验开关 MLIRUNO_EXP_UBFX64 转默认）W 形式的 `and` 读的是只给它用的 64 位逻辑右移 `lsr x, #k`
         // （`k` ≥ 32，[`Self::shifted`] 不当 32 位移位认），掩码是低 `n` 位、`k + n` ≤ 64：一条 64 位 `ubfx x, x, #k, #n`
         // （结果只有低 `n` 位，W 的使用者照读）。libm rem_pio2 / exp 取指数 `lsr x, #52; and w, #0x7ff` → `ubfx`（同 LLVM）。
         // 移位还有别的使用者时照样从源取（移位留给它们；它们也合成了就没人用，最后删掉）
         if W::W32
-            && self.x.ubfx64
             && let Some(n) = low(imm)
         {
             let val = self.rw.ssa().value(a);
@@ -984,9 +980,9 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        // 试验开关（验证中，默认关）：`(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
+        // （原试验开关 MLIRUNO_EXP_BFXIL 转默认）`(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
         // （同 LLVM 的位段插入；hex 解码把一个字节放进低 8 位：`and; ubfx; orr` → `bfxil`）
-        if self.x.bfxil {
+        {
             let bits = u32::from(W::BITS);
             let full = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
             let ssa = self.rw.ssa();
@@ -1230,9 +1226,9 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if s == 0 {
             return a;
         }
-        // 试验开关（UBFX64）：W 形式右移 64 位的 `lsr x, #k`（`k` ≥ 32）：一条 `lsr x, #(k + s)`（结果不到 32 位）。
+        // （原 UBFX64）W 形式右移 64 位的 `lsr x, #k`（`k` ≥ 32）：一条 `lsr x, #(k + s)`（结果不到 32 位）。
         // libm exp 的 `lsr x, #32; lsr w, #31` → `lsr x, #63`（同 LLVM）
-        if W::W32 && self.x.ubfx64 {
+        if W::W32 {
             let val = self.rw.ssa().value(a);
             if let Some(b) = val.defining::<aarch64::Ubfm>()
                 && b.rd.wide
@@ -1586,9 +1582,9 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if (-4095..0).contains(&c) {
             return self.flags(&aarch64::AddsImm { rn: a, rd: self.zr(), imm12: (-c) as u16, lsl12: false });
         }
-        // 试验开关（验证中，默认关）：低 12 位为 0、高位放得进 12 位的用移位立即数 `cmp a, #k, lsl #12`，不先把常量放进
+        // （原试验开关 MLIRUNO_EXP_CMPLSL 转默认）低 12 位为 0、高位放得进 12 位的用移位立即数 `cmp a, #k, lsl #12`，不先把常量放进
         // 寄存器（map get 扫描循环每圈的 `mov x15, #0x100000`；同 LLVM）
-        if self.x.cmplsl && c != 0 && c.unsigned_abs() & 0xfff == 0 && c.unsigned_abs() >> 12 < 4096 {
+        if c != 0 && c.unsigned_abs() & 0xfff == 0 && c.unsigned_abs() >> 12 < 4096 {
             let imm12 = (c.unsigned_abs() >> 12) as u16;
             return if c > 0 {
                 self.flags(&aarch64::SubsImm { rn: a, rd: self.zr(), imm12, lsl12: true })

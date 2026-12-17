@@ -41,16 +41,13 @@ impl<'a> Rule<'a> for FAbs {
 
 /// FABSBITS 的 `and` / `xor`：只给一个浮点 bitcast 用、另一边是常量时放第 1 轮转换——外面的 bitcast 先在第 0 轮认出整条
 /// （规则按 op 先后转，`and` 在前会先被换成 aarch64 的 `and`，bitcast 就认不出了）
-pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: bool) -> bool {
+pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
     use crate::consts::ConstQuery as _;
-    if !on {
-        return false;
-    }
     let op = ssa.op(o);
     // 里层的 `bitcast x` 也放第 1 轮：它在前、先转换的话 `and` 的操作数就成了类型转换，外层 bitcast 也认不出
     if op.is::<llvm::BitcastOp>() {
         let Some(&res) = op.results().first() else { return false };
-        return ssa.value(res).uses().iter().any(|u| !ssa.op(u.op).is::<llvm::BitcastOp>() && sign_mask_for_float(ssa, u.op, on));
+        return ssa.value(res).uses().iter().any(|u| !ssa.op(u.op).is::<llvm::BitcastOp>() && sign_mask_for_float(ssa, u.op));
     }
     let (l, r) = if let Some(a) = op.get::<llvm::AndOp>() {
         (a.lhs, a.rhs)
@@ -64,7 +61,7 @@ pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: boo
     ssa.op(u.op).is::<llvm::BitcastOp>() && (ssa.const_int(l).is_some() || ssa.const_int(r).is_some())
 }
 
-/// 试验开关（验证中，默认关，MLIRUNO_EXP_FABSBITS）：浮点数按位清 / 翻符号位：`bitcast (and (bitcast x), 0x7fff…)` → `fabs`，
+/// （原试验开关 MLIRUNO_EXP_FABSBITS 转默认）浮点数按位清 / 翻符号位：`bitcast (and (bitcast x), 0x7fff…)` → `fabs`，
 /// `bitcast (xor (bitcast x), 0x8000…)` → `fneg`（同 LLVM instcombine；libm atan 的 `f64::from_bits(x.to_bits() & (u64::MAX / 2))`，
 /// 原来 `fmov x, d; and; fmov d, x` 三条）。中间的整数值只给这里用时才换
 struct FAbsBits {
@@ -76,9 +73,6 @@ impl<'a> Rule<'a> for FAbsBits {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !self.x.fabsbits {
-            return false;
-        }
         let Some(size) = Class::of(rw.ssa().interners().legacy_type(r.res)).and_then(Class::fp) else { return false };
         let bits: u32 = match size {
             FpSize::S => 32,

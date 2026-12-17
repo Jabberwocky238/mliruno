@@ -60,18 +60,12 @@ pub(crate) struct IselExp {
     pub(crate) swbit: bool,
     pub(crate) sw3way: bool,
     pub(crate) ldrs: bool,
-    pub(crate) cmplsl: bool,
     pub(crate) boolimm: bool,
     pub(crate) negzr: bool,
-    pub(crate) fabsbits: bool,
-    pub(crate) shamt: bool,
     pub(crate) rorblk: bool,
     pub(crate) argimm: bool,
-    pub(crate) bfxil: bool,
     pub(crate) selconst: bool,
     pub(crate) frameoff: bool,
-    pub(crate) fselfuse: bool,
-    pub(crate) ubfx64: bool,
 }
 
 impl IselExp {
@@ -85,18 +79,12 @@ impl IselExp {
             swbit: on("MLIRUNO_EXP_SWBIT"),
             sw3way: on("MLIRUNO_EXP_SW3WAY"),
             ldrs: on("MLIRUNO_EXP_LDRS"),
-            cmplsl: on("MLIRUNO_EXP_CMPLSL"),
             boolimm: on("MLIRUNO_EXP_BOOLIMM"),
             negzr: on("MLIRUNO_EXP_NEGZR"),
-            fabsbits: on("MLIRUNO_EXP_FABSBITS"),
-            shamt: on("MLIRUNO_EXP_SHAMT"),
             rorblk: on("MLIRUNO_EXP_RORBLK"),
             argimm: on("MLIRUNO_EXP_ARGIMM"),
-            bfxil: on("MLIRUNO_EXP_BFXIL"),
             selconst: on("MLIRUNO_EXP_SELCONST"),
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
-            fselfuse: on("MLIRUNO_EXP_FSELFUSE"),
-            ubfx64: on("MLIRUNO_EXP_UBFX64"),
         }
     }
 }
