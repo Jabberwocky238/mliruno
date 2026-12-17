@@ -161,6 +161,14 @@ pub(crate) fn split_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
                 if o.is::<llvm::LoadOp>() {
                     return true;
                 }
+                // 已经选成目标指令的读（选指令自上而下，读多半在比较之前就选了：`ldrb` / `lbu` / `movzx`……）：按方言声明的访存
+                // 事实认，只读不写的就是读。原来只认 `llvm.load`，按字节比较的或 / 与（json skip_to_escape 的
+                // `c == '"' || c == '\\'`）因此拆不了，i8 又进不了 ccmp 链，退成 cset + and + cbz
+                if o.data().dialect() != "llvm" {
+                    return rw.dialects().mem_access(rw.ctx(), ssa, d).is_some_and(|acc| {
+                        !acc.is_empty() && acc.iter().all(|a| a.kind == mlirformat::AccessKind::Read)
+                    });
+                }
                 w = if let Some(z) = o.get::<llvm::ZExtOp>() {
                     z.arg
                 } else if let Some(z) = o.get::<llvm::SExtOp>() {
