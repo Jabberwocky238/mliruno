@@ -681,16 +681,29 @@ pub(super) fn redundant_slot_loads(
 /// 后向活跃性：块出口活跃 = 各后继入口之并；读 `[sp, #k]` 使这段字节活跃，写把它覆盖的活跃段作废，写的时候与任何活跃段都不重叠
 /// 则是死写。调用（被调者可读栈上实参区）、访存不明的 op、没有后继又不是返回的终结符（`brk`、尾调用）处一切都活跃；
 /// 返回处什么都不活跃。只看以 `is_sp` 为真的值为基址的定长读写：溢出槽的地址从不外泄，别的指针读不到它
-/// 分配建帧时挂在函数 op 上的可丢弃属性：栈上出参区的字节数（帧底起，以序言之后的 sp 为基址），见 [`dead_slot_stores`]
+/// 分配建帧时挂在函数 op 上的可丢弃属性：[出参区的字节数（帧底起）, 保存区的起点]，以序言之后的 sp 为基址，见 [`dead_slot_stores`]
 pub(super) const OUTGOING_ARGS: &str = "outgoing_args";
 
 pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &Roles, dialects: &Dialects, ctx: &Context, is_sp: impl Fn(&Type<'_>) -> bool) {
     // 分配器记下的栈上出参区（读完删掉属性）：调用只读这一段；没有记录时调用照旧算"一切都活跃"
-    let outgoing: Option<i64> = ssa.region(region).parent().and_then(|f| {
-        let n = ssa.op(f).data().attr(ssa.interners(), OUTGOING_ARGS).and_then(|a| a.ints()).and_then(|v| v.first().copied());
+    // （出参区的字节数，保存区的起点）：调用 / 陷入读这两段
+    let outgoing: Option<(i64, i64)> = ssa.region(region).parent().and_then(|f| {
+        let n = ssa.op(f).data().attr(ssa.interners(), OUTGOING_ARGS).and_then(|a| a.ints()).and_then(|v| match v[..] {
+            [a, b] => Some((a, b)),
+            _ => None,
+        });
         ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, OUTGOING_ARGS));
         n
     });
+    // 调用 / 陷入之后活跃的：出参区与保存区（保存区往上到帧顶，取一个足够大的上界）
+    let call_reads = |sp: ValueId| -> Vec<(ValueId, i64, i64)> {
+        let (n, save) = outgoing.unwrap_or((0, 0));
+        let mut v = alloc::vec![(sp, save, i64::MAX / 4)];
+        if n > 0 {
+            v.push((sp, 0, n));
+        }
+        v
+    };
     // 活跃的字节段（基址，起，止）；`None` 为一切都活跃
     type Live = Option<Vec<(ValueId, i64, i64)>>;
     let blocks = ssa.region(region).blocks().to_vec();
@@ -776,10 +789,8 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             if roles.is_call(ssa, o) {
                 // 调用读栈上出参区（调用前写、给被调者读）；栈地址外泄或不知道出参区时一切都活跃
                 live = match (live, outgoing, bases.first()) {
-                    (Some(mut l), Some(n), Some(&sp)) if !leaks => {
-                        if n > 0 {
-                            l.push((sp, 0, n));
-                        }
+                    (Some(mut l), Some(_), Some(&sp)) if !leaks => {
+                        l.extend(call_reads(sp));
                         Some(l)
                     }
                     _ => None,
@@ -842,7 +853,16 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         let b = blocks[i];
         if succs[i].is_empty() {
             let t = ssa.block(b).ops().last();
-            return Some(if t.is_some_and(|t| roles.is_ret(ssa, t)) { Some(Vec::new()) } else { None });
+            // 返回：什么都不活跃。陷入（`brk`，越界 panic 的路径）、尾调用：陷入之后没人读栈槽；尾调用之前帧已拆（只在没有
+            // 栈上实参时做），至多读出参区——栈地址没外泄、知道出参区时只把它当活（原来一律"一切都活跃"，任何能走到 panic
+            // 的路径都让入口的死写活着，quicksort 入口常量的三条溢出存储因此删不掉）
+            if t.is_some_and(|t| roles.is_ret(ssa, t)) {
+                return Some(Some(Vec::new()));
+            }
+            return Some(match (outgoing, bases.first()) {
+                (Some(_), Some(&sp)) if !leaks => Some(call_reads(sp)),
+                _ => None,
+            });
         }
         let mut out: Vec<(ValueId, i64, i64)> = Vec::new();
         for &s in &succs[i] {

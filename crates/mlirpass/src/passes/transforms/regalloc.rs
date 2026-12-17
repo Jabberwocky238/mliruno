@@ -626,10 +626,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let slots = self.used;
         // 栈上出参区（帧底起 `slots` 字节：调用时栈上的实参、返回地址槽；溢出槽在它之上）记在函数 op 上，给分配后删死写用：
         // 调用只读这一段，溢出槽 / 帧对象照常判（同 LLVM 出参区与溢出槽是不同的帧对象）。删死写读完即删
-        if let Some(f) = self.ssa().region(self.region).parent() {
-            let a = mlircontext::NamedAttr { name: super::machine::OUTGOING_ARGS.into(), value: Some(mlircontext::Attribute::dense_array(64, &[slots])) };
-            self.cx.ssa.op_mut(f).edit_attrs(|o, itn| o.set_attr(itn, a));
-        }
         self.used += 8 * out.num_spillslots as i64;
         let in_regs = self.spill_regs(&prog, &out, &regs, &env)?;
         let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs, &env)?;
@@ -644,6 +640,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.drop_ra_save(&regs, entry);
 
         // 帧：溢出槽 + 被调用者保存寄存器 + 调用方的帧指针 + 帧对象
+        // 出参区 [0, slots) 与保存区（被调用者保存寄存器、帧指针：从这里往上）记在函数 op 上给分配后删死写用：调用 / 陷入只读
+        // 这两段（展开器经调用帧信息读保存区；同 LLVM 被调用者保存寄存器的保存槽是固定帧对象、从不删），溢出槽照常判
+        if let Some(f) = self.ssa().region(self.region).parent() {
+            let a = mlircontext::NamedAttr { name: super::machine::OUTGOING_ARGS.into(), value: Some(mlircontext::Attribute::dense_array(64, &[slots, self.used])) };
+            self.cx.ssa.op_mut(f).edit_attrs(|o, itn| o.set_attr(itn, a));
+        }
         let mut saves: Vec<(RegClass, u8, i64)> = Vec::new();
         for (class, n) in saved {
             saves.push((class, n, self.new_slot()));
