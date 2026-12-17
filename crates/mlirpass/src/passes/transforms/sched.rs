@@ -474,6 +474,11 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     let mut last_load: Option<usize> = None;
     while picked.len() < n {
         let ready: Vec<usize> = (0..n).filter(|&i| !done[i] && succs[i].iter().all(|&(s, _)| done[s])).collect();
+        // 还有没排的、却没有一个就绪：依赖图里有环（边建错了），再等多少拍都不会有进展。放弃这个块的重排、保持原次序
+        // （第六十一轮 x86 kern / serde_json 卡在这里 11 分钟：原来空等一拍再来，永不终止）
+        if ready.is_empty() {
+            return Ok(ops.to_vec());
+        }
         let earliest = |i: usize| if model.out_of_order { 0 } else { succs[i].iter().map(|&(s, l)| at_cycle[s] + l).max().unwrap_or(0) };
         let now: Vec<usize> = ready.iter().copied().filter(|&i| earliest(i) <= cycle).collect();
         if now.is_empty() || in_cycle >= model.width {
