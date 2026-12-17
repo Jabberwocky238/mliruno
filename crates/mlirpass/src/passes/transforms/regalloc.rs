@@ -1593,10 +1593,34 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
     }
 
+    /// 不含调用的循环（同一个头的回边合并）：（块，唯一进入前驱——它只跳循环头时才有）；外层在前（一个块取包含它的最大的那个）
+    fn quiet_loops(&self) -> Vec<(BTreeSet<BlockId>, Option<BlockId>)> {
+        let roles = self.isa.roles();
+        let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
+        for (h, l) in self.natural_loops() {
+            by_head.entry(h).or_default().extend(l);
+        }
+        let mut quiet = Vec::new();
+        for (h, l) in by_head {
+            if l.iter().any(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))) {
+                continue;
+            }
+            let outside: Vec<BlockId> = self.ssa().block(h).preds().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).filter(|p| !l.contains(p)).collect();
+            let pre = match outside[..] {
+                [p] if self.ssa().block(p).ops().last().is_some_and(|t| self.ssa().op(t).successors() == [h]) => Some(p),
+                _ => None,
+            };
+            quiet.push((l, pre));
+        }
+        quiet.sort_by_key(|(l, _)| core::cmp::Reverse(l.len()));
+        quiet
+    }
+
     /// 栈上地址重做：`fp + 常量`（[`MachineOp::adds_const`]）在每个用到它的块里、第一个用处前面重算一次，
     /// 不从入口一直活到各处（否则占寄存器、压力大时进溢出槽，每次调用都要先存后取）。帧指针跨调用不变
     fn remat_frame_addrs(&mut self, fp: ValueId) {
         let roles = self.isa.roles();
+        let quiet = self.quiet_loops();
         let defs: Vec<OpId> = self
             .ssa()
             .value(fp)
@@ -1611,8 +1635,36 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if users.len() <= 1 && users.iter().all(|&u| self.ssa().op(u).parent_block() == self.ssa().op(d).parent_block()) {
                 continue;
             }
+            // 不含调用的循环里的用处：在循环的唯一进入前驱末尾算一份，环里都读它，不每圈重算（同 LLVM MachineLICM 把栈地址
+            // 提到环外；帧指针一直活着。kern::ops::bsearch 外层环每圈的 `sub x9, x29, #0x1000`，LLVM 环外一次 `mov x13, sp`）
+            let home = self.ssa().op(d).parent_block();
+            let mut skip: BTreeSet<BlockId> = BTreeSet::new();
+            for (l, pre) in &quiet {
+                if home.is_some_and(|h| l.contains(&h)) || l.iter().all(|b| skip.contains(b)) {
+                    continue;
+                }
+                let in_loop: Vec<OpId> = users.iter().copied().filter(|&u| self.ssa().op(u).parent_block().is_some_and(|b| l.contains(&b))).collect();
+                let (false, Some(p)) = (in_loop.is_empty(), *pre) else { continue };
+                let Some(t) = self.ssa().block(p).ops().last() else { continue };
+                skip.extend(l.iter().copied());
+                let mut map = Mapping::new();
+                let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
+                self.cx.ssa.op_mut(c).insert(At::Before(t));
+                let x = self.ssa().op(c).result(0);
+                for u in in_loop {
+                    let operands = self.ssa().op(u).operands().to_vec();
+                    for (k, y) in operands.into_iter().enumerate() {
+                        if y == v {
+                            self.cx.ssa.op_mut(u).set_operand(k, x);
+                        }
+                    }
+                }
+            }
             let blocks = self.ssa().region(self.region).blocks().to_vec();
             for b in blocks {
+                if skip.contains(&b) {
+                    continue;
+                }
                 let Some(first) = self.ssa().block(b).ops().find(|o| users.contains(o)) else { continue };
                 let mut map = Mapping::new();
                 let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
@@ -1647,28 +1699,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 roles.adds_const(self.ssa(), o) && op.results().len() == 1 && op.operands().len() == 1 && Some(op.operands()[0]) != fp
             })
             .collect();
-        // 不含调用的循环（同一个头的回边合并）：（块，唯一进入前驱）。调用之后的用处若在这种循环里，在循环前置块算一次、环里都读它
+        // 调用之后的用处若在不含调用的循环里，在循环前置块算一次、环里都读它
         // （同 LLVM 环外算一次；原试验开关 REMATLOOP 转默认：quicksort 划分环每圈 `add x1, x24, #8`）
-        let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
-        {
-            let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-            for (h, l) in self.natural_loops() {
-                by_head.entry(h).or_default().extend(l);
-            }
-            for (h, l) in by_head {
-                if l.iter().any(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))) {
-                    continue;
-                }
-                let outside: Vec<BlockId> = self.ssa().block(h).preds().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).filter(|p| !l.contains(p)).collect();
-                let pre = match outside[..] {
-                    [p] if self.ssa().block(p).ops().last().is_some_and(|t| self.ssa().op(t).successors() == [h]) => Some(p),
-                    _ => None,
-                };
-                quiet.push((l, pre));
-            }
-            // 外层先：一个块取包含它的最大的那个
-            quiet.sort_by_key(|(l, _)| core::cmp::Reverse(l.len()));
-        }
+        let quiet = self.quiet_loops();
         for d in defs {
             // 这个定义的"调用之后"（[`Self::after_calls_from`]，同常量重做口径）
             let reached = self.after_calls_from(d);
