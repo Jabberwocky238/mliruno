@@ -256,7 +256,52 @@ pub(super) fn prepare(ssa: &mut SsaCfg<'_>, region: RegionId) {
     for o in dead {
         ssa.op_mut(o).erase();
     }
+    sink_cmps(ssa, region);
     layout_blocks(ssa, region);
+}
+
+/// 比较下沉到使用它的块（同 LLVM CodeGenPrepare::sinkCmpExpression）：选指令逐块进行，比较和用它的条件跳转 / 与或链不在同一块时
+/// 只能先物化成 0 / 1 再在用处重新判（deflate compress_inner：入口块的 `icmp` 与 `^bb12` 里的 `icmp` 再 `and` 给 `cond_br`，
+/// 出 csinc + csinc + and + cbz）。每个别的块里的使用者在该块第一个使用者之前复制一份比较、改用它；原来的没人用了就删。
+/// 把它当块参数传出去的使用（`br` 的实参、`cond_br` / `switch` 的去向实参，相当于 LLVM 的 PHI 使用者）不下沉。
+/// 用处所在的块被定义块支配，比较的操作数在那里一定可用
+fn sink_cmps(ssa: &mut SsaCfg<'_>, region: RegionId) {
+    let blocks = ssa.region(region).blocks().to_vec();
+    let cmps: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect();
+    for c in cmps {
+        let Some(home) = ssa.op(c).parent_block() else { continue };
+        let res = ssa.op(c).result(0);
+        // （块，该块里的使用：op、操作数下标）
+        let mut by_block: Vec<(BlockId, Vec<(OpId, usize)>)> = Vec::new();
+        for u in ssa.value(res).uses().to_vec() {
+            let Some(ub) = ssa.op(u.op).parent_block() else { continue };
+            if ub == home {
+                continue;
+            }
+            let user = ssa.op(u.op);
+            let passes_arg = user.is::<llvm::BrOp>() || ((user.is::<llvm::CondBrOp>() || user.is::<llvm::SwitchOp>()) && u.index != 0);
+            if passes_arg {
+                continue;
+            }
+            match by_block.iter_mut().find(|e| e.0 == ub) {
+                Some(e) => e.1.push((u.op, u.index as usize)),
+                None => by_block.push((ub, alloc::vec![(u.op, u.index as usize)])),
+            }
+        }
+        for (b, us) in by_block {
+            let Some(first) = ssa.block(b).ops().find(|o| us.iter().any(|&(x, _)| x == *o)) else { continue };
+            let mut map = mlirformat::Mapping::new();
+            let n = ssa.op_mut(c).clone_op(&mut map);
+            ssa.op_mut(n).insert(At::Before(first));
+            let nv = ssa.op(n).result(0);
+            for (o, i) in us {
+                ssa.op_mut(o).set_operand(i, nv);
+            }
+        }
+        if !ssa.value(res).has_uses() {
+            ssa.op_mut(c).erase();
+        }
+    }
 }
 
 /// 选指令前排块（选指令按"下一块"决定落空，见各目标的 `branch` / `jump`）：从入口起贪心地把一个后继接在后面——
