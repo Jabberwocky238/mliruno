@@ -1411,9 +1411,10 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.flags(&aarch64::SubsShift { rn: a, rm: b, rd: self.zr(), shift: 0, amount: 0 })
     }
 
+    /// `cmp a, #0`（`subs zr, a, #0`，同 LLVM；不用 `cmp a, xzr`：分配前的 `sink_sub_into_cmp` 只认立即数 0，把前面的
+    /// `sub r, a, #k` 合成 `subs`——bsearch 倒数计数每圈的 `sub x6, x6, #4 … cmp x6, xzr; b.ne`，LLVM 一条 `adds; b.ne`）
     fn test(&mut self, a: ValueId) -> ValueId {
-        let z = Emit::zero(self);
-        Emit::cmp(self, a, z)
+        Emit::cmp_imm(self, a, 0)
     }
 
     /// 条件成立为 1，否则 0（`cset`）
