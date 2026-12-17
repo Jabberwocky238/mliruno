@@ -81,6 +81,7 @@ impl Pass for Aarch64PostRa {
         pair_ldst(self.fl, ssa, cx.dialects(), op);
         post_index(self.fl, ssa, cx.dialects(), op);
         epilogue_post(ssa, cx.dialects(), op);
+        prologue_pre(ssa, cx.dialects(), op);
         Ok(())
     }
 }
@@ -236,8 +237,36 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: Op
             if !ssa.op(o).exists() || !ssa.op(a).exists() {
                 continue;
             }
-            let Some(l) = ssa.op(o).get::<aarch64::Ldp>() else { continue };
             let Some(add) = ssa.op(a).get::<aarch64::AddImm>() else { continue };
+            // 单个 `ldr rt, [sp]; add sp, sp, #n`（只存了返回地址的小帧，`str x30, [sp]` 的尾声）：后变址 `ldr rt, [sp], #n`
+            if let Some(l) = ssa.op(o).get::<aarch64::Ldr>()
+                && let Lo12::Imm(n) = add.imm
+                && l.offset == Lo12::Imm(0)
+                && !add.lsl12
+                && add.rn == l.rn
+                && num(ssa, l.rn) == Some(31)
+                && num(ssa, ssa.op(a).result(0)) == Some(31)
+                && (1..=255).contains(&n)
+                && ssa.op(o).results().iter().all(|&r| num(ssa, r) != Some(31))
+            {
+                let res = ssa.op(a).result(0);
+                let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
+                let p = dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: n }, mlirformat::At::Before(o));
+                let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
+                let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
+                if news.len() != olds.len() + 1 {
+                    ssa.op_mut(p).erase();
+                    continue;
+                }
+                for (x, y) in olds.into_iter().zip(news.iter().copied()) {
+                    ssa.value_mut(x).replace_all_uses(y);
+                }
+                ssa.value_mut(res).replace_all_uses(news[news.len() - 1]);
+                ssa.op_mut(o).erase();
+                ssa.op_mut(a).erase();
+                continue;
+            }
+            let Some(l) = ssa.op(o).get::<aarch64::Ldp>() else { continue };
             let Lo12::Imm(n) = add.imm else { continue };
             let res = ssa.op(a).result(0);
             if l.offset != 0
@@ -266,6 +295,59 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: Op
             }
             ssa.value_mut(res).replace_all_uses(news[news.len() - 1]);
             ssa.op_mut(o).erase();
+            ssa.op_mut(a).erase();
+        }
+    }
+}
+
+/// 序言 `sub sp, sp, #n` 紧跟以新 sp 为基址、偏移 0 的 `str x, [sp]` / `stp a, b, [sp]`：合成前变址 `str x, [sp, #-n]!` /
+/// `stp a, b, [sp, #-n]!`（同 LLVM AArch64LoadStoreOpt 合并 sp 更新与存；`str x30, [sp]` 一类小帧每次调用少一条）。
+/// `str` 的 n ≤ 256（9 位有符号），`stp` 的 n ≤ 512、8 的倍数（7 位 × 8）；存的寄存器不是 sp
+fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+    let mut blocks = Vec::new();
+    let mut stack = vec![root];
+    while let Some(o) = stack.pop() {
+        for &r in ssa.op(o).regions() {
+            for &b in ssa.region(r).blocks() {
+                blocks.push(b);
+                stack.extend(ssa.block(b).ops());
+            }
+        }
+    }
+    let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    for b in blocks {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for w in ops.windows(2) {
+            let (a, o) = (w[0], w[1]);
+            if !ssa.op(o).exists() || !ssa.op(a).exists() {
+                continue;
+            }
+            let Some(sub) = ssa.op(a).get::<aarch64::SubImm>() else { continue };
+            let sp1 = ssa.op(a).result(0);
+            let n = i64::from(sub.imm12);
+            if sub.lsl12 || num(ssa, sub.rn) != Some(31) || num(ssa, sp1) != Some(31) || n == 0 {
+                continue;
+            }
+            let Ok(wb) = aarch64::Gpr::try_from(ssa.value(sp1).ty()) else { continue };
+            let pre = if let Some(st) = ssa.op(o).get::<aarch64::Str>() {
+                if st.rn != sp1 || st.offset != Lo12::Imm(0) || n > 256 || num(ssa, st.data) == Some(31) {
+                    continue;
+                }
+                dialects.create_op(ssa, &aarch64::StrPre { data: st.data, kind: st.kind, rn: sub.rn, wb, offset: -n }, mlirformat::At::Before(o))
+            } else if let Some(st) = ssa.op(o).get::<aarch64::Stp>() {
+                if st.rn != sp1 || st.offset != 0 || n > 512 || n % 8 != 0 || num(ssa, st.rt) == Some(31) || num(ssa, st.rt2) == Some(31) {
+                    continue;
+                }
+                dialects.create_op(ssa, &aarch64::StpPre { rt: st.rt, rt2: st.rt2, wide: st.wide, rn: sub.rn, wb, offset: -n }, mlirformat::At::Before(o))
+            } else {
+                continue;
+            };
+            let &[new_sp] = ssa.op(pre).results() else {
+                ssa.op_mut(pre).erase();
+                continue;
+            };
+            ssa.op_mut(o).erase();
+            ssa.value_mut(sp1).replace_all_uses(new_sp);
             ssa.op_mut(a).erase();
         }
     }
@@ -480,5 +562,22 @@ mod tests {
         let out = run("ldr x0, [x1]\nldr x2, [x1, #16]\nret\n");
         assert_eq!(out.matches("ldr ").count(), 2, "{out}");
         assert!(!out.contains("ldp"), "{out}");
+    }
+
+    /// 序言 `sub sp, sp, #16; str x30, [sp]` 合成前变址存，尾声 `ldr x30, [sp]; add sp, sp, #16` 合成后变址读（同 LLVM）
+    #[test]
+    fn merges_frame_setup_into_pre_and_post_index() {
+        let out = run("sub sp, sp, #16\nstr x30, [sp]\nblr x0\nldr x30, [sp]\nadd sp, sp, #16\nret\n");
+        assert!(out.contains("str x30, [sp, #-16]!"), "{out}");
+        assert!(out.contains("ldr x30, [sp], #16"), "{out}");
+        assert!(!out.contains("sub sp") && !out.contains("add sp"), "{out}");
+    }
+
+    /// `stp` 的序言同理
+    #[test]
+    fn merges_stp_frame_setup() {
+        let out = run("sub sp, sp, #32\nstp x30, x29, [sp]\nblr x0\nldp x30, x29, [sp]\nadd sp, sp, #32\nret\n");
+        assert!(out.contains("stp x30, x29, [sp, #-32]!"), "{out}");
+        assert!(out.contains("ldp x30, x29, [sp], #32"), "{out}");
     }
 }
