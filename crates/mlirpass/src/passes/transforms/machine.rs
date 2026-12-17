@@ -750,24 +750,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             }
         }
     }
-    // 诊断（MLIRUNO_DEADSLOT_STATS，不改产物；quicksort 入口死写查清后删）：每个函数往 stderr 打一行读到的记录与各处放弃的原因
-    let stats = std::env::var_os("MLIRUNO_DEADSLOT_STATS").is_some();
-    // 诊断：把活跃状态打成"一切都活跃"的 op 名与原因
-    let why: core::cell::RefCell<Vec<String>> = core::cell::RefCell::new(Vec::new());
-    let note = |ssa: &SsaCfg<'_>, o: OpId, r: &str| {
-        if stats {
-            let k = alloc::format!("{}:{r}", ssa.op(o).name());
-            let mut w = why.borrow_mut();
-            if !w.contains(&k) {
-                w.push(k);
-            }
-        }
-    };
-    let fname = || ssa.region(region).parent().and_then(|f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name.to_string())).unwrap_or_default();
     if bases.len() > 1 {
-        if stats {
-            std::eprintln!("deadslot\t{}\toutgoing={outgoing:?}\tbases={}\tgive_up=bases", fname(), bases.len());
-        }
         return;
     }
     // 栈上的地址外泄（由 sp 算出不是 sp 的值，如帧对象的地址 `add x0, sp, #k`）时，经别的基址的读也可能读到栈槽
@@ -816,8 +799,10 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                 };
                 continue;
             }
-            // 终结符：没有后继又不是返回的（陷入、尾调用）一切都活跃；返回什么都不活跃（出口状态已按此给出）；跳转不读写内存
-            if i + 1 == ops.len() && ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) {
+            // 终结符：出口状态由 exit_of 按它给出（返回什么都不活跃；陷入、尾调用只读出参区与保存区）；跳转不读写内存
+            // 块的最后一条就是终结符（不看 trait：aarch64 的 `brk` 没带终结符 trait，原来被当成没有访存事实的 op、打成一切都活跃，
+            // quicksort 82 块里 77 块入口全活，入口常量的三条死写因此删不掉）
+            if i + 1 == ops.len() {
                 continue;
             }
             match slot_of(ssa, &derived, o) {
@@ -838,10 +823,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                     }
                 },
                 None => match dialects.mem_access(ctx, ssa, o) {
-                    None => {
-                        note(ssa, o, "no-mem-facts");
-                        live = None;
-                    }
+                    None => live = None,
                     Some(acc) => {
                         // 成对读写（`ldp` / `stp`）等多段的：以 sp 为基址的定长读各段都活跃，写的不删也不作废（保守）；
                         // 读别处不影响栈槽；其余读（基址不明、不定长）一切都活跃
@@ -868,10 +850,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                                         l.push((p, off, off + *n as i64));
                                     }
                                 }
-                                _ => {
-                                    note(ssa, o, if a.addr.is_none() { "read-no-addr" } else if a.ordered { "read-ordered" } else { "read-unsized" });
-                                    live = None;
-                                }
+                                _ => live = None,
                             }
                         }
                     }
@@ -934,10 +913,6 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             converged = true;
             break;
         }
-    }
-    if stats {
-        let all_live = ins.iter().filter(|x| matches!(x, Some(None))).count();
-        std::eprintln!("deadslot\t{}\toutgoing={outgoing:?}\tbases={}\tleaks={leaks}\tderived={}\tconverged={converged}\tunset={}\tall_live_blocks={all_live}/{}\twhy={:?}", fname(), bases.len(), derived.len(), ins.iter().filter(|x| x.is_none()).count(), blocks.len(), why.borrow());
     }
     if !converged || ins.iter().any(Option::is_none) {
         return;
