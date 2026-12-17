@@ -99,23 +99,11 @@ pub(super) struct Model {
     /// 乱序执行的核（x86）：延迟由硬件藏，调度不按延迟排（可排时机不看延迟、不比关键路径），只做 biasPhysReg、超压减压、
     /// CopyConstrain 与源次序（同 LLVM：调度模型有 MicroOpBufferSize 的乱序核，GenericScheduler 基本不按延迟重排）
     out_of_order: bool,
-    /// 诊断开关（MLIRUNO_EXP_SCHED_NODEPTH / NOGATE，查清即删）：只关关键路径比较 / 只关按延迟的可排时机
-    no_depth: bool,
-    no_gate: bool,
 }
 
 impl Model {
     pub(super) fn new(width: u32, pressure: [usize; 2]) -> Self {
-        // 试验开关（验证中，默认关）：MLIRUNO_EXP_SCHED_GPR=<n> 改通用寄存器类的压力上限，MLIRUNO_EXP_SCHED_OOO 所有目标按乱序核排
-        // （riscv xxh3 digest_mid_sized_128 调度后栈写 15 → 42，查是延迟驱动还是上限）
-        let mut pressure = pressure;
-        if let Some(n) = std::env::var("MLIRUNO_EXP_SCHED_GPR").ok().and_then(|s| s.parse().ok()) {
-            pressure[0] = n;
-        }
-        let out_of_order = std::env::var_os("MLIRUNO_EXP_SCHED_OOO").is_some();
-        let no_depth = std::env::var_os("MLIRUNO_EXP_SCHED_NODEPTH").is_some();
-        let no_gate = std::env::var_os("MLIRUNO_EXP_SCHED_NOGATE").is_some();
-        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read(), out_of_order, no_depth, no_gate }
+        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read(), out_of_order: false }
     }
 
     /// 标成乱序执行的核（见 [`Model::out_of_order`] 字段）
@@ -387,6 +375,23 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     for i in 0..n {
         depth[i] = preds[i].iter().filter(|e| e.from != i).map(|e| depth[e.from] + e.lat).max().unwrap_or(0);
     }
+    // 到块尾的路径（按延迟，LLVM 的 SUnit height；CopyConstrain 的边可能指向前面的 op，按后继反复松弛到不动）与关键路径
+    // （LLVM Rem.CriticalPath：depth + height 的最大值）
+    let mut height = vec![0u32; n];
+    loop {
+        let mut changed = false;
+        for i in (0..n).rev() {
+            let h = succs[i].iter().map(|&(s, l)| height[s] + l).max().unwrap_or(0);
+            if h > height[i] {
+                height[i] = h;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let critical = (0..n).map(|i| depth[i] + height[i]).max().unwrap_or(0);
 
     // 虚拟寄存器的活跃（自底向上）：块末活跃的（块外有用处的块内定义、块外定义的块外也用的不算——它们在 base 里）一开始就活跃；
     // 自底向上遇到一个值的第一次（即最靠下的）使用时它变活跃，排到它的定义时死
@@ -465,8 +470,9 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     // 都排好、且离它们的延迟够了才可排。挑选次序：
     // 0. biasPhysReg：拷进物理寄存器的先排，从物理寄存器拷出的后排（见 `bias`）；
     // 1. 有类超压时，先挑让超压类活跃数降得最多的（RegExcess）；有可排的不加压的在等延迟、而这一拍能排的都加压时空等一拍；
-    // 2. 从块首到它的路径比已排的拍数还长的（会拉长关键路径，同 LLVM tryLatency：自底向上只在 depth 超过已排延迟时比深度），
-    //    路径更长的先排；没超过的不比深度——否则浅的（sha 的消息扩展 W[t]）被一路推到块顶、结果活很久，sha256 溢出翻倍；
+    // 2. 延迟（LLVM tryLatency，自底向上；只在 ReduceLatency 策略下比，见下）：到块尾的路径（height）超过已排延迟的、会停顿的，
+    //    height 小的先排；再按从块首起的路径（depth）长的先排。延迟不是瓶颈时不比——按延迟一路排会把各路运算交错开，
+    //    活跃的值变多（riscv xxh3 digest_mid_sized_128：不调度栈写 15，旧的"depth 超过拍数就比 depth"42，不比 depth 25）；
     // 3. 原次序靠后的（保持源次序）。
     // 终结符是所有 op 的后继，第一个排。定义贴着使用放，活跃区间短（kern::ops::sext_zext 环里 16 个累加器加扩展值，
     // 原来自顶向下按到块末的路径把扩展全提前，同时活 37 个、溢出）
@@ -485,11 +491,13 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     let mut at_cycle = vec![0u32; n];
     let mut picked: Vec<usize> = Vec::with_capacity(n);
     let mut cycle = 0u32;
+    // 已排部分的延迟（LLVM getScheduledLatency 自底向上：已排 op 的 height 最大值与拍数取大）
+    let mut sched_latency = 0u32;
     let mut in_cycle = 0u32;
     let mut last_load: Option<usize> = None;
     while picked.len() < n {
         let ready: Vec<usize> = (0..n).filter(|&i| !done[i] && succs[i].iter().all(|&(s, _)| done[s])).collect();
-        let earliest = |i: usize| if model.out_of_order || model.no_gate { 0 } else { succs[i].iter().map(|&(s, l)| at_cycle[s] + l).max().unwrap_or(0) };
+        let earliest = |i: usize| if model.out_of_order { 0 } else { succs[i].iter().map(|&(s, l)| at_cycle[s] + l).max().unwrap_or(0) };
         let now: Vec<usize> = ready.iter().copied().filter(|&i| earliest(i) <= cycle).collect();
         if now.is_empty() || in_cycle >= model.width {
             let next = ready.iter().map(|&i| earliest(i)).min().unwrap_or(cycle + 1);
@@ -498,6 +506,10 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             continue;
         }
         let any_over = (0..2).any(|c| over(&count, c));
+        // LLVM GenericScheduler 的 ReduceLatency 策略（shouldReduceLatency，自底向上）：已排的拍数超过关键路径，或者剩下的
+        // 最长路径（可排的 depth 最大值）加已排的拍数超过关键路径时，才按延迟挑；否则延迟不是瓶颈，只看压力与原次序
+        let rem_latency = ready.iter().map(|&i| depth[i]).max().unwrap_or(0);
+        let reduce_latency = !model.out_of_order && (cycle > critical || (cycle > 0 && rem_latency + cycle > critical));
         let excess = |i: usize| -> i64 {
             let d = delta(&live, i);
             (0..2).filter(|&c| over(&count, c)).map(|c| d[c]).sum()
@@ -516,7 +528,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         };
         let pick = partner.unwrap_or_else(|| {
             *now.iter()
-                .max_by_key(|&&i| (bias[i], if any_over { -excess(i) } else { 0 }, if !model.out_of_order && !model.no_depth && depth[i] > cycle { depth[i] } else { 0 }, i))
+                .max_by_key(|&&i| (bias[i], if any_over { -excess(i) } else { 0 }, -if reduce_latency { i64::from(height[i].max(sched_latency.max(cycle))) } else { 0 }, if reduce_latency { depth[i] } else { 0 }, i))
                 .expect("非空")
         });
         if cluster {
@@ -540,6 +552,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         }
         done[pick] = true;
         at_cycle[pick] = cycle;
+        sched_latency = sched_latency.max(height[pick]);
         picked.push(pick);
         in_cycle += 1;
     }
