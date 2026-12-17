@@ -1045,7 +1045,16 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let Some(d) = self.ssa().value(v).defining_op() else { continue };
                 let Some(at) = block_ops.iter().position(|&o| o == d) else { continue };
                 let simple = roles.adds_const(self.ssa(), d) || roles.copy_src(self.ssa(), d).is_some() || roles.remat(self.ssa(), d);
-                if !simple || self.ssa().op(d).results().len() != 1 || !self.ssa().value(v).uses().iter().all(|u| u.op == j) {
+                // 不简单的纯运算（不访存、不是调用、结果是虚拟寄存器）：同 LLVM MachineSink / CodeGenPrepare 把 select 的操作数沉进
+                // 分支。riscv 的 select 展开成菱形，两边的值都在比较前算好、都活到跳转处，彼此冲突，汇合值的寄存器只能给一个，
+                // 另一个算到别处再拷（kern::ops::branchy `mul x10, x10, x6` 后落空块 `mv x15, x10`）；沉进落空块后那条路上
+                // 另一个已死，直接写汇合值的寄存器
+                let pure = !simple
+                    && !roles.is_call(self.ssa(), d)
+                    && self.ssa().op(d).regions().is_empty()
+                    && self.cx.dialects.entry(self.ssa().op(d).data()).is_some_and(|r| r.traits.contains(&mlircontext::Traits::NO_MEMORY_EFFECT))
+                    && self.ssa().op(d).results().iter().all(|&r| matches!(self.isa.reg_of(self.ssa().value(r).ty()), Some((_, None))));
+                if !(simple || pure) || self.ssa().op(d).results().len() != 1 || !self.ssa().value(v).uses().iter().all(|u| u.op == j) {
                     continue;
                 }
                 // 操作数须是虚拟寄存器的值（物理寄存器可能在之后被改写），且之后没有读改写它的 op（后变址写回基址）
@@ -1064,7 +1073,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let order = self.ssa().region(self.region).blocks();
                 let pos = |x: BlockId| order.iter().position(|&y| y == x);
                 let back = self.ssa().op(j).successors().first().is_some_and(|&t| pos(t) <= pos(d_block));
-                if tied || !(live_elsewhere || (ins.is_empty() && !back)) {
+                // 不简单的纯运算只沉进按布局落空进目标的边块（不添跳转；边块本来就在，如 select 的落空块）
+                let falls = self.ssa().op(j).successors().first().is_some_and(|&t| pos(t).zip(pos(e)).is_some_and(|(a, b)| a == b + 1));
+                let sink = if simple { live_elsewhere || (ins.is_empty() && !back) } else { falls };
+                if tied || !sink {
                     continue;
                 }
                 self.cx.ssa.op_mut(d).move_to(At::Before(j));
