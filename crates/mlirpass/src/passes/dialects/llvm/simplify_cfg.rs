@@ -26,9 +26,8 @@ use crate::{Rewriter, Rule, RuleTable};
 pub(super) fn register(t: &mut RuleTable) {
     let devirt = std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some();
     t.add(Br { devirt }).add(SinkCommonTail);
-    // ROTEXIT（llvm-loop-rotate）打开时一起开（见 instcombine 的 Exp）
     let on = |n: &str| std::env::var_os(n).is_some();
-    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
+    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") });
     t.add(Switch { devirt });
     t.add(EdgeSelect);
     t.add(ThreeWaySwitch { on: on("MLIRUNO_EXP_CMP3") });

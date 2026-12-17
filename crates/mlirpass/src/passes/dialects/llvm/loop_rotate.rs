@@ -32,35 +32,11 @@ pub struct LoopRotate {
     branches: BranchTable,
     /// 只做 [`exit_uses_via_next`]、不转循环（放在 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
     exit_only: bool,
-    /// 试验开关（建 pass 时读一次）
-    exp: RotateExp,
-}
-
-/// [`LoopRotate`] 的试验开关
-#[derive(Debug, Clone, Copy)]
-struct RotateExp {
-    /// MLIRUNO_EXP_ROTEXIT：出口块另有前驱时先拆出口边
-    rotexit: bool,
-    /// MLIRUNO_EXP_CMPNEXT：等号比较改比加过步长的值（[`cmp_via_next`]）
-    cmpnext: bool,
-    /// MLIRUNO_EXP_SWITCH1：只剩一个分支的 switch 换成 icmp + cond_br（[`single_case_switch`]）
-    switch1: bool,
-    /// MLIRUNO_EXP_ROTMULTI：多条回边先合成一个回边块再转（[`LoopRotate::merge_latches`]）
-    rotmulti: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
-        Self::with_flags(&[])
-    }
-}
-
-impl LoopRotate {
-    /// 同 [`LoopRotate::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
-    pub fn with_flags(flags: &[&str]) -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some() || flags.contains(&n);
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), switch1: on("MLIRUNO_EXP_SWITCH1"), rotmulti: on("MLIRUNO_EXP_ROTMULTI") };
-        Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
+        Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false }
     }
 }
 
@@ -103,14 +79,8 @@ impl Pass for LoopRotate {
                 count_down_eq(cx, ssa, r);
                 // 剩余量计数数到 0（原试验开关 MLIRUNO_EXP_LSR 转默认）
                 count_down_rem(cx, ssa, r);
-                // 验证中：开关 MLIRUNO_EXP_SWITCH1
-                if self.exp.switch1 {
-                    single_case_switch(cx, ssa, r);
-                }
-                // 验证中：开关 MLIRUNO_EXP_CMPNEXT
-                if self.exp.cmpnext {
-                    cmp_via_next(cx, ssa, r);
-                }
+                // 等号退出改比加过步长的值（原试验开关 MLIRUNO_EXP_CMPNEXT 转默认）
+                cmp_via_next(cx, ssa, r);
                 continue;
             }
             for _ in 0..256 {
@@ -205,7 +175,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
     }
 }
 
-/// 验证中（MLIRUNO_EXP_CMPNEXT）：等号比较改比加过常量的值：`q = add p, K` 与 `icmp eq/ne p, C`，p 只给这两处用、q 的块
+/// 等号比较改比加过常量的值（原试验开关 MLIRUNO_EXP_CMPNEXT 转默认）：`q = add p, K` 与 `icmp eq/ne p, C`，p 只给这两处用、q 的块
 /// 支配比较的块（同一块时 q 挪到比较之前）时，改成 `icmp eq/ne q, C + K`（模 2ʷ 下等价）。p 在 q 之后就死了，q 与 p 能占同一个寄存器，回边上不再拷贝，
 /// 减 1 与比较合成 subs（同 LLVM LSR 让出口比较用 IV.next）。hashbrown reserve_rehash 的计数器：`sub x5, x3, #1; cmp x3, #1;
 /// b.eq; mov x3, x5` → `subs; b.eq`
@@ -272,55 +242,6 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let old = ssa.op(ic_op).result(0);
         ssa.value_mut(old).replace_all_uses(nic);
         ssa.op_mut(ic_op).erase();
-    }
-}
-
-/// 验证中（MLIRUNO_EXP_SWITCH1）：只有一个分支的 `llvm.switch` 换成 `icmp eq` + `cond_br`。simplify-cfg 对分支值取决于本块
-/// 块参数的留着不换（给前驱的 switch 线程化用），这里已是最后一次 CFG 化简之后：留到选指令的 switch 把 i32 值符号扩展到
-/// 64 位再比（`sub w8, w8, #1; sxtw x0, w8; cmp x0, #0; b.eq`），换成比较后合成 `subs; b.eq`。miniz_oxide find_match 的
-/// `probes_left -= 1; if probes_left == 0`。只换分支值是本块里加减常量算出来的
-fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
-    let blocks = ssa.region(r).blocks().to_vec();
-    for b in blocks {
-        let Some(t) = ssa.block(b).last_op() else { continue };
-        let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() else { continue };
-        let [dest] = sw.case_destinations[..] else { continue };
-        // 只换"本块里刚加减过常量的值"（计数器减 1 后马上比较，能合成 subs）：别的（大状态机的分派）换成带实参的 cond_br
-        // 只会在边上多拷贝（inflate decompress +31）
-        let counter = ssa.value(sw.value).defining_op().is_some_and(|d| {
-            ssa.op(d).parent_block() == Some(b)
-                && (ssa.op(d).get::<llvm::AddOp>().is_some_and(|a| ssa.const_u64(a.rhs).is_some())
-                    || ssa.op(d).get::<llvm::SubOp>().is_some_and(|a| ssa.const_u64(a.rhs).is_some()))
-        });
-        if !counter {
-            continue;
-        }
-        let Some(values) = super::super::super::conversions::case_values(&sw.case_values) else { continue };
-        let [k] = values[..] else { continue };
-        let ty_id = ssa.value(sw.value).ty_id();
-        let ty = mlircontext::IntoStatic::into_static(ssa.value(sw.value).ty().clone());
-        let Some(w) = ty.scalar_int_width() else { continue };
-        let k = if w >= 64 { k } else { (k << (64 - w)) >> (64 - w) };
-        // switch 的权重：缺省在前；cond_br：真边（分支）在前
-        let weights = sw.branch_weights.as_ref().and_then(|a| a.ints()).filter(|w: &Vec<i64>| w.len() == 2);
-        let branch_weights = weights.and_then(|w| mlircontext::NamedAttr::of("branch_weights", mlircontext::Attribute::dense_i32(&[w[1], w[0]])).value);
-        let at = At::Before(t);
-        let mut bld = Build::new(ssa, cx.dialects());
-        let kv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(k as i128, ty.clone()), res: ty_id, ..Default::default() }, at);
-        let c = bld.value(&llvm::ICmpOp { lhs: sw.value, rhs: kv, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Ty::I1, ..Default::default() }, at);
-        bld.op(
-            &llvm::CondBrOp {
-                condition: c,
-                branch_weights,
-                true_dest: dest,
-                true_dest_operands: sw.case_operands.clone(),
-                false_dest: sw.default_destination,
-                false_dest_operands: sw.default_operands.clone(),
-                ..Default::default()
-            },
-            at,
-        );
-        ssa.op_mut(t).erase();
     }
 }
 
@@ -869,52 +790,8 @@ impl LoopRotate {
         false
     }
 
-    /// 多条回边（每条都是对头的唯一一个去向）合成一个只有 `br H(参数)` 的回边块 M，各回边改跳 M、实参不变（同 LLVM
-    /// LoopSimplify 的单回边形式）；下一轮按单回边转。只在转得动的形状上做：从外只有一个只跳 H 的 `llvm.br` 进头，
-    /// 头以一边在循环里、一边在外的 `llvm.cond_br` 结束，循环里那边只有头一个前驱。serde_json 转义扫描（找到转义字符写完
-    /// 接着扫的两条回边 + 正常的一条）原来没转：每字节头里判断一次、回边再跳一次
-    fn merge_latches(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-        if l.latches.len() < 2 || l.latches.contains(&l.header) {
-            return false;
-        }
-        let Some(entering) = l.entering(cfg) else { return false };
-        let hb = cfg.blocks[l.header];
-        let pb = cfg.blocks[entering];
-        if !ssa.block(pb).last_op().and_then(|t| ssa.op(t).get::<llvm::BrOp>()).is_some_and(|br| br.dest == hb) {
-            return false;
-        }
-        let Some(cond) = ssa.block(hb).last_op().and_then(|t| ssa.op(t).get::<llvm::CondBrOp>()) else { return false };
-        let inl = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
-        let body = match (inl(cond.true_dest), inl(cond.false_dest)) {
-            (true, false) => cond.true_dest,
-            (false, true) => cond.false_dest,
-            _ => return false,
-        };
-        if cfg.index(body).is_none_or(|bi| cfg.preds[bi] != [l.header]) {
-            return false;
-        }
-        let mut edges = Vec::new();
-        for &lt in &l.latches {
-            let Some((t, i, _)) = edge_operands(ssa, &self.branches, cfg.blocks[lt], hb) else { return false };
-            edges.push((t, i));
-        }
-        let tys: Vec<_> = ssa.block(hb).args().iter().map(|&a| ssa.value(a).ty_id()).collect();
-        let nb = ssa.region_mut(r).add_block();
-        let args: Vec<ValueId> = tys.into_iter().map(|t| ssa.block_mut(nb).add_arg(t, None)).collect();
-        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: hb, dest_operands: args, ..Default::default() }, At::End(nb));
-        for (t, i) in edges {
-            ssa.op_mut(t).set_successor(i, nb);
-        }
-        // 放在区域里最后一个回边块后面
-        let order = ssa.region(r).blocks().to_vec();
-        if let Some(p) = l.latches.iter().filter_map(|&lt| order.iter().position(|&b| b == cfg.blocks[lt])).max() {
-            ssa.block_mut(nb).move_to(r, p + 1);
-        }
-        true
-    }
-
     fn try_rotate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
-        let [latch] = l.latches[..] else { return self.exp.rotmulti && self.merge_latches(cx, ssa, r, cfg, l) };
+        let [latch] = l.latches[..] else { return false };
         if latch == l.header {
             return false;
         }
@@ -950,11 +827,8 @@ impl LoopRotate {
         if body == exit || cfg.preds[bi] != [l.header] {
             return false;
         }
-        // 出口块还有别的前驱（循环体里另有出口跳到同一处：sort drift::create_run 的 `while i < len && v[i] < v[i-1]`）：
-        // 其余条件都满足时先把 H → X 这条边拆出一个只有 `br X(..)` 的块（同 LLVM 转之前拆出口边），下一轮它就是只有 H
-        // 一个前驱的出口。试验中：开关 MLIRUNO_EXP_ROTEXIT
-        let split_exit = cfg.preds[xi] != [l.header];
-        if split_exit && !self.exp.rotexit {
+        // 出口块只有 H 一个前驱（原试验开关 MLIRUNO_EXP_ROTEXIT 先拆出口边，A/B 无收益已删）
+        if cfg.preds[xi] != [l.header] {
             return false;
         }
         // 头里的 op：不多、能复制
@@ -968,16 +842,6 @@ impl LoopRotate {
                     return false;
                 }
             }
-        }
-        if split_exit {
-            let slot = ssa.op(hterm).successors().iter().position(|&x| x == exit).expect("H 跳 X");
-            let h = self.branches.get(ssa.op(hterm).data().name()).expect("llvm.cond_br is a branch");
-            let Some(ops) = h.operands(ssa, hterm, slot) else { return false };
-            let nb = ssa.region_mut(r).add_block();
-            Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: exit, dest_operands: ops, ..Default::default() }, At::End(nb));
-            h.set_operands(ssa, hterm, slot, Vec::new());
-            ssa.op_mut(hterm).set_successor(slot, nb);
-            return true;
         }
         // H 里定义、在 H 外用到的值
         let mut defs: Vec<ValueId> = ssa.block(hb).args().to_vec();
@@ -1190,45 +1054,6 @@ llvm.func @f(%p0: !llvm.ptr) {
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("[-8]"), "出口用 q - 8：{got}");
         assert!(!got.contains("inbounds|nuw %3[-8]") && !got.lines().any(|l| l.contains("[-8]") && l.contains("nuw")), "负偏移不带 nuw：{got}");
-    }
-
-    /// 两条回边（MLIRUNO_EXP_ROTMULTI）：先合成一个回边块，再转：头里的判断复制到入口与回边上
-    #[test]
-    fn rotate_multi_latch() {
-        let src = r#"llvm.func @g(i64) -> i64
-llvm.func @f(%n: i64) -> i64 {
-  %c0 = llvm.mlir.constant(0 : i64) : i64
-  %c1 = llvm.mlir.constant(1 : i64) : i64
-  llvm.br ^bb1(%c0 : i64)
-^bb1(%i: i64):
-  %c = llvm.icmp "ult" %i, %n : i64
-  llvm.cond_br %c, ^bb2, ^bb3
-^bb2:
-  %x = llvm.call @g(%i) : (i64) -> i64
-  %i2 = llvm.add %i, %c1 : i64
-  %z = llvm.icmp "eq" %x, %c0 : i64
-  llvm.cond_br %z, ^bb1(%i2 : i64), ^bb4
-^bb3:
-  llvm.return %i : i64
-^bb4:
-  %y = llvm.call @g(%x) : (i64) -> i64
-  llvm.br ^bb1(%y : i64)
-}
-"#;
-        let mut ds = Dialects::new();
-        ds.add(dialect!(Builtin));
-        ds.add(dialect!(Llvm));
-        let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(LoopRotate::with_flags(&["MLIRUNO_EXP_ROTMULTI"])).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
-        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
-        // 转过：头里的 `i <u n` 挪到合成的回边块上（循环体的调用之后），入口那份 `0 <u n` 被 instcombine 折成 `n != 0`
-        let ult_after_call = |t: &str| t.find("llvm.icmp \"ult\"").zip(t.find("llvm.call @g")).is_some_and(|(u, c)| u > c);
-        assert!(ult_after_call(&got), "头里的判断挪到合成的回边块上：{got}");
-        // 不开开关不转：判断还在头里（调用之前）
-        let off = run(src);
-        assert!(!ult_after_call(&off), "{off}");
     }
 
     #[test]

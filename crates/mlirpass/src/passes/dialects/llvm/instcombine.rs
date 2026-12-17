@@ -52,7 +52,7 @@ impl Exp {
     fn read(extra: &[&str]) -> Self {
         let on = |n: &str| std::env::var_os(n).is_some() || extra.contains(&n);
         Self {
-            shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
+            shlshr: on("MLIRUNO_EXP_SHLSHR"),
             selandor: on("MLIRUNO_EXP_SELANDOR"),
             cmp3: on("MLIRUNO_EXP_CMP3"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
