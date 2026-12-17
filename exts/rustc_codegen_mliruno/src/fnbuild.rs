@@ -17,7 +17,7 @@ use mliruno::format::dialects::llvm::{
     MinNumOp, SMaxOp, SMinOp, ShuffleVectorOp, SqrtOp, UMaxOp, UMinOp, VectorReduceMulOp, VectorReduceSMaxOp, VectorReduceSMinOp,
     VectorReduceUMaxOp, VectorReduceUMinOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
-    LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
+    LifetimeStartOp, LoadOp, MemcpyOp, MemmoveOp, MemsetOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
 };
 use mliruno::format::{At, SsaCfg};
@@ -501,6 +501,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn memcpy_n(&mut self, dst: ValueId, src: ValueId, n: ValueId) {
         let m = MemcpyOp { dst, src, len: n, is_volatile: Attribute::Bool(false), ..Default::default() };
         self.push(MemcpyOp::DIALECT, MemcpyOp::NAME, m.state(self.ssa.interners()));
+    }
+
+    /// `n`（指针宽度的整数值）个字节写成字节 `v`（i8）：llvm.memset 内建（同 rustc 的 LLVM 后端；常量长度的小块由选指令就地展开）
+    fn memset_n(&mut self, dst: ValueId, v: ValueId, n: ValueId) {
+        let m = MemsetOp { dst, val: v, len: n, is_volatile: Attribute::Bool(false), ..Default::default() };
+        self.push(MemsetOp::DIALECT, MemsetOp::NAME, m.state(self.ssa.interners()));
     }
 
     // ---------- 函数 ----------
@@ -2083,14 +2089,6 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Ok((self.imm(op)?, t, width))
     }
 
-    /// 同 function.rs 的 `libcall`：调 C 库函数（返回指针，丢掉；不展开成 invoke）
-    fn libcall(&mut self, name: &'static str, args: &[(ValueId, Type<'static>)]) {
-        let tys: Vec<Type<'static>> = args.iter().map(|a| a.1.clone()).collect();
-        self.declare(name, &tys, Some(&build::ptr()));
-        let c = CallOp { callee_operands: args.iter().map(|a| a.0).collect(), callee: Some(sym_attr(name)), op_bundle_sizes: build::dense_array(32, &[]), result: vec![self.ssa.interners().legacy_ty(&build::ptr())], ..Default::default() };
-        self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));
-    }
-
     fn trap(&mut self) {
         self.push(Trap::DIALECT, Trap::NAME, Trap::default().state(self.ssa.interners()));
     }
@@ -2214,13 +2212,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let n = self.bin(Bin::Mul, count, k, isz.clone());
                 let a = self.imm(&args[0].node)?;
                 let b = self.imm(&args[1].node)?;
+                // 同 rustc 的 LLVM 后端出 llvm.memmove / llvm.memset 内建（不直接调库函数）：选指令才能把常量长度的小块就地展开
                 match name {
-                    "copy" => self.libcall("memmove", &[(b, ptr.clone()), (a, ptr), (n, isz)]),
-                    "copy_nonoverlapping" => self.memcpy_n(b, a, n),
-                    _ => {
-                        let v = self.int_resize(b, &Type::int(8), &i32_, false);
-                        self.libcall("memset", &[(a, ptr), (v, i32_), (n, isz)]);
+                    "copy" => {
+                        let m = MemmoveOp { dst: b, src: a, len: n, is_volatile: Attribute::Bool(false), ..Default::default() };
+                        self.push(MemmoveOp::DIALECT, MemmoveOp::NAME, m.state(self.ssa.interners()));
                     }
+                    "copy_nonoverlapping" => self.memcpy_n(b, a, n),
+                    _ => self.memset_n(a, b, n),
                 }
                 return Ok(true);
             }
@@ -3649,9 +3648,8 @@ or rax, rdx"), ty: None },
         if let (V::Imm(x), Repr::Scalar(s), 1) = (v, self.repr(el), esz) {
             let t = self.imm_ty(s)?;
             let b = if t == Type::int(1) { self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: x, res: mliruno::context::Ty::I8, ..Default::default() }.state(self.ssa.interners())) } else { x };
-            let b = self.int_resize(b, &Type::int(8), &Type::int(32), false);
             let k = self.int_const(&isz, i128::from(n));
-            self.libcall("memset", &[(addr, build::ptr()), (b, Type::int(32)), (k, isz)]);
+            self.memset_n(addr, b, k);
             return Ok(());
         }
         if n <= 8 {
