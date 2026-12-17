@@ -41,8 +41,6 @@ pub struct GlobalValueNumbering<P = P64> {
     branches: BranchTable,
     /// 试验开关 MLIRUNO_EXP_LDSEL（见 [`Func::loads`]），建 pass 时读一次
     ldsel: bool,
-    /// 试验开关 MLIRUNO_EXP_PHITR：沿块参数的读做地址翻译（见 [`Func::phi_load_up`]）
-    phitr: bool,
     /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
     selprop: bool,
     /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
@@ -52,7 +50,7 @@ pub struct GlobalValueNumbering<P = P64> {
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
     }
 }
 
@@ -487,14 +485,14 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     Some(d) => ssa.op(d).parent_block().is_some_and(|db| chain.iter().any(|&c| blocks[c] == db)),
                     None => chain.iter().any(|&c| ssa.block(blocks[c]).args().contains(&v)),
                 };
-                // 地址翻译（试验中：开关 MLIRUNO_EXP_PHITR）：地址是 gep base[a + c]（base 在链外、a 是 H 的块参数、c 常量）时，
+                // 地址翻译（原试验开关 MLIRUNO_EXP_PHITR 转默认）：地址是 gep base[a + c]（base 在链外、a 是 H 的块参数、c 常量）时，
                 // 各前驱里按"a 换成传进来的值"找读过的同址值——循环里读 v[i - 1] 沿回边就是上一圈读过的 v[i]（同 LLVM GVN 的
                 // PHI 翻译；core::slice::sort drift::create_run 找升序段）
                 let mut trans: Option<(ValueId, usize, u64, u64)> = None;
                 let gep_copy = if in_chain(l.addr) {
                     match ssa.value(l.addr).defining::<llvm::GEPOp>() {
                         Some(g) if !in_chain(g.base) && !g.dynamic_indices.iter().any(|&d| in_chain(d)) => ssa.value(l.addr).defining_op(),
-                        Some(g) if self.gvn.phitr && !in_chain(g.base) => {
+                        Some(g) if !in_chain(g.base) => {
                             let hargs = ssa.block(hb).args().to_vec();
                             let size = match &g.elem_type {
                                 Attribute::Type(t) => crate::alias::size_of(&crate::alias::LlvmLayout::<P>::new(), t),
