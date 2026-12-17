@@ -73,6 +73,15 @@ impl Pass for Aarch64RegAlloc {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))?;
+        // 删死写栈槽在这里先跑一次：读掉分配器记在函数 op 上的出参区（machine::OUTGOING_ARGS，读完即删，单跑分配时输出里
+        // 不留这个属性），跨调用的死写（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 照旧再跑一次（没有记录，调用
+        // 按一切都活跃），删它前面几步新产生的死写
+        let roles = roles();
+        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+        for f in funcs {
+            let Some(&region) = ssa.op(f).regions().first() else { continue };
+            super::machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((RegClass::Int, Some(31))));
+        }
         Ok(())
     }
 }
