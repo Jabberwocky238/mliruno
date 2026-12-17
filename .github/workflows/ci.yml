@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   rust:
-    uses: caonimaces/ci/.github/workflows/rust.yml@v1
+    uses: caonimaces/ci/.github/workflows/rust.yml@v1.0.1
     with:
       # mlirpass passes safe extern functions as closures: 1.100.1 and nightly-2026-11-01 refuse that, nightlies from
       # 2026-11-20 on compile it. The repository asks for nightly without a date
