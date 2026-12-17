@@ -487,9 +487,6 @@ pub(super) struct Exp {
     arg_redirect: bool,
     /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
     remat_pred: bool,
-    /// `MLIRUNO_EXP_REMATLOOP2`：REMATLOOP 不要求循环前已经过调用——没有调用的函数里，"基址 + 常量"在不含调用的循环外也
-    /// 算一次（只在环里活），不从入口一直活到环里（deflate decompress_fast 的 x19 + 0x200 / 0xa00 两个表基址溢出进栈）
-    remat_loop2: bool,
     /// `MLIRUNO_EXP_REGLIVE`：回边拷贝块并进前驱（[`Func::sink_edge_copies`]）判"目标寄存器活进另一个后继"时按寄存器做活跃分析
     /// （[`Func::regs_live_in_flow`]），不按值名回溯：分配后同一寄存器在不同路径上是不同名字的值，按名字回溯会把出循环之后才定义的值
     /// 算成活进出口块（ryu format64 的两个写数字环：回边与出口两边是同样的两条拷贝，却因此留着回边块 + 跳转）
@@ -498,9 +495,6 @@ pub(super) struct Exp {
     /// （`[x29, #-k]`）改成相对序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29（同 LLVM 叶函数；libm log1p 的
     /// force_eval 每次调用多 str x29 / add x29 / ldr x29 三条）。函数体里不改 sp（不支持动态 alloca），所以 sp 相对偏移不变
     leaf_nofp: bool,
-    /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
-    /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
-    remat_off_loop: bool,
 }
 
 impl Exp {
@@ -512,10 +506,8 @@ impl Exp {
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
-            remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
-            remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
         }
     }
 }
@@ -1394,8 +1386,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn remat(&mut self) {
         let roles = self.isa.roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
-        // 含调用的块
-        let call_blocks: BTreeSet<BlockId> = blocks.iter().copied().filter(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))).collect();
         // 含调用的循环里的块：与某个调用块互相可达
         let succs = |ssa: &SsaCfg<'_>, b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
         let mut preds: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
@@ -1453,32 +1443,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             // 各块块尾装着这个常量的值（`remat_pred`）：后继只有这一个前驱时直接接着用，不再重做
             // （deflate compress_inner 的越界检查 i - 1 < 0x8102、i < 0x8102 在相邻两块，各装一次 0x8102）
-            // 这个常量的"调用之后"：从它的定义往后走、先经过一个调用（定义所在块里 d 之后的调用，或能走到的含调用的块），
-            // 再走到的块。原来是"能从函数里任何调用走到"——调用在定义之前、定义到用处之间没有调用时也重做，环外提出去的
-            // 常量（bench::main 的 % 44 魔数 mov + 3 movk、表地址 adrp + add）被放回环里，每圈重装
-            let reached: BTreeSet<BlockId> = {
-                let ssa = self.ssa();
-                let after_d_call = home.is_some_and(|h| ssa.block(h).ops().skip_while(|&o| o != d).any(|o| roles.is_call(ssa, o)));
-                let mut from_home: BTreeSet<BlockId> = BTreeSet::new();
-                let mut work: Vec<BlockId> = home.map(|h| succs(ssa, h)).unwrap_or_default();
-                while let Some(b) = work.pop() {
-                    if from_home.insert(b) {
-                        work.extend(succs(ssa, b));
-                    }
-                }
-                let mut starts: Vec<BlockId> = from_home.iter().copied().filter(|b| call_blocks.contains(b)).collect();
-                if after_d_call && let Some(h) = home {
-                    starts.push(h);
-                }
-                let mut out: BTreeSet<BlockId> = BTreeSet::new();
-                let mut work: Vec<BlockId> = starts.iter().flat_map(|&c| succs(ssa, c)).collect();
-                while let Some(b) = work.pop() {
-                    if out.insert(b) {
-                        work.extend(succs(ssa, b));
-                    }
-                }
-                out
-            };
+            // 这个常量的"调用之后"（[`Self::after_calls_from`]）：调用在定义之前、定义到用处之间没有调用时不重做（原来按"能从函数里
+            // 任何调用走到"判，环外提出去的常量——bench::main 的 % 44 魔数、表地址——被放回环里每圈重装）
+            let reached = self.after_calls_from(d);
             let mut ends: BTreeMap<BlockId, ValueId> = BTreeMap::new();
             for &b in &blocks {
                 let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
@@ -1672,7 +1639,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn remat_offsets(&mut self, fp: Option<ValueId>) {
         let roles = self.isa.roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
-        let reached = self.after_calls(&blocks);
         let defs: Vec<OpId> = blocks
             .iter()
             .flat_map(|&b| self.ssa().block(b).ops().collect::<Vec<_>>())
@@ -1681,9 +1647,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 roles.adds_const(self.ssa(), o) && op.results().len() == 1 && op.operands().len() == 1 && Some(op.operands()[0]) != fp
             })
             .collect();
-        // 不含调用的循环（同一个头的回边合并）：（头，块，唯一进入前驱）
+        // 不含调用的循环（同一个头的回边合并）：（块，唯一进入前驱）。调用之后的用处若在这种循环里，在循环前置块算一次、环里都读它
+        // （同 LLVM 环外算一次；原试验开关 REMATLOOP 转默认：quicksort 划分环每圈 `add x1, x24, #8`）
         let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
-        if self.exp.remat_off_loop || self.exp.remat_loop2 {
+        {
             let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
             for (h, l) in self.natural_loops() {
                 by_head.entry(h).or_default().extend(l);
@@ -1703,6 +1670,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             quiet.sort_by_key(|(l, _)| core::cmp::Reverse(l.len()));
         }
         for d in defs {
+            // 这个定义的"调用之后"（[`Self::after_calls_from`]，同常量重做口径）
+            let reached = self.after_calls_from(d);
             let v = self.ssa().op(d).result(0);
             let base = self.ssa().op(d).operands()[0];
             let home = self.ssa().op(d).parent_block();
@@ -1724,7 +1693,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 skip.extend(l.iter().copied());
                 let Some(p) = *pre else { continue };
-                if !self.exp.remat_loop2 && !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
+                if !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
                     continue;
                 }
                 let Some(t) = self.ssa().block(p).ops().last() else { continue };
@@ -1789,24 +1758,33 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
     }
 
-    /// 从调用走得到的块（块入口时已经过某次调用）
-    fn after_calls(&self, blocks: &[BlockId]) -> BTreeSet<BlockId> {
+    /// 定义 `d` 之后的"调用之后"：从 `d` 往后、先经过一个调用（`d` 所在块里它之后的调用，或从那里能走到的含调用的块）再走到的块。
+    /// 调用在定义之前、定义到用处之间没有调用时，用处不算调用之后（1a1a634a0 起常量重做按这个判；remat_offsets 同口径）
+    fn after_calls_from(&self, d: OpId) -> BTreeSet<BlockId> {
         let roles = self.isa.roles();
-        let mut reached: BTreeSet<BlockId> = BTreeSet::new();
-        let mut work: Vec<BlockId> = blocks.iter().copied().filter(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))).collect();
-        let mut seen: BTreeSet<BlockId> = BTreeSet::new();
+        let ssa = self.ssa();
+        let succs = |b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
+        let Some(home) = ssa.op(d).parent_block() else { return BTreeSet::new() };
+        let after_d_call = ssa.block(home).ops().skip_while(|&o| o != d).any(|o| roles.is_call(ssa, o));
+        let mut from_home: BTreeSet<BlockId> = BTreeSet::new();
+        let mut work: Vec<BlockId> = succs(home);
         while let Some(b) = work.pop() {
-            if !seen.insert(b) {
-                continue;
-            }
-            if let Some(t) = self.ssa().block(b).ops().last() {
-                for &s in self.ssa().op(t).successors() {
-                    reached.insert(s);
-                    work.push(s);
-                }
+            if from_home.insert(b) {
+                work.extend(succs(b));
             }
         }
-        reached
+        let mut starts: Vec<BlockId> = from_home.iter().copied().filter(|&b| ssa.block(b).ops().any(|o| roles.is_call(ssa, o))).collect();
+        if after_d_call {
+            starts.push(home);
+        }
+        let mut out: BTreeSet<BlockId> = BTreeSet::new();
+        let mut work: Vec<BlockId> = starts.iter().flat_map(|&c| succs(c)).collect();
+        while let Some(b) = work.pop() {
+            if out.insert(b) {
+                work.extend(succs(b));
+            }
+        }
+        out
     }
 
     /// 值 `v` 活出哪些块（单个变量的活跃分析：从各用处沿前驱往回走到定义所在的块）
