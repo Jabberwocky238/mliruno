@@ -848,6 +848,20 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Some(w) if w < 64 => self.sext(x, w),
             _ => x,
         };
+        // 基址是 `lea [b + k]`（常量偏移，可能在环外：LICM 把 `gep table, k` 提出去了）：把偏移折进这条下标 lea，
+        // `lea [b + s*x + k]`，只让 b 活着（同 LLVM CodeGenPrepare 把地址计算下沉到用处、选指令折进寻址）。
+        // crc32fast update_fast_16 的 16 张表基址原来全提到环外、16 个值跨环活着，溢出 + 环里每次重载
+        if let 1 | 2 | 4 | 8 = scale
+            && let Some(l) = self.rw.ssa().value(acc).defining::<x86::LeaRm>()
+            && let (Some(b), None, Disp::Imm(k)) = (l.base, l.index, &l.addr.disp)
+            && !l.addr.rip
+            && l.width == x86::OpWidth::W64
+            && l.dst.num.is_none()
+            && l.src1.is_none()
+        {
+            let k = *k;
+            return Some(self.v(&x86::LeaRm { base: Some(b), index: Some(x), addr: Addr { scale: scale as u8, ..at(k) }, width: x86::OpWidth::W64, dst: XV, ..Default::default() }));
+        }
         Some(match scale {
             1 | 2 | 4 | 8 => self.add_scaled(acc, x, scale as u8),
             s => {
