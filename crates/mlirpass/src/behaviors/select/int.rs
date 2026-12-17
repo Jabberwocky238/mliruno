@@ -1454,7 +1454,8 @@ fn in_masked_merge<'s, 'a: 's, E: Isel<'s, 'a>>(e: &E, op: OpId) -> bool {
     // 自己是 `and`：唯一用处是外层；自己是内层 `xor`：唯一用处是 `and`，它的唯一用处是外层
     let outer = if ssa.op(op).is::<llvm::AndOp>() { up(op) } else { up(op).and_then(up) };
     // 与外层展开同样的宽度条件，否则外层不展开、这里又跳过，链上的 op 没人转换
-    let fits = |x: OpId| e.value_width(ssa.op(x).result(0)).is_some_and(|w| w > 1 && w <= E::XLEN);
+    // 使用者可能是没有结果的 op（store 等）：先认外层是 `xor`，再取结果
+    let fits = |x: OpId| ssa.op(x).is::<llvm::XOrOp>() && ssa.op(x).results().first().is_some_and(|&r| e.value_width(r).is_some_and(|w| w > 1 && w <= E::XLEN));
     outer.filter(|&x| fits(x)).and_then(|x| masked_merge(ssa, x)).is_some_and(|(a, b, ..)| a == op || b == op)
 }
 
