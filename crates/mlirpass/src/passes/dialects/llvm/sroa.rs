@@ -78,7 +78,6 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
         for _ in 0..MAX_ROUNDS {
             retype_copies::<P>(ssa, op);
             presplit(cx, ssa, op, if self.presplit64 { 64 } else { 128 });
-            presplit_pieces(cx, ssa, op);
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
             let mut changed = false;
             for a in allocas {
@@ -317,58 +316,6 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         }
         ssa.op_mut(so).erase();
         ssa.op_mut(lo).erase();
-    }
-}
-
-/// 预拆分的后备（同 LLVM SROA presplitLoadsAndStores 的做法）：[`presplit`] 换成整段复制的条件不满足——读被几个写用、
-/// 读写不在同一块、中间有写内存——时，`i128` 及更宽（64 位的整数倍）的整数读只被整值写走（每个用处都是 `store` 它、
-/// 不当地址）、且源槽或某个目的槽上有更窄的读写时，就地拆：读在原处拆成几个 `i64` 读，每个写在原处拆成几个 `i64` 写
-/// （偏移 0、8、…）。一宽读、一宽写与逐段读、逐段写语义相同，不用证中间没有写。拆开后槽按 8 字节分区、能被提升。
-/// json serialize 环里 16 字节的局部聚合：偏移 0 写指针、8 写 i64，整个按 i128 读出写进另外两个槽（经整数中转的复制），
-/// 原来整块读跨过两个分区、槽拆不开，每圈在内存里来回写读
-fn presplit_pieces(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
-    let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
-    for lo in loads {
-        if !ssa.op(lo).exists() {
-            continue;
-        }
-        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
-        let Type::Integer { width, .. } = *ssa.interners().legacy_type(l.res) else { continue };
-        if width < 128 || width % 64 != 0 || l.volatile_ || l.ordering.is_some() {
-            continue;
-        }
-        let r = ssa.op(lo).result(0);
-        let stores: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).collect();
-        if stores.is_empty()
-            || !stores.iter().all(|&so| ssa.op(so).get::<llvm::StoreOp>().is_some_and(|st| st.value == r && st.addr != r && !st.volatile_ && st.ordering.is_none()))
-        {
-            continue;
-        }
-        let narrow = |v: ValueId| crate::alias::root_alloca(ssa, v).is_some_and(|a| has_narrower(ssa, a, width));
-        if !narrow(l.addr) && !stores.iter().any(|&so| ssa.op(so).get::<llvm::StoreOp>().is_some_and(|st| narrow(st.addr))) {
-            continue;
-        }
-        let la = align_of(&l.alignment).unwrap_or(1);
-        let addr = l.addr;
-        let n = u64::from(width / 64);
-        let mut b = Build::new(ssa, cx.dialects());
-        let parts: Vec<ValueId> = (0..n)
-            .map(|k| {
-                let p = offset(&mut b, addr, 8 * k, At::Before(lo));
-                b.value(&llvm::LoadOp { addr: p, alignment: align_attr(la.min(low_bit(8 * k).max(1))), res: mlircontext::Ty::I64, ..Default::default() }, At::Before(lo))
-            })
-            .collect();
-        for so in stores {
-            let Some(st) = b.ssa.op(so).get::<llvm::StoreOp>() else { continue };
-            let sa = align_of(&st.alignment).unwrap_or(1);
-            for (k, &v) in parts.iter().enumerate() {
-                let d = 8 * k as u64;
-                let p = offset(&mut b, st.addr, d, At::Before(so));
-                b.op(&llvm::StoreOp { value: v, addr: p, alignment: align_attr(sa.min(low_bit(d).max(1))), ..Default::default() }, At::Before(so));
-            }
-            b.ssa.op_mut(so).erase();
-        }
-        b.ssa.op_mut(lo).erase();
     }
 }
 
@@ -1264,35 +1211,6 @@ llvm.func @f(%x: i64) -> i64 {
 "#;
         let got = run(src);
         assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
-    }
-
-    /// 预拆分的后备（presplit_pieces）：i128 读被两个写用、写在不同块里（不能换成一次整段复制），源槽按 8 字节写过：
-    /// 读与两个写都拆成 i64 段，源槽、目的槽都能提升，不剩 i128 读写
-    #[test]
-    fn presplit_pieces_multi_store() {
-        let src = r#"llvm.func @f(%a: !llvm.ptr, %b: i64, %c: i1) -> i64 {
-  %n = llvm.mlir.constant(16 : i64) : i64
-  %p = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
-  %q = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
-  %r = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
-  llvm.store %a, %p {alignment = 8 : i64} : !llvm.ptr, !llvm.ptr
-  %p8 = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
-  llvm.store %b, %p8 {alignment = 8 : i64} : i64, !llvm.ptr
-  %w = llvm.load %p {alignment = 1 : i64} : !llvm.ptr -> i128
-  llvm.store %w, %q {alignment = 1 : i64} : i128, !llvm.ptr
-  llvm.cond_br %c, ^bb1, ^bb2
-^bb1:
-  llvm.store %w, %r {alignment = 1 : i64} : i128, !llvm.ptr
-  %r8 = llvm.getelementptr %r[8] : (!llvm.ptr) -> !llvm.ptr, i8
-  %y = llvm.load %r8 {alignment = 8 : i64} : !llvm.ptr -> i64
-  llvm.return %y : i64
-^bb2:
-  %z = llvm.load %q {alignment = 8 : i64} : !llvm.ptr -> i64
-  llvm.return %z : i64
-}
-"#;
-        let got = run(src);
-        assert!(!got.contains("i128"), "i128 读写都拆成 i64 段：{got}");
     }
 
     /// xxh3 的 acc：整向量读写之外按 u64 读一道——分区取 vector<2xi64>，标量读成 extractelement，槽整个提升（不剩 alloca）
