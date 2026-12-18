@@ -2,7 +2,8 @@
 
 use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use moremath::{Executor, ThreadMulti, ThreadSingle};
+use functable::Executor;
+use moremath::{ThreadMulti, ThreadSingle};
 
 fn pool() -> ThreadMulti {
     ThreadMulti::from(NonZeroUsize::new(4).unwrap())

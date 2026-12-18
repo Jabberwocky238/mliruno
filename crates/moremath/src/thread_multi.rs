@@ -17,7 +17,7 @@
 //! the caller hands each output to the callback as soon as it and every earlier one are done,
 //! helping with tasks (its own batch first) while the next one in order still runs.
 
-use crate::{Execute, Executor};
+use functable::{Execute, Executor};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;

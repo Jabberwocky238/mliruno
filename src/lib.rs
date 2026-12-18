@@ -6,4 +6,5 @@ pub use mlircontext as context;
 pub use mlirformat as format;
 pub use mlirpass as pass;
 pub use mlirtarget as target;
+pub use functable;
 pub use moremath;

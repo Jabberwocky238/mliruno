@@ -4,7 +4,7 @@
 //! - 并行：[`PassManager::nest`] 让内层管线跑在某类子 op 上；这些子 op 各自借出（`SsaCfg::lend`）成独立的 IR，
 //!   交给执行器并行处理，完成后归还（`unlend`），id 不变。被嵌套的 op 必须与外界隔离（没有 operand / result /
 //!   successor，内部不引用外部的值），同 MLIR 的 `IsolatedFromAbove`。
-//! - 执行器：入口传任意 `moremath::Executor`（`ThreadSingle` / `ThreadMulti`），库内经 `mlirformat::Exec` 以 dyn 形式传递。
+//! - 执行器：入口传任意 `functable::Executor`（moremath 的 `ThreadSingle` / `ThreadMulti`），库内经 `mlirformat::Exec` 以 dyn 形式传递。
 
 extern crate alloc;
 

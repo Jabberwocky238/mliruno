@@ -13,8 +13,6 @@ mod error;
 mod function_pointer;
 mod half;
 mod narrow;
-#[cfg(feature = "alloc")]
-mod parallel;
 mod tensorfloat;
 #[cfg(feature = "std")]
 mod thread_multi;
@@ -33,8 +31,6 @@ pub use function_pointer::FnTable;
 pub use half::f16;
 pub use moremath_macros::{bit, pack, pick};
 pub use narrow::{i4, u1, u4};
-#[cfg(feature = "alloc")]
-pub use parallel::{Execute, Executor, Split, Task};
 pub use tensorfloat::tf32;
 #[cfg(feature = "std")]
 pub use thread_multi::ThreadMulti;

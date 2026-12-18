@@ -1,7 +1,7 @@
 //! [`ThreadSingle`]: the one-thread side of [`ThreadMulti`](crate::ThreadMulti) — the same
 //! [`Executor`], every task run on the calling thread in order. `no_std`.
 
-use crate::{Execute, Executor};
+use functable::{Execute, Executor};
 use alloc::vec::Vec;
 
 /// ⭐ Runs each task on the calling thread, in task order.

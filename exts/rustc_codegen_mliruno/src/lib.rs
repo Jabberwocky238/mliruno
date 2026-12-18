@@ -58,7 +58,8 @@ use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
 
 use mliruno::format::Dialects;
-use mliruno::moremath::{Executor, ThreadMulti};
+use mliruno::functable::Executor;
+use mliruno::moremath::ThreadMulti;
 
 /// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
 struct Ongoing {

@@ -1,4 +1,4 @@
-//! 执行器的 dyn 形式：`moremath::Executor` 的方法是泛型的，不能做成 dyn；
+//! 执行器的 dyn 形式：`functable::Executor` 的方法是泛型的，不能做成 dyn；
 //! 解析、打印与 pass 都改传 [`Exec`]，任意 `Executor` 自动实现它。
 //!
 //! 并行一律经 [`split`](trait.Exec.html#method.split)（同 `Executor::split`，作用如 `thread::scope`）：
@@ -7,7 +7,7 @@
 
 use std::any::Any;
 
-use moremath::{Executor, Split};
+use functable::{Executor, Split};
 
 /// [`execute_ordered`](trait.Exec.html#method.execute_ordered) 的类型擦除任务
 type ErasedTask<'t> = Box<dyn FnOnce() -> Box<dyn Any + Send> + Send + 't>;
