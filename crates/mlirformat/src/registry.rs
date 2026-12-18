@@ -1,11 +1,11 @@
 //! op 注册表：方言（[`Dialect`]）注册 op，汇总成解析 / 打印用的 [`Dialects`]。
 //!
-//! 注册表是函数指针表（moremath 的 [`FnSet`] / [`FnSetOf`] / [`FnTable`]），不用 `dyn`：每个 op 一条 [`OpRecord`]，
+//! 注册表是函数指针表（functable 的 [`FnSet`] / [`FnSetOf`] / [`FnTable`]），不用 `dyn`：每个 op 一条 [`OpRecord`]，
 //! `Op` 的常量直接存成字段，按类型执行的代码是函数指针组 [`IrFns`]（汇编 / 机器码可选的 [`AsmFns`] / [`McFns`]），
 //! 都在编译期为类型算好（[`OpRecord::of`] 是 `const fn`）。
 //!
 //! 查找不分配、不拼字符串：
-//! - 键是 `(方言, op 名)`，完整名字在第一个 `.` 处切开再查；op 的编号（kind）就是表里的位置编号，建 op 时写进
+//! - 键是 `(方言, op 名)`，完整名字在第一个 `.` 处切开、按哈希查；op 的编号（kind）就是表里的位置编号，建 op 时写进
 //!   `Operation::kind`，打印 / 读写时按下标直接取。
 //! - 汇编：每个方言一张"助记符 → 候选 op"哈希表。
 //! - 机器码：每个方言一张按固定位分桶的判定表，一个字只比较桶内的几项。
@@ -17,7 +17,8 @@ use alloc::vec::Vec;
 use std::collections::HashMap;
 
 use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot, Traits, ValueId};
-use moremath::{FnSet, FnSetOf, FnTable};
+use functable::{FnSet, FnSetOf, FnTable, Local};
+use mlircontext::IdMap;
 use smallvec::SmallVec;
 
 use crate::dialects::x86::SdmTable;
@@ -65,7 +66,9 @@ pub struct IrFns {
     mem_access: Option<fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>>,
 }
 
-impl FnSet for IrFns {}
+impl FnSet for IrFns {
+    type Threads = Local;
+}
 
 fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError> {
     let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
@@ -120,7 +123,7 @@ fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec
 }
 
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
-    const OF: Self = Self {
+    const VTABLE: &'static Self = &Self {
         parse: ir_parse::<T>,
         // 钩子为 `None` 的不实例化包装
         print: if <T as IRPrint>::PRINT.is_some() { Some(ir_print::<T>) } else { None },
@@ -149,7 +152,9 @@ pub struct AsmFns {
     pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &AsmPrinter) -> Result<String, PrintError>,
 }
 
-impl FnSet for AsmFns {}
+impl FnSet for AsmFns {
+    type Threads = Local;
+}
 
 /// `op` 转不成结构体：IR 不合法
 fn invalid(op: &Operation<'_>) -> PrintError {
@@ -166,7 +171,7 @@ fn asm_print<T: for<'b> Op<'b> + AsmPrint>(op: &Operation<'_>, ctx: &Context, ss
 }
 
 impl<T: for<'b> Op<'b> + for<'b> AsmParse<'b> + AsmPrint> FnSetOf<T> for AsmFns {
-    const OF: Self = Self { mnemonics: <T as AsmParse<'static>>::MNEMONICS, parse: asm_parse::<T>, print: asm_print::<T> };
+    const VTABLE: &'static Self = &Self { mnemonics: <T as AsmParse<'static>>::MNEMONICS, parse: asm_parse::<T>, print: asm_print::<T> };
 }
 
 /// 机器码读写的函数指针组（实现了 [`MCParse`] / [`MCPrint`] 的 op）
@@ -180,7 +185,9 @@ pub struct McFns {
     pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &mut McOut) -> Result<(), PrintError>,
 }
 
-impl FnSet for McFns {}
+impl FnSet for McFns {
+    type Threads = Local;
+}
 
 fn mc_parse<'a, T: for<'b> Op<'b> + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError> {
     let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
@@ -192,7 +199,7 @@ fn mc_print<T: for<'b> Op<'b> + MCPrint>(op: &Operation<'_>, ctx: &Context, ssa:
 }
 
 impl<T: for<'b> Op<'b> + for<'b> MCParse<'b> + MCPrint> FnSetOf<T> for McFns {
-    const OF: Self = Self { patterns: <T as MCParse<'static>>::MATCH, parse: mc_parse::<T>, print: mc_print::<T> };
+    const VTABLE: &'static Self = &Self { patterns: <T as MCParse<'static>>::MATCH, parse: mc_parse::<T>, print: mc_print::<T> };
 }
 
 /// 注册表里的一个 op：`Op` 的常量，IR 读写的函数指针（必有），汇编 / 机器码的（可选）。只放 `&'static` 数据与函数指针
@@ -360,9 +367,7 @@ impl OpTable {
 
     /// 改已注册的 `name` 的记录（位置不变）
     fn update(&mut self, name: &'static str, f: impl FnOnce(&mut Entry)) {
-        let mut r = *self.table.get(name).unwrap_or_else(|| panic!("op `{name}` 须先 register_op 再登记汇编 / 机器码"));
-        f(&mut r);
-        self.table.insert(name, r);
+        assert!(self.table.update(name, f), "op `{name}` 须先 register_op 再登记汇编 / 机器码");
     }
 }
 
@@ -451,7 +456,7 @@ pub trait Dialect {
     where
         T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint,
     {
-        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.asm = Some(const { &<AsmFns as FnSetOf<T>>::OF }));
+        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.asm = Some(<AsmFns as FnSetOf<T>>::VTABLE));
     }
 
     /// 给已注册的 op `T` 加上机器码读写。
@@ -463,7 +468,7 @@ pub trait Dialect {
     where
         T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint,
     {
-        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.mc = Some(const { &<McFns as FnSetOf<T>>::OF }));
+        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.mc = Some(<McFns as FnSetOf<T>>::VTABLE));
     }
 
     /// 完整 op 名是否带本方言前缀；带则返回去掉前缀后的 op 名。
@@ -619,8 +624,10 @@ impl core::fmt::Debug for dyn Fixups {
 /// 解析与打印时可用的全部方言。
 #[derive(Default)]
 pub struct Dialects {
-    /// `(方言, op 名)` → 记录；位置编号即 op 的编号（kind）
-    ops: FnTable<(&'static str, &'static str), Entry>,
+    /// 记录，按编号（kind）：下标即编号
+    ops: Vec<Entry>,
+    /// `(方言, op 名)` → 编号：解析时每个 op 按名字查一次，用哈希（有序表逐层比较字符串，曾占读入的 5%）
+    index: IdMap<(&'static str, &'static str), u32>,
     /// 各方言给出的别名规则（属性文字的开头，基础名）
     aliases: Vec<(&'static str, &'static str)>,
     machines: HashMap<&'static str, Machine>,
@@ -632,7 +639,7 @@ pub struct Dialects {
 
 impl core::fmt::Debug for Dialects {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_list().entries(self.ops.iter().map(|(_, _, e)| e.ir)).finish()
+        f.debug_list().entries(self.ops.iter().map(|e| e.ir)).finish()
     }
 }
 
@@ -667,7 +674,7 @@ impl Dialects {
             machine.nop = d.mc_nop();
         }
         for (_, _, &e) in table.table.iter() {
-            let kind = self.ops.insert((e.ir.dialect, e.ir.name), e) as u32;
+            let kind = Self::insert(&mut self.ops, &mut self.index, e);
             // x86 SDM 形式的 op：助记符、判定模式在注册时解析的编码表里（常量为空）
             let sdm = table.sdm.remove(e.ir.name).map(Arc::new);
             if let Some(asm) = e.asm {
@@ -697,16 +704,26 @@ impl Dialects {
     }
 
     /// 各方言给出的别名规则（打印时照此取别名）
+    /// 登记一条记录，返回它的编号；同名的已有记录原地替换、编号不变
+    fn insert(ops: &mut Vec<Entry>, index: &mut IdMap<(&'static str, &'static str), u32>, e: Entry) -> u32 {
+        let k = *index.entry((e.ir.dialect, e.ir.name)).or_insert(ops.len() as u32);
+        match ops.get_mut(k as usize) {
+            Some(old) => *old = e,
+            None => ops.push(e),
+        }
+        k
+    }
+
     pub fn aliases(&self) -> &[(&'static str, &'static str)] {
         &self.aliases
     }
 
     /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
     pub fn declare_traits(&self, ctx: &mut Context) {
-        for (k, _, e) in self.ops.iter() {
-            ctx.declare_op(k as u32, e.ir.traits);
+        for (k, e) in (0u32..).zip(&self.ops) {
+            ctx.declare_op(k, e.ir.traits);
             // properties 只存值，名字按编号从驻留表登记的槽位表取
-            ctx.interners().declare_slots(k as u32, e.ir.slots, e.ir.segs);
+            ctx.interners().declare_slots(k, e.ir.slots, e.ir.segs);
         }
     }
 
@@ -727,18 +744,18 @@ impl Dialects {
     pub fn kind_of(&self, name: &str) -> Option<u32> {
         let (d, n) = split(name)?;
         // 键的 `'static` 借用缩短成查询名字的生命周期（协变），查找时不分配
-        let ops: &FnTable<(&str, &str), Entry> = &self.ops;
-        ops.position(&(d, n)).map(|k| k as u32)
+        let index: &IdMap<(&str, &str), u32> = &self.index;
+        index.get(&(d, n)).copied()
     }
 
     /// 注册过的全部 op（按编号）
     pub fn ops(&self) -> impl Iterator<Item = &'static OpRecord> + '_ {
-        self.ops.iter().map(|(_, _, e)| e.ir)
+        self.ops.iter().map(|e| e.ir)
     }
 
     /// 编号 `kind` 的 op（解析时已知编号，免得再按名字查一遍）
     pub fn op(&self, kind: u32) -> Option<&'static OpRecord> {
-        self.ops.at(kind as usize).map(|e| e.ir)
+        self.ops.get(kind as usize).map(|e| e.ir)
     }
 
     /// 按完整 op 名查找
@@ -821,12 +838,12 @@ impl Dialects {
 
     /// 编号 `kind` 的汇编读写
     pub fn asm(&self, kind: u32) -> Option<&'static AsmFns> {
-        self.ops.at(kind as usize)?.asm
+        self.ops.get(kind as usize)?.asm
     }
 
     /// 编号 `kind` 的机器码读写
     pub fn mc(&self, kind: u32) -> Option<&'static McFns> {
-        self.ops.at(kind as usize)?.mc
+        self.ops.get(kind as usize)?.mc
     }
 
     /// 编号 `kind` 的 x86 编码表（SDM 形式的 op；读写时设到游标 / 打印器上）

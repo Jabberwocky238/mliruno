@@ -38,10 +38,7 @@ assert_eq!(transquant!(1.0f64 + 1e-9, f64 to bf16 with TowardZero to u16), 0x3f8
 
 ## 函数指针表
 
-手写的虚表：要执行的代码在运行时按键选出（比如从文件里读到的名字），而候选全是编译期已知的类型。
-`FnSet` 是由 `fn` 指针组成的 `Copy` 结构体；`FnSetOf<T>` 为某个类型填好这一组，是关联**常量**（不用全局变量、不分配），
-通常对某个 trait 做 blanket 实现；`FnTable<K, V>`（`alloc`）按键存放、保持插入次序，每项另有稳定的位置编号。
-`V` 可以就是这组函数指针，也可以是调用方自己的记录（函数指针组加上按类型的数据）。
+已挪到 [`functable`](https://crates.io/crates/functable)（`FnSet` / `FnSetOf` / `FnTable`，另有 `#[derive(FnSet)]`、`switch!`、跳转表）；本 crate 的执行器接口本来就依赖它。
 
 ## 位与小语法
 

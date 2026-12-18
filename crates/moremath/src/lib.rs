@@ -10,7 +10,6 @@ mod cost;
 #[cfg(feature = "alloc")]
 mod dominator;
 mod error;
-mod function_pointer;
 mod half;
 mod narrow;
 mod tensorfloat;
@@ -25,9 +24,6 @@ pub use bfloat::{bf16, TowardZero};
 pub use cost::{Candidates, Cost, Quantity};
 #[cfg(feature = "alloc")]
 pub use dominator::{DomTree, Graph};
-pub use function_pointer::{FnSet, FnSetOf};
-#[cfg(feature = "alloc")]
-pub use function_pointer::FnTable;
 pub use half::f16;
 pub use moremath_macros::{bit, pack, pick};
 pub use narrow::{i4, u1, u4};
