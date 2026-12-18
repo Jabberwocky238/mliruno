@@ -9,9 +9,9 @@ license = "MIT"
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 mlircontext = "=0.4.6"
 mlirformat-macros = "=0.16.6"
-moremath = { version = "=0.2.9", features = ["alloc"] }
-functable = "=0.3.0"
+moremath = { version = "=0.2.10", features = ["alloc"] }
+functable = "=0.3.1"
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.9", features = ["std"] }
+moremath = { version = "=0.2.10", features = ["std"] }

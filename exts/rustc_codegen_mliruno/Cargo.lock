@@ -115,18 +115,18 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "functable"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3880b6c71830d7238e74cebd6a228b6290f83d67fb4bdded34ff1b419c77a8e0"
+checksum = "0c904dffad89b1c5e8fc3acdf47b45dc8de5c436f3f9ed1f169586c40a3e4762"
 dependencies = [
  "functable-macros",
 ]
 
 [[package]]
 name = "functable-macros"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e272afb3406bfe19f5a949b0fc7ac7c28781e4201d866d7f4c0585569fd83d20"
+checksum = "48b794111029d5454e2189a00b410a9bb264f847c49a88ae8668f8001cff367c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "moremath"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "functable",
  "moremath-macros",

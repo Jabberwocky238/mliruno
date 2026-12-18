@@ -8,7 +8,7 @@ license = "MIT"
 [dependencies]
 mlirformat = "=0.16.10"
 mlircontext = "=0.4.6"
-moremath = { version = "=0.2.9", features = ["alloc"] }
+moremath = { version = "=0.2.10", features = ["alloc"] }
 
 [dev-dependencies]
-moremath = { version = "=0.2.9", features = ["std"] }
+moremath = { version = "=0.2.10", features = ["std"] }
