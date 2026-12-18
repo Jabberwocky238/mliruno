@@ -37,7 +37,7 @@ path = "src/main/uno-ld.rs"
 
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
-moremath = { version = "=0.2.8", features = ["std"] }
+moremath = { version = "=0.2.9", features = ["std"] }
 mlircontext = "=0.4.6"
 mlirformat = "=0.16.10"
 mlirpass = "=0.20.11"

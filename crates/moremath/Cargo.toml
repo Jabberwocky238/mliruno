@@ -1,6 +1,6 @@
 [package]
 name = "moremath"
-version = "0.2.8"
+version = "0.2.9"
 edition = "2024"
 description = "Numbers beyond the standard library: bf16, f16, tf32, u1/u4/i4 -- bit patterns, IEEE rounding and conversions (no_std)"
 license = "MIT"
@@ -12,7 +12,7 @@ keywords = ["bf16", "f16", "tf32", "float", "bitfield"]
 moremath-macros = "=0.2.4"
 # The executor interface (`Execute` / `Executor` / `Split`) lives in functable; this crate
 # implements it (`ThreadSingle`, `ThreadMulti`).
-functable = { version = "=0.2.0", default-features = false, features = ["alloc"], optional = true }
+functable = { version = "=0.3.0", default-features = false, features = ["alloc"], optional = true }
 
 [features]
 # `ThreadSingle` (`thread_single.rs`): functable's `Executor`, every task on the calling thread.

@@ -14,7 +14,7 @@ crate-type = ["dylib"]
 
 [dependencies]
 mliruno = "=0.3.11"
-functable = "=0.2.0"
+functable = "=0.3.0"
 
 [workspace]
 
