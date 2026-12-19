@@ -42,6 +42,7 @@ mod llvm_lower;
 pub(crate) use self::llvm_lower::Ty as LlvmTy;
 pub(crate) use self::llvm_lower::{case_values, case_values_wide, normalize};
 mod instruction_select;
+pub use instruction_select::SelectAs;
 mod llvm_to_aarch64;
 mod llvm_to_x86;
 mod llvm_to_riscv;

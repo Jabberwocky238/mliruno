@@ -6,17 +6,46 @@
 //!    （[`SelectTarget::round`]）逐个 op 试规则表：其余的 op；铺满（倒着做，没人用就删）；常量（最后做，能折成立即数的
 //!    用完就没人用了，删掉）。之后删掉没人用的 `insertvalue` 链等（[`SelectTarget::dead_llvm`]），还剩 llvm op 就报错。
 //! 2. 函数头：有函数体的 `llvm.func` 换成 `func.func`，声明删掉。
+//!
+//! 下游方言里与已有 op 同义的 op（如 `calvx.s.addi` ≅ `arith.addi`）实现 [`SelectAs`]、经 [`InstructionSelect::select_as`]
+//! 登记：每个函数的规则轮次之前先原位换成同义的 op，之后完全照它选（公共的 Select 规则与目标自己的规则都算）。
+//!
 //! 3. 收尾：[`SelectTarget::join`]，[`ReconcileUnrealizedCasts`] 消掉成对的转换，再删掉结果没人用、也没有副作用的目标指令。
 
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
-use mlircontext::OpId;
+use mlircontext::{Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Exec, SsaCfg};
 
 use super::llvm_lower::header;
 use super::{ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable, VecOp};
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, Rule, RuleTable, VecOp};
+
+/// 选指令时把这个 op 当成同义的 op 来选（下游方言里与 arith 等同义的 op，如 `calvx.s.addi` ≅ `arith.addi`）。
+/// 经 [`InstructionSelect::select_as`] 登记
+pub trait SelectAs<'a>: Op<'a> {
+    /// 同义的 op：操作数、结果一一对应（个数、次序、类型都相同）
+    type As: Op<'a>;
+
+    /// 同义的 op（属性——谓词、fastmath、overflow 等——在这里换成它的写法）
+    fn select_as(&self) -> Self::As;
+}
+
+/// 把 `O` 原位换成 `O::As`（结果按位置接上）
+struct SelectAsRule<O>(PhantomData<fn() -> O>);
+
+impl<'a, O: SelectAs<'a>> Rule<'a> for SelectAsRule<O> {
+    type Root = O;
+
+    fn rewrite(&self, root: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let n = rw.create(&root.select_as(), op);
+        let results: Vec<ValueId> = rw.ssa().op(n).results().to_vec();
+        rw.replace(op, &results);
+        true
+    }
+}
 
 /// 选指令的目标：公共遍历之外的差异
 pub trait SelectTarget: Send + Sync {
@@ -85,6 +114,8 @@ pub trait SelectTarget: Send + Sync {
 /// llvm → 目标方言的选指令（目标是 `T`）
 pub struct InstructionSelect<T> {
     rules: RuleTable,
+    /// [`SelectAs`] 登记的 op：规则轮次之前原位换成同义的 op（`None`：没有登记，不过这一遍）
+    aliases: Option<RuleTable>,
     behaviors: Behaviors,
     target: T,
 }
@@ -101,7 +132,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     pub(super) fn with_rules(target: T, rules: RuleTable) -> Self {
-        Self { rules, behaviors: Behaviors::upstream(), target }
+        Self { rules, aliases: None, behaviors: Behaviors::upstream(), target }
     }
 
     pub(super) const fn target_mut(&mut self) -> &mut T {
@@ -111,6 +142,12 @@ impl<T: SelectTarget> InstructionSelect<T> {
     /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
     pub fn rules_mut(&mut self) -> &mut RuleTable {
         &mut self.rules
+    }
+
+    /// 登记 `O`：每个函数的规则轮次之前，先把 `O` 原位换成 `O::As`，之后完全照 `O::As` 选
+    pub fn select_as<O: for<'a> SelectAs<'a> + 'static>(&mut self) -> &mut Self {
+        self.aliases.get_or_insert_with(RuleTable::new).add(SelectAsRule::<O>(PhantomData));
+        self
     }
 }
 
@@ -174,6 +211,14 @@ impl<T: SelectTarget> InstructionSelect<T> {
     fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
         if !self.target.prologue(pass, cx, ssa, f, &self.behaviors)? {
             return Ok(());
+        }
+        if let Some(aliases) = &self.aliases {
+            for o in Split::ops_within(ssa, f, &[]) {
+                if ssa.op(o).exists() {
+                    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+                    aliases.apply(o, &mut rw);
+                }
+            }
         }
         apply_rounds(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| self.target.round(ssa, o));
         loop {
