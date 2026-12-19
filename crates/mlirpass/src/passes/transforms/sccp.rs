@@ -41,6 +41,11 @@ impl Sccp {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// 行为表：外部方言在这里登记折叠、跳转、region 分支，sccp 才看得懂它们的 op
+    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
+        &mut self.behaviors
+    }
 }
 
 impl Pass for Sccp {

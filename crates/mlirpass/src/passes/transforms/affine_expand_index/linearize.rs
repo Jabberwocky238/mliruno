@@ -53,5 +53,5 @@ fn invariant_loops(ssa: &SsaCfg<'_>, user: OpId, v: ValueId) -> usize {
     // `v` 所在位置的祖先 op
     let owner = ssa.value(v).block().and_then(|b| ssa.block(b).parent_op());
     let inside = |l: OpId| owner.is_some_and(|o| o == l || ssa.op(o).ancestors().any(|a| a == l));
-    ssa.op(user).ancestors().filter(|&l| !LoopInvariantCodeMotion::loop_regions(ssa, l).is_empty()).take_while(|&l| !inside(l)).count()
+    ssa.op(user).ancestors().filter(|&l| !LoopInvariantCodeMotion::upstream_loop_regions(ssa, l).is_empty()).take_while(|&l| !inside(l)).count()
 }

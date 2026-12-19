@@ -30,8 +30,23 @@ impl Default for LoopInvariantCodeMotion {
 }
 
 impl LoopInvariantCodeMotion {
-    /// 循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
-    pub(super) fn loop_regions(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
+    /// 循环 op 的循环 region：上游实现 `LoopLikeOpInterface` 的 op 按 [`upstream_loop_regions`](Self::upstream_loop_regions)；
+    /// 其余登记了 region 分支行为的 op，能绕回自身的 region 都算（外部方言的循环由此认出）
+    fn loop_regions(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
+        let named = Self::upstream_loop_regions(ssa, op);
+        if !named.is_empty() {
+            return named;
+        }
+        let table = self.behaviors.region();
+        if !table.is_branch_op(ssa, op) {
+            return Vec::new();
+        }
+        let regions = ssa.op(op).regions();
+        (0..regions.len()).filter(|&i| table.region_reaches(ssa, op, i, i)).map(|i| regions[i]).collect()
+    }
+
+    /// 上游循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
+    pub(super) fn upstream_loop_regions(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
         let regions = ssa.op(op).regions();
         match &**ssa.op(op).data().name() {
             "scf.for" | "scf.forall" | "scf.parallel" | "affine.for" | "affine.parallel" => regions.iter().take(1).copied().collect(),
@@ -43,6 +58,11 @@ impl LoopInvariantCodeMotion {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// 行为表：外部方言在这里登记 region 分支（认循环）、折叠等
+    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
+        &mut self.behaviors
+    }
 }
 
 impl Pass for LoopInvariantCodeMotion {
@@ -53,7 +73,7 @@ impl Pass for LoopInvariantCodeMotion {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let mut loops = Vec::new();
-        post_order_loops(ssa, op, &mut loops);
+        self.post_order_loops(ssa, op, &mut loops);
         for l in loops {
             if ssa.op(l).exists() {
                 self.hoist(ctx, cx.dialects(), ssa, l);
@@ -63,17 +83,19 @@ impl Pass for LoopInvariantCodeMotion {
     }
 }
 
-/// `op` 之下（含自身）的循环，后序：内层先于外层
-fn post_order_loops(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) {
-    for &r in ssa.op(op).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                post_order_loops(ssa, c, out);
+impl LoopInvariantCodeMotion {
+    /// `op` 之下（含自身）的循环，后序：内层先于外层
+    fn post_order_loops(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) {
+        for &r in ssa.op(op).regions() {
+            for &b in ssa.region(r).blocks() {
+                for c in ssa.block(b).ops() {
+                    self.post_order_loops(ssa, c, out);
+                }
             }
         }
-    }
-    if !LoopInvariantCodeMotion::loop_regions(ssa, op).is_empty() {
-        out.push(op);
+        if !self.loop_regions(ssa, op).is_empty() {
+            out.push(op);
+        }
     }
 }
 
@@ -106,7 +128,7 @@ fn region_of(ssa: &SsaCfg<'_>, op: OpId) -> Option<RegionId> {
 impl LoopInvariantCodeMotion {
     /// 上游 `moveLoopInvariantCode(LoopLikeOpInterface)`
     fn hoist(&self, ctx: &Context, dialects: &mlirformat::Dialects, ssa: &mut SsaCfg<'_>, l: OpId) {
-        for r in Self::loop_regions(ssa, l) {
+        for r in self.loop_regions(ssa, l) {
             let mut work: VecDeque<OpId> = VecDeque::new();
             for &b in ssa.region(r).blocks() {
                 work.extend(ssa.block(b).ops());

@@ -38,7 +38,7 @@ const WIDENING_BUDGET: u32 = 128;
 
 /// 整数的取值范围：无符号与有符号的上下界（都是闭区间）
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ConstantIntRanges {
+pub struct ConstantIntRanges {
     pub(crate) umin: ApInt,
     pub(crate) umax: ApInt,
     pub(crate) smin: ApInt,
@@ -78,8 +78,28 @@ fn low_bits(width: u32, n: u32) -> ApInt {
 }
 
 impl ConstantIntRanges {
+    /// 无符号下界
+    pub fn umin(&self) -> ApInt {
+        self.umin
+    }
+
+    /// 无符号上界
+    pub fn umax(&self) -> ApInt {
+        self.umax
+    }
+
+    /// 有符号下界
+    pub fn smin(&self) -> ApInt {
+        self.smin
+    }
+
+    /// 有符号上界
+    pub fn smax(&self) -> ApInt {
+        self.smax
+    }
+
     /// 类型的存储位宽：整数的位宽，`index` 64 位，向量 / 张量看元素；别的类型 0（不推导）
-    pub(crate) fn storage_width(ty: &Type<'_>) -> u32 {
+    pub fn storage_width(ty: &Type<'_>) -> u32 {
         match ty.element_type() {
             Type::Index => INDEX_MAX_WIDTH,
             Type::Integer { width, .. } => *width,
@@ -87,12 +107,12 @@ impl ConstantIntRanges {
         }
     }
 
-    pub(crate) fn width(&self) -> u32 {
+    pub fn width(&self) -> u32 {
         self.umin.width
     }
 
     /// 由有符号上下界给出（无符号界在跨越符号时取整个范围）
-    pub(crate) fn from_signed(smin: ApInt, smax: ApInt) -> Self {
+    pub fn from_signed(smin: ApInt, smax: ApInt) -> Self {
         let w = smin.width;
         let (umin, umax) = if smin.is_negative() == smax.is_negative() {
             (if ult(smin, smax) { smin } else { smax }, if ugt(smin, smax) { smin } else { smax })
@@ -103,7 +123,7 @@ impl ConstantIntRanges {
     }
 
     /// 由无符号上下界给出
-    pub(crate) fn from_unsigned(umin: ApInt, umax: ApInt) -> Self {
+    pub fn from_unsigned(umin: ApInt, umax: ApInt) -> Self {
         let w = umin.width;
         let (smin, smax) = if umin.is_negative() == umax.is_negative() {
             (if slt(umin, umax) { umin } else { umax }, if sgt(umin, umax) { umin } else { umax })
@@ -113,21 +133,21 @@ impl ConstantIntRanges {
         Self { umin, umax, smin, smax }
     }
 
-    pub(crate) fn range(min: ApInt, max: ApInt, signed: bool) -> Self {
+    pub fn range(min: ApInt, max: ApInt, signed: bool) -> Self {
         if signed { Self::from_signed(min, max) } else { Self::from_unsigned(min, max) }
     }
 
-    pub(crate) fn constant(v: ApInt) -> Self {
+    pub fn constant(v: ApInt) -> Self {
         Self { umin: v, umax: v, smin: v, smax: v }
     }
 
     /// 整个 `width` 位的范围
-    pub(crate) fn max_range(width: u32) -> Self {
+    pub fn max_range(width: u32) -> Self {
         Self::from_unsigned(ApInt::zero(width), ApInt::all_ones(width))
     }
 
     /// 并（上游 `rangeUnion`）
-    pub(crate) fn union(&self, o: &Self) -> Self {
+    pub fn union(&self, o: &Self) -> Self {
         Self {
             umin: if ult(self.umin, o.umin) { self.umin } else { o.umin },
             umax: if ugt(self.umax, o.umax) { self.umax } else { o.umax },
@@ -137,7 +157,7 @@ impl ConstantIntRanges {
     }
 
     /// 交
-    pub(crate) fn intersection(&self, o: &Self) -> Self {
+    pub fn intersection(&self, o: &Self) -> Self {
         Self {
             umin: if ugt(self.umin, o.umin) { self.umin } else { o.umin },
             umax: if ult(self.umax, o.umax) { self.umax } else { o.umax },
@@ -147,7 +167,7 @@ impl ConstantIntRanges {
     }
 
     /// 只有一个值时给出它
-    pub(crate) fn constant_value(&self) -> Option<ApInt> {
+    pub fn constant_value(&self) -> Option<ApInt> {
         if self.umin == self.umax {
             return Some(self.umin);
         }
@@ -155,25 +175,25 @@ impl ConstantIntRanges {
     }
 
     /// 有符号下界不为负
-    pub(crate) fn is_known_nonneg(&self) -> bool {
+    pub fn is_known_nonneg(&self) -> bool {
         !self.smin.is_negative()
     }
 
     /// 无符号界零扩展、有符号界符号扩展（上游 `extRange`）
-    pub(crate) fn ext(&self, w: u32) -> Self {
+    pub fn ext(&self, w: u32) -> Self {
         Self { umin: self.umin.zext(w), umax: self.umax.zext(w), smin: self.smin.sext(w), smax: self.smax.sext(w) }
     }
 
-    pub(crate) fn ext_ui(&self, w: u32) -> Self {
+    pub fn ext_ui(&self, w: u32) -> Self {
         Self::from_unsigned(self.umin.zext(w), self.umax.zext(w))
     }
 
-    pub(crate) fn ext_si(&self, w: u32) -> Self {
+    pub fn ext_si(&self, w: u32) -> Self {
         Self::from_signed(self.smin.sext(w), self.smax.sext(w))
     }
 
     /// 截断（上游 `truncRange`）
-    pub(crate) fn trunc(&self, w: u32) -> Self {
+    pub fn trunc(&self, w: u32) -> Self {
         let roll = self.umin.lshr(w) != self.umax.lshr(w);
         let (umin, umax) = if roll { (ApInt::zero(w), ApInt::all_ones(w)) } else { (self.umin.trunc(w), self.umax.trunc(w)) };
         let lo = self.smin.ashr(w - 1);
@@ -185,7 +205,7 @@ impl ConstantIntRanges {
 }
 
 /// 行为"整数范围"：按具体 op 实现（上游 `InferIntRangeInterface::inferResultRangesFromOptional`）
-pub(crate) trait InferIntRange<'a>: Op<'a> {
+pub trait InferIntRange<'a>: Op<'a> {
     /// 由操作数的范围（`None` 为还不知道，或不是整数）推出各结果的范围（`None` 为不给）
     fn infer(&self, ssa: &SsaCfg<'a>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>>;
 }
@@ -215,13 +235,18 @@ impl<T: for<'a> InferIntRange<'a> + 'static> Entry<T> for dyn Handler {
 
 /// "整数范围"的注册表
 #[derive(Default)]
-pub(crate) struct IntRangeTable {
+pub struct IntRangeTable {
     table: Table<dyn Handler>,
 }
 
 impl IntRangeTable {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// 登记了上游方言实现的表
-    pub(crate) fn upstream() -> Self {
+    pub fn upstream() -> Self {
         let mut t = Self::default();
         arith::register(&mut t.table);
         index::register(&mut t.table);
@@ -231,6 +256,12 @@ impl IntRangeTable {
         t
     }
 
+    /// 登记 op `T` 的推导（同名的旧登记被替换）
+    pub fn add<T: for<'a> InferIntRange<'a> + 'static>(&mut self) -> &mut Self {
+        self.table.add::<T>();
+        self
+    }
+
     fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
         self.table.handler(ssa, op)?.infer(ssa, op, args)
     }
@@ -238,7 +269,7 @@ impl IntRangeTable {
 
 /// 各值的范围（上游 `IntegerRangeAnalysis` 的结果）
 #[derive(Default)]
-pub(crate) struct IntRanges {
+pub struct IntRanges {
     map: IdMap<ValueId, ConstantIntRanges>,
 }
 
@@ -250,14 +281,14 @@ impl IntRanges {
     }
 
     /// 同 [`analyze`](Self::analyze)，块只在 `live` 里（可达性另算好时）才算活
-    pub(crate) fn solve(b: &Behaviors, t: &IntRangeTable, ssa: &SsaCfg<'_>, root: OpId, live: Option<&IdSet<mlircontext::BlockId>>) -> Self {
+    pub fn solve(b: &Behaviors, t: &IntRangeTable, ssa: &SsaCfg<'_>, root: OpId, live: Option<&IdSet<mlircontext::BlockId>>) -> Self {
         let mut s = Solver { b, t, ssa, filter: live, lat: IdMap::default(), live: IdSet::default(), work: VecDeque::new(), queued: IdSet::default() };
         s.run(root);
         Self { map: s.lat.into_iter().map(|(v, l)| (v, l.r)).collect() }
     }
 
     /// 值的范围；还不知道（没走到、不是整数）时 `None`
-    pub(crate) fn get(&self, v: ValueId) -> Option<&ConstantIntRanges> {
+    pub fn get(&self, v: ValueId) -> Option<&ConstantIntRanges> {
         self.map.get(&v)
     }
 
