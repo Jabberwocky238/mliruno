@@ -4,11 +4,11 @@ use mlircontext::{AffineBin, AffineExpr};
 use proc_macro2::TokenStream;
 use quote::quote;
 
-pub fn tokens(e: &AffineExpr) -> TokenStream {
+pub fn tokens(root: &TokenStream, e: &AffineExpr) -> TokenStream {
     match e {
-        AffineExpr::Dim(d) => quote!(::mlirformat::AffineExpr::Dim(#d)),
-        AffineExpr::Sym(s) => quote!(::mlirformat::AffineExpr::Sym(#s)),
-        AffineExpr::Const(c) => quote!(::mlirformat::AffineExpr::Const(#c)),
+        AffineExpr::Dim(d) => quote!(#root::AffineExpr::Dim(#d)),
+        AffineExpr::Sym(s) => quote!(#root::AffineExpr::Sym(#s)),
+        AffineExpr::Const(c) => quote!(#root::AffineExpr::Const(#c)),
         AffineExpr::Bin(k, l, r) => {
             let k = match k {
                 AffineBin::Add => quote!(Add),
@@ -17,8 +17,8 @@ pub fn tokens(e: &AffineExpr) -> TokenStream {
                 AffineBin::FloorDiv => quote!(FloorDiv),
                 AffineBin::CeilDiv => quote!(CeilDiv),
             };
-            let (l, r) = (tokens(l), tokens(r));
-            quote!(::mlirformat::AffineExpr::Bin(::mlirformat::AffineBin::#k, ::std::boxed::Box::new(#l), ::std::boxed::Box::new(#r)))
+            let (l, r) = (tokens(root, l), tokens(root, r));
+            quote!(#root::AffineExpr::Bin(#root::AffineBin::#k, ::std::boxed::Box::new(#l), ::std::boxed::Box::new(#r)))
         }
     }
 }

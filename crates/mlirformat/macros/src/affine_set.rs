@@ -9,14 +9,15 @@ use syn::{Error, LitStr};
 use crate::affine_expr::tokens;
 
 pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
+    let root = &crate::root::root();
     let lit: LitStr = syn::parse2(input)?;
     let s = AffineSet::parse(&lit.value()).ok_or_else(|| Error::new(lit.span(), format!("不是合法的 affine set：`{}`", lit.value())))?;
     let (dims, syms) = (s.dims, s.syms);
     let constraints = s.constraints.iter().map(|(e, eq)| {
-        let e = tokens(e);
+        let e = tokens(root, e);
         quote!((#e, #eq))
     });
-    Ok(quote!(::mlirformat::AffineSet { dims: #dims, syms: #syms, constraints: ::std::vec![#(#constraints),*] }))
+    Ok(quote!(#root::AffineSet { dims: #dims, syms: #syms, constraints: ::std::vec![#(#constraints),*] }))
 }
 
 #[cfg(test)]

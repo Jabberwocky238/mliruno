@@ -95,6 +95,7 @@ fn vocab_in(ts: TokenStream, out: &mut Vec<Ident>) {
 /// 校验函数体；`items` 是 traits(..) 里的项，按写的次序
 /// 没有约束项时为 `None`（不生成 `__ir_verify`，`IRVerify::VERIFY` 取缺省的 `None`）
 pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
+    let root = &s.root;
     let operands: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
     let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. }) && !f.reg).collect();
     let constraint_items: Vec<(&Ident, Option<&AngleBracketedGenericArguments>, &Vec<Ident>)> =
@@ -119,14 +120,14 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
         vocab_in(quote!(#c #g), &mut vocab);
     }
     if !vocab.is_empty() {
-        stmts.push(quote!(#[allow(unused_imports)] use ::mlirformat::{#(#vocab),*};));
+        stmts.push(quote!(#[allow(unused_imports)] use #root::{#(#vocab),*};));
     }
     // 同 ODS：先查属性（按写的次序），报错用 ODS 里的名字
     for (c, g, fields) in &attr_items {
         let ty = constraint_ty(c, *g);
         for id in *fields {
             let name = s.by_ident(id).map_or_else(|| id.to_string(), |f| f.name.clone());
-            stmts.push(quote!(<#ty as ::mlirformat::AttrConstraint>::check(#name, &self.#id)?;));
+            stmts.push(quote!(<#ty as #root::AttrConstraint>::check(#name, &self.#id)?;));
         }
     }
     // 再按次序查全部操作数、再查全部结果的类型，下标按平铺的位置数
@@ -137,7 +138,7 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
             let cs: Vec<TokenStream> = type_items.iter().filter(|(_, _, fs)| fs.contains(id)).map(|(c, g, _)| constraint_ty(c, *g)).collect();
             let variadic = f.arity == Arity::Variadic;
             let operand = what == "operand";
-            let checks = |t: TokenStream| quote!(#(<#cs as ::mlirformat::TypeConstraint>::check(#what, __i, #variadic, #t)?;)*);
+            let checks = |t: TokenStream| quote!(#(<#cs as #root::TypeConstraint>::check(#what, __i, #variadic, #t)?;)*);
             each.push(match f.arity {
                 Arity::One => {
                     let c = checks(if operand { quote!(ssa.value(self.#id).ty()) } else { f.type_ref(quote!(self.#id)) });
@@ -176,16 +177,16 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
                 let variant = format_ident!("{}", TYPE_MATCHES.iter().find(|(t, _)| c == t).map_or("Type", |(_, v)| *v));
                 let names = m.iter().map(|x| s.by_ident(x).map_or_else(|| x.to_string(), |f| f.name.clone())).collect::<Vec<_>>().join(", ");
                 let Some(tys) = m.iter().map(one_ty).collect::<Option<Vec<_>>>() else { continue };
-                stmts.push(quote!(::mlirformat::TypeMatch::#variant.check(#names, &[#(#tys),*])?;));
+                stmts.push(quote!(#root::TypeMatch::#variant.check(#names, &[#(#tys),*])?;));
             }
             Some(m) if c == "TypesMatchWith" => {
                 let Some(g) = g else { return Err(Error::new(c.span(), "TypesMatchWith<X>(from, to)：X 实现 mlirformat::TypesMatchWith")) };
                 let x = &g.args;
                 let [from, to] = &m[..] else { return Err(Error::new(c.span(), "TypesMatchWith<X>(from, to) 要两个字段")) };
                 let (Some(from), Some(to)) = (one_ty(from), one_ty(to)) else { continue };
-                stmts.push(quote!(<#x as ::mlirformat::TypesMatchWith>::check(#from, #to)?;));
+                stmts.push(quote!(<#x as #root::TypesMatchWith>::check(#from, #to)?;));
             }
-            Some(ops) if c == "HasParent" || c == "ParentOneOf" => stmts.push(has_parent(ops)),
+            Some(ops) if c == "HasParent" || c == "ParentOneOf" => stmts.push(has_parent(root, ops)),
             // 访存事实（见 `mem_access.rs`），不是约束
             Some(_) if super::mem_access::NAMES.iter().any(|n| c == n) => {}
             Some(fields) => {
@@ -202,19 +203,19 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
                         _ => quote!(&self.#id),
                     })
                     .collect();
-                stmts.push(quote!(<#c as ::mlirformat::Constraint<_>>::check(ctx, ssa, op, (#(#args,)*)).map_err(::core::convert::Into::<::mlirformat::VerifyMsg>::into)?;));
+                stmts.push(quote!(<#c as #root::Constraint<_>>::check(ctx, ssa, op, (#(#args,)*)).map_err(::core::convert::Into::<#root::VerifyMsg>::into)?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {
                 let no_terminator = items.iter().any(|(t, _, a)| a.is_none() && t == "NoTerminator");
                 stmts.push(regions(s, &c.to_string(), no_terminator));
             }
             None if UNIT_CONSTRAINTS.iter().any(|t| c == t) => {
-                stmts.push(quote!(<::mlirformat::#c as ::mlirformat::Constraint<()>>::check(ctx, ssa, op, ())?;));
+                stmts.push(quote!(<#root::#c as #root::Constraint<()>>::check(ctx, ssa, op, ())?;));
             }
             None => {
                 let Some((_, m)) = TRAIT_CHECKS.iter().find(|(t, _)| c == t) else { continue };
                 if !types_built {
-                    stmts.push(op_types(&operands, &results));
+                    stmts.push(op_types(root, &operands, &results));
                     types_built = true;
                 }
                 let m = format_ident!("{m}");
@@ -234,6 +235,7 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
 /// `ir_props` 的函数体：先逐个 property 转成字段类型（上游 property 转换），再查各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序。
 /// 没有 property 也没有属性约束项时为 `None`（不生成 `__ir_props`，`IRVerify::PROPS` 取缺省的 `None`）
 pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
+    let root = &s.root;
     let is_prop = |id: &Ident| s.by_ident(id).is_some_and(|f| matches!(f.role, Role::Prop { .. }));
     let mut vocab = Vec::new();
     let mut stmts = Vec::new();
@@ -245,17 +247,17 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
         vocab_in(ty.clone(), &mut vocab);
         for id in fields {
             let name = s.by_ident(id).map_or_else(|| id.to_string(), |f| f.name.clone());
-            stmts.push(quote!(<#ty as ::mlirformat::AttrConstraint>::check_kind(#name, &__t.#id)?;));
+            stmts.push(quote!(<#ty as #root::AttrConstraint>::check_kind(#name, &__t.#id)?;));
         }
     }
-    let uses = if vocab.is_empty() { quote!() } else { quote!(#[allow(unused_imports)] use ::mlirformat::{#(#vocab),*};) };
+    let uses = if vocab.is_empty() { quote!() } else { quote!(#[allow(unused_imports)] use #root::{#(#vocab),*};) };
     // 各 property 先转成字段的类型（上游 setPropertiesFromAttr）：只看 `<{..}>` 里写了的
     let convs: Vec<TokenStream> = s.props().map(|f| {
-        let (ty, sp) = (&f.ty, super::spec(f));
+        let (ty, sp) = (&f.ty, super::spec(root, f));
         let Role::Prop { name, .. } = &f.role else { unreachable!() };
         quote! {
-            if let ::core::option::Option::Some(__a) = op.prop(itn, #name).filter(|a| !::core::matches!(a, ::mlirformat::Attribute::Unit)) {
-                if <#ty as ::mlirformat::PropValue>::from_attr(::core::option::Option::Some(__a), &#sp).is_err() {
+            if let ::core::option::Option::Some(__a) = op.prop(itn, #name).filter(|a| !::core::matches!(a, #root::Attribute::Unit)) {
+                if <#ty as #root::PropValue>::from_attr(::core::option::Option::Some(__a), &#sp).is_err() {
                     return ::core::result::Result::Err(::std::format!("Invalid attribute `{}` in property conversion: {}", #name, __a));
                 }
             }
@@ -268,7 +270,7 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
         quote!()
     } else {
         quote! {
-            let ::core::result::Result::Ok(__t) = <Self as ::mlirformat::Op<'_>>::from_op(op, itn) else {
+            let ::core::result::Result::Ok(__t) = <Self as #root::Op<'_>>::from_op(op, itn) else {
                 return ::core::result::Result::Ok(());
             };
             #(#stmts)*
@@ -283,8 +285,8 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
 }
 
 /// `HasParent(A, B, ..)`：父 op 是这几种 op 之一（参数是 op 类型，不是字段）；报错同上游
-fn has_parent(ops: &[Ident]) -> TokenStream {
-    let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as ::mlirformat::Op<'_>>::DIALECT, <#t as ::mlirformat::Op<'_>>::NAME));
+fn has_parent(root: &TokenStream, ops: &[Ident]) -> TokenStream {
+    let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as #root::Op<'_>>::DIALECT, <#t as #root::Op<'_>>::NAME));
     let msg = if let [one] = ops {
         let n = name(one);
         quote!(::std::format!("expects parent op '{}'", #n))
@@ -294,7 +296,7 @@ fn has_parent(ops: &[Ident]) -> TokenStream {
     };
     quote! {
         if !ssa.op(op).parent_op().is_some_and(|__p| #(ssa.op(__p).is::<#ops>())||*) {
-            return ::core::result::Result::Err(::mlirformat::VerifyMsg::from(#msg));
+            return ::core::result::Result::Err(#root::VerifyMsg::from(#msg));
         }
     }
 }
@@ -302,6 +304,7 @@ fn has_parent(ops: &[Ident]) -> TokenStream {
 /// 对每个 region（按字段次序编号）的检查：`SingleBlock` 至多一个块、块非空（`NoTerminator` 时可空），
 /// `NoRegionArguments` 入口块没有参数；报错同上游
 fn regions(s: &Schema, trait_: &str, no_terminator: bool) -> TokenStream {
+    let root = &s.root;
     let check = match trait_ {
         "SingleBlock" => {
             let empty = if no_terminator {
@@ -309,21 +312,21 @@ fn regions(s: &Schema, trait_: &str, no_terminator: bool) -> TokenStream {
             } else {
                 quote! {
                     if __blocks.first().is_some_and(|b| ssa.block(*b).first_op().is_none()) {
-                        return ::core::result::Result::Err(::mlirformat::VerifyMsg::from("expects a non-empty block"));
+                        return ::core::result::Result::Err(#root::VerifyMsg::from("expects a non-empty block"));
                     }
                 }
             };
             quote! {
                 let __blocks = ssa.region(__r).blocks();
                 if __blocks.len() > 1 {
-                    return ::core::result::Result::Err(::mlirformat::VerifyMsg::from(::std::format!("expects region #{} to have 0 or 1 blocks", __k)));
+                    return ::core::result::Result::Err(#root::VerifyMsg::from(::std::format!("expects region #{} to have 0 or 1 blocks", __k)));
                 }
                 #empty
             }
         }
         _ => quote! {
             if ssa.region(__r).blocks().first().is_some_and(|b| !ssa.block(*b).args().is_empty()) {
-                return ::core::result::Result::Err(::mlirformat::VerifyMsg::from(::std::format!("region #{} should have no arguments", __k)));
+                return ::core::result::Result::Err(#root::VerifyMsg::from(::std::format!("region #{} should have no arguments", __k)));
             }
         },
     };
@@ -345,7 +348,7 @@ fn regions(s: &Schema, trait_: &str, no_terminator: bool) -> TokenStream {
 }
 
 /// 建 `__types`：全部操作数与（非寄存器的）结果的类型，按位置平铺
-fn op_types(operands: &[&Field], results: &[&Field]) -> TokenStream {
+fn op_types(root: &TokenStream, operands: &[&Field], results: &[&Field]) -> TokenStream {
     let push_operand = operands.iter().map(|f| {
         let i = &f.ident;
         match f.arity {
@@ -366,7 +369,7 @@ fn op_types(operands: &[&Field], results: &[&Field]) -> TokenStream {
         }
     });
     quote! {
-        let mut __types = ::mlirformat::OpTypes { operands: ::std::vec::Vec::new(), results: ::std::vec::Vec::new() };
+        let mut __types = #root::OpTypes { operands: ::std::vec::Vec::new(), results: ::std::vec::Vec::new() };
         #(#push_operand)*
         #(#push_result)*
     }

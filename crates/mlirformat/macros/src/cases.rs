@@ -9,6 +9,7 @@ use quote::quote;
 use syn::{Data, DeriveInput, Error, Expr, ExprLit, Fields, Lit, Meta};
 
 pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
+    let root = &crate::root::root();
     let input: DeriveInput = syn::parse2(item)?;
     let Data::Enum(e) = &input.data else { return Err(Error::new_spanned(&input, "`Cases` 只用于枚举")) };
     let name = &input.ident;
@@ -69,7 +70,7 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
-        impl ::mlirformat::Cases for #name {
+        impl #root::Cases for #name {
             const CASES: &'static [(&'static str, i64)] = &[#((#words, #values)),*];
             const DIALECT: ::core::option::Option<&'static str> = #dialect;
             const INT: ::core::option::Option<&'static str> = #int;

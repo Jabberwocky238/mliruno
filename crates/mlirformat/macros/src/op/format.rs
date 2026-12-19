@@ -357,6 +357,7 @@ fn whole(elems: &mut [Elem], s: &Schema) {
 }
 
 pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
+    let root = &s.root;
     let err = |m: String| Error::new(lit.span(), format!("{}: {m}", s.op));
     let mut elems = parse(&lit.value()).map_err(err)?;
     whole(&mut elems, s);
@@ -374,8 +375,8 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     let prop_init: Vec<TokenStream> = s
         .props()
         .map(|f| {
-            let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
-            quote!(__op.#id = <#ty as ::mlirformat::PropValue>::absent(&#sp);)
+            let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
+            quote!(__op.#id = <#ty as #root::PropValue>::absent(&#sp);)
         })
         .collect();
     let typed = g.typed();
@@ -392,23 +393,23 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .collect();
     let names_fn = if s.has_names {
         quote! {
-            const RESULT_NAMES: ::core::option::Option<::mlirformat::ResultNamesFn<Self>> = ::core::option::Option::Some(Self::__result_names);
+            const RESULT_NAMES: ::core::option::Option<#root::ResultNamesFn<Self>> = ::core::option::Option::Some(Self::__result_names);
         }
     } else {
         quote!()
     };
     let custom_fn = match &s.generic_when {
         Some(f) => quote! {
-            fn custom(&self, ssa: &::mlirformat::SsaCfg<'_>) -> bool {
+            fn custom(&self, ssa: &#root::SsaCfg<'_>) -> bool {
                 !#f(self, ssa)
             }
         },
         None => quote!(),
     };
     Ok(quote! {
-        impl<'a> ::mlirformat::IRParse<'a> for #ident {
+        impl<'a> #root::IRParse<'a> for #ident {
             #[allow(unused_variables, unused_mut)]
-            fn ir_parse(ctx: &::mlirformat::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+            fn ir_parse(ctx: &#root::Context, ssa: &mut #root::SsaCfg<'a>, p: &mut #root::Cursor<'_, 'a>) -> ::core::result::Result<Self, #root::ParseError> {
                 let mut __op = <Self as ::core::default::Default>::default();
                 #(#virt_init)*
                 #(#prop_init)*
@@ -419,9 +420,9 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             }
         }
 
-        impl ::mlirformat::IRPrint for #ident {
+        impl #root::IRPrint for #ident {
             #[allow(unused_variables, unused_mut)]
-            fn ir_print(&self, ctx: &::mlirformat::Context, ssa: &::mlirformat::SsaCfg<'_>, p: &::mlirformat::Printer<'_>) -> ::std::string::String {
+            fn ir_print(&self, ctx: &#root::Context, ssa: &#root::SsaCfg<'_>, p: &#root::Printer<'_>) -> ::std::string::String {
                 let mut out = ::std::string::String::new();
                 #print_body
                 out
@@ -493,16 +494,17 @@ impl Gen<'_> {
 
     /// 属性字典里一项按名字落到属性字段（attr-dict 与 prop-dict 共用）
     fn prop_arms(&self) -> Vec<TokenStream> {
+        let root = &self.s.root;
         self.s
             .props()
             .map(|f| {
-                let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                 let Role::Prop { name, .. } = &f.role else { unreachable!() };
                 quote! {
                     #name => {
-                        let v = __a.value.clone().unwrap_or(::mlirformat::Attribute::Unit);
-                        __op.#id = <#ty as ::mlirformat::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
-                            .map_err(|()| ::mlirformat::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
+                        let v = __a.value.clone().unwrap_or(#root::Attribute::Unit);
+                        __op.#id = <#ty as #root::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
+                            .map_err(|()| #root::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
                     }
                 }
             })
@@ -511,16 +513,17 @@ impl Gen<'_> {
 
     /// 格式里没写到、且不是缺省值的属性字段，推进 `__all`
     fn extra_props(&self) -> Vec<TokenStream> {
+        let root = &self.s.root;
         self.s
             .props()
             .filter(|f| !self.mentioned.contains(&f.name))
             .map(|f| {
-                let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                 quote! {
-                    if <#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp)
-                        && let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp)
+                    if <#ty as #root::PropValue>::present(&self.#id, &#sp)
+                        && let ::core::option::Option::Some(a) = <#ty as #root::PropValue>::to_attr(&self.#id, &#sp)
                     {
-                        __all.push(::mlirformat::NamedAttr::of(#sp.name, a));
+                        __all.push(#root::NamedAttr::of(#sp.name, a));
                     }
                 }
             })
@@ -551,6 +554,7 @@ impl Gen<'_> {
     }
 
     fn parse_elem(&self, e: &Elem, next: Option<&Elem>) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         Ok(match e {
             Elem::Lit(l) if l.trim().is_empty() || l == "\\n" => quote!(),
             Elem::Lit(l) => quote!(p.expect_lit(#l)?;),
@@ -559,7 +563,7 @@ impl Gen<'_> {
             // 全部 operand：整列读完再按各字段的个数分（可变组平分）
             Elem::Operands(ns) => {
                 let fs: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
-                let arities = fs.iter().map(|f| f.arity.tokens());
+                let arities = fs.iter().map(|f| f.arity.tokens(root));
                 let assigns = fs.iter().enumerate().map(|(k, f)| {
                     let id = &f.ident;
                     match f.arity {
@@ -570,7 +574,7 @@ impl Gen<'_> {
                 });
                 quote! {
                     let __vs = p.values(ssa)?;
-                    let ::core::option::Option::Some(__r) = ::mlirformat::Operation::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                    let ::core::option::Option::Some(__r) = #root::Operation::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
                         return p.err("cannot split the operand list among its groups");
                     };
                     #(#assigns)*
@@ -621,10 +625,10 @@ impl Gen<'_> {
                 // `split_groups` 分（可变组平分，同 MLIR 的 `SameVariadicResultSize`）
                 let targets: Vec<&Field> = ns.iter().map(|n| self.type_target(self.field(n)?)).collect::<syn::Result<_>>()?;
                 if targets.iter().any(|t| t.arity != Arity::One) {
-                    let arities = targets.iter().map(|t| t.arity.tokens());
+                    let arities = targets.iter().map(|t| t.arity.tokens(root));
                     let assigns = targets.iter().enumerate().map(|(k, t)| {
                         let id = self.at(&t.ident);
-                        let conv = Self::conv(t);
+                        let conv = Self::conv(root, t);
                         let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().map(#conv));
                         match t.arity {
                             Arity::Variadic => quote!(#id = #take.collect();),
@@ -634,7 +638,7 @@ impl Gen<'_> {
                     });
                     return Ok(quote! {
                         let __ts = p.types()?;
-                        let ::core::option::Option::Some(__r) = ::mlirformat::Operation::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                        let ::core::option::Option::Some(__r) = #root::Operation::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
                             return p.err("cannot split the type list among its groups");
                         };
                         #(#assigns)*
@@ -665,7 +669,7 @@ impl Gen<'_> {
                     for __a in #read {
                         match &*__a.name {
                             #(#arms)*
-                            _ => __op.attrs.push(::mlirformat::IntoStatic::into_static(__a)),
+                            _ => __op.attrs.push(#root::IntoStatic::into_static(__a)),
                         }
                     }
                 }
@@ -757,6 +761,7 @@ impl Gen<'_> {
     }
 
     fn parse_var(&self, f: &Field, next: Option<&Elem>) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
             (Role::Operand { .. }, Arity::One) => quote!(__op.#id = p.value(ssa)?;),
@@ -785,11 +790,11 @@ impl Gen<'_> {
                     let mut it = next.into_iter();
                     matches!(it.next(), Some(Elem::Lit(l)) if l == ":")
                 } || self.followed_by_colon(&f.name);
-                let (ty, sp) = (&f.ty, spec(f));
+                let (ty, sp) = (&f.ty, spec(root, f));
                 if bare {
-                    quote!(__op.#id = p.bare(|p| <#ty as ::mlirformat::PropValue>::parse(p, &#sp))?;)
+                    quote!(__op.#id = p.bare(|p| <#ty as #root::PropValue>::parse(p, &#sp))?;)
                 } else {
-                    quote!(__op.#id = <#ty as ::mlirformat::PropValue>::parse(p, &#sp)?;)
+                    quote!(__op.#id = <#ty as #root::PropValue>::parse(p, &#sp)?;)
                 }
             }
             (Role::Region, Arity::One) if let Some(t) = &self.s.terminator => quote! {
@@ -841,6 +846,7 @@ impl Gen<'_> {
 
     /// `type($x)`：读到的类型放进 `x` 的类型变量（operand）或 `x` 本身（结果 / 类型变量）
     fn parse_type(&self, f: &Field) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         // 寄存器 operand（`#[dtype(reg = ..)]`，SPEC 6.8.1）没有类型变量：读到的类型直接给值
         if let Role::Operand { var } = &f.role
             && var.as_ref().is_none_or(|v| self.s.by_ident(v).is_none())
@@ -864,7 +870,7 @@ impl Gen<'_> {
         if f.reg {
             let (id, ty, msg) = (&f.ident, &f.ty, format!("`${}` 的类型不是寄存器", f.name));
             return Ok(quote! {
-                __op.#id = match <#ty as ::mlirformat::Reg>::from_type(&p.ty()?) {
+                __op.#id = match <#ty as #root::Reg>::from_type(&p.ty()?) {
                     ::core::result::Result::Ok(r) => r,
                     ::core::result::Result::Err(()) => return p.err(#msg),
                 };
@@ -881,7 +887,7 @@ impl Gen<'_> {
                     if k > 0 {
                         p.expect(",")?;
                     }
-                    let t = ::mlirformat::IntoStatic::into_static(p.ty()?);
+                    let t = #root::IntoStatic::into_static(p.ty()?);
                     if k == 0 {
                         #id = #set_t;
                     }
@@ -893,11 +899,11 @@ impl Gen<'_> {
             Some(prefix) => quote!(p.ty_stripped(#prefix)),
             None => quote!(p.ty()),
         };
-        let read_one = if target.handle { quote!(ssa.interners().legacy_ty(&#read?)) } else { quote!(::mlirformat::IntoStatic::into_static(#read?)) };
+        let read_one = if target.handle { quote!(ssa.interners().legacy_ty(&#read?)) } else { quote!(#root::IntoStatic::into_static(#read?)) };
         let read_all = if target.handle {
             quote!(p.types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect())
         } else {
-            quote!(p.types()?.into_iter().map(::mlirformat::IntoStatic::into_static).collect())
+            quote!(p.types()?.into_iter().map(#root::IntoStatic::into_static).collect())
         };
         Ok(match target.arity {
             Arity::One => quote!(#id = #read_one;),
@@ -943,6 +949,7 @@ impl Gen<'_> {
 
     /// `functional-type` 一边读到的类型分给几个分组
     fn assign_types(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         if ns.is_empty() {
             return Ok(quote!());
         }
@@ -951,7 +958,7 @@ impl Gen<'_> {
         }
         let target = self.type_target(self.field(&ns[0])?)?;
         let id = self.at(&target.ident);
-        let conv = Self::conv(target);
+        let conv = Self::conv(root, target);
         Ok(match target.arity {
             Arity::Variadic => quote!(#id = #list.iter().map(#conv).collect();),
             Arity::Optional => quote!(#id = #list.first().map(#conv);),
@@ -960,17 +967,18 @@ impl Gen<'_> {
     }
 
     /// 读到的 `&Type` 变成字段的元素：存句柄的结果字段驻留，其余转成 `'static`
-    fn conv(target: &Field) -> TokenStream {
+    fn conv(root: &TokenStream, target: &Field) -> TokenStream {
         if target.handle {
             quote!(|t| ssa.interners().legacy_ty(t))
         } else {
-            quote!(|t| ::mlirformat::IntoStatic::into_static(::core::clone::Clone::clone(t)))
+            quote!(|t| #root::IntoStatic::into_static(::core::clone::Clone::clone(t)))
         }
     }
 
     /// 一边有多个分组（`functional-type($source $shape, $result)`）：按顺序分，单个分组各取一个，
     /// 至多一个变长分组拿走其余的；可选分组无法分辨，不支持
     fn assign_types_split(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         let fields: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
         // 全是 operand：它们已先读到，各组的个数已知（MLIR 同），可选、变长分组都能分
         if fields.iter().all(|f| matches!(f.role, Role::Operand { .. })) {
@@ -986,7 +994,7 @@ impl Gen<'_> {
                     Arity::Optional => quote!(usize::from(__op.#oid.is_some())),
                     Arity::Variadic => quote!(__op.#oid.len()),
                 };
-                let conv = Self::conv(t);
+                let conv = Self::conv(root, t);
                 let take = quote!(__list.iter().skip(__at).take(__n).map(#conv));
                 out.extend(match t.arity {
                     Arity::Variadic => quote! { let __n = #n; #id = #take.collect(); __at += __n; },
@@ -1012,7 +1020,7 @@ impl Gen<'_> {
         };
         for t in targets {
             let id = self.at(&t.ident);
-            let conv = Self::conv(t);
+            let conv = Self::conv(root, t);
             out.extend(match t.arity {
                 Arity::Variadic => quote! {
                     #id = __list.iter().skip(__at).take(__rest).map(#conv).collect();
@@ -1088,6 +1096,7 @@ impl Gen<'_> {
 
     /// 可选组是否出现：看组内第一个实际元素（跳过空白字面量）
     fn ahead(&self, elems: &[Elem]) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         let first = elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || l == "\\n"));
         Ok(match first {
             Some(Elem::Lit(l)) => quote!(p.at_lit(#l)),
@@ -1096,8 +1105,8 @@ impl Gen<'_> {
                 match &f.role {
                     Role::Operand { .. } => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'%') }),
                     Role::Prop { .. } => {
-                        let (ty, sp) = (&f.ty, spec(f));
-                        quote!(<#ty as ::mlirformat::PropValue>::ahead(p, &#sp))
+                        let (ty, sp) = (&f.ty, spec(root, f));
+                        quote!(<#ty as #root::PropValue>::ahead(p, &#sp))
                     }
                     Role::Region => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'{') }),
                     Role::Successor => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'^') }),
@@ -1140,6 +1149,7 @@ impl Gen<'_> {
 
     /// 一条推导规则对字段 `f` 的赋值
     fn apply(&self, f: &Field, rule: &Infer) -> TokenStream {
+        let root = &self.s.root;
         let (id, me) = (&f.ident, self.at(&f.ident));
         // 推出的 `Type` 值存进字段的一项（存句柄的字段先驻留）
         let one = |e: TokenStream| {
@@ -1186,7 +1196,7 @@ impl Gen<'_> {
         match rule {
             Infer::I1(x) => {
                 let x = x_ref(x);
-                one(quote!(::mlirformat::IntoStatic::into_static((#x).i1_like())))
+                one(quote!(#root::IntoStatic::into_static((#x).i1_like())))
             }
             // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
             Infer::Eq(x) if f.arity == Arity::Variadic && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
@@ -1203,19 +1213,19 @@ impl Gen<'_> {
             }
             Infer::Of(x) => {
                 let x = x_ref(x);
-                one(quote!((#x).own_type().map(::mlirformat::IntoStatic::into_static).unwrap_or_default()))
+                one(quote!((#x).own_type().map(#root::IntoStatic::into_static).unwrap_or_default()))
             }
-            Infer::Is(t) => one(quote!(::mlirformat::Cursor::fixed_type(#t))),
+            Infer::Is(t) => one(quote!(#root::Cursor::fixed_type(#t))),
             Infer::El(x) => {
                 let x = x_ref(x);
-                one(quote!(::mlirformat::IntoStatic::into_static((#x).element_type().clone())))
+                one(quote!(#root::IntoStatic::into_static((#x).element_type().clone())))
             }
             Infer::Tensor(x) => {
                 let x = x_ref(x);
                 if f.handle {
                     quote!(#me = (#x).as_tensor().map(|t| ssa.interners().legacy_ty(t)).into_iter().collect();)
                 } else {
-                    quote!(#me = (#x).as_tensor().cloned().map(::mlirformat::IntoStatic::into_static).into_iter().collect();)
+                    quote!(#me = (#x).as_tensor().cloned().map(#root::IntoStatic::into_static).into_iter().collect();)
                 }
             }
             // 映射函数收 `&[Type]`：存句柄的变长字段先取回类型
@@ -1265,6 +1275,7 @@ impl Gen<'_> {
     }
 
     fn print_elem(&self, e: &Elem, st: &mut Space) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         Ok(match e {
             Elem::Lit(l) if l.is_empty() => {
                 st.space = false;
@@ -1298,10 +1309,10 @@ impl Gen<'_> {
                 let lead = Self::lead(st);
                 // `qualified($attr)`：属性写完整形式（`#nvvm.reduction<and>`），不省方言前缀
                 if let (Elem::QVar(_), Role::Prop { .. }) = (e, &f.role) {
-                    let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                    let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
                     return Ok(quote! {
                         #lead
-                        if let ::core::option::Option::Some(__a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp) {
+                        if let ::core::option::Option::Some(__a) = <#ty as #root::PropValue>::to_attr(&self.#id, &#sp) {
                             out.push_str(&::std::format!("{__a}"));
                         }
                     });
@@ -1321,7 +1332,7 @@ impl Gen<'_> {
                 }).collect::<syn::Result<Vec<_>>>()?;
                 quote! {
                     #lead
-                    let mut __vs: ::std::vec::Vec<::mlirformat::ValueId> = ::std::vec::Vec::new();
+                    let mut __vs: ::std::vec::Vec<#root::ValueId> = ::std::vec::Vec::new();
                     #(#pushes)*
                     out.push_str(&p.values(&__vs));
                 }
@@ -1339,7 +1350,7 @@ impl Gen<'_> {
                 let show = self.show_region(quote!(*r));
                 quote! {
                     #lead
-                    let mut __rs: ::std::vec::Vec<::mlirformat::RegionId> = ::std::vec::Vec::new();
+                    let mut __rs: ::std::vec::Vec<#root::RegionId> = ::std::vec::Vec::new();
                     #(#pushes)*
                     for (k, r) in __rs.iter().enumerate() {
                         if k > 0 { out.push_str(", "); }
@@ -1354,11 +1365,11 @@ impl Gen<'_> {
                 match &f.stripped {
                     Some(prefix) => quote! {
                         #lead
-                        out.push_str(&#ts.iter().map(|t| ::mlirformat::Printer::type_stripped(t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
+                        out.push_str(&#ts.iter().map(|t| #root::Printer::type_stripped(t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
                     },
                     None => quote! {
                         #lead
-                        out.push_str(&::mlirformat::Type::join(&#ts));
+                        out.push_str(&#root::Type::join(&#ts));
                     },
                 }
             }
@@ -1372,7 +1383,7 @@ impl Gen<'_> {
                     #lead
                     let mut __ts = ::std::vec::Vec::new();
                     #(__ts.extend(#parts);)*
-                    out.push_str(&::mlirformat::Type::join(&__ts));
+                    out.push_str(&#root::Type::join(&__ts));
                 }
             }
             Elem::FnType(ins, outs) => {
@@ -1385,7 +1396,7 @@ impl Gen<'_> {
                     #(__ins.extend(#a);)*
                     let mut __outs = ::std::vec::Vec::new();
                     #(__outs.extend(#b);)*
-                    out.push_str(&::std::format!("{}", ::mlirformat::Signature(&__ins, &__outs)));
+                    out.push_str(&::std::format!("{}", #root::Signature(&__ins, &__outs)));
                 }
             }
             Elem::AttrDict(kw) => {
@@ -1395,9 +1406,9 @@ impl Gen<'_> {
                 // 分组大小永远不在 attr-dict 里打印（MLIR 同）
                 let call = if *kw { quote!(p.attributes(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) } else { quote!(p.attr_dict(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) };
                 quote! {
-                    let mut __all: ::std::vec::Vec<::mlirformat::NamedAttr<'static>> = self.attrs.clone();
+                    let mut __all: ::std::vec::Vec<#root::NamedAttr<'static>> = self.attrs.clone();
                     #(#extra)*
-                    ::mlirformat::NamedAttr::sort_by_name(&mut __all);
+                    #root::NamedAttr::sort_by_name(&mut __all);
                     out.push_str(&#call);
                 }
             }
@@ -1463,9 +1474,9 @@ impl Gen<'_> {
                 st.punct = false;
                 let extra = self.extra_props();
                 quote! {
-                    let mut __all: ::std::vec::Vec<::mlirformat::NamedAttr<'static>> = ::std::vec::Vec::new();
+                    let mut __all: ::std::vec::Vec<#root::NamedAttr<'static>> = ::std::vec::Vec::new();
                     #(#extra)*
-                    ::mlirformat::NamedAttr::sort_by_name(&mut __all);
+                    #root::NamedAttr::sort_by_name(&mut __all);
                     // MLIR 总是先写一个空格，再在非空时写 `<{..}>`（空时留下两个空格）
                     out.push(' ');
                     let __d = p.attr_dict(&__all, &[]);
@@ -1491,6 +1502,7 @@ impl Gen<'_> {
     }
 
     fn print_var(&self, f: &Field) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
             (Role::Operand { .. }, Arity::One) => quote!(out.push_str(&p.value(self.#id));),
@@ -1499,8 +1511,8 @@ impl Gen<'_> {
             },
             (Role::Operand { .. }, Arity::Variadic) => quote!(out.push_str(&p.values(&self.#id));),
             (Role::Prop { .. }, _) => {
-                let (ty, sp) = (&f.ty, spec(f));
-                quote!(out.push_str(&<#ty as ::mlirformat::PropValue>::print(&self.#id, &#sp));)
+                let (ty, sp) = (&f.ty, spec(root, f));
+                quote!(out.push_str(&<#ty as #root::PropValue>::print(&self.#id, &#sp));)
             }
             (Role::Region, Arity::One) => {
                 let show = self.show_region(quote!(self.#id));
@@ -1528,11 +1540,12 @@ impl Gen<'_> {
 
     /// `type($x)` 打印的类型列表（`Vec<Type>` 表达式）：operand 取自 SsaCfg，结果 / 类型变量取自字段
     fn types_of(&self, f: &Field) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
             (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value(self.#id).ty())]),
             (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value(*v).ty())).collect::<::std::vec::Vec<_>>()),
-            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![::mlirformat::Reg::to_type(self.#id)]),
+            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![#root::Reg::to_type(self.#id)]),
             (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.interners().legacy_type(self.#id))]),
             (Role::Result { .. }, _) => quote!(self.#id.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型
@@ -1547,11 +1560,12 @@ impl Gen<'_> {
 
     /// 可选组锚点是否出现
     fn present(&self, f: &Field) -> syn::Result<TokenStream> {
+        let root = &self.s.root;
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
             (Role::Prop { .. }, _) => {
-                let (ty, sp) = (&f.ty, spec(f));
-                quote!(<#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp))
+                let (ty, sp) = (&f.ty, spec(root, f));
+                quote!(<#ty as #root::PropValue>::present(&self.#id, &#sp))
             }
             (_, Arity::Optional) => quote!(self.#id.is_some()),
             (_, Arity::Variadic) => quote!(!self.#id.is_empty()),

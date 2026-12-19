@@ -17,6 +17,7 @@ mod dialect;
 mod layout;
 mod linalg_named;
 mod op;
+mod root;
 
 #[proc_macro_attribute]
 pub fn op(args: TokenStream, item: TokenStream) -> TokenStream {

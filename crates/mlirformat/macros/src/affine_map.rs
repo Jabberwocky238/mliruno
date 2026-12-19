@@ -9,11 +9,12 @@ use syn::{Error, LitStr};
 use crate::affine_expr::tokens;
 
 pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
+    let root = &crate::root::root();
     let lit: LitStr = syn::parse2(input)?;
     let m = AffineMap::parse(&lit.value()).ok_or_else(|| Error::new(lit.span(), format!("不是合法的 affine map：`{}`", lit.value())))?;
     let (dims, syms) = (m.dims, m.syms);
-    let results = m.results.iter().map(tokens);
-    Ok(quote!(::mlirformat::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }))
+    let results = m.results.iter().map(|e| tokens(root, e));
+    Ok(quote!(#root::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }))
 }
 
 #[cfg(test)]

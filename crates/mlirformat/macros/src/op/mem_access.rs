@@ -16,13 +16,14 @@ pub const NAMES: [&str; 14] = [
 
 /// `MemAccess` 的实现：`ITEMS` 为声明的访存项（没有为空，即"未声明"），外加编译期核对
 pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
+    let root = &s.root;
     let ident = &s.ident;
     let mem = items.iter().filter(|(c, _, _)| NAMES.iter().any(|n| c == n));
     if mem.clone().any(|(c, _, _)| c == "CustomMemAccess") {
         // 手写的 `impl MemAccess` 忘了挂钩子时访存会悄悄变成"未声明"（别名分析按什么都可能读写处理）：编译期就拦下
         return Ok(quote! {
             const _: () = ::core::assert!(
-                <#ident as ::mlirformat::MemAccess>::ACCESS.is_some(),
+                <#ident as #root::MemAccess>::ACCESS.is_some(),
                 "CustomMemAccess：手写的 impl MemAccess 要写 const ACCESS: Option<MemAccessFn<Self>> = Some(Self::mem_access)"
             );
         });
@@ -34,12 +35,12 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
             None => Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`"))),
         });
         let ks = ks.collect::<syn::Result<Vec<u8>>>()?;
-        out.push(quote!(::mlirformat::MemItem::#c(&[#(#ks),*])));
+        out.push(quote!(#root::MemItem::#c(&[#(#ks),*])));
     }
     Ok(quote! {
-        impl ::mlirformat::MemAccess for #ident {
-            const ITEMS: &'static [::mlirformat::MemItem] = &[#(#out),*];
+        impl #root::MemAccess for #ident {
+            const ITEMS: &'static [#root::MemItem] = &[#(#out),*];
         }
-        const _: () = ::mlirformat::MemItem::check(<#ident as ::mlirformat::MemAccess>::ITEMS, <#ident as ::mlirformat::Op<'static>>::SLOTS);
+        const _: () = #root::MemItem::check(<#ident as #root::MemAccess>::ITEMS, <#ident as #root::Op<'static>>::SLOTS);
     })
 }
