@@ -466,14 +466,23 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             _ => 0,
         })
         .collect();
-    let mut done = vec![false; n];
+    // 就绪集增量维护：每个 op 还剩几条后继边没排（`left`），排一个就给它的前驱减一，减到 0 进就绪集。
+    // 原来每轮把 n 个 op 全扫一遍判就绪，块大时是平方（flash128 编译时间八成在这里）。集合按下标有序，挑选次序不变
+    let mut left: Vec<usize> = succs.iter().map(Vec::len).collect();
+    let mut rev: Vec<Vec<usize>> = (0..n).map(|_| Vec::new()).collect();
+    for (i, ss) in succs.iter().enumerate() {
+        for &(s, _) in ss {
+            rev[s].push(i);
+        }
+    }
+    let mut ready_set: alloc::collections::BTreeSet<usize> = (0..n).filter(|&i| left[i] == 0).collect();
     let mut at_cycle = vec![0u32; n];
     let mut picked: Vec<usize> = Vec::with_capacity(n);
     let mut cycle = 0u32;
     let mut in_cycle = 0u32;
     let mut last_load: Option<usize> = None;
     while picked.len() < n {
-        let ready: Vec<usize> = (0..n).filter(|&i| !done[i] && succs[i].iter().all(|&(s, _)| done[s])).collect();
+        let ready: Vec<usize> = ready_set.iter().copied().collect();
         // 还有没排的、却没有一个就绪：依赖图里有环（边建错了），再等多少拍都不会有进展。放弃这个块的重排、保持原次序
         // （第六十一轮 x86 kern / serde_json 卡在这里 11 分钟：原来空等一拍再来，永不终止）
         if ready.is_empty() {
@@ -528,7 +537,13 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
                 live.insert(v);
             }
         }
-        done[pick] = true;
+        ready_set.remove(&pick);
+        for &p in &rev[pick] {
+            left[p] -= 1;
+            if left[p] == 0 {
+                ready_set.insert(p);
+            }
+        }
         at_cycle[pick] = cycle;
         picked.push(pick);
         in_cycle += 1;

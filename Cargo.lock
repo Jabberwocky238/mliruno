@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.20.15"
+version = "0.20.16"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.3.15"
+version = "0.3.16"
 dependencies = [
  "clap",
  "mlircontext",
