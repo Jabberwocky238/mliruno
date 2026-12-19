@@ -105,6 +105,16 @@ impl<T: for<'a> Branch<'a> + 'static> Entry<T> for dyn Handler {
 }
 
 impl BranchTable {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记跳转 op `T`（同名的旧登记被替换）：外部方言的跳转由此登记
+    pub fn add<T: for<'a> Branch<'a> + 'static>(&mut self) -> &mut Self {
+        self.table.add::<T>();
+        self
+    }
 
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
