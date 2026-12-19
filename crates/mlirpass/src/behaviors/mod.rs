@@ -35,7 +35,7 @@ pub(crate) use speculation::Speculation;
 pub(crate) use widen::{Lanes, Reduction, WidenTable};
 pub use select::{ReduceKind, VecOp};
 pub(crate) use select::{AsmReg, AsmTemplate, AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, IselExp, IntForm, Full, Word};
-pub use int_range::{ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges};
+pub use int_range::{CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]

@@ -123,7 +123,7 @@ impl Access {
         Self::new(AccessKind::Write, None, AccessSize::Whole, r)
     }
 
-    /// 值的类型是缓冲区（memref、unranked memref、`!llvm.ptr`）：单参数的 `Reads(x)` / `Writes(x)` / `Frees(x)` 只对它们算
+    /// 值的类型是内建的缓冲区（memref、unranked memref、`!llvm.ptr`；方言另登记的见 `Dialects::is_buffer`）：单参数的 `Reads(x)` / `Writes(x)` / `Frees(x)` 只对它们算
     pub fn is_buffer(t: &Type<'_>) -> bool {
         mlircontext::MemRefType::try_from(t).is_ok() || matches!(t, Type::Extended(e) if &*e.name == "llvm.ptr")
     }
@@ -250,7 +250,7 @@ impl MemItem {
 
     /// [`DeadClass::Depends`] 的 op 结果都没人用时能不能删：只求条件字段与要看的值的类型，不分解地址、不拷属性、
     /// 不分配。判断同 [`Self::accesses`] 读出访存再看（有序的访问会另记一次不特定位置的写）；条件字段读不出时为 `None`
-    pub fn dead_if_unused(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+    pub fn dead_if_unused(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<bool> {
         let data = ssa.op(op).data();
         let unit = Attribute::Unit;
         let slot = |k: u8| &slots[usize::from(k)];
@@ -277,7 +277,7 @@ impl MemItem {
         let result = |k: u8| ssa.op(op).result(slots[..usize::from(k)].iter().filter(|s| s.part == Some(Part::Results)).count());
         // 单参数的读写 / 释放：只对缓冲区类型的值算
         let any_buffer = |k: u8| -> bool {
-            if is_op(slot(k)) { operands(k).iter().any(|&v| Access::is_buffer(ssa.value(v).ty())) } else { Access::is_buffer(ssa.value(result(k)).ty()) }
+            if is_op(slot(k)) { operands(k).iter().any(|&v| buffer(ssa.value(v).ty())) } else { buffer(ssa.value(result(k)).ty()) }
         };
         let ordered = match items.iter().find(|it| matches!(it, Self::Ordered(_))) {
             Some(Self::Ordered(a)) => {
@@ -316,7 +316,7 @@ impl MemItem {
     /// 按访存项 `items` 与槽位表 `slots`，从 `op` 本身读出它的访存；访问的先后为 Reads、Writes、ReadsBytes、WritesBytes、
     /// 分配、释放、ReadsAny、WritesAny、VolatileRead、VolatileWrite（只看第一个 `Ordered` / `AliasScopes`）。
     /// op 的分组或属性读不出（不合槽位表）为 `None`
-    pub fn accesses(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+    pub fn accesses(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<Vec<Access>> {
         let data = ssa.op(op).data();
         let unit = Attribute::Unit;
         let slot = |k: u8| &slots[usize::from(k)];
@@ -370,7 +370,7 @@ impl MemItem {
                 // 单参数：整个对象，只算缓冲区类型的值
                 if let ([x], false) = (a, bytes) {
                     for v in vals(*x) {
-                        if Access::is_buffer(ssa.value(v).ty()) {
+                        if buffer(ssa.value(v).ty()) {
                             out.push(make(v, AccessSize::Whole));
                         }
                     }
@@ -394,7 +394,7 @@ impl MemItem {
         }
         for a in of(MemItem::Frees(&[])) {
             for v in vals(*a.first()?) {
-                if Access::is_buffer(ssa.value(v).ty()) {
+                if buffer(ssa.value(v).ty()) {
                     out.push(Access::free(v));
                 }
             }

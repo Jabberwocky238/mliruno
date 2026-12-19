@@ -9,7 +9,7 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::infer::CmpPred;
-use super::{all, ConstantIntRanges, Handler, InferIntRange, Table};
+use super::{all, narrow_cmp, ConstantIntRanges, Handler, InferIntRange, Table};
 
 pub(super) fn register(t: &mut Table<dyn Handler>) {
     t.add::<llvm::AddOp>();
@@ -92,6 +92,10 @@ impl<'a> InferIntRange<'a> for llvm::ICmpOp {
     fn infer(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
         let Some(a) = all(args) else { return vec![None] };
         vec![Some(ConstantIntRanges::of_truth(ConstantIntRanges::evaluate(self.predicate.into(), &a[0], &a[1])))]
+    }
+
+    fn narrow(&self, _: &SsaCfg<'a>, _: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Vec<Option<ConstantIntRanges>> {
+        narrow_cmp(self.predicate.into(), args, truth)
     }
 }
 

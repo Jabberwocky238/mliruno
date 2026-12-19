@@ -34,6 +34,10 @@ impl<'a> Branch<'a> for llvm::CondBrOp {
         }
     }
 
+    fn condition(&self) -> Option<ValueId> {
+        Some(self.condition)
+    }
+
     /// 条件是常量时走真 / 假分支
     fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
         let k = Const::try_from(&konst(self.condition)?).ok()?;

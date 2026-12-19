@@ -14,6 +14,8 @@ mod index;
 mod llvm;
 mod nvvm;
 mod infer;
+
+pub use infer::CmpPred;
 mod shaped;
 
 use alloc::borrow::Cow;
@@ -208,6 +210,19 @@ impl ConstantIntRanges {
 pub trait InferIntRange<'a>: Op<'a> {
     /// 由操作数的范围（`None` 为还不知道，或不是整数）推出各结果的范围（`None` 为不给）
     fn infer(&self, ssa: &SsaCfg<'a>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>>;
+
+    /// 比较 op：结果（i1）为 `truth` 时各操作数不会超出的范围（约束，用时与原范围取交；`None` 为收不紧）。
+    /// 条件跳转的边上照它收紧传过去的值（[`ConstantIntRanges::narrow`] 是现成的算法）。缺省不收紧
+    fn narrow(&self, _ssa: &SsaCfg<'a>, _op: OpId, _args: &[Option<ConstantIntRanges>], _truth: bool) -> Vec<Option<ConstantIntRanges>> {
+        Vec::new()
+    }
+}
+
+/// 两操作数比较在条件为 `truth` 时对两边的约束（[`InferIntRange::narrow`] 的通用实现）
+fn narrow_cmp(pred: CmpPred, args: &[Option<ConstantIntRanges>], truth: bool) -> Vec<Option<ConstantIntRanges>> {
+    let (Some(Some(l)), Some(Some(r))) = (args.first(), args.get(1)) else { return Vec::new() };
+    let (a, b) = ConstantIntRanges::narrow(if truth { pred } else { pred.invert() }, l, r);
+    vec![a, b]
 }
 
 /// 操作数都知道时给出它们（上游 `defaultInferResultRanges` 的前提）
@@ -218,12 +233,18 @@ fn all(args: &[Option<ConstantIntRanges>]) -> Option<Vec<ConstantIntRanges>> {
 /// 表里的一项
 pub(crate) trait Handler: Send + Sync {
     fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>>;
+    fn narrow(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>>;
 }
 
 impl<T: for<'a> InferIntRange<'a>> Handler for Typed<T> {
     fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
         let t = ssa.op(op).get::<T>()?;
         Some(t.infer(ssa, op, args))
+    }
+
+    fn narrow(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
+        let t = ssa.op(op).get::<T>()?;
+        Some(t.narrow(ssa, op, args, truth))
     }
 }
 
@@ -237,6 +258,10 @@ impl<T: for<'a> InferIntRange<'a> + 'static> Entry<T> for dyn Handler {
 #[derive(Default)]
 pub struct IntRangeTable {
     table: Table<dyn Handler>,
+    /// 方言登记的、按整数推导的类型（类型名 → 位宽），如 `calvx.ptr` 按 32 位
+    widths: Vec<(&'static str, u32)>,
+    /// 条件跳转的边上按比较收紧（[`Self::narrow_edges`]）；上游没有这一步，缺省关，上游 pass 的结果同 mlir-opt
+    edges: bool,
 }
 
 impl IntRangeTable {
@@ -262,8 +287,34 @@ impl IntRangeTable {
         self
     }
 
+    /// 打开条件跳转边上的收紧：走 `cond_br` 的某条边时，按条件的比较收紧传过去的值（类似 LLVM 的 LVI），
+    /// 加宽只在块参数与带 region 的 op 的结果上做、先加宽到收紧的界。摊平成 CFG 的循环（不再有 `scf.for`）靠它收住归纳变量
+    pub fn narrow_edges(&mut self) -> &mut Self {
+        self.edges = true;
+        self
+    }
+
+    /// 方言类型 `name`（如 `calvx.ptr`）按 `width` 位整数推导范围（指针按地址算）
+    pub fn add_width(&mut self, name: &'static str, width: u32) -> &mut Self {
+        self.widths.retain(|(n, _)| *n != name);
+        self.widths.push((name, width));
+        self
+    }
+
+    /// 推导用的位宽：内建的（[`ConstantIntRanges::storage_width`]），或方言登记的；不推导为 0
+    pub fn width(&self, ty: &Type<'_>) -> u32 {
+        match ty {
+            Type::Extended(e) => self.widths.iter().find(|(n, _)| *n == &*e.name).map_or(0, |&(_, w)| w),
+            t => ConstantIntRanges::storage_width(t),
+        }
+    }
+
     fn infer(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Option<Vec<Option<ConstantIntRanges>>> {
         self.table.handler(ssa, op)?.infer(ssa, op, args)
+    }
+
+    fn narrow(&self, ssa: &SsaCfg<'_>, op: OpId, args: &[Option<ConstantIntRanges>], truth: bool) -> Option<Vec<Option<ConstantIntRanges>>> {
+        self.table.handler(ssa, op)?.narrow(ssa, op, args, truth)
     }
 }
 
@@ -309,9 +360,25 @@ impl IntRanges {
     }
 }
 
+/// 带阈值的加宽：从 `old` 变成 `new` 时变动了的界，加宽到阈值 `cap` 的同一界（阈值不比它宽时取类型的极值）
+fn widen_to(old: &ConstantIntRanges, new: &ConstantIntRanges, cap: &ConstantIntRanges) -> ConstantIntRanges {
+    let w = new.width();
+    let (zero, ones, smin, smax) = (ApInt::zero(w), ApInt::all_ones(w), ApInt::signed_min(w), ApInt::signed_max(w));
+    ConstantIntRanges {
+        umin: if new.umin == old.umin { new.umin } else if ult(cap.umin, new.umin) { cap.umin } else { zero },
+        umax: if new.umax == old.umax { new.umax } else if ugt(cap.umax, new.umax) { cap.umax } else { ones },
+        smin: if new.smin == old.smin { new.smin } else if slt(cap.smin, new.smin) { cap.smin } else { smin },
+        smax: if new.smax == old.smax { new.smax } else if sgt(cap.smax, new.smax) { cap.smax } else { smax },
+    }
+}
+
 struct Lat {
     r: ConstantIntRanges,
     changes: u32,
+    /// 条件跳转边上收紧过它的约束之并：加宽时变动的界先加宽到这里（带阈值的加宽），再变才取整个类型
+    cap: Option<ConstantIntRanges>,
+    /// 已经按 `cap` 加宽过一次
+    capped: bool,
 }
 
 struct Solver<'s, 'a> {
@@ -367,13 +434,13 @@ impl Solver<'_, '_> {
     /// `v` 的范围并上 `r`；变了就把活块里用到它的 op 放回工作表
     fn join(&mut self, v: ValueId, r: ConstantIntRanges) {
         let ssa = self.ssa;
-        let w = ConstantIntRanges::storage_width(ssa.value(v).ty());
+        let w = self.t.width(ssa.value(v).ty());
         if w == 0 || r.width() != w {
             return;
         }
         let changed = match self.lat.get_mut(&v) {
             None => {
-                self.lat.insert(v, Lat { r, changes: 1 });
+                self.lat.insert(v, Lat { r, changes: 1, cap: None, capped: false });
                 true
             }
             Some(l) => {
@@ -382,7 +449,22 @@ impl Solver<'_, '_> {
                     false
                 } else {
                     l.changes += 1;
-                    l.r = if l.changes >= WIDENING_BUDGET { n.union(&ConstantIntRanges::max_range(w)) } else { n };
+                    // 收紧开着时只在环的汇合处加宽（块参数、带 region 的 op 的结果）：每个环都经过它们，op 结果跟着输入变，照样收敛
+                    let joint = !self.t.edges
+                        || match ssa.value(v).def() {
+                            mlirformat::Def::Result(d, _) => !ssa.op(d).regions().is_empty(),
+                            _ => true,
+                        };
+                    l.r = if l.changes < WIDENING_BUDGET || !joint {
+                        n
+                    } else if let (Some(cap), false) = (l.cap, l.capped) {
+                        // 先加宽到阈值；以后再变才取整个类型（加宽只往外，收敛与可靠都不变）
+                        l.capped = true;
+                        l.changes = 0;
+                        widen_to(&l.r, &n, &cap)
+                    } else {
+                        n.union(&ConstantIntRanges::max_range(w))
+                    };
                     true
                 }
             }
@@ -398,7 +480,7 @@ impl Solver<'_, '_> {
 
     /// 取整个类型的范围（上游的 entry state）
     fn max(&mut self, v: ValueId) {
-        let w = ConstantIntRanges::storage_width(self.ssa.value(v).ty());
+        let w = self.t.width(self.ssa.value(v).ty());
         if w > 0 {
             self.join(v, ConstantIntRanges::max_range(w));
         }
@@ -462,9 +544,13 @@ impl Solver<'_, '_> {
             let args = ssa.block(dest).args().to_vec();
             match registered.then(|| self.b.branch().operands(ssa, o, i)).flatten() {
                 Some(vs) => {
+                    let narrowed = if i < 2 && self.t.edges { self.edge(o, i == 0) } else { Vec::new() };
                     for (k, &a) in args.iter().enumerate() {
                         match vs.get(k) {
-                            Some(&v) => self.copy(a, v),
+                            Some(&v) => match narrowed.iter().find(|(x, _)| *x == v) {
+                                Some(&(_, c)) => self.copy_narrowed(a, v, c),
+                                None => self.copy(a, v),
+                            },
                             None => self.max(a),
                         }
                     }
@@ -472,6 +558,34 @@ impl Solver<'_, '_> {
                 None => self.max_all(&args),
             }
             self.mark_live(dest);
+        }
+    }
+
+    /// 条件跳转 `o` 走条件为 `truth` 的那条边时，比较的各操作数收紧成的约束（条件由登记了收紧的比较 op 算出）
+    fn edge(&self, o: OpId, truth: bool) -> Vec<(ValueId, ConstantIntRanges)> {
+        let ssa = self.ssa;
+        let Some(c) = self.b.branch().condition(ssa, o) else { return Vec::new() };
+        let mlirformat::Def::Result(cmp, _) = ssa.value(c).def() else { return Vec::new() };
+        let operands = ssa.op(cmp).operands().to_vec();
+        let args: Vec<Option<ConstantIntRanges>> = operands.iter().map(|&v| self.get(v)).collect();
+        let Some(cs) = self.t.narrow(ssa, cmp, &args, truth) else { return Vec::new() };
+        operands.into_iter().zip(cs).filter_map(|(v, c)| Some((v, c?))).collect()
+    }
+
+    /// 块参数 `to` 并上 `from` 在这条边上的范围：`from` 的范围与约束 `c` 的交；`c` 记作 `to` 加宽的阈值
+    fn copy_narrowed(&mut self, to: ValueId, from: ValueId, c: ConstantIntRanges) {
+        let Some(r) = self.get(from) else { return };
+        if r.width() != c.width() {
+            return self.copy(to, from);
+        }
+        let n = r.intersection(&c);
+        // 交为空：以目前的范围看这条边走不到，先不并（范围变了会再来）
+        let empty = ult(n.umax, n.umin) || slt(n.smax, n.smin);
+        if !empty {
+            self.join(to, n);
+        }
+        if let Some(l) = self.lat.get_mut(&to) {
+            l.cap = Some(l.cap.map_or(c, |x| x.union(&c)));
         }
     }
 
@@ -593,5 +707,47 @@ mod tests {
         let u = a.union(&b);
         assert_eq!((u.smin, u.smax), (ApInt::new(8, -2), ApInt::new(8, 3)));
         assert_eq!((u.umin, u.umax), (ApInt::new(8, 3), ApInt::new(8, -2)));
+    }
+
+    /// 摊平成 cf 的循环：打开边上收紧时，回边上 `cmpi slt %n, %ub` 收紧归纳变量，迭代次数远超加宽预算也收在
+    /// `[0, ub − 1]`；不打开（上游的做法）加宽到整个 i32
+    #[test]
+    fn cf_loop_narrowed_on_back_edge() {
+        use mlircontext::Context;
+        use mlirformat::{dialect, Dialects};
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(dialect!(Arith));
+        ds.add(dialect!(Cf));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let src = r#"module {
+  func.func @f() {
+    %c0 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : i32
+    %ub = arith.constant 1000 : i32
+    cf.br ^loop(%c0 : i32)
+  ^loop(%i: i32):
+    %n = arith.addi %i, %c1 : i32
+    %c = arith.cmpi slt, %n, %ub : i32
+    cf.cond_br %c, ^loop(%n : i32), ^exit
+  ^exit:
+    return
+  }
+}
+"#;
+        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let root = ssa.block(ssa.top()).ops().next().unwrap();
+        let func = ssa.op(root).preorder().find(|&o| !ssa.op(o).regions().is_empty() && o != root).unwrap();
+        let body = ssa.op(func).regions()[0];
+        let header = ssa.region(body).blocks()[1];
+        let i = ssa.block(header).args()[0];
+        let mut t = IntRangeTable::upstream();
+        let full = *IntRanges::solve(&Behaviors::upstream(), &t, &ssa, root, None).get(i).unwrap();
+        assert_eq!(full, ConstantIntRanges::max_range(32));
+        t.narrow_edges();
+        let r = *IntRanges::solve(&Behaviors::upstream(), &t, &ssa, root, None).get(i).unwrap();
+        assert_eq!((r.smin, r.smax), (ApInt::new(32, 0), ApInt::new(32, 999)));
     }
 }

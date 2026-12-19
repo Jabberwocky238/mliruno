@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot, Traits, ValueId};
+use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot, Traits, Type, ValueId};
 use functable::{FnSet, FnSetOf, FnTable, Local};
 use mlircontext::IdMap;
 use smallvec::SmallVec;
@@ -265,21 +265,21 @@ impl OpRecord {
 
     /// op 声明的访存事实（[`MemAccess`]）：`traits(..)` 里声明的照数据直接从 op 读（不必建结构体），手写的经结构体，
     /// 都没有或转不成结构体时为 `None`
-    pub fn mem_access(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+    pub fn mem_access(&self, ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<Vec<Access>> {
         if !self.ir.mem_items.is_empty() {
-            return MemItem::accesses(self.ir.mem_items, self.slots, ssa, op);
+            return MemItem::accesses(self.ir.mem_items, self.slots, ssa, op, buffer);
         }
         self.ir.mem_access.and_then(|f| f(ssa, op))
     }
 
     /// 声明了访存项的 op 结果都没人用时能不能删（[`MemItem::dead_class`] 定了的直接答，取决于字段的逐个看）；
     /// 没声明（手写或未知）时为 `None`
-    pub fn dead_if_unused(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+    pub fn dead_if_unused(&self, ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<bool> {
         match self.ir.mem_dead {
             _ if self.ir.mem_items.is_empty() => None,
             DeadClass::Yes => Some(true),
             DeadClass::No => Some(false),
-            DeadClass::Depends => MemItem::dead_if_unused(self.ir.mem_items, self.slots, ssa, op),
+            DeadClass::Depends => MemItem::dead_if_unused(self.ir.mem_items, self.slots, ssa, op, buffer),
         }
     }
 
@@ -399,6 +399,15 @@ pub trait Dialect {
     }
 
     fn ops_mut(&mut self) -> &mut OpTable;
+
+    /// 本方言的缓冲区类型（类型名，如 `calvx.view`）：单参数的 `Reads(x)` / `Writes(x)` / `Frees(x)` 对这些类型的值也算访存
+    /// （内建只认 memref、unranked memref、`!llvm.ptr`，见 [`Access::is_buffer`]）。默认没有
+    fn buffer_types() -> &'static [&'static str]
+    where
+        Self: Sized,
+    {
+        &[]
+    }
 
     /// 本方言的 fixup 回填（SPEC 6.9）。默认没有：本方言的 op 不引用块地址。
     fn fixups(&self) -> Option<Box<dyn Fixups>> {
@@ -630,6 +639,8 @@ pub struct Dialects {
     index: IdMap<(&'static str, &'static str), u32>,
     /// 各方言给出的别名规则（属性文字的开头，基础名）
     aliases: Vec<(&'static str, &'static str)>,
+    /// 各方言登记的缓冲区类型名（[`Dialect::buffer_types`]）
+    buffers: Vec<&'static str>,
     machines: HashMap<&'static str, Machine>,
     /// 插件方言 ⇒ 宿主机器（[`Dialect::machine`]；不在表里的方言自成一台）
     homes: HashMap<&'static str, &'static str>,
@@ -656,6 +667,7 @@ impl Dialects {
     /// 加入方言 `d`（取走它已注册的 op）。同名 op 以后加入的为准。
     pub fn add<D: Dialect>(&mut self, mut d: D) {
         self.aliases.extend_from_slice(D::aliases());
+        self.buffers.extend_from_slice(D::buffer_types());
         let mut table = core::mem::take(d.ops_mut());
         let mut patterns = Vec::new();
         let fixups = d.fixups();
@@ -716,6 +728,11 @@ impl Dialects {
 
     pub fn aliases(&self) -> &[(&'static str, &'static str)] {
         &self.aliases
+    }
+
+    /// 值的类型是缓冲区：内建的（[`Access::is_buffer`]），或某个方言登记的（[`Dialect::buffer_types`]）
+    pub fn is_buffer(&self, t: &Type<'_>) -> bool {
+        Access::is_buffer(t) || matches!(t, Type::Extended(e) if self.buffers.contains(&&*e.name))
     }
 
     /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
@@ -808,7 +825,7 @@ impl Dialects {
         if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
             return Some(Vec::new());
         }
-        let own = self.entry(data).and_then(|r| r.mem_access(ssa, op));
+        let own = self.entry(data).and_then(|r| r.mem_access(ssa, op, &|t| self.is_buffer(t)));
         if !ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return own;
         }
@@ -833,7 +850,7 @@ impl Dialects {
         if ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return None;
         }
-        self.entry(data)?.dead_if_unused(ssa, op)
+        self.entry(data)?.dead_if_unused(ssa, op, &|t| self.is_buffer(t))
     }
 
     /// 编号 `kind` 的汇编读写

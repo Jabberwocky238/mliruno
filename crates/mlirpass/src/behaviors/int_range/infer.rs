@@ -17,7 +17,7 @@ pub(crate) enum CmpMode {
 
 /// 比较谓词（与 `arith.cmpi` / `index.cmp` 同序）
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CmpPred {
+pub enum CmpPred {
     Eq,
     Ne,
     Slt,
@@ -153,7 +153,7 @@ impl ConstantIntRanges {
         if equal { sixty_four } else { sixty_four.union(&as64) }
     }
 
-    pub(crate) fn add(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn add(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let nuw = f.contains(OverflowFlags::NUW);
         let nsw = f.contains(OverflowFlags::NSW);
@@ -188,7 +188,7 @@ impl ConstantIntRanges {
         u.intersection(&s)
     }
 
-    pub(crate) fn sub(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn sub(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let nuw = f.contains(OverflowFlags::NUW);
         let nsw = f.contains(OverflowFlags::NSW);
@@ -223,7 +223,7 @@ impl ConstantIntRanges {
         u.intersection(&s)
     }
 
-    pub(crate) fn mul(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn mul(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let nuw = f.contains(OverflowFlags::NUW);
         let nsw = f.contains(OverflowFlags::NSW);
@@ -267,11 +267,11 @@ impl ConstantIntRanges {
         ConstantIntRanges::from_unsigned(umin, l.umax)
     }
 
-    pub(crate) fn div_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn div_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         Self::div_u_range(&a[0], &a[1], |_, _, q| Some(q))
     }
 
-    pub(crate) fn ceil_div_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn ceil_div_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         Self::div_u_range(&a[0], &a[1], |l, r, q| {
             if l.urem(r).is_some_and(|x| !x.is_zero()) {
                 let (c, ov) = q.uadd_ov(ApInt::new(q.width, 1));
@@ -297,11 +297,11 @@ impl ConstantIntRanges {
         ConstantIntRanges::max_range(r.smin.width)
     }
 
-    pub(crate) fn div_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn div_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         Self::div_s_range(&a[0], &a[1], |_, _, q| Some(q))
     }
 
-    pub(crate) fn ceil_div_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn ceil_div_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let fix = |x: ApInt, y: ApInt, q: ApInt| -> Option<ApInt> {
             if x.srem(y).is_some_and(|m| !m.is_zero()) && x.is_negative() == y.is_negative() {
@@ -321,7 +321,7 @@ impl ConstantIntRanges {
         result
     }
 
-    pub(crate) fn floor_div_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn floor_div_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         Self::div_s_range(&a[0], &a[1], |x, y, q| {
             if x.srem(y).is_some_and(|m| !m.is_zero()) && x.is_negative() != y.is_negative() {
                 let (c, ov) = q.ssub_ov(ApInt::new(q.width, 1));
@@ -331,7 +331,7 @@ impl ConstantIntRanges {
         })
     }
 
-    pub(crate) fn rem_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn rem_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let w = r.smax.width;
         let mut smin = ApInt::signed_min(w);
@@ -355,7 +355,7 @@ impl ConstantIntRanges {
         ConstantIntRanges::from_signed(smin, smax)
     }
 
-    pub(crate) fn rem_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn rem_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let w = r.umin.width;
         let mut umin = ApInt::zero(w);
@@ -371,22 +371,22 @@ impl ConstantIntRanges {
         ConstantIntRanges::from_unsigned(umin, umax)
     }
 
-    pub(crate) fn max_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn max_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         ConstantIntRanges::from_signed(if sgt(l.smin, r.smin) { l.smin } else { r.smin }, if sgt(l.smax, r.smax) { l.smax } else { r.smax })
     }
 
-    pub(crate) fn max_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn max_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         ConstantIntRanges::from_unsigned(if ugt(l.umin, r.umin) { l.umin } else { r.umin }, if ugt(l.umax, r.umax) { l.umax } else { r.umax })
     }
 
-    pub(crate) fn min_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn min_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         ConstantIntRanges::from_signed(if slt(l.smin, r.smin) { l.smin } else { r.smin }, if slt(l.smax, r.smax) { l.smax } else { r.smax })
     }
 
-    pub(crate) fn min_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn min_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         ConstantIntRanges::from_unsigned(if ult(l.umin, r.umin) { l.umin } else { r.umin }, if ult(l.umax, r.umax) { l.umax } else { r.umax })
     }
@@ -399,13 +399,13 @@ impl ConstantIntRanges {
         (self.umin.and(mask.not()), self.umax.or(mask))
     }
 
-    pub(crate) fn and(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn and(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (lz, lo) = a[0].widen_bitwise();
         let (rz, ro) = a[1].widen_bitwise();
         min_max_by(|x, y| Some(x.and(y)), &[lz, lo], &[rz, ro], false)
     }
 
-    pub(crate) fn or(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn or(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (lz, lo) = a[0].widen_bitwise();
         let (rz, ro) = a[1].widen_bitwise();
         min_max_by(|x, y| Some(x.or(y)), &[lz, lo], &[rz, ro], false)
@@ -416,13 +416,13 @@ impl ConstantIntRanges {
         low_bits(w, w - self.umin.xor(self.umax).count_leading_zeros())
     }
 
-    pub(crate) fn xor(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn xor(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let mask = a[0].varying_bits().or(a[1].varying_bits());
         let res = a[0].umin.xor(a[1].umin);
         ConstantIntRanges::from_unsigned(res.and(mask.not()), res.or(mask))
     }
 
-    pub(crate) fn shl(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn shl(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         let nuw = f.contains(OverflowFlags::NUW);
         let nsw = f.contains(OverflowFlags::NSW);
@@ -453,18 +453,18 @@ impl ConstantIntRanges {
         u.intersection(&s)
     }
 
-    pub(crate) fn shr_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn shr_s(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         min_max_by(|x, y| amount(y, y.width).map(|k| x.ashr(k)), &[l.smin, l.smax], &[r.umin, r.umax], true)
     }
 
-    pub(crate) fn shr_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
+    pub fn shr_u(a: &[ConstantIntRanges]) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
         min_max_by(|x, y| amount(y, y.width).map(|k| x.lshr(k)), &[l.umin, l.umax], &[r.umin, r.umax], false)
     }
 
     /// 比较一定成立 / 一定不成立（上游 `evaluatePred`）
-    pub(crate) fn evaluate(pred: CmpPred, l: &ConstantIntRanges, r: &ConstantIntRanges) -> Option<bool> {
+    pub fn evaluate(pred: CmpPred, l: &ConstantIntRanges, r: &ConstantIntRanges) -> Option<bool> {
         if Self::statically_true(pred, l, r) {
             return Some(true);
         }
@@ -494,7 +494,7 @@ impl ConstantIntRanges {
     }
 
     /// `i1` 的比较结果范围
-    pub(crate) fn of_truth(t: Option<bool>) -> ConstantIntRanges {
+    pub fn of_truth(t: Option<bool>) -> ConstantIntRanges {
         let (mut min, mut max) = (ApInt::zero(1), ApInt::all_ones(1));
         match t {
             Some(true) => min = max,
@@ -505,8 +505,35 @@ impl ConstantIntRanges {
     }
 }
 
+impl ConstantIntRanges {
+    /// 比较 `pred(l, r)` 成立时 `l`、`r` 各自不会超出的范围（只用对方的界）；收不紧为 `None`。
+    /// 结果是约束，用时与值原来的范围取交（[`Self::intersection`]）
+    pub fn narrow(pred: CmpPred, l: &ConstantIntRanges, r: &ConstantIntRanges) -> (Option<ConstantIntRanges>, Option<ConstantIntRanges>) {
+        let w = l.width();
+        let one = ApInt::new(w, 1);
+        let (smin, smax, umax) = (ApInt::signed_min(w), ApInt::signed_max(w), ApInt::all_ones(w));
+        let zero = ApInt::zero(w);
+        let s = |lo: ApInt, hi: ApInt| Some(ConstantIntRanges::from_signed(lo, hi));
+        let u = |lo: ApInt, hi: ApInt| Some(ConstantIntRanges::from_unsigned(lo, hi));
+        match pred {
+            CmpPred::Eq => (Some(*r), Some(*l)),
+            CmpPred::Ne => (None, None),
+            // l < r：l ≤ r.smax − 1，r ≥ l.smin + 1（对方已在极值时这条边走不到，不收紧）
+            CmpPred::Slt => (if r.smax == smin { None } else { s(smin, r.smax.sub(one)) }, if l.smin == smax { None } else { s(l.smin.add(one), smax) }),
+            CmpPred::Sle => (s(smin, r.smax), s(l.smin, smax)),
+            CmpPred::Sgt => (if r.smin == smax { None } else { s(r.smin.add(one), smax) }, if l.smax == smin { None } else { s(smin, l.smax.sub(one)) }),
+            CmpPred::Sge => (s(r.smin, smax), s(smin, l.smax)),
+            CmpPred::Ult => (if r.umax.is_zero() { None } else { u(zero, r.umax.sub(one)) }, if l.umin == umax { None } else { u(l.umin.add(one), umax) }),
+            CmpPred::Ule => (u(zero, r.umax), u(l.umin, umax)),
+            CmpPred::Ugt => (if r.umin == umax { None } else { u(r.umin.add(one), umax) }, if l.umax.is_zero() { None } else { u(zero, l.umax.sub(one)) }),
+            CmpPred::Uge => (u(r.umin, umax), u(zero, l.umax)),
+        }
+    }
+}
+
 impl CmpPred {
-    fn invert(self) -> Self {
+    /// 取反（比较不成立时的谓词）
+    pub fn invert(self) -> Self {
         match self {
             Self::Eq => Self::Ne,
             Self::Ne => Self::Eq,

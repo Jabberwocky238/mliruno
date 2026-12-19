@@ -35,6 +35,11 @@ pub trait Branch<'a>: Op<'a> {
         true
     }
 
+    /// 条件跳转的条件值：为真走后继 0，为假走后继 1（`cf.cond_br` 一类）。不是这种跳转为 `None`
+    fn condition(&self) -> Option<ValueId> {
+        None
+    }
+
     /// 按操作数的常量值确定一定走哪个后继（MLIR 的 `getSuccessorForOperands`）；`konst(v)`：`v` 的常量值。定不了返回 `None`
     fn taken_successor(&self, _konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
         None
@@ -48,6 +53,7 @@ pub trait Handler: Send + Sync {
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
     fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool;
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize>;
+    fn condition(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId>;
 }
 
 impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
@@ -71,6 +77,10 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
 
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
         ssa.op(op).get::<T>()?.taken_successor(konst)
+    }
+
+    fn condition(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+        ssa.op(op).get::<T>()?.condition()
     }
 
     fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool {
@@ -160,6 +170,11 @@ impl BranchTable {
         match self.handler(ssa, op) {
             Some(h) => h.set_operands(ssa, op, i, vs),
             None => false}
+    }
+
+    /// 条件跳转 `op` 的条件值（为真走后继 0，为假走后继 1）；不是或没登记为 `None`
+    pub(crate) fn condition(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+        self.handler(ssa, op)?.condition(ssa, op)
     }
 
     /// `op` 按操作数常量值一定走的后继；定不了（或没登记）为 `None`

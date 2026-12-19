@@ -1,12 +1,12 @@
 [package]
 name = "mlirpass"
-version = "0.20.14"
+version = "0.20.15"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "MIT"
 
 [dependencies]
-mlirformat = "=0.16.11"
+mlirformat = "=0.16.12"
 mlircontext = "=0.4.7"
 moremath = { version = "=0.2.11", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
