@@ -17,6 +17,7 @@ mod mapping;
 mod op_node;
 mod op_ref;
 mod preorder;
+mod raw;
 mod region_data;
 mod region_ref;
 mod resource;
@@ -61,6 +62,17 @@ use self::op_node::OpNode;
 use self::region_data::RegionData;
 use self::slab::Slab;
 use self::value_data::ValueData;
+
+/// [`SsaCfg::lend_plan`] 的结果：要借出的 op 与它 region 里的全部 op（外层在前），以及要一起搬走的值（各 op 的结果、
+/// 各块的参数）、块、region
+#[derive(Debug)]
+pub struct LendPlan {
+    op: OpId,
+    ops: Vec<OpId>,
+    values: Vec<ValueId>,
+    blocks: Vec<BlockId>,
+    regions: Vec<RegionId>,
+}
 
 /// The IR: ops of the op set `O` in blocks and regions, with use-def. See the [module](self).
 #[derive(Clone)]
@@ -628,6 +640,13 @@ impl<'a> SsaCfg<'a> {
     /// `op` is in a block, has no operand, result or successor, and nothing in its regions
     /// uses a value from outside them (it is isolated from above).
     pub fn lend(&mut self, op: OpId) -> Result<SsaCfg<'a>, SsaError> {
+        let plan = self.lend_plan(op)?;
+        Ok(self.lend_planned(plan))
+    }
+
+    /// [`lend`](Self::lend) 的前一半，只读：查 `op` 能不能借出，记下它连同 region 里的全部 op。
+    /// 只读本 IR，所以多个 op 的准备可以在不同线程上同时做；独占本 IR 的只剩 [`lend_planned`](Self::lend_planned)
+    pub fn lend_plan(&self, op: OpId) -> Result<LendPlan, SsaError> {
         let n = self.node(op);
         let not = |why| Err(SsaError::NotLendable { op, why });
         if n.links.parent.is_none() {
@@ -650,31 +669,35 @@ impl<'a> SsaCfg<'a> {
                 }
             }
         }
-        let mut child = self.fork();
-        // 先都取出来，再按段成批放进子 IR（逐项放时 id 不单调会反复在行首插入、反复扩容）
-        let (mut cops, mut cvalues, mut cblocks, mut cregions) = (Vec::with_capacity(ops.len()), Vec::new(), Vec::new(), Vec::new());
+        // 要搬的值、块、region 也在这里只读地记下（次序同逐项取时）：搬的时候不必再读节点
+        let (mut values, mut blocks, mut regions): (Vec<ValueId>, Vec<BlockId>, Vec<RegionId>) = (Vec::new(), Vec::new(), Vec::new());
         for &o in &ops {
-            let node = self.ops.take(o).expect("an op lent");
-            for &v in node.op.results() {
-                cvalues.push((v, self.values.take(v).expect("a value lent")));
-            }
+            let node = self.node(o);
+            values.extend_from_slice(node.op.results());
             for &r in node.op.regions() {
-                let rd = self.regions.take(r).expect("a region lent");
-                for &b in &rd.blocks {
-                    let bd = self.blocks.take(b).expect("a block lent");
-                    for &v in &bd.args {
-                        cvalues.push((v, self.values.take(v).expect("a value lent")));
-                    }
-                    cblocks.push((b, bd));
+                for &b in &self.region_data(r).blocks {
+                    values.extend(self.block_data(b).args.iter().copied());
+                    blocks.push(b);
                 }
-                cregions.push((r, rd));
+                regions.push(r);
             }
-            cops.push((o, node));
         }
-        child.ops.put_many(cops);
-        child.values.put_many(cvalues);
-        child.blocks.put_many(cblocks);
-        child.regions.put_many(cregions);
+        Ok(LendPlan { op, ops, values, blocks, regions })
+    }
+
+    /// [`lend`](Self::lend) 的后一半：按 [`lend_plan`](Self::lend_plan) 的结果把 op 搬进新的子 IR。
+    ///
+    /// # Panics
+    ///
+    /// 准备之后 `plan` 里的 op 被改过或删了（期间只许借出、归还别的 op）
+    pub fn lend_planned(&mut self, plan: LendPlan) -> SsaCfg<'a> {
+        let LendPlan { op, ops, values, blocks, regions } = plan;
+        let mut child = self.fork();
+        // 四张表各自成批直接搬进子 IR：每项只搬一次
+        self.ops.move_many(&ops, &mut child.ops);
+        self.values.move_many(&values, &mut child.values);
+        self.blocks.move_many(&blocks, &mut child.blocks);
+        self.regions.move_many(&regions, &mut child.regions);
         let links = child.node(op).links;
         self.cfg_changed();
         child.node_mut(op).links = Links::default();
@@ -682,7 +705,80 @@ impl<'a> SsaCfg<'a> {
         self.lent.push((op, links));
         let top = child.top;
         child.op_mut(op).insert(At::End(top));
-        Ok(child)
+        child
+    }
+
+    /// 借出一批 op（各自 [`lend_plan`](Self::lend_plan) 过）：结果同依次 [`lend_planned`](Self::lend_planned)，子 IR 的段号、
+    /// 内容、本 IR 的记录都一样，只是把各 op 的东西搬进子 IR 这一步由 `exec` 的各线程同时做。
+    ///
+    /// 能同时做的条件：这些 op 互不相同、谁也不在谁的 region 里（各自占的槽因此不重叠）；不满足、只有一个、或 `exec`
+    /// 单线程时依次借出。
+    ///
+    /// # Panics
+    ///
+    /// 同 [`lend_planned`](Self::lend_planned)
+    pub fn lend_many(&mut self, plans: Vec<LendPlan>, exec: &dyn crate::Exec) -> Vec<SsaCfg<'a>> {
+        if plans.len() <= 1 || exec.threads() <= 1 || !self.apart(&plans) {
+            return plans.into_iter().map(|p| self.lend_planned(p)).collect();
+        }
+        // 子 IR 先按次序建好：段号按次序分配，与依次借出时相同
+        let mut work: Vec<(LendPlan, SsaCfg<'a>, Links)> = plans.into_iter().map(|p| (p, self.fork(), Links::default())).collect();
+        {
+            let (ops, values, blocks, regions) = (raw::RawSlab::new(&mut self.ops), raw::RawSlab::new(&mut self.values), raw::RawSlab::new(&mut self.blocks), raw::RawSlab::new(&mut self.regions));
+            let (ops, values, blocks, regions) = (&ops, &values, &blocks, &regions);
+            let group = work.len().div_ceil(exec.threads() * 4).max(1);
+            exec.split(|s| {
+                for part in work.chunks_mut(group) {
+                    s.spawn(move || {
+                        for (plan, child, links) in part {
+                            // `apart` 查过这批 op 互不相同、互不包含，所以各 `plan` 的项互不重叠；万一重叠，后取的取不到（panic），
+                            // 不会两个线程碰同一项（见 `RawSlab`）
+                            *links = Self::fill(child, plan, ops, values, blocks, regions);
+                        }
+                    });
+                }
+            });
+        }
+        work.into_iter()
+            .map(|(plan, child, links)| {
+                self.cfg_changed();
+                self.lent.push((plan.op, links));
+                child
+            })
+            .collect()
+    }
+
+    /// 这批要借出的 op 互不相同，且谁也不在谁的 region 里
+    fn apart(&self, plans: &[LendPlan]) -> bool {
+        let roots: IdSet<OpId> = plans.iter().map(|p| p.op).collect();
+        roots.len() == plans.len()
+            && plans.iter().all(|p| {
+                let mut at = self.ops.get(p.op).and_then(|n| n.links.parent);
+                while let Some(b) = at {
+                    let Some(o) = self.blocks.get(b).and_then(|d| d.parent).and_then(|r| self.regions.get(r)).and_then(|d| d.parent) else { break };
+                    if roots.contains(&o) {
+                        return false;
+                    }
+                    at = self.ops.get(o).and_then(|n| n.links.parent);
+                }
+                true
+            })
+    }
+
+    /// 把 `plan` 的 op 连同 region 里的东西从父 IR 的四张表搬进 `child`（同 [`lend_planned`](Self::lend_planned) 的搬法），
+    /// 返回借出的 op 原来在块里的位置
+    fn fill(child: &mut SsaCfg<'a>, plan: &LendPlan, ops: &raw::RawSlab<'_, OpId, OpNode<'a>>, values: &raw::RawSlab<'_, ValueId, ValueData<'a>>, blocks: &raw::RawSlab<'_, BlockId, BlockData<'a>>, regions: &raw::RawSlab<'_, RegionId, RegionData>) -> Links {
+        ops.move_many(&plan.ops, &mut child.ops);
+        values.move_many(&plan.values, &mut child.values);
+        blocks.move_many(&plan.blocks, &mut child.blocks);
+        regions.move_many(&plan.regions, &mut child.regions);
+        let op = plan.op;
+        let links = child.node(op).links;
+        child.node_mut(op).links = Links::default();
+        child.root = Some(op);
+        let top = child.top;
+        child.op_mut(op).insert(At::End(top));
+        links
     }
 
     /// Takes back an IR [`lend`](Self::lend) made: its op goes back to its place, with all that
@@ -1003,4 +1099,130 @@ mod tests {
         assert_eq!(ssa.block(ssa.top()).ops().collect::<Vec<_>>(), alloc::vec![a, copy2]);
         assert_eq!(ssa.block(ssa.top()).len(), 2);
     }
+    /// 一批一起借出（各线程同时搬）与逐个借出：子 IR 的内容、归还后的 IR 都相同；子 IR 里换掉、删掉借出的 op 也照常归还
+    #[test]
+    fn lend_many_matches_one_by_one() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut src = String::new();
+        for k in 0..40 {
+            src.push_str(&alloc::format!("func.func @f{k}(%arg0: i32, %arg1: i32) -> i32 {{\n  %0 = arith.addi %arg0, %arg1 : i32\n  %1 = arith.subi %0, %arg0 : i32\n  return %1 : i32\n}}\n"));
+        }
+        let exec = crate::test_exec();
+        let run = |many: bool| {
+            let mut ssa = ds.parse(&ctx, &src, &exec).unwrap();
+            let ops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+            let mut kids: Vec<SsaCfg<'_>> = if many {
+                let plans: Vec<LendPlan> = ops.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect();
+                ssa.lend_many(plans, &exec as &dyn crate::Exec)
+            } else {
+                ops.iter().map(|&o| ssa.lend(o).unwrap()).collect()
+            };
+            let shown: Vec<String> = kids.iter().map(|c| ds.print(&ctx, c, false, &exec)).collect();
+            // 第 3 个换成自己的拷贝，第 5 个删掉，第 7 个删掉里面的一条 subi 之前先改用 addi 的结果
+            let (t, o) = (kids[3].top(), ops[3]);
+            let copy = kids[3].clone_tree(o, &mut Mapping::new());
+            kids[3].op_mut(copy).insert(At::End(t));
+            kids[3].op_mut(o).erase();
+            kids[5].op_mut(ops[5]).erase();
+            for c in kids {
+                ssa.unlend(c).unwrap();
+            }
+            (shown, ds.print(&ctx, &ssa, false, &exec), ssa.block(ssa.top()).len())
+        };
+        let (one, many) = (run(false), run(true));
+        assert_eq!(one.2, 39);
+        assert_eq!(one, many);
+    }
+    /// [`dialects`] 加上 builtin 方言（`module`）
+    fn dialects_with_module() -> Dialects {
+        let mut d = dialects();
+        d.add(crate::dialects::builtin::BuiltinDialect::all());
+        d
+    }
+
+    /// 嵌套的模块：顶层两个 `module`，各含两个函数
+    fn nested_modules() -> String {
+        let mut src = String::new();
+        for m in 0..2 {
+            src.push_str("module {\n");
+            for k in 0..2 {
+                src.push_str(&alloc::format!("  func.func @m{m}f{k}(%arg0: i32) -> i32 {{\n    return %arg0 : i32\n  }}\n"));
+            }
+            src.push_str("}\n");
+        }
+        src
+    }
+
+    /// `apart`（能不能各线程同时搬）：并列的 op 可以；同一个 op 出现两次、一个在另一个的 region 里（不论先后）不可以
+    #[test]
+    fn apart_rejects_duplicates_and_nesting() {
+        let (ctx, ds) = (Context::new(), dialects_with_module());
+        let exec = crate::test_exec();
+        let src = nested_modules();
+        let ssa = ds.parse(&ctx, &src, &exec).unwrap();
+        let mods: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        assert_eq!(mods.len(), 2);
+        let inner = |m: OpId| -> Vec<OpId> { ssa.region(ssa.op(m).regions()[0]).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect() };
+        let (f0, f1) = (inner(mods[0]), inner(mods[1]));
+        assert_eq!((f0.len(), f1.len()), (2, 2));
+        let plans = |ops: &[OpId]| -> Vec<LendPlan> { ops.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect() };
+        // 并列：两个模块；同一模块里的两个函数；不同模块里的函数
+        assert!(ssa.apart(&plans(&mods)));
+        assert!(ssa.apart(&plans(&f0)));
+        assert!(ssa.apart(&plans(&[f0[0], f1[1]])));
+        // 重复
+        assert!(!ssa.apart(&plans(&[mods[0], mods[0]])));
+        // 包含：外层在前、外层在后都算；与别的模块里的函数不相干
+        assert!(!ssa.apart(&plans(&[mods[0], f0[1]])));
+        assert!(!ssa.apart(&plans(&[f0[0], mods[0]])));
+        assert!(!ssa.apart(&plans(&[mods[1], f0[0], f1[0]])));
+        assert!(ssa.apart(&plans(&[mods[1], f0[0]])));
+    }
+
+    /// 一批里有互相包含的 op 时 `lend_many` 不并行搬，退回依次借出，结果与逐个 `lend_planned` 相同：
+    /// 外层借走后里面的函数已不在父 IR，第二步取不到而 panic（调用方的差错），不是两个线程碰同一项
+    #[test]
+    fn lend_many_nested_falls_back_to_one_by_one() {
+        let (ctx, ds) = (Context::new(), dialects_with_module());
+        let (exec, src) = (crate::test_exec(), nested_modules());
+        let run = |many: bool| -> bool {
+            let mut ssa = ds.parse(&ctx, &src, &exec).unwrap();
+            let m = ssa.block(ssa.top()).ops().next().unwrap();
+            let f = ssa.block(ssa.region(ssa.op(m).regions()[0]).blocks()[0]).ops().next().unwrap();
+            let plans = alloc::vec![ssa.lend_plan(m).unwrap(), ssa.lend_plan(f).unwrap()];
+            let exec = &exec;
+            std::panic::catch_unwind(core::panic::AssertUnwindSafe(move || {
+                if many {
+                    let _ = ssa.lend_many(plans, exec as &dyn crate::Exec);
+                } else {
+                    for p in plans {
+                        let _ = ssa.lend_planned(p);
+                    }
+                }
+            }))
+            .is_err()
+        };
+        assert!(run(false), "逐个借出：里面的函数已随外层借走");
+        assert!(run(true), "成批借出：同样的结果");
+    }
+
+    /// 并列的一批（不同模块里的函数）照常各线程同时搬，归还后 IR 不变
+    #[test]
+    fn lend_many_across_modules_round_trips() {
+        let (ctx, ds) = (Context::new(), dialects_with_module());
+        let (exec, src) = (crate::test_exec(), nested_modules());
+        let mut ssa = ds.parse(&ctx, &src, &exec).unwrap();
+        let before = ds.print(&ctx, &ssa, false, &exec);
+        let mods: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let fns: Vec<OpId> = mods.iter().flat_map(|&m| ssa.region(ssa.op(m).regions()[0]).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect::<Vec<_>>()).collect();
+        assert_eq!(fns.len(), 4);
+        let plans: Vec<LendPlan> = fns.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect();
+        let kids = ssa.lend_many(plans, &exec as &dyn crate::Exec);
+        assert_eq!(kids.len(), 4);
+        for c in kids {
+            ssa.unlend(c).unwrap();
+        }
+        assert_eq!(ds.print(&ctx, &ssa, false, &exec), before);
+    }
 }
+

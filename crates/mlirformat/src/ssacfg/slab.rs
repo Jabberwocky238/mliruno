@@ -144,6 +144,43 @@ impl<K: Id, T> Slab<K, T> {
         }
     }
 
+    /// 把 `keys` 这些项搬进 `into`（借出时用），结果同逐项 [`take`](Self::take) 再 [`put_many`](Self::put_many)。
+    ///
+    /// 编译速度：项很大（op 节点两百多字节），原来每项要搬三次（取出进暂存、分组、放进行里）；这里只排小键，
+    /// `into` 还没有那一段时每项直接从原位搬到新行里（[`Row::moved_from`]），只搬一次
+    ///
+    /// # Panics
+    ///
+    /// `keys` 里有本表没有的项
+    pub(super) fn move_many(&mut self, keys: &[K], into: &mut Slab<K, T>) {
+        let mut order: Vec<(u32, u32)> = keys.iter().map(|k| (k.seg(), k.index())).collect();
+        if !order.is_sorted() {
+            order.sort_unstable();
+        }
+        let mut group: Vec<u32> = Vec::new();
+        let mut from = 0;
+        while from < order.len() {
+            let seg = order[from].0;
+            let to = from + order[from..].iter().take_while(|o| o.0 == seg).count();
+            group.clear();
+            group.extend(order[from..to].iter().map(|o| o.1));
+            let src = self.find(seg).expect("an item lent");
+            match into.find(seg) {
+                None => {
+                    let row = Row::moved_from(&mut self.rows[src], &group);
+                    into.insert_row(row);
+                }
+                Some(t) => {
+                    for &i in &group {
+                        let x = self.rows[src].take(i).expect("an item lent");
+                        into.rows[t].put(i, x);
+                    }
+                }
+            }
+            from = to;
+        }
+    }
+
     #[inline]
     pub(super) fn take(&mut self, k: K) -> Option<T> {
         let i = self.find(k.seg())?;

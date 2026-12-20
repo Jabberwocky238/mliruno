@@ -24,7 +24,7 @@ enum Store<T> {
 /// 借出时仍按项数量级分配。编译速度：按函数的 pass 都在借出的子 IR 上跑，别段的 op 落在稀疏行，原来每次按 id 取 op 都
 /// 二分上千项（统筹采样：regex_lite release instcombine 里 Slab<OpId, OpNode>::get 自身 20%；试过插值查找更慢，已撤）
 #[derive(Debug, Clone, Default)]
-struct Pages {
+pub(super) struct Pages {
     base: u32,
     dir: Vec<(u32, u64)>,
 }
@@ -46,12 +46,23 @@ impl Pages {
 
     /// 下标 `i` 在 `items` 里的位置（同按下标二分查找的结果）
     #[inline]
-    fn find(&self, i: u32) -> Option<usize> {
+    pub(super) fn find(&self, i: u32) -> Option<usize> {
         let off = i.checked_sub(self.base)?;
         let &(start, bits) = self.dir.get((off >> 6) as usize)?;
         let bit = 1u64 << (off & 63);
         (bits & bit != 0).then(|| start as usize + (bits & (bit - 1)).count_ones() as usize)
     }
+}
+
+/// 一行存储的裸指针（[`RawSlab`](super::raw::RawSlab) 用）：稠密行 `items` 指向 `len` 个 `Option<T>`、`pages` 为空；
+/// 稀疏行 `items` 指向 `len` 个 `(u32, Option<T>)`、`pages` 是它的页表
+pub(super) struct RawRow<T> {
+    pub(super) seg: u32,
+    pub(super) base: u32,
+    pub(super) items: *mut u8,
+    pub(super) len: usize,
+    pub(super) pages: Option<*const Pages>,
+    pub(super) _t: core::marker::PhantomData<*mut T>,
 }
 
 /// 跨度不超过 `2 × 项数 + DENSE_SLACK` 时用稠密行
@@ -76,6 +87,43 @@ impl<T> Row<T> {
         dense.resize_with(span, || None);
         for (i, v) in items {
             dense[(i - lo) as usize] = Some(v);
+        }
+        Self { seg, store: Store::Dense { base: lo, items: dense } }
+    }
+
+    /// 这一行存储的裸指针
+    pub(super) fn raw(&mut self) -> RawRow<T> {
+        let seg = self.seg;
+        match &mut self.store {
+            Store::Dense { base, items } => RawRow { seg, base: *base, items: items.as_mut_ptr().cast(), len: items.len(), pages: None, _t: core::marker::PhantomData },
+            Store::Sparse { items, pages } => RawRow { seg, base: 0, items: items.as_mut_ptr().cast(), len: items.len(), pages: Some(core::ptr::from_ref(pages)), _t: core::marker::PhantomData },
+        }
+    }
+
+    /// 把 `src` 里下标为 `keys`（升序、不重复，都在）的项搬出来建一行：每项只搬一次，直接从原位搬到新行里的位置。
+    /// 稠密 / 稀疏的取舍同 [`from_sorted`](Self::from_sorted)
+    ///
+    /// # Panics
+    ///
+    /// `keys` 里有 `src` 没有的下标
+    pub(super) fn moved_from(src: &mut Row<T>, keys: &[u32]) -> Self {
+        Self::collected(src.seg, keys, |i| src.take(i).expect("an item lent"))
+    }
+
+    /// 由下标 `keys`（升序、不重复）建段 `seg` 的一行，各项由 `take` 按 `keys` 的次序逐个给出，直接放进行里的位置。
+    /// 稠密 / 稀疏的取舍同 [`from_sorted`](Self::from_sorted)
+    pub(super) fn collected(seg: u32, keys: &[u32], mut take: impl FnMut(u32) -> T) -> Self {
+        let (Some(&lo), Some(&hi)) = (keys.first(), keys.last()) else { return Self::new(seg) };
+        let span = (hi - lo) as usize + 1;
+        if span > 2 * keys.len() + DENSE_SLACK {
+            let items: Vec<(u32, Option<T>)> = keys.iter().map(|&i| (i, Some(take(i)))).collect();
+            let pages = Pages::build(&items);
+            return Self { seg, store: Store::Sparse { items, pages } };
+        }
+        let mut dense: Vec<Option<T>> = Vec::with_capacity(span);
+        for &i in keys {
+            dense.resize_with((i - lo) as usize, || None);
+            dense.push(Some(take(i)));
         }
         Self { seg, store: Store::Dense { base: lo, items: dense } }
     }
@@ -188,8 +236,33 @@ impl<T> Row<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::Pages;
+    use super::{Pages, Row};
     use alloc::vec::Vec;
+
+    /// 直接搬出来的行与先取出再 `from_sorted` 建的行逐项相同（稠密、稀疏两种），原行里搬走的位置为空、其余不动
+    #[test]
+    fn moved_from_matches_take_then_from_sorted() {
+        let cases: [(Vec<u32>, Vec<u32>); 5] = [
+            ((0..50).collect(), (10..30).collect()),
+            ((0..50).collect(), alloc::vec![3]),
+            ((0..5000).collect(), alloc::vec![1, 700, 4000, 4999]),
+            ((100..400).step_by(3).collect(), (100..400).step_by(6).collect()),
+            ((0..20).collect(), Vec::new()),
+        ];
+        for (all, keys) in cases {
+            let build = || Row::from_sorted(7, all.iter().map(|&i| (i, i * 10)).collect());
+            let (mut a, mut b) = (build(), build());
+            let moved = Row::moved_from(&mut a, &keys);
+            let want = Row::from_sorted(7, keys.iter().map(|&i| (i, b.take(i).unwrap())).collect());
+            assert_eq!(moved.entries().collect::<Vec<_>>(), want.entries().collect::<Vec<_>>());
+            assert_eq!(moved.next(), want.next());
+            assert_eq!(a.entries().collect::<Vec<_>>(), b.entries().collect::<Vec<_>>());
+            for &k in &keys {
+                assert_eq!(moved.get(k), Some(&(k * 10)));
+                assert!(a.get(k).is_none());
+            }
+        }
+    }
 
     /// 页表查找与二分查找逐个对：均匀、成团、单项、两端，包括行里有的下标与夹在中间 / 两端之外的下标
     #[test]
