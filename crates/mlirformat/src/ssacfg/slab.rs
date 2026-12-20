@@ -99,30 +99,85 @@ impl<K: Id, T> Slab<K, T> {
 
     /// 放进一批项（借出时用）：按段分组；本 IR 还没有的段按项建行（跨度远大于项数时稀疏，见 [`Row`]），
     /// 已有的段逐项放。分配与搬运都只按项数计
-    pub(super) fn put_many(&mut self, mut items: Vec<(K, T)>) {
-        items.sort_unstable_by_key(|(k, _)| (k.seg(), k.index()));
-        let mut it = items.into_iter().peekable();
-        while let Some((k, v)) = it.next() {
-            let seg = k.seg();
-            let mut group = alloc::vec![(k.index(), v)];
-            while let Some((k2, _)) = it.peek() {
-                if k2.seg() != seg {
-                    break;
-                }
-                let (k2, v2) = it.next().expect("peek 过");
-                group.push((k2.index(), v2));
+    ///
+    /// 编译速度：项很大（op 节点两百多字节），不对项本身排序——只排（段, 下标, 位置）的小键，再按次序把项各搬一次；
+    /// 已经有序（刚读入的函数多是）时连键也不用排。每组的容量一次给足。结果与对项排序相同（键不重复）
+    pub(super) fn put_many(&mut self, items: Vec<(K, T)>) {
+        let mut order: Vec<(u32, u32, u32)> = items.iter().enumerate().map(|(at, (k, _))| (k.seg(), k.index(), at as u32)).collect();
+        let sorted = order.is_sorted();
+        if !sorted {
+            order.sort_unstable();
+        }
+        // 无序时按位置取：项放进 `Option`，取走留 `None`
+        let mut slots: Vec<Option<T>> = Vec::new();
+        let mut ordered = None;
+        if sorted {
+            ordered = Some(items.into_iter());
+        } else {
+            slots.reserve_exact(items.len());
+            slots.extend(items.into_iter().map(|(_, v)| Some(v)));
+        }
+        let mut next = |at: u32| -> T {
+            match &mut ordered {
+                Some(it) => it.next().expect("与键一样多").1,
+                None => slots[at as usize].take().expect("每个位置只取一次"),
             }
+        };
+        let mut from = 0;
+        while from < order.len() {
+            let seg = order[from].0;
+            let to = from + order[from..].iter().take_while(|o| o.0 == seg).count();
             match self.find(seg) {
                 None => {
+                    let mut group = Vec::with_capacity(to - from);
+                    group.extend(order[from..to].iter().map(|&(_, i, at)| (i, next(at))));
                     self.insert_row(Row::from_sorted(seg, group));
                 }
                 Some(r) => {
                     let row = &mut self.rows[r];
-                    for (i, v) in group {
-                        row.put(i, v);
+                    for &(_, i, at) in &order[from..to] {
+                        row.put(i, next(at));
                     }
                 }
             }
+            from = to;
+        }
+    }
+
+    /// 把 `keys` 这些项搬进 `into`（借出时用），结果同逐项 [`take`](Self::take) 再 [`put_many`](Self::put_many)。
+    ///
+    /// 编译速度：项很大（op 节点两百多字节），原来每项要搬三次（取出进暂存、分组、放进行里）；这里只排小键，
+    /// `into` 还没有那一段时每项直接从原位搬到新行里（[`Row::moved_from`]），只搬一次
+    ///
+    /// # Panics
+    ///
+    /// `keys` 里有本表没有的项
+    pub(super) fn move_many(&mut self, keys: &[K], into: &mut Slab<K, T>) {
+        let mut order: Vec<(u32, u32)> = keys.iter().map(|k| (k.seg(), k.index())).collect();
+        if !order.is_sorted() {
+            order.sort_unstable();
+        }
+        let mut group: Vec<u32> = Vec::new();
+        let mut from = 0;
+        while from < order.len() {
+            let seg = order[from].0;
+            let to = from + order[from..].iter().take_while(|o| o.0 == seg).count();
+            group.clear();
+            group.extend(order[from..to].iter().map(|o| o.1));
+            let src = self.find(seg).expect("an item lent");
+            match into.find(seg) {
+                None => {
+                    let row = Row::moved_from(&mut self.rows[src], &group);
+                    into.insert_row(row);
+                }
+                Some(t) => {
+                    for &i in &group {
+                        let x = self.rows[src].take(i).expect("an item lent");
+                        into.rows[t].put(i, x);
+                    }
+                }
+            }
+            from = to;
         }
     }
 

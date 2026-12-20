@@ -562,6 +562,8 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 - 并行方式：这些 op 各自 `SsaCfg::lend` 借出成独立的 IR，交给执行器并行处理，完成后 `unlend` 归还，id 不变。
   被并行处理的 op 必须与外界隔离（没有 operand / result / successor，内部不引用外部的值，同 MLIR 的 `IsolatedFromAbove`），
   否则报错。只有一个 op 或执行器单线程时不借出，原地依次运行（借出 / 归还有 O(函数大小) 的开销）。
+- 成批借出（12.25）：一批 op 的"能不能借出"与遍历只读父 IR，分给各线程同时做（`SsaCfg::lend_plan`）；搬进子 IR 也由各线程同时做
+  （`SsaCfg::lend_many`，子 IR 先按次序建好，段号与依次借出相同，产物逐字节不变）。这批 op 有重复或互相包含时退回依次借出。
 
 ### 7.2 行为（用户 2026-12-06 定）
 
@@ -1178,3 +1180,34 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 
 mliruno 自身的编译时间见 BENCHMARK。2026-12-15 查到的大头：宏给每个 op 生成一份稳定排序（7519 份），收成一份；x86 方言注册拆成小函数；
 op 宏去掉 x86 编码串解析，改为注册方言时由 x86 方言自己解析，表随 `Context` 存放。
+
+### 12.25 成批借出与解析提速（2026-12-20）
+
+- 起因：按函数的管线里，借出 / 归还原来整个在一个线程上，30000 个函数时占 pass 阶段墙钟约六成，其余线程在等。
+- 做法：`lend` 拆成只读的 `lend_plan`（检查、遍历、记下要搬的 op / 值 / 块 / region）与独占的 `lend_planned`；`lend_many` 让各线程同时把各自的项
+  从父 IR 的四张表搬走，每项只搬一次（`Slab::move_many` / `Row::collected`）。`ssacfg/raw.rs` 的 `RawSlab` 给每个槽一位原子认领位，取之前先认领，
+  对外接口是安全的（两个线程取同一项只有一个取到）；**ssacfg 里的 `unsafe` 只在这个文件**。
+- 解析：预扫别名定义按 8 字节找行首的 `#` / `!`；跳过 region 在 aarch64 上按 16 字节成块跳（`text/scan.rs`，**text 里的 `unsafe` 只在这个文件**，其它架构原地返回）。
+  属性经 `PropValue::to_attr_id` / `Interners::ext_attr_id` 直接给驻留句柄。
+- 量得（`canonicalize,cse`，相对改前，多线程总时间；产物逐字节相同）：
+
+  | 机器 | 10000 个函数 | 30000 个函数 | 单线程 |
+  |---|---|---|---|
+  | Apple Silicon 18 核 | −47% | −49% | −11% |
+  | i5-14600K 20 线程（Linux，glibc） | −38% | −29% | −9% |
+  | Ultra 9 285K 24 核（Linux，机器不空闲） | −44% | −45% | — |
+
+  执行的指令数各档少 6–9%。核全占满且带超线程时 CPU 总时间多 10–17%（同时在干活的线程由约 7 个变成约 11 个，超线程互相拖慢；
+  不是多干了活）；给借出设线程上限试过，省不了 CPU、只拖慢墙钟，没有采用。静态链接 musl 的构建多线程下慢近 10 倍（分配器），与本项无关。
+- 没做：归还（`unlend`）仍在一个线程上；每函数独占存储行（借出不必搬）只是设想。
+
+### 12.26 规则导出与 Lean 检查（2026-12-20）
+
+- 建 `Canonicalize` 时环境变量 `MLIRUNO_EXPORT_RULES=<文件>` 设着（诊断，第 3 节），规则每生效一次往文件追加一行 JSON：规则名、改写前后的表达式
+  （`behaviors/rewrite/export.rs`；文件由 pass 持有）。`scripts/verify/rules2lean.py` 把它转成 Lean 4 定理（目标精化源，`bv_decide`）并检查。
+- 语义：值是（是否 poison，位向量）；溢出标记不成立、移位越界、除以 0 给 poison。指针按 64 位整数；没建模的 op 当未解释函数。
+- 现状：instcombine 语料 76 条记录 → 69 种形状：证出 57、失败 0、待定 12（指针、块参数、展开层数到头）、跳过 3（undef、浮点）。
+  手写证明 `Mliruno.lean` 15 条、`Fix.lean` 5 条（重结合的溢出标记修正）。
+- 由它查出并修正：`(x op C1) op C2 → x op (C1 op C2)` 原来保留外层的 nsw / nuw，不成立（i8 add nsw 反例 x=-116、74、89）。
+  现在外层带标记时新建 op，add / mul 两层都 nuw 才保留 nuw。unotest：`llvm-instcombine/reassociate-{drops-outer-flags,keeps-nuw}`。
+- 待定的 12 条要靠给指针 / 块参数建模才能定；CI 里没有接 Lean。

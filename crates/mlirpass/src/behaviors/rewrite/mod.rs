@@ -37,6 +37,7 @@ mod vector;
 pub(crate) use vector::register_mask_folds;
 #[cfg(test)]
 mod test_arith;
+pub(crate) mod export;
 #[cfg(test)]
 mod test_cf;
 #[cfg(test)]
@@ -110,6 +111,15 @@ pub struct Rewriter<'s, 'a> {
     old_casts: &'s [OpId],
     /// 驱动给的支配关系缓存（见 [`DomMemo`]）；没有时规则自己现算
     dom_memo: Option<&'s DomMemo>,
+    /// 规则导出（见 [`export`]）开着时：生效的规则的类型名、"旧值的使用全部改成新值"的记录；关着时不记
+    trace: Option<Trace>,
+}
+
+/// 规则导出用的记录（见 [`export`]）
+#[derive(Default)]
+pub(crate) struct Trace {
+    pub(crate) fired: Option<&'static str>,
+    pub(crate) replaced: Vec<(ValueId, ValueId)>,
 }
 
 /// 某个 region 的支配关系（块按 region 里的次序编号，只看从入口走得到的块）：先序区间 `[pre, post)`，a 支配 b ⇔
@@ -408,7 +418,19 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             branch_map: None,
             old_casts: &[],
             dom_memo: None,
+            trace: None,
         }
+    }
+
+    /// 规则导出：记下生效的规则与值的顶替（见 [`export`]）
+    pub(crate) fn with_trace(mut self) -> Self {
+        self.trace = Some(Trace::default());
+        self
+    }
+
+    /// 见 [`Self::with_trace`]
+    pub(crate) fn trace(&self) -> Option<&Trace> {
+        self.trace.as_ref()
     }
 
     /// 带上驱动的支配关系缓存（见 [`DomMemo`]）
@@ -718,6 +740,9 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     pub fn replace_all_uses(&mut self, old: ValueId, new: ValueId) {
         // 先记下使用者（直接记进日志，不另外分配）
         self.log.extend(self.ssa.value(old).uses().iter().map(|u| Change::Modified(u.op)));
+        if let Some(t) = &mut self.trace {
+            t.replaced.push((old, new));
+        }
         self.ssa.value_mut(old).replace_all_uses(new);
     }
 
@@ -770,9 +795,15 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 trait RootRule<T>: Send + Sync {
     fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
     fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool;
+    /// 规则的类型名（规则导出用）
+    fn name(&self) -> &'static str;
 }
 
 impl<T, R: for<'a> Rule<'a, Root = T>> RootRule<T> for R {
+    fn name(&self) -> &'static str {
+        core::any::type_name::<R>()
+    }
+
     fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         Rule::rewrite(self, root, op, rw)
     }
@@ -801,7 +832,13 @@ impl<T: for<'a> Op<'a> + 'static> RootRules for Rules<T> {
             return false;
         }
         let Some(root) = rw.ssa().op(op).get::<T>() else { return false };
-        self.list.iter().any(|(_, r)| r.may_match(rw.ssa(), op) && r.rewrite(&root, op, rw))
+        self.list.iter().any(|(_, r)| {
+            let hit = r.may_match(rw.ssa(), op) && r.rewrite(&root, op, rw);
+            if hit && let Some(t) = &mut rw.trace {
+                t.fired = Some(r.name());
+            }
+            hit
+        })
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

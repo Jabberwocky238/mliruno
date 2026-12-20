@@ -85,6 +85,31 @@ fn has_any(w: u64) -> bool {
     (zero(w ^ (LO * u64::from(b'"'))) | zero(w ^ (LO * u64::from(b'/'))) | zero(w ^ (LO * u64::from(b'{'))) | zero(w ^ (LO * u64::from(b'}')))) != 0
 }
 
+/// 行首（换行之后；不含文件开头）是 `#` 或 `!` 的位置，升序。整份输入都要过一遍：按 8 字节一组找这两个字节
+/// （它们比换行稀少得多），碰到了再看前一个字节是不是换行；逐个找换行时 30000 个函数的输入要多花约 20 ms（量过）
+fn sigil_lines(src: &str) -> Vec<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let zero = |x: u64| x.wrapping_sub(LO) & !x & HI;
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 1;
+    while let Some(&c) = b.get(i) {
+        if let Some(chunk) = b.get(i..i + 8) {
+            let w = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
+            if zero(w ^ (LO * u64::from(b'#'))) | zero(w ^ (LO * u64::from(b'!'))) == 0 {
+                i += 8;
+                continue;
+            }
+        }
+        if matches!(c, b'#' | b'!') && b[i - 1] == b'\n' {
+            out.push(i);
+        }
+        i += 1;
+    }
+    out
+}
+
 /// `{a}.{b}` 拼在 `buf` 里（放不下返回 `None`，这样的名字不会是已注册的 op）
 fn join_name<'b>(buf: &'b mut [u8; 128], a: &str, b: &str) -> Option<&'b str> {
     let n = a.len() + 1 + b.len();
@@ -947,7 +972,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 定义读不出来的（引用了更后面的别名等）跳过，等正式读到时再登记
     fn forward_aliases(&mut self) {
         let save = self.pos;
-        let starts: Vec<usize> = self.src.match_indices(['\n']).map(|(i, _)| i + 1).filter(|&i| matches!(self.src.as_bytes().get(i), Some(b'#' | b'!'))).collect();
+        let starts = sigil_lines(self.src);
         for at in starts.into_iter().chain(matches!(self.src.as_bytes().first(), Some(b'#' | b'!')).then_some(0)) {
             self.pos = at;
             let c = self.src.as_bytes()[at];
@@ -996,7 +1021,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if named != 0 && named as usize != n {
             return self.err(format!("`{}`: {named} result names, {n} results", ssa.op(id).name()));
         }
-        let values = ssa.op(id).results().to_vec();
+        // 结果多是一两个：放栈上（编译速度：原来每个带结果的 op 为此分配一次）
+        let values: SmallVec<[ValueId; 2]> = SmallVec::from_slice(ssa.op(id).results());
         let mut at = 0usize;
         for (name, count) in results {
             let k = count as usize;
@@ -1131,11 +1157,14 @@ impl<'s, 'a> Cursor<'s, 'a> {
     }
 
     /// 跳过 region 的其余部分（`{` 已读）：只数花括号，跳过字符串与行注释。
-    /// 一次看 8 个字节（SWAR），其中没有 `"` `/` `{` `}` 就整块跳过
+    /// 一次看 8 个字节（SWAR），其中没有 `"` `/` `{` `}` 就整块跳过；aarch64 上先按 16 字节成块跳（`scan::skip_plain`）
     fn skip_region(&mut self) -> R<()> {
         let b = self.src.as_bytes();
         let mut depth = 1usize;
-        while let Some(&c) = b.get(self.pos) {
+        loop {
+            // 先成块跳（aarch64：一次 16 字节），停下后照旧按 8 字节、再逐字节看
+            self.pos = super::scan::skip_plain(b, self.pos);
+            let Some(&c) = b.get(self.pos) else { break };
             if let Some(chunk) = b.get(self.pos..self.pos + 8) {
                 let w = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
                 if !has_any(w) {
@@ -1894,4 +1923,17 @@ pub(crate) fn fastmath_body(name: &str, body: &str) -> Option<String> {
 fn is_bare_id(s: &str) -> bool {
     let mut b = s.bytes();
     b.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.'))
+}
+
+#[cfg(test)]
+mod sigil_tests {
+    /// 行首别名位置：与逐个找换行的写法结果相同
+    #[test]
+    fn sigil_lines_matches_newline_scan() {
+        let cases = ["", "#", "#a = 1\n", "\n#a\n!b\n", "x#y\n\n!t = i32\nfunc {\n  %0 = a #b !c\n}\n#loc = loc(1)\n!", "0123456\n#7\n01234567\n!\n#\n\n\n#", "abcdefgh\n#", "ab!\n!\n#\n#x#\n"];
+        for src in cases {
+            let want: alloc::vec::Vec<usize> = src.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| matches!(src.as_bytes().get(i), Some(b'#' | b'!'))).collect();
+            assert_eq!(super::sigil_lines(src), want, "{src:?}");
+        }
+    }
 }

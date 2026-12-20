@@ -1921,6 +1921,11 @@ fn mlir_style_args(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::f
     .collect()
 }
 
+/// 试验（缺省关，`--features mimalloc`）：全局分配器换成 mimalloc
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let t_main = std::time::Instant::now();
     let m = command().get_matches_from(mlir_style_args(std::env::args_os()));

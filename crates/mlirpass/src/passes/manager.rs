@@ -2,7 +2,7 @@
 
 use mlircontext::{Context, Op, OpId, Traits};
 use mlirformat::dialects::builtin;
-use mlirformat::{At, SsaCfg};
+use mlirformat::{At, LendPlan, SsaCfg, SsaError};
 
 use mlirformat::Exec;
 
@@ -271,7 +271,7 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }
     let chunks: Vec<&[OpId]> = ops.chunks(exec.threads() * 32).collect();
-    let mut cur = lend_all(pass, ssa, chunks[0])?;
+    let mut cur = lend_all(pass, ssa, chunks[0], exec)?;
     let mut prev: Lent<'a> = Vec::new();
     for k in 0..chunks.len() {
         let mut results: Vec<Result<(), PassError>> = (0..cur.len()).map(|_| Ok(())).collect();
@@ -287,7 +287,7 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
                 s.spawn(move || {
                     give_back(parent, core::mem::take(done));
                     if let Some(c) = upcoming {
-                        *next = lend_all(pass, parent, c);
+                        *next = lend_all(pass, parent, c, exec);
                     }
                 });
             });
@@ -327,19 +327,34 @@ pub(super) fn isolated_children(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> 
 /// 借出的 IR：（op，它的子 IR）
 type Lent<'a> = Vec<(OpId, SsaCfg<'a>)>;
 
-/// 借出 `ops`；有一个借不出就归还已借出的，报错
-fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId]) -> Result<Lent<'a>, PassError> {
-    let mut lent: Lent<'a> = Vec::with_capacity(ops.len());
-    for &op in ops {
-        match ssa.lend(op) {
-            Ok(child) => lent.push((op, child)),
-            Err(e) => {
-                give_back(ssa, lent);
-                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).data().name())).at(op));
+/// 借出 `ops`；有一个借不出就一个也不借，报错（报的是次序上第一个借不出的）。
+///
+/// 能不能借出的检查与遍历只读父 IR，分给各线程同时做（[`SsaCfg::lend_plan`]）；把 op 搬进子 IR 也由各线程同时做
+/// （[`SsaCfg::lend_many`]）。编译速度：原来整个借出都在一个线程上，30000 个函数时占 pass 阶段墙钟的六成（量过）
+fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId], exec: &dyn Exec) -> Result<Lent<'a>, PassError> {
+    let mut plans: Vec<Option<Result<LendPlan, SsaError>>> = ops.iter().map(|_| None).collect();
+    {
+        let shared = &*ssa;
+        let group = ops.len().div_ceil(exec.threads() * 4).max(1);
+        exec.split(|s| {
+            for (ops, outs) in ops.chunks(group).zip(plans.chunks_mut(group)) {
+                s.spawn(move || {
+                    for (&op, out) in ops.iter().zip(outs) {
+                        *out = Some(shared.lend_plan(op));
+                    }
+                });
             }
+        });
+    }
+    let mut ready = Vec::with_capacity(ops.len());
+    for (&op, plan) in ops.iter().zip(plans) {
+        match plan.expect("每个 op 都准备过") {
+            Ok(p) => ready.push((op, p)),
+            Err(e) => return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).data().name())).at(op)),
         }
     }
-    Ok(lent)
+    let (roots, plans): (Vec<OpId>, Vec<LendPlan>) = ready.into_iter().unzip();
+    Ok(roots.into_iter().zip(ssa.lend_many(plans, exec)).collect())
 }
 
 /// 归还借出的 IR（按借出顺序）

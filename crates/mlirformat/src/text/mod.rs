@@ -2,6 +2,7 @@
 
 mod cursor;
 mod printer;
+mod scan;
 
 pub use cursor::{parse_attr, parse_type, Cursor};
 pub(crate) use cursor::{fastmath_body, split_top};

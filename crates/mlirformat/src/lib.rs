@@ -58,7 +58,7 @@ pub use machine::{AsmValue, ImpliesReg, McBits, PairOff, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmFns, Dialect, Dialects, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
 pub use struct_params::StructParams;
-pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
+pub use ssacfg::{At, BlockOps, BlockRef, Def, LendPlan, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
 pub use symbol::{Linkage, Symbol, SymbolVisibility};
 pub use table::{Entry, Table, Typed};
 pub use text::{Cursor, PrintFlags, Printer, parse_attr, parse_type};

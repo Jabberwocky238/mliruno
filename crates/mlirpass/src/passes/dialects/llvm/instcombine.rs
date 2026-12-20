@@ -21,7 +21,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, IntoStatic, OpId, Type, ValueId};
-use mlirformat::ConstQuery;
+use mlirformat::{ConstQuery, OverflowFlags};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -314,11 +314,44 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
             return false;
         };
         let n = rw.llvm_const_bits(w, merged, At::Before(op));
+        // 外层带 nsw / nuw 时不能原样留着：里层没有同样的保证，`x op (C1 op C2)` 可以溢出而原式不溢出
+        // （i8：(x + 74) +nsw 89，x = -116 时原式是 47，合并后 -116 +nsw -93 是 poison）。两层都带 nuw 的加、乘留 nuw，
+        // 其余标记去掉（Lean：proofs/lean/Fix.lean 的 fix_*_drop / fix_*_keep_nuw）。没有标记的照旧原地改，产物不变
+        let outer = overflow_of(rw.ssa(), op);
+        if !outer.is_empty() {
+            let inner_op = rw.ssa().value(lhs).defining_op();
+            let both_nuw = matches!(k, Bin::Add | Bin::Mul) && outer.contains(OverflowFlags::NUW) && inner_op.is_some_and(|d| overflow_of(rw.ssa(), d).contains(OverflowFlags::NUW));
+            let keep = if both_nuw { OverflowFlags::NUW } else { OverflowFlags::NONE };
+            if keep != outer {
+                let res = rw.ssa().interners().legacy_ty(&ty);
+                return match k {
+                    Bin::Add => rw.replace_with(op, &llvm::AddOp { lhs: x, rhs: n, overflow_flags: keep, res, ..Default::default() }),
+                    Bin::Mul => rw.replace_with(op, &llvm::MulOp { lhs: x, rhs: n, overflow_flags: keep, res, ..Default::default() }),
+                    Bin::Shl => rw.replace_with(op, &llvm::ShlOp { lhs: x, rhs: n, overflow_flags: keep, res, ..Default::default() }),
+                    _ => false,
+                };
+            }
+        }
         rw.set_operand(op, 0, x);
         rw.set_operand(op, 1, n);
         return true;
     }
     false
+}
+
+/// `op` 的溢出标记（add / sub / mul / shl 才有；其余为空）
+fn overflow_of(ssa: &SsaCfg<'_>, op: OpId) -> OverflowFlags {
+    let o = ssa.op(op);
+    if let Some(a) = o.get::<llvm::AddOp>() {
+        return a.overflow_flags;
+    }
+    if let Some(a) = o.get::<llvm::MulOp>() {
+        return a.overflow_flags;
+    }
+    if let Some(a) = o.get::<llvm::ShlOp>() {
+        return a.overflow_flags;
+    }
+    o.get::<llvm::SubOp>().map_or(OverflowFlags::NONE, |a| a.overflow_flags)
 }
 
 /// `v` = zext(load i8 addr)（非 volatile、非原子）：（读 op，地址）
@@ -3143,6 +3176,29 @@ llvm.func @f(%n: i64) {
 "#);
         assert_eq!(got.matches("llvm.icmp").count(), 1, "{got}");
         assert!(got.contains(r#"llvm.icmp "eq" %arg0"#) && got.contains("constant(-1 : i32)") && !got.contains("llvm.and"), "{got}");
+    }
+
+    /// `(x op C1) op C2` 合常量：外层的 nsw 不能留（里层没有），两层都 nuw 的留 nuw
+    #[test]
+    fn reassociate_drops_unproven_flags() {
+        let got = run(r#"llvm.func @f(%x: i8) -> i8 {
+  %c1 = llvm.mlir.constant(74 : i8) : i8
+  %c2 = llvm.mlir.constant(89 : i8) : i8
+  %t = llvm.add %x, %c1 : i8
+  %r = llvm.add %t, %c2 overflow<nsw> : i8
+  llvm.return %r : i8
+}
+"#);
+        assert!(got.contains("constant(-93 : i8)") && !got.contains("overflow"), "{got}");
+        let got = run(r#"llvm.func @f(%x: i8) -> i8 {
+  %c1 = llvm.mlir.constant(3 : i8) : i8
+  %c2 = llvm.mlir.constant(5 : i8) : i8
+  %t = llvm.mul %x, %c1 overflow<nuw> : i8
+  %r = llvm.mul %t, %c2 overflow<nsw, nuw> : i8
+  llvm.return %r : i8
+}
+"#);
+        assert!(got.contains("constant(15 : i8)") && got.contains("overflow<nuw>") && !got.contains("nsw"), "{got}");
     }
 
     /// 区间：(x >=u 48) && (x <=u 57) → (x - 48) <u 10

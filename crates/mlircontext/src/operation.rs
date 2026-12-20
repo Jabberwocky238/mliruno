@@ -597,6 +597,12 @@ impl<'a> OperationState<'a> {
         self.props.push(a.map(|a| itn.legacy_attr_id(a)));
     }
 
+    /// 同 [`Self::push_prop`]，值已是驻留句柄
+    #[inline]
+    pub fn push_prop_id(&mut self, a: Option<crate::Attr>) {
+        self.props.push(a);
+    }
+
     /// 依次追加 `attrs`
     pub fn with_attrs(mut self, itn: &Interners, attrs: impl IntoIterator<Item = NamedAttr<'a>>) -> Self {
         for a in attrs {
