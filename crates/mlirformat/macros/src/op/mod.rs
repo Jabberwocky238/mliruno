@@ -959,7 +959,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(root, f));
             quote! {
-                s.push_prop(itn, <#ty as #root::PropValue>::to_attr(&self.#id, &#sp).as_ref());
+                s.push_prop_id(<#ty as #root::PropValue>::to_attr_id(&self.#id, itn, &#sp));
             }
         })
         .collect();

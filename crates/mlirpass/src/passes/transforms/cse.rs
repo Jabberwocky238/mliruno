@@ -8,6 +8,7 @@
 
 
 use mlircontext::{Context, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
+use smallvec::SmallVec;
 use mlirformat::{AccessKind, Dialects, Exec, SsaCfg};
 
 use moremath::DomTree;
@@ -66,9 +67,12 @@ pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>,
 /// 分作用域的表：键（op 编号、操作数）→ 先出现的 op；`log` 记录插入顺序，退出作用域时撤销
 #[derive(Default)]
 struct Table {
-    map: IdMap<(u32, Vec<ValueId>), Vec<OpId>>,
-    log: Vec<(u32, Vec<ValueId>)>,
+    map: IdMap<Key, SmallVec<[OpId; 1]>>,
+    log: Vec<Key>,
 }
+
+/// 表的键：op 编号与操作数。操作数多是一两个，放栈上（编译速度：原来每登记一个 op 分配三次——键、键的副本、候选表）
+type Key = (u32, SmallVec<[ValueId; 4]>);
 
 impl Table {
     fn mark(&self) -> usize {
@@ -87,7 +91,7 @@ impl Table {
         }
     }
 
-    fn push(&mut self, key: (u32, Vec<ValueId>), op: OpId) {
+    fn push(&mut self, key: Key, op: OpId) {
         self.map.entry(key.clone()).or_default().push(op);
         self.log.push(key);
     }
@@ -188,7 +192,7 @@ impl Walk<'_> {
         }
         let read_only = !effects.is_empty();
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）
-        let mut operands = ssa.op(o).operands().to_vec();
+        let mut operands: SmallVec<[ValueId; 4]> = SmallVec::from_slice(ssa.op(o).operands());
         if self.ctx.has_trait(op, Traits::IS_COMMUTATIVE) {
             operands.sort_unstable();
         }
@@ -199,7 +203,7 @@ impl Walk<'_> {
             .and_then(|cs| cs.iter().rev().copied().find(|&c| same(ssa, c, o) && (!read_only || self.no_write_between(ssa, c, o))));
         match found {
             Some(c) => {
-                let (old, new) = (ssa.op(o).results().to_vec(), ssa.op(c).results().to_vec());
+                let (old, new): (SmallVec<[ValueId; 2]>, SmallVec<[ValueId; 2]>) = (SmallVec::from_slice(ssa.op(o).results()), SmallVec::from_slice(ssa.op(c).results()));
                 for (a, b) in old.into_iter().zip(new) {
                     ssa.value_mut(a).replace_all_uses(b);
                 }

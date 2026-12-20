@@ -141,6 +141,9 @@ impl Eq for Type<'_> {}
 /// 相等，与 `PartialEq` 一致）；嵌套的数组 / 字典 / 扩展只按个数与名字入哈希，碰撞再按结构比
 impl Hash for Attribute<'_> {
     fn hash<H: Hasher>(&self, h: &mut H) {
+        if let Attribute::Extended { ext, ty } = self {
+            return ext_hash(h, &ext.name, ext.body.as_deref(), ext.params.len(), ty.as_ref());
+        }
         core::mem::discriminant(self).hash(h);
         match self {
             Attribute::Unit => {}
@@ -171,8 +174,26 @@ impl Hash for Attribute<'_> {
             Attribute::SymbolRef(s) => s.hash(h),
             Attribute::DenseArray { ty, values } => (ty, values).hash(h),
             Attribute::Builtin { name, body, ty } => (name, body, ty).hash(h),
-            Attribute::Extended { ext, ty } => (&ext.name, &ext.body, ext.params.len(), ty).hash(h),
+            Attribute::Extended { .. } => unreachable!(),
         }
+    }
+}
+
+/// 扩展属性（`#ns.name<..>`）的哈希：[`Attribute`] 的 `Hash` 与按名字和体直接查表的 `Interners::ext_attr_id` 共用，
+/// 两边因此一定同哈希
+pub(crate) fn ext_hash<H: Hasher>(h: &mut H, name: &str, body: Option<&str>, params: usize, ty: Option<&Type<'_>>) {
+    (0x45u8, name, body, params, ty).hash(h)
+}
+
+/// `Interners::ext_attr_id` 的键：没有参数、不带类型的扩展属性
+pub(crate) struct ExtKey<'k> {
+    pub name: &'k str,
+    pub body: &'k str,
+}
+
+impl Hash for ExtKey<'_> {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        ext_hash(h, self.name, Some(self.body), 0, None)
     }
 }
 
@@ -271,6 +292,26 @@ impl Interner<Box<str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 按名字和体查到的扩展属性，与先建属性再驻留的是同一个句柄（谁先来都一样）
+    #[test]
+    fn ext_attr_id_matches_structural() {
+        let make = |name: &'static str, body: &'static str| Attribute::Extended {
+            ext: Box::new(crate::Extended { name: crate::Str::from(name), body: Some(crate::Str::from(body)), params: alloc::vec::Vec::new() }),
+            ty: None,
+        };
+        let itn = crate::Interners::default();
+        let a = itn.ext_attr_id("llvm.overflow", "<nsw>");
+        assert_eq!(itn.legacy_attr_id(&make("llvm.overflow", "<nsw>")), a);
+        let b = itn.legacy_attr_id(&make("arith.overflow", "<nsw, nuw>"));
+        assert_eq!(itn.ext_attr_id("arith.overflow", "<nsw, nuw>"), b);
+        assert_ne!(a, b);
+        assert_ne!(itn.ext_attr_id("arith.overflow", "<none>"), b);
+        // 带类型的不是同一个属性
+        let typed = Attribute::Extended { ext: Box::new(crate::Extended { name: crate::Str::from("llvm.overflow"), body: Some(crate::Str::from("<nsw>")), params: alloc::vec::Vec::new() }), ty: Some(Type::I1) };
+        assert_ne!(itn.legacy_attr_id(&typed), a);
+        assert_eq!(itn.ext_attr_id("llvm.overflow", "<nsw>"), a);
+    }
 
     #[test]
     fn presets_at_fixed_ids() {

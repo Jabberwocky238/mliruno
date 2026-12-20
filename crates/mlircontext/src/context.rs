@@ -96,6 +96,19 @@ impl Interners {
         ))
     }
 
+    /// 驻留没有参数、不带类型的扩展属性 `#name body`（`body` 含尖括号）：与 [`Self::legacy_attr_id`] 给同一个句柄，
+    /// 但已驻留过时不建临时属性、不分配（溢出标记这类每个 op 写一次的属性走这里）
+    pub fn ext_attr_id(&self, name: &str, body: &str) -> Attr {
+        Attr::at(self.attrs.intern_by(
+            &crate::interned::ExtKey { name, body },
+            |s, k| matches!(s, Attribute::Extended { ext, ty: None } if ext.params.is_empty() && ext.name == *k.name && ext.body.as_deref() == Some(k.body)),
+            || Attribute::Extended {
+                ext: Box::new(crate::Extended { name: crate::Str::from(alloc::string::String::from(name)), body: Some(crate::Str::from(alloc::string::String::from(body))), params: Vec::new() }),
+                ty: None,
+            },
+        ))
+    }
+
     /// S3a 过渡（S4 删）：句柄 `t` 对应的旧结构化类型
     #[inline]
     pub fn legacy_type(&self, t: Ty) -> &Type<'static> {

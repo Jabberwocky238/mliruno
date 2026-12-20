@@ -206,8 +206,10 @@ impl Simplifier<'_> {
         let mut work: Vec<OpId> = Vec::new();
         // 活的值：结果则定义它的 op 入表；块参数则记下并把传给它的值也标活
         fn mark(ssa: &SsaCfg<'_>, live: &mut Live, incoming: &HashMap<ValueId, Vec<ValueId>>, work: &mut Vec<OpId>, v: ValueId) {
-            let mut stack = vec![v];
-            while let Some(v) = stack.pop() {
+            // 多数值是 op 的结果，一步就完：先看 `v` 自己，要顺着块参数往回走时才用栈（空 `Vec` 不分配；次序同原来先压 `v` 再弹）
+            let mut stack: Vec<ValueId> = Vec::new();
+            let mut first = Some(v);
+            while let Some(v) = first.take().or_else(|| stack.pop()) {
                 match ssa.value(v).def() {
                     Def::Result(o, _) => {
                         if live.ops.insert(o) {

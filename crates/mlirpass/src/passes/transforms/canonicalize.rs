@@ -136,6 +136,7 @@ impl Pass for Canonicalize {
             skip,
             reachable: false,
             inert: Vec::new(),
+            order: Vec::new(),
             dom: crate::behaviors::DomMemo::default(),
             touched: false,
             simplify_clean: false,
@@ -226,6 +227,12 @@ impl Worklist {
         self.list.clear();
         self.at.clear();
     }
+
+    /// 预留 `n` 项的容量
+    fn reserve(&mut self, n: usize) {
+        self.list.reserve(n);
+        self.at.reserve(n);
+    }
 }
 
 /// 本轮登记的常量：按所在入口块分桶（值、类型、常量 op，保持登记次序），另记全部已登记的常量 op
@@ -255,6 +262,8 @@ struct Driver<'p, 'a> {
     reachable: bool,
     /// 按 op 编号：0 未查，1 处理它什么也不会做（见 [`Driver::inert`]），2 可能有事
     inert: Vec<u8>,
+    /// 每轮开头要过一遍的 op 的缓冲，各轮共用
+    order: Vec<OpId>,
     /// 规则共用的支配关系（见 [`crate::behaviors::DomMemo`]）：IR 的控制流版本变了才重算
     dom: crate::behaviors::DomMemo,
     /// 本轮开头的预扫描合并或挪动过常量（改了 IR，但不算规则的改动）
@@ -270,7 +279,9 @@ impl<'a> Driver<'_, 'a> {
         self.work.clear();
         self.known.clear();
         self.touched = false;
-        let mut ops: Vec<OpId> = Vec::new();
+        // 各轮共用一块缓冲（编译速度：原来每轮从空表一步步长大）
+        let mut ops: Vec<OpId> = core::mem::take(&mut self.order);
+        ops.clear();
         let top_down = self.pass.top_down;
         if !top_down {
             postorder_skipping(ssa, self.root, &self.skip, &mut ops);
@@ -279,11 +290,14 @@ impl<'a> Driver<'_, 'a> {
         } else {
             preorder_skipping(ssa, self.root, &self.skip, &mut ops);
         }
-        for o in ops {
+        // 工作表一次给足容量：不必从空表一次次翻倍、重哈希
+        self.work.reserve(ops.len());
+        for &o in &ops {
             if ssa.op(o).exists() && self.insert_known(ssa, o) && !self.inert(ssa, o) {
                 self.work.push(o);
             }
         }
+        self.order = ops;
         if top_down {
             self.work.reverse();
         }

@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, IntoStatic, Signedness, Slot, Str, Type};
+use mlircontext::{Attr, Attribute, Extended, Interners, IntoStatic, Signedness, Slot, Str, Type};
 
 use crate::{Cursor, ParseError};
 
@@ -104,6 +104,12 @@ pub trait PropValue: Sized {
     /// 写回成属性；`None` 表示不写
     fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>>;
 
+    /// 写回成驻留句柄（`Op::state` 走这里）：须与 `to_attr` 再驻留给出同一个句柄。缺省就是那样做；
+    /// 每个 op 都写一次的类型另给不建临时属性的做法
+    fn to_attr_id(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
+        self.to_attr(spec).map(|a| itn.legacy_attr_id(&a))
+    }
+
     /// custom 形式读
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError>;
 
@@ -186,6 +192,10 @@ impl PropValue for Attribute<'static> {
 
     fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
         Some(self.clone())
+    }
+
+    fn to_attr_id(&self, itn: &Interners, _: &Slot) -> Option<Attr> {
+        Some(itn.legacy_attr_id(self))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -277,6 +287,13 @@ impl PropValue for Option<Attribute<'static>> {
 
     fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
         self.clone().or_else(|| default_attr(spec))
+    }
+
+    fn to_attr_id(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
+        match self {
+            Some(a) => Some(itn.legacy_attr_id(a)),
+            None => default_attr(spec).map(|a| itn.legacy_attr_id(&a)),
+        }
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
@@ -693,13 +710,20 @@ impl OverflowFlags {
         self.0 == 0
     }
 
-    /// 属性体：`<nsw, nuw>`，没有标志时 `<none>`
-    fn body(self) -> String {
-        if self.is_empty() {
-            return String::from("<none>");
+    /// 属性体：`<nsw, nuw>`，没有标志时 `<none>`。只有四种，都是静态的字符串：写回属性时不分配
+    /// （编译速度：op 结构体每次写回 IR 都要做一个这样的属性，原来现拼 `String`）
+    const fn body_str(self) -> &'static str {
+        match self.0 & 3 {
+            0 => "<none>",
+            1 => "<nsw>",
+            2 => "<nuw>",
+            _ => "<nsw, nuw>",
         }
-        let words: Vec<&str> = Self::WORDS.iter().enumerate().filter(|(i, _)| self.0 & (1 << i) != 0).map(|(_, w)| *w).collect();
-        format!("<{}>", words.join(", "))
+    }
+
+    /// 同 [`Self::body_str`]，要 `String` 的地方用
+    fn body(self) -> String {
+        String::from(self.body_str())
     }
 
     /// 从属性体读（词之间逗号分隔，先后不限）
@@ -739,7 +763,11 @@ impl PropValue for OverflowFlags {
 
     fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
         let name = spec.dialect.unwrap_or("arith.overflow");
-        Some(Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(Str::from(self.body())), params: Vec::new() }), ty: None })
+        Some(Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(Str::from(self.body_str())), params: Vec::new() }), ty: None })
+    }
+
+    fn to_attr_id(&self, itn: &Interners, spec: &Slot) -> Option<Attr> {
+        Some(itn.ext_attr_id(spec.dialect.unwrap_or("arith.overflow"), self.body_str()))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
