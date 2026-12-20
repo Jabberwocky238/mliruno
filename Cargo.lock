@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "mlircontext"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "moremath",
  "serde",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.16.12"
+version = "0.16.13"
 dependencies = [
  "functable",
  "mlircontext",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.16.7"
+version = "0.16.8"
 dependencies = [
  "mlircontext",
  "proc-macro2",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.20.16"
+version = "0.20.17"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.12"
+version = "0.4.13"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.3.16"
+version = "0.3.17"
 dependencies = [
  "clap",
  "mimalloc",

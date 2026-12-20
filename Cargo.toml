@@ -13,7 +13,7 @@ members = [
 
 [package]
 name = "mliruno"
-version = "0.3.16"
+version = "0.3.17"
 edition = "2024"
 description = "mliruno 聚合导出包"
 license = "MIT"
@@ -38,10 +38,10 @@ path = "src/main/uno-ld.rs"
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
 moremath = { version = "=0.2.11", features = ["std"] }
-mlircontext = "=0.4.7"
-mlirformat = "=0.16.12"
-mlirpass = "=0.20.16"
-mlirtarget = "=0.4.12"
+mlircontext = "=0.4.8"
+mlirformat = "=0.16.13"
+mlirpass = "=0.20.17"
+mlirtarget = "=0.4.13"
 # 命令行工具（src/main/）的参数解析
 clap = { version = "4.6", features = ["derive"] }
 # 试验（缺省关）：命令行工具换用 mimalloc 作全局分配器，`cargo build --features mimalloc`
