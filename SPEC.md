@@ -1204,7 +1204,7 @@ op 宏去掉 x86 编码串解析，改为注册方言时由 x86 方言自己解�
 ### 12.26 规则导出与 Lean 检查（2026-12-20）
 
 - 建 `Canonicalize` 时环境变量 `MLIRUNO_EXPORT_RULES=<文件>` 设着（诊断，第 3 节），规则每生效一次往文件追加一行 JSON：规则名、改写前后的表达式
-  （`behaviors/rewrite/export.rs`；文件由 pass 持有）。`scripts/verify/rules2lean.py` 把它转成 Lean 4 定理（目标精化源，`bv_decide`）并检查。
+  （`behaviors/rewrite/export.rs`；文件由 pass 持有）。`scripts/verify/rules2lean.mjs` 把它转成 Lean 4 定理（目标精化源，`bv_decide`）并检查。
 - 语义：值是（是否 poison，位向量）；溢出标记不成立、移位越界、除以 0 给 poison。指针按 64 位整数；没建模的 op 当未解释函数。
 - 现状：instcombine 语料 76 条记录 → 69 种形状：证出 57、失败 0、待定 12（指针、块参数、展开层数到头）、跳过 3（undef、浮点）。
   手写证明 `Mliruno.lean` 15 条、`Fix.lean` 5 条（重结合的溢出标记修正）。

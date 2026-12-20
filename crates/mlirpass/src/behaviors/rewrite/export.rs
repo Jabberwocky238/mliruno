@@ -7,7 +7,7 @@
 //! - 只管单结果的根；根被删而没有顶替它的值（死代码）不导出。
 //! - 每条记录一次 `write`（`O_APPEND`），不加锁。
 //!
-//! 记录由 `scripts/verify/rules2lean.py` 转成 Lean 定理（目标精化源）并检查。
+//! 记录由 `scripts/verify/rules2lean.mjs` 转成 Lean 定理（目标精化源）并检查。
 
 use alloc::string::String;
 use alloc::vec::Vec;

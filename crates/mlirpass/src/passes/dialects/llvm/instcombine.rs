@@ -316,7 +316,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
         let n = rw.llvm_const_bits(w, merged, At::Before(op));
         // 外层带 nsw / nuw 时不能原样留着：里层没有同样的保证，`x op (C1 op C2)` 可以溢出而原式不溢出
         // （i8：(x + 74) +nsw 89，x = -116 时原式是 47，合并后 -116 +nsw -93 是 poison）。两层都带 nuw 的加、乘留 nuw，
-        // 其余标记去掉（Lean：proofs/lean/Fix.lean 的 fix_*_drop / fix_*_keep_nuw）。没有标记的照旧原地改，产物不变
+        // 其余标记去掉（Lean：scripts/verify/Fix.lean 的 fix_*_drop / fix_*_keep_nuw）。没有标记的照旧原地改，产物不变
         let outer = overflow_of(rw.ssa(), op);
         if !outer.is_empty() {
             let inner_op = rw.ssa().value(lhs).defining_op();

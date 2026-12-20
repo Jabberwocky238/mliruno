@@ -15,7 +15,7 @@ mod partition;
 mod promote;
 mod region_branch;
 mod rewrite;
-pub(crate) use rewrite::export as rule_export;
+pub(crate) use rewrite::{rule_export_after, rule_export_before, rule_export_sink};
 mod select;
 mod speculation;
 mod widen;

@@ -58,7 +58,7 @@ impl Default for Canonicalize {
             max_iterations: MAX_ITERATIONS,
             cse_between_iterations: false,
             fold: true,
-            export: crate::behaviors::rule_export::sink(),
+            export: crate::behaviors::rule_export_sink(),
         }
     }
 }
@@ -339,14 +339,14 @@ impl<'a> Driver<'_, 'a> {
             }
             let pass = self.pass;
             // 规则导出（默认关）：改写前记下根的表达式
-            let snap = if pass.export.is_some() { crate::behaviors::rule_export::before(ssa, o) } else { None };
+            let snap = if pass.export.is_some() { crate::behaviors::rule_export_before(ssa, o) } else { None };
             let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors).with_dom_memo(&self.dom);
             if snap.is_some() {
                 rw = rw.with_trace();
             }
             if pass.rules.apply(o, &mut rw) {
                 if let (Some(b), Some(t), Some(file)) = (snap, rw.trace(), &pass.export) {
-                    crate::behaviors::rule_export::after(file, rw.ssa(), b, t.fired.unwrap_or("?"), &t.replaced, rw.ssa().op(o).exists());
+                    crate::behaviors::rule_export_after(file, rw.ssa(), b, t.fired.unwrap_or("?"), &t.replaced, rw.ssa().op(o).exists());
                 }
                 let log = rw.into_log();
                 self.apply(ssa, log);

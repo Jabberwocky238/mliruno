@@ -37,7 +37,8 @@ mod vector;
 pub(crate) use vector::register_mask_folds;
 #[cfg(test)]
 mod test_arith;
-pub(crate) mod export;
+mod export;
+pub(crate) use export::{after as rule_export_after, before as rule_export_before, sink as rule_export_sink};
 #[cfg(test)]
 mod test_cf;
 #[cfg(test)]
