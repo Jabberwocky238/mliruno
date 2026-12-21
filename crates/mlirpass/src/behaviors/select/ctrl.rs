@@ -358,8 +358,8 @@ impl<'a> Select<'a> for llvm::SwitchOp {
             ranges(e, op, from, v, cases, rs, (r.default_destination, default_args));
             return true;
         }
-        if E::FEATURES.jump_table && !wide && let Some((lo, span)) = dense(&cases) {
-            table(e, op, from, v, cases, (r.default_destination, default_args), lo, span);
+        if let Some(br_table) = E::JUMP_TABLE && !wide && let Some((lo, span)) = dense(&cases) {
+            table(e, br_table, op, from, v, cases, (r.default_destination, default_args), lo, span);
             return true;
         }
         // 正好 3 个 case（值已按位宽规范）也先切一刀：{最小} | {其余两个}（同 LLVM 的 `cmp #a; b.le`）：落在 default 那一侧的
@@ -611,7 +611,7 @@ fn dense(cases: &[Case]) -> Option<(i64, i64)> {
 /// switch 查表（同 LLVM 的跳转表）：`idx = v - lo`，无符号大于 `span - 1` 走 default，否则按 `idx` 查表；表里没有 case 的项是 default。
 /// 表项不带实参：带块参数的去向（同一去向同一组实参共用一个）经一个只有一条跳转的跳板块传参（同 LLVM 拆开表的临界边放 phi 拷贝）
 #[allow(clippy::too_many_arguments)]
-fn table<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, lo: i64, span: i64) {
+fn table<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, br_table: fn(&mut E, ValueId, Vec<BlockId>, At), op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, lo: i64, span: i64) {
     let idx = if lo == 0 {
         v
     } else if E::imm_arith(lo.wrapping_neg()) {
@@ -658,7 +658,7 @@ fn table<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: Val
         let flags = e.cmp_at(idx, rhs, end);
         e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, default, (body, Vec::new()), end);
     }
-    e.jump_table(idx, targets, At::End(body));
+    br_table(e, idx, targets, At::End(body));
     for (d, b) in pads {
         e.jump(d, false, At::End(b));
     }

@@ -319,9 +319,8 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn known_max(&self, _v: ValueId) -> Option<u64> {
         None
     }
-    fn jump_table(&mut self, _index: ValueId, _targets: Vec<BlockId>, _at: At) {
-        unreachable!("Features::jump_table 为假时不查表")
-    }
+    /// 跳转表分派（aarch64 `br_table`）：稠密的 `switch` 查表跳，不按值二分。`None` 是目标没有
+    const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<BlockId>, At)> = None;
     /// 在 `at` 处比较 `v` 与 `rhs`（寄存器或放得进立即数的常量），返回标志
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> Self::Flags;
 
@@ -340,6 +339,10 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn width_of(t: &Type<'_>) -> Option<u32>;
     /// 放得进加减 / 比较的立即数
     fn imm_arith(k: i64) -> bool;
+    /// 放得进比较（[`ISel::cmp_imm`]）的立即数；缺省同 [`ISel::imm_arith`]（aarch64 还认"12 位左移 12"）
+    fn imm_cmp(k: i64) -> bool {
+        Self::imm_arith(k)
+    }
     /// 放得进与 / 或 / 异或的立即数
     fn imm_logic(k: i64) -> bool;
 
@@ -418,28 +421,23 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
         Self: 'e;
     /// 借出 [`ISel::W32`] 视图
     fn w32(&mut self) -> Self::W32<'_>;
-    /// `a & ~b` 一条指令；[`Features::and_not`] 为假时不会被调到
-    fn and_not(&mut self, _a: ValueId, _b: ValueId) -> ValueId {
-        unreachable!("Features::and_not 为假时不出与非")
-    }
+    /// `a & ~b` 一条指令（aarch64 `bic`；同 LLVM TargetLowering::hasAndNot）：掩码合并按它展开。`None` 是目标没有
+    const AND_NOT: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = None;
     /// 已转换的值 `x` 只取决于另一个值的某一位、且非零当且仅当那一位为 1（与 2 的幂、逻辑右移到只剩最高位）：（那个值，位）
     fn single_bit(&self, _x: ValueId) -> Option<(ValueId, u8)> {
         None
     }
-    /// 条件比较：前面的标志 `flags` 满足条件码 `pcond` 时按 `a` 与 `b`（常量或寄存器，`wide` 时 64 位）比较，否则标志取成
-    /// 让条件码 `cond` 为 `want` 的值
-    fn ccmp(&mut self, _a: ValueId, _b: Result<i64, ValueId>, _wide: bool, _flags: Self::Flags, _pcond: u8, _cond: u8, _want: bool) -> Option<Self::Flags> {
-        None
-    }
+    /// 条件比较（aarch64 `ccmp`）：前面的标志 `flags` 满足条件码 `pcond` 时按 `a` 与 `b`（常量或寄存器，`wide` 时 64 位）
+    /// 比较，否则标志取成让条件码 `cond` 为 `want` 的值；放不下时内层 `None`。条件是比较的与 / 或时连成一串。外层 `None` 是目标没有
+    #[allow(clippy::type_complexity)]
+    const CCMP: Option<fn(&mut Self, ValueId, Result<i64, ValueId>, bool, Self::Flags, u8, u8, bool) -> Option<Self::Flags>> = None;
     /// 已转换的寄存器值 `x` 是 32 位零扩展来的（aarch64 `ubfm x, #0, #31`、`ldr w` 一类）时，`umull` 能直接读的源；
-    /// 见 [`ISel::mul_u32`]
+    /// 见 [`ISel::MUL_U32`]
     fn u32_src(&self, _x: ValueId) -> Option<ValueId> {
         None
     }
-    /// `a`、`b` 各取低 32 位的无符号 64 位积；[`Features::mul_u32`] 为假时不会被调到
-    fn mul_u32(&mut self, _a: ValueId, _b: ValueId) -> ValueId {
-        unreachable!("Features::mul_u32 为假时不出 32 位乘")
-    }
+    /// `a`、`b` 各取低 32 位的无符号 64 位积（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用它。`None` 是目标没有
+    const MUL_U32: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = None;
     /// `c - a * b`（低 64 位）
     fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         let m = self.mul(a, b);
@@ -580,7 +578,8 @@ pub(crate) fn deliver_cmpxchg<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, users: Vec<OpI
     }
 }
 
-/// 目标有的可选指令（[`ISel::FEATURES`]；缺省 [`Features::NONE`] 都没有）
+/// 目标指令的语义事实（[`ISel::FEATURES`]；缺省 [`Features::NONE`] 都没有）。有专门指令的可选能力是 [`ISel`] 上的
+/// `Option` 函数指针（`JUMP_TABLE`、`AND_NOT`、`MUL_U32`、`CCMP`）
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Features {
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
@@ -588,33 +587,18 @@ pub(crate) struct Features {
     pub saturating_fcvt: bool,
     /// 整数转浮点能直接读 32 位源（aarch64 的 `ucvtf` / `scvtf` 读 W）：`uitofp i32` 不用先零扩展
     pub cvtf_w32: bool,
-    /// 有跳转表分派（[`ISel::jump_table`]）：稠密的 `switch` 查表跳，不按值二分
-    pub jump_table: bool,
-    /// 有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`ISel::mul_u32`]
-    pub mul_u32: bool,
     /// 有按一位跳转（aarch64 `tbz` / `tbnz`）：只给条件跳转用的单个位测试出 [`Test::Bit`]
     pub bit_test: bool,
     /// 有零寄存器、`sub` 的 Rn 是它时就是取负（aarch64 `neg`），[`ISel::zero`] 不改标志：`0 - y` 直接 [`ISel::sub`]
     pub zero_reg_sub: bool,
-    /// 比较的立即数还能是"12 位左移 12"（aarch64 `cmp x, #k, lsl #12`）：这种常量也交给 [`ISel::cmp_imm`]
-    pub cmp_lsl12: bool,
-    /// 有一条指令的与非 `a & ~b`（aarch64 `bic`；同 LLVM TargetLowering::hasAndNot）：掩码合并按 [`ISel::and_not`] 展开
-    pub and_not: bool,
-    /// 有条件比较（aarch64 `ccmp`）：条件是比较的与 / 或时连成一串，见 [`ISel::ccmp`]
-    pub ccmp: bool,
 }
 
 impl Features {
     pub(crate) const NONE: Self = Self {
         saturating_fcvt: false,
         cvtf_w32: false,
-        jump_table: false,
-        mul_u32: false,
         bit_test: false,
         zero_reg_sub: false,
-        cmp_lsl12: false,
-        and_not: false,
-        ccmp: false,
     };
 }
 

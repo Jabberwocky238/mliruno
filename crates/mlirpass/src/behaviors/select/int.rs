@@ -17,7 +17,7 @@ use crate::{Rewriter, RuleTable};
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
 /// 同 LLVM 的 `madd` / `msub`）
-/// `i64` 乘法 `mul` 能用 [`ISel::mul_u32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
+/// `i64` 乘法 `mul` 能用 [`ISel::MUL_U32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
 /// 且至少一边是 `zext`。只认源恰为 32 位的：更窄的源按约定是符号扩展的，低 32 位不等于零扩展的值
 /// `umull` 的一边：还没转换的 `zext i32`（llvm 的源，只被这次乘法用时连 zext 一起删），或已经转换成 32 位零扩展的
 /// 寄存器值（[`ISel::u32_src`]：转换会立即改接使用者，先转换了的 zext 按 llvm op 认不出）
@@ -28,9 +28,7 @@ enum U32Src {
 }
 
 fn mul_u32_parts<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U32Src; 2]> {
-    if !E::FEATURES.mul_u32 {
-        return None;
-    }
+    E::MUL_U32?;
     let ssa = e.rw().ssa();
     let m = ssa.op(mul).get::<llvm::MulOp>()?;
     if E::width_of(ssa.interners().legacy_type(m.res)) != Some(64) {
@@ -134,7 +132,7 @@ fn chain_len<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, dep
 /// `v` 是只给 `cond_br` 当条件的条件链的根（同 LLVM AArch64 的 conjunction tree：`cmp` + `ccmp` 链直接给标志，中间的
 /// `i1` 不物化）
 pub(crate) fn chain_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
-    if !E::FEATURES.ccmp {
+    if E::CCMP.is_none() {
         return false;
     }
     let ssa = rw.ssa();
@@ -253,7 +251,7 @@ pub(crate) fn emit_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, v: ValueId) -> 
         Some(k) => Ok(k),
         None => Err(e.get(lc.rhs)?),
     };
-    let f = e.ccmp(a, b, w == 64, flags, if and { c } else { c ^ 1 }, cond, !and)?;
+    let f = (E::CCMP?)(e, a, b, w == 64, flags, if and { c } else { c ^ 1 }, cond, !and)?;
     Some((f, cond))
 }
 
@@ -391,9 +389,7 @@ pub(crate) fn cmp_int<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
     let ldrs = e.exp().ldrs;
     let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
-    // 移位的 12 位立即数（见 [`Features::cmp_lsl12`]；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
-    let lsl12 = |k: i64| E::FEATURES.cmp_lsl12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096;
-    let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k) || lsl12(k)) {
+    let b = match e.const_int(rhs).filter(|&k| E::imm_cmp(k)) {
         Some(k) => Ok(k),
         None => {
             let b = e.get(rhs)?;
@@ -1326,7 +1322,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     {
         wide::mul(e, op, a, b)
     }
-    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减；两边是 `i32` 的零扩展：`umull`（[`ISel::mul_u32`]）
+    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减；两边是 `i32` 的零扩展：`umull`（[`ISel::MUL_U32`]）
     fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
     where
         'a: 's,
@@ -1334,6 +1330,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
         if fused_mul(e.rw(), op, true).is_some() {
             return Some(false);
         }
+        let umull = E::MUL_U32?;
         let parts = mul_u32_parts(e, op)?;
         let mut regs = [ValueId::default(); 2];
         let mut dead = [None; 2];
@@ -1347,7 +1344,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
                 U32Src::Reg(r) => r,
             };
         }
-        let r = e.mul_u32(regs[0], regs[1]);
+        let r = umull(e, regs[0], regs[1]);
         e.replace(op, &[r]);
         for z in dead.into_iter().flatten() {
             e.rw().erase(z);
@@ -1439,7 +1436,7 @@ fn masked_merge(ssa: &mlirformat::SsaCfg<'_>, outer: OpId) -> Option<(OpId, OpId
 
 /// `op`（`and` 或内层 `xor`）是某个掩码合并链的一环、整条链由外层 `xor` 一起展开：先不转换它
 fn in_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &E, op: OpId) -> bool {
-    if !E::FEATURES.and_not {
+    if E::AND_NOT.is_none() {
         return false;
     }
     let ssa = e.ir();
@@ -1462,9 +1459,7 @@ fn in_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &E, op: OpId) -> bool {
 /// 掩码 m 上比 `eor; and; eor` 少一级依赖）。sha1 前 20 轮的 Ch = (b & c) | (~b & d) 被中端规范成 `((c ^ d) & b) ^ d`，b 是
 /// 上一轮刚算出的值、在关键路径上（A510 顺序核每轮多一拍）
 fn unfold_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> Option<bool> {
-    if !E::FEATURES.and_not {
-        return None;
-    }
+    let and_not = E::AND_NOT?;
     let (and_op, xor_op, x, y, m) = masked_merge(e.ir(), op)?;
     let r = e.ir().op(op).result(0);
     if !value_width(e, r).is_some_and(|w| w > 1 && w <= E::XLEN) {
@@ -1472,7 +1467,7 @@ fn unfold_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> Opti
     }
     let (Some(xr), Some(yr), Some(mr)) = (e.get(x), e.get(y), e.get(m)) else { return Some(false) };
     let t = e.and(xr, mr);
-    let n = e.and_not(yr, mr);
+    let n = and_not(e, yr, mr);
     let v = e.or(t, n);
     e.replace(op, &[v]);
     e.rw().erase(and_op);

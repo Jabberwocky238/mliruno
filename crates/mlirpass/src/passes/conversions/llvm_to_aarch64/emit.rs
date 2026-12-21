@@ -307,6 +307,57 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 }
 
 impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
+    /// `bic`：`a & ~b`
+    ///
+    /// [`ISel::AND_NOT`] 的实现
+    fn bic(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::BicShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
+    }
+
+    /// `br_table`：下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏（同 LLVM 的
+    /// JumpTableDest16 用任意寄存器的下标；原 JTFREE，第十三轮转默认，不再把下标拷进 x16、`movz x17, #0`）
+    ///
+    /// [`ISel::JUMP_TABLE`] 的实现
+    fn br_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
+        self.rw.create_at(&aarch64::BrTable { index, scratch: index, targets, ..Default::default() }, at);
+    }
+
+    /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
+    ///
+    /// [`ISel::MUL_U32`] 的实现
+    fn umull(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let ra = self.zero();
+        self.v(&aarch64::Umaddl { rn: a, rm: b, ra, rd: GprX::default(), ..Default::default() })
+    }
+
+    /// `ccmp` / `ccmn`（立即数 0..31 / -31..-1，否则寄存器）；`#nzcv` 取让 `cond` 为 `want` 的标志
+    ///
+    /// [`ISel::CCMP`] 的实现
+    fn ccmp(&mut self, a: ValueId, b: Result<i64, ValueId>, wide: bool, flags: ValueId, pcond: u8, cond: u8, want: bool) -> Option<ValueId> {
+        // 各条件码成立的一组 NZCV（N 8、Z 4、C 2、V 1）；条件码 ^ 1 是它的反面
+        let sat = |c: u8| -> u32 {
+            match c {
+                0 | 13 => 4,
+                2 | 8 => 2,
+                4 | 11 => 8,
+                6 => 1,
+                _ => 0,
+            }
+        };
+        let nzcv = mlirformat::UImm::<4>(if want { sat(cond) } else { sat(cond ^ 1) });
+        let pc = Cond(pcond);
+        let n = match b {
+            Ok(k) if (0..32).contains(&k) => self.rw.create(&aarch64::CcmpImm { wide, rn: a, imm5: mlirformat::UImm::<5>(k as u32), flags, nzcv, cond: pc, ..Default::default() }, self.at),
+            Ok(k) if (-31..0).contains(&k) => self.rw.create(&aarch64::CcmnImm { wide, rn: a, imm5: mlirformat::UImm::<5>((-k) as u32), flags, nzcv, cond: pc, ..Default::default() }, self.at),
+            Ok(k) => {
+                let rm = self.li(k);
+                self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at)
+            }
+            Err(rm) => self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at),
+        };
+        Some(self.rw.ssa().op(n).result(0))
+    }
+
     /// 同一处、整数原语 `V` 位宽的发射器（重借用）
     fn view<V>(&mut self) -> Emit<'_, 's, 'a, V> {
         Emit { rw: &mut *self.rw, at: self.at, x: self.x, width: PhantomData }
@@ -733,10 +784,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
 
-    fn and_not(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::BicShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
-    }
-
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);
     }
@@ -779,12 +826,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
 
-    /// `br_table`：下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏（同 LLVM 的
-    /// JumpTableDest16 用任意寄存器的下标；原 JTFREE，第十三轮转默认，不再把下标拷进 x16、`movz x17, #0`）
-    fn jump_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
-        self.rw.create_at(&aarch64::BrTable { index, scratch: index, targets, ..Default::default() }, at);
-    }
-
     /// `subs xzr, v, k` / `subs xzr, v, #k` / `adds xzr, v, #-k`
     fn cmp_at(&mut self, rn: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         let rw = &mut *self.rw;
@@ -800,14 +841,14 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     const FEATURES: Features = Features {
         saturating_fcvt: true,
         cvtf_w32: true,
-        jump_table: true,
-        mul_u32: true,
         bit_test: true,
         zero_reg_sub: true,
-        cmp_lsl12: true,
-        and_not: true,
-        ccmp: true,
     };
+    const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<mlircontext::BlockId>, At)> = Some(Self::br_table);
+    const AND_NOT: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = Some(Self::bic);
+    const MUL_U32: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = Some(Self::umull);
+    #[allow(clippy::type_complexity)]
+    const CCMP: Option<fn(&mut Self, ValueId, Result<i64, ValueId>, bool, ValueId, u8, u8, bool) -> Option<ValueId>> = Some(Self::ccmp);
     const EQ: u8 = 0;
     fn exp(&self) -> ISelExp {
         self.x
@@ -1153,31 +1194,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         None
     }
 
-    /// `ccmp` / `ccmn`（立即数 0..31 / -31..-1，否则寄存器）；`#nzcv` 取让 `cond` 为 `want` 的标志
-    fn ccmp(&mut self, a: ValueId, b: Result<i64, ValueId>, wide: bool, flags: ValueId, pcond: u8, cond: u8, want: bool) -> Option<ValueId> {
-        // 各条件码成立的一组 NZCV（N 8、Z 4、C 2、V 1）；条件码 ^ 1 是它的反面
-        let sat = |c: u8| -> u32 {
-            match c {
-                0 | 13 => 4,
-                2 | 8 => 2,
-                4 | 11 => 8,
-                6 => 1,
-                _ => 0,
-            }
-        };
-        let nzcv = mlirformat::UImm::<4>(if want { sat(cond) } else { sat(cond ^ 1) });
-        let pc = Cond(pcond);
-        let n = match b {
-            Ok(k) if (0..32).contains(&k) => self.rw.create(&aarch64::CcmpImm { wide, rn: a, imm5: mlirformat::UImm::<5>(k as u32), flags, nzcv, cond: pc, ..Default::default() }, self.at),
-            Ok(k) if (-31..0).contains(&k) => self.rw.create(&aarch64::CcmnImm { wide, rn: a, imm5: mlirformat::UImm::<5>((-k) as u32), flags, nzcv, cond: pc, ..Default::default() }, self.at),
-            Ok(k) => {
-                let rm = self.li(k);
-                self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at)
-            }
-            Err(rm) => self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at),
-        };
-        Some(self.rw.ssa().op(n).result(0))
-    }
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
     type HighBits = AnyExt;
 
@@ -1192,12 +1208,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             return Some(u.rn);
         }
         Gpr::try_from(v.ty()).is_ok_and(|g| !g.wide && g.num.is_none()).then_some(x)
-    }
-
-    /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
-    fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let ra = self.zero();
-        self.v(&aarch64::Umaddl { rn: a, rm: b, ra, rd: GprX::default(), ..Default::default() })
     }
 
     /// `msub`
@@ -1642,6 +1652,11 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     fn imm_arith(k: i64) -> bool {
         k.unsigned_abs() < 4096
+    }
+
+    /// 还认移位的 12 位立即数（`cmp x, #k, lsl #12`；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
+    fn imm_cmp(k: i64) -> bool {
+        Self::imm_arith(k) || k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096
     }
 
     fn imm_logic(k: i64) -> bool {
