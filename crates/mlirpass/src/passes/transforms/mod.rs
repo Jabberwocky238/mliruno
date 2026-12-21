@@ -158,6 +158,7 @@ pub use sroa::Sroa;
 pub use riscv_regalloc::RiscvRegAlloc;
 pub use riscv_sched::RiscvSched;
 pub use aarch64_ext_elim::Aarch64ExtElim;
+pub(crate) use aarch64_ext_elim::replaceable as ext_replaceable;
 pub use x86_ext_elim::X86ExtElim;
 pub use aarch64_post_ra::Aarch64PostRa;
 pub use aarch64_sched::Aarch64Sched;

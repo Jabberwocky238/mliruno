@@ -5,7 +5,7 @@
 //! - 窄寄存器（如 aarch64 的 `w`：写入清高 32 位）登记成数据（[`BitsTable::narrow`]），分析统一按结果类型收紧已知位，
 //!   不必每个 op 各写一遍。
 //!
-//! 用到它的：机器层的扩展消除（`aarch64-ext-elim`、`x86-ext-elim`，共用 [`BitsTable::eliminate`]）。
+//! 用到它的：机器层的扩展消除（`aarch64-ext-elim`、`x86-ext-elim`，共用 [`BitsTable::eliminate_funcs`]）。
 
 mod aarch64;
 mod x86;
@@ -105,7 +105,7 @@ pub(crate) trait Bits<'a>: Op<'a> {
 }
 
 /// [`BitsTable`] 的表项：知道具体类型
-trait BitsHandler {
+trait BitsHandler: Send + Sync {
     fn known(&self, ssa: &SsaCfg<'_>, op: OpId, k: &KnownMap) -> Known;
     fn demand(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId, r: u8) -> u8;
     fn ext(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Ext>;
@@ -283,10 +283,24 @@ impl BitsTable {
         }
     }
 
-    /// 扩展消除的一遍（各机器方言的 ext-elim 共用；`replaceable`：扩展的结果能不能直接换成源值）：先按已知位删、合并扩展链（都不改值本身），有改动就返回（下一遍重算）；
+    /// 扩展消除（各机器方言的 ext-elim 共用）：`root` 里每个函数反复做 [`Self::eliminate`]，删一个扩展可能让另一个
+    /// 也能删（链、所需位变小），做到不再变（至多 8 遍）
+    pub(crate) fn eliminate_funcs(&self, ssa: &mut SsaCfg<'_>, root: OpId, branches: &BranchTable, replaceable: impl Fn(&SsaCfg<'_>, ValueId, ValueId) -> bool) {
+        let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+        for f in funcs {
+            let Some(&region) = ssa.op(f).regions().first() else { continue };
+            for _ in 0..8 {
+                if !self.eliminate(ssa, region, branches, &replaceable) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// 扩展消除的一遍（`replaceable`：扩展的结果能不能直接换成源值）：先按已知位删、合并扩展链（都不改值本身），有改动就返回（下一遍重算）；
     /// 没有时再按所需位删（会改高位，已知位由此过时，所以放在最后）。有改动返回 `true`
     #[inline(never)]
-    pub(crate) fn eliminate(&self, ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable, replaceable: impl Fn(&SsaCfg<'_>, ValueId, ValueId) -> bool) -> bool {
+    fn eliminate(&self, ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable, replaceable: impl Fn(&SsaCfg<'_>, ValueId, ValueId) -> bool) -> bool {
         let ops: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
         let known = self.known(ssa, region, branches);
         let mut changed = false;

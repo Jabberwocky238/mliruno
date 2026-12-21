@@ -1,5 +1,6 @@
 //! 方言专属的 pass（SPEC 7.2：`passes/dialects/<方言>/`）
 
+mod aarch64;
 mod amdgpu;
 mod async_;
 mod nvgpu;
@@ -13,6 +14,7 @@ mod shard;
 mod tosa;
 mod xegpu;
 
+pub use aarch64::Aarch64Peephole;
 pub use shard::ShardPartition;
 pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
 pub use gpu::{AttachTarget, GpuMapParallelLoops, MappingPolicy, TargetKind};
