@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{MemRefType, Type, ValueId};
 
-use super::super::BufferAnalysis;
+use crate::behaviors::bufferize::BufferAnalysis;
 
 /// 一个循环迭代参数：块参数、初值、终结符送回的值
 pub(super) struct LoopArg {

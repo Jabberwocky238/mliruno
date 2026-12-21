@@ -28,7 +28,7 @@ impl<'a> SdmOp<'a> for Int3 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use crate::dialects::x86::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=x86_64 -x86-asm-syntax=intel -output-asm-variant=1 -show-encoding

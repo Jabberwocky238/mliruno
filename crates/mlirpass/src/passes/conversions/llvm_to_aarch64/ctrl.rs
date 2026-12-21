@@ -23,8 +23,8 @@ use mlirformat::dialects::aarch64::{self, Aapcs64, DataKind, DataReg, Fpr, Gpr, 
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
-use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 

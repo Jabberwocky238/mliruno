@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::syntax;
+use crate::dialects::transform::syntax;
 
 /// `transform.tune.alternatives<"name"> [selected_region = (N | %param)] [attributes {..}] [: param 类型] [-> 结果类型] { .. }, { .. }`
 ///

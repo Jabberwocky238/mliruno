@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::syntax;
+use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target `input_sg_layout` `=` custom<DynamicIndexList>($input_sg_layout, $static_input_sg_layout) `input_sg_data` `=` custom<DynamicIndexList>($input_sg_data, $static_input_sg_data) (`input_inst_data` `=` custom<DynamicIndexList>($input_inst_data, $static_input_inst_data)^)? (`input_order` `=` $input_order^)? `target_sg_layout` `=` custom<DynamicIndexList>($target_sg_layout, $static_target_sg_layout) `target_sg_data` `=` custom<DynamicIndexList>($target_sg_data, $static_target_sg_data) (`target_inst_data` `=` custom<DynamicIndexList>($target_inst_data, $static_target_inst_data)^)? (`target_order` `=` $target_order^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(

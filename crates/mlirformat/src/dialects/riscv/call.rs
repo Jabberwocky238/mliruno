@@ -93,7 +93,7 @@ impl MCPrint for Call {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::rejects_asm;
+    use crate::dialects::riscv::test_util::rejects_asm;
     use super::*;
 
     #[test]

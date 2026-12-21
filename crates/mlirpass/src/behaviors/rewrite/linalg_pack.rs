@@ -15,7 +15,7 @@ use mlircontext::{Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, mixed, preserves_static_information, split, tensor_like, tensor_shape};
 use super::linalg::dps_init;
 use super::{Rewriter, Rule, RuleTable};

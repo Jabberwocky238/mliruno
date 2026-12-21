@@ -7,7 +7,7 @@ use mlircontext::{Attribute, OpId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Addr, PcRel, Symbol};
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};
 

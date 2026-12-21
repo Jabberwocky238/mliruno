@@ -19,7 +19,7 @@ use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Def, SsaCfg};
 
-use super::super::super::conversions::case_values;
+use crate::passes::conversions::case_values;
 use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
 use crate::{Rewriter, Rule, RuleTable};
 

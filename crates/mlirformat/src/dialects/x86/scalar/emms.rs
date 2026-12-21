@@ -4,10 +4,10 @@ use alloc::vec;
 
 use mlircontext::ValueId;
 
-use super::super::reg::{X87};
-use super::super::vreg::Mmx;
-use super::super::sdm::{Args, Decoded, Opnd, SdmInsn, Track};
-use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::dialects::x86::reg::{X87};
+use crate::dialects::x86::vreg::Mmx;
+use crate::dialects::x86::sdm::{Args, Decoded, Opnd, SdmInsn, Track};
+use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `emms`

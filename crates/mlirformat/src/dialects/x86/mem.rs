@@ -554,7 +554,7 @@ mod addr_tests {
         for a in [
             Addr::default(),
             Addr { scale: 4, disp: Disp::Imm(-8), ..Addr::default() },
-            Addr { rip: true, disp: Disp::Symbol(super::super::symbol::Symbol { name: alloc::string::String::from("foo"), addend: 8 }), ..Addr::default() },
+            Addr { rip: true, disp: Disp::Symbol(crate::dialects::x86::symbol::Symbol { name: alloc::string::String::from("foo"), addend: 8 }), ..Addr::default() },
             Addr { disp_len: 4, sib: true, ..Addr::default() },
         ] {
             let attr = a.to_attr(&spec);

@@ -20,7 +20,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, Mapping, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use super::loops::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};

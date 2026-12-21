@@ -5,9 +5,9 @@ use alloc::vec;
 
 use mlircontext::ValueId;
 
-use super::super::reg::{Gpr};
-use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
-use super::super::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
+use crate::dialects::x86::reg::{Gpr};
+use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
+use crate::dialects::x86::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `shl`

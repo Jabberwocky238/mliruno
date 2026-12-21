@@ -23,7 +23,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};

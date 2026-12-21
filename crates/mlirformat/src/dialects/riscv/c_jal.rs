@@ -93,7 +93,7 @@ impl MCPrint for CJal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_c, rejects_asm};
+    use crate::dialects::riscv::test_util::{check_c, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv32 -mattr=+c -show-encoding

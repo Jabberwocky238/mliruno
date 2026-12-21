@@ -14,10 +14,10 @@ use mlircontext::{Attribute, OpId, Type};
 use mlirformat::At;
 use mlirformat::dialects::{cf, func, riscv};
 
-use super::super::super::Cast;
+use crate::passes::conversions::Cast;
 use mlirformat::dialects::riscv::RiscvPsabi;
 
-use super::super::{Class, Emit, call, ret};
+use crate::passes::conversions::llvm_to_riscv::{Class, Emit, call, ret};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块

@@ -156,9 +156,9 @@ mod tests {
     fn layout() {
         let ctx = Context::new();
         let mut ssa = SsaCfg::new(&ctx);
-        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(super::super::reg::Gpr::x(BrTable::INDEX)));
+        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(crate::dialects::aarch64::reg::Gpr::x(BrTable::INDEX)));
         let index = ssa.forward(h_ty);
-        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(super::super::reg::Gpr::x(BrTable::SCRATCH)));
+        let h_ty = ssa.interners().legacy_ty(&mlircontext::Type::from(crate::dialects::aarch64::reg::Gpr::x(BrTable::SCRATCH)));
         let scratch = ssa.forward(h_ty);
         let b = ssa.create_block();
         let mut out = McOut::new();

@@ -19,7 +19,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};

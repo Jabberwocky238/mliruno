@@ -7,7 +7,7 @@ use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, xegpu, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::{Conv, Ofr, bits, mixed, vec_of};
 use crate::passes::dialects::xegpu_chip;
 

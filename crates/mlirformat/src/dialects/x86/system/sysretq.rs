@@ -1,7 +1,7 @@
 //! `x86.sysretq`：`sysretq`（无操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
 
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
-use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::dialects::x86::sdm::{Args, Decoded, SdmInsn, Track};
+use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `sysretq`

@@ -15,7 +15,7 @@ use mlircontext::{Attribute, IntoStatic, OpId, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{llvm, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::cache::Annotator;
 use super::{FuncAttrs, device_call, ext, type_mangling};
 
@@ -96,7 +96,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
             n /= 2;
         }
         let num = b.llvm_const_bits(32, (n) as u64, at);
-        let h_res = b.ssa.interners().legacy_ty(&super::super::LlvmTypes::new(0).ptr());
+        let h_res = b.ssa.interners().legacy_ty(&crate::passes::conversions::LlvmTypes::new(0).ptr());
         let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: Attribute::Type(elem.clone().into_static()), res: h_res, ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);

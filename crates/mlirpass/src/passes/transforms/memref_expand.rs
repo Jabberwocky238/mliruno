@@ -8,7 +8,7 @@ use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
 
 /// 展开 `memref.reshape`

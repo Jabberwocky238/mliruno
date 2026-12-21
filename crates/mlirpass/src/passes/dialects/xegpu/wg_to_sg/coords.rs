@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
-use super::super::common::{Ofr, index, tile_offsets};
+use crate::passes::dialects::xegpu::common::{Ofr, index, tile_offsets};
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use super::super::layout::LayoutOps;
+use crate::passes::dialects::xegpu::layout::LayoutOps;
 use crate::Rewriter;
 
 /// 常量值转成静态的（MLIR `getAsOpFoldResult`）

@@ -30,7 +30,7 @@ use mlirformat::dialects::{arith, func, index};
 use mlirformat::dialects::riscv;
 use mlirformat::SsaCfg;
 
-use super::super::instruction_select::{InstructionSelect, SelectTarget};
+use crate::passes::conversions::instruction_select::{InstructionSelect, SelectTarget};
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 
 use super::{block_args, const_pool, removable};

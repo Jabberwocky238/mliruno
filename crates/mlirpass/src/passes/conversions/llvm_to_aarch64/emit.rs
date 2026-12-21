@@ -20,8 +20,8 @@ use mlirformat::dialects::aarch64::Aapcs64;
 use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
-use super::super::Cast;
-use super::super::llvm_lower::Ty;
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::Ty;
 use crate::Rewriter;
 
 /// 试验开关 MLIRUNO_EXP_RORBLK：一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）

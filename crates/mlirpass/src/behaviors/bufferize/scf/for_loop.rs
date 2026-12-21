@@ -8,7 +8,7 @@ use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::super::{Alias, BufferAnalysis, Bufferize, Bufferizer, Relation, Slice, SliceDim, TensorCopies};
+use crate::behaviors::bufferize::{Alias, BufferAnalysis, Bufferize, Bufferizer, Relation, Slice, SliceDim, TensorCopies};
 use super::LoopArg;
 
 /// `scf.for` 的循环体查询；`j` 是迭代参数（结果）的序号

@@ -18,7 +18,7 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Gpr};
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::agg;
 use super::emit::{Class, Emit};
 use crate::Rewriter;

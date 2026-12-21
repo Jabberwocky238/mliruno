@@ -7,7 +7,7 @@ use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::super::{Alias, BufferAnalysis, Bufferize, Bufferizer, Slice};
+use crate::behaviors::bufferize::{Alias, BufferAnalysis, Bufferize, Bufferizer, Slice};
 
 /// `scf.forall` 的查询
 struct Forall<'f> {

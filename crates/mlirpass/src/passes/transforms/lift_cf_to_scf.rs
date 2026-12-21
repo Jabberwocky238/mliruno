@@ -18,7 +18,7 @@ use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, 
 use mlirformat::dialects::{arith, cf, func, scf, ub};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::behaviors::{CfCase, cf_case_bits, cf_cases, make_cf_switch};
 use crate::{BranchTable, Pass, PassCx, PassError};
 

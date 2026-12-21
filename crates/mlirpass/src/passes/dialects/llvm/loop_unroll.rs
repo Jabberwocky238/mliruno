@@ -25,7 +25,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::StructParams;
 use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};

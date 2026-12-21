@@ -13,7 +13,7 @@ use mlircontext::{Attribute, Extended, NamedAttr, OpId, Signedness, Str, Ty, Typ
 use mlirformat::dialects::{arith, gpu, llvm, rocdl};
 use mlirformat::{At, SsaCfg};
 
-use super::super::{Build, Cast, LlvmTypes};
+use crate::passes::conversions::{Build, Cast, LlvmTypes};
 use crate::{Chipset, PassCx, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {

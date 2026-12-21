@@ -18,8 +18,8 @@ use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::dialects::llvm::{FCmpPredicate, LlvmType};
 use mlirformat::Cursor;
 
-use super::super::vector_to_llvm::element_ptr;
-use super::super::{Cast, LlvmTypes, positions};
+use crate::passes::conversions::vector_to_llvm::element_ptr;
+use crate::passes::conversions::{Cast, LlvmTypes, positions};
 use super::index::I32;
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -99,7 +99,7 @@ impl Mma {
 }
 
 /// `!gpu.mma_matrix` 转成的 llvm 类型（同上游 `convertMMAToLLVMType`）
-pub(in super::super) fn mma_llvm_type(ty: &Type<'_>) -> Option<Type<'static>> {
+pub(in crate::passes::conversions) fn mma_llvm_type(ty: &Type<'_>) -> Option<Type<'static>> {
     Mma::of(ty)?.llvm()
 }
 

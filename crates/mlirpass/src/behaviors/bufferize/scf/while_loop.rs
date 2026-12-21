@@ -13,7 +13,7 @@ use mlircontext::{BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::super::{Alias, BufferAnalysis, Bufferize, Bufferizer, Relation, TensorCopies};
+use crate::behaviors::bufferize::{Alias, BufferAnalysis, Bufferize, Bufferizer, Relation, TensorCopies};
 use super::LoopArg;
 
 /// `scf.while` 的两个块与终结符

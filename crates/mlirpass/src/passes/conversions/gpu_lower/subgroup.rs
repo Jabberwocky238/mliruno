@@ -15,7 +15,7 @@ use mlirformat::dialects::{gpu, llvm, rocdl};
 use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::OverflowFlags;
 
-use super::super::{Cast, LlvmTypes};
+use crate::passes::conversions::{Cast, LlvmTypes};
 use super::index::{I32, LOCAL_SIZE, id_range, lane_id, ockl_dim, to_index};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 

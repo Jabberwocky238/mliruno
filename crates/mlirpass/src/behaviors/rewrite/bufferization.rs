@@ -15,10 +15,10 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
-use super::super::bufferize::{BufferCast, MemRefCast};
+use crate::behaviors::bufferize::{BufferCast, MemRefCast};
 use crate::alias::MemEffects;
 use mlirformat::AccessKind;
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::bound_int;
 use super::{Rewriter, Rule, RuleTable};
 

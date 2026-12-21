@@ -27,7 +27,7 @@ use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Traits, Ty
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{Access, At, Exec, SsaCfg};
 
-use super::super::super::conversions::{Build, case_values};
+use crate::passes::conversions::{Build, case_values};
 use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;

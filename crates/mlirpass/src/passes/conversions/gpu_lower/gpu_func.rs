@@ -18,7 +18,7 @@ use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, NamedAttr, OpId, Str, 
 use mlirformat::dialects::{builtin, func, gpu, llvm};
 use mlirformat::{At, Cursor, SsaCfg};
 
-use super::super::{Build, FuncToLlvm, LlvmTypes};
+use crate::passes::conversions::{Build, FuncToLlvm, LlvmTypes};
 use super::Vendor;
 use crate::PassCx;
 

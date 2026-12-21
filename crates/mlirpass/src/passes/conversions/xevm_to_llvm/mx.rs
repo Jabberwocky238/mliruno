@@ -9,7 +9,7 @@ use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{llvm, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::misc::{lanes, mma_type, repack};
 use super::{FuncAttrs, device_call, mangle, no_mem_effects};
 

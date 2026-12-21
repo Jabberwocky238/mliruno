@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::syntax;
+use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(

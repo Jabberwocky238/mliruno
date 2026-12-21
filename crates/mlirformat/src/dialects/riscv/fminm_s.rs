@@ -28,7 +28,7 @@ pub struct FminmS {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use crate::dialects::riscv::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+zfa,+zfh,+d -show-encoding

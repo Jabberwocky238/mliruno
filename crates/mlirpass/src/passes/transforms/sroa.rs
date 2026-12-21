@@ -21,7 +21,7 @@ use mlircontext::{ApInt, Attribute, Dim, OpId, Shaped, ShapedKind, Type, ValueId
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::alias::{agg, ext, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
 use crate::{Pass, PassCx, PassError};
 

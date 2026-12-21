@@ -93,7 +93,7 @@ impl MCPrint for Addi {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, check_rvc, rejects_asm};
+    use crate::dialects::riscv::test_util::{check_asm_mc, check_rvc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
@@ -122,7 +122,7 @@ mod tests {
         let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
         let t = Addi::asm_parse(&ctx, &mut ssa, &mut AsmCursor::new("addi a0, a1, 0", top)).unwrap();
-        assert_eq!(super::super::test_util::mc_c(&t, &ctx, &ssa).unwrap(), [0x2E, 0x85]);
+        assert_eq!(crate::dialects::riscv::test_util::mc_c(&t, &ctx, &ssa).unwrap(), [0x2E, 0x85]);
     }
 
     /// C 扩展：参考编码来自 llvm-mc -triple=riscv64 -mattr=+m,+a,+f,+d,+c -show-encoding

@@ -27,7 +27,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 
 /// 值 `v` 的整数位宽
@@ -148,8 +148,8 @@ impl Pass for LoopVectorize {
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
-                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
-                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
+                Target::Aarch64 => vectorize_region::<crate::passes::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
+                Target::X86 => vectorize_region::<crate::passes::conversions::X86>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
             }
         }
         Ok(())

@@ -7,7 +7,7 @@ use mlircontext::{Attribute, OpId, Type};
 use mlirformat::At;
 use mlirformat::dialects::llvm;
 
-use super::super::{Build, LlvmTypes};
+use crate::passes::conversions::{Build, LlvmTypes};
 use super::{FuncAttrs, device_call, mangle};
 
 /// op 名 → （OpenCL 函数，维度；`None`：无参的 subgroup 类）

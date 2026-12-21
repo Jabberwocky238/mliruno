@@ -21,13 +21,13 @@ use mlircontext::{Attribute, BlockId, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
-use super::super::{Cast, Split};
+use crate::passes::conversions::{Cast, Split};
 use mlircontext::{ABI, AbiCall, AbiLoc};
 use mlirformat::dialects::riscv::RiscvPsabi;
 
 use super::abi::{self, abi_classes, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
-use super::super::llvm_lower::{Ty, leaf_value, var_fixed};
+use crate::passes::conversions::llvm_lower::{Ty, leaf_value, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
@@ -110,7 +110,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 
 /// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`ABI::rets`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
 /// `ret`（`jr ra`，隐式读返回值）；转换并替换 `op`
-pub(in super::super) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, vals: &[ValueId]) -> bool {
+pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, vals: &[ValueId]) -> bool {
     let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
         let Some(c) = Class::parts::<X>(rw.ssa().value(v).ty()) else { return false };
@@ -381,7 +381,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
 /// 栈上，`call sym`（`target` 为 `Ok`）/ `jalr ra, 0(rs)`（`Err`：被调地址），返回值（各值的部分 `rets`）从返回值
 /// 寄存器拷到虚拟寄存器；返回这些拷贝（按 `rets` 摊平）。实参或结果放不下时为 `None`（还没改动）
 #[allow(clippy::too_many_arguments)]
-pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
+pub(in crate::passes::conversions) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
     call_op(rw, op, cc, target, args, fixed, rets, None).map(|(vals, _)| vals)
 }
 

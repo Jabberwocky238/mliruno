@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::syntax;
+use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$producer_op `into` $containing_op (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(

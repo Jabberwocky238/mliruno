@@ -6,7 +6,7 @@ use mlircontext::{IntoStatic, OpId, ValueId};
 use mlirformat::dialects::scf;
 use mlirformat::{At, Mapping};
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::trips;
 use super::{Rewriter, Rule, RuleTable};
 

@@ -4,9 +4,9 @@ use alloc::vec;
 
 use mlircontext::ValueId;
 
-use super::super::vreg::Vreg;
-use super::super::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
-use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::dialects::x86::vreg::Vreg;
+use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
+use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `vcvtph2pd`

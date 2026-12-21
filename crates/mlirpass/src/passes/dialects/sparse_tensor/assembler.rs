@@ -16,7 +16,7 @@ use mlirformat::dialects::sparse_tensor::{FieldKind, SparseEncoding};
 use mlirformat::dialects::{func, sparse_tensor};
 use mlirformat::{At, Exec, SsaCfg, SymbolVisibility};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use super::{encoding, field_shape};
 use crate::{Pass, PassCx, PassError};
 

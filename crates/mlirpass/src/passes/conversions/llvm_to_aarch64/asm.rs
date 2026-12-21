@@ -16,7 +16,7 @@ use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr, Nzcv};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};
 

@@ -88,7 +88,7 @@ impl MCPrint for Msr {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use crate::dialects::aarch64::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
@@ -110,7 +110,7 @@ mod tests {
         let top = ssa.top();
         let mut p = AsmCursor::new("msr S0_0_C0_C0_0, x0", top);
         let t = Msr::asm_parse(&ctx, &mut ssa, &mut p).unwrap();
-        assert_eq!(super::super::test_util::mc(&t, &ctx, &ssa).unwrap(), 0xD500_0000u32.to_le_bytes());
+        assert_eq!(crate::dialects::aarch64::test_util::mc(&t, &ctx, &ssa).unwrap(), 0xD500_0000u32.to_le_bytes());
         let mut p = McCursor::new(&[0, 0, 0, 0xD5], top);
         assert!(Msr::mc_parse(&ctx, &mut ssa, &mut p).is_err());
     }

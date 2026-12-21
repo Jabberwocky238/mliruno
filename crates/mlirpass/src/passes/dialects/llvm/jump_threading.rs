@@ -18,7 +18,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use super::loops::{block_in, loops, Cfg};
 use crate::passes::manager::{isolated_children, run_each};

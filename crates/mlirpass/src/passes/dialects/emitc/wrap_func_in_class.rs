@@ -12,7 +12,7 @@ use mlircontext::{Attribute, FunctionType, OpId, Str, Type, ValueId};
 use mlirformat::dialects::emitc;
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
 
 /// 把 emitc 函数包成类

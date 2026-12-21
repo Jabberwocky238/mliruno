@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 
 use mlircontext::Attribute;
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};

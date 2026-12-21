@@ -19,7 +19,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::{case_values, Build};
+use crate::passes::conversions::{case_values, Build};
 
 use crate::{BranchTable, Pass, PassCx, PassError};
 

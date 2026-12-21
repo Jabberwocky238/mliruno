@@ -9,7 +9,7 @@ use mlircontext::{Attribute, BlockId, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::{scf, tensor};
 use mlirformat::{At, Def, Mapping, SsaCfg};
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{bound_value, fold_constants, mixed, preserves_static_information, split, trips};
 use super::{Rewriter, Rule, RuleTable};
 

@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Dim, MemRefType, OpId, Shaped, ShapedKind, StridedLayout, Ty, Type};
 use mlirformat::dialects::{arith, memref};
 
-use super::super::fold::strides_and_offset;
-use super::super::region_branch::Bound;
+use crate::behaviors::fold::strides_and_offset;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{bound_int, mixed, split, DYNAMIC};
 use super::{Rewriter, Rule, RuleTable};
 

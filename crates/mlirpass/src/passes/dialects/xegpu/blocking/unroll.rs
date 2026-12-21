@@ -10,9 +10,9 @@ use mlircontext::{Attribute, Const, MemRefType, OpId, Scalar, Ty, Type, ValueId}
 use mlirformat::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
-use super::super::common::{addi, fixed_dims, index, mixed, split_mixed, tile_offsets, Ofr};
+use crate::passes::dialects::xegpu::common::{addi, fixed_dims, index, mixed, split_mixed, tile_offsets, Ofr};
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use super::super::layout::LayoutOps;
+use crate::passes::dialects::xegpu::layout::LayoutOps;
 use crate::Rewriter;
 use crate::behaviors::{vector_combine, ViewTypes};
 
@@ -585,7 +585,7 @@ fn chunk_attr(c: i64) -> Attribute<'static> {
 #[inline(never)]
 pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
-    let chunk = super::super::recover::chunk(l.chunk_size.as_ref());
+    let chunk = crate::passes::dialects::xegpu::recover::chunk(l.chunk_size.as_ref());
     let Some((os, ms, c)) = gather_parts(rw, st, l.offsets, l.mask, tile, chunk, op) else { return false };
     let value = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.value).element_type().owned());
     let layout = drop_inst(&l.layout);
@@ -603,7 +603,7 @@ pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 #[inline(never)]
 pub(super) fn store_scatter(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreScatterOp>() else { return false };
-    let chunk = super::super::recover::chunk(s.chunk_size.as_ref());
+    let chunk = crate::passes::dialects::xegpu::recover::chunk(s.chunk_size.as_ref());
     let Some((os, ms, c)) = gather_parts(rw, st, s.offsets, s.mask, tile, chunk, op) else { return false };
     let Some(vs) = tiles(rw, st, s.value, tile, op) else { return false };
     let layout = drop_inst(&s.layout);

@@ -25,7 +25,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use crate::alias::{agg, decompose, is_llvm_ptr, size_align, struct_layout, uses_of, Agg, LlvmLayout, UseKind, P64};
 use crate::{Pass, PassCx, PassError};

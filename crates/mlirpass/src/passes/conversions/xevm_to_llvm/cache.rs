@@ -10,7 +10,7 @@ use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm;
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::{ext, table_block};
 
 /// 注解串全局的编号（同上游 `globalNameCounter`，这里按一次 pass 计）

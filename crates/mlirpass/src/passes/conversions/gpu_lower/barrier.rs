@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Extended, NamedAttr, OpId, Str, Type};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {

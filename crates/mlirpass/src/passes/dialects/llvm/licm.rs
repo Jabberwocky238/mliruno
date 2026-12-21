@@ -22,7 +22,7 @@ use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{AliasExp, AliasResult, FuncAlias, PtrWidth, P64};

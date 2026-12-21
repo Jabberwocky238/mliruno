@@ -13,8 +13,8 @@ use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
-use super::super::block_dominance::BlockDominance;
-use super::super::move_definitions::DefinitionMover;
+use crate::passes::transforms::block_dominance::BlockDominance;
+use crate::passes::transforms::move_definitions::DefinitionMover;
 use super::analyzer::Analyzer;
 use super::module::ModuleAnalysis;
 use super::OneShotBufferize;

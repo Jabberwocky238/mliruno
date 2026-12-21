@@ -15,7 +15,7 @@ use mlirformat::dialects::{arith, bufferization, func, memref};
 use mlirformat::{At, Def, SsaCfg};
 
 use mlirformat::AccessKind;
-use super::super::region_branch::{Bound, BranchCx};
+use crate::behaviors::region_branch::{Bound, BranchCx};
 use super::bounds::bound_int;
 use super::bufferization::{DeallocUpdate, Effects};
 use super::{Rewriter, Rule, RuleTable};

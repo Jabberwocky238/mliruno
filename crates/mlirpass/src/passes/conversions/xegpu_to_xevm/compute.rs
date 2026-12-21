@@ -8,7 +8,7 @@ use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, vector, xegpu, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use crate::passes::dialects::xegpu_chip as chip;
 use super::{Conv, bits, ext, lanes, vec_of};
 

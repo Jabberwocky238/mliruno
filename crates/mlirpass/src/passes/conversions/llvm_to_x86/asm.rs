@@ -14,7 +14,7 @@ use mlirformat::Reg;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Eflags, Gpr, VecWidth, Vreg};
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, VV, XV, phys, xmm};
 use crate::behaviors::{AsmReg, AsmTemplate, Isel as _};
 use crate::{Rewriter, Rule, RuleTable};

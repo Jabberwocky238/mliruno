@@ -32,7 +32,7 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
-use super::super::dialects::{Cfg, loops};
+use crate::passes::dialects::{Cfg, loops};
 use super::machine::Roles;
 use super::regalloc_prog::{Prog, Slot};
 use crate::BranchTable;

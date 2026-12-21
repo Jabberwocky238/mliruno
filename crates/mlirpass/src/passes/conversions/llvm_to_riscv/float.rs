@@ -14,7 +14,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::abi::{f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, wide};
 use super::int::select_value;
@@ -65,7 +65,7 @@ fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, p: FCmpPredicate
 }
 
 /// 浮点比较（结果 0 / 1）：转换并替换 `op`
-pub(in super::super) fn fcmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+pub(in crate::passes::conversions) fn fcmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let fw = match Class::of(rw.ssa().value(lhs).ty()) {
         Some(Class::F32) => FpWidth::F32,
         Some(Class::F64) => FpWidth::F64,
@@ -145,7 +145,7 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
 }
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
     if !X::FMV_D {
         let from = rw.ty_of(arg);
@@ -193,7 +193,7 @@ pub(super) fn const_bits(a: &Attribute<'_>, fw: FpWidth) -> Option<i64> {
 
 /// 最小 / 最大的种类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum MinMax {
+pub(in crate::passes::conversions) enum MinMax {
     /// `minnumf` / `maxnumf`：NaN 让给另一边
     Num,
     /// `minimumf` / `maximumf`：NaN 传下去
@@ -201,7 +201,7 @@ pub(in super::super) enum MinMax {
 }
 
 /// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
-pub(in super::super) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen::<X>(res) else { return false };
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
@@ -286,7 +286,7 @@ impl<'a, X: RvXlen> Rule<'a> for Minimum<X> {
 }
 
 /// RV32 上 `f64` 常量池里的全局量的名字前缀：后接 16 位十六进制的位（`__mliruno_f64_3fb999999999999a`）
-pub(in super::super) const F64_POOL: &str = "__mliruno_f64_";
+pub(in crate::passes::conversions) const F64_POOL: &str = "__mliruno_f64_";
 
 /// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
 pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, bits: i64) -> ValueId {

@@ -23,7 +23,7 @@ use mlirformat::{At, Exec, Mapping, SsaCfg, Use};
 
 use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 循环转成先判断一次、回边上判断

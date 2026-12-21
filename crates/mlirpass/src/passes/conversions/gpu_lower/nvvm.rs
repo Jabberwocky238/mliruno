@@ -15,7 +15,7 @@ use mlircontext::{Attribute, Extended, OpId, Str, Ty, Type};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::{Cursor, OverflowFlags};
 
-use super::super::{Cast, LlvmTypes};
+use crate::passes::conversions::{Cast, LlvmTypes};
 use super::index::{I32, known, range, to_index, upper_bound};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -151,9 +151,9 @@ impl<'a> Rule<'a> for Barrier {
         if let [named] = r.named_barrier[..] {
             let named = Cast::to(rw, named, &Cursor::fixed_type("!llvm.struct<(i32, i32)>"), op);
             let h_res = rw.ssa().interners().legacy_ty(&I32);
-            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: super::super::positions(&[0]), res: h_res, ..Default::default() });
+            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(&[0]), res: h_res, ..Default::default() });
             let h_res = rw.ssa().interners().legacy_ty(&I32);
-            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: super::super::positions(&[1]), res: h_res, ..Default::default() });
+            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(&[1]), res: h_res, ..Default::default() });
             rw.create(&nvvm::BarrierOp { barrier_id: Some(id), number_of_threads: Some(n), ..Default::default() }, op);
         } else {
             match r.scope.as_ref().map_or("workgroup", word) {
@@ -201,8 +201,8 @@ impl<'a> Rule<'a> for Shuffle {
         );
         if used {
             let h_res = rw.ssa().interners().legacy_ty(&ty);
-            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[0]), res: h_res, ..Default::default() });
-            let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() });
+            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(&[0]), res: h_res, ..Default::default() });
+            let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[v, p]);
         } else {
             // valid 没有用处：随便给个值顶上（不会被用到）

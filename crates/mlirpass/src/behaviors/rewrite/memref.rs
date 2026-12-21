@@ -18,9 +18,9 @@ use mlircontext::{Dim, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, memref};
 use mlirformat::{At, SsaCfg};
 
-use super::super::bufferize::ViewTypes;
-use super::super::fold::cast_foldable_into_consumer;
-use super::super::region_branch::Bound;
+use crate::behaviors::bufferize::ViewTypes;
+use crate::behaviors::fold::cast_foldable_into_consumer;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{bound_int, fold_constants, mixed, split, DYNAMIC};
 use super::{Rewriter, Rule, RuleTable};
 use crate::passes::SubViewParts;

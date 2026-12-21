@@ -6,10 +6,10 @@ use mlircontext::{OpId, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{vector, xegpu};
 
-use super::super::common::fixed_dims;
+use crate::passes::dialects::xegpu::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use super::super::layout::LayoutOps;
-use super::super::recover::Layouts;
+use crate::passes::dialects::xegpu::layout::LayoutOps;
+use crate::passes::dialects::xegpu::recover::Layouts;
 use crate::PassCx;
 
 /// 值（向量或描述符）的形状

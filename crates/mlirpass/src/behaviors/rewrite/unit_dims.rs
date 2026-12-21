@@ -14,7 +14,7 @@ use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, Op
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlirformat::{At, Mapping};
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, fold_constants, index_constant, mixed, split};
 use super::tensor_reshape::groups_attr;
 use super::{Rewriter, Rule, RuleTable};

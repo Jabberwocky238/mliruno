@@ -9,7 +9,7 @@ use mlircontext::{ApInt, Const, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::OverflowFlags;
 
-use super::super::fold::{float_to_int, int_to_float};
+use crate::behaviors::fold::{float_to_int, int_to_float};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {

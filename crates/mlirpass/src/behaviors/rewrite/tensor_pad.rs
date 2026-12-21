@@ -7,7 +7,7 @@ use mlircontext::{AffineExpr, AffineMap, IntoStatic, OpId, Type, ValueId};
 use mlirformat::Mapping;
 use mlirformat::dialects::tensor;
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, mixed, preserves_static_information, split, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 use crate::passes::{ComposedApply, Ofr};

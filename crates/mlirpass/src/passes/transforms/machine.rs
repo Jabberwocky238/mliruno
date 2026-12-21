@@ -934,7 +934,7 @@ mod tests {
     use mlirformat::{dialect, Dialects};
 
     
-    use super::super::Aarch64PostRa;
+    use crate::passes::transforms::Aarch64PostRa;
     use crate::{PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra（它调 redundant_slot_stores），再打印回汇编

@@ -31,7 +31,7 @@ use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, VBytes, VReg, VRegF,
 use mlirformat::dialects::llvm::{self, FCmpPredicate, ICmpPredicate};
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 

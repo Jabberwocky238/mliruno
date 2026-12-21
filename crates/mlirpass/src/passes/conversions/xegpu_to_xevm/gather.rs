@@ -8,7 +8,7 @@ use mlircontext::{Attribute, MemRefType, NamedAttr, OpId, ShapedType, Str, Ty, T
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, scf, xegpu, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::{Conv, bits, load_cc, store_cc};
 
 /// 换掉了就返回 `true`

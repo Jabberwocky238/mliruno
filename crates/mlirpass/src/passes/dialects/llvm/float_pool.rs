@@ -19,7 +19,7 @@ use mlircontext::{Attribute, BlockId, Extended, FloatKind, OpId, Str, Type, Valu
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::behaviors::FpWidth;
 use crate::{Pass, PassCx, PassError};
 

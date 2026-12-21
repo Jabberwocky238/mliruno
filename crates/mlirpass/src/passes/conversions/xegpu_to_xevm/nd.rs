@@ -10,7 +10,7 @@ use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, vector, xegpu, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::{Conv, Ofr, Tdesc, bits, encode, lanes, load_cc, mixed, store_cc, vec_of};
 
 /// 子组宽度（上游 `executionSize`）与脉动阵列深度（`systolicDepth`）

@@ -12,7 +12,7 @@ use mlirformat::dialects::{builtin, gpu, llvm};
 use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::{At, Cursor, SsaCfg};
 
-use super::super::{Build, FuncToLlvm, LlvmTypes};
+use crate::passes::conversions::{Build, FuncToLlvm, LlvmTypes};
 use super::Vendor;
 use crate::PassCx;
 

@@ -13,11 +13,11 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::abi::frame_depth;
 use super::agg;
 use super::emit::{Class, Emit, fits12};
-use super::super::llvm_lower::Ty;
+use crate::passes::conversions::llvm_lower::Ty;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// `addi` 的源 `rs1` 可以直接当访存基址：虚拟寄存器、`sp`（帧对象）、`x0`。别的物理寄存器是入口块里实参拷贝的源
@@ -254,7 +254,7 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
 
 /// 在帧里再放一个 `size` 字节、按 `align` 对齐的对象（`off`：已占的字节数，更新），返回它的地址
 /// `sp_in - 偏移`（寄存器分配按 `sp_in` 使用者里最深的负偏移算帧对象的大小）
-pub(in super::super) fn frame_object<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, off: &mut u64, size: u64, align: u64) -> ValueId {
+pub(in crate::passes::conversions) fn frame_object<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, off: &mut u64, size: u64, align: u64) -> ValueId {
     let sp = e.live_in(riscv::Gpr::x(2));
     // 已有的帧对象（入口参数拼 `f64` 用的临时槽等）之下
     *off = (*off).max(frame_depth(e.rw.ssa(), sp));

@@ -129,7 +129,7 @@ impl MCPrint for Sysp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use crate::dialects::aarch64::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=aarch64 -mattr=+d128 -show-encoding

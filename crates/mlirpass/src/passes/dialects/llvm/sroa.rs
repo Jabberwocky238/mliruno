@@ -25,7 +25,7 @@ use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::{Build, LlvmTy};
+use crate::passes::conversions::{Build, LlvmTy};
 use crate::alias::{uses_of, LlvmLayout, UseKind, P64, PtrWidth};
 use crate::{Pass, PassCx, PassError};
 

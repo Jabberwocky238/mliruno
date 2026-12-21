@@ -13,7 +13,7 @@ use mlircontext::OpId;
 use mlirformat::dialects::llvm::FCmpPredicate;
 use mlirformat::dialects::arith;
 
-use super::super::{MinMax, fcmp, fmin_max};
+use crate::passes::conversions::llvm_to_riscv::{MinMax, fcmp, fmin_max};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// `arith.cmpf` 的谓词对应的 llvm 谓词

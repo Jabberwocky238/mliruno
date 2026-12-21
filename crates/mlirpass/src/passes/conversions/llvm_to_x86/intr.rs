@@ -12,7 +12,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86;
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{CC_E, Class, Emit, VV, xmm};
 use crate::{Rewriter, Rule, RuleTable};
 

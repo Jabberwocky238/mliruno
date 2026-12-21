@@ -12,13 +12,13 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv;
 
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, fits12};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 二元整数运算（其余的走公共 Select）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum Bin {
+pub(in crate::passes::conversions) enum Bin {
     Add,
     Sub,
     SDiv,
@@ -27,7 +27,7 @@ pub(in super::super) enum Bin {
 }
 
 /// `w` 位（2..=XLEN）整数的运算；`imm`：右边是常量时的值
-pub(in super::super) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>) -> ValueId {
+pub(in crate::passes::conversions) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>) -> ValueId {
     // 比 XLEN 窄（要补扩展）；RV64 上的 32 位（用 `*w` 指令）
     let small = w < 32;
     let w32 = w == 32 && w < X::BITS;
@@ -72,7 +72,7 @@ pub(in super::super) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w
 // ---- 比较 ----
 
 /// 条件跳转的条件（funct3）与是否交换两边：`(cond, swap)`
-pub(in super::super) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
+pub(in crate::passes::conversions) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
     // i1 为 0 / 1：有符号次序（1 即 -1）恰与无符号相反
     let p = if w == 1 { p.bool_unsigned() } else { p };
     match p {
@@ -90,7 +90,7 @@ pub(in super::super) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
 }
 
 /// 寄存器里的 `c ? a : b`（类 `class`），见 [`select`]：插在 `e` 的位置之前（用分支时位置所在块从那里拆开）
-pub(in super::super) fn select_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+pub(in crate::passes::conversions) fn select_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
     // 整数：同 LLVM 的 riscv 后端（没有 Zicond 时 `Select_GPR_Using_CC` 展开成短的前向分支），分支比
     // 无分支的 `b ^ ((a ^ b) & -c)` 少三条，同条件的几个 select 也不必各算一遍掩码
     if (class == Class::F64 && !X::FMV_D) || matches!(class, Class::X(_)) {
@@ -132,7 +132,7 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
 
 
 /// 整数最小 / 最大（`signed` 有符号，`max` 为最大，位宽 `w`）的值：`slt` / `sltu` 后用 [`select_value`] 选
-pub(in super::super) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
+pub(in crate::passes::conversions) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
     let lt = if signed { e.slt(a, b) } else { e.sltu(a, b) };
     if max { select_value(e, Class::X(w), lt, b, a) } else { select_value(e, Class::X(w), lt, a, b) }
 }

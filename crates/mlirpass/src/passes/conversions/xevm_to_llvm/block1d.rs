@@ -9,7 +9,7 @@ use mlircontext::{Dim, OpId, Type};
 use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::dialects::xevm;
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::cache::Annotator;
 use super::{FuncAttrs, device_call, type_mangling};
 

@@ -22,7 +22,7 @@
 use crate::LinkArch;
 use std::collections::{HashMap, HashSet};
 
-use super::super::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Region, Script, glob};
+use crate::link::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Region, Script, glob};
 use super::{Bounds, Def, Image, input_kind, OUT_FLAGS, OutSec, PT_GNU_RELRO, PT_GNU_STACK, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, Placer, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
 use crate::TargetError;
 use super::riscv_attrs::SHT_RISCV_ATTRIBUTES;

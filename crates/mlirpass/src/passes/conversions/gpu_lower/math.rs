@@ -15,7 +15,7 @@ use mlircontext::{Attribute, Dim, IntoStatic, FloatKind, OpId, Str, Type, ValueI
 use mlirformat::dialects::{builtin, func, gpu, llvm};
 use mlirformat::{At, Cursor, SsaCfg};
 
-use super::super::{Build, LlvmTypes};
+use crate::passes::conversions::{Build, LlvmTypes};
 use super::Vendor;
 use crate::PassCx;
 
@@ -378,7 +378,7 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, con
         let Some(&top) = b.ssa.region(r).blocks().first() else { continue };
         let fty = Cursor::fixed_type(&format!("!llvm.func<{ty} ({})>", tys.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")));
         declare(&mut b, top, &fname, fty, None, At::Start(top));
-        let flags = super::super::rename_flags(&fm, "llvm.fastmath");
+        let flags = crate::passes::conversions::rename_flags(&fm, "llvm.fastmath");
         let h_result: Vec<mlircontext::Ty> = alloc::vec![b.ssa.interners().legacy_ty(&ty)];
         let c = llvm::CallOp { callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(fname)])), callee_operands: operands, fastmath_flags: flags, result: h_result, ..Default::default() };
         let v = b.value(&c, At::Before(o));

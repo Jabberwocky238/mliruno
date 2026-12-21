@@ -19,7 +19,7 @@ use mlircontext::{OpId, Traits, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use super::loop_vectorize::{splat, vector_ty};
 use crate::alias::decompose;
 use crate::behaviors::{IselTarget, VecOp, WidenTable};
@@ -72,8 +72,8 @@ impl Pass for SlpVectorize {
             return Ok(());
         }
         match self.target {
-            Target::Aarch64 => vectorize_func::<super::super::super::conversions::Aarch64>(cx, ssa, op, &self.widen),
-            Target::X86 => vectorize_func::<super::super::super::conversions::X86>(cx, ssa, op, &self.widen),
+            Target::Aarch64 => vectorize_func::<crate::passes::conversions::Aarch64>(cx, ssa, op, &self.widen),
+            Target::X86 => vectorize_func::<crate::passes::conversions::X86>(cx, ssa, op, &self.widen),
         }
         Ok(())
     }

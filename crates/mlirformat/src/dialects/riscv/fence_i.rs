@@ -14,7 +14,7 @@ pub struct FenceI {}
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::check_asm_mc;
+    use crate::dialects::riscv::test_util::check_asm_mc;
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding

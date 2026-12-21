@@ -15,7 +15,7 @@ use mlircontext::{Attribute, Extended, FloatKind, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{gpu, llvm};
 use mlirformat::{At, Cursor, SsaCfg};
 
-use super::super::{Build, LlvmTypes};
+use crate::passes::conversions::{Build, LlvmTypes};
 use super::Vendor;
 use crate::PassCx;
 

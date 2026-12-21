@@ -7,9 +7,9 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::memref;
 
-use super::super::bufferize::ViewTypes;
-use super::super::fold::cast_foldable_into_consumer;
-use super::super::region_branch::Bound;
+use crate::behaviors::bufferize::ViewTypes;
+use crate::behaviors::fold::cast_foldable_into_consumer;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{bound_int, mixed, split, DYNAMIC};
 use super::reshape_compose::ReshapeCompose;
 use super::tensor_reshape::{collapsing_groups, compose, groups, groups_attr};

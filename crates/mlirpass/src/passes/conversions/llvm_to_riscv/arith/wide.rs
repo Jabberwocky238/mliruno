@@ -6,7 +6,7 @@ use mlircontext::OpId;
 use mlirformat::dialects::arith;
 use mlirformat::dialects::riscv::RiscvPsabi;
 
-use super::super::{
+use crate::passes::conversions::llvm_to_riscv::{
     Bit, Shift, wide_add, wide_bitwise, wide_constant, wide_divide, wide_extend, wide_fp_to_int, wide_icmp, wide_int_to_fp, wide_mul, wide_select, wide_shift, wide_sub,
     wide_truncate,
 };

@@ -119,7 +119,7 @@ mod tests {
     /// 目标是符号：`b` 的编码、字段为 0，登记 Branch26（ELF 为 JUMP26）
     #[test]
     fn symbol_fixup() {
-        use super::super::symbol::Symbol;
+        use crate::dialects::aarch64::symbol::Symbol;
 
         let ctx = Context::new();
         let ssa = SsaCfg::new(&ctx);

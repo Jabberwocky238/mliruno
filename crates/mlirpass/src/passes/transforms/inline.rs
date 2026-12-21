@@ -24,7 +24,7 @@ use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::StructParams;
 use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
-use super::super::conversions::Build;
+use crate::passes::conversions::Build;
 use crate::alias::{size_align, MlirDefaultLayout};
 use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};

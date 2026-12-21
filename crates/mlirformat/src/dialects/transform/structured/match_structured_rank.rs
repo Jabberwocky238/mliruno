@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::syntax;
+use crate::dialects::transform::syntax;
 
 /// MLIR 的格式：`$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), "false")`
 #[mlir::op(

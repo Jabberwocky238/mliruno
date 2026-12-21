@@ -100,7 +100,7 @@ impl MCPrint for CSub {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::check_c;
+    use crate::dialects::riscv::test_util::check_c;
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+c,+d -show-encoding

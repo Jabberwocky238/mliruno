@@ -552,7 +552,7 @@ impl Mem2Reg {
                 if plan.escapes.contains(&o) {
                     // 冷逃逸之前把当前值写回槽（逃逸之后不再回到读写这个槽的地方，见 cold_escape）
                     let st = mlirformat::dialects::llvm::StoreOp { value: cur.unwrap_or(init), addr: plan.slot, ..Default::default() };
-                    let mut bld = super::super::conversions::Build::new(ssa, dialects);
+                    let mut bld = crate::passes::conversions::Build::new(ssa, dialects);
                     bld.op(&st, At::Before(o));
                     continue;
                 }

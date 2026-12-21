@@ -21,8 +21,8 @@ use mlircontext::{Attribute, Dim, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::{memref, riscv};
 use mlirformat::dialects::riscv::Lo12;
 
-use super::super::super::Cast;
-use super::super::{Class, Emit, fits12, frame_object, wide};
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_to_riscv::{Class, Emit, fits12, frame_object, wide};
 use mlirformat::dialects::riscv::Xlen;
 use crate::behaviors::strides_and_offset;
 use crate::{Rewriter, Rule, RuleTable};

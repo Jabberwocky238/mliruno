@@ -16,8 +16,8 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
-use super::super::Cast;
-use super::super::llvm_lower::Ty;
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::Ty;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};

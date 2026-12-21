@@ -10,7 +10,7 @@ use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{llvm, xevm};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::cache::Annotator;
 use super::{FuncAttrs, device_call, ext, mangle, no_mem_effects};
 

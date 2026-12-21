@@ -18,8 +18,8 @@ use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
-use super::super::llvm_lower::Ty;
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::Ty;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 

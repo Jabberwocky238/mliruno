@@ -17,8 +17,8 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::{arith, index, riscv};
 
-use super::super::super::Cast;
-use super::super::{Bin, Class, Emit, int_op, min_max_value};
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_to_riscv::{Bin, Class, Emit, int_op, min_max_value};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 展开成几条指令的二元运算

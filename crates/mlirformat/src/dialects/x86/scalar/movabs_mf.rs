@@ -5,9 +5,9 @@ use alloc::vec;
 
 use mlircontext::ValueId;
 
-use super::super::mem::{Addr, Mem};
-use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
-use super::super::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
+use crate::dialects::x86::mem::{Addr, Mem};
+use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
+use crate::dialects::x86::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `movabs`

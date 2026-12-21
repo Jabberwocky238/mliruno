@@ -17,7 +17,7 @@ use mlirformat::dialects::{affine, memref, scf, tensor};
 use mlirformat::{Def, Exec, SsaCfg};
 
 use super::Canonicalize;
-use super::super::affine_apply::Ofr;
+use crate::passes::affine_apply::Ofr;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 pub struct ScfForLoopCanonicalization {

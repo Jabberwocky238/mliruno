@@ -445,7 +445,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
             pos[k] = rem % dims[k];
             rem /= dims[k];
         }
-        let (_, static_position) = super::super::affine_apply::Ofr::split(&pos.iter().map(|&p| super::super::affine_apply::Ofr::C(p)).collect::<Vec<_>>());
+        let (_, static_position) = crate::passes::affine_apply::Ofr::split(&pos.iter().map(|&p| crate::passes::affine_apply::Ofr::C(p)).collect::<Vec<_>>());
         let scalars: Vec<ValueId> = operands
             .iter()
             .zip(&fty.inputs)

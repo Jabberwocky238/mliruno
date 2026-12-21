@@ -43,7 +43,7 @@ impl crate::MemAccess for LdpQPre {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::check_asm_mc;
+    use crate::dialects::aarch64::test_util::check_asm_mc;
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding

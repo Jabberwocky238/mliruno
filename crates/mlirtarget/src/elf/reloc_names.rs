@@ -138,7 +138,7 @@ pub fn reloc_name(machine: u16, r_type: u32) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{aarch64, riscv, x86};
+    use crate::elf::{aarch64, riscv, x86};
     use super::*;
     use crate::ElfArch;
 

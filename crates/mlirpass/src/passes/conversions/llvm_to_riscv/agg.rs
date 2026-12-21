@@ -13,8 +13,8 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
-use super::super::llvm_lower::{Ty, leaf_value};
-use super::super::{Build, Cast};
+use crate::passes::conversions::llvm_lower::{Ty, leaf_value};
+use crate::passes::conversions::{Build, Cast};
 use super::{abi, is_aggregate};
 use crate::{Rewriter, Rule};
 

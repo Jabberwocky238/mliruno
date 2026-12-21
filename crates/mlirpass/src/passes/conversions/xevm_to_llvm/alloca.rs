@@ -8,7 +8,7 @@ use mlircontext::{Attribute, OpId, Str};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, LlvmArray, LlvmType};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 use super::{ext, table_block};
 
 /// 换掉了就返回 `true`；`next` 为下一个全局的编号

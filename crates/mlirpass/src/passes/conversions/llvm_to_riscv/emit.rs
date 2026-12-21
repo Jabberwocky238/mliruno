@@ -16,8 +16,8 @@ use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
-use super::super::Cast;
-use super::super::llvm_lower::normalize;
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::normalize;
 use crate::Rewriter;
 
 /// 寄存器类
@@ -40,7 +40,7 @@ impl Class {
     }
 
     /// 同 [`Class::of`]，寄存器宽 `X::BITS`（32 / 64）：`index`、指针占满，比 `xlen` 宽的整数放不下
-    pub(in super::super) fn of_xlen<X: Xlen>(t: &Type<'_>) -> Option<Self> {
+    pub(in crate::passes::conversions) fn of_xlen<X: Xlen>(t: &Type<'_>) -> Option<Self> {
         let xlen = X::BITS;
         match t {
             Type::Integer { width, .. } if *width <= xlen => Some(Self::X(*width)),
@@ -61,7 +61,7 @@ impl Class {
     }
 
     /// 类型 `t` 的值占的各个寄存器：放得下的一个；两倍 XLEN 宽的整数两个（低半、高半，见 [`wide`]）
-    pub(in super::super) fn parts<X: Xlen>(t: &Type<'_>) -> Option<alloc::vec::Vec<Self>> {
+    pub(in crate::passes::conversions) fn parts<X: Xlen>(t: &Type<'_>) -> Option<alloc::vec::Vec<Self>> {
         let xlen = X::BITS;
         match Self::of_xlen::<X>(t) {
             Some(c) => Some(alloc::vec![c]),
@@ -70,7 +70,7 @@ impl Class {
     }
 
     /// 虚拟寄存器类型
-    pub(in super::super) fn virt(self) -> Type<'static> {
+    pub(in crate::passes::conversions) fn virt(self) -> Type<'static> {
         match self {
             Self::X(_) | Self::H => Gpr::default().into(),
             Self::F32 | Self::F64 => Fpr::default().into(),
@@ -78,7 +78,7 @@ impl Class {
     }
 
     /// 调用约定的分类
-    pub(in super::super) const fn abi(self) -> mlircontext::AbiClass {
+    pub(in crate::passes::conversions) const fn abi(self) -> mlircontext::AbiClass {
         match self {
             Self::X(w) => mlircontext::AbiClass::Int(w),
             Self::F32 => mlircontext::AbiClass::F32,
@@ -88,7 +88,7 @@ impl Class {
     }
 
     /// 整数位宽；浮点为 `None`
-    pub(in super::super) const fn width(self) -> Option<u32> {
+    pub(in crate::passes::conversions) const fn width(self) -> Option<u32> {
         match self {
             Self::X(w) => Some(w),
             _ => None,
@@ -97,12 +97,12 @@ impl Class {
 }
 
 /// 符号引用里的名字（`@".str"` 这类不是裸标识符的带着引号）去掉引号，同 `sym_name`
-pub(in super::super) fn symbol_name(s: &str) -> alloc::string::String {
+pub(in crate::passes::conversions) fn symbol_name(s: &str) -> alloc::string::String {
     alloc::string::String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))
 }
 
 /// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
-pub(in super::super) fn wide<X: Xlen>(t: &Type<'_>) -> Option<u32> {
+pub(in crate::passes::conversions) fn wide<X: Xlen>(t: &Type<'_>) -> Option<u32> {
     match t {
         Type::Integer { width, .. } if *width == 2 * X::BITS => Some(*width),
         _ => None,
@@ -110,7 +110,7 @@ pub(in super::super) fn wide<X: Xlen>(t: &Type<'_>) -> Option<u32> {
 }
 
 /// 12 位有符号立即数放得下
-pub(in super::super) const fn fits12(v: i64) -> bool {
+pub(in crate::passes::conversions) const fn fits12(v: i64) -> bool {
     -2048 <= v && v < 2048
 }
 
@@ -120,8 +120,8 @@ const fn normalize128(v: i128, w: u32) -> i64 {
 }
 
 /// 往被转换的 op 前插指令
-pub(in super::super) struct Emit<'r, 's, 'a, X> {
-    pub(in super::super) rw: &'r mut Rewriter<'s, 'a>,
+pub(in crate::passes::conversions) struct Emit<'r, 's, 'a, X> {
+    pub(in crate::passes::conversions) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
     /// 所在函数的入口块（建发射器时记下：二分 switch 等拆块后 `at` 已删，[`Emit::live_in`] 仍要找入口块）
     entry: Option<mlircontext::BlockId>,
@@ -130,45 +130,45 @@ pub(in super::super) struct Emit<'r, 's, 'a, X> {
 
 impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 插在 `at` 之前（XLEN 是类型参数 `X`）
-    pub(in super::super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+    pub(in crate::passes::conversions) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
         let ssa = rw.ssa();
         let entry = ssa.op(at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).map(|f| ssa.region(ssa.op(f).region(0)).blocks()[0]);
         Self { rw, at, entry, _x: core::marker::PhantomData }
     }
 
     /// 同一处的发射器（重借用）
-    pub(in super::super) fn reborrow(&mut self) -> Emit<'_, 's, 'a, X> {
+    pub(in crate::passes::conversions) fn reborrow(&mut self) -> Emit<'_, 's, 'a, X> {
         Emit::new(&mut *self.rw, self.at)
     }
 
     /// 寄存器宽
-    pub(in super::super) const fn xlen(&self) -> u32 {
+    pub(in crate::passes::conversions) const fn xlen(&self) -> u32 {
         X::BITS
     }
 
     /// 插入位置：指令插在这个 op 之前
-    pub(in super::super) const fn at(&self) -> OpId {
+    pub(in crate::passes::conversions) const fn at(&self) -> OpId {
         self.at
     }
 
     /// 类型 `t` 放在哪类寄存器（按本处的寄存器宽）
-    pub(in super::super) fn class(&self, t: &Type<'_>) -> Option<Class> {
+    pub(in crate::passes::conversions) fn class(&self, t: &Type<'_>) -> Option<Class> {
         Class::of_xlen::<X>(t)
     }
 
     /// 插一条指令，返回它
-    pub(in super::super) fn op<T: Op<'a>>(&mut self, t: &T) -> OpId {
+    pub(in crate::passes::conversions) fn op<T: Op<'a>>(&mut self, t: &T) -> OpId {
         self.rw.create(t, self.at)
     }
 
     /// 插一条单结果的指令，返回结果
-    pub(in super::super) fn v<T: Op<'a>>(&mut self, t: &T) -> ValueId {
+    pub(in crate::passes::conversions) fn v<T: Op<'a>>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
         self.rw.ssa().op(n).result(0)
     }
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
-    pub(in super::super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
+    pub(in crate::passes::conversions) fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let c = self.class(self.rw.ssa().value(v).ty())?;
         let virt = c.virt();
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器 x0）：直接用，免得留下转不掉的 x0 → llvm → 虚拟寄存器
@@ -183,7 +183,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
-    pub(in super::super) fn parts(&mut self, v: ValueId) -> Option<alloc::vec::Vec<ValueId>> {
+    pub(in crate::passes::conversions) fn parts(&mut self, v: ValueId) -> Option<alloc::vec::Vec<ValueId>> {
         if self.class(self.rw.ssa().value(v).ty()).is_some() {
             return Some(alloc::vec![self.get(v)?]);
         }
@@ -193,7 +193,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 两倍 XLEN 宽的整数 `v`（见 [`wide`]）的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；
     /// 否则插一个一转二的转换（定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
-    pub(in super::super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
+    pub(in crate::passes::conversions) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
         wide::<X>(self.rw.ssa().value(v).ty())?;
         if let Some(k) = self.const_wide(v) {
             let x = X::BITS;
@@ -209,7 +209,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 值 `v` 若是两倍 XLEN 宽的整数常量（`llvm.mlir.constant` / `arith.constant`），它的值
-    pub(in super::super) fn const_wide(&self, v: ValueId) -> Option<i128> {
+    pub(in crate::passes::conversions) fn const_wide(&self, v: ValueId) -> Option<i128> {
         let ssa = self.rw.ssa();
         let value = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
             c.value
@@ -228,7 +228,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 两倍 XLEN 宽的结果（低半 `lo`、高半 `hi`）替换单结果 op `op`。物理寄存器里的半（`x0` …）先拷到虚拟
     /// 寄存器：先于定义建的一转二转换（见 [`Emit::pair`]）是按虚拟寄存器类型建的，类型对上才能接上
-    pub(in super::super) fn replace_pair(&mut self, op: OpId, lo: ValueId, hi: ValueId) {
+    pub(in crate::passes::conversions) fn replace_pair(&mut self, op: OpId, lo: ValueId, hi: ValueId) {
         let virt: Type<'static> = Gpr::default().into();
         let mut parts = [lo, hi];
         for p in &mut parts {
@@ -241,7 +241,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 值 `v` 若是整数常量（`llvm.mlir.constant`、`arith.constant`、`index.constant`、`index.bool.constant`），
     /// 按其位宽规范化后的值
-    pub(in super::super) fn const_int(&self, v: ValueId) -> Option<i64> {
+    pub(in crate::passes::conversions) fn const_int(&self, v: ValueId) -> Option<i64> {
         let ssa = self.rw.ssa();
         let (value, ty) = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
             (c.value, c.res)
@@ -261,7 +261,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 所在函数入口块里物理寄存器 `r` 的 live-in（没有就添一个入口块参数）：x0、ra
-    pub(in super::super) fn live_in(&mut self, r: Gpr) -> ValueId {
+    pub(in crate::passes::conversions) fn live_in(&mut self, r: Gpr) -> ValueId {
         let entry = self.entry();
         let ty: Type<'static> = r.into();
         // 按寄存器比（读入的类型与构造的类型表示不同）
@@ -273,7 +273,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// x0
-    pub(in super::super) fn zero(&mut self) -> ValueId {
+    pub(in crate::passes::conversions) fn zero(&mut self) -> ValueId {
         self.live_in(Gpr::ZERO)
     }
 
@@ -284,7 +284,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     // ---- 整数 ----
 
-    pub(in super::super) fn addi(&mut self, a: ValueId, imm: i64) -> ValueId {
+    pub(in crate::passes::conversions) fn addi(&mut self, a: ValueId, imm: i64) -> ValueId {
         self.v(&riscv::Addi { rs1: a, imm: Lo12::Imm(imm), ..Default::default() })
     }
 
@@ -292,104 +292,104 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         self.v(&riscv::Addiw { rs1: a, imm: Lo12::Imm(imm), ..Default::default() })
     }
 
-    pub(in super::super) fn andi(&mut self, a: ValueId, imm: i64) -> ValueId {
+    pub(in crate::passes::conversions) fn andi(&mut self, a: ValueId, imm: i64) -> ValueId {
         self.v(&riscv::Andi { rs1: a, imm: Lo12::Imm(imm), ..Default::default() })
     }
 
-    pub(in super::super) fn xori(&mut self, a: ValueId, imm: i64) -> ValueId {
+    pub(in crate::passes::conversions) fn xori(&mut self, a: ValueId, imm: i64) -> ValueId {
         self.v(&riscv::Xori { rs1: a, imm: Lo12::Imm(imm), ..Default::default() })
     }
 
-    pub(in super::super) fn slli(&mut self, a: ValueId, sh: u8) -> ValueId {
+    pub(in crate::passes::conversions) fn slli(&mut self, a: ValueId, sh: u8) -> ValueId {
         self.v(&X::slli(a, Gpr::default(), sh))
     }
 
-    pub(in super::super) fn srli(&mut self, a: ValueId, sh: u8) -> ValueId {
+    pub(in crate::passes::conversions) fn srli(&mut self, a: ValueId, sh: u8) -> ValueId {
         self.v(&X::srli(a, Gpr::default(), sh))
     }
 
-    pub(in super::super) fn srai(&mut self, a: ValueId, sh: u8) -> ValueId {
+    pub(in crate::passes::conversions) fn srai(&mut self, a: ValueId, sh: u8) -> ValueId {
         self.v(&X::srai(a, Gpr::default(), sh))
     }
 
-    pub(in super::super) fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Add { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Sub { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::And { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Or { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Xor { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Mul { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Mulhu { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn sll(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn sll(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Sll { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn srl(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn srl(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Srl { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn sra(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn sra(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Sra { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn slt(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn slt(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Slt { rs1: a, rs2: b, ..Default::default() })
     }
 
-    pub(in super::super) fn sltu(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn sltu(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Sltu { rs1: a, rs2: b, ..Default::default() })
     }
 
     /// `x == 0`（`seqz`）
-    pub(in super::super) fn seqz(&mut self, a: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn seqz(&mut self, a: ValueId) -> ValueId {
         self.v(&riscv::Sltiu { rs1: a, imm: Lo12::Imm(1), ..Default::default() })
     }
 
     /// `x != 0`（`snez`）
-    pub(in super::super) fn snez(&mut self, a: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn snez(&mut self, a: ValueId) -> ValueId {
         let z = self.zero();
         self.sltu(z, a)
     }
 
     /// `-x`
-    pub(in super::super) fn neg(&mut self, a: ValueId) -> ValueId {
+    pub(in crate::passes::conversions) fn neg(&mut self, a: ValueId) -> ValueId {
         let z = self.zero();
         self.sub(z, a)
     }
 
     /// 寄存器拷贝（`mv`），结果为 `rd`（虚拟或物理）
-    pub(in super::super) fn mv_to(&mut self, a: ValueId, rd: Gpr) -> ValueId {
+    pub(in crate::passes::conversions) fn mv_to(&mut self, a: ValueId, rd: Gpr) -> ValueId {
         self.v(&riscv::Addi { rs1: a, rd, imm: Lo12::Imm(0), ..Default::default() })
     }
 
     /// 浮点寄存器拷贝（`fmv.s` / `fmv.d`），结果为 `rd`
-    pub(in super::super) fn fmv_to(&mut self, a: ValueId, rd: Fpr, double: bool) -> ValueId {
+    pub(in crate::passes::conversions) fn fmv_to(&mut self, a: ValueId, rd: Fpr, double: bool) -> ValueId {
         if double { self.v(&riscv::FsgnjD { rs1: a, rs2: a, rd }) } else { self.v(&riscv::FsgnjS { rs1: a, rs2: a, rd }) }
     }
 
     /// 常量放进寄存器（同 LLVM `RISCVMatInt` 的基本序列：`addi` / `lui`+`addiw` / 递归 + `slli` + `addi`）
     /// RV32 时 `v` 取低 32 位（`lui` + `addi`，见 [`RvXlen::li_value`]、[`RvXlen::add_imm_word`]）
-    pub(in super::super) fn li(&mut self, v: i64) -> ValueId {
+    pub(in crate::passes::conversions) fn li(&mut self, v: i64) -> ValueId {
         let v = X::li_value(v);
         if fits12(v) {
             let z = self.zero();
@@ -411,7 +411,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 低 `w` 位符号扩展到 XLEN
-    pub(in super::super) fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
+    pub(in crate::passes::conversions) fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
         let x = X::BITS;
         match w {
             // RV64 的 `sext.w`
@@ -425,7 +425,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 低 `w` 位零扩展到 XLEN
-    pub(in super::super) fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
+    pub(in crate::passes::conversions) fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
         let x = X::BITS;
         match w {
             1 => self.andi(a, 1),
@@ -439,7 +439,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 全局符号的地址（`lla`：`auipc %pcrel_hi` + `addi %pcrel_lo`）
-    pub(in super::super) fn lla(&mut self, name: &str) -> ValueId {
+    pub(in crate::passes::conversions) fn lla(&mut self, name: &str) -> ValueId {
         let hi = self.v(&riscv::Auipc { imm: Hi20::Symbol(Symbol { name: name.into(), addend: 0 }), ..Default::default() });
         self.v(&riscv::Addi { rs1: hi, imm: Lo12::PcrelLo(hi), ..Default::default() })
     }

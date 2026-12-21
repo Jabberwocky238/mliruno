@@ -4,9 +4,9 @@ use alloc::vec;
 
 use mlircontext::ValueId;
 
-use super::super::mem::{Addr, Mem};
-use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::dialects::x86::mem::{Addr, Mem};
+use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `vmovdqu64`

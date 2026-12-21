@@ -567,7 +567,7 @@ mod tests {
     use mlirformat::{dialect, Dialects};
 
     use super::*;
-    use super::super::Aarch64Sched;
+    use crate::passes::transforms::Aarch64Sched;
     use crate::{PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64 的调度（Aarch64Sched，经 sched::run），再打印回汇编

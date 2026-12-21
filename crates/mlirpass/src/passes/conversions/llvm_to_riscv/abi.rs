@@ -19,16 +19,16 @@ use mlircontext::{ABI, AbiCall, AbiClass, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
-use super::super::llvm_lower::Ty;
+use crate::passes::conversions::llvm_lower::Ty;
 use super::emit::{Class, Emit, fits12};
 
 /// 各值的各部分换成调用约定的分类
-pub(in super::super) fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
+pub(in crate::passes::conversions) fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
     vals.iter().map(|cs| cs.iter().map(|&c| c.abi()).collect()).collect()
 }
 
 /// 布局类型 `t` 的标量占的寄存器（[`Class::parts`] 的同类）；聚合等为 `None`
-pub(in super::super) fn ty_parts<X: mlirformat::dialects::riscv::Xlen>(t: &Ty) -> Option<Vec<Class>> {
+pub(in crate::passes::conversions) fn ty_parts<X: mlirformat::dialects::riscv::Xlen>(t: &Ty) -> Option<Vec<Class>> {
     let xlen = X::BITS;
     match *t {
         Ty::Int(w) if w <= xlen => Some(alloc::vec![Class::X(w)]),
@@ -42,7 +42,7 @@ pub(in super::super) fn ty_parts<X: mlirformat::dialects::riscv::Xlen>(t: &Ty) -
 }
 
 /// 聚合类型 `t` 的各叶子（标量）：（`extractvalue` / `insertvalue` 的位置，类型，字节偏移）；标量自己是一个叶子（位置为空）
-pub(in super::super) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
+pub(in crate::passes::conversions) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
     fn walk(t: &Ty, path: &mut Vec<i64>, off: u64, out: &mut Vec<(Vec<i64>, Ty, u64)>) {
         match t {
             Ty::Array(n, e) => {
@@ -69,13 +69,13 @@ pub(in super::super) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
 }
 
 /// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`ABI::rets`] 分）
-pub(in super::super) fn ret_fits<X: RvXlen>(cc: RiscvPsabi<X>, t: &Ty) -> bool {
+pub(in crate::passes::conversions) fn ret_fits<X: RvXlen>(cc: RiscvPsabi<X>, t: &Ty) -> bool {
     let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts::<X>(l)).collect();
     parts.is_some_and(|p| cc.rets(&abi_classes(&p)).is_some())
 }
 
 /// llvm 函数类型的文字（`!llvm.func<R (P, ...)>` 尖括号里的部分）：（结果，各固定参数，是否变参）。结果 `void` 为 `None`
-pub(in super::super) fn llvm_sig<X: RvXlen>(body: &str) -> Option<(Option<Ty>, Vec<Ty>, bool)> {
+pub(in crate::passes::conversions) fn llvm_sig<X: RvXlen>(body: &str) -> Option<(Option<Ty>, Vec<Ty>, bool)> {
     let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
     // 结果与参数表之间：顶层的第一个 `(`
     let mut depth = 0i32;
@@ -128,20 +128,20 @@ fn of_text<X: RvXlen>(t: &str) -> Option<Ty> {
 
 /// 变参函数（固定参数的各部分 `fixed`，含隐藏的结果地址）里第一个变参相对进入时 sp 的偏移：固定参数没用完整数
 /// 寄存器时是存剩下的 `a<k>`–`a7` 的区域的起点（负），否则是固定参数之后的栈上实参
-pub(in super::super) fn va_start_offset<X: RvXlen>(cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) -> Option<i64> {
+pub(in crate::passes::conversions) fn va_start_offset<X: RvXlen>(cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) -> Option<i64> {
     let a = cc.args(&abi_classes(fixed), AbiCall::default())?;
     let regs = RiscvPsabi::<X>::GPR_ARGS;
     Some(if a.gprs < regs { -i64::from(regs - a.gprs) * i64::from(X::BITS / 8) } else { a.stack })
 }
 
 /// 变参函数的入口：没被固定参数用掉的整数参数寄存器从几号起（`a<k>` 的 k）
-pub(in super::super) fn va_first_reg<X: RvXlen>(cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) -> Option<u8> {
+pub(in crate::passes::conversions) fn va_first_reg<X: RvXlen>(cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) -> Option<u8> {
     cc.args(&abi_classes(fixed), AbiCall::default()).map(|a| a.gprs)
 }
 
 /// 函数里栈帧对象已占的字节数：`sp_in`（进入时的 sp）的使用者里最深的负偏移（`addi rd, sp_in, -k`，或
 /// `add rd, sp_in, k` 而 `k` 是常量）
-pub(in super::super) fn frame_depth(ssa: &SsaCfg<'_>, sp_in: ValueId) -> u64 {
+pub(in crate::passes::conversions) fn frame_depth(ssa: &SsaCfg<'_>, sp_in: ValueId) -> u64 {
     let mut deepest = 0i64;
     for u in ssa.value(sp_in).uses() {
         let off = if let Some(a) = ssa.op(u.op).get::<riscv::Addi>() {
@@ -194,7 +194,7 @@ fn scratch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>) -> ValueId {
 }
 
 /// RV32：`f64` 的位搬进一对整数寄存器（低半，高半）：经栈上的临时槽
-pub(in super::super) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, ValueId) {
+pub(in crate::passes::conversions) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, ValueId) {
     let a = scratch(e);
     e.op(&riscv::Fsd { data: v, rs1: a, offset: Lo12::Imm(0) });
     let lo = e.v(&riscv::Lw { rs1: a, offset: Lo12::Imm(0), ..Default::default() });
@@ -203,7 +203,7 @@ pub(in super::super) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, v: V
 }
 
 /// RV32：一对整数寄存器（低半，高半）的位拼成 `f64`：经栈上的临时槽
-pub(in super::super) fn pair_to_f64<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, lo: ValueId, hi: ValueId) -> ValueId {
+pub(in crate::passes::conversions) fn pair_to_f64<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, lo: ValueId, hi: ValueId) -> ValueId {
     let a = scratch(e);
     e.op(&riscv::Sw { data: lo, rs1: a, offset: Lo12::Imm(0) });
     e.op(&riscv::Sw { data: hi, rs1: a, offset: Lo12::Imm(4) });

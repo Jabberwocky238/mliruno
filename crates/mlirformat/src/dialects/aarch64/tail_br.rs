@@ -113,7 +113,7 @@ impl MCPrint for TailBr {
 
 #[cfg(test)]
 mod tests {
-    use super::super::reg::Gpr;
+    use crate::dialects::aarch64::reg::Gpr;
     use super::*;
 
     /// `br x16` 的编码（llvm-mc -triple=aarch64 -show-encoding：0xD61F0200）

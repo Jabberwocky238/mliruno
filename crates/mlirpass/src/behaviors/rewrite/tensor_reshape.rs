@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, tensor};
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{DYNAMIC, mixed, preserves_static_information, split, tensor_shape};
 use super::reshape_compose::ReshapeCompose;
 use super::{Rewriter, Rule, RuleTable};

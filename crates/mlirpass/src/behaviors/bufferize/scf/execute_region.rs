@@ -8,7 +8,7 @@ use mlircontext::{OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, Relation};
+use crate::behaviors::bufferize::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, Relation};
 
 /// region 里唯一以 `scf.yield` 结尾的块的那个 yield（上游 `getUniqueYieldOp`）
 struct UniqueYield;
@@ -48,16 +48,16 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
 
     /// 非入口块的块参数取前驱传来的操作数的缓冲区类型
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
-        if super::super::unstructured::non_entry_arg(a.ssa(), v) {
-            return super::super::unstructured::arg_buffer_type(a, v, stack);
+        if crate::behaviors::bufferize::unstructured::non_entry_arg(a.ssa(), v) {
+            return crate::behaviors::bufferize::unstructured::arg_buffer_type(a, v, stack);
         }
         a.default_buffer_type(op, v, stack)
     }
 
     /// 结果与唯一的 yield 的对应值等价；非入口块的块参数与前驱分支传来的操作数可能等价
     fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
-        if super::super::unstructured::non_entry_arg(a.ssa(), v) {
-            return super::super::unstructured::arg_aliasing_operands(a, v);
+        if crate::behaviors::bufferize::unstructured::non_entry_arg(a.ssa(), v) {
+            return crate::behaviors::bufferize::unstructured::arg_aliasing_operands(a, v);
         }
         let Def::Result(_, j) = a.ssa().value(v).def() else { return Vec::new() };
         let Some(y) = UniqueYield::of(a.ssa(), self.region) else { return Vec::new() };

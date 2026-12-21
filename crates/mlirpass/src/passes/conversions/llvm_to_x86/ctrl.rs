@@ -20,10 +20,10 @@ use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, SysV64, Vreg};
 use mlirformat::{At, Reg};
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
-use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
-use super::super::Build;
+use crate::passes::conversions::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};
 
 /// 各值的各部分换成调用约定的分类

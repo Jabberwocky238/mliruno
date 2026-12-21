@@ -14,10 +14,10 @@ use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
 use crate::behaviors::Isel as _;
-use super::super::Cast;
+use crate::passes::conversions::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
 use crate::Rewriter;
-use super::super::Build;
+use crate::passes::conversions::Build;
 
 /// 整数 / 指针值的访存大小
 fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Size> {
@@ -154,11 +154,11 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             llvm::AtomicOrdering::AcqRel => llvm::AtomicOrdering::Acquire,
             o => o,
         };
-        let pair = super::super::arith_to_llvm::llvm_struct(&[ty.clone(), Type::I1]);
+        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(&[ty.clone(), Type::I1]);
         let pair = b.ssa.interners().legacy_ty(&pair);
         let cx = b.value(&llvm::AtomicCmpXchgOp { ptr: r.ptr, cmp: old, val: new, success_ordering: r.ordering, failure_ordering: failure, res: pair, ..Default::default() }, at);
-        let seen = b.value(&llvm::ExtractValueOp { container: cx, position: super::super::positions(&[0]), res: t, ..Default::default() }, at);
-        let ok = b.value(&llvm::ExtractValueOp { container: cx, position: super::super::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() }, at);
+        let seen = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(&[0]), res: t, ..Default::default() }, at);
+        let ok = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() }, at);
         b.op(&llvm::CondBrOp { condition: ok, true_dest: end_block, false_dest: loop_block, false_dest_operands: alloc::vec![seen], ..Default::default() }, at);
         b.ssa.value_mut(res).replace_all_uses(old);
         b.ssa.op_mut(o).erase();

@@ -12,7 +12,7 @@ use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 use smallvec::SmallVec;
 
-use super::super::region_branch::{InputOperands, Operand, OperandInputs, Point, RegionBranch, Successor, invert};
+use crate::behaviors::region_branch::{InputOperands, Operand, OperandInputs, Point, RegionBranch, Successor, invert};
 use super::{Rewriter, Rule};
 use crate::BranchCx;
 

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{ApInt, Attribute, Const, OpId, ShapedType, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::arith;
 
-use super::super::region_branch::{Bound, trip_count};
+use crate::behaviors::region_branch::{Bound, trip_count};
 use super::Rewriter;
 
 /// 静态数组里表示"这一项是动态值"（MLIR 的 `ShapedType::kDynamic`）

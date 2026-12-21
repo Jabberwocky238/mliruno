@@ -11,9 +11,9 @@ use mlircontext::{Attribute, Const, Dim, OpId, Scalar, Shaped, ShapedKind, Trait
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlirformat::{At, Mapping};
 
-use super::super::common::{Ofr, fixed_dims, mixed, split_mixed};
+use crate::passes::dialects::xegpu::common::{Ofr, fixed_dims, mixed, split_mixed};
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr, TensorDesc};
-use super::super::layout::LayoutOps;
+use crate::passes::dialects::xegpu::layout::LayoutOps;
 use super::coords::{self, Bin, as_ofr};
 use super::Cx;
 use crate::behaviors::vector_combine;

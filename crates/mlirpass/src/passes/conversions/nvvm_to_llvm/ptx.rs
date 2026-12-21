@@ -9,7 +9,7 @@ use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, LlvmStruct, LlvmType};
 
-use super::super::Build;
+use crate::passes::conversions::Build;
 
 /// 值在 PTX 里的读写方式（上游 `PTXRegisterMod`）
 #[derive(Clone, Copy, PartialEq, Eq)]

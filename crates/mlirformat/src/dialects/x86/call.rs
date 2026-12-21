@@ -80,7 +80,7 @@ impl AsmPrint for Call {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::rejects_asm;
+    use crate::dialects::x86::test_util::rejects_asm;
     use super::*;
 
     #[test]

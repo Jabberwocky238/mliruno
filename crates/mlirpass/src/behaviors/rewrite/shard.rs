@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, OpId, Ty, ValueId};
 use mlirformat::dialects::shard;
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{fold_constants, mixed, split};
 use super::{Rewriter, Rule, RuleTable};
 

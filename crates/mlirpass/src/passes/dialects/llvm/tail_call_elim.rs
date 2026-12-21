@@ -13,7 +13,7 @@ use mlircontext::{Attribute, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg, SymbolOp, Table};
 
-use super::super::super::conversions::Build;
+use crate::passes::conversions::Build;
 
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};

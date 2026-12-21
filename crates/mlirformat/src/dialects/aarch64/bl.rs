@@ -133,7 +133,7 @@ impl MCPrint for Bl {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use crate::dialects::aarch64::test_util::{check_asm_mc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
@@ -150,7 +150,7 @@ mod tests {
     /// 目标是符号：字段为 0，登记一条 fixup
     #[test]
     fn symbol_fixup() {
-        use super::super::symbol::Symbol;
+        use crate::dialects::aarch64::symbol::Symbol;
 
         let ctx = Context::new();
         let ssa = SsaCfg::new(&ctx);

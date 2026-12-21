@@ -21,8 +21,8 @@ use crate::behaviors::{AnyExt, Dest, Isel, Ret, Test};
 use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
-use super::super::Cast;
-use super::super::llvm_lower::Ty;
+use crate::passes::conversions::Cast;
+use crate::passes::conversions::llvm_lower::Ty;
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器

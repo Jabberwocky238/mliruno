@@ -15,7 +15,7 @@ use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
-use super::super::{Cast, Split};
+use crate::passes::conversions::{Cast, Split};
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};

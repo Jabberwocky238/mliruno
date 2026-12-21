@@ -8,7 +8,7 @@ use mlircontext::{Const, IntoStatic, OpId, ShapedType, TensorType, Type, ValueId
 use mlirformat::dialects::{arith, tensor};
 use mlirformat::{At, Mapping};
 
-use super::super::region_branch::Bound;
+use crate::behaviors::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, fold_constants, mixed, preserves_static_information, split, tensor_like, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 
