@@ -45,7 +45,7 @@ impl<'a> Op<'a> for Tbz {
     const NAME: &str = "tbz";
     const DIALECT: &str = "aarch64";
 
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
+    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR, Traits::NO_MEMORY_EFFECT];
 
     fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields(), itn)

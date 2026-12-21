@@ -13,7 +13,7 @@ use crate::mlir;
     format = "$rt (`wide` $wide^)? `,` $dest (`(` $dest_args^ `:` type($dest_args) `)`)? `,` $fall (`(` $fall_args^ `:` type($fall_args) `)`)? attr-dict `:` type($rt)",
     asmfmt = "`cbnz` $rt `,` $dest",
     mcfmt = "{wide,rt.wide}:1 011010 1 dest[20:2] rt:5 @fixup(COND_BR19)",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Cbnz {

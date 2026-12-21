@@ -11,7 +11,7 @@ use crate::mlir;
     format = "$rn attr-dict `:` type($rn)",
     asmfmt = "`br` $rn",
     mcfmt = "1101011 0 0 00 11111 000000 rn:5 00000",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Br {

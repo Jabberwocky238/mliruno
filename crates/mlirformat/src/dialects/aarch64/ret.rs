@@ -15,7 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
     "aarch64.ret",
     format = "$rn (`implicit` `(` $implicit^ `)`)? attr-dict `:` type($rn) (`,` type($implicit)^)?",
     mcfmt = "1101011 0 0 10 11111 000000 rn:5 00000",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Ret {

@@ -30,6 +30,7 @@ mod bic_shift;
 mod bics_shift;
 mod bitfield;
 mod bl;
+mod effects;
 mod tail_b;
 mod tail_br;
 mod br_table;

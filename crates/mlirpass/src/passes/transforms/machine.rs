@@ -497,7 +497,8 @@ pub(super) fn redundant_slot_stores(
                     // 其它写：访存不明的全部作废；写别处的不影响栈槽
                     match dialects.mem_access(ctx, ssa, o) {
                         None => st.clear(),
-                        Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
+                        // 地址不特定的写（调用、`dc zva` 的 `WritesAny`）可能落在栈上
+                        Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_none_or(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
                         _ => {}
                     }
                 }
@@ -655,7 +656,8 @@ pub(super) fn redundant_slot_loads(
                 }
                 None => match dialects.mem_access(ctx, ssa, o) {
                     None => st.clear(),
-                    Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
+                    // 地址不特定的写（调用、`dc zva` 的 `WritesAny`）可能落在栈上
+                        Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_none_or(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
                     _ => {}
                 },
             }
@@ -758,14 +760,20 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     // 由 sp 算出的值只当读写的基址用（帧指针 `add x29, sp, #n` 之后只经 `[x29, #-k]` 访存）不算外泄；它（或它自己）再被
     // 非访存的 op 用到（帧对象地址算出来当实参传走）才算。原来设帧指针本身就算外泄，有帧指针的函数里调用一律"一切都活跃"
     // 只当基址用、又认得出 sp 加多少（`sp_offset`）的记进 `derived`，经它的访存按 sp 偏移比对；认不出偏移的仍算外泄
-    let mem_only = |r: ValueId| ssa.value(r).uses().iter().all(|u| dialects.mem_access(ctx, ssa, u.op).is_some_and(|acc| !acc.is_empty()));
+    // 访存都带具体地址的 op 才算访存；地址不特定的（调用的 `ReadsAny` / `WritesAny`）拿到栈地址就是外泄
+    let addressed = |o: OpId| dialects.mem_access(ctx, ssa, o).is_some_and(|acc| !acc.is_empty() && acc.iter().all(|a| a.addr.is_some()));
+    // `r` 在 `o` 里只当地址用：是某处访存的地址，且只作一个 operand（`str x0, [x22]` 把栈地址当数据写出去是外泄）
+    let base_only = |r: ValueId, o: OpId| {
+        addressed(o) && ssa.op(o).operands().iter().filter(|&&x| x == r).count() == 1 && dialects.mem_access(ctx, ssa, o).is_some_and(|acc| acc.iter().any(|a| a.addr == Some(r)))
+    };
+    let mem_only = |r: ValueId| ssa.value(r).uses().iter().all(|u| base_only(r, u.op));
     let mut derived: IdMap<ValueId, (ValueId, i64)> = IdMap::default();
     let mut leaks = false;
     if let Some(&sp) = bases.first() {
         for &b in &blocks {
             for o in ssa.block(b).ops() {
                 let op = ssa.op(o);
-                if !op.operands().contains(&sp) || dialects.mem_access(ctx, ssa, o).is_some_and(|acc| !acc.is_empty()) {
+                if !op.operands().contains(&sp) || addressed(o) {
                     continue;
                 }
                 for &r in op.results() {

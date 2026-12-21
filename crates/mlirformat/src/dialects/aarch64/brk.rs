@@ -12,7 +12,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.brk",
     format = "$imm attr-dict",
-    mcfmt = "11010100 001 imm:16 000 00"
+    mcfmt = "11010100 001 imm:16 000 00",
+    traits(VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Brk {

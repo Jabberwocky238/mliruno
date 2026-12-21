@@ -104,7 +104,7 @@ impl Pass for Aarch64Peephole {
                 pair_loads(ssa, region, cx.dialects(), cx.ctx());
             }
             merge_flags(ssa, region);
-            merge_flags_across(ssa, region);
+            merge_flags_across(ssa, region, cx.dialects(), cx.ctx());
             cset_add_to_cinc(ssa, region, cx.dialects());
             cset_branch(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）

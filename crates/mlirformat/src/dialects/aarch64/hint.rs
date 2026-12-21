@@ -12,7 +12,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.hint",
     format = "$imm attr-dict",
-    mcfmt = "11010101000000110010 imm:7 11111"
+    mcfmt = "11010101000000110010 imm:7 11111",
+    traits(VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Hint {

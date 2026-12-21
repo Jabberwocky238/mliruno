@@ -12,7 +12,7 @@ use crate::mlir;
     format = "$dest (`(` $dest_args^ `:` type($dest_args) `)`)? attr-dict",
     asmfmt = "`b` $dest",
     mcfmt = "000101 dest[27:2] @fixup(BRANCH26)",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct B {

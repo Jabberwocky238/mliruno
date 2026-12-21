@@ -94,4 +94,10 @@ impl MCPrint for LandingPad {
 
 impl crate::IRVerify for LandingPad {}
 
-impl crate::MemAccess for LandingPad {}
+impl crate::MemAccess for LandingPad {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(super::effects::volatile_write())
+    }
+}

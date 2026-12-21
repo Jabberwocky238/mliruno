@@ -164,4 +164,10 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for Bl {}
-impl crate::MemAccess for Bl {}
+impl crate::MemAccess for Bl {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(super::effects::call())
+    }
+}

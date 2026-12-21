@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// SYSP
 #[mlir::op(
     "aarch64.sysp",
-    format = "$sysop `,` $rt `,` $rt2 attr-dict `:` type($rt) `,` type($rt2)"
+    format = "$sysop `,` $rt `,` $rt2 attr-dict `:` type($rt) `,` type($rt2)",
+    traits(VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Sysp {

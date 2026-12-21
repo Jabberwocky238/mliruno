@@ -12,7 +12,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.smc",
     format = "$imm attr-dict",
-    mcfmt = "11010100 000 imm:16 000 11"
+    mcfmt = "11010100 000 imm:16 000 11",
+    traits(ReadsAny, WritesAny, VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Smc {

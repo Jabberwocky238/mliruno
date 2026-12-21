@@ -216,13 +216,15 @@ struct Writes {
     known: Vec<Access>,
     /// 有访存不明的 op
     unknown: bool,
+    /// 有不指明地址的写（调用、屏障等改写任意内存的 op）
+    blind: bool,
     /// 有 volatile / 原子的访存
     ordered: bool,
 }
 
 impl<P: PtrWidth> Mem<'_, P> {
     fn writes(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Writes {
-        let mut w = Writes { known: Vec::new(), unknown: false, ordered: false };
+        let mut w = Writes { known: Vec::new(), unknown: false, blind: false, ordered: false };
         for &b in &l.body {
             for o in ssa.block(cfg.blocks[b]).ops() {
                 for x in ssa.op(o).preorder() {
@@ -234,6 +236,7 @@ impl<P: PtrWidth> Mem<'_, P> {
                     match self.dialects.mem_access(self.ctx, ssa, x) {
                         Some(acc) => {
                             w.ordered |= acc.iter().any(|a| a.ordered);
+                            w.blind |= acc.iter().any(|a| a.kind == AccessKind::Write && a.resource == AccessResource::Memory && a.addr.is_none());
                             // 易变状态的读写不碰内存；释放算写
                             w.known.extend(acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory));
                         }
@@ -501,11 +504,11 @@ fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, me
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
     let writes = mem.writes(ssa, cfg, l);
-    // 机器方言（选指令之后）：循环里有调用（或访存不明的 op）时不提（同 LLVM MachineLICM 在压力高时不提廉价指令）——
+    // 机器方言（选指令之后）：循环里有调用（改写任意内存的写，或访存不明的 op）时不提（同 LLVM MachineLICM 在压力高时不提廉价指令）——
     // 提出去的值要跨过循环里的调用活着，只能占被调用者保存的寄存器，占满了寄存器分配就把循环携带的值溢出到栈上，
     // 每圈存取（regex epsilon_closure）
     let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
-    if machine && writes.unknown {
+    if machine && (writes.unknown || writes.blind) {
         return false;
     }
     let mut moved = false;

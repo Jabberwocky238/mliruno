@@ -31,7 +31,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 #[mlir::op(
     "aarch64.br_table",
     format = "$index `,` $scratch `[` $targets `]` attr-dict `:` type($index) `,` type($scratch)",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct BrTable {

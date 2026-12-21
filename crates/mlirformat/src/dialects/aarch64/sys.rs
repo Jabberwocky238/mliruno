@@ -17,7 +17,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.sys",
     format = "$sysop `,` $rt attr-dict `:` type($rt)",
-    mcfmt = "1101010100 0 01 sysop:14 rt:5"
+    mcfmt = "1101010100 0 01 sysop:14 rt:5",
+    traits(WritesAny, VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Sys {

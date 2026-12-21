@@ -16,7 +16,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
     "aarch64.b_cond",
     format = "$flags `[` `cond` `=` $cond `]` `,` $dest (`(` $dest_args^ `:` type($dest_args) `)`)? `,` $fall (`(` $fall_args^ `:` type($fall_args) `)`)? attr-dict `:` type($flags)",
     mcfmt = "01010100 dest[20:2] 0 cond:4 @fixup(COND_BR19)",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct BCond {

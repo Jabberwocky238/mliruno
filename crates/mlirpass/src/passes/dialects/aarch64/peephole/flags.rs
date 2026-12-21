@@ -203,7 +203,7 @@ fn flags_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<ValueId> {
 /// （同 LLVM 把读同一个标志的 op 排在一起；调度保持 NZCV 的先后，不会再排回去）。u128 按变量移位要测 `s & 64`、给几个
 /// `csel` 用（ryu format64）
 #[inline(never)]
-pub(super) fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
     for b in ssa.region(region).blocks().to_vec() {
         'again: loop {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -254,11 +254,10 @@ pub(super) fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
                         }
                     }
                 }
-                // 挪的 op 都是有结果的纯运算（不读写内存、不是调用 / 跳转），里面没有 `c2` 和它的读者
+                // 挪的 op 都是有结果的纯运算（访存事实为空：不读写内存、不是调用、没有易变副作用），里面没有 `c2` 和它的读者
                 let ok = (i + 1..=last).filter(|&k| mv[k]).all(|k| {
                     let op = ssa.op(ops[k]);
-                    let n = op.name();
-                    !op.results().is_empty() && op.regions().is_empty() && !is_call(ssa, ops[k]) && !n.starts_with("aarch64.ld") && !n.starts_with("aarch64.st") && !n.starts_with("aarch64.ca") && !n.starts_with("aarch64.sw") && !readers.contains(&ops[k])
+                    !op.results().is_empty() && op.regions().is_empty() && dialects.mem_access(ctx, ssa, ops[k]).is_some_and(|a| a.is_empty()) && !readers.contains(&ops[k])
                 });
                 if !ok {
                     continue;

@@ -12,7 +12,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.dmb",
     format = "$imm attr-dict",
-    mcfmt = "11010101000000110011 imm:4 101 11111"
+    mcfmt = "11010101000000110011 imm:4 101 11111",
+    traits(ReadsAny, WritesAny)
 )]
 #[derive(PartialEq)]
 pub struct Dmb {

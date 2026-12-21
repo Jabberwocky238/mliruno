@@ -7,7 +7,8 @@ use crate::mlir;
     "aarch64.udf",
     format = "$imm attr-dict",
     asmfmt = "`udf` `#` $imm",
-    mcfmt = "0000000000000000 imm:16"
+    mcfmt = "0000000000000000 imm:16",
+    traits(VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Udf {

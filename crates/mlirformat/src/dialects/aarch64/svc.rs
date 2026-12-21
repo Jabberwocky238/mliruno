@@ -17,7 +17,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.svc",
     format = "$imm (`implicit` `(` $implicit^ `)`)? attr-dict (`:` type($implicit)^)? (`->` type($defs)^)?",
-    mcfmt = "11010100 000 imm:16 000 01"
+    mcfmt = "11010100 000 imm:16 000 01",
+    traits(ReadsAny, WritesAny, VolatileWrite)
 )]
 #[derive(PartialEq)]
 pub struct Svc {

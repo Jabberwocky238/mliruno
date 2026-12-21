@@ -213,4 +213,10 @@ impl MCPrint for Invoke {
 impl crate::IRVerify for Invoke {}
 
 /// 调用：访存不明
-impl crate::MemAccess for Invoke {}
+impl crate::MemAccess for Invoke {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(super::effects::call())
+    }
+}
