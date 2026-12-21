@@ -8,11 +8,11 @@ license = "MIT"
 [dependencies]
 mlirformat = "=0.16.13"
 mlircontext = "=0.4.8"
-moremath = { version = "=0.2.11", features = ["alloc"] }
+moremath = { version = "=0.2.12", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
 unoalloc = { version = "=0.1.2", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.11", features = ["std"] }
+moremath = { version = "=0.2.12", features = ["std"] }
