@@ -136,3 +136,46 @@ fn zero_tests_split_not_ccmp() {
     assert!(!out.contains("aarch64.ccmp"), "{out}");
     assert!(!out.contains("llvm.and") && !out.contains("llvm.icmp"), "{out}");
 }
+
+/// `switch i64 %a` 按 `ks` 分到各自的块（各返回一个常量），其余去 default
+fn switch_on(ks: &[i64]) -> String {
+    let n = ks.len();
+    let vals = ks.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", ");
+    let dests = (1..=n).map(|i| format!("^bb{i}")).collect::<Vec<_>>().join(", ");
+    let segs = vec!["0"; n].join(", ");
+    let blocks: String = (1..=n).map(|i| format!("^bb{i}:\n  %r{i} = llvm.mlir.constant({i} : i64) : i64\n  llvm.return %r{i} : i64\n")).collect();
+    format!(
+        "module {{
+  llvm.func @f(%a: i64) -> i64 {{
+  \"llvm.switch\"(%a)[^bb0, {dests}] <{{case_operand_segments = array<i32: {segs}>, case_values = dense<[{vals}]> : vector<{n}xi64>, operandSegmentSizes = array<i32: 1, 0, 0>}}> : (i64) -> ()
+^bb0:
+  llvm.return %a : i64
+{blocks}  }}
+}}
+"
+    )
+}
+
+/// 正例：5 个连续的 case，各去不同的块：查表（`br_table`）
+#[test]
+fn dense_switch_selects_jump_table() {
+    let out = select(&switch_on(&[0, 1, 2, 3, 4]));
+    assert!(out.contains("aarch64.br_table"), "{out}");
+    assert!(!out.contains("llvm.switch"), "{out}");
+}
+
+/// 反例：case 稀疏（密度不到 40%），二分比较、不查表
+#[test]
+fn sparse_switch_not_jump_table() {
+    let out = select(&switch_on(&[0, 100, 200, 300, 400]));
+    assert!(!out.contains("aarch64.br_table"), "{out}");
+    assert!(!out.contains("llvm.switch"), "{out}");
+}
+
+/// 反例：只有 3 个 case（少于 4 个不查表），哪怕连续
+#[test]
+fn few_cases_not_jump_table() {
+    let out = select(&switch_on(&[0, 1, 2]));
+    assert!(!out.contains("aarch64.br_table"), "{out}");
+    assert!(!out.contains("llvm.switch"), "{out}");
+}

@@ -312,11 +312,35 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         self.v(&aarch64::BicShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
+    /// 已转换的值 `v` 已知落在 `[0, 返回值]` 里：`and` 低位掩码、`ubfm` 零扩展 / 取位段、`sbfm` 符号扩展（源已知非负且装得下）、`movz` 常量
+    pub(super) fn known_max(&self, v: ValueId) -> Option<u64> {
+        let ssa = self.rw.ssa();
+        let val = ssa.value(v);
+        if let Some(a) = val.defining::<aarch64::AndImm>() {
+            return Some(a.imm.min(self.known_max(a.rn).unwrap_or(u64::MAX)));
+        }
+        if let Some(m) = val.defining::<aarch64::Movz>() {
+            return Some(u64::from(m.imm16) << (16 * u32::from(m.hw)));
+        }
+        if let Some(u) = val.defining::<aarch64::Ubfm>() {
+            let bits = if u.rd.wide { 64 } else { 32 };
+            // 取位段（`imms >= immr`）：宽 imms - immr + 1；左移（`imms < immr`）：宽 imms + 1 再左移，按上界算
+            let width = if u.imms >= u.immr { u32::from(u.imms - u.immr) + 1 } else { (u32::from(u.imms) + 1 + (bits - u32::from(u.immr))).min(bits) };
+            let by_width = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+            return Some(by_width);
+        }
+        if let Some(s) = val.defining::<aarch64::Sbfm>()
+            && s.immr == 0
+        {
+            let m = self.known_max(s.rn)?;
+            return (m < 1u64 << s.imms).then_some(m);
+        }
+        None
+    }
+
     /// `br_table`：下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏（同 LLVM 的
     /// JumpTableDest16 用任意寄存器的下标；原 JTFREE，第十三轮转默认，不再把下标拷进 x16、`movz x17, #0`）
-    ///
-    /// [`ISel::JUMP_TABLE`] 的实现
-    fn br_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
+    pub(super) fn br_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
         self.rw.create_at(&aarch64::BrTable { index, scratch: index, targets, ..Default::default() }, at);
     }
 
@@ -851,7 +875,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         bit_test: true,
         zero_reg_sub: true,
     };
-    const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<mlircontext::BlockId>, At)> = Some(Self::br_table);
     const EQ: u8 = 0;
     fn exp(&self) -> ISelExp {
         self.x
@@ -1169,32 +1192,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let u = val.defining::<aarch64::Ubfm>()?;
         let top = if u.rd.wide { 63 } else { 31 };
         (u.immr == top && u.imms == top).then_some((u.rn, top))
-    }
-
-    /// `and` 低位掩码、`ubfm` 零扩展 / 取位段、`sbfm` 符号扩展（源已知非负且装得下）、`movz` 常量
-    fn known_max(&self, v: ValueId) -> Option<u64> {
-        let ssa = self.rw.ssa();
-        let val = ssa.value(v);
-        if let Some(a) = val.defining::<aarch64::AndImm>() {
-            return Some(a.imm.min(self.known_max(a.rn).unwrap_or(u64::MAX)));
-        }
-        if let Some(m) = val.defining::<aarch64::Movz>() {
-            return Some(u64::from(m.imm16) << (16 * u32::from(m.hw)));
-        }
-        if let Some(u) = val.defining::<aarch64::Ubfm>() {
-            let bits = if u.rd.wide { 64 } else { 32 };
-            // 取位段（`imms >= immr`）：宽 imms - immr + 1；左移（`imms < immr`）：宽 imms + 1 再左移，按上界算
-            let width = if u.imms >= u.immr { u32::from(u.imms - u.immr) + 1 } else { (u32::from(u.imms) + 1 + (bits - u32::from(u.immr))).min(bits) };
-            let by_width = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
-            return Some(by_width);
-        }
-        if let Some(s) = val.defining::<aarch64::Sbfm>()
-            && s.immr == 0
-        {
-            let m = self.known_max(s.rn)?;
-            return (m < 1u64 << s.imms).then_some(m);
-        }
-        None
     }
 
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）

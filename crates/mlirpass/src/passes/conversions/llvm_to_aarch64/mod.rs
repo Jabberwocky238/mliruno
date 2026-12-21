@@ -26,6 +26,7 @@ mod rotate;
 mod mem;
 mod ccmp;
 mod merge;
+mod switch;
 mod umull;
 mod vec;
 mod isel;
@@ -86,6 +87,7 @@ impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
         merge::register(&mut rules, x);
         umull::register(&mut rules, x);
         ccmp::register(&mut rules, x);
+        switch::register(&mut rules, x);
         crate::behaviors::register_rotate(&mut rules, isel::Aarch64 { x });
         crate::behaviors::register_atomic(&mut rules, isel::Aarch64 { x });
         asm::register(&mut rules, x);

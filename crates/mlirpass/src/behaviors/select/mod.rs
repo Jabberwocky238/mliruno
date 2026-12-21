@@ -31,7 +31,7 @@ use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use asm::{AsmReg, AsmTemplate};
-pub(crate) use ctrl::{branch, pass_args, field0_source, landing_info, register as register_ctrl, register_cf};
+pub(crate) use ctrl::{branch, pass_args, jump, switch_prepare, switch_clusters, switch_compare, Case, field0_source, landing_info, register as register_ctrl, register_cf};
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition};
@@ -315,13 +315,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn jump(&mut self, dest: Dest, fall: bool, at: At);
     /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
     fn cond_jump(&mut self, test: Test<Self::Flags>, negate: bool, dest: Dest, fall: Dest, at: At);
-    /// 在 `at` 处按下标 `index`（已零扩展、已和表长比过）跳到 `targets[index]`（各项不带块参数）
-    /// 已转换的值 `v` 已知落在 `[0, 返回值]` 里（低位掩码的 `and`、零扩展等）；不知道为 `None`
-    fn known_max(&self, _v: ValueId) -> Option<u64> {
-        None
-    }
-    /// 跳转表分派（aarch64 `br_table`）：稠密的 `switch` 查表跳，不按值二分。`None` 是目标没有
-    const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<BlockId>, At)> = None;
     /// 在 `at` 处比较 `v` 与 `rhs`（寄存器或放得进立即数的常量），返回标志
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> Self::Flags;
 

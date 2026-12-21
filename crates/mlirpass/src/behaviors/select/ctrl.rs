@@ -46,7 +46,7 @@ pub(crate) fn pass_args<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, vs: &[ValueId]) 
 }
 
 /// 在 `at` 处无条件跳到 `dest`：是 `from` 的下一块时落空
-fn jump<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: At) {
+pub(crate) fn jump<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: At) {
     let fall = next_block(e.rw(), from) == Some(dest.0);
     e.jump(dest, fall, at);
 }
@@ -269,29 +269,64 @@ impl<'a> Select<'a> for llvm::SwitchOp {
     where
         'a: 's,
     {
-        let r = self;
+        let s = match switch_prepare(e, op, self) {
+            Ok(s) => s,
+            Err(done) => return done,
+        };
+        let Some(s) = switch_clusters(e, op, s) else { return true };
+        switch_compare(e, op, s);
+        true
+    }
+}
+
+/// 备好的 switch（[`switch_prepare`]）：比较值已放进寄存器（按需按位宽符号扩展），各 case 的比较值与块参数都在原块里出好
+pub(crate) struct Switch {
+    from: BlockId,
+    v: ValueId,
+    cases: Vec<Case>,
+    default: Dest,
+    wide: bool,
+    /// 比较值已按位宽规范（符号扩展过，或本来就是整宽）：区间比较、位测试只在这时用
+    extended: bool,
+}
+
+impl Switch {
+    /// 各 case（值已规范化，见 [`Case`]）；比较值是 `i128` 时为空：两个半边逐个比，不查表
+    pub(crate) fn cases(&self) -> &[Case] {
+        if self.wide { &[] } else { &self.cases }
+    }
+
+    /// （所在块，比较值，各 case，default）
+    pub(crate) fn into_parts(self) -> (BlockId, ValueId, Vec<Case>, Dest) {
+        (self.from, self.v, self.cases, self.default)
+    }
+}
+
+/// switch 下降的前半：放好比较值、出好各 case 的比较值与块参数。三路比较的 switch（[`three_way_switch`]）当场选完，
+/// 和放不进寄存器的一样给 `Err`（选完与否）
+pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SwitchOp) -> Result<Switch, bool> {
         let ty = e.rw().ssa().value(r.value).ty();
         let wide = wide_of::<E>(ty);
-        let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ty) }) else { return false };
+        let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ty) }) else { return Err(false) };
         let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
-            return false;
+            return Err(false);
         };
         let sizes = r.case_operand_segments.ints().unwrap_or_default();
         if ks.len() != r.case_destinations.len() {
-            return false;
+            return Err(false);
         }
-        let Some(mut from) = e.rw().ssa().op(op).parent_block() else { return false };
+        let Some(from) = e.rw().ssa().op(op).parent_block() else { return Err(false) };
         let sw3 = e.exp().sw3way;
         if !wide && let Some(t) = three_way_switch(e.rw().ssa(), op, sw3) {
-            return switch_three_way(e, op, from, r, t, &ks, w, &sizes);
+            return Err(switch_three_way(e, op, from, r, t, &ks, w, &sizes));
         }
         // 试验开关（验证中，默认关）：比较值已经零扩展（json parse_whitespace 的 `match b { b' ' | b'\n' | … }`）
         let mut zx = false;
         let (v, halves) = if wide {
-            let Some(p) = e.pair(r.value) else { return false };
+            let Some(p) = e.pair(r.value) else { return Err(false) };
             (p.0, Some(p))
         } else {
-            let Some(v) = e.get(r.value) else { return false };
+            let Some(v) = e.get(r.value) else { return Err(false) };
             // 二分用有符号比较：窄值显式按位宽符号扩展一次（取数、zext 等来的可能是零扩展的，不依赖约定）；已经零扩展的
             // 窄值（`ldrb` 读的字节）不扩展，case 常量按无符号截断（[`zx`]）
             // 只在按无符号截断不让 case 值更散时（`-4..=1` 这类有符号枚举值截断后成了 `252..=255, 0, 1`，查不了表）
@@ -312,7 +347,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         let mut pos = 0usize;
         for (i, (&k, &d)) in ks.iter().zip(&r.case_destinations).enumerate() {
             let n = usize::try_from(sizes.get(i).copied().unwrap_or(0)).unwrap_or(0);
-            let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(e, vs)) else { return false };
+            let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(e, vs)) else { return Err(false) };
             pos += n;
             let key = if halves.is_some() { 0 } else { norm(k as i64) };
             let (lhs, rhs) = match halves {
@@ -336,40 +371,45 @@ impl<'a> Select<'a> for llvm::SwitchOp {
             };
             cases.push((lhs, rhs, d, args, key));
         }
-        let Some(default_args) = pass_args(e, &r.default_operands) else { return false };
-        let eq = E::EQ;
+        let Some(default_args) = pass_args(e, &r.default_operands) else { return Err(false) };
         // 区间比较只在比较值已按位宽规范（符号扩展过，或本来就是整宽）时
         let extended = ks.len() > BISECT_MIN || E::HighBits::ANYEXT || w >= E::XLEN;
-        // 试验开关（验证中，默认关）：所有 case 去同一处、值在 64 位之内时按位测试（同 LLVM SwitchLowering 的 bit test）
-        if !wide && extended && e.exp().swbit && let Some((base, top, mask)) = bit_cluster::<E>(&cases) {
-            switch_bits(e, op, from, v, cases, (r.default_destination, default_args), base, top, mask);
-            return true;
-        }
-        if !wide && extended && let Some(rs) = clusters(&cases) {
-            ranges(e, op, from, v, cases, rs, (r.default_destination, default_args));
-            return true;
-        }
-        if let Some(br_table) = E::JUMP_TABLE && !wide && let Some((lo, span)) = dense(&cases) {
-            table(e, br_table, op, from, v, cases, (r.default_destination, default_args), lo, span);
-            return true;
-        }
-        // 正好 3 个 case（值已按位宽规范）也先切一刀：{最小} | {其余两个}（同 LLVM 的 `cmp #a; b.le`）：落在 default 那一侧的
-        // 值（如 regex epsilon_closure 按状态种类分派里的非 ε 状态）少比两次
-        if !wide && (cases.len() > BISECT_MIN || (cases.len() == 3 && extended)) {
-            bisect(e, op, from, cases, (r.default_destination, default_args));
-            return true;
-        }
-        for (v, rhs, d, args, _) in cases {
-            let cont = e.rw().split_block(op);
-            let end = At::End(from);
-            let flags = e.cmp_at(v, rhs, end);
-            e.cond_jump(Test::Flags(flags, eq), false, (d, args), (cont, Vec::new()), end);
-            from = cont;
-        }
-        jump(e, from, (r.default_destination, default_args), At::Before(op));
-        e.rw().erase(op);
-        true
+        Ok(Switch { from, v, cases, default: (r.default_destination, default_args), wide, extended })
+}
+
+/// 值连成少数几段（[`clusters`]）或都去同一处（位测试，试验开关）的 switch 按段比较 / 按位测试选完（给 `None`）；否则原样交回
+pub(crate) fn switch_clusters<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, s: Switch) -> Option<Switch> {
+    let Switch { from, v, cases, default, wide, extended } = s;
+    // 试验开关（验证中，默认关）：所有 case 去同一处、值在 64 位之内时按位测试（同 LLVM SwitchLowering 的 bit test）
+    if !wide && extended && e.exp().swbit && let Some((base, top, mask)) = bit_cluster::<E>(&cases) {
+        switch_bits(e, op, from, v, cases, default, base, top, mask);
+        return None;
     }
+    if !wide && extended && let Some(rs) = clusters(&cases) {
+        ranges(e, op, from, v, cases, rs, default);
+        return None;
+    }
+    Some(Switch { from, v, cases, default, wide, extended })
+}
+
+/// switch 逐个比较：case 多（或正好 3 个且值已规范）时二分，否则依次比相等，都不中走 default
+pub(crate) fn switch_compare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, s: Switch) {
+    let Switch { mut from, cases, default, wide, extended, .. } = s;
+    // 正好 3 个 case（值已按位宽规范）也先切一刀：{最小} | {其余两个}（同 LLVM 的 `cmp #a; b.le`）：落在 default 那一侧的
+    // 值（如 regex epsilon_closure 按状态种类分派里的非 ε 状态）少比两次
+    if !wide && (cases.len() > BISECT_MIN || (cases.len() == 3 && extended)) {
+        bisect(e, op, from, cases, default);
+        return;
+    }
+    for (v, rhs, d, args, _) in cases {
+        let cont = e.rw().split_block(op);
+        let end = At::End(from);
+        let flags = e.cmp_at(v, rhs, end);
+        e.cond_jump(Test::Flags(flags, E::EQ), false, (d, args), (cont, Vec::new()), end);
+        from = cont;
+    }
+    jump(e, from, default, At::Before(op));
+    e.rw().erase(op);
 }
 
 /// 三路比较值 `zext (icmp sgt x, c) - zext (icmp slt x, c)`（Rust `Ord::cmp` 物化出的 `Ordering`；`ugt` / `ult` 为无符号），
@@ -484,13 +524,6 @@ fn switch_three_way<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: 
 /// case 多于这么多个时按二分比较（同 LLVM 的 `SwitchLowering`：先按值二分，剩下不多于这么多个的逐个比较）
 const BISECT_MIN: usize = 3;
 
-/// 跳转表至少这么多个 case（同 LLVM `-min-jump-table-entries` 的缺省 4）
-const TABLE_MIN: usize = 4;
-/// 跳转表至多这么多项
-const TABLE_MAX: i128 = 4096;
-/// 跳转表的密度下限（case 数 / 表长，百分比；同 LLVM 非 optsize 的 40%）
-const TABLE_DENSITY: i128 = 40;
-
 /// 去向（连同实参）相同、值连续的 case 合成区间（同 LLVM `SwitchLowering` 的 range cluster）：合并后至多
 /// [`BISECT_MIN`] 段、且确实有合并时，按段的长度从长到短给出（下标为 `cases` 里该段第一个 case，段的值 `[a, b]`）
 fn clusters(cases: &[Case]) -> Option<Vec<(usize, i64, i64)>> {
@@ -588,74 +621,6 @@ fn ranges<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, v
     e.rw().erase(op);
 }
 
-/// case 值稠密到能查表：（最小值，表长）
-fn dense(cases: &[Case]) -> Option<(i64, i64)> {
-    if cases.len() < TABLE_MIN {
-        return None;
-    }
-    let lo = cases.iter().map(|c| c.4).min()?;
-    let hi = cases.iter().map(|c| c.4).max()?;
-    let span = i128::from(hi) - i128::from(lo) + 1;
-    (span <= TABLE_MAX && cases.len() as i128 * 100 >= span * TABLE_DENSITY).then_some((lo, span as i64))
-}
-
-/// switch 查表（同 LLVM 的跳转表）：`idx = v - lo`，无符号大于 `span - 1` 走 default，否则按 `idx` 查表；表里没有 case 的项是 default。
-/// 表项不带实参：带块参数的去向（同一去向同一组实参共用一个）经一个只有一条跳转的跳板块传参（同 LLVM 拆开表的临界边放 phi 拷贝）
-#[allow(clippy::too_many_arguments)]
-fn table<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, br_table: fn(&mut E, ValueId, Vec<BlockId>, At), op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, lo: i64, span: i64) {
-    let idx = if lo == 0 {
-        v
-    } else if E::imm_arith(lo.wrapping_neg()) {
-        e.add_imm(v, lo.wrapping_neg())
-    } else {
-        let k = e.li(lo);
-        e.sub(v, k)
-    };
-    let last = span - 1;
-    let rhs = if E::imm_arith(last) { Err(last) } else { Ok(e.li(last)) };
-    // 表体紧跟在比较之后（落空），跳板块再往后
-    let body = e.rw().split_block(op);
-    let mut pads: Vec<(Dest, BlockId)> = Vec::new();
-    let mut pad = |e: &mut E, d: Dest| -> BlockId {
-        if d.1.is_empty() {
-            return d.0;
-        }
-        if let Some(&(_, b)) = pads.iter().find(|(x, _)| *x == d) {
-            return b;
-        }
-        let b = e.rw().split_block(op);
-        pads.push((d, b));
-        b
-    };
-    // 条件已知在 `[0, m]` 里（`b & 15` 一类）：表补到覆盖整段（多出的项去 default，至多补到原长的两倍），就不用查范围，
-    // 直接落进表体（同 LLVM 按已知位省掉界检查）
-    let full = if lo <= 0 {
-        e.known_max(v).map(|m| i128::from(m) - i128::from(lo) + 1).filter(|&n| n <= 2 * i128::from(span) && n <= TABLE_MAX)
-    } else {
-        None
-    };
-    let len = full.map_or(span as usize, |n| (n as usize).max(span as usize));
-    let holes = cases.len() < len;
-    let hole = if holes { pad(e, default.clone()) } else { default.0 };
-    let mut targets = alloc::vec![hole; len];
-    for c in cases {
-        targets[(c.4 - lo) as usize] = pad(e, (c.2, c.3));
-    }
-    let end = At::End(from);
-    let covered = full.is_some();
-    if covered {
-        jump(e, from, (body, Vec::new()), end);
-    } else {
-        let flags = e.cmp_at(idx, rhs, end);
-        e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, default, (body, Vec::new()), end);
-    }
-    br_table(e, idx, targets, At::End(body));
-    for (d, b) in pads {
-        e.jump(d, false, At::End(b));
-    }
-    e.rw().erase(op);
-}
-
 /// 二分比较的一步（按块的布局次序排好）
 enum Step {
     /// 与第 `case` 个 case 的值比较：小于时落空到下一块（左半），不小于时跳到第 `right` 步的块（右半）
@@ -683,7 +648,7 @@ fn plan(steps: &mut Vec<Step>, lo: usize, hi: usize, leaf: usize) {
 }
 
 /// 一个 case：（比较的值，右边：寄存器或立即数，去向，块参数，规范化后的值）
-type Case = (ValueId, Result<ValueId, i64>, BlockId, Vec<ValueId>, i64);
+pub(crate) type Case = (ValueId, Result<ValueId, i64>, BlockId, Vec<ValueId>, i64);
 
 /// switch 按 case 值二分：值已按位宽符号扩展到 64 位（见 `Switch` 规则），用有符号比较。先在 switch 处一次切出所有要用的块（布局次序同
 /// [`plan`] 的先序，落空的边都连到布局上的下一块），再逐块填比较与跳转
