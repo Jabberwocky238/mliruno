@@ -138,7 +138,11 @@ impl Hash for Type<'_> {
 impl Eq for Type<'_> {}
 
 /// S5 过渡：属性先以结构化 [`Attribute`] 驻留（`Interners::legacy_attr`）。数值按位入哈希（浮点存的是位，NaN 按位
-/// 相等，与 `PartialEq` 一致）；嵌套的数组 / 字典 / 扩展只按个数与名字入哈希，碰撞再按结构比
+/// 相等，与 `PartialEq` 一致）；数组各项都入哈希；嵌套的字典 / 扩展的参数只按个数与名字入哈希，碰撞再按结构比。
+///
+/// 数组原来也只按个数：长度相同的数组全在同一条探测链上，每次驻留都要与链上每一个逐项比。内联给读写接别名域
+/// （`alias_scopes` / `noalias_scopes`，同长度的列表成千上万）时这是平方级的：rustc 后端编 syn，`inline` 单线程
+/// 5.1 s 里 4.1 s 在这里的 `legacy_attr_id`（采样）。编号按存入的先后给，与哈希无关，产物不变
 impl Hash for Attribute<'_> {
     fn hash<H: Hasher>(&self, h: &mut H) {
         if let Attribute::Extended { ext, ty } = self {
@@ -164,7 +168,12 @@ impl Hash for Attribute<'_> {
             }
             Attribute::Str { lit, ty } => (lit, ty).hash(h),
             Attribute::Type(t) => t.hash(h),
-            Attribute::Array(a) => a.len().hash(h),
+            Attribute::Array(a) => {
+                a.len().hash(h);
+                for x in a {
+                    x.hash(h);
+                }
+            }
             Attribute::Dict(d) => {
                 d.len().hash(h);
                 for n in d {
