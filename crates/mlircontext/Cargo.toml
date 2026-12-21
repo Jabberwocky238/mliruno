@@ -9,6 +9,8 @@ license = "MIT"
 moremath = "=0.2.11"
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
+# op 的 trait 位集（精确的存在性查询；布隆过滤器有假阳性，不能用）
+fixedbitset = { version = "0.5", default-features = false }
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 
 [features]

@@ -3,6 +3,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::trait_names::{known_bit, KNOWN_BITS};
+use fixedbitset::FixedBitSet;
 use crate::interned::TyEntry;
 use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, KindSlots, NamedAttr, Operation, Slot, Str, Sym, Ty, Type, TypeData};
 
@@ -175,14 +176,14 @@ impl Interners {
 /// 相对单例：一次编译建一个，显式传递 / 借用，用来避免重复构建、让类型与属性在其内唯一可匹配。
 /// 不是进程级全局对象。
 ///
-/// 维护 op trait 的位图表：每个 trait 名（[`Traits`](crate::Traits) 的常量）分一个位，每个 op 编号
+/// 维护 op trait 的位集表（[`FixedBitSet`]）：每个 trait 名（[`Traits`](crate::Traits) 的常量）分一个位，每个 op 编号
 /// （注册时分配的稠密编号）一张位图；[`has_trait`](Self::has_trait) 查表即得。
 #[derive(Debug, Default)]
 pub struct Context {
     /// [`Traits`](crate::Traits) 之外的 trait 名 → 位号（`Traits` 里的名字位号固定，见 `known_bit`）
     bits: IdMap<&'static str, u32>,
-    /// op 编号 → 位图
-    ops: Vec<Vec<u64>>,
+    /// op 编号 → 它的 trait 位集
+    ops: Vec<FixedBitSet>,
     interners: Interners,
 }
 
@@ -211,25 +212,20 @@ impl Context {
     pub fn declare_op(&mut self, kind: u32, traits: &[&'static str]) {
         let k = kind as usize;
         if self.ops.len() <= k {
-            self.ops.resize_with(k + 1, Vec::new);
+            self.ops.resize_with(k + 1, FixedBitSet::new);
         }
-        let mut map = Vec::new();
+        let mut set = FixedBitSet::new();
         for t in traits {
-            let b = self.trait_bit(t) as usize;
-            if map.len() <= b / 64 {
-                map.resize(b / 64 + 1, 0u64);
-            }
-            map[b / 64] |= 1 << (b % 64);
+            set.grow_and_insert(self.trait_bit(t) as usize);
         }
-        self.ops[k] = map;
+        self.ops[k] = set;
     }
 
     /// 编号为 `kind` 的 op 是否有 trait `name`（总是内联：`name` 是常量时 [`known_bit`] 在编译期算出位号，只剩查位）
     #[inline(always)]
     pub fn kind_has_trait(&self, kind: u32, name: &str) -> bool {
         let (Some(b), Some(map)) = (known_bit(name).or_else(|| self.bits.get(name).copied()), self.ops.get(kind as usize)) else { return false };
-        let b = b as usize;
-        map.get(b / 64).is_some_and(|w| w >> (b % 64) & 1 == 1)
+        map.contains(b as usize)
     }
 
     /// `op` 是否有 trait `name`（按它注册时的编号查位图；未登记的 op 没有任何 trait）
