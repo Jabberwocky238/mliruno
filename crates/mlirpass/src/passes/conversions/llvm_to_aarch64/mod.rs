@@ -24,6 +24,7 @@ mod float;
 mod intr;
 mod rotate;
 mod mem;
+mod merge;
 mod vec;
 mod isel;
 pub(crate) use isel::Aarch64;
@@ -80,6 +81,7 @@ impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
         crate::behaviors::register_float(&mut rules, isel::Aarch64 { x });
         crate::behaviors::register_intr(&mut rules, isel::Aarch64 { x });
         intr::register(&mut rules, x);
+        merge::register(&mut rules, x);
         crate::behaviors::register_rotate(&mut rules, isel::Aarch64 { x });
         crate::behaviors::register_atomic(&mut rules, isel::Aarch64 { x });
         asm::register(&mut rules, x);

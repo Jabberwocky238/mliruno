@@ -307,10 +307,8 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 }
 
 impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
-    /// `bic`：`a & ~b`
-    ///
-    /// [`ISel::AND_NOT`] 的实现
-    fn bic(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    /// `bic`：`a & ~b`（掩码合并展开用，见 `merge.rs`）
+    pub(super) fn bic(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&aarch64::BicShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
@@ -845,7 +843,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         zero_reg_sub: true,
     };
     const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<mlircontext::BlockId>, At)> = Some(Self::br_table);
-    const AND_NOT: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = Some(Self::bic);
     const MUL_U32: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = Some(Self::umull);
     #[allow(clippy::type_complexity)]
     const CCMP: Option<fn(&mut Self, ValueId, Result<i64, ValueId>, bool, ValueId, u8, u8, bool) -> Option<ValueId>> = Some(Self::ccmp);

@@ -821,15 +821,22 @@ trait RootRules: Send + Sync {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-/// 根类型为 `T` 的规则，按优先级从大到小
+/// 延后谓词（[`RuleTable::defer`]）
+type Defer = dyn Fn(OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync;
+
+/// 根类型为 `T` 的规则，按优先级从大到小；`defers` 有一条为真时这个 op 先不转换
 struct Rules<T: 'static> {
     list: Vec<(u16, Box<dyn RootRule<T>>)>,
+    defers: Vec<Box<Defer>>,
 }
 
 impl<T: for<'a> Op<'a> + 'static> RootRules for Rules<T> {
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 预判都答假的根不转换结构体；答假的规则不试（它的 rewrite 一定返回假、不改 IR，结果相同）
         if !self.list.iter().any(|(_, r)| r.may_match(rw.ssa(), op)) {
+            return false;
+        }
+        if self.defers.iter().any(|d| d(op, rw)) {
             return false;
         }
         let Some(root) = rw.ssa().op(op).get::<T>() else { return false };
@@ -925,15 +932,28 @@ impl RuleTable {
         self
     }
 
-    /// 登记一条规则；同优先级的排在已登记的之后
-    pub fn add<T: for<'a> Op<'a> + 'static, R: for<'a> Rule<'a, Root = T> + 'static>(&mut self, rule: R) -> &mut Self {
+    /// 根类型为 `T` 的规则组（没有时建一个空的）
+    fn group<T: for<'a> Op<'a> + 'static>(&mut self) -> &mut Rules<T> {
         let groups = self.rules.list_mut(Typed::<T>::name());
         if groups.is_empty() {
-            groups.push(Box::new(Rules::<T> { list: Vec::new() }));
+            groups.push(Box::new(Rules::<T> { list: Vec::new(), defers: Vec::new() }));
         }
         let Some(rules) = groups[0].as_any_mut().downcast_mut::<Rules<T>>() else {
             panic!("同一个 op 名登记了不同的根类型：{}", Typed::<T>::name());
         };
+        rules
+    }
+
+    /// 登记延后：`defer(op, rw)` 为真时根为 `T` 的 `op` 先不转换（哪条规则都不试），由吃掉它的规则（如 aarch64 掩码合并的
+    /// 外层 `xor` 连同内层的 `and` / `xor` 一起选）删掉。没人删的，选指令收尾报"没能转换"
+    pub(crate) fn defer<T: for<'a> Op<'a> + 'static>(&mut self, defer: impl Fn(OpId, &mut Rewriter<'_, '_>) -> bool + Send + Sync + 'static) -> &mut Self {
+        self.group::<T>().defers.push(Box::new(defer));
+        self
+    }
+
+    /// 登记一条规则；同优先级的排在已登记的之后
+    pub fn add<T: for<'a> Op<'a> + 'static, R: for<'a> Rule<'a, Root = T> + 'static>(&mut self, rule: R) -> &mut Self {
+        let rules = self.group::<T>();
         let b = <R as Rule<'static>>::BENEFIT;
         let at = rules.list.iter().position(|h| h.0 < b).unwrap_or(rules.list.len());
         rules.list.insert(at, (b, Box::new(rule)));

@@ -421,8 +421,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
         Self: 'e;
     /// 借出 [`ISel::W32`] 视图
     fn w32(&mut self) -> Self::W32<'_>;
-    /// `a & ~b` 一条指令（aarch64 `bic`；同 LLVM TargetLowering::hasAndNot）：掩码合并按它展开。`None` 是目标没有
-    const AND_NOT: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = None;
     /// 已转换的值 `x` 只取决于另一个值的某一位、且非零当且仅当那一位为 1（与 2 的幂、逻辑右移到只剩最高位）：（那个值，位）
     fn single_bit(&self, _x: ValueId) -> Option<(ValueId, u8)> {
         None
@@ -579,7 +577,7 @@ pub(crate) fn deliver_cmpxchg<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, users: Vec<OpI
 }
 
 /// 目标指令的语义事实（[`ISel::FEATURES`]；缺省 [`Features::NONE`] 都没有）。有专门指令的可选能力是 [`ISel`] 上的
-/// `Option` 函数指针（`JUMP_TABLE`、`AND_NOT`、`MUL_U32`、`CCMP`）
+/// `Option` 函数指针（`JUMP_TABLE`、`MUL_U32`、`CCMP`）
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Features {
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
