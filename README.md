@@ -30,7 +30,7 @@ echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
 
 ## Documentation
 
-- [Book](docs/src/SUMMARY.md) ([中文](docs/zh-CN/src/SUMMARY.md)): design, [usage](docs/src/usage/overview.md)
+- [Book](https://jabberwocky238.github.io/mliruno/) ([中文](https://jabberwocky238.github.io/mliruno/zh-CN/), [source](docs/src/SUMMARY.md)): design, [usage](docs/src/usage/overview.md)
   (tools, library, rustc backend) and extending mliruno. Build it with `mdbook build docs`.
 - [Benchmarks](docs/src/benchmark.md): numbers, method and steps to reproduce.
 - [SPEC.md](SPEC.md) (Chinese): the authoritative design; chapter 12 lists open work.

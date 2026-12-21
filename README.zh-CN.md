@@ -29,7 +29,7 @@ echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
 
 ## 文档
 
-- [文档](docs/zh-CN/src/SUMMARY.md)（[English](docs/src/SUMMARY.md)）：设计、[使用](docs/zh-CN/src/usage/overview.md)
+- [文档](https://jabberwocky238.github.io/mliruno/zh-CN/)（[English](https://jabberwocky238.github.io/mliruno/)、[源文件](docs/zh-CN/src/SUMMARY.md)）：设计、[使用](docs/zh-CN/src/usage/overview.md)
   （命令行工具、库、rustc 后端）与扩展。构建：`mdbook build docs/zh-CN`。
 - [基准测试](docs/zh-CN/src/benchmark.md)：数字、方法与复现步骤。
 - [SPEC.md](SPEC.md)：设计以它为准，第 12 章是待办和已知缺口。
