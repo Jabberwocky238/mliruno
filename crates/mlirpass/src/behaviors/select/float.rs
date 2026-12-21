@@ -1,7 +1,7 @@
 //! llvm 浮点标量（`f32` / `f64`）的 [`Select`]：四则运算、取负、比较、与整数的转换、精度转换、位转换；
 //! 浮点的 `select`、常量、`zero` / `poison` / `undef` 由 `int.rs` 里同一 op 的 `select` 转到这里（[`fselect`]、[`fconst`]、[`fzero`]）。
 //!
-//! 具体发哪条指令由目标的 [`FIsel`] 给（x86 SSE2 的 `ss` / `sd`，aarch64 的 `s` / `d` 寄存器）；这里写与目标无关的部分：
+//! 具体发哪条指令由目标的 [`FISel`] 给（x86 SSE2 的 `ss` / `sd`，aarch64 的 `s` / `d` 寄存器）；这里写与目标无关的部分：
 //! - 整数转浮点前按位宽扩展（`i1` 有符号时 1 即 -1，无符号窄整数零扩展，64 位与有符号的不动），浮点转整数后窄于 64 位的
 //!   结果按约定补符号扩展（`i1` 取最低位）；
 //! - `fcmp` 的两个条件（如 x86 的 `oeq` = e 且 np、aarch64 的 `one` = mi 或 gt）各取一次再相与 / 相或；只要一个条件、
@@ -15,7 +15,7 @@ use mlirformat::dialects::arith;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::wide;
-use super::{HighBits, FBin, Isel, IselTarget, Ret, Select, SelectRule, cond_flags, erase_if_dead, flag_users, fused_into_branch};
+use super::{HighBits, FBin, ISel, ISelTarget, Ret, Select, SelectRule, cond_flags, erase_if_dead, flag_users, fused_into_branch};
 use crate::RuleTable;
 
 /// 浮点道宽：`f32` / `f64`（IR 里的数据类型，不是目标变体）
@@ -54,12 +54,12 @@ impl FpWidth {
 }
 
 /// 只要一个条件的 `fcmp` 谓词：（条件码, 是否对调）；要两个条件或恒真 / 恒假的为 `None`
-pub(crate) fn fcmp_single<'s, 'a, E: Isel<'s, 'a>>(p: FCmpPredicate) -> Option<(u8, bool)> {
+pub(crate) fn fcmp_single<'s, 'a, E: ISel<'s, 'a>>(p: FCmpPredicate) -> Option<(u8, bool)> {
     E::fcond(p).filter(|c| c.second.is_none()).map(|c| (c.cc, c.swap))
 }
 
 /// `fcmp` 的两个操作数比较（`swap` 时对调），返回标志
-pub(crate) fn fcmp_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::FCmpOp, swap: bool) -> Option<E::Flags> {
+pub(crate) fn fcmp_flags<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, c: &llvm::FCmpOp, swap: bool) -> Option<E::Flags> {
     let fw = FpWidth::of(e.rw().ssa().value(c.lhs).ty())?;
     let (a, b) = (e.get(c.lhs)?, e.get(c.rhs)?);
     let (a, b) = if swap { (b, a) } else { (a, b) };
@@ -67,7 +67,7 @@ pub(crate) fn fcmp_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::FCmpO
 }
 
 /// 四则运算
-fn fbinary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
+fn fbinary<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     let Some(fw) = FpWidth::of(res) else { return false };
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let v = e.fbin(k, fw, a, b);
@@ -76,7 +76,7 @@ fn fbinary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: FBin, lhs: Value
 }
 
 impl<'a> Select<'a> for llvm::FAddOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -87,7 +87,7 @@ impl<'a> Select<'a> for llvm::FAddOp {
 }
 
 impl<'a> Select<'a> for llvm::FSubOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -98,7 +98,7 @@ impl<'a> Select<'a> for llvm::FSubOp {
 }
 
 impl<'a> Select<'a> for llvm::FMulOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -109,7 +109,7 @@ impl<'a> Select<'a> for llvm::FMulOp {
 }
 
 impl<'a> Select<'a> for llvm::FDivOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -121,7 +121,7 @@ impl<'a> Select<'a> for llvm::FDivOp {
 
 /// llvm.fneg
 impl<'a> Select<'a> for llvm::FNegOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -136,7 +136,7 @@ impl<'a> Select<'a> for llvm::FNegOp {
 
 /// llvm.fcmp：只要一个条件、且只被同一块里的 `cond_br` 用一次时留给 `cond_br`
 impl<'a> Select<'a> for llvm::FCmpOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -165,7 +165,7 @@ impl<'a> Select<'a> for llvm::FCmpOp {
 }
 
 /// llvm.select（浮点结果）：由 `llvm.select` 的 [`Select`] 转来
-pub(crate) fn fselect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
+pub(crate) fn fselect<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
     {
         let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(r.res)) else { return false };
         // 条件是只当条件用的比较（[`flag_users`]）：跟前重发比较，`fcsel` 直接读标志；目标没有时先算成 0 / 1
@@ -194,7 +194,7 @@ pub(crate) fn fselect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm
 
 /// llvm.frem：调 C 库的 `fmod` / `fmodf`（同 llc）
 impl<'a> Select<'a> for llvm::FRemOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -210,7 +210,7 @@ impl<'a> Select<'a> for llvm::FRemOp {
 }
 
 /// 整数转浮点：`signed` 为 `sitofp`
-fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let Some(w) = E::width_of(e.rw().ssa().value(arg).ty()) else { return false };
     let Some(fw) = FpWidth::of(res) else { return false };
     let Some(a) = e.get(arg) else { return false };
@@ -229,13 +229,13 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
 }
 
 /// `llvm::SIToFPOp`（`i128`）
-fn wide_sitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
+fn wide_sitofp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
     let res = e.ir().interners().legacy_type(r.res).clone();
     wide::int_to_fp(e, op, true, r.arg, &res)
 }
 
 impl<'a> Select<'a> for llvm::SIToFPOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -249,13 +249,13 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
 }
 
 /// `llvm::UIToFPOp`（`i128`）
-fn wide_uitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
+fn wide_uitofp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
     let res = e.ir().interners().legacy_type(r.res).clone();
     wide::int_to_fp(e, op, false, r.arg, &res)
 }
 
 impl<'a> Select<'a> for llvm::UIToFPOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -269,7 +269,7 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
 }
 
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
-fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+fn fp_to_int<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let Some(w) = E::width_of(res) else { return false };
     let Some(fw) = FpWidth::of(e.rw().ssa().value(arg).ty()) else { return false };
     let Some(a) = e.get(arg) else { return false };
@@ -287,12 +287,12 @@ fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
 }
 
 /// `llvm::FPToSIOp`（`i128`）
-fn wide_fptosi<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToSIOp) -> bool {
+fn wide_fptosi<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToSIOp) -> bool {
     wide::fp_to_int(e, op, true, r.arg)
 }
 
 impl<'a> Select<'a> for llvm::FPToSIOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -306,12 +306,12 @@ impl<'a> Select<'a> for llvm::FPToSIOp {
 }
 
 /// `llvm::FPToUIOp`（`i128`）
-fn wide_fptoui<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToUIOp) -> bool {
+fn wide_fptoui<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToUIOp) -> bool {
     wide::fp_to_int(e, op, false, r.arg)
 }
 
 impl<'a> Select<'a> for llvm::FPToUIOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -325,7 +325,7 @@ impl<'a> Select<'a> for llvm::FPToUIOp {
 }
 
 /// 精度转换（`fpext` / `fptrunc`）
-fn fp_convert<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, arg: ValueId, res: &Type<'_>) -> bool {
+fn fp_convert<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, arg: ValueId, res: &Type<'_>) -> bool {
     let (Some(from), Some(to)) = (FpWidth::of(e.rw().ssa().value(arg).ty()), FpWidth::of(res)) else { return false };
     if from == to {
         return false;
@@ -337,7 +337,7 @@ fn fp_convert<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, arg: ValueId, re
 }
 
 impl<'a> Select<'a> for llvm::FPExtOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -348,7 +348,7 @@ impl<'a> Select<'a> for llvm::FPExtOp {
 }
 
 impl<'a> Select<'a> for llvm::FPTruncOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -365,13 +365,13 @@ enum Scalar {
     Fp(FpWidth),
 }
 
-fn scalar<'s, 'a: 's, E: Isel<'s, 'a>>(t: &Type<'_>) -> Option<Scalar> {
+fn scalar<'s, 'a: 's, E: ISel<'s, 'a>>(t: &Type<'_>) -> Option<Scalar> {
     FpWidth::of(t).map(Scalar::Fp).or_else(|| E::width_of(t).map(Scalar::Gp))
 }
 
 /// llvm.bitcast（标量）：同类寄存器不用指令；整数 ⇄ 浮点搬位（32 位整数取出后补符号扩展）
 impl<'a> Select<'a> for llvm::BitcastOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -395,7 +395,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 }
 
 /// llvm.mlir.constant（浮点）：浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
-pub(crate) fn fconst<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
+pub(crate) fn fconst<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
     {
         let Some(fw) = FpWidth::of(e.ir().interners().legacy_type(r.res)) else { return false };
         let Some(bits) = fw.const_bits(&r.value) else { return false };
@@ -406,7 +406,7 @@ pub(crate) fn fconst<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm:
 }
 
 /// llvm.mlir.zero / poison / undef（浮点）：取 0
-pub(crate) fn fzero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<'_>) -> bool {
+pub(crate) fn fzero<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<'_>) -> bool {
     let Some(fw) = FpWidth::of(ty) else { return false };
     let v = e.fbits(fw, 0);
     e.replace(op, &[v]);
@@ -417,7 +417,7 @@ pub(crate) fn fzero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<
 // ---- arith 的浮点（与对应的 llvm op 同一段选法；arith → 目标直接选，不经 llvm 方言）----
 
 impl<'a> Select<'a> for arith::AddF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -427,7 +427,7 @@ impl<'a> Select<'a> for arith::AddF {
 }
 
 impl<'a> Select<'a> for arith::SubF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -437,7 +437,7 @@ impl<'a> Select<'a> for arith::SubF {
 }
 
 impl<'a> Select<'a> for arith::MulF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -447,7 +447,7 @@ impl<'a> Select<'a> for arith::MulF {
 }
 
 impl<'a> Select<'a> for arith::DivF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -457,7 +457,7 @@ impl<'a> Select<'a> for arith::DivF {
 }
 
 impl<'a> Select<'a> for arith::NegF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -470,7 +470,7 @@ impl<'a> Select<'a> for arith::NegF {
 }
 
 impl<'a> Select<'a> for arith::ExtF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -480,7 +480,7 @@ impl<'a> Select<'a> for arith::ExtF {
 }
 
 impl<'a> Select<'a> for arith::TruncF {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -491,7 +491,7 @@ impl<'a> Select<'a> for arith::TruncF {
 }
 
 impl<'a> Select<'a> for arith::SIToFP {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -500,7 +500,7 @@ impl<'a> Select<'a> for arith::SIToFP {
 }
 
 impl<'a> Select<'a> for arith::UIToFP {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -509,7 +509,7 @@ impl<'a> Select<'a> for arith::UIToFP {
 }
 
 impl<'a> Select<'a> for arith::FPToSI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -518,7 +518,7 @@ impl<'a> Select<'a> for arith::FPToSI {
 }
 
 impl<'a> Select<'a> for arith::FPToUI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -527,7 +527,7 @@ impl<'a> Select<'a> for arith::FPToUI {
 }
 
 impl<'a> Select<'a> for arith::Bitcast {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -536,7 +536,7 @@ impl<'a> Select<'a> for arith::Bitcast {
 }
 
 /// arith 的浮点（四则、取负、精度转换、与整数的转换、位转换）走公共的 Select（比较、最小最大还在目标里）
-pub(crate) fn register_arith_float<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register_arith_float<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, arith::AddF>::new(target)).add(SelectRule::<T, arith::SubF>::new(target));
     t.add(SelectRule::<T, arith::MulF>::new(target)).add(SelectRule::<T, arith::DivF>::new(target)).add(SelectRule::<T, arith::NegF>::new(target));
     t.add(SelectRule::<T, arith::ExtF>::new(target)).add(SelectRule::<T, arith::TruncF>::new(target));
@@ -544,7 +544,7 @@ pub(crate) fn register_arith_float<T: IselTarget>(t: &mut RuleTable, target: T) 
     t.add(SelectRule::<T, arith::FPToSI>::new(target)).add(SelectRule::<T, arith::FPToUI>::new(target)).add(SelectRule::<T, arith::Bitcast>::new(target));
 }
 
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::FAddOp>::new(target)).add(SelectRule::<T, llvm::FSubOp>::new(target));
     t.add(SelectRule::<T, llvm::FMulOp>::new(target)).add(SelectRule::<T, llvm::FDivOp>::new(target)).add(SelectRule::<T, llvm::FRemOp>::new(target));
     t.add(SelectRule::<T, llvm::FNegOp>::new(target)).add(SelectRule::<T, llvm::FCmpOp>::new(target));

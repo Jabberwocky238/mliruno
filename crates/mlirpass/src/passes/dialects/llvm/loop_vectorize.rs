@@ -7,7 +7,7 @@
 //!   `add` / `mul` / `and` / `or` / `xor` / `umin` / `umax` / `smin` / `smax`，另一边由循环里的值算出）；
 //! - 归约另一边的算式里只能有连续读（地址 = 指针归纳变量 + 常量，读的字节数 = 每圈步长）、能向量化的整数运算、
 //!   循环外的值与常量；循环里不能有写、调用、volatile / 原子读（别的纯运算不在算式里就不管）。
-//! - 目标没有对应的向量指令（[`IselTarget::vector_op`]）就不动。
+//! - 目标没有对应的向量指令（[`ISelTarget::vector_op`]）就不动。
 //!
 //! 做法（同 LLVM 的 skeleton，不原地改原循环）：前置块后接"次数检查"块，够 `K = VF · IC` 圈就进向量循环，否则直接进
 //! 原循环；向量循环每圈做原循环 K 圈：读整向量、按道算、累加进 IC 个向量累加器；剩不够 K 圈时到"收尾"块，累加器
@@ -59,7 +59,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{gep_offset, AliasExp, AliasResult, FuncAlias, LlvmLayout, P64};
-use crate::behaviors::{IselTarget, ReduceKind, Reduction, VecOp, WidenTable};
+use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -162,7 +162,7 @@ impl Pass for LoopVectorize {
 }
 
 /// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
-fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable, exp: Exp, alias: AliasExp) {
+fn vectorize_region<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable, exp: Exp, alias: AliasExp) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -285,7 +285,7 @@ struct Plan<'w, T> {
     _t: PhantomData<fn() -> T>,
 }
 
-impl<'w, T: IselTarget> Plan<'w, T> {
+impl<'w, T: ISelTarget> Plan<'w, T> {
     #[allow(clippy::too_many_arguments)]
     fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, mode: Mode, exp: Exp, alias: AliasExp) -> Option<Self> {
         let scalar = mode == Mode::Scalar;
@@ -1766,7 +1766,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
 /// `o` 是两边都从不超过一半宽的整数同样零 / 符号扩展来的乘法，目标有对应的加宽乘（[`VecOp::MulWide`]）：
 /// 道宽两倍的向量乘法没有时也能做（`u32 as u64 * u8 as u64` 这类；扩展照常逐级取半，乘法由选指令合成 umull）。
 /// 两边都要各道不同（调用方查）：循环不变的一边会铺成宽道的向量，选指令合成不了
-fn mul_wide<T: IselTarget>(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+fn mul_wide<T: ISelTarget>(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { return false };
     let Some(w) = wv(ssa, ssa.op(o).result(0)) else { return false };
     let ext = |v: ValueId| -> Option<(bool, u32)> {
@@ -1786,7 +1786,7 @@ fn mul_wide<T: IselTarget>(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 循环里 `sext(a: n 位) * zext(b: m 位)`（结果 w 位，n ≤ w/2、m < w/2；op_sext_zext 的 `i16 as i64 * u8 as i64`）：
 /// zext 那边改成 `sext(zext(b → w/2 位))`——零扩展到 w/2 位后最高位是 0，再符号扩展与直接零扩展相同——两边都成了从不超过一半宽的
 /// 符号扩展，按有符号加宽乘向量化（[`mul_wide`]，选指令 smull）。不向量化时 instcombine 把 `sext(zext x)` 折回 `zext x`
-fn mixed_mul_to_signed<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) {
+fn mixed_mul_to_signed<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) {
     let ops: Vec<OpId> = l.body.iter().flat_map(|&b| ssa.block(cfg.blocks[b]).ops().collect::<Vec<_>>()).collect();
     for o in ops {
         let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { continue };
@@ -1816,7 +1816,7 @@ fn mixed_mul_to_signed<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg:
 /// 循环里 `zext(a: m 位) * zext(b: m' 位)`（结果 w 位）、乘积装得进 n = 2·max(m, m') 位且 n < w：乘法改在 n 位上做再零扩展
 /// （同 LLVM 循环向量化的最小位宽分析）——两边从不超过 n/2 位零扩展来，按道宽 n/2 的加宽乘向量化（umull .8h），乘积再加宽加进
 /// 累加器（uaddw）。op_bounds 的 `d[i] as u64 * d[i + 3] as u64`：原来两边各扩成 u32 再 umlal 到 u64，每 16 字节 20 条
-fn narrow_mul<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) {
+fn narrow_mul<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) {
     let ops: Vec<OpId> = l.body.iter().flat_map(|&b| ssa.block(cfg.blocks[b]).ops().collect::<Vec<_>>()).collect();
     for o in ops {
         let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { continue };

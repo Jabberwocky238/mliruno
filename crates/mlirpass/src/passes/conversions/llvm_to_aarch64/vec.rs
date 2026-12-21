@@ -22,7 +22,7 @@
 //!
 //! 动态下标、宽于 128 位的向量都不做（规则不匹配，最后报"没能转换"）。
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Const, OpId, Type, ValueId};
@@ -30,7 +30,7 @@ use mlirformat::{RShift, UImm};
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, VBytes, VReg, VRegF, VSize};
 use mlirformat::dialects::llvm::{self, FCmpPredicate, ICmpPredicate};
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
@@ -317,7 +317,7 @@ enum IBin {
     AShr,
 }
 
-fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let Some((lane, false)) = lanes(res) else { return false };
     let mut e = Emit::new(rw, op, x);
     // 移位量是各道相同的常量：立即数形式 `shl` / `ushr` / `sshr #n`（同 LLVM，不 `neg` + `ushl`）
@@ -462,11 +462,11 @@ fn ivec(e: &mut Emit<'_, '_, '_>, k: IBin, lane: u32, rn: ValueId, rm: ValueId) 
 struct VInt<T> {
     k: IBin,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VInt<T> {
-    const fn new(k: IBin, x: IselExp) -> Self {
+    const fn new(k: IBin, x: ISelExp) -> Self {
         Self { k, _t: core::marker::PhantomData, x }
     }
 }
@@ -577,7 +577,7 @@ fn single_dup_lane(e: &Emit<'_, '_, '_>, v: ValueId, op: OpId, lane: u32) -> Opt
     only.then_some((src, k, d, cast))
 }
 
-fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let Some((lane, true)) = lanes(res) else { return false };
     let mut e = Emit::new(rw, op, x);
     let (Some(rn), Some(rm)) = (e.get(lhs), e.get(rhs)) else { return false };
@@ -611,11 +611,11 @@ fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: Valu
 struct VFloat<T> {
     k: FBin,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VFloat<T> {
-    const fn new(k: FBin, x: IselExp) -> Self {
+    const fn new(k: FBin, x: ISelExp) -> Self {
         Self { k, _t: core::marker::PhantomData, x }
     }
 }
@@ -658,7 +658,7 @@ impl<'a> Rule<'a> for VFloat<llvm::FDivOp> {
 
 /// llvm.fneg（向量）
 struct VFNeg {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VFNeg {
@@ -676,7 +676,7 @@ impl<'a> Rule<'a> for VFNeg {
 
 /// llvm.icmp（向量）
 struct VICmp {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VICmp {
@@ -711,7 +711,7 @@ impl<'a> Rule<'a> for VICmp {
 
 /// llvm.fcmp（向量）：`fcmeq` / `fcmge` / `fcmgt` 无序为假，其余由它们拼
 struct VFCmp {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VFCmp {
@@ -777,7 +777,7 @@ impl<'a> Rule<'a> for VFCmp {
 
 /// llvm.select（向量）
 struct VSelect {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VSelect {
@@ -814,16 +814,16 @@ struct VMinMax<T> {
     unsigned: bool,
     max: bool,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VMinMax<T> {
-    const fn new(unsigned: bool, max: bool, x: IselExp) -> Self {
+    const fn new(unsigned: bool, max: bool, x: ISelExp) -> Self {
         Self { unsigned, max, _t: core::marker::PhantomData, x }
     }
 }
 
-fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool, max: bool, a: ValueId, b: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool, max: bool, a: ValueId, b: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let Some((lane, false)) = lanes(res) else { return false };
     if is_mask(res) {
         return false;
@@ -888,7 +888,7 @@ impl<'a> Rule<'a> for VMinMax<llvm::UMinOp> {
 
 /// llvm.intr.fmuladd（向量与标量）：可不融合，先乘后加
 struct VFMulAdd {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VFMulAdd {
@@ -928,16 +928,16 @@ enum Cvt {
 struct VCvt<T> {
     k: Cvt,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VCvt<T> {
-    const fn new(k: Cvt, x: IselExp) -> Self {
+    const fn new(k: Cvt, x: ISelExp) -> Self {
         Self { k, _t: core::marker::PhantomData, x }
     }
 }
 
-fn convert(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cvt, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn convert(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cvt, arg: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let src = rw.ty_of(arg);
     let to_float = matches!(k, Cvt::SToF | Cvt::UToF);
     // 浮点一边是整向量（道宽 `w`）；整数一边可以是道更窄的短向量（同道数），先逐级加宽 / 转换后逐级截断（同 LLVM：u32 → f64 是 ushll + ucvtf）
@@ -1015,16 +1015,16 @@ impl<'a> Rule<'a> for VCvt<llvm::FPToUIOp> {
 struct VExtMask<T> {
     zero: bool,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VExtMask<T> {
-    const fn new(zero: bool, x: IselExp) -> Self {
+    const fn new(zero: bool, x: ISelExp) -> Self {
         Self { zero, _t: core::marker::PhantomData, x }
     }
 }
 
-fn ext_mask(rw: &mut Rewriter<'_, '_>, op: OpId, zero: bool, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn ext_mask(rw: &mut Rewriter<'_, '_>, op: OpId, zero: bool, arg: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let from = rw.ty_of(arg);
     let Some((lane, false)) = lanes(res) else { return false };
     if !is_mask(from) || lanes(from) != Some((lane, false)) {
@@ -1062,7 +1062,7 @@ impl<'a> Rule<'a> for VExtMask<llvm::ZExtOp> {
 
 /// llvm.bitcast：128 位向量之间不用指令
 struct VBitcast {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VBitcast {
@@ -1083,7 +1083,7 @@ impl<'a> Rule<'a> for VBitcast {
 /// 64 位短向量的 bitcast：与 `i64` 之间 `fmov x, d` / `fmov d, x`（同 LLVM）；与别的 64 位短向量、`f64` 之间值不动
 /// （都在 d 寄存器里）
 struct VBitcastShort {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VBitcastShort {
@@ -1117,7 +1117,7 @@ impl<'a> Rule<'a> for VBitcastShort {
 /// `i128` 与 128 位向量之间的 bitcast：`i128` 是两个 x 寄存器，向量在 q 寄存器里——两半各插 / 取 64 位一道
 /// （rand chacha20 neon 的 `[u32; 4]` 按值传后成 `i128` 读、再当 `<4 x i32>` 用）
 struct VBitcastWide {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VBitcastWide {
@@ -1152,7 +1152,7 @@ impl<'a> Rule<'a> for VBitcastWide {
 
 /// llvm.mlir.constant（向量）
 struct VConstant {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VConstant {
@@ -1174,15 +1174,15 @@ impl<'a> Rule<'a> for VConstant {
 }
 
 /// llvm.mlir.zero / poison / undef（向量）：全 0
-struct VZero<T>(core::marker::PhantomData<fn() -> T>, IselExp);
+struct VZero<T>(core::marker::PhantomData<fn() -> T>, ISelExp);
 
 impl<T> VZero<T> {
-    const fn new(x: IselExp) -> Self {
+    const fn new(x: ISelExp) -> Self {
         Self(core::marker::PhantomData, x)
     }
 }
 
-fn vzero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'_>, x: IselExp) -> bool {
+fn vzero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'_>, x: ISelExp) -> bool {
     if lanes(ty).is_none() {
         return false;
     }
@@ -1221,7 +1221,7 @@ impl<'a> Rule<'a> for VZero<llvm::UndefOp> {
 
 /// llvm.extractelement（常量下标）
 struct VExtract {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VExtract {
@@ -1241,7 +1241,7 @@ impl<'a> Rule<'a> for VExtract {
 
 /// llvm.insertelement（常量下标）
 struct VInsert {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VInsert {
@@ -1336,7 +1336,7 @@ fn shuffle_mask(a: &Attribute<'_>) -> Option<Vec<Option<u32>>> {
 
 /// llvm.shufflevector（两个源与结果是同一种 128 位向量）：各源 `tbl` 一次，取另一个源的字节用越界下标（取 0），再相或
 struct VShuffle {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VShuffle {
@@ -1410,7 +1410,7 @@ impl<'a> Rule<'a> for VShuffle {
 /// `<4 x i32>` 取偶 / 奇数道 → `uzp1` / `uzp2`；`<2 x i64>` 的 `[1, 2]`（或两源相同时的 `[1, 0]`）→ `ext #8`；
 /// 结果放在 q 低半的 `[2, 3, ..]`（`vget_high`）→ `ext #8`
 struct VShuffleSpecial {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VShuffleSpecial {
@@ -1557,7 +1557,7 @@ fn ins_lane(e: &mut Emit<'_, '_, '_>, w: u32, acc: ValueId, rn: ValueId, i: u32,
 /// 同 LLVM 的 AArch64 洗牌降级（先认单指令形状，再认 `ins` 补道，最后 `tbl`）；结构体字段的整块读（几个字段交错）
 /// 就是这样拆
 struct VShuffleIns {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VShuffleIns {
@@ -1648,11 +1648,11 @@ impl<'a> Rule<'a> for VShuffleIns {
 struct VWidenHalf<T> {
     signed: bool,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VWidenHalf<T> {
-    const fn new(signed: bool, x: IselExp) -> Self {
+    const fn new(signed: bool, x: ISelExp) -> Self {
         Self { signed, _t: core::marker::PhantomData, x }
     }
 }
@@ -1676,7 +1676,7 @@ fn loaded(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
         .is_some_and(|c| c.inputs.iter().any(|&x| ssa.value(x).defining::<llvm::LoadOp>().is_some()))
 }
 
-fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let Some((r, false)) = lanes(res) else { return false };
     if is_mask(res) {
         return false;
@@ -2031,7 +2031,7 @@ fn widen_lanes(t: &Type<'_>) -> bool {
 /// 整数向量的 `mul`，两个操作数是同一半、同道宽、同符号的加宽值：`umull{2}` / `smull{2}`（同 LLVM 的
 /// `AArch64ISD::UMULL` / `SMULL`）
 struct VMulWiden {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VMulWiden {
@@ -2056,7 +2056,7 @@ impl<'a> Rule<'a> for VMulWiden {
 /// 整数向量的 `add`：一边是加宽乘的积 → `umlal{2}` / `smlal{2}`；否则一边是加宽值 → `uaddw{2}` / `saddw{2}`
 /// （单独的乘积 / 加宽那条没人用就删了）
 struct VMulAddWiden {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VMulAddWiden {
@@ -2111,7 +2111,7 @@ enum Red {
 /// 向量归约（循环向量化的收尾，只在出循环时做一次）：两两折半——`ext #k` 把高 k 字节挪到低处与自身合并，
 /// k 从 8 字节减半到一道宽，最后取第 0 道（同 LLVM 对没有 `addv` 一类指令的道宽的展开）。
 /// `i1` 向量只做与 / 或 / 异或（各道全 0 / 全 1，结果取最低位）
-fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId, x: IselExp) -> bool {
+fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId, x: ISelExp) -> bool {
     let ty = rw.ty_of(v);
     let Some((lane, false)) = lanes(ty) else { return false };
     let mask = is_mask(ty);
@@ -2138,11 +2138,11 @@ fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId, x: IselExp) -
 struct VReduce<T> {
     k: Red,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VReduce<T> {
-    const fn new(k: Red, x: IselExp) -> Self {
+    const fn new(k: Red, x: ISelExp) -> Self {
         Self { k, _t: core::marker::PhantomData, x }
     }
 }
@@ -2288,7 +2288,7 @@ fn int_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
 }
 
 /// `zext` / `sext`（道数不变、道加宽，源是短向量）：逐级 `ushll` / `sshll`
-fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
+fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>, x: ISelExp) -> bool {
     let from = rw.ty_of(arg);
     let (Some((l, n)), Some((r, m))) = (short_lanes(from), int_lanes(res)) else { return false };
     if n != m || r <= l {
@@ -2305,11 +2305,11 @@ fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, re
 struct VExtShort<T> {
     signed: bool,
     _t: core::marker::PhantomData<fn() -> T>,
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<T> VExtShort<T> {
-    const fn new(signed: bool, x: IselExp) -> Self {
+    const fn new(signed: bool, x: ISelExp) -> Self {
         Self { signed, _t: core::marker::PhantomData, x }
     }
 }
@@ -2334,7 +2334,7 @@ impl<'a> Rule<'a> for VExtShort<llvm::SExtOp> {
 
 /// `trunc`（道数不变、道变窄，结果是短向量）：逐级 `xtn`
 struct VTruncShort {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VTruncShort {
@@ -2356,7 +2356,7 @@ impl<'a> Rule<'a> for VTruncShort {
 
 /// 向量 `bswap`（整向量或 64 位短向量，道宽 16 / 32 / 64）：`rev16` / `rev32` / `rev64`（同 LLVM）
 struct VByteSwap {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VByteSwap {
@@ -2381,7 +2381,7 @@ impl<'a> Rule<'a> for VByteSwap {
 /// 两个 64 位短向量拼成一个 128 位向量（`shufflevector a, b, [0, 1, …, 2n-1]`，道宽、整数 / 浮点不限）：
 /// `zip1 v.2d, a, b`（两个源的低 64 位依次放进结果，同 LLVM 的 `mov v.d[1], b.d[0]`，一条）
 struct VConcat {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VConcat {
@@ -2409,7 +2409,7 @@ impl<'a> Rule<'a> for VConcat {
 /// 不限）：短向量放在 q 寄存器的低 64 位，所以从字节 0 起就是源本身，否则 `ext` 把那段挪到低位（两个源拼起来的第 `s`
 /// 道起；落在 b 里时 `ext b, b`）。`vget_low` / `vget_high` 和循环向量化取一半都是这样（同 LLVM 的 `ext #8` / 直接用 d）
 struct VShuffleHalf {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VShuffleHalf {
@@ -2454,7 +2454,7 @@ impl<'a> Rule<'a> for VShuffleHalf {
 
 /// `fpext <2 x f32> → <2 x f64>`（源是短向量）：`fcvtl`
 struct VFpExt {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VFpExt {
@@ -2476,7 +2476,7 @@ impl<'a> Rule<'a> for VFpExt {
 
 /// `fptrunc <2 x f64> → <2 x f32>`（结果是短向量）：`fcvtn`
 struct VFpTrunc {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for VFpTrunc {
@@ -2496,7 +2496,7 @@ impl<'a> Rule<'a> for VFpTrunc {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: IselExp) {
+pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
     t.add(VExtShort::<llvm::ZExtOp>::new(false, x)).add(VExtShort::<llvm::SExtOp>::new(true, x)).add(VTruncShort { x });
     t.add(VFpExt { x }).add(VFpTrunc { x }).add(VByteSwap { x }).add(VConcat { x }).add(VShuffleHalf { x });
     t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add), x))

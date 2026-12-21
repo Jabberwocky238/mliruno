@@ -1,12 +1,12 @@
 //! 选指令行为 `Select`（SPEC 12.17.4-1′，用户 2026-12-14 定）：选指令是机器方言上的变换，按源 op 实现一次、对目标泛型。
 //!
-//! - [`Select`]：源 op（`llvm.add`、以后 `arith.addi` …）实现 `select`，拿目标的发射器（[`Isel`] 的实现）发指令；
+//! - [`Select`]：源 op（`llvm.add`、以后 `arith.addi` …）实现 `select`，拿目标的发射器（[`ISel`] 的实现）发指令；
 //!   与目标无关的展开（整数运算的约定、比较与分支 / 选择的融合 …）都写在这里一次；
-//! - [`Isel`] / [`FIsel`]：目标的机器原语（取值、常量、整数 / 浮点运算、比较与条件码、条件选择、访存、调用），
-//!   实现放在各目标目录（`llvm_to_x86` / `llvm_to_aarch64` 的 `Emit`）；[`IselTarget`] 是目标的标记类型；
+//! - [`ISel`] / [`FISel`]：目标的机器原语（取值、常量、整数 / 浮点运算、比较与条件码、条件选择、访存、调用），
+//!   实现放在各目标目录（`llvm_to_x86` / `llvm_to_aarch64` 的 `Emit`）；[`ISelTarget`] 是目标的标记类型；
 //! - [`SelectRule`]：把实现了 `Select` 的 op 登进规则表（静态的类型列表，见各 `register`）。
 //!
-//! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
+//! 标志位约定：读标志的 [`ISel::select`] / [`ISel::setcc`] 紧跟在产生它的 [`ISel::cmp`] / [`ISel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共的展开按这个次序写。
 
 mod asm;
@@ -43,16 +43,16 @@ pub(crate) use int::{fused_into_branch, icmp, register as register_int, register
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, t: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, t: &mut E) -> bool
     where
         'a: 's;
 }
 
 /// 把源 op `O` 的 [`Select`] 登成目标 `T` 的一条规则
-/// 选指令的试验开关（MLIRUNO_EXP_*，验证中，默认都关）：建 pass 时读一次（[`IselExp::read`]），存进目标值与发射器，
-/// 选指令时不再逐 op 读环境变量。都是 aarch64 的试验：riscv / x86 用 [`Isel::exp`] 的缺省（全关）
+/// 选指令的试验开关（MLIRUNO_EXP_*，验证中，默认都关）：建 pass 时读一次（[`ISelExp::read`]），存进目标值与发射器，
+/// 选指令时不再逐 op 读环境变量。都是 aarch64 的试验：riscv / x86 用 [`ISel::exp`] 的缺省（全关）
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct IselExp {
+pub(crate) struct ISelExp {
     pub(crate) brbit: bool,
     pub(crate) cbz: bool,
     pub(crate) tbzbit: bool,
@@ -68,7 +68,7 @@ pub(crate) struct IselExp {
     pub(crate) frameoff: bool,
 }
 
-impl IselExp {
+impl ISelExp {
     pub(crate) fn read() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
         Self {
@@ -90,7 +90,7 @@ impl IselExp {
 }
 
 /// 整数原语的形式（选指令各目标共用的类型标记）：[`Full`]（目标的自然宽度）或 [`Word`]（32 位视图：aarch64 的 W 寄存器，
-/// RV64 的 `*w`，结果符号扩展），由 [`Isel::w32`] 借出。目标自己的差异（结果寄存器、零寄存器等）挂在目标的 trait 上
+/// RV64 的 `*w`，结果符号扩展），由 [`ISel::w32`] 借出。目标自己的差异（结果寄存器、零寄存器等）挂在目标的 trait 上
 pub(crate) trait IntForm {
     /// 32 位视图
     const W32: bool;
@@ -122,7 +122,7 @@ impl<T, O> SelectRule<T, O> {
     }
 }
 
-impl<'a, T: IselTarget, O: Select<'a> + mlircontext::Op<'a>> Rule<'a> for SelectRule<T, O> {
+impl<'a, T: ISelTarget, O: Select<'a> + mlircontext::Op<'a>> Rule<'a> for SelectRule<T, O> {
     type Root = O;
 
     fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -154,7 +154,7 @@ pub enum ReduceKind {
     UMin,
 }
 
-/// 循环向量化问目标"这个道宽的整向量（[`IselTarget::VECTOR_BITS`] 位）运算选得出来、且值得做吗"的 op（SPEC 12.20）
+/// 循环向量化问目标"这个道宽的整向量（[`ISelTarget::VECTOR_BITS`] 位）运算选得出来、且值得做吗"的 op（SPEC 12.20）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VecOp {
     /// 整向量读 / 写（寻址形式不限）
@@ -219,7 +219,7 @@ pub enum VecOp {
 }
 
 /// 选指令的目标：标记类型
-pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
+pub(crate) trait ISelTarget: Copy + Send + Sync + 'static {
     /// 向量寄存器的位宽；0 是不做向量（循环向量化不动）
     const VECTOR_BITS: u32;
     /// 向量寄存器个数（循环向量化按它收交错次数；aarch64 v0–v31）
@@ -229,7 +229,7 @@ pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool;
 
     /// 发射器：在某个 op 之前生成目标指令
-    type E<'r, 's, 'a>: Isel<'s, 'a>
+    type E<'r, 's, 'a>: ISel<'s, 'a>
     where
         's: 'r,
         'a: 's;
@@ -244,11 +244,11 @@ pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
 
 /// 比 XLEN 窄的整数在寄存器里高位的约定：目标差异写在各自的实现里
 pub trait HighBits {
-    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::w32`]），
+    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`ISel::w32`]），
     /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；否则是"按符号扩展存放"的约定
     const ANYEXT: bool;
     /// 有 32 位形式、且结果自带符号扩展（riscv RV64 的 `addw` / `mulw` / `sllw` / `divw` …，读源的低 32 位）：
-    /// `i32` 的运算用它（[`Isel::w32`]），不用补扩展、无符号的也不用先零扩展
+    /// `i32` 的运算用它（[`ISel::w32`]），不用补扩展、无符号的也不用先零扩展
     const W32_SEXT: bool;
 
     /// `w` 位的值高位不定义（2..=32 位）
@@ -286,8 +286,8 @@ impl HighBits for SignExtW {
     const W32_SEXT: bool = true;
 }
 
-/// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
-pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
+/// 发射器：目标的基本指令（浮点的在 [`FISel`]）
+pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     /// 通用寄存器的位宽（riscv 的 RV32 为 32）：比它窄的整数按约定扩展，两倍宽的拆成一对（见 `wide.rs`）
     const XLEN: u32 = 64;
     /// 比 XLEN 窄的整数在寄存器里高位的约定（[`AnyExt`] / [`SignExt`] / [`SignExtW`]）
@@ -300,9 +300,9 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 相等 / 不等 / 无符号小于 的条件码
     const EQ: u8;
     const NE: u8;
-    /// 试验开关（[`IselExp`]）
-    fn exp(&self) -> IselExp {
-        IselExp::default()
+    /// 试验开关（[`ISelExp`]）
+    fn exp(&self) -> ISelExp {
+        ISelExp::default()
     }
     const LO: u8;
 
@@ -317,7 +317,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn jump(&mut self, dest: Dest, fall: bool, at: At);
     /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
     fn cond_jump(&mut self, test: Test<Self::Flags>, negate: bool, dest: Dest, fall: Dest, at: At);
-    /// 有跳转表分派（[`Isel::jump_table`]）：稠密的 `switch` 查表跳，不按值二分
+    /// 有跳转表分派（[`ISel::jump_table`]）：稠密的 `switch` 查表跳，不按值二分
     const JUMP_TABLE: bool = false;
     /// 在 `at` 处按下标 `index`（已零扩展、已和表长比过）跳到 `targets[index]`（各项不带块参数）
     /// 已转换的值 `v` 已知落在 `[0, 返回值]` 里（低位掩码的 `and`、零扩展等）；不知道为 `None`
@@ -343,7 +343,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
 
     /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
     fn width_of(t: &Type<'_>) -> Option<u32>;
-    /// 值 `v` 的 [`Isel::width_of`]
+    /// 值 `v` 的 [`ISel::width_of`]
     fn value_width(&self, v: ValueId) -> Option<u32> {
         Self::width_of(self.ir().value(v).ty())
     }
@@ -359,7 +359,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// `v` 是整数常量时的值
     fn const_wide(&self, v: ValueId) -> Option<i128>;
     /// `v` 是整数常量（`llvm.mlir.constant`）时按其位宽规范化后的值：先按 64 位读（负数、超出 i64 的无符号写法都按
-    /// 2^64 回绕），再按 [`Isel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
+    /// 2^64 回绕），再按 [`ISel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
     fn const_int(&self, v: ValueId) -> Option<i64> {
         let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
         let w = Self::width_of(self.ir().interners().legacy_type(c.res))?;
@@ -422,22 +422,22 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
     /// 32 位视图：经它出的整数原语（加减乘、按位、移位、除余、比较、条件选择、常量）用 32 位形式
     /// （aarch64 的 W 寄存器，写入清高 32 位；riscv RV64 的 `*w`）。没有 32 位形式的目标借出同样的发射器
-    type W32<'e>: Isel<'s, 'a, Flags = Self::Flags>
+    type W32<'e>: ISel<'s, 'a, Flags = Self::Flags>
     where
         Self: 'e;
-    /// 借出 [`Isel::W32`] 视图
+    /// 借出 [`ISel::W32`] 视图
     fn w32(&mut self) -> Self::W32<'_>;
-    /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
+    /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`ISel::mul_u32`]
     const MUL_U32: bool = false;
     /// 目标有按一位跳转（aarch64 `tbz` / `tbnz`）：只给条件跳转用的单个位测试出 [`Test::Bit`]
     const BIT_TEST: bool = false;
-    /// 目标有零寄存器、`sub` 的 Rn 是它时就是取负（aarch64 `neg`），[`Isel::zero`] 不改标志：`0 - y` 直接 [`Isel::sub`]
+    /// 目标有零寄存器、`sub` 的 Rn 是它时就是取负（aarch64 `neg`），[`ISel::zero`] 不改标志：`0 - y` 直接 [`ISel::sub`]
     const ZERO_REG_SUB: bool = false;
-    /// 比较的立即数还能是"12 位左移 12"（aarch64 `cmp x, #k, lsl #12`）：这种常量也交给 [`Isel::cmp_imm`]
+    /// 比较的立即数还能是"12 位左移 12"（aarch64 `cmp x, #k, lsl #12`）：这种常量也交给 [`ISel::cmp_imm`]
     const CMP_LSL12: bool = false;
-    /// 有一条指令的与非 `a & ~b`（aarch64 `bic`；同 LLVM TargetLowering::hasAndNot）：掩码合并按 [`Isel::and_not`] 展开
+    /// 有一条指令的与非 `a & ~b`（aarch64 `bic`；同 LLVM TargetLowering::hasAndNot）：掩码合并按 [`ISel::and_not`] 展开
     const HAS_AND_NOT: bool = false;
-    /// `a & ~b` 一条指令；[`Isel::HAS_AND_NOT`] 为假时不会被调到
+    /// `a & ~b` 一条指令；[`ISel::HAS_AND_NOT`] 为假时不会被调到
     fn and_not(&mut self, a: ValueId, _b: ValueId) -> ValueId {
         a
     }
@@ -445,7 +445,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn single_bit(&self, _x: ValueId) -> Option<(ValueId, u8)> {
         None
     }
-    /// 目标有条件比较（aarch64 `ccmp`）：条件是比较的与 / 或时连成一串，见 [`Isel::ccmp`]
+    /// 目标有条件比较（aarch64 `ccmp`）：条件是比较的与 / 或时连成一串，见 [`ISel::ccmp`]
     const CCMP: bool = false;
     /// 条件比较：前面的标志 `flags` 满足条件码 `pcond` 时按 `a` 与 `b`（常量或寄存器，`wide` 时 64 位）比较，否则标志取成
     /// 让条件码 `cond` 为 `want` 的值
@@ -453,7 +453,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
         None
     }
     /// 已转换的寄存器值 `x` 是 32 位零扩展来的（aarch64 `ubfm x, #0, #31`、`ldr w` 一类）时，`umull` 能直接读的源；
-    /// 见 [`Isel::mul_u32`]
+    /// 见 [`ISel::mul_u32`]
     fn u32_src(&self, _x: ValueId) -> Option<ValueId> {
         None
     }
@@ -554,7 +554,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 指针 `p`（已转换）处读写 `k` 的地址（能折的基址加法折进寻址方式）；`addr_imm` 是 `p + off`
     fn addr(&mut self, p: ValueId, k: Self::MemKind) -> Self::Addr;
     fn addr_imm(&mut self, p: ValueId, off: i32) -> Self::Addr;
-    /// 读 `k`（`sext` 见 [`Isel::load_sext_only`]）/ 写 `v`
+    /// 读 `k`（`sext` 见 [`ISel::load_sext_only`]）/ 写 `v`
     fn load(&mut self, k: Self::MemKind, a: &Self::Addr, sext: bool) -> ValueId;
     fn store(&mut self, k: Self::MemKind, a: &Self::Addr, v: ValueId);
     /// 全局符号 `name` 的地址（aarch64 `adrp` + `add :lo12:`、riscv `lla`、x86 `lea [rip + sym]`）
@@ -567,7 +567,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn atomic_fence(&mut self, o: AtomicOrdering);
     /// 目标做得了的 `atomicrmw` 运算
     fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool;
-    /// `atomicrmw` / `cmpxchg` 整条（目标原语；`cmpxchg` 的结果由目标交付，aarch64 / x86 用 [`Isel::deliver_cmpxchg`]）
+    /// `atomicrmw` / `cmpxchg` 整条（目标原语；`cmpxchg` 的结果由目标交付，aarch64 / x86 用 [`ISel::deliver_cmpxchg`]）
     fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool;
     fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool;
     /// `cmpxchg` 的结果只给 `extractvalue` 用时，这些使用者
@@ -596,7 +596,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
 }
 
 /// 寄存器宽 `E::XLEN` 两倍的整数（64 位目标的 `i128`、RV32 的 `i64`）：拆成一对放（见 `wide.rs`）
-pub(crate) fn wide_of<'s, 'a: 's, E: Isel<'s, 'a>>(t: &Type<'_>) -> bool {
+pub(crate) fn wide_of<'s, 'a: 's, E: ISel<'s, 'a>>(t: &Type<'_>) -> bool {
     matches!(t, Type::Integer { width, .. } if *width == 2 * E::XLEN)
 }
 
@@ -620,9 +620,9 @@ pub(crate) struct FCond {
 }
 
 /// 发射器的浮点基本指令；`fw` 是浮点道宽（[`FpWidth`]）
-pub(crate) trait FIsel<'s, 'a> {
+pub(crate) trait FISel<'s, 'a> {
     /// 比较的结果：有标志寄存器的目标（x86、aarch64）是标志值；没有的（riscv）是还没定成指令的比较，
-    /// 等 [`Isel::setcc`] / [`Isel::select`] / [`Isel::cond_jump`] 用时再按条件选指令
+    /// 等 [`ISel::setcc`] / [`ISel::select`] / [`ISel::cond_jump`] 用时再按条件选指令
     type Flags: Copy;
     /// `fcmp` 谓词的条件；`false` / `true` 为 `None`
     fn fcond(p: FCmpPredicate) -> Option<FCond>;
@@ -655,14 +655,14 @@ pub(crate) trait FIsel<'s, 'a> {
 pub(crate) enum Test<F> {
     Flags(F, u8),
     Nonzero(ValueId),
-    /// 值的第 `k` 位为 1（只在 [`Isel::BIT_TEST`] 为真的目标上出现：aarch64 `tbnz` / 取反 `tbz`）
+    /// 值的第 `k` 位为 1（只在 [`ISel::BIT_TEST`] 为真的目标上出现：aarch64 `tbnz` / 取反 `tbz`）
     Bit(ValueId, u8),
 }
 
 /// 跳转目标与块参数
 pub(crate) type Dest = (BlockId, Vec<ValueId>);
 
-/// 交给 [`Isel::funnel`] 的一次漏斗移位
+/// 交给 [`ISel::funnel`] 的一次漏斗移位
 pub(crate) struct Funnel {
     /// 位宽（8 / 16 / 32 / 64）
     pub w: u32,

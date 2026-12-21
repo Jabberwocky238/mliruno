@@ -10,14 +10,14 @@
 //!   （`add` 没别的使用者时随后被删掉）。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::Ty;
 use super::emit::{Class, Emit, XV, is_mask};
@@ -214,7 +214,7 @@ pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
 /// `llvm.intr.threadlocal.address(addressof @x)`：TLS 的 Local Exec 模型（可执行文件里定义的线程局部量）：
 /// `mrs xd, TPIDR_EL0; add xd, xd, :tprel_hi12:x, lsl #12; add xd, xd, :tprel_lo12_nc:x`
 struct ThreadlocalAddress {
-    x: IselExp,
+    x: ISelExp,
 }
 
 /// `TPIDR_EL0` 的系统寄存器编号（op0:op1:CRn:CRm:op2 = 3:3:13:0:2）
@@ -242,7 +242,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
 }
 
 /// 登记本文件的规则
-/// 读写地址（[`Isel::addr`]）：寄存器偏移 `[rn, rm{, ext #s}]`（只给整数）或基址 + 立即数
+/// 读写地址（[`ISel::addr`]）：寄存器偏移 `[rn, rm{, ext #s}]`（只给整数）或基址 + 立即数
 #[derive(Clone)]
 pub(crate) enum MemAddr {
     Reg(ValueId, ValueId, bool, u8),
@@ -344,7 +344,7 @@ pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, loa
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: IselExp) {
+pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
     t.add(ThreadlocalAddress { x });
 }
 
@@ -352,7 +352,7 @@ pub(super) fn register(t: &mut RuleTable, x: IselExp) {
 /// 按对齐向下排），结果是 `sub rd, sp_in, #偏移`（大偏移先减多再加回，第一条的偏移即最深处）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成帧指针。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, x: IselExp) {
+pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, x: ISelExp) {
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();

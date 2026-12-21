@@ -2,7 +2,7 @@
 //!
 //! 值的约定：一律 64 位运算，`i8` / `i16` / `i32` 回绕的运算（加、减、乘、左移）后补一次符号扩展，
 //! 无符号的除法、余数、右移先零扩展；`i1` 的加减即异或、乘即与。右边是常量且放得进目标的立即数时用立即数形式
-//! （[`Isel::imm_arith`] / [`Isel::imm_logic`]）。除法、余数由目标给（[`Isel::divrem`]）。
+//! （[`ISel::imm_arith`] / [`ISel::imm_logic`]）。除法、余数由目标给（[`ISel::divrem`]）。
 
 use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -11,23 +11,23 @@ use mlirformat::dialects::{arith, index};
 use super::cmp::{IntCmp, IntCompare, choice, cond_branch_condition, int_compare};
 use super::wide;
 use super::float::{fcmp_flags, fcmp_single, fconst, fselect, fzero, FpWidth};
-use super::{HighBits, Isel, IselTarget, Select, SelectRule, wide_of};
+use super::{HighBits, ISel, ISelTarget, Select, SelectRule, wide_of};
 use crate::{Rewriter, RuleTable};
 
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
 /// 同 LLVM 的 `madd` / `msub`）
-/// `i64` 乘法 `mul` 能用 [`Isel::mul_u32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
+/// `i64` 乘法 `mul` 能用 [`ISel::mul_u32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
 /// 且至少一边是 `zext`。只认源恰为 32 位的：更窄的源按约定是符号扩展的，低 32 位不等于零扩展的值
 /// `umull` 的一边：还没转换的 `zext i32`（llvm 的源，只被这次乘法用时连 zext 一起删），或已经转换成 32 位零扩展的
-/// 寄存器值（[`Isel::u32_src`]：转换会立即改接使用者，先转换了的 zext 按 llvm op 认不出）
+/// 寄存器值（[`ISel::u32_src`]：转换会立即改接使用者，先转换了的 zext 按 llvm op 认不出）
 #[derive(Clone, Copy)]
 enum U32Src {
     Llvm(ValueId, Option<OpId>),
     Reg(ValueId),
 }
 
-fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U32Src; 2]> {
+fn mul_u32_parts<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U32Src; 2]> {
     if !E::MUL_U32 {
         return None;
     }
@@ -74,7 +74,7 @@ fn bool_const(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<bool> {
 }
 
 /// 条件链的节点 `v`：`i1` 的 `and` / `or`，或者 Rust 短路的 `select x, y, false` / `select x, true, y`：（是与, 两边）
-fn logic_of<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ssa = rw.ssa();
     let d = ssa.value(v).defining_op()?;
     let o = ssa.op(d);
@@ -99,7 +99,7 @@ fn logic_of<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> O
 /// `ldrb` / `ldrh` 已零扩展）、右边是常量——零扩展后按 32 位比与按位宽比结果相同（同 LLVM 对 `ldrb` 出的字节
 /// `cmp w8, #34; ccmp w8, w9, …`；deflate compress_inner 的"读出的字节 与 64 位条件"之与原来进不了链、也拆不了，退成
 /// cset + and + cbz）
-fn chain_leaf<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
+fn chain_leaf<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
     use ICmpPredicate as P;
     let ssa = rw.ssa();
     if ssa.value(v).uses().len() != 1 {
@@ -118,7 +118,7 @@ fn chain_leaf<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) ->
 }
 
 /// `v` 是条件链（节点只给上一层用，每层至少一边是叶子，最多 `depth` 层）：要几条条件比较
-fn chain_len<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
+fn chain_len<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
     let (_, x, y) = logic_of::<E>(rw, v)?;
     let leaf = |u: ValueId| chain_leaf::<E>(rw, u).is_some();
     let t = if leaf(y) { x } else if leaf(x) { y } else { return None };
@@ -133,7 +133,7 @@ fn chain_len<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, dep
 
 /// `v` 是只给 `cond_br` 当条件的条件链的根（同 LLVM AArch64 的 conjunction tree：`cmp` + `ccmp` 链直接给标志，中间的
 /// `i1` 不物化）
-pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+pub(crate) fn chain_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     if !E::CCMP {
         return false;
     }
@@ -145,7 +145,7 @@ pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
 
 /// `v` 是读出的值（经至多 4 层 zext / sext / trunc）：还没选的 `llvm.load`，或已经选成目标指令的读——选指令自上而下，读
 /// 多半在比较之前就选了（`ldrb` / `lbu` / `movzx`……），按方言声明的访存事实认，非空且只读不写的就是读
-fn from_read<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let ssa = rw.ssa();
     let mut w = v;
     for _ in 0..4 {
@@ -182,7 +182,7 @@ fn from_read<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> 
 /// 当条件，是两个整数比较的与 / 或（比较各只用这一次），且 LLVM 会拆——两个比较都比读出来的值（经 zext / sext / trunc 到
 /// `load`：合成一条跳转要把读出的值留在寄存器里一直到那条跳转），或两个都能单独成 `cbz` / `cbnz` / `tbz` / `tbnz`
 /// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或照旧走 [`chain_root`]（cmp + ccmp）
-pub(crate) fn split_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ssa = rw.ssa();
     let [u] = ssa.value(v).uses() else { return None };
     if cond_branch_condition(ssa, u.op) != Some(v) || ssa.op(u.op).operands().iter().filter(|&&x| x == v).count() != 1 {
@@ -212,7 +212,7 @@ pub(crate) fn split_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
 }
 
 /// `op`（比较或链节点）在某条条件链里：留给链根的 `cond_br`
-fn in_chain<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+fn in_chain<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     let ssa = rw.ssa();
     let &[mut v] = ssa.op(op).results() else { return false };
     for _ in 0..4 {
@@ -232,7 +232,7 @@ fn in_chain<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> boo
 
 /// 条件链出指令：第一个叶子 `cmp`，之后每个叶子一条 `ccmp`（与：前面成立才比，不成立时让它不成立；或：前面不成立才比，
 /// 成立时让它成立）；给（标志, 条件码）
-pub(crate) fn emit_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) -> Option<(E::Flags, u8)> {
+pub(crate) fn emit_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, v: ValueId) -> Option<(E::Flags, u8)> {
     if let Some(c) = chain_leaf::<E>(e.rw(), v) {
         return icmp(e, &c);
     }
@@ -258,7 +258,7 @@ pub(crate) fn emit_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) -> 
 }
 
 /// 条件链出完指令后删掉（节点、叶子都没人用了）
-pub(crate) fn erase_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) {
+pub(crate) fn erase_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, v: ValueId) {
     // 同一个叶子可能在链里出现两次（多处使用的叶子，[`chain_leaf`]）：第一次走到时已经删了
     if !e.rw().ssa().value(v).exists() {
         return;
@@ -354,19 +354,19 @@ pub(super) trait IntBinary<'a>: mlircontext::Op<'a> {
 
     fn operands(&self) -> (ValueId, ValueId);
     /// 寄存器形式的一条指令（64 位）
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId;
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId;
     /// `i1`（0 / 1）的运算
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId;
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId;
     /// 右边是常量 `c` 时的立即数形式（`w` 位；`ext`：回绕后要补符号扩展）；放不进立即数为 `None`
-    fn imm<'s, E: Isel<'s, 'a>>(_: &mut E, _: ValueId, _: i64, _: u32, _: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(_: &mut E, _: ValueId, _: i64, _: u32, _: bool) -> Option<ValueId> {
         None
     }
     /// `i128`（拆成两半，见 `wide.rs`）；结果不是 `i128` 时返回 `false`、不改 IR
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's;
     /// 只属于这个 op 的合成（`w` 位，`loose`：高位不定义的约定下不补符号扩展）：`Some(结果)` 时不走通用展开
-    fn fuse<'s, E: Isel<'s, 'a>>(&self, _: &mut E, _: OpId, _: u32, _: bool) -> Option<bool>
+    fn fuse<'s, E: ISel<'s, 'a>>(&self, _: &mut E, _: OpId, _: u32, _: bool) -> Option<bool>
     where
         'a: 's,
     {
@@ -375,8 +375,8 @@ pub(super) trait IntBinary<'a>: mlircontext::Op<'a> {
 }
 
 /// 比较 `w` 位的 `lhs`、`rhs`（转换前的值；右边是放得进立即数的常量时用立即数），返回标志。高位不定义的约定下
-/// 32 位用 32 位比较，更窄的目标有窄比较时直接比（[`Isel::cmp_narrow`]），否则先两边符号扩展（有符号、无符号的次序都保持）再比
-pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<E::Flags> {
+/// 32 位用 32 位比较，更窄的目标有窄比较时直接比（[`ISel::cmp_narrow`]），否则先两边符号扩展（有符号、无符号的次序都保持）再比
+pub(crate) fn cmp_int<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<E::Flags> {
     let ax = E::HighBits::anyext(w);
     let a = e.get(lhs)?;
     if ax && w < 32 {
@@ -391,7 +391,7 @@ pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
     let ldrs = e.exp().ldrs;
     let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
-    // 移位的 12 位立即数（见 [`Isel::CMP_LSL12`]；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
+    // 移位的 12 位立即数（见 [`ISel::CMP_LSL12`]；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
     let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096;
     let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k) || lsl12(k)) {
         Some(k) => Ok(k),
@@ -410,7 +410,7 @@ pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
 }
 
 /// `ext` 时把 `r` 按 `w` 位补符号扩展
-fn ext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: ValueId, w: u32, ext: bool) -> ValueId {
+fn ext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: ValueId, w: u32, ext: bool) -> ValueId {
     if ext { e.sext(r, w) } else { r }
 }
 
@@ -421,7 +421,7 @@ fn shamt(c: i64, w: u32) -> Option<u8> {
 
 /// 整数二元运算的 [`Select`]：`i128` → 合成 → `i1` / 立即数 / 寄存器形式
 impl<'a, O: IntBinary<'a>> Select<'a> for O {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -476,12 +476,12 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
 }
 
 /// `w` 位（2..=64）整数的运算：立即数形式，否则按约定零扩展操作数、寄存器形式、补符号扩展
-fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
+fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: ISel<'s, 'a>>(e: &mut E, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
     let small = w < E::XLEN;
     let ax = E::HighBits::anyext(w);
     let ws = E::HighBits::w32_sext(w);
     let extend = small && !loose && !ax && !ws;
-    // 高位不定义的约定：比 32 位窄的先按需扩展（立即数形式也用扩展后的），再用 32 位形式（[`Isel::w32`]）
+    // 高位不定义的约定：比 32 位窄的先按需扩展（立即数形式也用扩展后的），再用 32 位形式（[`ISel::w32`]）
     let narrow = ax && w < 32;
     let a = if narrow { pre_ext(e, a, w, O::ZEXT_LHS, O::SEXT_LHS) } else { a };
     let w32 = ax || ws;
@@ -500,7 +500,7 @@ fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: V
 }
 
 /// 高位不定义的约定下比 32 位窄的操作数按 `z`（零扩展）/ `s`（符号扩展）先扩展到 `w` 位以上
-fn pre_ext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, v: ValueId, w: u32, z: bool, s: bool) -> ValueId {
+fn pre_ext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, v: ValueId, w: u32, z: bool, s: bool) -> ValueId {
     match (z, s) {
         (true, _) => e.zext(v, w),
         (_, true) => e.sext(v, w),
@@ -518,7 +518,7 @@ enum MulAcc {
 }
 
 impl MulAcc {
-    fn emit<'s, 'a, E: Isel<'s, 'a>>(self, e: &mut E, x: ValueId, y: ValueId, c: ValueId) -> ValueId {
+    fn emit<'s, 'a, E: ISel<'s, 'a>>(self, e: &mut E, x: ValueId, y: ValueId, c: ValueId) -> ValueId {
         match self {
             Self::Add => e.mul_add(x, y, c),
             Self::Sub => e.mul_sub(x, y, c),
@@ -527,7 +527,7 @@ impl MulAcc {
 }
 
 /// 加 / 减的乘加合成：`cand` 里第一个"只被这次加减用、同块"的乘法 `x * y` 与另一边 `c` 合成一条 `acc(x, y, c)`
-fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
+fn mul_acc<'s, 'a: 's, E: ISel<'s, 'a>>(
     e: &mut E,
     op: OpId,
     (lhs, rhs): (ValueId, ValueId),
@@ -555,7 +555,7 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
 // ---- 比较 ----
 
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
-pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E::Flags, u8)> {
+pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E::Flags, u8)> {
     use ICmpPredicate as P;
     let w = e.value_width(c.lhs)?;
     // 与 0 比时无符号的 `>` / `<=` 就是 `!=` / `==`
@@ -628,9 +628,9 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
 }
 
 /// 比较 `c`（`x` 与常量 `k`，`w` 位）同块里的 `x - k` 在寄存器里的值：还没转换的 `llvm.add x, -k` / `llvm.sub x, k`，或已经选成
-/// 目标指令的（[`Isel::minus_imm`]：`add` 在比较之前时多半已经转换了，原值的用处换成了类型转换）。差要在比较之前，或者比较只给
+/// 目标指令的（[`ISel::minus_imm`]：`add` 在比较之前时多半已经转换了，原值的用处换成了类型转换）。差要在比较之前，或者比较只给
 /// 同块的条件跳转用（标志在跳转处算），保证差在用的地方已经有了
-fn minus_const<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp, k: i64, w: u32) -> Option<ValueId> {
+fn minus_const<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp, k: i64, w: u32) -> Option<ValueId> {
     let ssa = e.ir();
     let x = c.lhs;
     let cmp = ssa.value(x).uses().iter().map(|u| u.op).find(|&o| ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|i| i.lhs == x && i.rhs == c.rhs))?;
@@ -664,7 +664,7 @@ fn minus_const<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp, k: i64, w: u32) -
 
 /// `icmp` / `fcmp` 的结果只给一个 `cond_br` 当条件时，返回那个 `cond_br`。不要求同块：比较只有这一个使用者，
 /// 操作数支配比较、比较支配跳转，在跳转处直接比是对的（同 LLVM CodeGenPrepare 把比较下沉到使用它的块）
-pub(crate) fn fused_into_branch<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+pub(crate) fn fused_into_branch<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
@@ -679,7 +679,7 @@ pub(crate) fn fused_into_branch<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
 /// 不先把比较结果物化成 0 / 1 再比一次，同 LLVM 的 `cmp` + `csel`）。`same_block` 只在比较那边决定留不留时要：
 /// 留下之后 select 可能已被前面拆块的 op（riscv 的分支式 select）挪到别的块，这时 select 照样要合成，不然比较没人转
-fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
+fn fused_into_select<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let c = int_compare(ssa, cmp)?;
     if wide_of::<E>(ssa.value(c.lhs).ty()) {
@@ -695,7 +695,7 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
 /// （[`fselect`](super::float::fselect) 在跟前重发比较、`fcsel` 读标志）。原来只认整数 / 指针结果的 select
 /// （[`fused_into_select`]），浮点的只在比较有两个以上使用者时（[`flag_users`]）才合成，单用的先 `cset` 再
 /// `cmp`（libm log1p 的 `cmp; cset; cmp; fcsel` → `cmp; fcsel`，同 LLVM）
-fn fused_into_fselect<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> bool {
+fn fused_into_fselect<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> bool {
     let ssa = rw.ssa();
     let Some(c) = int_compare(ssa, cmp) else { return false };
     if wide_of::<E>(ssa.value(c.lhs).ty()) {
@@ -710,7 +710,7 @@ fn fused_into_fselect<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: O
 /// 的条件，且（`same_block` 时，比较那边决定留不留）都在比较所在的块。这时比较不物化成 0 / 1，每个使用者在自己跟前
 /// 重发比较、直接读标志（同 LLVM 的 `fcmp; cinc; fcsel`，不 `cset` 再 `cmp`）。icmp 只有一个使用者时走
 /// [`fused_into_select`] / [`fused_into_branch`]
-pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> bool {
+pub(crate) fn flag_users<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> bool {
     let ssa = rw.ssa();
     let op = ssa.op(cmp);
     let min = match (int_compare(ssa, cmp), op.get::<llvm::FCmpOp>()) {
@@ -736,7 +736,7 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
 }
 
 /// [`flag_users`] 的比较在使用者跟前重发：（标志，条件码）
-pub(crate) fn cond_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) -> Option<(E::Flags, u8)> {
+pub(crate) fn cond_flags<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, cmp: OpId) -> Option<(E::Flags, u8)> {
     let (ic, fc) = {
         let ssa = e.rw().ssa();
         (int_compare(ssa, cmp), ssa.op(cmp).get::<llvm::FCmpOp>())
@@ -750,7 +750,7 @@ pub(crate) fn cond_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) -> O
 }
 
 /// 比较没人用了才删（[`flag_users`] 的最后一个使用者做完时）
-pub(crate) fn erase_if_dead<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) {
+pub(crate) fn erase_if_dead<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, cmp: OpId) {
     let ssa = e.rw().ssa();
     if !ssa.op(cmp).results().iter().any(|&v| ssa.value(v).has_uses()) {
         e.rw().erase(cmp);
@@ -758,7 +758,7 @@ pub(crate) fn erase_if_dead<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) {
 }
 
 /// `llvm::ICmpOp`（`i128`）
-fn wide_icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
+fn wide_icmp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
     if !wide_of::<E>(e.rw().ssa().value(r.lhs).ty()) {
         return false;
     }
@@ -769,7 +769,7 @@ fn wide_icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp)
 
 /// llvm.icmp：只被同一块里的 `cond_br` 用一次时不在这里转，留给 `cond_br` 合成比较 + 条件跳转
 impl<'a> Select<'a> for llvm::ICmpOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -788,7 +788,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
     }
 }
 
-fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
+fn select<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
     let w = E::width_of(e.ir().interners().legacy_type(r.res))?;
     let (c, a, b) = (e.get(r.condition)?, e.get(r.true_value)?, e.get(r.false_value)?);
     let flags = e.test(c);
@@ -900,7 +900,7 @@ pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::Select
 }
 
 /// `llvm::SelectOp`（`i128`）
-fn wide_select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
+fn wide_select<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
     if !wide_of::<E>(e.ir().interners().legacy_type(r.res)) {
         return false;
     }
@@ -909,7 +909,7 @@ fn wide_select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::Selec
 }
 
 impl<'a> Select<'a> for llvm::SelectOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -962,7 +962,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
 
 // ---- 扩展、截断、常量 ----
 
-fn zext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
+fn zext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
     let from = e.value_width(r.arg)?;
     let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
@@ -972,13 +972,13 @@ fn zext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId>
 }
 
 /// `llvm::ZExtOp`（`i128`）
-fn wide_zext<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ZExtOp) -> bool {
+fn wide_zext<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ZExtOp) -> bool {
     wide::extend(e, op, false, r.arg)
 }
 
 /// llvm.zext
 impl<'a> Select<'a> for llvm::ZExtOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1025,7 +1025,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
     }
 }
 
-fn sext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
+fn sext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
     let from = e.value_width(r.arg)?;
     E::width_of(e.ir().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
@@ -1037,13 +1037,13 @@ fn sext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId>
 }
 
 /// `llvm::SExtOp`（`i128`）
-fn wide_sext<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SExtOp) -> bool {
+fn wide_sext<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SExtOp) -> bool {
     wide::extend(e, op, true, r.arg)
 }
 
 /// llvm.sext：源已符号扩展，不用指令；`i1` 取负（0 / 1 → 0 / -1）
 impl<'a> Select<'a> for llvm::SExtOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1058,7 +1058,7 @@ impl<'a> Select<'a> for llvm::SExtOp {
 }
 
 /// 截到 `to` 位：`i1` 取最低位，更窄的整数补符号扩展
-fn narrow<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<ValueId> {
+fn narrow<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<ValueId> {
     let a = e.get(arg)?;
     Some(match to {
         w if w >= E::XLEN => a,
@@ -1068,7 +1068,7 @@ fn narrow<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<V
     })
 }
 
-fn trunc<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
+fn trunc<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
     let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
     e.value_width(r.arg)?;
     narrow(e, r.arg, to)
@@ -1076,7 +1076,7 @@ fn trunc<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueI
 
 /// 从 `i128` 截断：取低半，按约定扩展
 /// `llvm::TruncOp`（`i128`）
-fn wide_trunc<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
+fn wide_trunc<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
     let Some(w) = E::width_of(e.ir().interners().legacy_type(r.res)) else { return false };
     let Some((lo, _)) = e.pair(r.arg) else { return false };
     let v = match w {
@@ -1091,7 +1091,7 @@ fn wide_trunc<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncO
 
 /// llvm.trunc
 impl<'a> Select<'a> for llvm::TruncOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1106,7 +1106,7 @@ impl<'a> Select<'a> for llvm::TruncOp {
 
 /// llvm.ptrtoint：同 trunc（指针 64 位）
 impl<'a> Select<'a> for llvm::PtrToIntOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1120,7 +1120,7 @@ impl<'a> Select<'a> for llvm::PtrToIntOp {
 
 /// llvm.inttoptr：零扩展到 64 位（同 LLVM）
 impl<'a> Select<'a> for llvm::IntToPtrOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1136,7 +1136,7 @@ impl<'a> Select<'a> for llvm::IntToPtrOp {
 
 /// 常量：拆成两半放进寄存器
 /// `llvm::ConstantOp`（`i128`）
-fn wide_constant<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::ConstantOp) -> bool {
+fn wide_constant<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::ConstantOp) -> bool {
     if !wide::wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -1147,7 +1147,7 @@ fn wide_constant<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::Con
 
 /// llvm.mlir.constant（整数 / 布尔；浮点见各目标的 `float.rs`）
 impl<'a> Select<'a> for llvm::ConstantOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1168,7 +1168,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
 }
 
 /// `poison` / `undef` / `zero`：两半都是 0
-fn wide_zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
+fn wide_zero<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
     if !wide::wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -1177,7 +1177,7 @@ fn wide_zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
 }
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
-fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: Ty) -> bool {
+fn zero<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, ty: Ty) -> bool {
     if wide_zero(e, op) {
         return true;
     }
@@ -1191,7 +1191,7 @@ fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: Ty) -> bool {
 }
 
 impl<'a> Select<'a> for llvm::ZeroOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1201,7 +1201,7 @@ impl<'a> Select<'a> for llvm::ZeroOp {
 }
 
 impl<'a> Select<'a> for llvm::PoisonOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1211,7 +1211,7 @@ impl<'a> Select<'a> for llvm::PoisonOp {
 }
 
 impl<'a> Select<'a> for llvm::UndefOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -1225,28 +1225,28 @@ impl<'a> IntBinary<'a> for llvm::AddOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.add(x, y)
     }
     /// `i1` 的加即异或
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.xor(a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         if !E::imm_arith(c) {
             return None;
         }
         let r = e.add_imm(a, c);
         Some(ext(e, r, w, extend))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
         wide::add_sub(e, op, a, b, false)
     }
     /// 一边是只被这次加法用的乘法：合成乘加（同 LLVM 的 `madd`；先看右边）
-    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
+    fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
     where
         'a: 's,
     {
@@ -1259,21 +1259,21 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.sub(x, y)
     }
     /// `i1` 的减即异或
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.xor(a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         if !(E::imm_arith(c) && E::imm_arith(c.wrapping_neg())) {
             return None;
         }
         let r = e.add_imm(a, -c);
         Some(ext(e, r, w, extend))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1282,7 +1282,7 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
     /// 右边是只被这次减法用的乘法：合成乘减（同 LLVM 的 `msub`）。
     /// 试验开关（验证中，默认关，MLIRUNO_EXP_NEGZR）：`0 - y`（全宽）直接 `neg`（`sub` 的 Rn 用零寄存器，y 的移位照样并进去），
     /// 不先 `mov #0`（hashbrown reserve_rehash 每元素两处 `mov x7, #0; sub x8, x7, x15, lsl #4`）
-    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
+    fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
     where
         'a: 's,
     {
@@ -1308,26 +1308,26 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.mul(x, y)
     }
     /// `i1` 的乘即与
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.and(a, b)
     }
-    /// 乘常量：目标拆成移位加减（[`Isel::mul_imm`]）
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    /// 乘常量：目标拆成移位加减（[`ISel::mul_imm`]）
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         let r = e.mul_imm(a, c)?;
         Some(ext(e, r, w, extend))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
         wide::mul(e, op, a, b)
     }
-    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减；两边是 `i32` 的零扩展：`umull`（[`Isel::mul_u32`]）
-    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
+    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减；两边是 `i32` 的零扩展：`umull`（[`ISel::mul_u32`]）
+    fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
     where
         'a: 's,
     {
@@ -1362,22 +1362,22 @@ impl<'a> IntBinary<'a> for llvm::AndOp {
         (self.lhs, self.rhs)
     }
     /// 掩码合并链里的 `and`：留给外层 `xor` 一起展开
-    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
+    fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
     where
         'a: 's,
     {
         in_masked_merge(e, op).then_some(false)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.and(x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.and(a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
         E::imm_logic(c).then(|| e.and_imm(a, c as u64))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1390,16 +1390,16 @@ impl<'a> IntBinary<'a> for llvm::OrOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.or(x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.or(a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
         E::imm_logic(c).then(|| e.or_imm(a, c))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1438,7 +1438,7 @@ fn masked_merge(ssa: &mlirformat::SsaCfg<'_>, outer: OpId) -> Option<(OpId, OpId
 }
 
 /// `op`（`and` 或内层 `xor`）是某个掩码合并链的一环、整条链由外层 `xor` 一起展开：先不转换它
-fn in_masked_merge<'s, 'a: 's, E: Isel<'s, 'a>>(e: &E, op: OpId) -> bool {
+fn in_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &E, op: OpId) -> bool {
     if !E::HAS_AND_NOT {
         return false;
     }
@@ -1461,7 +1461,7 @@ fn in_masked_merge<'s, 'a: 's, E: Isel<'s, 'a>>(e: &E, op: OpId) -> bool {
 /// 掩码合并展开成 `(x & m) | (y & ~m)`（同 LLVM DAGCombiner::unfoldMaskedMerge：目标有与非时，`and` 与 `bic` 并行、再 `orr`，
 /// 掩码 m 上比 `eor; and; eor` 少一级依赖）。sha1 前 20 轮的 Ch = (b & c) | (~b & d) 被中端规范成 `((c ^ d) & b) ^ d`，b 是
 /// 上一轮刚算出的值、在关键路径上（A510 顺序核每轮多一拍）
-fn unfold_masked_merge<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> Option<bool> {
+fn unfold_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> Option<bool> {
     if !E::HAS_AND_NOT {
         return None;
     }
@@ -1486,7 +1486,7 @@ impl<'a> IntBinary<'a> for llvm::XOrOp {
         (self.lhs, self.rhs)
     }
     /// 外层：掩码合并展开（[`unfold_masked_merge`]）；内层：留给外层
-    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
+    fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
     where
         'a: 's,
     {
@@ -1495,16 +1495,16 @@ impl<'a> IntBinary<'a> for llvm::XOrOp {
         }
         unfold_masked_merge(e, op)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.xor(x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.xor(a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
         E::imm_logic(c).then(|| e.xor_imm(a, c))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1517,19 +1517,19 @@ impl<'a> IntBinary<'a> for llvm::ShlOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.shl_var(x, y)
     }
     /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
         a
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         let s = shamt(c, w)?;
         let r = e.shl(a, s);
         Some(ext(e, r, w, extend))
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1543,14 +1543,14 @@ impl<'a> IntBinary<'a> for llvm::LShrOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.lshr_var(x, y)
     }
     /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
         a
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
         // 零扩展后右移至少一位：结果在 w 位的正数范围里，不用补符号扩展
         match shamt(c, w)? {
             0 => Some(a),
@@ -1561,7 +1561,7 @@ impl<'a> IntBinary<'a> for llvm::LShrOp {
             }
         }
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1575,20 +1575,20 @@ impl<'a> IntBinary<'a> for llvm::AShrOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.ashr_var(x, y)
     }
     /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
         a
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
         match shamt(c, w)? {
             0 => Some(a),
             s => Some(e.ashr(a, s)),
         }
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1603,14 +1603,14 @@ impl<'a> IntBinary<'a> for llvm::SDivOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.divrem(true, false, x, y)
     }
     /// 除数只能是 1
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
         a
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1625,14 +1625,14 @@ impl<'a> IntBinary<'a> for llvm::UDivOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.divrem(false, false, x, y)
     }
     /// 除数只能是 1
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
         a
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1647,14 +1647,14 @@ impl<'a> IntBinary<'a> for llvm::SRemOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.divrem(true, true, x, y)
     }
     /// 除数只能是 1，余数为 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
         e.li(0)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1669,14 +1669,14 @@ impl<'a> IntBinary<'a> for llvm::URemOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         e.divrem(false, true, x, y)
     }
     /// 除数只能是 1，余数为 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
         e.li(0)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1693,16 +1693,16 @@ impl<'a> IntBinary<'a> for arith::AddI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::AddOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::AddOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::AddOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1715,16 +1715,16 @@ impl<'a> IntBinary<'a> for index::AddOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::AddOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::AddOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::AddOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1737,16 +1737,16 @@ impl<'a> IntBinary<'a> for arith::SubI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::SubOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::SubOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::SubOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1759,16 +1759,16 @@ impl<'a> IntBinary<'a> for index::SubOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::SubOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::SubOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::SubOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1781,13 +1781,13 @@ impl<'a> IntBinary<'a> for arith::MulI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::MulOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::MulOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1800,13 +1800,13 @@ impl<'a> IntBinary<'a> for index::MulOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::MulOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::MulOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1819,16 +1819,16 @@ impl<'a> IntBinary<'a> for arith::AndI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::AndOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::AndOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::AndOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1841,16 +1841,16 @@ impl<'a> IntBinary<'a> for index::AndOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::AndOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::AndOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::AndOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1863,16 +1863,16 @@ impl<'a> IntBinary<'a> for arith::OrI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::OrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::OrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::OrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1885,16 +1885,16 @@ impl<'a> IntBinary<'a> for index::OrOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::OrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::OrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::OrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1907,16 +1907,16 @@ impl<'a> IntBinary<'a> for arith::XOrI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::XOrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::XOrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::XOrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1929,16 +1929,16 @@ impl<'a> IntBinary<'a> for index::XOrOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::XOrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::XOrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::XOrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1951,16 +1951,16 @@ impl<'a> IntBinary<'a> for arith::ShLI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::ShlOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::ShlOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::ShlOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1973,16 +1973,16 @@ impl<'a> IntBinary<'a> for index::ShlOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::ShlOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::ShlOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::ShlOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -1996,16 +1996,16 @@ impl<'a> IntBinary<'a> for arith::ShRUI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::LShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::LShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::LShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2019,16 +2019,16 @@ impl<'a> IntBinary<'a> for index::ShrUOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::LShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::LShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::LShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2042,16 +2042,16 @@ impl<'a> IntBinary<'a> for arith::ShRSI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::AShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::AShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::AShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2065,16 +2065,16 @@ impl<'a> IntBinary<'a> for index::ShrSOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::AShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::AShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
         <llvm::AShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2089,13 +2089,13 @@ impl<'a> IntBinary<'a> for arith::DivSI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::SDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::SDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2110,13 +2110,13 @@ impl<'a> IntBinary<'a> for index::DivSOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::SDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::SDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2131,13 +2131,13 @@ impl<'a> IntBinary<'a> for arith::DivUI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::UDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::UDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2152,13 +2152,13 @@ impl<'a> IntBinary<'a> for index::DivUOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::UDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::UDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2173,13 +2173,13 @@ impl<'a> IntBinary<'a> for arith::RemSI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::SRemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::SRemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2194,13 +2194,13 @@ impl<'a> IntBinary<'a> for index::RemSOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::SRemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::SRemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2215,13 +2215,13 @@ impl<'a> IntBinary<'a> for arith::RemUI {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::URemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::URemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2236,13 +2236,13 @@ impl<'a> IntBinary<'a> for index::RemUOp {
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+    fn reg<'s, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
         <llvm::URemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+    fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         <llvm::URemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
+    fn wide<'s, E: ISel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
     {
@@ -2254,7 +2254,7 @@ impl<'a> IntBinary<'a> for index::RemUOp {
 
 /// arith.cmpi / index.cmp / arith.select：与 llvm.icmp / llvm.select 同一段选法（比较合进跳转、选择经 behavior 认）
 impl<'a> Select<'a> for arith::CmpI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2264,7 +2264,7 @@ impl<'a> Select<'a> for arith::CmpI {
 }
 
 impl<'a> Select<'a> for index::CmpOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2274,7 +2274,7 @@ impl<'a> Select<'a> for index::CmpOp {
 }
 
 impl<'a> Select<'a> for arith::Select {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2284,7 +2284,7 @@ impl<'a> Select<'a> for arith::Select {
 
 /// arith / index 的整数位宽转换（含 `index`）：变宽扩展（`signed` 为符号扩展），变窄截断（同 llvm.sext / zext / trunc 的选法），
 /// 等宽不用指令
-fn resize<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, out: Ty) -> bool {
+fn resize<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, out: Ty) -> bool {
     let (Some(from), Some(to)) = (e.value_width(arg), E::width_of(e.ir().interners().legacy_type(out))) else { return false };
     if from > to {
         return llvm::TruncOp { arg, res: out, ..Default::default() }.select(op, e);
@@ -2298,7 +2298,7 @@ fn resize<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: V
 }
 
 impl<'a> Select<'a> for arith::ExtSI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2307,7 +2307,7 @@ impl<'a> Select<'a> for arith::ExtSI {
 }
 
 impl<'a> Select<'a> for arith::ExtUI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2316,7 +2316,7 @@ impl<'a> Select<'a> for arith::ExtUI {
 }
 
 impl<'a> Select<'a> for arith::TruncI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2325,7 +2325,7 @@ impl<'a> Select<'a> for arith::TruncI {
 }
 
 impl<'a> Select<'a> for arith::IndexCast {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2334,7 +2334,7 @@ impl<'a> Select<'a> for arith::IndexCast {
 }
 
 impl<'a> Select<'a> for arith::IndexCastUI {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2343,7 +2343,7 @@ impl<'a> Select<'a> for arith::IndexCastUI {
 }
 
 impl<'a> Select<'a> for index::CastSOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2352,7 +2352,7 @@ impl<'a> Select<'a> for index::CastSOp {
 }
 
 impl<'a> Select<'a> for index::CastUOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2361,7 +2361,7 @@ impl<'a> Select<'a> for index::CastUOp {
 }
 
 impl<'a> Select<'a> for arith::Constant {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2370,7 +2370,7 @@ impl<'a> Select<'a> for arith::Constant {
 }
 
 impl<'a> Select<'a> for index::ConstantOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2379,7 +2379,7 @@ impl<'a> Select<'a> for index::ConstantOp {
 }
 
 impl<'a> Select<'a> for index::BoolConstantOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -2387,7 +2387,7 @@ impl<'a> Select<'a> for index::BoolConstantOp {
     }
 }
 
-pub(crate) fn register_arith<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register_arith<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, arith::ExtSI>::new(target)).add(SelectRule::<T, arith::ExtUI>::new(target)).add(SelectRule::<T, arith::TruncI>::new(target));
     t.add(SelectRule::<T, arith::IndexCast>::new(target)).add(SelectRule::<T, arith::IndexCastUI>::new(target));
     t.add(SelectRule::<T, index::CastSOp>::new(target)).add(SelectRule::<T, index::CastUOp>::new(target));
@@ -2405,7 +2405,7 @@ pub(crate) fn register_arith<T: IselTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, index::RemSOp>::new(target)).add(SelectRule::<T, index::RemUOp>::new(target));
 }
 
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::AddOp>::new(target)).add(SelectRule::<T, llvm::SubOp>::new(target)).add(SelectRule::<T, llvm::MulOp>::new(target));
     t.add(SelectRule::<T, llvm::AndOp>::new(target)).add(SelectRule::<T, llvm::OrOp>::new(target)).add(SelectRule::<T, llvm::XOrOp>::new(target));
     t.add(SelectRule::<T, llvm::ShlOp>::new(target)).add(SelectRule::<T, llvm::LShrOp>::new(target)).add(SelectRule::<T, llvm::AShrOp>::new(target));

@@ -122,7 +122,7 @@ fn extreme<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, field: ValueId, v: ValueId, s
     pick(e, take_v, v, field)
 }
 
-/// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
+/// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
 pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };
@@ -224,7 +224,7 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
     Some(e.sext(v, w))
 }
 
-/// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
+/// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
 pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };

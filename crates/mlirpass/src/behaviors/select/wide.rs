@@ -14,33 +14,33 @@ use alloc::string::String;
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{HighBits, Isel, Ret, wide_of};
+use super::{HighBits, ISel, Ret, wide_of};
 use crate::Rewriter;
 
 /// 结果是不是 `i128`
-pub(super) fn wide_result<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(super) fn wide_result<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     wide_of::<E>(rw.ssa().value(rw.ssa().op(op).result(0)).ty())
 }
 
 /// 用一对值替换 `op` 的结果
-pub(super) fn done<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lo: ValueId, hi: ValueId) -> bool {
+pub(super) fn done<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, lo: ValueId, hi: ValueId) -> bool {
     e.replace_many(op, &[lo, hi]);
     true
 }
 
 /// 发射器 `E` 的条件码（相等，不等，无符号小于）
-pub(super) fn cc<'s, 'a, E: Isel<'s, 'a>>(_: &E) -> (u8, u8, u8) {
+pub(super) fn cc<'s, 'a, E: ISel<'s, 'a>>(_: &E) -> (u8, u8, u8) {
     (E::EQ, E::NE, E::LO)
 }
 
 /// 两个 `i128` 操作数的（低半，高半）
 #[allow(clippy::type_complexity)]
-pub(super) fn operands<'s, 'a>(e: &mut impl Isel<'s, 'a>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
+pub(super) fn operands<'s, 'a>(e: &mut impl ISel<'s, 'a>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
     Some((e.pair(a)?, e.pair(b)?))
 }
 
 /// 加（`sub` 为减）
-pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
+pub(super) fn add_sub<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -77,11 +77,11 @@ pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
 
 /// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来、高半为 0 的常量，或它们的 or / xor（两边都是）、
 /// and（一边是）——mul128 的 `w as u128 | 1`：原来高半当未知，多一条乘零寄存器的 madd
-fn hi_zero<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn hi_zero<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     hi_zero_at::<E>(rw, v, 4)
 }
 
-fn hi_zero_at<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> bool {
+fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> bool {
     let xlen = E::XLEN;
     let ssa = rw.ssa();
     if depth > 0 {
@@ -112,14 +112,14 @@ fn hi_zero_at<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, de
 }
 
 /// 两倍寄存器宽的值 `v` 是不宽于 `xlen` 位的整数 `sext` 来的
-fn hi_sign<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+fn hi_sign<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let xlen = E::XLEN;
     let ssa = rw.ssa();
     ssa.value(v).defining::<llvm::SExtOp>().is_some_and(|s| ssa.value(s.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen))
 }
 
 /// 乘：低半之积的高 64 位加上两个交叉积
-pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: ValueId) -> bool {
+pub(super) fn mul<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: ValueId) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -150,7 +150,7 @@ pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId
 }
 
 /// 按位运算（`f` 是两半各做的那条指令）
-pub(super) fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, f: impl Fn(&mut E, ValueId, ValueId) -> ValueId) -> bool {
+pub(super) fn bitwise<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, f: impl Fn(&mut E, ValueId, ValueId) -> ValueId) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -171,7 +171,7 @@ pub(super) enum Shift {
     AShr,
 }
 
-pub(super) fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
+pub(super) fn shift<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -187,7 +187,7 @@ pub(super) fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, 
 }
 
 /// 常量移位量 `n`（0..128）
-fn shift_const<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: ValueId, n: u32) -> (ValueId, ValueId) {
+fn shift_const<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: ValueId, n: u32) -> (ValueId, ValueId) {
     if n == 0 {
         return (a0, a1);
     }
@@ -224,7 +224,7 @@ fn shift_const<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: Va
 }
 
 /// 变量移位量 `s`（看低 7 位；目标的变量移位只看低 6 位）
-fn shift_var<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: ValueId, s: ValueId) -> (ValueId, ValueId) {
+fn shift_var<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: ValueId, s: ValueId) -> (ValueId, ValueId) {
     // 63 - (s mod 64) 即 ~s 的低 6 位：x >> 1 >> (63 - s) 是 x >> (64 - s)，s = 0 时为 0
     let ns = e.not(s);
     let big = e.and_imm(s, u64::from(E::XLEN));
@@ -259,7 +259,7 @@ fn shift_var<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: Valu
 }
 
 /// 调库函数 `name`，结果是 `rets` 类的值；结果是 `i128` 时为一对
-pub(super) fn libcall<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, name: String, args: &[ValueId], rets: &[Ret]) -> bool {
+pub(super) fn libcall<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, name: String, args: &[ValueId], rets: &[Ret]) -> bool {
     let Some(vals) = e.libcall(name, args, rets) else { return false };
     if vals.len() == 2 {
         e.replace_many(op, &vals);
@@ -270,7 +270,7 @@ pub(super) fn libcall<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, name: St
 }
 
 /// 除法 / 取余：`__{u,}{div,mod}ti3`
-pub(super) fn divide<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, base: &str, a: ValueId, b: ValueId) -> bool {
+pub(super) fn divide<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, base: &str, a: ValueId, b: ValueId) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -280,7 +280,7 @@ pub(super) fn divide<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, base: &st
 }
 
 /// `i128` 比较的结果（0 / 1）
-pub(super) fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: ValueId, b: ValueId) -> Option<ValueId> {
+pub(super) fn compare<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: ValueId, b: ValueId) -> Option<ValueId> {
     let ((a0, a1), (b0, b1)) = operands(e, a, b)?;
     let v = match p {
         ICmpPredicate::Eq | ICmpPredicate::Ne => {
@@ -309,7 +309,7 @@ pub(super) fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: V
     Some(v)
 }
 
-pub(super) fn halves<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<(ValueId, ValueId)> {
+pub(super) fn halves<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<(ValueId, ValueId)> {
     let c = e.get(r.condition)?;
     let ((t0, t1), (f0, f1)) = operands(e, r.true_value, r.false_value)?;
     let f = e.test(c);
@@ -319,7 +319,7 @@ pub(super) fn halves<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> 
 }
 
 /// 扩展到 `i128`（值已按约定符号扩展到 64 位）
-pub(super) fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
+pub(super) fn extend<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -345,7 +345,7 @@ pub(super) fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
 }
 
 /// 取数：两次 64 位读（低半在低地址）
-pub(super) fn wide_load<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
+pub(super) fn wide_load<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
     if !wide_of::<E>(e.ir().interners().legacy_type(r.res)) || !plain(r.ordering) {
         return false;
     }
@@ -359,7 +359,7 @@ pub(super) fn wide_load<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &ll
 }
 
 /// 存数：两次 64 位写
-pub(super) fn wide_store<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::StoreOp) -> bool {
+pub(super) fn wide_store<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::StoreOp) -> bool {
     if !wide_of::<E>(e.rw().ssa().value(r.value).ty()) || !plain(r.ordering) {
         return false;
     }
@@ -373,7 +373,7 @@ pub(super) fn wide_store<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &l
 }
 
 /// `ctlz` / `cttz`：两半各算，按高半（`ctlz`）/ 低半（`cttz`）是否为零选
-pub(super) fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, leading: bool) -> bool {
+pub(super) fn count_zeros<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, leading: bool) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -391,7 +391,7 @@ pub(super) fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: V
 }
 
 /// `bswap` / `bitreverse`：两半各自翻转后交换（目标没有翻转指令时不匹配）
-pub(super) fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
+pub(super) fn reverse<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }
@@ -410,7 +410,7 @@ pub(super) fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
 }
 
 /// 两倍寄存器宽的整数转浮点：`__float{un,}{ti,di}{sf,df}`（RV32 的 `i64` 是 `di`）
-pub(super) fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(super) fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     if !wide_of::<E>(e.rw().ssa().value(arg).ty()) {
         return false;
     }
@@ -421,7 +421,7 @@ pub(super) fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed
 }
 
 /// 浮点转两倍寄存器宽的整数：`__fix{uns,}{sf,df}{ti,di}`
-pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
+pub(super) fn fp_to_int<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
     if !wide_result::<E>(e.rw(), op) {
         return false;
     }

@@ -8,14 +8,14 @@
 use mlircontext::ValueId;
 use mlirformat::dialects::aarch64;
 
-use crate::behaviors::{Funnel, Isel as _};
+use crate::behaviors::{Funnel, ISel as _};
 use super::emit::{Emit, XV};
 
 /// 32 位通用寄存器（结果）
 const WV: aarch64::Gpr = aarch64::Gpr { wide: false, num: None };
 
 impl Emit<'_, '_, '_> {
-    /// 见 [`Isel::funnel`](crate::behaviors::Isel::funnel)
+    /// 见 [`ISel::funnel`](crate::behaviors::ISel::funnel)
     pub(super) fn funnel_fast(&mut self, f: &Funnel) -> Option<ValueId> {
         let (w, x, y) = (f.w, f.x, f.y);
         match f.k {

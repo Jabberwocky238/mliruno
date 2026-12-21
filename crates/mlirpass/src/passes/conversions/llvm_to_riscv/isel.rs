@@ -1,10 +1,10 @@
-//! riscv 的 [`IselTarget`]：公共选指令规则（`behaviors/select`）要的基本指令。不是 pass。
+//! riscv 的 [`ISelTarget`]：公共选指令规则（`behaviors/select`）要的基本指令。不是 pass。
 //!
-//! - XLEN 是类型参数（[`riscv::Rv32`] / [`riscv::Rv64`]），给 [`Isel::XLEN`]；浮点调用约定（调库函数用）是运行时的值，
+//! - XLEN 是类型参数（[`riscv::Rv32`] / [`riscv::Rv64`]），给 [`ISel::XLEN`]；浮点调用约定（调库函数用）是运行时的值，
 //!   放在目标 [`RiscvTarget`] 里。
 //! - 值的约定同 `emit.rs`：比 XLEN 窄的整数符号扩展存放；RV64 的 `i32` 运算用 `*w`（[`crate::behaviors::HighBits::W32_SEXT`]）。
 //! - 没有标志寄存器：比较先记成 [`Cmp`]（两个操作数），到 `setcc` / `select` / 条件跳转时才按条件码选
-//!   `slt` / `sltu` / `seqz` / `b<cond>`；浮点比较的条件码就是谓词本身（[`FIsel::fcond`]），`setcc` 时按
+//!   `slt` / `sltu` / `seqz` / `b<cond>`；浮点比较的条件码就是谓词本身（[`FISel::fcond`]），`setcc` 时按
 //!   `fcmp_value` 展开（与 `float.rs` 同一段）。
 
 use alloc::string::String;
@@ -26,7 +26,7 @@ use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
 use crate::passes::RvXlen;
-use crate::behaviors::{Dest, FBin, FCond, FIsel, FpWidth, Full, IntForm, Isel, IselTarget, Ret, Test, VecOp, Word};
+use crate::behaviors::{Dest, FBin, FCond, FISel, FpWidth, Full, IntForm, ISel, ISelTarget, Ret, Test, VecOp, Word};
 
 /// riscv（XLEN 为 `X`），带浮点调用约定
 pub(crate) struct RiscvTarget<X> {
@@ -48,7 +48,7 @@ impl<X> Clone for RiscvTarget<X> {
 
 impl<X> Copy for RiscvTarget<X> {}
 
-impl<X: RvXlen> IselTarget for RiscvTarget<X> {
+impl<X: RvXlen> ISelTarget for RiscvTarget<X> {
     /// 不做向量（没有 V 扩展的选指令）
     const VECTOR_BITS: u32 = 0;
 
@@ -57,22 +57,22 @@ impl<X: RvXlen> IselTarget for RiscvTarget<X> {
     }
 
     type E<'r, 's, 'a>
-        = RvIsel<'r, 's, 'a, X>
+        = RvISel<'r, 's, 'a, X>
     where
         's: 'r,
         'a: 's;
 
-    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> RvIsel<'r, 's, 'a, X>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> RvISel<'r, 's, 'a, X>
     where
         's: 'r,
         'a: 's,
     {
-        RvIsel { e: Emit::<X>::new(rw, at), conv: RiscvPsabi::new(self.float), _x: PhantomData }
+        RvISel { e: Emit::<X>::new(rw, at), conv: RiscvPsabi::new(self.float), _x: PhantomData }
     }
 }
 
 /// 发射器：在被转换的 op 之前生成 riscv 指令；整数原语的形式是类型参数 `W`
-pub(crate) struct RvIsel<'r, 's, 'a, X, W = Full> {
+pub(crate) struct RvISel<'r, 's, 'a, X, W = Full> {
     e: Emit<'r, 's, 'a, X>,
     conv: RiscvPsabi<X>,
     _x: PhantomData<fn() -> (X, W)>,
@@ -111,7 +111,7 @@ const FPREDS: [FCmpPredicate; 16] = [
     FCmpPredicate::True,
 ];
 
-impl<X: RvXlen, W: IntForm> RvIsel<'_, '_, '_, X, W> {
+impl<X: RvXlen, W: IntForm> RvISel<'_, '_, '_, X, W> {
     /// 比较的右边放进寄存器（在 `at` 处；0 是 x0）
     fn rhs_at(&mut self, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         match rhs {
@@ -184,7 +184,7 @@ impl<X: RvXlen, W: IntForm> RvIsel<'_, '_, '_, X, W> {
     }
 }
 
-impl<'s, 'a, X: RvXlen, W: IntForm> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
+impl<'s, 'a, X: RvXlen, W: IntForm> FISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     type Flags = Cmp;
 
     /// 条件码就是谓词本身（[`FLOAT`] + 序号），`setcc` 时展开
@@ -272,14 +272,14 @@ impl<'s, 'a, X: RvXlen, W: IntForm> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     }
 }
 
-impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
+impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     type W32<'e>
-        = RvIsel<'e, 's, 'a, X, Word>
+        = RvISel<'e, 's, 'a, X, Word>
     where
         Self: 'e;
 
-    fn w32(&mut self) -> RvIsel<'_, 's, 'a, X, Word> {
-        RvIsel { e: self.e.reborrow(), conv: self.conv, _x: PhantomData }
+    fn w32(&mut self) -> RvISel<'_, 's, 'a, X, Word> {
+        RvISel { e: self.e.reborrow(), conv: self.conv, _x: PhantomData }
     }
 
     const XLEN: u32 = X::BITS;
@@ -347,7 +347,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         }
     }
 
-    /// 比较记下来，跳转时在 `at` 处放右边（见 [`Isel::cond_jump`]）
+    /// 比较记下来，跳转时在 `at` 处放右边（见 [`ISel::cond_jump`]）
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, _: At) -> Cmp {
         Cmp::Int(v, rhs)
     }

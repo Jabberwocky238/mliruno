@@ -1,10 +1,10 @@
-//! x86-64 的 [`IselTarget`]：公共选指令规则（`isel/`，如 `i128` 拆分）要的基本指令。
+//! x86-64 的 [`ISelTarget`]：公共选指令规则（`isel/`，如 `i128` 拆分）要的基本指令。
 //!
 //! 标志不进寄存器分配：读标志的 `cmov` / `setcc` 与产生它的 `cmp` / `test` 之间只放 `mov`（不改标志）。
 
 use mlircontext::OpId;
 
-use crate::behaviors::{IselTarget, ReduceKind, VecOp};
+use crate::behaviors::{ISelTarget, ReduceKind, VecOp};
 use super::emit::Emit;
 use crate::Rewriter;
 
@@ -12,7 +12,7 @@ use crate::Rewriter;
 #[derive(Clone, Copy)]
 pub(crate) struct X86;
 
-impl IselTarget for X86 {
+impl ISelTarget for X86 {
     /// SSE2 的 xmm（x86-64 的基线）
     const VECTOR_BITS: u32 = 128;
     /// SSE2 的 xmm0–xmm15

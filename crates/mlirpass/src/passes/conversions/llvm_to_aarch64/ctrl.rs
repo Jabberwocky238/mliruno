@@ -14,7 +14,7 @@
 //!   变参一律放栈上（每个 8 字节，`i128` 16 字节）；带 `llvm.zeroext` 的窄整数实参 / 返回值由调用方 / 被调方零扩展
 //!   到 32 位（`signext` 的本来就按约定符号扩展了）。`x18` 保留不分配两边都一样（见寄存器分配）。
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -22,7 +22,7 @@ use mlircontext::{ABI, AbiCall, AbiClass, AbiLoc, Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, Aapcs64, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV};
@@ -141,7 +141,7 @@ fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
 }
 
 /// llvm.return：返回值拷到 `x0` / `v0`（两个标量的结构体按字段），`ret`（隐式读返回值）
-struct Return<A>(core::marker::PhantomData<fn() -> A>, IselExp);
+struct Return<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
 
 impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
     type Root = llvm::ReturnOp;
@@ -278,7 +278,7 @@ fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: b
     }
 }
 
-struct Call<A>(core::marker::PhantomData<fn() -> A>, IselExp);
+struct Call<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
 
 /// 一次调用的样子（`llvm.call` / `llvm.invoke` 共用）
 struct CallShape<A> {
@@ -395,7 +395,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
 /// llvm.invoke：`aarch64.invoke`（调用并终结本块：正常返回落到 `normal_dest`，须是下一块，见 `layout_blocks`；
 /// 展开到 `unwind_dest`）；结果在正常去向的开头拷回虚拟寄存器。隐式写总含 x0 / x1：展开到落地块时那里是异常指针 /
 /// 选择子，落地块开头的 `llvm.landingpad` 也在这里转换（见 [`landing_pad`]）
-struct Invoke<A>(core::marker::PhantomData<fn() -> A>, IselExp);
+struct Invoke<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
 
 impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
     type Root = llvm::InvokeOp;
@@ -462,7 +462,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
 /// llvm.landingpad（落地块的第一个 op，`lp`）：`aarch64.landing_pad` 标记落地点，记下函数的 personality 与是否捕获一切
 /// （`catch null`）；异常指针 / 选择子是 invoke 的隐式写 x0 / x1（`ptr` / `sel`），拷回虚拟寄存器。结果的 `extractvalue`
 /// 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
-fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId, x: IselExp) {
+fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId, x: ISelExp) {
     let mut e = Emit::new(rw, lp, x);
     e.op(pad);
     let parts = [e.mv_to(ptr, XV), e.mv_to(sel, XV)];
@@ -486,7 +486,7 @@ fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<aarch64::LandingPad> {
 /// llvm.resume：`bl _Unwind_Resume(异常指针)`，不返回（`brk #1` 结束本块）。异常指针是落地块的第 0 个字段
 /// （落地块的结果，或 `insertvalue` 拼回的结构体）
 struct Resume {
-    x: IselExp,
+    x: ISelExp,
 }
 
 /// 结构体 `v` 的第 0 个字段（转换后的值）
@@ -539,7 +539,7 @@ impl<'a> Rule<'a> for Trap {
 }
 
 /// 登记本文件的规则，按调用约定 `A`（见 [`ABI`]）
-pub(super) fn register<A: ABI + 'static>(t: &mut RuleTable, x: IselExp) {
+pub(super) fn register<A: ABI + 'static>(t: &mut RuleTable, x: ISelExp) {
     crate::behaviors::register_ctrl(t, super::isel::Aarch64 { x });
     t.add(Return::<A>(core::marker::PhantomData, x)).add(Call::<A>(core::marker::PhantomData, x)).add(Invoke::<A>(core::marker::PhantomData, x)).add(Resume { x }).add(Unreachable).add(Trap);
 }

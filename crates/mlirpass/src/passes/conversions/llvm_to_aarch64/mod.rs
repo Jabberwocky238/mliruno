@@ -28,7 +28,7 @@ mod vec;
 mod isel;
 pub(crate) use isel::Aarch64;
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 
 use mlircontext::{ABI, AbiLoc, OpId, Type};
@@ -49,7 +49,7 @@ pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<Aapcs64>>;
 pub struct Aarch64Select<A> {
     abi: core::marker::PhantomData<fn() -> A>,
     /// 试验开关（建 pass 时读一次）
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl Default for InstructionSelect<Aarch64Select<Aapcs64>> {
@@ -72,7 +72,7 @@ impl InstructionSelect<Aarch64Select<Aapcs64>> {
 
 impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
     fn with_abi() -> Self {
-        let x = IselExp::read();
+        let x = ISelExp::read();
         let mut rules = RuleTable::new();
         crate::behaviors::register_int(&mut rules, isel::Aarch64 { x });
         mem::register(&mut rules, x);
@@ -91,11 +91,11 @@ impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
 
 impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
     fn vector_bits() -> u32 {
-        <isel::Aarch64 as crate::behaviors::IselTarget>::VECTOR_BITS
+        <isel::Aarch64 as crate::behaviors::ISelTarget>::VECTOR_BITS
     }
 
     fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
-        <isel::Aarch64 as crate::behaviors::IselTarget>::vector_op(op, lane, float)
+        <isel::Aarch64 as crate::behaviors::ISelTarget>::vector_op(op, lane, float)
     }
 
     fn name(&self) -> &str {

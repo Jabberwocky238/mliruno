@@ -7,12 +7,12 @@
 //! - `llvm.aarch64.neon.{sqdmulh,umaxp,tbl1}.<向量类型>(a, b)`：一条 `sqdmulh` / `umaxp` / `tbl`（排列取结果类型；64 位向量
 //!   放在寄存器低半，用 `.4h` / `.2s` / `.8b` 排列）。
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};
@@ -23,7 +23,7 @@ fn fp(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<FloatReg> {
 }
 
 struct FAbs {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for FAbs {
@@ -65,7 +65,7 @@ pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool
 /// `bitcast (xor (bitcast x), 0x8000…)` → `fneg`（同 LLVM instcombine；libm atan 的 `f64::from_bits(x.to_bits() & (u64::MAX / 2))`，
 /// 原来 `fmov x, d; and; fmov d, x` 三条）。中间的整数值只给这里用时才换
 struct FAbsBits {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for FAbsBits {
@@ -119,7 +119,7 @@ impl<'a> Rule<'a> for FAbsBits {
 }
 
 struct MaxNum {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for MaxNum {
@@ -136,7 +136,7 @@ impl<'a> Rule<'a> for MaxNum {
 }
 
 struct MinNum {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for MinNum {
@@ -153,7 +153,7 @@ impl<'a> Rule<'a> for MinNum {
 }
 
 struct Pmull64 {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for Pmull64 {
@@ -185,7 +185,7 @@ impl<'a> Rule<'a> for Pmull64 {
 /// `llvm.call_intrinsic "llvm.aarch64.crc32{,c}{b,h,w,x}"(crc: i32, 数据) -> i32`：一条 `crc32*`，虚拟寄存器（同 LLVM）。
 /// 结果写 W（高 32 位为 0），按约定补符号扩展；只被只看低位的使用者用到（下一次 `crc32*` 的 crc 等）时不补
 struct Crc32 {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for Crc32 {
@@ -221,7 +221,7 @@ impl<'a> Rule<'a> for Crc32 {
 /// 内建按 `link_name` 交下来，不逐道展开）：`sqdmulh`（`h` / `s` 道）、`umaxp`（无 `d` 道）、`tbl1`（表 `16b`，下标与结果
 /// `16b` / `8b`）。排列取结果类型：128 位为 `Q`，64 位向量放在寄存器低半
 struct NeonBinary {
-    x: IselExp,
+    x: ISelExp,
 }
 
 impl<'a> Rule<'a> for NeonBinary {
@@ -263,7 +263,7 @@ impl<'a> Rule<'a> for NeonBinary {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: IselExp) {
+pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
     t.add(FAbs { x }).add(FAbsBits { x }).add(MaxNum { x }).add(MinNum { x });
     t.add(Pmull64 { x }).add(Crc32 { x }).add(NeonBinary { x });
 }

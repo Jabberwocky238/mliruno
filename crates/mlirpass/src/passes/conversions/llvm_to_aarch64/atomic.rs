@@ -9,13 +9,13 @@
 //!   32 位用 W 比较、更窄的先零扩展）。
 //! - `fence`：`dmb ish`；单线程作用域（`atomic_signal_fence`）不出指令。
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use alloc::format;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use mlirformat::dialects::aarch64::Aapcs64;
 use super::ctrl::{Conv, emit_call, emit_call_regs};
@@ -48,8 +48,8 @@ fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
     Some((c, n))
 }
 
-/// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
-pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: IselExp, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+/// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
+pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let Some((c, n)) = int_bytes(rw, r.cmp) else { return false };
     // 失败序是 acquire 而成功序只有 release 时取两者之和
     let o = match (r.success_ordering, r.failure_ordering) {
@@ -79,8 +79,8 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: IselExp, op: OpId, r: &llvm:
     true
 }
 
-/// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
-pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, x: IselExp, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+/// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
+pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let Some((c, n)) = int_bytes(rw, r.val) else { return false };
     let base = match r.bin_op {
         AtomicBinOp::Xchg => "swp",

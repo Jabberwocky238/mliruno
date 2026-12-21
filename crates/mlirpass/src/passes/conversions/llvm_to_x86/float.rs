@@ -1,4 +1,4 @@
-//! x86-64 的浮点基本指令（SSE2 标量，[`FIsel`]）；规则在 `conversions/isel/float.rs`。
+//! x86-64 的浮点基本指令（SSE2 标量，[`FISel`]）；规则在 `conversions/isel/float.rs`。
 //!
 //! - `f32` / `f64` 都在 xmm 里，指令按类挑 `ss` / `sd`。两地址：结果与第一个源同一寄存器（寄存器分配按 `tied` 处理）。
 //! - `fcmp` 用 `ucomiss` / `ucomisd`：无序时 ZF = PF = CF = 1。条件码同 LLVM：`ogt` a、`oge` ae、`olt` / `ole` 对调后 a / ae、
@@ -13,7 +13,7 @@ use mlircontext::ValueId;
 use mlirformat::dialects::llvm::FCmpPredicate;
 use mlirformat::dialects::x86::{self, Gpr, Size};
 
-use crate::behaviors::{FBin, FCond, FIsel, FpWidth, Isel as _};
+use crate::behaviors::{FBin, FCond, FISel, FpWidth, ISel as _};
 use super::emit::{CC_A, CC_AE, CC_B, CC_BE, CC_E, CC_NE, CC_NP, CC_P, Emit, VV, XV};
 
 impl<W: IntForm> Emit<'_, '_, '_, W> {
@@ -70,7 +70,7 @@ impl<W: IntForm> Emit<'_, '_, '_, W> {
     }
 }
 
-impl<'s, 'a, W: IntForm> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
+impl<'s, 'a, W: IntForm> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type Flags = ValueId;
 
     fn fcond(p: FCmpPredicate) -> Option<FCond> {

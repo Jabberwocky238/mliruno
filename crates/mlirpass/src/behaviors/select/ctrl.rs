@@ -1,9 +1,9 @@
 //! 块内控制流 `llvm.br`、`llvm.cond_br`、`llvm.switch`（逐个比较 / 二分）的 [`Select`]。
 //!
-//! - 跳到布局上的下一块时落空（[`Isel::jump`] 的 `fall`），条件跳转的一边是下一块时取反条件落空到它，
+//! - 跳到布局上的下一块时落空（[`ISel::jump`] 的 `fall`），条件跳转的一边是下一块时取反条件落空到它，
 //!   两边都不是时拆块：条件跳到真分支、否则落空到拆出的块，那里再无条件跳到假分支；
 //! - `cond_br` 的条件只被它用一次的 `icmp` / 只要一个条件码的 `fcmp` 合进分支，否则按寄存器非零跳
-//!   （[`Isel::branch_test`]：x86 `test` + `jne`，aarch64 `cbnz`）；
+//!   （[`ISel::branch_test`]：x86 `test` + `jne`，aarch64 `cbnz`）；
 //! - 传给后继块的值换成寄存器里的值（[`pass_args`]）；`switch` 的各分支先在原块里备好比较值与块参数，
 //!   再逐个拆块比较（`i128` 先算 `(lo ^ klo) | (hi ^ khi)` 再与 0 比）。
 
@@ -15,7 +15,7 @@ use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
-use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, chain_root, split_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
+use super::{HighBits, Dest, ISel, ISelTarget, Select, SelectRule, Test, chain_root, split_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -27,8 +27,8 @@ pub(crate) fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
 }
 
 /// 传给后继块的值换成寄存器里的值：与块参数的展开次序一致（见各目标的 `mod.rs`），各值的第一部分依次在前，
-/// `i128` 的高半依次添在最后；物理寄存器先拷进虚拟寄存器（[`Isel::to_virt`]）
-fn pass_args<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+/// `i128` 的高半依次添在最后；物理寄存器先拷进虚拟寄存器（[`ISel::to_virt`]）
+fn pass_args<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<Vec<ValueId>> {
     let mut out = Vec::with_capacity(vs.len());
     let mut his = Vec::new();
     for &v in vs {
@@ -46,7 +46,7 @@ fn pass_args<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<V
 }
 
 /// 在 `at` 处无条件跳到 `dest`：是 `from` 的下一块时落空
-fn jump<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: At) {
+fn jump<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: At) {
     let fall = next_block(e.rw(), from) == Some(dest.0);
     e.jump(dest, fall, at);
 }
@@ -54,7 +54,7 @@ fn jump<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: A
 /// 条件跳转：在块 `from` 末尾按 `test` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
 /// `weights`：llvm `cond_br` 的（真去向，假去向）权重，按机器条件跳转的后继次序（跳转目标，落空目标）挂成可丢弃属性
 /// [`WEIGHTS`]，给机器层的块频率（`BlockFreq`）用
-fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
+fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
     let next = next_block(e.rw(), from);
     // 条件跳转所在的块与（跳转目标，落空目标）的权重
     let (at, w) = if next == Some(f.0) {
@@ -64,7 +64,7 @@ fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test:
         e.cond_jump(test, true, f, t, At::Before(op));
         (from, weights.map(|(a, b)| (b, a)))
     } else {
-        // 拆块会把 `op` 挪进新块：要在 `op` 前算的比较先算好（riscv 的浮点比较，见 [`Isel::settle`]）
+        // 拆块会把 `op` 挪进新块：要在 `op` 前算的比较先算好（riscv 的浮点比较，见 [`ISel::settle`]）
         let test = e.settle(test);
         let cont = e.rw().split_block(op);
         e.cond_jump(test, false, t, (cont, Vec::new()), At::End(from));
@@ -83,7 +83,7 @@ fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test:
 pub(crate) const WEIGHTS: &str = "weights";
 
 impl<'a> Select<'a> for llvm::BrOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -97,7 +97,7 @@ impl<'a> Select<'a> for llvm::BrOp {
 }
 
 impl<'a> Select<'a> for llvm::CondBrOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -274,7 +274,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
 }
 
 impl<'a> Select<'a> for llvm::SwitchOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -443,7 +443,7 @@ pub(crate) fn three_way_part(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: bool) ->
 /// [`three_way_switch`] 认出的 `switch`：每个 case 一次 `cmp x, c` + 条件跳（-1 → 小于、0 → 相等、1 → 大于），都不中走 default；
 /// 三路比较的 sub / zext / icmp 没人用了删掉
 #[allow(clippy::too_many_arguments)]
-fn switch_three_way<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, r: &llvm::SwitchOp, (x, c, signed): (ValueId, ValueId, bool), ks: &[i128], w: u32, sizes: &[i64]) -> bool {
+fn switch_three_way<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, r: &llvm::SwitchOp, (x, c, signed): (ValueId, ValueId, bool), ks: &[i128], w: u32, sizes: &[i64]) -> bool {
     let Some(xv) = e.get(x) else { return false };
     let rhs = match e.const_int(c) {
         Some(k) if E::imm_arith(k) => Err(k),
@@ -523,7 +523,7 @@ fn clusters(cases: &[Case]) -> Option<Vec<(usize, i64, i64)>> {
 /// 按段逐个比较：单个值照常比相等；区间 `[a, b]` 用 `v - a` 无符号不大于 `b - a`（同 LLVM `sub; cmp; b.ls`）；都不中走 default
 /// 位测试的条件：至少 3 个 case、都去同一处（同样的实参）、最大最小值差不到 `xlen`：（减去的下界，下标上界，位掩码）。
 /// 值都在 `0..xlen` 里时下界取 0，省掉减法（同 LLVM）
-fn bit_cluster<'s, 'a: 's, E: Isel<'s, 'a>>(cases: &[Case]) -> Option<(i64, i64, u64)> {
+fn bit_cluster<'s, 'a: 's, E: ISel<'s, 'a>>(cases: &[Case]) -> Option<(i64, i64, u64)> {
     let xlen = E::XLEN;
     let first = cases.first()?;
     if cases.len() < 3 || cases.iter().any(|c| c.2 != first.2 || c.3 != first.3) {
@@ -546,7 +546,7 @@ fn bit_cluster<'s, 'a: 's, E: Isel<'s, 'a>>(cases: &[Case]) -> Option<(i64, i64,
 /// 按位测试：`idx = v - base`，无符号大于 `top` 走 default；否则看掩码的第 `idx` 位，是 1 去 case 的去向（同 LLVM 的
 /// `cmp; b.hi; lsr; tst; b.ne`）。不在范围里的值大多比一次就出去（json 跳空白时非空白字符一条比较一条跳转）
 #[allow(clippy::too_many_arguments)]
-fn switch_bits<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, base: i64, top: i64, mask: u64) {
+fn switch_bits<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, base: i64, top: i64, mask: u64) {
     let (_, _, d, args, _) = cases[0].clone();
     let idx = if base == 0 {
         v
@@ -570,7 +570,7 @@ fn switch_bits<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, 
     e.rw().erase(op);
 }
 
-fn ranges<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, v: ValueId, cases: Vec<Case>, rs: Vec<(usize, i64, i64)>, default: Dest) {
+fn ranges<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, v: ValueId, cases: Vec<Case>, rs: Vec<(usize, i64, i64)>, default: Dest) {
     for (i, a, b) in rs {
         let (lhs, rhs, d, args, _) = cases[i].clone();
         // 减出下标先在本块里算好（插在 op 之前，拆块之后 op 就不在本块了）
@@ -611,7 +611,7 @@ fn dense(cases: &[Case]) -> Option<(i64, i64)> {
 /// switch 查表（同 LLVM 的跳转表）：`idx = v - lo`，无符号大于 `span - 1` 走 default，否则按 `idx` 查表；表里没有 case 的项是 default。
 /// 表项不带实参：带块参数的去向（同一去向同一组实参共用一个）经一个只有一条跳转的跳板块传参（同 LLVM 拆开表的临界边放 phi 拷贝）
 #[allow(clippy::too_many_arguments)]
-fn table<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, lo: i64, span: i64) {
+fn table<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, lo: i64, span: i64) {
     let idx = if lo == 0 {
         v
     } else if E::imm_arith(lo.wrapping_neg()) {
@@ -696,7 +696,7 @@ type Case = (ValueId, Result<ValueId, i64>, BlockId, Vec<ValueId>, i64);
 
 /// switch 按 case 值二分：值已按位宽符号扩展到 64 位（见 `Switch` 规则），用有符号比较。先在 switch 处一次切出所有要用的块（布局次序同
 /// [`plan`] 的先序，落空的边都连到布局上的下一块），再逐块填比较与跳转
-fn bisect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut cases: Vec<Case>, default: Dest) {
+fn bisect<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut cases: Vec<Case>, default: Dest) {
     cases.sort_by_key(|c| c.4);
     let mut steps = Vec::new();
     let leaf = if cases.len() == 3 { 2 } else { BISECT_MIN };
@@ -733,7 +733,7 @@ fn bisect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut c
 /// 登记本文件的规则（目标 `T`）
 /// cf.cond_br：与 llvm.cond_br 同一段选法
 impl<'a> Select<'a> for cf::CondBr {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -752,7 +752,7 @@ impl<'a> Select<'a> for cf::CondBr {
 
 /// cf.br：同 llvm.br
 impl<'a> Select<'a> for cf::Br {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -762,7 +762,7 @@ impl<'a> Select<'a> for cf::Br {
 
 /// cf.switch：同 llvm.switch（case 值的读法一样，见 [`case_values`]）
 impl<'a> Select<'a> for cf::Switch {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -781,11 +781,11 @@ impl<'a> Select<'a> for cf::Switch {
 }
 
 /// cf 的控制流走公共的 Select（arith → 目标直接选）
-pub(crate) fn register_cf<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register_cf<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, cf::Br>::new(target)).add(SelectRule::<T, cf::CondBr>::new(target)).add(SelectRule::<T, cf::Switch>::new(target));
 }
 
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::BrOp>::new(target)).add(SelectRule::<T, llvm::CondBrOp>::new(target)).add(SelectRule::<T, llvm::SwitchOp>::new(target));
 }
 

@@ -13,7 +13,7 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
 use crate::Rewriter;
@@ -40,7 +40,7 @@ const fn rax(s: Size) -> Gpr {
     Gpr { size: s, num: Some(0) }
 }
 
-/// llvm.cmpxchg（[`Isel::cmpxchg`](crate::behaviors::Isel::cmpxchg) 的目标原语）
+/// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
 pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let Some(s) = int_size(rw, r.cmp) else { return false };
     let mut e = Emit::new(rw, op);
@@ -66,7 +66,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     true
 }
 
-/// llvm.atomicrmw（[`Isel::atomic_rmw`](crate::behaviors::Isel::atomic_rmw) 的目标原语）
+/// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
 pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let Some(s) = int_size(rw, r.val) else { return false };
     if !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub) {

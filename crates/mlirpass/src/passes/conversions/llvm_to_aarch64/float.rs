@@ -1,4 +1,4 @@
-//! aarch64 的浮点基本指令（[`FIsel`]）；规则在 `conversions/isel/float.rs`。
+//! aarch64 的浮点基本指令（[`FISel`]）；规则在 `conversions/isel/float.rs`。
 //!
 //! - `fcmp` 之后按条件码取值（同 LLVM `changeFPCCToAArch64CC`）：`oeq` eq、`ogt` gt、`oge` ge、`olt` mi、`ole` ls、
 //!   `ord` vc、`uno` vs、`ugt` hi、`uge` pl、`ult` lt、`ule` le、`une` ne；`one` 为 mi 或 gt、`ueq` 为 eq 或 vs（两个 `cset` 相或）。
@@ -10,7 +10,7 @@ use mlircontext::ValueId;
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, Round};
 use mlirformat::dialects::llvm::FCmpPredicate;
 
-use crate::behaviors::{FBin, FCond, FIsel, FpWidth, Isel as _};
+use crate::behaviors::{FBin, FCond, FISel, FpWidth, ISel as _};
 use super::emit::{Emit, Width, XV, fv};
 
 fn size(fw: FpWidth) -> FpSize {
@@ -20,7 +20,7 @@ fn size(fw: FpWidth) -> FpSize {
     }
 }
 
-impl<'s, 'a, W: Width> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
+impl<'s, 'a, W: Width> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type Flags = ValueId;
 
     fn fcond(p: FCmpPredicate) -> Option<FCond> {

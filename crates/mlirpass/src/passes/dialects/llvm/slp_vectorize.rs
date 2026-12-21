@@ -22,7 +22,7 @@ use mlirformat::{At, Exec, SsaCfg};
 use crate::passes::conversions::Build;
 use super::loop_vectorize::{splat, vector_ty};
 use crate::alias::decompose;
-use crate::behaviors::{IselTarget, VecOp, WidenTable};
+use crate::behaviors::{ISelTarget, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -168,7 +168,7 @@ struct Tree<'w, T> {
     _t: core::marker::PhantomData<fn() -> T>,
 }
 
-impl<'w, T: IselTarget> Tree<'w, T> {
+impl<'w, T: ISelTarget> Tree<'w, T> {
     /// 为各道值 `vs` 建节点，给出下标
     fn build(&mut self, ssa: &SsaCfg<'_>, block: mlircontext::BlockId, vs: &[ValueId], depth: u32) -> usize {
         if self.dag {
@@ -376,7 +376,7 @@ fn stores_movable(ssa: &SsaCfg<'_>, ops: &[OpId], seeds: &[OpId], range: (ValueI
 }
 
 /// 函数里各块找种子组试向量化
-fn vectorize_func<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, widen: &WidenTable) {
+fn vectorize_func<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, widen: &WidenTable) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -393,7 +393,7 @@ fn vectorize_func<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpI
 }
 
 /// 块 `blk` 里找一组种子写并向量化；做了返回真
-fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_one<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
     let ops: Vec<OpId> = ssa.block(blk).ops().collect();
     // （基址，偏移，道宽，浮点，写）
     let mut stores: Vec<(ValueId, i64, u32, bool, OpId)> = Vec::new();
@@ -473,7 +473,7 @@ fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
 /// （`h` 的第 i..i+VF 个块参数，同类）各组一起建树，树叶可以是这些块参数组本身（[`Node::Phi`]）。做的话 `h` 每组添一个
 /// 向量块参数：回边传树根的向量，别的前驱逐道拼好初值传进来；原来的标量块参数在树外的用处换成逐道取，之后没人用，
 /// 由区域化简删掉。adler2 的 U32X4：a[i] += byte[i]、b[i] += a[i] 两组 4 路 → 每圈一次 <4 x i8> 读 + zext + 两个向量加
-fn vectorize_phis<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_phis<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
     let h = br.dest;
@@ -646,7 +646,7 @@ fn edge_values(ssa: &SsaCfg<'_>, p: OpId, h: mlircontext::BlockId) -> Vec<ValueI
 
 /// 第二种种子：块尾 `llvm.br` 传给后继的连续 VF 个同类标量实参（循环携带的值，如 matmul4 展开后每圈的 m[i][0..4]——
 /// 种子写没有，m 已在寄存器里；同 LLVM SLP 从 phi 出发）。树照常建，向量值建在跳转前，实参换成逐道 extractelement。
-fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+fn vectorize_branch_args<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
     let Some(term) = ssa.block(blk).last_op() else { return false };
     let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
     let args = br.dest_operands.clone();

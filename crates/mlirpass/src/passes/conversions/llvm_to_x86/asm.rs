@@ -16,7 +16,7 @@ use mlirformat::dialects::x86::{self, Eflags, Gpr, VecWidth, Vreg};
 
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, VV, XV, phys, xmm};
-use crate::behaviors::{AsmReg, AsmTemplate, Isel as _};
+use crate::behaviors::{AsmReg, AsmTemplate, ISel as _};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 寄存器名（任一宽度的通用寄存器 `rax` / `eax` / `al` …，`xmm` / `ymm` / `zmm`）的号

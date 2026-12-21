@@ -1,17 +1,17 @@
 //! `llvm.intr.fshl` / `fshr`（漏斗移位；两个操作数相同即循环移位）的 [`Select`]。
 //!
-//! 目标有专门指令的情形先交给 [`Isel::funnel`]（x86 64 位同操作数的 `rol` / `ror`，aarch64 的 `extr` / `rorv`）；
+//! 目标有专门指令的情形先交给 [`ISel::funnel`]（x86 64 位同操作数的 `rol` / `ror`，aarch64 的 `extr` / `rorv`）；
 //! 其余位移量按位宽取模后用两次移位或起来（可变位移时另一半先多移一位，避开移满位宽），窄整数补回符号扩展的约定
 //! （高位不定义的约定下不补，见 [`HighBits::ANYEXT`]）。
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 
-use super::{HighBits, Funnel, Isel, IselTarget, Select, SelectRule};
+use super::{HighBits, Funnel, ISel, ISelTarget, Select, SelectRule};
 use crate::RuleTable;
 
 /// `fshl(a, b, c)`：`left` 为假时是 `fshr`
-fn funnel<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {
+fn funnel<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {
     let Some(w) = e.rw().ssa().value(a).ty().int_width().map(|(w, _)| w).filter(|w| matches!(w, 8 | 16 | 32 | 64)) else { return false };
     let loose = E::HighBits::ANYEXT && w <= 32;
     let (Some(x), Some(y), Some(n)) = (e.get(a), e.get(b), e.get(c)) else { return false };
@@ -52,7 +52,7 @@ fn funnel<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Value
 }
 
 impl<'a> Select<'a> for llvm::FshlOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -62,7 +62,7 @@ impl<'a> Select<'a> for llvm::FshlOp {
 }
 
 impl<'a> Select<'a> for llvm::FshrOp {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    fn select<'s, E: ISel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
@@ -72,6 +72,6 @@ impl<'a> Select<'a> for llvm::FshrOp {
 }
 
 /// 登记本文件的规则（目标 `T`）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::FshlOp>::new(target)).add(SelectRule::<T, llvm::FshrOp>::new(target));
 }

@@ -11,7 +11,7 @@ use crate::behaviors::Funnel;
 use super::emit::{Emit, XV, phys};
 
 impl<W: IntForm> Emit<'_, '_, '_, W> {
-    /// 见 [`Isel::funnel`](crate::behaviors::Isel::funnel)
+    /// 见 [`ISel::funnel`](crate::behaviors::ISel::funnel)
     pub(super) fn funnel_fast(&mut self, f: &Funnel) -> Option<ValueId> {
         if !(f.same && f.w == 64) {
             return None;

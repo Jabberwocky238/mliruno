@@ -145,11 +145,11 @@ impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {
 
 impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
     fn vector_bits() -> u32 {
-        <isel::RiscvTarget<X> as crate::behaviors::IselTarget>::VECTOR_BITS
+        <isel::RiscvTarget<X> as crate::behaviors::ISelTarget>::VECTOR_BITS
     }
 
     fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
-        <isel::RiscvTarget<X> as crate::behaviors::IselTarget>::vector_op(op, lane, float)
+        <isel::RiscvTarget<X> as crate::behaviors::ISelTarget>::vector_op(op, lane, float)
     }
 
     fn name(&self) -> &str {

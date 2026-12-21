@@ -17,7 +17,7 @@ use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, EncVariant, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
-use crate::behaviors::{AnyExt, Dest, Isel, Ret, Test};
+use crate::behaviors::{AnyExt, Dest, ISel, Ret, Test};
 use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -298,7 +298,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     }
 }
 
-impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
+impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type HighBits = AnyExt;
 
     /// 32 位形式（[`Word`]）：同一处的发射器（重借用）

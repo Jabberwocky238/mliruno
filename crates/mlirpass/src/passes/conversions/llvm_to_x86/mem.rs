@@ -12,7 +12,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size};
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::Ty;
 use super::emit::{Class, Emit, VV, XV, at, is_mask};

@@ -7,14 +7,14 @@
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
-use crate::behaviors::IselExp;
+use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
-use crate::behaviors::{AnyExt, Dest, Full, IntForm, Isel, Ret, Test, Word};
+use crate::behaviors::{AnyExt, Dest, Full, IntForm, ISel, Ret, Test, Word};
 use mlirformat::At;
 use mlirformat::dialects::aarch64::Aapcs64;
 use super::ctrl::{Conv, emit_call};
@@ -296,12 +296,12 @@ pub(crate) struct Emit<'r, 's, 'a, W = Full> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
     /// 试验开关（建 pass 时读的）
-    pub(super) x: IselExp,
+    pub(super) x: ISelExp,
     width: PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, x: IselExp) -> Self {
+    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, x: ISelExp) -> Self {
         Self { rw, at, x, width: PhantomData }
     }
 }
@@ -722,7 +722,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 }
 
-impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
+impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type W32<'e>
         = Emit<'e, 's, 'a, Word>
     where
@@ -802,7 +802,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     const EQ: u8 = 0;
-    fn exp(&self) -> IselExp {
+    fn exp(&self) -> ISelExp {
         self.x
     }
     const NE: u8 = 1;

@@ -1014,9 +1014,9 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 选指令是机器方言上的变换，只做逐个翻译；窥孔、合并、调度、分配是别的 pass。
 
-- **行为 `Select<'a>`**（`behaviors/select/`）：源 op 用哪些机器原语表达，按具体 op 结构体实现一次，对目标泛型：`fn select<E: Isel>(&self, op, e: &mut E) -> bool`。
+- **行为 `Select<'a>`**（`behaviors/select/`）：源 op 用哪些机器原语表达，按具体 op 结构体实现一次，对目标泛型：`fn select<E: ISel>(&self, op, e: &mut E) -> bool`。
   直接拿目标的发射器，不另造上下文类型。`i128` 拆分、饱和、漏斗移位等与目标无关的展开都在这里。
-- **目标只实现机器原语**（`Isel` / `FIsel` / `IselTarget`，在各自 `emit.rs` 的 `Emit` 上）。一个泛型驱动 `InstructionSelect` 按静态类型列表派发。
+- **目标只实现机器原语**（`ISel` / `FISel` / `ISelTarget`，在各自 `emit.rs` 的 `Emit` 上）。一个泛型驱动 `InstructionSelect` 按静态类型列表派发。
 - Return / Call / Invoke / Resume / Unreachable / Trap 留在各目标：它们依赖 `Abi` 类型参数，公共层看不到；改成运行时值违反静态派发。
 - riscv 的 arith 直降共用同一驱动（`ArithToRiscv`）。
 
@@ -1068,7 +1068,7 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 试验开关（中端约 66 个、选指令与后端约 50 个）等成对 A/B 定去留。
 
 待办：小于 8 字节的常量长度复制（3 / 5 / 6 / 7 字节）在 x86 / riscv 仍调库函数——中端不再拆成不重叠的段（7a46cadc6 照 LLVM 删 ODDCPY），
-选指令按重叠读写展开要目标提供窄读写（`IselTarget::narrow_kind`），目前只有 aarch64 实现。
+选指令按重叠读写展开要目标提供窄读写（`ISelTarget::narrow_kind`），目前只有 aarch64 实现。
 
 ### 12.20 自动向量化
 
@@ -1077,7 +1077,7 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 - 放在归纳变量、约束消除、完全展开之后，普通展开之前。不原地改循环：前置块后新建"次数检查 → 向量循环 → 收尾"，原循环留作余数；不合法就什么都不建。
 - 读写用 `FuncAlias` 证明不重叠；宽度 = 128 ÷ 最宽道宽，窄值用短向量；交错份数按道宽算。没有对应向量指令（i64 mul、u128 高半）时只交错。
 - 浮点做有序归约，不重排（rustc 不给 reassoc）。
-- 目标查询：`IselTarget::VECTOR_BITS` 与 `vector_op(VecOp, 道宽, 浮点) -> bool`，静态派发。
+- 目标查询：`ISelTarget::VECTOR_BITS` 与 `vector_op(VecOp, 道宽, 浮点) -> bool`，静态派发。
 - 中端新产出的 IR 形状，先确认选指令认得。
 - 没做：if-conversion、宽于 128 位、动态下标。
 

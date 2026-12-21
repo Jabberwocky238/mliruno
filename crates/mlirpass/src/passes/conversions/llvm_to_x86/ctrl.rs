@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, SysV64, Vreg};
 use mlirformat::{At, Reg};
 
-use crate::behaviors::Isel as _;
+use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
