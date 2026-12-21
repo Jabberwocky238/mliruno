@@ -18,7 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{Attr, Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::StructParams;
@@ -1432,6 +1432,63 @@ fn set_alias_info(ssa: &mut SsaCfg<'_>, o: OpId, scopes: Option<Attribute<'stati
     r.expect("同名同形的 op");
 }
 
+/// 别名分析 op 的两个别名域的驻留句柄（槽位序号、句柄）；读 / 写另给访问的地址。[`alias_scopes`] 用它按句柄记住算过的结果。
+/// 只在与 [`alias_info`] 读到的完全一样时给：两项都是 property，缺席的那项也没有同名的可丢弃属性
+fn scope_handles(ssa: &SsaCfg<'_>, o: OpId) -> Option<ScopeHandles> {
+    let op = ssa.op(o);
+    let is_load = op.is::<llvm::LoadOp>();
+    let rw = is_load || op.is::<llvm::StoreOp>();
+    // 与 `alias_info` 认的种类相同
+    if !rw
+        && !(op.is::<llvm::CallOp>()
+            || op.is::<llvm::AtomicRMWOp>()
+            || op.is::<llvm::AtomicCmpXchgOp>()
+            || op.is::<llvm::MemcpyOp>()
+            || op.is::<llvm::MemcpyInlineOp>()
+            || op.is::<llvm::MemmoveOp>()
+            || op.is::<llvm::MemsetOp>()
+            || op.is::<llvm::MemsetInlineOp>())
+    {
+        return None;
+    }
+    let (d, itn) = (op.data(), ssa.interners());
+    let (ks, kn) = (d.prop_index(itn, "alias_scopes")?, d.prop_index(itn, "noalias_scopes")?);
+    let props = d.props();
+    if ks >= props.len() || kn >= props.len() {
+        return None;
+    }
+    if (props[ks].is_none() && d.attr(itn, "alias_scopes").is_some()) || (props[kn].is_none() && d.attr(itn, "noalias_scopes").is_some()) {
+        return None;
+    }
+    let addr = if rw { Some(*op.operands().get(if is_load { 0 } else { 1 })?) } else { None };
+    Some(ScopeHandles { ks, kn, scopes: props[ks], noalias: props[kn], addr })
+}
+
+struct ScopeHandles {
+    ks: usize,
+    kn: usize,
+    scopes: Option<Attr>,
+    noalias: Option<Attr>,
+    /// 读 / 写访问的地址；别的种类（调用、memcpy 等）为 `None`，要指针时走 [`alias_info`]
+    addr: Option<ValueId>,
+}
+
+/// 按槽位直接写两个别名域的句柄（同 [`set_alias_info`] 对读 / 写的快路径，省掉再驻留一次）
+fn set_scope_handles(ssa: &mut SsaCfg<'_>, o: OpId, h: &ScopeHandles, scopes: Option<Attr>, noalias: Option<Attr>) {
+    ssa.op_mut(o).edit_attrs(|n, _| {
+        let props = n.props_mut();
+        props[h.ks] = scopes;
+        props[h.kn] = noalias;
+    });
+}
+
+/// `old` 后接 `extra`，按句柄进出（同 `concat_groups` 再驻留）
+fn concat_handles(ssa: &SsaCfg<'_>, old: Option<Attr>, extra: &[Attribute<'static>]) -> Option<Attr> {
+    let itn = ssa.interners();
+    let old = old.map(|a| itn.legacy_attr(a).clone());
+    concat_groups(&old, extra).as_ref().map(|a| itn.legacy_attr_id(a))
+}
+
 /// 属性文本里出现过的最大 distinct 编号
 fn max_distinct(text: &str, max: &mut i64) {
     for part in text.split("distinct[").skip(1) {
@@ -1517,7 +1574,30 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
         let Some(Attribute::Array(xs)) = a else { return a.clone() };
         Some(Attribute::Array(xs.iter().map(|x| remap_attr(x, map, next)).collect()))
     };
+    // 编译速度：内联进来的读 / 写成百上千，带的别名域列表却只有几种（同一段代码里的访问共用一份，列表随内联层数变长）。
+    // 原来每个 op 都把列表拷出来、改好、再整个驻留一遍（散列与逐项比较整张列表）；这里按输入的驻留句柄记住结果，
+    // 每种列表只算一次。结果相同：同一份列表第二次深拷贝时里面的编号都已在 `map` 里，不再分配新编号
+    // （采样：syn release，inline 单线程 9.2 s 里 alias_scopes 6.5 s，几乎全在 `legacy_attr_id`）
+    let mut cloned: IdMap<Attr, Option<Attr>> = IdMap::default();
     for &o in &inlined {
+        if let Some(h) = scope_handles(ssa, o) {
+            if h.scopes.is_some() || h.noalias.is_some() {
+                let mut deep = |a: Option<Attr>, map: &mut BTreeMap<i64, i64>, next: &mut i64| -> Option<Attr> {
+                    let a = a?;
+                    if let Some(&r) = cloned.get(&a) {
+                        return r;
+                    }
+                    let itn = ssa.interners();
+                    let r = clone_list(&Some(itn.legacy_attr(a).clone()), map, next).as_ref().map(|x| itn.legacy_attr_id(x));
+                    cloned.insert(a, r);
+                    r
+                };
+                let sc = deep(h.scopes, &mut map, &mut next);
+                let na = deep(h.noalias, &mut map, &mut next);
+                set_scope_handles(ssa, o, &h, sc, na);
+            }
+            continue;
+        }
         if let Some((sc, na, _)) = alias_info(ssa, o) {
             if sc.is_some() || na.is_some() {
                 let (sc, na) = (clone_list(&sc, &mut map, &mut next), clone_list(&na, &mut map, &mut next));
@@ -1548,8 +1628,18 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
             at = At::After(d);
             scopes.push((c, scope));
         }
+        // （原列表的句柄，接上的是 `scopes` 里哪几项）→ 接好的列表的句柄
+        let mut joined: IdMap<(Option<Attr>, Vec<u32>), Option<Attr>> = IdMap::default();
         for &o in &inlined {
-            let Some((sc, na, ptrs)) = alias_info(ssa, o) else { continue };
+            // 读 / 写：地址按位置取，不物化列表；别的种类指针要从结构体里取，仍走 `alias_info`
+            let fast = scope_handles(ssa, o).filter(|h| h.addr.is_some());
+            let (sc, na, ptrs) = match &fast {
+                Some(h) => (None, None, h.addr.into_iter().collect()),
+                None => match alias_info(ssa, o) {
+                    Some(x) => x,
+                    None => continue,
+                },
+            };
             let mut based: Vec<ValueId> = Vec::new();
             let mut ok = true;
             for p in ptrs {
@@ -1580,6 +1670,26 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
             if unknown {
                 continue;
             }
+            if let Some(h) = fast {
+                let mut join = |old: Option<Attr>, keep: bool| -> Option<Attr> {
+                    let which: Vec<u32> = scopes.iter().enumerate().filter(|(_, (c, _))| based.contains(c) == keep).map(|(k, _)| k as u32).collect();
+                    if which.is_empty() {
+                        return old;
+                    }
+                    if let Some(&r) = joined.get(&(old, which.clone())) {
+                        return r;
+                    }
+                    let extra: Vec<Attribute<'static>> = which.iter().map(|&k| scopes[k as usize].1.clone()).collect();
+                    let r = concat_handles(ssa, old, &extra);
+                    joined.insert((old, which), r);
+                    r
+                };
+                let na = join(h.noalias, false);
+                // 读 / 写不是调用：只看 other_known
+                let sc = if other_known { h.scopes } else { join(h.scopes, true) };
+                set_scope_handles(ssa, o, &h, sc, na);
+                continue;
+            }
             let no: Vec<Attribute<'static>> = scopes.iter().filter(|(c, _)| !based.contains(c)).map(|(_, s)| s.clone()).collect();
             let na = if no.is_empty() { na } else { concat_groups(&na, &no) };
             let sc = if other_known || ssa.op(o).is::<llvm::CallOp>() {
@@ -1605,7 +1715,14 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
                 _ => Vec::new(),
             };
             let (es, en) = (extra(&sc), extra(&na));
+            let (mut with_es, mut with_en): (IdMap<Option<Attr>, Option<Attr>>, IdMap<Option<Attr>, Option<Attr>>) = (IdMap::default(), IdMap::default());
             for &o in &inlined {
+                if let Some(h) = scope_handles(ssa, o) {
+                    let s1 = if es.is_empty() { h.scopes } else { *with_es.entry(h.scopes).or_insert_with(|| concat_handles(ssa, h.scopes, &es)) };
+                    let n1 = if en.is_empty() { h.noalias } else { *with_en.entry(h.noalias).or_insert_with(|| concat_handles(ssa, h.noalias, &en)) };
+                    set_scope_handles(ssa, o, &h, s1, n1);
+                    continue;
+                }
                 if let Some((s0, n0, _)) = alias_info(ssa, o) {
                     let s1 = if es.is_empty() { s0 } else { concat_groups(&s0, &es) };
                     let n1 = if en.is_empty() { n0 } else { concat_groups(&n0, &en) };
