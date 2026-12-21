@@ -99,3 +99,40 @@ fn mul_feeding_add_left_to_madd() {
     assert!(!out.contains("aarch64.umaddl"), "{out}");
     assert!(out.contains("aarch64.madd"), "{out}");
 }
+
+/// `cond_br` 以 `icmp p, a, b` 与 `icmp q, c, d` 的 `and` 为条件（`zero` 时两边都和 0 比）
+fn and_branch(p: u32, q: u32, zero: bool) -> String {
+    let (b, d) = if zero { ("%z", "%z") } else { ("%b", "%d") };
+    format!(
+        "module {{
+  llvm.func @f(%a: i64, %b: i64, %c: i64, %d: i64) -> i64 {{
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %x = \"llvm.icmp\"(%a, {b}) <{{predicate = {p} : i64}}> : (i64, i64) -> i1
+  %y = \"llvm.icmp\"(%c, {d}) <{{predicate = {q} : i64}}> : (i64, i64) -> i1
+  %t = llvm.and %x, %y : i1
+  \"llvm.cond_br\"(%t)[^bb1, ^bb2] <{{operandSegmentSizes = array<i32: 1, 0, 0>}}> : (i1) -> ()
+^bb1:
+  llvm.return %a : i64
+^bb2:
+  llvm.return %c : i64
+  }}
+}}
+"
+    )
+}
+
+/// 正例：两个一般比较之与给 `cond_br`：`cmp` + `ccmp`，`and`、比较不物化（没有 `cset`）
+#[test]
+fn compare_and_selects_ccmp_chain() {
+    let out = select(&and_branch(2, 8, false));
+    assert!(out.contains("aarch64.ccmp"), "{out}");
+    assert!(!out.contains("aarch64.csinc") && !out.contains("llvm.and") && !out.contains("llvm.icmp"), "{out}");
+}
+
+/// 反例：两边都是和 0 比相等，照 LLVM 拆成两次跳转（`cbz`），不走 `ccmp` 链
+#[test]
+fn zero_tests_split_not_ccmp() {
+    let out = select(&and_branch(0, 0, true));
+    assert!(!out.contains("aarch64.ccmp"), "{out}");
+    assert!(!out.contains("llvm.and") && !out.contains("llvm.icmp"), "{out}");
+}

@@ -15,7 +15,7 @@ use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
-use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, Test, chain_root, split_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
+use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, Test, split_root, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -28,7 +28,7 @@ pub(crate) fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
 
 /// 传给后继块的值换成寄存器里的值：与块参数的展开次序一致（见各目标的 `mod.rs`），各值的第一部分依次在前，
 /// `i128` 的高半依次添在最后；物理寄存器先拷进虚拟寄存器（[`ISel::to_virt`]）
-fn pass_args<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+pub(crate) fn pass_args<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<Vec<ValueId>> {
     let mut out = Vec::with_capacity(vs.len());
     let mut his = Vec::new();
     for &v in vs {
@@ -54,7 +54,7 @@ fn jump<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: A
 /// 条件跳转：在块 `from` 末尾按 `test` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
 /// `weights`：llvm `cond_br` 的（真去向，假去向）权重，按机器条件跳转的后继次序（跳转目标，落空目标）挂成可丢弃属性
 /// [`WEIGHTS`]，给机器层的块频率（`BlockFreq`）用
-fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
+pub(crate) fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
     let next = next_block(e.rw(), from);
     // 条件跳转所在的块与（跳转目标，落空目标）的权重
     let (at, w) = if next == Some(f.0) {
@@ -136,8 +136,6 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let fc = cmp
             .and_then(|d| e.rw().ssa().op(d).get::<llvm::FCmpOp>())
             .and_then(|c| fcmp_single::<E>(c.predicate).map(|(cond, swap)| (c, cond, swap)));
-        // 条件是比较的与 / 或（[`chain_root`]）：`cmp` + `ccmp` 链
-        let chain = chain_root::<E>(e.rw(), r.condition);
         // 试验开关（验证中，默认关）：条件是 i1 值本身（不是合进跳转的比较，如循环里的标志）：按第 0 位跳（i1 只有第 0 位
         // 有定义），条件是取反 `xor c, true` 时剥掉、两个去向对调（同 LLVM 的 `tbz w, #0`；json next_entry_seed 里
         // `and; mov #1; eor; cbz` → 一条）
@@ -148,7 +146,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             let ssa = rw.ssa();
             ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>() || ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).is_some_and(|f| ssa.op(f).preorder().take(SMALL + 1).count() <= SMALL)
         };
-        let i1bit = if E::FEATURES.bit_test && !chain && ic.is_none() && fc.is_none() && e.exp().brbit && near(e.rw()) {
+        let i1bit = if E::FEATURES.bit_test && ic.is_none() && fc.is_none() && e.exp().brbit && near(e.rw()) {
             match not_of(e.rw(), r.condition) {
                 Some(c) => Some((c, true, e.rw().ssa().value(r.condition).defining_op())),
                 None => Some((r.condition, false, None)),
@@ -158,7 +156,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         };
         // 试验开关（验证中，默认关）：合进跳转的 `icmp eq / ne x, 0`：`cbz` / `cbnz x`（`eq` 时两个去向对调），不先 `cmp #0`
         // （json format_escaped_str 每字节的 `ldrb; cmp w, #0; b.eq` → `cbz`）。窄整数要已知零扩展（高位不定时不能整个判零）
-        let zero_test = if !chain && e.exp().cbz {
+        let zero_test = if e.exp().cbz {
             ic.as_ref().and_then(|c| {
                 let eq = match c.predicate {
                     ICmpPredicate::Eq => true,
@@ -182,7 +180,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // 试验开关（验证中，默认关，MLIRUNO_EXP_TBZBIT）：合进跳转的单个位测试直接 `tbz` / `tbnz`：`icmp eq / ne (and x, 2^k), 0`
         // 测第 k 位，`icmp slt x, 0` / `icmp sgt x, -1` 测符号位（窄整数测它自己宽度的最高位，与高位怎么扩展无关）。
         // hashbrown reserve_rehash 的控制字节 `ldrb; and #0x80; sxtb; cmp #0; b.ne` → `ldrb; tbnz w, #7`。给出（值，位，位为 1 时走真去向）
-        let bit_test = if E::FEATURES.bit_test && !chain && zero_test.is_none() && e.exp().tbzbit && near(e.rw()) {
+        let bit_test = if E::FEATURES.bit_test && zero_test.is_none() && e.exp().tbzbit && near(e.rw()) {
             ic.as_ref().and_then(|c| {
                 let w = value_width(e, c.lhs)?;
                 match c.predicate {
@@ -226,9 +224,6 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                 Some((x, 0)) if only_casts => Test::Bit(x, 0),
                 _ => Test::Bit(v, 0),
             }
-        } else if chain {
-            let Some((flags, cond)) = emit_chain(e, r.condition) else { return false };
-            Test::Flags(flags, cond)
         } else if let Some(c) = ic {
             let Some((flags, cond)) = icmp(e, &c) else { return false };
             Test::Flags(flags, cond)
@@ -239,8 +234,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             let Some(c) = e.get(r.condition) else { return false };
             e.branch_test(c)
         };
-        // 条件链的节点由 [`erase_chain`] 删
-        let dead = if (matches!(test, Test::Flags(..) | Test::Bit(..)) || zero_test.is_some() || bit_test.is_some()) && !chain { cmp } else { None };
+        let dead = if matches!(test, Test::Flags(..) | Test::Bit(..)) || zero_test.is_some() || bit_test.is_some() { cmp } else { None };
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
         let weights = r.branch_weights.as_ref().and_then(|a| a.ints()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
@@ -248,9 +242,6 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             branch(e, op, from, test, (r.false_dest, fa), (r.true_dest, ta), weights.map(|(x, y)| (y, x)));
         } else {
             branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa), weights);
-        }
-        if chain {
-            erase_chain(e, r.condition);
         }
         // 剥掉的取反没人用了就删
         if let Some((_, _, Some(x))) = i1bit {

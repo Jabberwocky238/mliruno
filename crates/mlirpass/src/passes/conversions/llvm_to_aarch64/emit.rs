@@ -340,9 +340,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `ccmp` / `ccmn`（立即数 0..31 / -31..-1，否则寄存器）；`#nzcv` 取让 `cond` 为 `want` 的标志
-    ///
-    /// [`ISel::CCMP`] 的实现
-    fn ccmp(&mut self, a: ValueId, b: Result<i64, ValueId>, wide: bool, flags: ValueId, pcond: u8, cond: u8, want: bool) -> Option<ValueId> {
+    pub(super) fn ccmp(&mut self, a: ValueId, b: Result<i64, ValueId>, wide: bool, flags: ValueId, pcond: u8, cond: u8, want: bool) -> Option<ValueId> {
         // 各条件码成立的一组 NZCV（N 8、Z 4、C 2、V 1）；条件码 ^ 1 是它的反面
         let sat = |c: u8| -> u32 {
             match c {
@@ -854,8 +852,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         zero_reg_sub: true,
     };
     const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<mlircontext::BlockId>, At)> = Some(Self::br_table);
-    #[allow(clippy::type_complexity)]
-    const CCMP: Option<fn(&mut Self, ValueId, Result<i64, ValueId>, bool, ValueId, u8, u8, bool) -> Option<ValueId>> = Some(Self::ccmp);
     const EQ: u8 = 0;
     fn exp(&self) -> ISelExp {
         self.x

@@ -36,7 +36,7 @@ pub use speculation::{SpecCx, Speculatability, Speculate, SpeculateTable};
 pub(crate) use speculation::Speculation;
 pub use widen::{Lanes, Reduction, Widen, WidenTable};
 pub use select::{ReduceKind, VecOp};
-pub(crate) use select::{cmpxchg_users, deliver_cmpxchg, fused_mul, Features, AsmReg, AsmTemplate, AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FISel, Funnel, ISel, ISelTarget, Ret, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, ISelExp, IntForm, Full, Word};
+pub(crate) use select::{cmpxchg_users, deliver_cmpxchg, fused_mul, branch, pass_args, split_root, logic_of, from_read, in_logic_tree, icmp, int_cond, IntCmp, int_compare, cond_branch_condition, Features, AsmReg, AsmTemplate, AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FISel, Funnel, ISel, ISelTarget, Ret, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, ISelExp, IntForm, Full, Word};
 pub use int_range::{CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 

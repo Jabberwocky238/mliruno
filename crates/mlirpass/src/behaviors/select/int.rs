@@ -28,7 +28,7 @@ fn bool_const(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<bool> {
 }
 
 /// 条件链的节点 `v`：`i1` 的 `and` / `or`，或者 Rust 短路的 `select x, y, false` / `select x, true, y`：（是与, 两边）
-fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+pub(crate) fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ssa = rw.ssa();
     let d = ssa.value(v).defining_op()?;
     let o = ssa.op(d);
@@ -49,57 +49,9 @@ fn logic_of<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> O
     }
 }
 
-/// 条件链的叶子：只用一次的 32 / 64 位整数比较；或 8 / 16 位的 eq / ne / 无符号比较，左边是读出的值（[`from_read`]：
-/// `ldrb` / `ldrh` 已零扩展）、右边是常量——零扩展后按 32 位比与按位宽比结果相同（同 LLVM 对 `ldrb` 出的字节
-/// `cmp w8, #34; ccmp w8, w9, …`；deflate compress_inner 的"读出的字节 与 64 位条件"之与原来进不了链、也拆不了，退成
-/// cset + and + cbz）
-fn chain_leaf<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
-    use ICmpPredicate as P;
-    let ssa = rw.ssa();
-    if ssa.value(v).uses().len() != 1 {
-        return None;
-    }
-    let c = int_compare(ssa, ssa.value(v).defining_op()?)?;
-    match E::width_of(ssa.value(c.lhs).ty()) {
-        Some(32 | 64) => Some(c),
-        Some(w @ (8 | 16)) => (matches!(c.predicate, P::Eq | P::Ne | P::Ult | P::Ule | P::Ugt | P::Uge)
-            && E::HighBits::anyext(w)
-            && from_read::<E>(rw, c.lhs)
-            && mlirformat::ConstQuery::const_int(ssa, c.rhs).is_some())
-        .then_some(c),
-        _ => None,
-    }
-}
-
-/// `v` 是条件链（节点只给上一层用，每层至少一边是叶子，最多 `depth` 层）：要几条条件比较
-fn chain_len<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
-    let (_, x, y) = logic_of::<E>(rw, v)?;
-    let leaf = |u: ValueId| chain_leaf::<E>(rw, u).is_some();
-    let t = if leaf(y) { x } else if leaf(x) { y } else { return None };
-    if leaf(t) {
-        return Some(1);
-    }
-    if depth <= 1 || rw.ssa().value(t).uses().len() != 1 {
-        return None;
-    }
-    Some(chain_len::<E>(rw, t, depth - 1)? + 1)
-}
-
-/// `v` 是只给 `cond_br` 当条件的条件链的根（同 LLVM AArch64 的 conjunction tree：`cmp` + `ccmp` 链直接给标志，中间的
-/// `i1` 不物化）
-pub(crate) fn chain_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
-    if E::CCMP.is_none() {
-        return false;
-    }
-    let ssa = rw.ssa();
-    let [u] = ssa.value(v).uses() else { return false };
-    let o = ssa.op(u.op);
-    cond_branch_condition(ssa, u.op) == Some(v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
-}
-
 /// `v` 是读出的值（经至多 4 层 zext / sext / trunc）：还没选的 `llvm.load`，或已经选成目标指令的读——选指令自上而下，读
 /// 多半在比较之前就选了（`ldrb` / `lbu` / `movzx`……），按方言声明的访存事实认，非空且只读不写的就是读
-fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+pub(crate) fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let ssa = rw.ssa();
     let mut w = v;
     for _ in 0..4 {
@@ -135,7 +87,7 @@ fn from_read<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> 
 /// `getJumpConditionMergingParams` 决定拆不拆；笔记 ~/.cache/mliruno-share/llvm-study/backend-ccmp.md）：`v` 只给一个 `cond_br`
 /// 当条件，是两个整数比较的与 / 或（比较各只用这一次），且 LLVM 会拆——两个比较都比读出来的值（经 zext / sext / trunc 到
 /// `load`：合成一条跳转要把读出的值留在寄存器里一直到那条跳转），或两个都能单独成 `cbz` / `cbnz` / `tbz` / `tbnz`
-/// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或照旧走 [`chain_root`]（cmp + ccmp）
+/// （`eq / ne x, 0`、`slt x, 0`、`sgt x, -1`）。给（是与, 先判的, 后判的）。其余的与 / 或在 aarch64 上走 cmp + ccmp 链（`llvm_to_aarch64/ccmp.rs`）
 pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
     let ssa = rw.ssa();
     let [u] = ssa.value(v).uses() else { return None };
@@ -165,13 +117,18 @@ pub(crate) fn split_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
     ((loaded(&cx) && loaded(&cy)) || (fused(&cx) && fused(&cy))).then_some((and, x, y))
 }
 
-/// `op`（比较或链节点）在某条条件链里：留给链根的 `cond_br`
+/// `op`（比较或链节点）在某条拆成两次跳转的条件（[`split_root`]）里：留给链根的 `cond_br`
 fn in_chain<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    in_logic_tree::<E>(rw, op, |rw, v| split_root::<E>(rw, v).is_some())
+}
+
+/// `op`（比较或 [`logic_of`] 节点）往上至多 4 层（每层只给上一层用）走到某个 `root` 为真的节点
+pub(crate) fn in_logic_tree<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId, root: impl Fn(&Rewriter<'_, '_>, ValueId) -> bool) -> bool {
     let ssa = rw.ssa();
     let &[mut v] = ssa.op(op).results() else { return false };
     for _ in 0..4 {
         // 链根自己（它的使用者是 `cond_br`，没有结果，不能再往上走）
-        if logic_of::<E>(rw, v).is_some() && (split_root::<E>(rw, v).is_some() || chain_root::<E>(rw, v)) {
+        if logic_of::<E>(rw, v).is_some() && root(rw, v) {
             return true;
         }
         let [u] = ssa.value(v).uses() else { return false };
@@ -182,55 +139,6 @@ fn in_chain<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> boo
         v = r;
     }
     false
-}
-
-/// 条件链出指令：第一个叶子 `cmp`，之后每个叶子一条 `ccmp`（与：前面成立才比，不成立时让它不成立；或：前面不成立才比，
-/// 成立时让它成立）；给（标志, 条件码）
-pub(crate) fn emit_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, v: ValueId) -> Option<(E::Flags, u8)> {
-    if let Some(c) = chain_leaf::<E>(e.rw(), v) {
-        return icmp(e, &c);
-    }
-    let (and, x, y) = logic_of::<E>(e.rw(), v)?;
-    let (t, l) = if chain_leaf::<E>(e.rw(), y).is_some() { (x, y) } else { (y, x) };
-    let (flags, c) = emit_chain(e, t)?;
-    let lc = chain_leaf::<E>(e.rw(), l)?;
-    let w = E::width_of(e.rw().ssa().value(lc.lhs).ty())?;
-    let mut a = e.get(lc.lhs)?;
-    // 窄叶子（[`chain_leaf`]）：零扩展到 32 位比（读出时多半已零扩展，否则补一条），常量按位宽截断
-    let narrow = w < 32;
-    if narrow && !e.zero_extended(a, w) {
-        a = e.zext(a, w);
-    }
-    let cond = int_cond::<E>(lc.predicate, if narrow { 32 } else { w });
-    let b = match e.const_int(lc.rhs) {
-        Some(k) if narrow => Ok(k & ((1i64 << w) - 1)),
-        Some(k) => Ok(k),
-        None => Err(e.get(lc.rhs)?),
-    };
-    let f = (E::CCMP?)(e, a, b, w == 64, flags, if and { c } else { c ^ 1 }, cond, !and)?;
-    Some((f, cond))
-}
-
-/// 条件链出完指令后删掉（节点、叶子都没人用了）
-pub(crate) fn erase_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, v: ValueId) {
-    // 同一个叶子可能在链里出现两次（多处使用的叶子，[`chain_leaf`]）：第一次走到时已经删了
-    if !e.rw().ssa().value(v).exists() {
-        return;
-    }
-    let Some(d) = e.rw().ssa().value(v).defining_op() else { return };
-    let ssa = e.rw().ssa();
-    if ssa.op(d).results().iter().any(|&r| ssa.value(r).has_uses()) {
-        return;
-    }
-    let kids = logic_of::<E>(e.rw(), v).map(|(_, x, y)| [x, y]);
-    let leaf = int_compare(e.rw().ssa(), d).is_some();
-    if kids.is_none() && !leaf {
-        return;
-    }
-    e.rw().erase(d);
-    for k in kids.into_iter().flatten() {
-        erase_chain(e, k);
-    }
 }
 
 /// `x` 是 `i1` 取反 `xor c, true`：`c`

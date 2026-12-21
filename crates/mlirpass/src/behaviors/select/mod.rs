@@ -31,15 +31,16 @@ use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use asm::{AsmReg, AsmTemplate};
-pub(crate) use ctrl::{field0_source, landing_info, register as register_ctrl, register_cf};
+pub(crate) use ctrl::{branch, pass_args, field0_source, landing_info, register as register_ctrl, register_cf};
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
+pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition};
 pub(crate) use ctrl::three_way_part;
 
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
-pub(crate) use int::{fused_mul, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, chain_root, split_root, emit_chain, erase_chain, not_of};
+pub(crate) use int::{fused_mul, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, split_root, logic_of, from_read, in_logic_tree, not_of};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {
@@ -425,10 +426,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn single_bit(&self, _x: ValueId) -> Option<(ValueId, u8)> {
         None
     }
-    /// 条件比较（aarch64 `ccmp`）：前面的标志 `flags` 满足条件码 `pcond` 时按 `a` 与 `b`（常量或寄存器，`wide` 时 64 位）
-    /// 比较，否则标志取成让条件码 `cond` 为 `want` 的值；放不下时内层 `None`。条件是比较的与 / 或时连成一串。外层 `None` 是目标没有
-    #[allow(clippy::type_complexity)]
-    const CCMP: Option<fn(&mut Self, ValueId, Result<i64, ValueId>, bool, Self::Flags, u8, u8, bool) -> Option<Self::Flags>> = None;
     /// `c - a * b`（低 64 位）
     fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         let m = self.mul(a, b);
@@ -570,7 +567,7 @@ pub(crate) fn deliver_cmpxchg<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, users: Vec<OpI
 }
 
 /// 目标指令的语义事实（[`ISel::FEATURES`]；缺省 [`Features::NONE`] 都没有）。有专门指令的可选能力是 [`ISel`] 上的
-/// `Option` 函数指针（`JUMP_TABLE`、`CCMP`）
+/// `Option` 函数指针（`JUMP_TABLE`）
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Features {
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
