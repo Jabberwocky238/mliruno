@@ -4,7 +4,7 @@ use super::*;
     "memref.dim",
     asm_name = "dim",
     format = "attr-dict $source `,` $index `:` type($source)",
-    traits(ConditionallySpeculatable, MemRefsNormalizable, NoMemoryEffect, AnyNon0RankedOrUnrankedMemRef(source), Index(index, result))
+    traits(NoMemoryEffect, AnyNon0RankedOrUnrankedMemRef(source), Index(index, result))
 )]
 pub struct DimOp {
     pub source: ValueId,

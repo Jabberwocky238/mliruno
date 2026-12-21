@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.sub",
     format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct SubOp {
     pub lhs: ValueId,

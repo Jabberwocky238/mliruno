@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vp.frem",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_VectorOf<AnyFloat>(lhs), LLVM_VectorOf<AnyFloat>(rhs), LLVM_VectorOf<I1>(mask), I32(evl), LLVM_Type(res))
+    traits(Pure, LLVM_VectorOf<AnyFloat>(lhs), LLVM_VectorOf<AnyFloat>(rhs), LLVM_VectorOf<I1>(mask), I32(evl), LLVM_Type(res))
 )]
 pub struct VPFRemOp {
     pub lhs: ValueId,

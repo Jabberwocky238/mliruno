@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.rcp.approx.ftz.f",
     format = "$arg attr-dict `:` type($res)",
-    traits(F32(arg, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(F32(arg, res), Pure)
 )]
 pub struct RcpApproxFtzF32Op {
     #[dtype(is = f32)]

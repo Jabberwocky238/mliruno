@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), "false")`
 #[mlir::op(
     "transform.match.structured.rank",
-    traits(TransformOpInterface, SingleOpMatcherOpTrait, TransformHandleTypeInterface(operand_handle), TransformParamTypeInterface(rank))
+    traits(TransformOpInterface, TransformHandleTypeInterface(operand_handle), TransformParamTypeInterface(rank))
 )]
 pub struct MatchStructuredRankOp {
     pub operand_handle: ValueId,

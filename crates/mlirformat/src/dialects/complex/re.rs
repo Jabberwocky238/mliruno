@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "complex.re",
     format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect)
+    traits(Pure, Elementwise)
 )]
 pub struct ReOp {
     pub complex: ValueId,

@@ -25,6 +25,17 @@ pub struct AddI {
     pub result: Ty,
 }
 
+/// `Pure` = `AlwaysSpeculatableImplTrait` + `NoMemoryEffect`（宏里展开成两位）
+#[mlir::op(
+    "t.neg",
+    format = "$x attr-dict `:` type($result)",
+    traits(Pure, SameOperandsAndResultType)
+)]
+pub struct Neg {
+    pub x: ValueId,
+    pub result: Ty,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[allow(non_camel_case_types)]
 pub enum Pred {
@@ -128,6 +139,7 @@ fn dialects() -> Dialects {
     let mut t = T::default();
     t.register_op::<AddI>();
     t.register_op::<CmpI>();
+    t.register_op::<Neg>();
     t.register_op::<Arg>();
     t.register_op::<Ret>();
     t.register_op::<Madd>();
@@ -181,6 +193,33 @@ fn traits_bitmap() {
     assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::IS_COMMUTATIVE));
     assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::SAME_OPERANDS_AND_RESULT_TYPE));
     assert!(!ctx.has_trait(ir.op(ops[1]).data(), Traits::IS_TERMINATOR));
+}
+
+/// 正例：`traits(Pure)` 两位都设上，访存声明为空（不碰内存）
+#[test]
+fn pure_sets_speculatable_and_no_memory_effect() {
+    let d = dialects();
+    let mut ctx = Context::new();
+    d.declare_traits(&mut ctx);
+    let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.neg %0 : i32\n", &crate::test_exec()).unwrap();
+    let ops: Vec<_> = ir.block(ir.top()).ops().collect();
+    assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT));
+    assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::NO_MEMORY_EFFECT));
+    assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::SAME_OPERANDS_AND_RESULT_TYPE));
+    assert_eq!(d.mem_access(&ctx, &ir, ops[1]).map(|a| a.len()), Some(0));
+}
+
+/// 反例：没写 `Pure` 的 op 两位都没有，访存不明
+#[test]
+fn without_pure_neither_bit() {
+    let d = dialects();
+    let mut ctx = Context::new();
+    d.declare_traits(&mut ctx);
+    let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &crate::test_exec()).unwrap();
+    let ops: Vec<_> = ir.block(ir.top()).ops().collect();
+    assert!(!ctx.has_trait(ir.op(ops[1]).data(), Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT));
+    assert!(!ctx.has_trait(ir.op(ops[1]).data(), Traits::NO_MEMORY_EFFECT));
+    assert!(d.mem_access(&ctx, &ir, ops[1]).is_none());
 }
 
 #[test]

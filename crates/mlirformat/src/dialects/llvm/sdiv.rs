@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.sdiv",
     format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)",
-    traits(ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct SDivOp {
     pub lhs: ValueId,

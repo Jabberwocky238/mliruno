@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.scalable.insert",
     format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(dest, result), NoMemoryEffect)
+    traits(Pure, AllTypesMatch(dest, result))
 )]
 pub struct ScalableInsertOp {
     #[name = "valueToStore"]

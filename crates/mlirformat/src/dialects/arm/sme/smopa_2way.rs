@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.smopa_2way",
     format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AttrSizedOperandSegments, AllTypesMatch(lhs, rhs), AllTypesMatch(acc, result), AnyVectorOfNonZeroRank(rhs, lhs_mask, rhs_mask, acc), OuterProductMasks(lhs, rhs, lhs_mask, rhs_mask), Widening2Way(lhs, acc, result), AnyTypeOf<SveI16x8>(lhs), AnyTypeOf<Tile4xI32>(result))
+    traits(Pure, AttrSizedOperandSegments, AllTypesMatch(lhs, rhs), AllTypesMatch(acc, result), AnyVectorOfNonZeroRank(rhs, lhs_mask, rhs_mask, acc), OuterProductMasks(lhs, rhs, lhs_mask, rhs_mask), Widening2Way(lhs, acc, result), AnyTypeOf<SveI16x8>(lhs), AnyTypeOf<Tile4xI32>(result))
 )]
 pub struct SmeSmopa2wayOp {
     pub lhs: ValueId,

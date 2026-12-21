@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.gpu.map_copy_to_threads",
     format = "$target `total_num_threads` `=` $total_num_threads `desired_bit_alignment` `=` $desired_bit_alignment attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(forall_op), TransformHandleTypeInterface(tiled_op), I64Attr(total_num_threads), I64Attr(desired_bit_alignment))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(forall_op), TransformHandleTypeInterface(tiled_op), I64Attr(total_num_threads), I64Attr(desired_bit_alignment))
 )]
 pub struct MapCopyToThreadsOp {
     pub target: ValueId,

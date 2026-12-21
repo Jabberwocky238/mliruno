@@ -4,7 +4,7 @@ use super::*;
     "gpu.cluster_dim_blocks",
     asm_names = names,
     format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, IndexAttr(upper_bound), Index(result))
+    traits(Pure, IndexAttr(upper_bound), Index(result))
 )]
 pub struct ClusterDimBlocksOp {
     #[attr(dialect = "gpu<dim")]

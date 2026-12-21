@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.vectorize_children_and_apply_patterns",
     format = "$target attr-dict `:`functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
 )]
 pub struct VectorizeChildrenAndApplyPatternsOp {
     pub target: ValueId,

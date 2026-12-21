@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.cvt.scale.pk16.f16.bf6",
     format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FixedVectorOfLengthAndType<3, I32>(src), I32(scale), FixedVectorOfLengthAndType<16, F16>(res), I32Attr(scale_sel))
+    traits(Pure, FixedVectorOfLengthAndType<3, I32>(src), I32(scale), FixedVectorOfLengthAndType<16, F16>(res), I32Attr(scale_sel))
 )]
 pub struct CvtPkScalePk16F16Bf6Op {
     #[dtype(is = "vector<3xi32>")]

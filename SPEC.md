@@ -349,7 +349,7 @@ mlirformat 自身以 `extern crate self as mliruno;` 加根上私有的 `use cra
 #[mlir::op(
     "arith.addi",
     format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, Elementwise, IsCommutative, SameOperandsAndResultType)
 )]
 pub struct AddI {
     pub lhs: ValueId,

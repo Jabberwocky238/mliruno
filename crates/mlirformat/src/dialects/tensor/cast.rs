@@ -4,7 +4,7 @@ use super::*;
     "tensor.cast",
     asm_name = "cast",
     format = "$source attr-dict `:` type($source) `to` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, CastCompatible(source, dest))
+    traits(Pure, CastCompatible(source, dest))
 )]
 pub struct CastOp {
     pub source: ValueId,

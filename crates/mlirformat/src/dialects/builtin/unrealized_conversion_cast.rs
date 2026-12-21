@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "builtin.unrealized_conversion_cast",
     format = "($inputs^ `:` type($inputs))? `to` type($outputs) attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(Pure)
 )]
 pub struct UnrealizedConversionCast {
     pub inputs: Vec<ValueId>,

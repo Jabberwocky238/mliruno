@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.freeze",
     format = "$val attr-dict `:` type($val)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct FreezeOp {
     pub val: ValueId,

@@ -4,7 +4,7 @@ use super::*;
     "vector.vscale",
     asm_name = "vscale",
     format = "attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Index(res))
+    traits(Pure, Index(res))
 )]
 pub struct VectorScaleOp {
     #[dtype(is = index)]

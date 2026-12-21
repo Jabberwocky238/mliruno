@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "affine.linearize_index",
     format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` index_list($dynamic_basis, $static_basis, paren) attr-dict `:` type($linear_index)",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, Elementwise, NoMemoryEffect, AllTypesMatch(multi_index, linear_index))
+    traits(Pure, AttrSizedOperandSegments, Elementwise, AllTypesMatch(multi_index, linear_index))
 )]
 pub struct LinearizeIndexOp {
     pub multi_index: Vec<ValueId>,

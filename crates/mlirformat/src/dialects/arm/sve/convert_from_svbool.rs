@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sve.convert_from_svbool",
     format = "$source attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<SVBoolMask>(source), AnyTypeOf<SVEPredicateMask>(result), FromSvbool(source, result))
+    traits(Pure, AnyTypeOf<SVBoolMask>(source), AnyTypeOf<SVEPredicateMask>(result), FromSvbool(source, result))
 )]
 pub struct SveConvertFromSvboolOp {
     #[dtype(map(result, svbool))]

@@ -17,7 +17,7 @@ use super::vreg::{Elem, VecWidth};
     "x86.avx.intr.dot",
     generic_when = Self::reg_form,
     format = "$a `,` $b attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, X86IntrinsicOp)
+    traits(Pure, SameOperandsAndResultType)
 )]
 #[derive(PartialEq)]
 pub struct DotOp {

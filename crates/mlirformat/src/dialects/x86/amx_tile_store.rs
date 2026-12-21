@@ -18,7 +18,7 @@ use super::vreg::Tmm;
     "x86.amx.tile_store",
     format = "$base `[` $indices `]` `,` $val (`,` $stride^)? attr-dict `:` type($base) `,` qualified(type($val))",
     generic_when = Self::reg_form,
-    traits(AttrSizedOperandSegments, X86IntrinsicOp)
+    traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
 pub struct TileStoreOp {

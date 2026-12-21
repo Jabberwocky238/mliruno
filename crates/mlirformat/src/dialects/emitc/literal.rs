@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "emitc.literal",
     format = "$value attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(Pure)
 )]
 pub struct LiteralOp {
     pub value: String,

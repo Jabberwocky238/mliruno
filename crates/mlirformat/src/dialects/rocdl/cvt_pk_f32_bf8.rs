@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.cvt.pk.f32.bf8",
     format = "attr-dict $src `[` $wordSel `]` `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, I32(src), LLVM_Type(res), I1Attr(word_sel))
+    traits(Pure, I32(src), LLVM_Type(res), I1Attr(word_sel))
 )]
 pub struct CvtPkF32Bf8Op {
     #[dtype(is = i32)]

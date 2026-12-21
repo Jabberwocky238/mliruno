@@ -2,7 +2,7 @@ use super::*;
 
 #[mlir::op(
     "arith.select",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(true_value, false_value, result), BoolLike(condition), SelectCondition(condition, result), Elementwise)
+    traits(Pure, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(true_value, false_value, result), BoolLike(condition), SelectCondition(condition, result), Elementwise)
 )]
 pub struct Select {
     pub condition: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.conv2d_block_scaled",
-    traits(NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_MXFPDataTensor4D>(input_data, weight_data), AnyTypeOf<Tosa_MXFPScaleTensor4D>(input_scale, weight_scale), AnyTypeOf<Tosa_Tensor1D>(bias), AnyTypeOf<Rank4TosaShape>(pad), AnyTypeOf<Rank2TosaShape>(stride, dilation), AnyTypeOf<Tosa_Tensor4D>(output))
+    traits(NoMemoryEffect, AnyTypeOf<Tosa_MXFPDataTensor4D>(input_data, weight_data), AnyTypeOf<Tosa_MXFPScaleTensor4D>(input_scale, weight_scale), AnyTypeOf<Tosa_Tensor1D>(bias), AnyTypeOf<Rank4TosaShape>(pad), AnyTypeOf<Rank2TosaShape>(stride, dilation), AnyTypeOf<Tosa_Tensor4D>(output))
 )]
 pub struct Conv2dBlockScaledOp {
     pub input_data: ValueId,

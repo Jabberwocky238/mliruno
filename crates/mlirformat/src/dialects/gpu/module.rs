@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.module",
     format = "$sym_name (`<` $offloadingHandler^ `>`)? ($targets^)? attr-dict-with-keyword $bodyRegion",
-    traits(HasDefaultDLTIDataLayout, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable)
+    traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable)
 )]
 pub struct GPUModuleOp {
     #[attr(symbol)]

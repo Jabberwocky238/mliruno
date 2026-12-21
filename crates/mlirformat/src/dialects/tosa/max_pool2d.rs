@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字，`nan_mode = PROPAGATE` 省略）、`:` 函数类型
 #[mlir::op(
     "tosa.max_pool2d",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_Tensor4D>(input, output), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<2>>(kernel, stride), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<4>>(pad))
+    traits(Pure, AnyTypeOf<Tosa_Tensor4D>(input, output), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<2>>(kernel, stride), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<4>>(pad))
 )]
 pub struct MaxPool2dOp {
     pub input: ValueId,

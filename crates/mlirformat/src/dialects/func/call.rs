@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "func.call",
     format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)",
-    traits(MemRefsNormalizable, FlatSymbolRefAttr(callee), DictArrayAttr(arg_attrs, res_attrs), AnyType(operands, results))
+    traits(FlatSymbolRefAttr(callee), DictArrayAttr(arg_attrs, res_attrs), AnyType(operands, results))
 )]
 pub struct Call {
     pub callee: Attribute<'static>,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.fma",
     format = "$a `,` $b `,` $c attr-dict `:` type($a)",
-    traits(BoolAttr(ftz, relu, oob), AnyTypeOf<(F16, BF16, F32, F64, VectorOfLengthAndType<2, (F16, BF16, F32, F64)>)>(a, b, c, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, Fma(rnd, sat, ftz, relu, oob, res))
+    traits(BoolAttr(ftz, relu, oob), AnyTypeOf<(F16, BF16, F32, F64, VectorOfLengthAndType<2, (F16, BF16, F32, F64)>)>(a, b, c, res), Pure, SameOperandsAndResultType, Fma(rnd, sat, ftz, relu, oob, res))
 )]
 pub struct FmaOp {
     pub a: ValueId,

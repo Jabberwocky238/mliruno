@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.loop.peel",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(peeled_loop), TransformHandleTypeInterface(remainder_loop), BoolAttr(peel_front), BoolAttr(fail_if_already_divisible))
+    traits(TransformOpInterface, TransformHandleTypeInterface(peeled_loop), TransformHandleTypeInterface(remainder_loop), BoolAttr(peel_front), BoolAttr(fail_if_already_divisible))
 )]
 pub struct LoopPeelOp {
     pub target: ValueId,

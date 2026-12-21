@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.is.constant",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_Type(val), I1(res))
+    traits(Pure, LLVM_Type(val), I1(res))
 )]
 pub struct IsConstantOp {
     pub val: ValueId,

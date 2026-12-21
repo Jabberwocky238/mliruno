@@ -16,7 +16,7 @@ use super::vex::{Class, M0F38, PF2, VForm, VOps, Variant};
     "x86.amx.tile_load",
     generic_when = Self::reg_form,
     format = "$base `[` $indices `]` (`,` $stride^)? attr-dict `:` type($base) `into` qualified(type($res))",
-    traits(AttrSizedOperandSegments, X86IntrinsicOp)
+    traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
 pub struct TileLoadOp {

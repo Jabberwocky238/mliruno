@@ -6,7 +6,7 @@ use super::*;
 #[mlir::op(
     "shape.const_shape",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect, AnyAttrOf<(IndexElementsAttr,)>(shape), AnyTypeOf<Shape_ShapeOrExtentTensorType>(result))
+    traits(Pure, ConstantLike, AnyAttrOf<(IndexElementsAttr,)>(shape), AnyTypeOf<Shape_ShapeOrExtentTensorType>(result))
 )]
 pub struct ConstShapeOp {
     pub shape: Attribute<'static>,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.uadd.sat",
     format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct UAddSat {
     pub a: ValueId,

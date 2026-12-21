@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.fshr",
     format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct FshrOp {
     pub a: ValueId,

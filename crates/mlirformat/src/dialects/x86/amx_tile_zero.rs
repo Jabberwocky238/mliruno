@@ -15,8 +15,7 @@ use super::vex::{Class, M0F38, PF2, VForm, VOps, Variant};
 #[mlir::op(
     "x86.amx.tile_zero",
     generic_when = Self::reg_form,
-    format = "attr-dict `:` qualified(type($res))",
-    traits(X86IntrinsicOp)
+    format = "attr-dict `:` qualified(type($res))"
 )]
 #[derive(PartialEq)]
 pub struct TileZeroOp {

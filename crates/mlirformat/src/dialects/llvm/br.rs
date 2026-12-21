@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.br",
     format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, LLVM_Type(dest_operands))
+    traits(Pure, IsTerminator, LLVM_Type(dest_operands))
 )]
 pub struct BrOp {
     #[name = "destOperands"]

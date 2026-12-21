@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.neon.intr.smull",
     format = "$a `,` $b attr-dict `:` type($a) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(a, b), VectorOfLengthAndType<8, (I8, I16, I32), 4, 2>(a, b), VectorOfLengthAndType<8, (I16, I32, I64), 4, 2>(res), SmullWidened(a, res))
+    traits(Pure, AllTypesMatch(a, b), VectorOfLengthAndType<8, (I8, I16, I32), 4, 2>(a, b), VectorOfLengthAndType<8, (I16, I32, I64), 4, 2>(res), SmullWidened(a, res))
 )]
 pub struct NeonSmullOp {
     pub a: ValueId,

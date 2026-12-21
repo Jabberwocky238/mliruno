@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target oilist( `matmul_packed_sizes` `=` custom<DynamicIndexList>($matmul_packed_sizes, $static_matmul_packed_sizes) (`matmul_padded_sizes_next_multiple_of` `=` $matmul_padded_sizes_next_multiple_of^)? `matmul_inner_dims_order` `=` $matmul_inner_dims_order ) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pack_greedily",
-    traits(TransformOpInterface, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(matmul_packed_sizes), TransformHandleTypeInterface(packed_op), PackGreedily(matmul_packed_sizes, static_matmul_packed_sizes, matmul_padded_sizes_next_multiple_of, matmul_inner_dims_order), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<3>>(static_matmul_packed_sizes), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<3>>(matmul_inner_dims_order))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(matmul_packed_sizes), TransformHandleTypeInterface(packed_op), PackGreedily(matmul_packed_sizes, static_matmul_packed_sizes, matmul_padded_sizes_next_multiple_of, matmul_inner_dims_order), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<3>>(static_matmul_packed_sizes), ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<3>>(matmul_inner_dims_order))
 )]
 pub struct PackGreedilyOp {
     pub target: ValueId,

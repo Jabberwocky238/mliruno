@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tensor.empty",
     format = "`(`$dynamicSizes`)` attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, DynamicSizes(dynamic_sizes, result))
+    traits(Pure, DynamicSizes(dynamic_sizes, result))
 )]
 pub struct EmptyOp {
     #[name = "dynamicSizes"]

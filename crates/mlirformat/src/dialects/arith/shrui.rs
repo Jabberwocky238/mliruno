@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "arith.shrui",
     format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable, NonZeroSignlessIntegerOrIndexLike(lhs, rhs, result), Elementwise)
+    traits(Pure, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable, NonZeroSignlessIntegerOrIndexLike(lhs, rhs, result), Elementwise)
 )]
 pub struct ShRUI {
     pub lhs: ValueId,

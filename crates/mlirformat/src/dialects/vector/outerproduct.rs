@@ -8,7 +8,7 @@ use mlircontext::{NamedAttr, Shaped, ShapedKind, Str};
 /// 结果是 `lhs` 首维 × `rhs` 首维（`rhs` 是标量时只有一维）。
 #[mlir::op(
     "vector.outerproduct",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, OuterProduct(lhs, rhs, acc, kind, result))
+    traits(Pure, OuterProduct(lhs, rhs, acc, kind, result))
 )]
 pub struct OuterProductOp {
     pub lhs: ValueId,

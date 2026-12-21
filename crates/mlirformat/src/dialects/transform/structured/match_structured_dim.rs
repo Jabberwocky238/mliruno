@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$operand_handle `[`custom<TransformMatchDims>($raw_dim_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))`
 #[mlir::op(
     "transform.match.structured.dim",
-    traits(TransformOpInterface, SingleOpMatcherOpTrait, TransformHandleTypeInterface(operand_handle), TransformParamTypeInterface(result), MatchStructuredDim(raw_dim_list, is_inverted, is_all, parallel, reduction), DenseI64ArrayAttr(raw_dim_list))
+    traits(TransformOpInterface, TransformHandleTypeInterface(operand_handle), TransformParamTypeInterface(result), MatchStructuredDim(raw_dim_list, is_inverted, is_all, parallel, reduction), DenseI64ArrayAttr(raw_dim_list))
 )]
 pub struct MatchStructuredDimOp {
     pub operand_handle: ValueId,

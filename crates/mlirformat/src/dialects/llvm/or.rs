@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.or",
     format = "(`disjoint` $isDisjoint^)? $lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct OrOp {
     pub lhs: ValueId,

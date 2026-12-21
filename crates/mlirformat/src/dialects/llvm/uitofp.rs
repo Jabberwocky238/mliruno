@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.uitofp",
     format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_ScalarOrVectorOf<AnySignlessInteger>(arg), LLVM_ScalarOrVectorOf<LLVM_AnyFloat>(res))
+    traits(Pure, LLVM_ScalarOrVectorOf<AnySignlessInteger>(arg), LLVM_ScalarOrVectorOf<LLVM_AnyFloat>(res))
 )]
 pub struct UIToFPOp {
     pub arg: ValueId,

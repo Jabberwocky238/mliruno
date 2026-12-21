@@ -5,7 +5,7 @@ use super::*;
 /// 同 `scf.while`：cond region 的入口参数写在初始化列表里，body region 的入口参数照常写在块标签上。
 #[mlir::op(
     "tosa.while_loop",
-    traits(HasRecursiveMemoryEffects, SingleBlock, TosaResolvableShapeOperands, AnyTypeOf<Tosa_Tensor>(input_list, output_list))
+    traits(HasRecursiveMemoryEffects, SingleBlock, AnyTypeOf<Tosa_Tensor>(input_list, output_list))
 )]
 pub struct WhileOp {
     pub input_list: Vec<ValueId>,

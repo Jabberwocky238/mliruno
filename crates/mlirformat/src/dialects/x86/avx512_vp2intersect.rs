@@ -20,7 +20,7 @@ use super::vreg::{Elem, Kreg, VecWidth, Vreg};
     "x86.avx512.vp2intersect",
     generic_when = Self::reg_form,
     format = "$a `,` $b attr-dict `:` type($a)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(a, b))
+    traits(Pure, AllTypesMatch(a, b))
 )]
 #[derive(PartialEq)]
 pub struct Vp2IntersectOp {

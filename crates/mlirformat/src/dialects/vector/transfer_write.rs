@@ -5,7 +5,7 @@ use super::*;
 /// 写到 tensor 时结果是写后的 tensor；其余同 `vector.transfer_read`。
 #[mlir::op(
     "vector.transfer_write",
-    traits(AttrSizedOperandSegments, ConditionallySpeculatable, Writes(base))
+    traits(AttrSizedOperandSegments, Writes(base))
 )]
 pub struct TransferWriteOp {
     #[name = "valueToStore"]

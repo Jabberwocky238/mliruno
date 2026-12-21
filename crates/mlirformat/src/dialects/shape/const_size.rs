@@ -5,7 +5,7 @@ use super::*;
     "shape.const_size",
     asm_names = names,
     format = "$value attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect, IndexAttr(value), AnyTypeOf<Shape_SizeType>(result))
+    traits(Pure, ConstantLike, IndexAttr(value), AnyTypeOf<Shape_SizeType>(result))
 )]
 pub struct ConstSizeOp {
     #[attr(int = "index")]

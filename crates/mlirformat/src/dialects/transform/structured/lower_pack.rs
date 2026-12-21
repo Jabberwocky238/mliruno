@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.lower_pack",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, AnyTypeOf<Transform_LinalgPackOp>(target), AnyTypeOf<Transform_TensorPadOp>(pad_op), AnyTypeOf<Transform_TensorExpandShapeOp>(expand_shape_op), AnyTypeOf<Transform_LinalgTransposeOp>(transpose_op), BoolAttr(lower_pad_like_with_insert_slice))
+    traits(TransformOpInterface, AnyTypeOf<Transform_LinalgPackOp>(target), AnyTypeOf<Transform_TensorPadOp>(pad_op), AnyTypeOf<Transform_TensorExpandShapeOp>(expand_shape_op), AnyTypeOf<Transform_LinalgTransposeOp>(transpose_op), BoolAttr(lower_pad_like_with_insert_slice))
 )]
 pub struct LowerPackOp {
     pub target: ValueId,

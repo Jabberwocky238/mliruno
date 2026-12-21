@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.cosh",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct CoshOp {
     #[name = "in"]

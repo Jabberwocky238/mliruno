@@ -6,7 +6,7 @@ use super::common::{parse_position, position_attr, print_position};
 /// 手写：上游格式里有 `custom<ShuffleType>`。
 #[mlir::op(
     "llvm.shufflevector",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(v1, v2), NoMemoryEffect, DenseI32ArrayAttr(mask))
+    traits(Pure, AllTypesMatch(v1, v2), DenseI32ArrayAttr(mask))
 )]
 pub struct ShuffleVectorOp {
     pub v1: ValueId,

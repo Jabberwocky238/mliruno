@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.sdot8",
     format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, I32(a), I32(b), I32(c), I32(res), I1Attr(clamp))
+    traits(Pure, I32(a), I32(b), I32(c), I32(res), I1Attr(clamp))
 )]
 pub struct Sdot8Op {
     pub a: ValueId,

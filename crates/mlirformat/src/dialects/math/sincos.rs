@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "math.sincos",
     format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+    traits(Pure, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct SincosOp {
     pub operand: ValueId,

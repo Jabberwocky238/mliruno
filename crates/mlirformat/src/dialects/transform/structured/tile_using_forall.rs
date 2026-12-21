@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target oilist( `num_threads` custom<PackedOrDynamicIndexList>($packed_num_threads, $num_threads, $static_num_threads) | `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes)) (`(` `mapping` `=` $mapping^ `)`)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.tile_using_forall",
-    traits(TransformOpInterface, AttrSizedOperandSegments, ReportTrackingListenerFailuresOpTrait, DenseI64ArrayAttr(static_num_threads), DenseI64ArrayAttr(static_tile_sizes))
+    traits(TransformOpInterface, AttrSizedOperandSegments, DenseI64ArrayAttr(static_num_threads), DenseI64ArrayAttr(static_tile_sizes))
 )]
 pub struct TileUsingForallOp {
     pub target: ValueId,

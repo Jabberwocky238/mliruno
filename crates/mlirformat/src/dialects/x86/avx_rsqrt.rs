@@ -17,7 +17,7 @@ use super::vreg::{Elem, VecWidth};
     "x86.avx.rsqrt",
     generic_when = Self::reg_form,
     format = "$a attr-dict `:` type($a)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, X86IntrinsicOp)
+    traits(Pure, SameOperandsAndResultType)
 )]
 #[derive(PartialEq)]
 pub struct RsqrtOp {

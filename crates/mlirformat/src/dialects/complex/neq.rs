@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "complex.neq",
     format = "$lhs `,` $rhs attr-dict `:` type($lhs)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, AllTypesMatch(lhs, rhs))
+    traits(Pure, Elementwise, AllTypesMatch(lhs, rhs))
 )]
 pub struct NotEqualOp {
     pub lhs: ValueId,

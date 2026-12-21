@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.loop.outline",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(function), TransformHandleTypeInterface(call), StrAttr(func_name))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(function), TransformHandleTypeInterface(call), StrAttr(func_name))
 )]
 pub struct LoopOutlineOp {
     pub target: ValueId,

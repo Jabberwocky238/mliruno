@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "ml_program.token",
     format = "attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<MLProgram_TokenType>(token))
+    traits(Pure, AnyTypeOf<MLProgram_TokenType>(token))
 )]
 pub struct TokenOp {
     #[dtype(is = "!ml_program.token")]

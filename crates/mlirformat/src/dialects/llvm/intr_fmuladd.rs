@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.fmuladd",
     format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct FMulAddOp {
     pub a: ValueId,

@@ -5,7 +5,7 @@ use super::*;
     "shard.reduce",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `root` `=` index_list($root_dynamic, $root) attr-dict `:` functional-type(operands, results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), AnyRankedTensor(input, result), DenseI64ArrayAttr(root), Index(root_dynamic), AllShapesMatch(input, result))
+    traits(Pure, FlatSymbolRefAttr(grid), AnyRankedTensor(input, result), DenseI64ArrayAttr(root), Index(root_dynamic), AllShapesMatch(input, result))
 )]
 pub struct ReduceOp {
     pub grid: Attribute<'static>,

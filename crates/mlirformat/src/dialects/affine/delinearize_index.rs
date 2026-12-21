@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "affine.delinearize_index",
     format = "$linear_index `into` index_list($dynamic_basis, $static_basis, paren) attr-dict `:` type($multi_index)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect)
+    traits(Pure, Elementwise)
 )]
 pub struct DelinearizeIndexOp {
     #[dtype(map(multi_index, first))]

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.swizzle_bitmode",
     format = "$src $and_mask $or_mask $xor_mask attr-dict `:` type($result)",
-    traits(I32Attr(and_mask, or_mask, xor_mask), AnyTypeOf<AnyIntegerOrFloatOr1DVector>(src, result), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(result, src))
+    traits(I32Attr(and_mask, or_mask, xor_mask), AnyTypeOf<AnyIntegerOrFloatOr1DVector>(src, result), Pure, AllTypesMatch(result, src))
 )]
 pub struct SwizzleBitModeOp {
     pub src: ValueId,

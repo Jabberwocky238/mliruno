@@ -4,7 +4,7 @@ use super::*;
     "tensor.dim",
     asm_name = "dim",
     format = "attr-dict $source `,` $index `:` type($source)",
-    traits(ConditionallySpeculatable, NoMemoryEffect, AnyNon0RankedOrUnrankedTensor(source), Index(index, result))
+    traits(NoMemoryEffect, AnyNon0RankedOrUnrankedTensor(source), Index(index, result))
 )]
 pub struct DimOp {
     pub source: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.loop.pipeline",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(transformed), I64Attr(iteration_interval), I64Attr(read_latency))
+    traits(TransformOpInterface, TransformHandleTypeInterface(transformed), I64Attr(iteration_interval), I64Attr(read_latency))
 )]
 pub struct LoopPipelineOp {
     pub target: ValueId,

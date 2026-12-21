@@ -7,7 +7,7 @@ use crate::Cases;
 /// `fastmathFlags` 写在 attr-dict 里，取缺省值 `#llvm.fastmath<none>` 时不写。
 #[mlir::op(
     "llvm.fcmp",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameTypeOperands)
+    traits(Pure, SameTypeOperands)
 )]
 pub struct FCmpOp {
     pub lhs: ValueId,

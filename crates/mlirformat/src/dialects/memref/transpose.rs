@@ -8,7 +8,7 @@ use mlircontext::Str;
 #[mlir::op(
     "memref.transpose",
     asm_name = "transpose",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TransposePermutation(in_, permutation))
+    traits(Pure, TransposePermutation(in_, permutation))
 )]
 pub struct TransposeOp {
     #[name = "in"]

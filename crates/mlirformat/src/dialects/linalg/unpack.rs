@@ -8,7 +8,7 @@ use super::*;
 #[mlir::op(
     "linalg.unpack",
     asm_name = "unpack",
-    traits(ConditionallySpeculatable, Reads(source), Writes(dest), DenseI64ArrayAttr(outer_dims_perm, inner_dims_pos, static_inner_tiles), TensorOrMemRef<AnyType>(source, dest), Index(inner_tiles), AnyRankedTensor(result), UnPack(source, dest, inner_tiles, outer_dims_perm, inner_dims_pos, static_inner_tiles, result))
+    traits(Reads(source), Writes(dest), DenseI64ArrayAttr(outer_dims_perm, inner_dims_pos, static_inner_tiles), TensorOrMemRef<AnyType>(source, dest), Index(inner_tiles), AnyRankedTensor(result), UnPack(source, dest, inner_tiles, outer_dims_perm, inner_dims_pos, static_inner_tiles, result))
 )]
 pub struct UnPackOp {
     pub source: ValueId,

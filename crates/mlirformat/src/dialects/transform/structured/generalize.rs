@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
 #[mlir::op(
     "transform.structured.generalize",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
 )]
 pub struct GeneralizeOp {
     pub target: ValueId,

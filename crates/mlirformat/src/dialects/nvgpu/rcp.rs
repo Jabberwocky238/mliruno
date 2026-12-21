@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.rcp",
     format = "$in attr-dict `:` type($out)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, Rcp(rounding, approx, ftz))
+    traits(Pure, SameOperandsAndResultType, Rcp(rounding, approx, ftz))
 )]
 pub struct RcpOp {
     #[name = "in"]

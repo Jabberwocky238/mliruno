@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.udiv",
     format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)",
-    traits(ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct UDivOp {
     pub lhs: ValueId,

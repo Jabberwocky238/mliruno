@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.fat_raw_buffer_cast",
     format = "$source oilist (`validBytes` `(` $validBytes `)` | `cacheSwizzleStride` `(` $cacheSwizzleStride `)` | `boundsCheck` `(` $boundsCheck `)` | `resetOffset` $resetOffset ) attr-dict `:` type($source) `to` type($result)",
-    traits(BoolAttr(bounds_check), I64(valid_bytes), I<14>(cache_swizzle_stride), AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect, FatRawBufferCast(source, reset_offset, result))
+    traits(BoolAttr(bounds_check), I64(valid_bytes), I<14>(cache_swizzle_stride), Pure, AttrSizedOperandSegments, FatRawBufferCast(source, reset_offset, result))
 )]
 pub struct FatRawBufferCastOp {
     pub source: ValueId,

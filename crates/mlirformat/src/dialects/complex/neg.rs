@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "complex.neg",
     format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, Elementwise, SameOperandsAndResultType)
 )]
 pub struct NegOp {
     pub complex: ValueId,

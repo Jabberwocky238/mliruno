@@ -4,7 +4,7 @@ use super::*;
     "index.constant",
     asm_names = names,
     format = "attr-dict $value",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ConstantLike, IndexAttr(value), Index(result))
+    traits(Pure, ConstantLike, IndexAttr(value), Index(result))
 )]
 pub struct ConstantOp {
     #[attr(int = "index")]

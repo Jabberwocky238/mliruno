@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.reduction",
     format = "$kind `,` $vector (`,` $acc^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($vector) `into` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(acc, dest), NoMemoryEffect, Reduction(vector, kind, dest))
+    traits(Pure, AllTypesMatch(acc, dest), Reduction(vector, kind, dest))
 )]
 pub struct ReductionOp {
     pub vector: ValueId,

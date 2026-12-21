@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.ashr",
     format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct AShrOp {
     pub lhs: ValueId,

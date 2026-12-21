@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.expect.with.probability",
     format = "$val `,` $expected `,` $prob attr-dict `:` type($val)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(val, expected, res), NoMemoryEffect)
+    traits(Pure, AllTypesMatch(val, expected, res))
 )]
 pub struct ExpectWithProbabilityOp {
     pub val: ValueId,

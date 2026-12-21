@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.extract_strided_slice",
     format = "$source attr-dict `:` type($source) `to` qualified(type($result))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ExtractStridedSlice(source, offsets, sizes, strides, result))
+    traits(Pure, ExtractStridedSlice(source, offsets, sizes, strides, result))
 )]
 pub struct ExtractStridedSliceOp {
     pub source: ValueId,

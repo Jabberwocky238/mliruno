@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.resize",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_Tensor4D>(input, output), AnyTypeOf<Rank4TosaShape>(scale), AnyTypeOf<Rank2TosaShape>(offset, border))
+    traits(Pure, AnyTypeOf<Tosa_Tensor4D>(input, output), AnyTypeOf<Rank4TosaShape>(scale), AnyTypeOf<Rank2TosaShape>(offset, border))
 )]
 pub struct ResizeOp {
     pub input: ValueId,

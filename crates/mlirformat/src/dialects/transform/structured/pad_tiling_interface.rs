@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pad_tiling_interface",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(padded), TransformHandleTypeInterface(pad), ArrayAttr(padding_values), DenseI64ArrayAttr(static_padding_sizes))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(padded), TransformHandleTypeInterface(pad), ArrayAttr(padding_values), DenseI64ArrayAttr(static_padding_sizes))
 )]
 pub struct PadTilingInterfaceOp {
     pub target: ValueId,

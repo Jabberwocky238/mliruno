@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.uadd.with.overflow",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsElementType)
+    traits(Pure, SameOperandsElementType)
 )]
 pub struct UAddWithOverflowOp {
     pub operand0: ValueId,

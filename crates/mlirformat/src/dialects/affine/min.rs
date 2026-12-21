@@ -3,7 +3,7 @@ use super::*;
 /// `affine.min #map(%d, ..)[%s, ..] {attrs}`：映射各结果的最小值
 #[mlir::op(
     "affine.min",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Index(operands))
+    traits(Pure, Index(operands))
 )]
 pub struct MinOp {
     pub map: Attribute<'static>,

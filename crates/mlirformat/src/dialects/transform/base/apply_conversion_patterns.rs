@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.apply_conversion_patterns",
     format = "`to` $target $patterns (`with` `type_converter` $default_type_converter_region^)? attr-dict `:` type($target)",
-    traits(TransformOpInterface, HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock)
+    traits(TransformOpInterface, HasOnlyGraphRegion, NoTerminator, SingleBlock)
 )]
 pub struct ApplyConversionPatternsOp {
     pub target: ValueId,

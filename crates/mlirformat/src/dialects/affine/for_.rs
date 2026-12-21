@@ -5,7 +5,7 @@ use super::*;
 /// 界见 [`read_bound`]（下界多结果时写 `max`、上界写 `min`）；没有迭代参数时省略隐式的 `affine.yield`。
 #[mlir::op(
     "affine.for",
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator, AllTypesMatch(inits, results), AllTypesMatch(lower_bound_operands, upper_bound_operands))
+    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator, AllTypesMatch(inits, results), AllTypesMatch(lower_bound_operands, upper_bound_operands))
 )]
 pub struct ForOp {
     #[name = "lowerBoundOperands"]

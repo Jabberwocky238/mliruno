@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.mlir.constant",
     format = "`(` $value `)` attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect, LLVM_Type(res), Constant(value, res))
+    traits(Pure, ConstantLike, LLVM_Type(res), Constant(value, res))
 )]
 pub struct ConstantOp {
     pub value: Attribute<'static>,

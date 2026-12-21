@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shard.get_sharding",
     format = "$source attr-dict `:` type($source) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyRankedTensor(source), AnyTypeOf<Shard_Sharding>(result))
+    traits(Pure, AnyRankedTensor(source), AnyTypeOf<Shard_Sharding>(result))
 )]
 pub struct GetShardingOp {
     pub source: ValueId,

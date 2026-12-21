@@ -5,7 +5,7 @@ use super::*;
 /// 归纳变量与迭代参数是函数体入口块的参数，写在 region 之前；没有迭代参数时省略隐式的 `scf.yield`。
 #[mlir::op(
     "scf.for",
-    traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, AnySignlessIntegerOrIndex(lower_bound, upper_bound, step), AllTypesMatch(lower_bound, upper_bound, step), AllTypesMatch(init_args, results), ForLoop(lower_bound, init_args, region, results))
+    traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock, AnySignlessIntegerOrIndex(lower_bound, upper_bound, step), AllTypesMatch(lower_bound, upper_bound, step), AllTypesMatch(init_args, results), ForLoop(lower_bound, init_args, region, results))
 )]
 pub struct For {
     #[name = "lowerBound"]

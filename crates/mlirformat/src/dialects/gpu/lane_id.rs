@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.lane_id",
     format = "(`upper_bound` $upper_bound^)? attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, IndexAttr(upper_bound), Index(result))
+    traits(Pure, IndexAttr(upper_bound), Index(result))
 )]
 pub struct LaneIdOp {
     #[attr(int = "index")]

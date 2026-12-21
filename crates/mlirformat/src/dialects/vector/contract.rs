@@ -9,7 +9,7 @@ use mlircontext::{Extended, NamedAttr, Str};
 /// `fastmath` 为 `none` 时不写。
 #[mlir::op(
     "vector.contract",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Contract(lhs, rhs, acc, indexing_maps, iterator_types, result))
+    traits(Pure, Contract(lhs, rhs, acc, indexing_maps, iterator_types, result))
 )]
 pub struct ContractionOp {
     pub lhs: ValueId,

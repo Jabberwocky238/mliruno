@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "linalg.yield",
     format = "attr-dict ($values^ `:` type($values))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike, AnyType(values), LinalgYield(values))
+    traits(Pure, IsTerminator, ReturnLike, AnyType(values), LinalgYield(values))
 )]
 pub struct Yield {
     pub values: Vec<ValueId>,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "index.sub",
     format = "$lhs `,` $rhs attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(lhs, rhs))
+    traits(Pure, AllTypesMatch(lhs, rhs))
 )]
 pub struct SubOp {
     #[dtype(is = index)]

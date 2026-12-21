@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target attr-dict-with-keyword regions `:` custom<SemiFunctionType>(type($target), type($replacement), "false")`
 #[mlir::op(
     "transform.structured.replace",
-    traits(TransformOpInterface, HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock)
+    traits(TransformOpInterface, HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock)
 )]
 pub struct ReplaceOp {
     pub target: ValueId,

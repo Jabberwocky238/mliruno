@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "ml_program.output",
     format = "attr-dict ($operands^ `:` type($operands))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike, HasParent(SubgraphOp), AnyType(operands), OutputMatchesSubgraph(operands))
+    traits(Pure, IsTerminator, ReturnLike, HasParent(SubgraphOp), AnyType(operands), OutputMatchesSubgraph(operands))
 )]
 pub struct OutputOp {
     pub operands: Vec<ValueId>,

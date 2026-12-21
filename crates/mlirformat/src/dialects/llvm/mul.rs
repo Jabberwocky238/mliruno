@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.mul",
     format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, IsCommutative, SameOperandsAndResultType)
 )]
 pub struct MulOp {
     pub lhs: ValueId,

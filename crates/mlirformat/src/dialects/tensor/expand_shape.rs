@@ -4,7 +4,7 @@ use super::*;
     "tensor.expand_shape",
     asm_name = "expanded",
     format = "$src $reassociation `output_shape` index_list($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ExpandShape(src, output_shape, reassociation, static_output_shape, result))
+    traits(Pure, ExpandShape(src, output_shape, reassociation, static_output_shape, result))
 )]
 pub struct ExpandShapeOp {
     pub src: ValueId,

@@ -5,7 +5,7 @@ use super::*;
 /// `shard.grid @name(shape = 2x?x4) {attrs}`（上游 `custom<DimensionList>`：各维用 `x` 连，动态维写 `?`）
 #[mlir::op(
     "shard.grid",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Grid(shape))
+    traits(Pure, Grid(shape))
 )]
 pub struct GridOp {
     pub sym_name: String,

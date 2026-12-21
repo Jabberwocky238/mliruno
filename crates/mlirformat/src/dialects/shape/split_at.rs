@@ -6,7 +6,7 @@ use super::*;
 #[mlir::op(
     "shape.split_at",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<Shape_ShapeOrExtentTensorType>(operand, head, tail), AnyTypeOf<Shape_SizeOrIndexType>(index))
+    traits(Pure, AnyTypeOf<Shape_ShapeOrExtentTensorType>(operand, head, tail), AnyTypeOf<Shape_SizeOrIndexType>(index))
 )]
 pub struct SplitAtOp {
     pub operand: ValueId,

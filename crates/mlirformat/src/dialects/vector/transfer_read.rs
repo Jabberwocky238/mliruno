@@ -5,7 +5,7 @@ use super::*;
 /// 次恒等的 `permutation_map` 与全 `false` 的 `in_bounds` 不写；padding 的类型是源的元素类型，mask 的类型由映射推出。
 #[mlir::op(
     "vector.transfer_read",
-    traits(AttrSizedOperandSegments, ConditionallySpeculatable, Reads(base))
+    traits(AttrSizedOperandSegments, Reads(base))
 )]
 pub struct TransferReadOp {
     pub base: ValueId,

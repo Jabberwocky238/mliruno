@@ -5,7 +5,7 @@ use super::*;
     "shard.scatter",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `scatter_dim` `=` $scatter_dim `root` `=` index_list($root_dynamic, $root) attr-dict `:` functional-type(operands, results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), IndexAttr(scatter_dim), DenseI64ArrayAttr(root), Index(root_dynamic), AllRanksMatch(input, result), AllElementTypesMatch(input, result))
+    traits(Pure, FlatSymbolRefAttr(grid), AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), IndexAttr(scatter_dim), DenseI64ArrayAttr(root), Index(root_dynamic), AllRanksMatch(input, result), AllElementTypesMatch(input, result))
 )]
 pub struct ScatterOp {
     pub grid: Attribute<'static>,

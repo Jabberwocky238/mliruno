@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.truncf",
     format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Truncf(in_, rnd, random_bits, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out), AnyAttrOf<(NVGPU_SatMode,)>(sat))
+    traits(Pure, Truncf(in_, rnd, random_bits, out), AnyTypeOf<NVGPU_FloatLike>(in_), AnyTypeOf<NVGPU_FloatLike>(out), AnyAttrOf<(NVGPU_SatMode,)>(sat))
 )]
 pub struct TruncfOp {
     #[name = "in"]

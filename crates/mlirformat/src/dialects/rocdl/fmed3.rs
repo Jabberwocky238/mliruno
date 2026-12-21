@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.fmed3",
     format = "$src0 `,` $src1 `,` $src2 attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(res, src0, src1, src2))
+    traits(Pure, AllTypesMatch(res, src0, src1, src2))
 )]
 pub struct FMed3Op {
     pub src0: ValueId,

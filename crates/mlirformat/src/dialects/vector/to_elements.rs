@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.to_elements",
     format = "$source attr-dict `:` type($source)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyVectorOfAnyRank(source))
+    traits(Pure, AnyVectorOfAnyRank(source))
 )]
 pub struct ToElementsOp {
     pub source: ValueId,

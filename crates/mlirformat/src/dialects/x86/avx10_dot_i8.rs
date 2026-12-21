@@ -17,7 +17,7 @@ use super::vreg::{Elem, VecWidth};
     "x86.avx10.dot.i8",
     generic_when = Self::reg_form,
     format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(w, dst), AllTypesMatch(a, b))
+    traits(Pure, AllTypesMatch(w, dst), AllTypesMatch(a, b))
 )]
 #[derive(PartialEq)]
 pub struct AVX10DotInt8Op {

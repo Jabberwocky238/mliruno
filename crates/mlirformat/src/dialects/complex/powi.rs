@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "complex.powi",
     format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result) `,` type($rhs)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultShape, AllTypesMatch(lhs, result))
+    traits(Pure, Elementwise, SameOperandsAndResultShape, AllTypesMatch(lhs, result))
 )]
 pub struct PowiOp {
     pub lhs: ValueId,

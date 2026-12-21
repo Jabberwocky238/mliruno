@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vector.reduce.umax",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
+    traits(Pure, SameOperandsAndResultElementType)
 )]
 pub struct VectorReduceUMaxOp {
     #[name = "in"]

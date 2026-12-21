@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.asin",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct ASinOp {
     #[name = "in"]

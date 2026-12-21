@@ -17,8 +17,7 @@ use super::vreg::{Elem, VecWidth, ptr_elem};
 #[mlir::op(
     "x86.avx.cvt.packed.even.indexed_to_f32",
     generic_when = Self::reg_form,
-    format = "$a attr-dict `:` type($a) `->` type($dst)",
-    traits(X86IntrinsicOp)
+    format = "$a attr-dict `:` type($a) `->` type($dst)"
 )]
 #[derive(PartialEq)]
 pub struct CvtPackedEvenIndexedToF32Op {

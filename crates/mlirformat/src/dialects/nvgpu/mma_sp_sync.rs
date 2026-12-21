@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.mma.sp.sync",
     format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameAbElement(matrix_a, matrix_b), MmaSparseSync(matrix_a, matrix_b, matrix_c, mma_shape, sparsity_selector, tf32_enabled))
+    traits(Pure, SameAbElement(matrix_a, matrix_b), MmaSparseSync(matrix_a, matrix_b, matrix_c, mma_shape, sparsity_selector, tf32_enabled))
 )]
 pub struct MmaSparseSyncOp {
     #[name = "matrixA"]

@@ -4,7 +4,7 @@ use super::*;
     "linalg.pack",
     asm_name = "pack",
     format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` index_list($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)",
-    traits(AttrSizedOperandSegments, ConditionallySpeculatable, Reads(source), Writes(dest))
+    traits(AttrSizedOperandSegments, Reads(source), Writes(dest))
 )]
 pub struct PackOp {
     pub source: ValueId,

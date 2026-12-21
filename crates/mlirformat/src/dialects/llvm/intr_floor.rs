@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.floor",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct FFloorOp {
     #[name = "in"]

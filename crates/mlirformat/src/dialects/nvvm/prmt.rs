@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.prmt",
     format = "$mode $selector `,` $lo (`,` $hi^)? attr-dict `:` type($res)",
-    traits(I32(lo, hi, selector, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Permute(hi, mode))
+    traits(I32(lo, hi, selector, res), Pure, Permute(hi, mode))
 )]
 pub struct PermuteOp {
     #[dtype(is = i32)]

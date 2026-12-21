@@ -4,7 +4,7 @@ use super::*;
     "gpu.thread_id",
     asm_names = names,
     format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, IndexAttr(upper_bound), Index(result))
+    traits(Pure, IndexAttr(upper_bound), Index(result))
 )]
 pub struct ThreadIdOp {
     #[attr(dialect = "gpu<dim")]

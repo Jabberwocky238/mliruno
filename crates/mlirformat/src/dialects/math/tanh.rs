@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "math.tanh",
     format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+    traits(Pure, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct TanhOp {
     pub operand: ValueId,

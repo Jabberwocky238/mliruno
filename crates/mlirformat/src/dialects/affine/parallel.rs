@@ -9,7 +9,7 @@ use crate::Cases;
 /// 每组的表达式个数记在 `*BoundsGroups`。步长全为 1 时不写；没有结果时省略隐式的 `affine.yield`。
 #[mlir::op(
     "affine.parallel",
-    traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator)
+    traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator)
 )]
 pub struct ParallelOp {
     pub reductions: Attribute<'static>,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "emitc.yield",
     format = "attr-dict ($result^ `:` type($result))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
+    traits(Pure, IsTerminator)
 )]
 pub struct YieldOp {
     pub result: Option<ValueId>,

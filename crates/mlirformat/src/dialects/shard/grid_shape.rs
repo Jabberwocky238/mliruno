@@ -5,7 +5,7 @@ use super::*;
     "shard.grid_shape",
     asm_names = names,
     format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), Index(result))
+    traits(Pure, FlatSymbolRefAttr(grid), Index(result))
 )]
 pub struct GridShapeOp {
     pub grid: Attribute<'static>,

@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.matmul_t_block_scaled",
-    traits(NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_MXFPDataTensor3D>(a_data, b_data), AnyTypeOf<Tosa_MXFPScaleTensor3D>(a_scale, b_scale), AnyTypeOf<Tosa_Tensor3D>(output_data))
+    traits(NoMemoryEffect, AnyTypeOf<Tosa_MXFPDataTensor3D>(a_data, b_data), AnyTypeOf<Tosa_MXFPScaleTensor3D>(a_scale, b_scale), AnyTypeOf<Tosa_Tensor3D>(output_data))
 )]
 pub struct MatmulTBlockScaledOp {
     pub a_data: ValueId,

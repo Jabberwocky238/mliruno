@@ -59,7 +59,7 @@ impl TestDialect {
 #[mlir::op(
     "test.div",
     format = "$lhs `,` $rhs attr-dict `:` type($result)",
-    traits(ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct Div {
     pub lhs: ValueId,
@@ -71,7 +71,7 @@ pub struct Div {
 #[mlir::op(
     "test.always",
     format = "$input attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct Always {
     pub input: ValueId,
@@ -82,7 +82,7 @@ pub struct Always {
 #[mlir::op(
     "test.cond",
     format = "$input attr-dict `:` type($result)",
-    traits(ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct Cond {
     pub input: ValueId,
@@ -126,7 +126,7 @@ pub struct Add {
 #[mlir::op(
     "test.constant",
     format = "attr-dict $value",
-    traits(AlwaysSpeculatableImplTrait, ConstantLike, NoMemoryEffect)
+    traits(Pure, ConstantLike)
 )]
 pub struct Constant {
     pub value: Attribute<'static>,

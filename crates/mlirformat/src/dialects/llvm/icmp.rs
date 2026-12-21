@@ -6,7 +6,7 @@ use crate::Cases;
 /// `llvm.icmp "pred" %lhs, %rhs attr-dict : type`（结果是同形状的 i1）。手写，照 MLIR `parseCmpOp` / `printICmpOp`。
 #[mlir::op(
     "llvm.icmp",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameTypeOperands)
+    traits(Pure, SameTypeOperands)
 )]
 pub struct ICmpOp {
     pub lhs: ValueId,

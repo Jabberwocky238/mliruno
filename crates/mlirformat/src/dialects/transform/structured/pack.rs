@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target `packed_sizes` `=` custom<DynamicIndexList>($packed_sizes, $static_packed_sizes) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pack",
-    traits(TransformOpInterface, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(packed_sizes), TransformHandleTypeInterface(packed_op), DenseI64ArrayAttr(static_packed_sizes))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(packed_sizes), TransformHandleTypeInterface(packed_op), DenseI64ArrayAttr(static_packed_sizes))
 )]
 pub struct PackOp {
     pub target: ValueId,

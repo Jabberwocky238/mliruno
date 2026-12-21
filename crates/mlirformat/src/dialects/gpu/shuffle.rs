@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.shuffle",
     format = "$mode $value `,` $offset `,` $width attr-dict `:` type($value)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(value, shuffle_result))
+    traits(Pure, AllTypesMatch(value, shuffle_result))
 )]
 pub struct ShuffleOp {
     pub value: ValueId,

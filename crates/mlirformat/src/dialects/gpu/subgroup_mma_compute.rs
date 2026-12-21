@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.subgroup_mma_compute",
     format = "$opA`,` $opB`,` $opC attr-dict `:` type($opA)`,` type($opB) `->` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(op_c, res))
+    traits(Pure, AllTypesMatch(op_c, res))
 )]
 pub struct SubgroupMmaComputeOp {
     #[name = "opA"]

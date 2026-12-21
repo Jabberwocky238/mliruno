@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.read.ptx.sreg.ctaid.y",
     format = "(`range` $range^)? attr-dict `:` type($res)",
-    traits(I32(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(I32(res), Pure)
 )]
 pub struct BlockIdYOp {
     #[attr(dialect = "llvm.constant_range")]

@@ -97,10 +97,14 @@ impl Parse for Args {
                             if let Some(g) = generics {
                                 return Err(Error::new_spanned(g, "带参数的项要写字段：`名字<参数>(字段, ..)`"));
                             }
-                            a.items.push((t.clone(), None, None));
-                            // 无参数的访存项（`ReadsAny`、`CustomMemAccess` 等）不是 trait 位
-                            if !mem_access::NAMES.iter().any(|n| t == n) {
-                                a.traits.push(t);
+                            // `Pure`：总能推测执行、不碰内存（MLIR 的 `Pure`），展开成这两个位
+                            let names = if t == "Pure" { vec![Ident::new("AlwaysSpeculatableImplTrait", t.span()), Ident::new("NoMemoryEffect", t.span())] } else { vec![t] };
+                            for t in names {
+                                a.items.push((t.clone(), None, None));
+                                // 无参数的访存项（`ReadsAny`、`CustomMemAccess` 等）不是 trait 位
+                                if !mem_access::NAMES.iter().any(|n| t == n) {
+                                    a.traits.push(t);
+                                }
                             }
                         }
                         if c.parse::<Option<Token![,]>>()?.is_none() {

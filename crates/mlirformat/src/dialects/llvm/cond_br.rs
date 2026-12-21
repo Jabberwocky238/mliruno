@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.cond_br",
     format = "$condition (`weights` `(` $branch_weights^ `)`)? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, DenseI32ArrayAttr(branch_weights))
+    traits(Pure, AttrSizedOperandSegments, IsTerminator, DenseI32ArrayAttr(branch_weights))
 )]
 pub struct CondBrOp {
     #[dtype(is = i1)]

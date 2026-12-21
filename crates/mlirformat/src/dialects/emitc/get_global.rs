@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "emitc.get_global",
     format = "$name `:` type($result) attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(Pure)
 )]
 pub struct GetGlobalOp {
     pub name: Attribute<'static>,

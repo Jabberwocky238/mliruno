@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.sqrt.approx",
     format = "$src attr-dict `:` type($src)",
-    traits(BoolAttr(ftz), F32(src, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(BoolAttr(ftz), F32(src, res), Pure, SameOperandsAndResultType)
 )]
 pub struct SqrtApproxOp {
     pub src: ValueId,

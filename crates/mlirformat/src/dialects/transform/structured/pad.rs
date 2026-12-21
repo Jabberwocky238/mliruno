@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pad",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(padded), TransformHandleTypeInterface(pad), TransformHandleTypeInterface(copy), Pad(padding_dimensions, pad_to_multiple_of, static_pad_to_multiple_of, nofold_flags, transpose_paddings, copy_back_op), ArrayAttr(padding_values), I64ArrayAttr(padding_dimensions), DenseI64ArrayAttr(static_pad_to_multiple_of), I64ArrayAttr(nofold_flags), StrAttr(copy_back_op))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(padded), TransformHandleTypeInterface(pad), TransformHandleTypeInterface(copy), Pad(padding_dimensions, pad_to_multiple_of, static_pad_to_multiple_of, nofold_flags, transpose_paddings, copy_back_op), ArrayAttr(padding_values), I64ArrayAttr(padding_dimensions), DenseI64ArrayAttr(static_pad_to_multiple_of), I64ArrayAttr(nofold_flags), StrAttr(copy_back_op))
 )]
 pub struct PadOp {
     pub target: ValueId,

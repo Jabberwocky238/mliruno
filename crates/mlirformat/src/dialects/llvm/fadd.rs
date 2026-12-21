@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.fadd",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct FAddOp {
     pub lhs: ValueId,

@@ -20,7 +20,7 @@ use super::vreg::{Elem, Kreg, Vreg};
     "x86.avx512.mask.compress",
     generic_when = Self::reg_form,
     format = "$k `,` $a (`,` $src^)? attr-dict `:` type($dst) (`,` type($src)^)?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(a, dst))
+    traits(Pure, AllTypesMatch(a, dst))
 )]
 #[derive(PartialEq)]
 pub struct MaskCompressOp {

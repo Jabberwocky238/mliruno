@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.experimental.constrained.fadd",
     format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct ConstrainedFAddIntr {
     pub arg_0: ValueId,

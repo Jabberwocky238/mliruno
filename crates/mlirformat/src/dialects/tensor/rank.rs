@@ -4,7 +4,7 @@ use super::*;
     "tensor.rank",
     asm_name = "rank",
     format = "$tensor attr-dict `:` type($tensor)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTensor(tensor), Index(result))
+    traits(Pure, AnyTensor(tensor), Index(result))
 )]
 pub struct RankOp {
     pub tensor: ValueId,

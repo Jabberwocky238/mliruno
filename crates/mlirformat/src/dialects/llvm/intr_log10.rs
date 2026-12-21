@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.log10",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct Log10Op {
     #[name = "in"]

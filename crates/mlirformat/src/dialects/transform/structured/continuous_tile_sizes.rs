@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<ContinuousTileSizeTypes>(type($target), type($tile_sizes), type($chunk_sizes))`
 #[mlir::op(
     "transform.structured.continuous_tile_sizes",
-    traits(TransformOpInterface, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), SameResultTypes(tile_sizes, chunk_sizes), ConfinedAttr<I64Attr, IntNonNegative>(dimension), ConfinedAttr<I64Attr, IntNonNegative>(target_size))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), SameResultTypes(tile_sizes, chunk_sizes), ConfinedAttr<I64Attr, IntNonNegative>(dimension), ConfinedAttr<I64Attr, IntNonNegative>(target_size))
 )]
 pub struct ContinuousTileSizesOp {
     pub target: ValueId,

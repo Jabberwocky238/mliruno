@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.multi_reduction",
     format = "$kind `,` $source `,` $acc attr-dict $reduction_dims `:` type($source) `to` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(acc, dest), NoMemoryEffect, MultiReduction(source, reduction_dims, dest))
+    traits(Pure, AllTypesMatch(acc, dest), MultiReduction(source, reduction_dims, dest))
 )]
 pub struct MultiDimReductionOp {
     pub source: ValueId,

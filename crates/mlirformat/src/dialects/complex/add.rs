@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "complex.add",
     format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, Elementwise, SameOperandsAndResultType)
 )]
 pub struct AddOp {
     pub lhs: ValueId,

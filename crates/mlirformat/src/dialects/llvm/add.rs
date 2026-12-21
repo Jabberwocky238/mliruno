@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.add",
     format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, IsCommutative, SameOperandsAndResultType)
 )]
 pub struct AddOp {
     pub lhs: ValueId,

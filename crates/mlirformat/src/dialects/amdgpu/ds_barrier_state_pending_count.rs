@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.ds_barrier_state_pending_count",
     format = "$state attr-dict `:` type($state) `->` type($res)",
-    traits(AnyTypeOf<AMDGPU_DsBarrierStateType>(state), I32(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AnyTypeOf<AMDGPU_DsBarrierStateType>(state), I32(res), Pure)
 )]
 pub struct DsBarrierStatePendingCountOp {
     #[dtype(stripped = "!amdgpu.ds_barrier_state")]

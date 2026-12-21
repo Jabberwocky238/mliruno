@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.logical_or",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaResolvableShapeOperands, AnyTypeOf<Tosa_I1Tensor>(input1, input2, output))
+    traits(Pure, IsCommutative, SameOperandsAndResultElementType, AnyTypeOf<Tosa_I1Tensor>(input1, input2, output))
 )]
 pub struct LogicalOrOp {
     pub input1: ValueId,

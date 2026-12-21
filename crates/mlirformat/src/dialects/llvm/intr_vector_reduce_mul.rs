@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vector.reduce.mul",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
+    traits(Pure, SameOperandsAndResultElementType)
 )]
 pub struct VectorReduceMulOp {
     #[name = "in"]

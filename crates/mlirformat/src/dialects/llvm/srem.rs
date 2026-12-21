@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.srem",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct SRemOp {
     pub lhs: ValueId,

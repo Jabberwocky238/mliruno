@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.xor",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct XOrOp {
     pub lhs: ValueId,

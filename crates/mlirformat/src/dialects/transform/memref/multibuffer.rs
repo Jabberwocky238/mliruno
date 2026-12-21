@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.memref.multibuffer",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, TransformHandleTypeInterface(transformed), ConfinedAttr<I64Attr, IntPositive>(factor))
+    traits(TransformOpInterface, TransformHandleTypeInterface(transformed), ConfinedAttr<I64Attr, IntPositive>(factor))
 )]
 pub struct MemRefMultiBufferOp {
     pub target: ValueId,

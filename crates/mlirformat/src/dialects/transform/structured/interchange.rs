@@ -5,7 +5,7 @@ use crate::dialects::transform::syntax;
 /// MLIR 的格式：`$target (`iterator_interchange` `=` $iterator_interchange^)? attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
 #[mlir::op(
     "transform.structured.interchange",
-    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed), Interchange(iterator_interchange), ConfinedAttr<DenseI64ArrayAttr, DenseArrayNonNegative>(iterator_interchange))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed), Interchange(iterator_interchange), ConfinedAttr<DenseI64ArrayAttr, DenseArrayNonNegative>(iterator_interchange))
 )]
 pub struct InterchangeOp {
     pub target: ValueId,

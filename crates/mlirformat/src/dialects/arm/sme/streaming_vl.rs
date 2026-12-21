@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.streaming_vl",
     format = "$type_size attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Index(result))
+    traits(Pure, Index(result))
 )]
 pub struct SmeStreamingVlOp {
     #[attr(dialect = "arm.sme.type_size")]

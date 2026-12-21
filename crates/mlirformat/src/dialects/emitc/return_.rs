@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "emitc.return",
     format = "attr-dict ($operand^ `:` type($operand))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike)
+    traits(Pure, IsTerminator, ReturnLike)
 )]
 pub struct ReturnOp {
     pub operand: Option<ValueId>,

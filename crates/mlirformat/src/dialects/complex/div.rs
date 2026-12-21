@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "complex.div",
     format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, Elementwise, SameOperandsAndResultType)
 )]
 pub struct DivOp {
     pub lhs: ValueId,

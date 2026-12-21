@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.maxnum",
     format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(Pure, SameOperandsAndResultType)
 )]
 pub struct MaxNumOp {
     pub a: ValueId,

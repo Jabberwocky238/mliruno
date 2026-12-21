@@ -4,7 +4,7 @@ use super::*;
     "tensor.scatter",
     asm_name = "scatter",
     format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Scatter(source, dest, indices, scatter_dims, unique))
+    traits(Pure, Scatter(source, dest, indices, scatter_dims, unique))
 )]
 pub struct ScatterOp {
     pub source: ValueId,

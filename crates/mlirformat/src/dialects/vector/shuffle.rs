@@ -7,7 +7,7 @@ use mlircontext::{Dim, Shaped, ShapedKind};
 /// 结果类型照 MLIR 的 `ShuffleOp::inferReturnTypes`：首维是 mask 的长度（至少 1），其余维同 `%v1`。
 #[mlir::op(
     "vector.shuffle",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ShuffleMask(v1, v2, mask, vector))
+    traits(Pure, ShuffleMask(v1, v2, mask, vector))
 )]
 pub struct Shuffle {
     pub v1: ValueId,

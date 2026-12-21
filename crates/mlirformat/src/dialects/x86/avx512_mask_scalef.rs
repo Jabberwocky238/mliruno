@@ -25,7 +25,7 @@ use super::lane_bits;
     "x86.avx512.mask.scalef",
     generic_when = Self::reg_form,
     format = "$src `,` $a `,` $b `,` $k `,` $rounding attr-dict `:` type($dst)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(src, a, b, dst))
+    traits(Pure, AllTypesMatch(src, a, b, dst))
 )]
 #[derive(PartialEq)]
 pub struct MaskScaleFOp {

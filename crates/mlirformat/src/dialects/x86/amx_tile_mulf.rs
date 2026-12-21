@@ -18,7 +18,7 @@ use super::vreg::{Elem, Tmm};
     "x86.amx.tile_mulf",
     generic_when = Self::reg_form,
     format = "$lhs `,` $rhs `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(acc, res))
+    traits(Pure, AllTypesMatch(acc, res))
 )]
 #[derive(PartialEq)]
 pub struct TileMulFOp {

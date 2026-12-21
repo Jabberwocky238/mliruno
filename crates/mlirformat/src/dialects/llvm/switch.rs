@@ -6,7 +6,7 @@ use super::common::take;
 /// 手写：上游格式里有 `custom<SwitchOpCases>`。分支值存成 `dense<[..]> : vector<Nxt>`，打印成有符号数。
 #[mlir::op(
     "llvm.switch",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, DenseI32ArrayAttr(case_operand_segments), DenseI32ArrayAttr(branch_weights))
+    traits(Pure, AttrSizedOperandSegments, IsTerminator, DenseI32ArrayAttr(case_operand_segments), DenseI32ArrayAttr(branch_weights))
 )]
 pub struct SwitchOp {
     pub value: ValueId,

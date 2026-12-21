@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "async.create_group",
     format = "$size `:` type($result) attr-dict",
-    traits(Index(size), AnyTypeOf<Async_GroupType>(result), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(Index(size), AnyTypeOf<Async_GroupType>(result), Pure)
 )]
 pub struct CreateGroupOp {
     #[dtype(is = index)]
