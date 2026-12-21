@@ -1,0 +1,175 @@
+//! 行为"可推测执行"（上游 `ConditionallySpeculatable::getSpeculatability`，`isSpeculatable` / `isPure`）。
+//!
+//! 按 trait 生效，不按 op 名分派：
+//! - trait 位 `AlwaysSpeculatableImplTrait`：可推测；`RecursivelySpeculatableImplTrait`：各 region 顶层的 op 都可推测时可推测；
+//! - trait 位 `LinalgOp`（linalg 结构化 op 一族）：纯张量语义时递归可推测（上游 `getGenericSpeculatabilityImpl`）；
+//! - 其余 op 按具体结构体实现 [`Speculate`]，登记进 [`SpeculateTable`]（外部方言往用到它的 pass 的表里登记）；
+//!   没登记的不可推测。
+
+mod upstream;
+
+use alloc::boxed::Box;
+
+use mlircontext::{Attribute, Const, Context, MemRefType, Op, OpId, Traits, ValueId};
+use mlirformat::{Dialects, SsaCfg};
+
+use super::{Behaviors, Entry, FoldTable, Table, Typed};
+use crate::alias::MemEffects;
+
+/// 能否推测执行（上游 `Speculation::Speculatability`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speculatability {
+    /// 不可推测
+    Not,
+    /// 可推测
+    Speculatable,
+    /// 各 region 顶层的 op 都可推测时可推测
+    Recursive,
+}
+
+impl Speculatability {
+    /// 条件成立时可推测，否则不可
+    pub fn when(c: bool) -> Self {
+        if c { Self::Speculatable } else { Self::Not }
+    }
+
+    /// 条件成立时递归可推测，否则不可
+    pub fn recursive_when(c: bool) -> Self {
+        if c { Self::Recursive } else { Self::Not }
+    }
+}
+
+/// 判断时可用的查询：常量操作数、类型
+pub struct SpecCx<'c, 's> {
+    ctx: &'c Context,
+    ssa: &'c SsaCfg<'s>,
+    fold: &'c FoldTable,
+}
+
+impl<'c, 's> SpecCx<'c, 's> {
+    pub fn ssa(&self) -> &'c SsaCfg<'s> {
+        self.ssa
+    }
+
+    /// 值 `v` 是整数常量（标量或 splat）时它的有符号值
+    pub fn int(&self, v: ValueId) -> Option<i128> {
+        let d = self.ssa.value(v).defining_op()?;
+        int_of(&self.fold.constant_value(self.ctx, self.ssa, d)?)
+    }
+
+    /// 操作数、结果里都没有 memref（上游 `hasPureTensorSemantics`）
+    pub fn tensor_semantics(&self, o: OpId) -> bool {
+        let memref = |v: &ValueId| MemRefType::try_from(self.ssa.value(*v).ty()).is_ok();
+        !self.ssa.op(o).operands().iter().any(memref) && !self.ssa.op(o).results().iter().any(memref)
+    }
+
+    /// 张量操作数、结果的形状都是静态的
+    pub fn all_static(&self, o: OpId) -> bool {
+        self.ssa.op(o).operands().iter().chain(self.ssa.op(o).results()).all(|&v| {
+            let ty = self.ssa.value(v).ty();
+            ty.shaped().is_none() || ty.shape().is_some_and(|d| d.iter().all(|x| matches!(x, mlircontext::Dim::Static(_))))
+        })
+    }
+}
+
+/// 行为"可推测执行"：按具体 op 结构体实现（上游各 op 的 `getSpeculatability`）
+pub trait Speculate<'a>: Op<'a> {
+    /// 这个 op（编号 `o`）能否推测执行
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability;
+}
+
+/// 表里的一项：知道具体类型
+pub trait SpeculateHandler: Send + Sync {
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability;
+}
+
+impl<T: for<'a> Speculate<'a>> SpeculateHandler for Typed<T> {
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
+        cx.ssa.op(o).get::<T>().map_or(Speculatability::Not, |t| t.speculatability(cx, o))
+    }
+}
+
+impl<T: for<'a> Speculate<'a> + 'static> Entry<T> for dyn SpeculateHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
+/// "可推测执行"的注册表：由用到它的 pass 保存（在 [`Behaviors`] 里），外部方言往里登记
+#[derive(Default)]
+pub struct SpeculateTable {
+    table: Table<dyn SpeculateHandler>,
+}
+
+impl SpeculateTable {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记 op `T`（同名的旧登记被替换）
+    pub fn add<T: for<'a> Speculate<'a> + 'static>(&mut self) -> &mut Self {
+        self.table.add::<T>();
+        self
+    }
+
+    /// 登记了上游方言全部实现的表
+    pub fn upstream() -> Self {
+        let mut t = Self::default();
+        upstream::register(&mut t);
+        t
+    }
+}
+
+/// 借用一份行为表判断 op 能否推测执行
+pub(crate) struct Speculation<'b> {
+    behaviors: &'b Behaviors,
+}
+
+impl<'b> Speculation<'b> {
+    pub(crate) fn new(behaviors: &'b Behaviors) -> Self {
+        Self { behaviors }
+    }
+
+    /// 上游 `isPure`：可推测执行且没有内存副作用
+    pub(crate) fn pure(&self, ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        self.speculatable(ctx, ssa, o) && dialects.is_free(ctx, ssa, o)
+    }
+
+    /// 上游 `isSpeculatable`
+    pub(crate) fn speculatable(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        let op = ssa.op(o).data();
+        if ctx.has_trait(op, Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT) {
+            return true;
+        }
+        if ctx.has_trait(op, Traits::RECURSIVELY_SPECULATABLE_IMPL_TRAIT) {
+            return self.region_speculatable(ctx, ssa, o);
+        }
+        let cx = SpecCx { ctx, ssa, fold: self.behaviors.fold() };
+        let s = if ctx.has_trait(op, Traits::LINALG_OP) {
+            Speculatability::recursive_when(cx.tensor_semantics(o))
+        } else {
+            self.behaviors.speculate().table.handler(ssa, o).map_or(Speculatability::Not, |h| h.speculatability(&cx, o))
+        };
+        match s {
+            Speculatability::Not => false,
+            Speculatability::Speculatable => true,
+            Speculatability::Recursive => self.region_speculatable(ctx, ssa, o),
+        }
+    }
+
+    /// 各 region 顶层的 op 都可推测
+    fn region_speculatable(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        ssa.op(o).regions().iter().all(|&r| ssa.region(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|x| self.speculatable(ctx, ssa, x))))
+    }
+}
+
+/// 整数常量（标量或 splat）的有符号值
+fn int_of(a: &Attribute<'_>) -> Option<i128> {
+    let k = Const::try_from(a).ok()?;
+    let v = *k.values.first()?;
+    if k.values.iter().any(|x| *x != v) {
+        return None;
+    }
+    Some(v.int()?.signed())
+}

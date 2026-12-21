@@ -44,9 +44,13 @@ pub struct ThreadMulti {
 const POOL_STACK: usize = 256 << 20;
 
 impl Default for ThreadMulti {
-    /// One worker per CPU.
+    /// The configured worker count: `MOREMATH_THREADS` at build time (the workspace sets it in
+    /// `.cargo/config.toml`), else one worker per CPU.
     fn default() -> Self {
-        Self::from(std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
+        match option_env!("MOREMATH_THREADS").and_then(|n| n.parse().ok()).and_then(NonZeroUsize::new) {
+            Some(n) => Self::from(n),
+            None => Self::from(std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)),
+        }
     }
 }
 

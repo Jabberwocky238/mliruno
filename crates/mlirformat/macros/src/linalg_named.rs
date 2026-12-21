@@ -332,7 +332,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let op_name = LitStr::new(&name.value(), proc_macro2::Span::call_site());
     Ok(quote! {
         #(#attrs_outer)*
-        #[#root::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), #own_check StructuredOp(inputs, outputs, region) #maps_check))]
+        #[#root::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), #own_check StructuredOp(inputs, outputs, region) #maps_check))]
         #vis struct #ident {
             pub inputs: ::std::vec::Vec<#root::ValueId>,
             pub outputs: ::std::vec::Vec<#root::ValueId>,

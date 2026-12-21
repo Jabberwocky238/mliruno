@@ -6,7 +6,7 @@ use super::*;
 /// 函数体入口参数名为 `%in` / `%out`（MLIR 的 `getAsmBlockArgumentNames`）。
 #[mlir::op(
     "linalg.generic",
-    traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs))
+    traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs))
 )]
 pub struct Generic {
     pub inputs: Vec<ValueId>,

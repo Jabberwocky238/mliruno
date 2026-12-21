@@ -16,7 +16,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{Entry, Table, Typed};
+use super::{CombineTable, Combiner, Entry, Table, Typed};
 use mlircontext::{AffineMap, Attribute, Dim, IntoStatic, Op, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{self, shard};
 use mlircontext::BlockId;
@@ -194,6 +194,8 @@ impl core::fmt::Display for Sharding {
 pub struct Partitioner<'p, 'a> {
     ssa: &'p mut SsaCfg<'a>,
     dialects: &'p Dialects,
+    /// 认归约的组合运算
+    combine: &'p CombineTable,
     /// 原 IR 的值 → 分区后的值
     map: &'p mut Mapping,
     /// 分区后的 op 依次建在这个块末尾
@@ -203,8 +205,13 @@ pub struct Partitioner<'p, 'a> {
 }
 
 impl<'p, 'a> Partitioner<'p, 'a> {
-    pub(crate) fn new(ssa: &'p mut SsaCfg<'a>, dialects: &'p Dialects, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
-        Self { ssa, dialects, map, block, module }
+    pub(crate) fn new(ssa: &'p mut SsaCfg<'a>, dialects: &'p Dialects, combine: &'p CombineTable, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
+        Self { ssa, dialects, combine, map, block, module }
+    }
+
+    /// `op` 是哪种组合运算（归约体里的合并 op）
+    pub(crate) fn combiner(&self, op: OpId) -> Option<Combiner> {
+        self.combine.of(self.ssa, op)
     }
 
     /// 读 IR

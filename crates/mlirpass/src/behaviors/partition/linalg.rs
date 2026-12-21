@@ -18,6 +18,7 @@ use mlirformat::dialects::{arith, linalg, scf, shard, tensor};
 use mlirformat::{SsaCfg, Typed};
 
 use super::{trivially_shardable, Handler, IteratorType, Partition, PartitionTable, Partitioner, Sharding};
+use crate::behaviors::Combiner;
 use crate::passes::{upstream_named, NamedOps};
 
 pub(super) fn register(t: &mut PartitionTable) {
@@ -131,25 +132,6 @@ fn combiner(ssa: &SsaCfg<'_>, v: &View) -> Option<OpId> {
     (ssa.op(c).operands().contains(&out) && uses.len() == 1 && uses[0].op == c).then_some(c)
 }
 
-/// 合并 op 对应的归约种类（上游 `getReductionKind`，`shard` 方言的 `ReductionKind` 助记符）
-fn reduction_kind(name: &str) -> &'static str {
-    match name {
-        "arith.addf" | "arith.addi" => "sum",
-        "arith.mulf" | "arith.muli" => "product",
-        "arith.maximumf" | "arith.maxui" | "arith.maxsi" => "max",
-        "arith.minimumf" | "arith.minui" | "arith.minsi" => "min",
-        "arith.ori" => "bitwise_or",
-        "arith.xori" => "bitwise_xor",
-        "arith.andi" => "bitwise_and",
-        _ => "generic",
-    }
-}
-
-/// 合并 op 的归约单位元（上游 `arith::getNeutralElement`）
-fn neutral(name: &str, ty: &Type<'_>) -> Option<Attribute<'static>> {
-    crate::behaviors::Combiner::of(name)?.identity_attr(ty)
-}
-
 fn index_const(p: &mut Partitioner<'_, '_>, x: i64) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Type::Index));
     let c = p.create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() });
@@ -197,8 +179,8 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let init_ty = p.ssa().value(part_init).ty().clone();
     let elem = init_ty.element_type().clone();
     let c = combiner(p.ssa(), v).ok_or_else(|| String::from("expected a single combiner op in the reduction"))?;
-    let cname = String::from(p.ssa().op(c).name());
-    let value = neutral(&cname, &elem).ok_or_else(|| format!("no neutral element for {cname}"))?;
+    let comb = p.combiner(c);
+    let value = comb.and_then(|k| k.identity_attr(&elem)).ok_or_else(|| format!("no neutral element for {}", p.ssa().op(c).name()))?;
     let results_ty: Vec<Ty> = vec![p.ssa().interners().legacy_ty(&init_ty.clone().into_static())];
     let if_op = p.create(&scf::If { condition: lead, results: results_ty, ..Default::default() });
     let (then_r, else_r) = (p.ssa().op(if_op).region(0), p.ssa().op(if_op).region(1));
@@ -234,7 +216,7 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let results = trivially_shardable(p, op, rs);
     p.map_value(orig_init, part_init);
     // 各结果沿归约网格轴 all_reduce
-    let kind = reduction_kind(&cname);
+    let kind = comb.map_or("generic", Combiner::shard_kind);
     let reduction = (kind != "sum").then(|| Attribute::Extended { ext: Box::new(Extended { name: Str::from("shard"), body: Some(Str::from(format!("<partial {kind}>"))), params: Vec::new() }), ty: None });
     let mut out = Vec::with_capacity(results.len());
     for r in results {

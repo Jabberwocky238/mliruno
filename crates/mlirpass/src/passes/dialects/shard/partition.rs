@@ -16,17 +16,19 @@ use mlirformat::dialects::{func, shard};
 use mlircontext::BlockId;
 use mlirformat::{Exec, Mapping, SsaCfg};
 
-use crate::behaviors::{PartitionTable, Partitioner, Sharding};
+use crate::behaviors::{CombineTable, PartitionTable, Partitioner, Sharding};
 use crate::{Pass, PassCx, PassError};
 
 /// 按分片标注改写成 SPMD 形式
 pub struct ShardPartition {
     table: PartitionTable,
+    /// 认归约的组合运算（外部扩展往里登记）
+    combine: CombineTable,
 }
 
 impl Default for ShardPartition {
     fn default() -> Self {
-        Self { table: PartitionTable::upstream() }
+        Self { table: PartitionTable::upstream(), combine: CombineTable::upstream() }
     }
 }
 
@@ -38,6 +40,11 @@ impl ShardPartition {
     /// 分区的实现表（外部扩展往里登记）
     pub fn table_mut(&mut self) -> &mut PartitionTable {
         &mut self.table
+    }
+
+    /// 组合运算表（外部扩展往里登记）
+    pub fn combine_mut(&mut self) -> &mut CombineTable {
+        &mut self.combine
     }
 }
 
@@ -250,7 +257,7 @@ impl Pass for ShardPartition {
                 map.map_value(a, na);
             }
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let mut p = Partitioner::new(ssa, cx.dialects(), &mut map, nb, module);
+            let mut p = Partitioner::new(ssa, cx.dialects(), &self.combine, &mut map, nb, module);
             for o in ops {
                 partition_op(cx, &self.table, &mut p, o)?;
             }

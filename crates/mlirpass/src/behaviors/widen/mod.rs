@@ -15,21 +15,21 @@ use super::{Entry, ReduceKind, Table, Typed, VecOp};
 
 /// 问目标的内容：[`VecOp`]、道宽（位）、是否浮点道
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Lanes {
-    pub(crate) op: VecOp,
-    pub(crate) lane: u32,
-    pub(crate) float: bool,
+pub struct Lanes {
+    pub op: VecOp,
+    pub lane: u32,
+    pub float: bool,
 }
 
 /// 能作循环归约的运算：可交换可结合的整数运算（按道累加、收尾横向归约），或浮点的有序归约（不能重排，逐道按原序累加）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reduction {
+pub enum Reduction {
     Int(ReduceKind),
     Ordered,
 }
 
 /// 行为"逐元素、可按道做"：按具体 op 实现
-pub(crate) trait Widen<'a>: Op<'a> {
+pub trait Widen<'a>: Op<'a> {
     /// 位于 `op` 的本 op 换成向量版时问目标的内容；这一个实例做不了（类型不对等）为 `None`
     fn lanes(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<Lanes>;
 
@@ -43,7 +43,7 @@ pub(crate) trait Widen<'a>: Op<'a> {
 }
 
 /// 表项：从 `SsaCfg` 取出具体 op 再调 [`Widen`]
-pub(crate) trait WidenHandler: Send + Sync {
+pub trait WidenHandler: Send + Sync {
     fn lanes(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Lanes>;
     fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Type<'static>, at: At) -> Option<ValueId>;
     fn reduction(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)>;
@@ -72,20 +72,20 @@ impl<T: for<'a> Widen<'a> + 'static> Entry<T> for dyn WidenHandler {
 
 /// "可按道做的逐元素 op"的注册表（完整 op 名 → 实现）。由用到它的 pass 保存
 #[derive(Default)]
-pub(crate) struct WidenTable {
+pub struct WidenTable {
     ops: Table<dyn WidenHandler>,
 }
 
 impl WidenTable {
     /// 登记了 llvm 方言全部实现的表
-    pub(crate) fn upstream() -> Self {
+    pub fn upstream() -> Self {
         let mut t = Self::default();
         llvm::register(&mut t);
         t
     }
 
     /// 登记 op `T`
-    pub(crate) fn add<T: for<'a> Widen<'a> + 'static>(&mut self) -> &mut Self {
+    pub fn add<T: for<'a> Widen<'a> + 'static>(&mut self) -> &mut Self {
         self.ops.add::<T>();
         self
     }

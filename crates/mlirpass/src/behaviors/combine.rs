@@ -1,12 +1,137 @@
 //! 行为"组合运算"：可归约的二元组合运算（`arith.addf`、`arith.maxsi` ..，MLIR 的 `arith::AtomicRMWKind` 里除 `assign` 外的那些）
-//! 共有的性质——从 op 名 / 原子读改写种类认出、单位元（MLIR `arith::getIdentityValueAttr`）。
+//! 共有的性质——种类、单位元（MLIR `arith::getIdentityValueAttr`）、归约名。
+//!
+//! 按 trait 生效：组合运算的 op 结构体实现 [`Combine`]（给出种类），登记进 [`CombineTable`]；外部方言的组合运算往用到它的
+//! pass 的表里登记。原子读改写按种类编号认（[`Combiner::of_atomic_rmw`]）。
 //! 用到的地方：affine-super-vectorize、lower-affine 的 `affine.parallel` 归约、shard-partition 的 linalg 归约。
 
-use mlircontext::{ApFloat, ApInt, Attribute, IntoStatic, Scalar, Type};
+use alloc::boxed::Box;
+
+use mlircontext::{ApFloat, ApInt, Attribute, IntoStatic, Op, OpId, Scalar, Type};
+use mlirformat::dialects::arith;
+use mlirformat::SsaCfg;
+
+use super::{Entry, Table, Typed};
+
+/// 行为"组合运算"：按具体 op 结构体实现，给出它是哪种组合运算
+pub trait Combine {
+    const KIND: Combiner;
+}
+
+/// 表里的一项：知道具体类型
+pub trait CombineHandler: Send + Sync {
+    fn kind(&self) -> Combiner;
+}
+
+impl<T: Combine> CombineHandler for Typed<T> {
+    fn kind(&self) -> Combiner {
+        T::KIND
+    }
+}
+
+impl<T: Combine + Op<'static> + 'static> Entry<T> for dyn CombineHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
+/// "组合运算"的注册表：由用到它的 pass 保存，外部方言的组合运算往里登记
+#[derive(Default)]
+pub struct CombineTable {
+    table: Table<dyn CombineHandler>,
+}
+
+impl CombineTable {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记组合运算 op `T`（同名的旧登记被替换）
+    pub fn add<T: Combine + Op<'static> + 'static>(&mut self) -> &mut Self {
+        self.table.add::<T>();
+        self
+    }
+
+    /// 登记了上游 arith 组合运算的表
+    pub fn upstream() -> Self {
+        let mut t = Self::default();
+        t.add::<arith::AddF>().add::<arith::MulF>().add::<arith::AddI>().add::<arith::MulI>();
+        t.add::<arith::AndI>().add::<arith::OrI>().add::<arith::XOrI>();
+        t.add::<arith::MinimumF>().add::<arith::MaximumF>().add::<arith::MinNumF>().add::<arith::MaxNumF>();
+        t.add::<arith::MinSI>().add::<arith::MaxSI>().add::<arith::MinUI>().add::<arith::MaxUI>();
+        t
+    }
+
+    /// `op` 是哪种组合运算；不是（没登记）为 `None`
+    pub fn of(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Combiner> {
+        self.table.handler(ssa, op).map(|h| h.kind())
+    }
+}
+
+impl Combine for arith::AddF {
+    const KIND: Combiner = Combiner::AddF;
+}
+
+impl Combine for arith::MulF {
+    const KIND: Combiner = Combiner::MulF;
+}
+
+impl Combine for arith::AddI {
+    const KIND: Combiner = Combiner::AddI;
+}
+
+impl Combine for arith::MulI {
+    const KIND: Combiner = Combiner::MulI;
+}
+
+impl Combine for arith::AndI {
+    const KIND: Combiner = Combiner::AndI;
+}
+
+impl Combine for arith::OrI {
+    const KIND: Combiner = Combiner::OrI;
+}
+
+impl Combine for arith::XOrI {
+    const KIND: Combiner = Combiner::XOrI;
+}
+
+impl Combine for arith::MinimumF {
+    const KIND: Combiner = Combiner::MinimumF;
+}
+
+impl Combine for arith::MaximumF {
+    const KIND: Combiner = Combiner::MaximumF;
+}
+
+impl Combine for arith::MinNumF {
+    const KIND: Combiner = Combiner::MinNumF;
+}
+
+impl Combine for arith::MaxNumF {
+    const KIND: Combiner = Combiner::MaxNumF;
+}
+
+impl Combine for arith::MinSI {
+    const KIND: Combiner = Combiner::MinSI;
+}
+
+impl Combine for arith::MaxSI {
+    const KIND: Combiner = Combiner::MaxSI;
+}
+
+impl Combine for arith::MinUI {
+    const KIND: Combiner = Combiner::MinUI;
+}
+
+impl Combine for arith::MaxUI {
+    const KIND: Combiner = Combiner::MaxUI;
+}
 
 /// 组合运算的种类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Combiner {
+pub enum Combiner {
     AddF,
     MulF,
     AddI,
@@ -25,27 +150,6 @@ pub(crate) enum Combiner {
 }
 
 impl Combiner {
-    pub(crate) fn of(name: &str) -> Option<Self> {
-        Some(match name {
-            "arith.addf" => Combiner::AddF,
-            "arith.mulf" => Combiner::MulF,
-            "arith.addi" => Combiner::AddI,
-            "arith.muli" => Combiner::MulI,
-            "arith.andi" => Combiner::AndI,
-            "arith.ori" => Combiner::OrI,
-            "arith.xori" => Combiner::XOrI,
-            "arith.minimumf" => Combiner::MinimumF,
-            "arith.maximumf" => Combiner::MaximumF,
-            "arith.minnumf" => Combiner::MinNumF,
-            "arith.maxnumf" => Combiner::MaxNumF,
-            "arith.minsi" => Combiner::MinSI,
-            "arith.maxsi" => Combiner::MaxSI,
-            "arith.minui" => Combiner::MinUI,
-            "arith.maxui" => Combiner::MaxUI,
-            _ => return None,
-        })
-    }
-
     /// `arith::AtomicRMWKind` 的编号 `k` 对应的组合运算（`assign` 没有）
     pub(crate) fn of_atomic_rmw(k: i64) -> Option<Self> {
         use mlirformat::dialects::memref::AtomicRMWKind as K;
@@ -73,6 +177,20 @@ impl Combiner {
     /// 单位元做成类型为 `ty` 的标量常量属性；没有时为 `None`
     pub(crate) fn identity_attr(self, ty: &Type<'_>) -> Option<Attribute<'static>> {
         Some(self.identity(ty)?.into_attr(ty.clone()).into_static())
+    }
+
+    /// `shard` 方言的归约种类助记符（上游 `getReductionKind`；没有对应的为 `generic`）
+    pub(crate) fn shard_kind(self) -> &'static str {
+        match self {
+            Combiner::AddF | Combiner::AddI => "sum",
+            Combiner::MulF | Combiner::MulI => "product",
+            Combiner::MaximumF | Combiner::MaxUI | Combiner::MaxSI => "max",
+            Combiner::MinimumF | Combiner::MinUI | Combiner::MinSI => "min",
+            Combiner::OrI => "bitwise_or",
+            Combiner::XOrI => "bitwise_xor",
+            Combiner::AndI => "bitwise_and",
+            Combiner::MinNumF | Combiner::MaxNumF => "generic",
+        }
     }
 
     /// `vector.reduction` 的 `#vector.kind`

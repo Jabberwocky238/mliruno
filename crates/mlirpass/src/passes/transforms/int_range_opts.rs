@@ -23,9 +23,9 @@ use crate::alias::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError, RegionSimplify, Rewriter, RuleTable};
 
 /// 可达性 + 范围
-fn analyze(b: &Behaviors, cx: PassCx<'_>, ssa: &SsaCfg<'_>, root: OpId) -> IntRanges {
+fn analyze(b: &Behaviors, table: &IntRangeTable, cx: PassCx<'_>, ssa: &SsaCfg<'_>, root: OpId) -> IntRanges {
     let reach = Sccp::default().reach(cx.ctx(), ssa, root);
-    IntRanges::solve(b, &IntRangeTable::upstream(), ssa, root, Some(&reach.live))
+    IntRanges::solve(b, table, ssa, root, Some(&reach.live))
 }
 
 fn int_like(t: &Type<'_>) -> bool {
@@ -45,11 +45,17 @@ fn known_constant(ranges: &IntRanges, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Ap
 /// 按范围优化
 pub struct IntRangeOptimizations {
     behaviors: Behaviors,
+    ranges: IntRangeTable,
 }
 
 impl IntRangeOptimizations {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self { behaviors: Behaviors::upstream(), ranges: IntRangeTable::upstream() }
+    }
+
+    /// 范围推导表：外部方言在这里登记自己 op 的范围推导
+    pub fn int_range_mut(&mut self) -> &mut IntRangeTable {
+        &mut self.ranges
     }
 }
 
@@ -65,7 +71,7 @@ impl Pass for IntRangeOptimizations {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let mut ranges = analyze(&self.behaviors, cx, ssa, op);
+        let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
         order.reverse();
@@ -234,13 +240,19 @@ fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: &Type<'static>, kind: C
 /// 按范围把运算缩到更窄的位宽
 pub struct IntRangeNarrowing {
     behaviors: Behaviors,
+    ranges: IntRangeTable,
     widths: Vec<u32>,
 }
 
 impl IntRangeNarrowing {
     /// `widths`：目标支持的整数位宽（`int-bitwidths-supported`），按给出的先后试
     pub fn new(widths: Vec<u32>) -> Self {
-        Self { behaviors: Behaviors::upstream(), widths }
+        Self { behaviors: Behaviors::upstream(), ranges: IntRangeTable::upstream(), widths }
+    }
+
+    /// 范围推导表：外部方言在这里登记自己 op 的范围推导
+    pub fn int_range_mut(&mut self) -> &mut IntRangeTable {
+        &mut self.ranges
     }
 }
 
@@ -250,7 +262,7 @@ impl Pass for IntRangeNarrowing {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let mut ranges = analyze(&self.behaviors, cx, ssa, op);
+        let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
         order.reverse();
@@ -405,11 +417,17 @@ impl IntRangeNarrowing {
 /// 能证明等价时把有符号运算换成无符号的
 pub struct UnsignedWhenEquivalent {
     behaviors: Behaviors,
+    ranges: IntRangeTable,
 }
 
 impl UnsignedWhenEquivalent {
     pub fn new() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        Self { behaviors: Behaviors::upstream(), ranges: IntRangeTable::upstream() }
+    }
+
+    /// 范围推导表：外部方言在这里登记自己 op 的范围推导
+    pub fn int_range_mut(&mut self) -> &mut IntRangeTable {
+        &mut self.ranges
     }
 }
 
@@ -425,7 +443,7 @@ impl Pass for UnsignedWhenEquivalent {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        let ranges = analyze(&self.behaviors, cx, ssa, op);
+        let ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let ops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         let mut seen: IdSet<OpId> = IdSet::default();

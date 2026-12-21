@@ -6,7 +6,7 @@ use super::*;
 #[mlir::op(
     "linalg.map",
     asm_name = "mapped",
-    traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(init), Writes(init))
+    traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(init), Writes(init))
 )]
 pub struct Map {
     pub inputs: Vec<ValueId>,

@@ -1,0 +1,6 @@
+# 工作区全局默认：线程数 18
+# - RUST_TEST_THREADS：测试框架同时跑的用例数
+# - MOREMATH_THREADS：ThreadMulti::default() 的工作线程数（编译期读入；各 crate 的 test_exec() 都用它）
+[env]
+RUST_TEST_THREADS = "18"
+MOREMATH_THREADS = "18"

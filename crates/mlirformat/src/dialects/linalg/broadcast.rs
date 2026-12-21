@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "linalg.broadcast",
     asm_name = "broadcasted",
-    traits(HasRecursiveMemoryEffects, Reads(input), Writes(input), Reads(init), Writes(init))
+    traits(HasRecursiveMemoryEffects, LinalgOp, Reads(input), Writes(input), Reads(init), Writes(init))
 )]
 pub struct Broadcast {
     pub input: ValueId,

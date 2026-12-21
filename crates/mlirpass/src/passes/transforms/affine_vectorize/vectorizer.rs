@@ -58,7 +58,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     }
 
     pub(super) fn an(&self) -> Analysis<'v, '_, 'a> {
-        Analysis { cx: self.cx, ssa: self.rw.ssa() }
+        Analysis { cx: self.cx, ssa: self.rw.ssa(), combine: self.rw.behaviors().combine() }
     }
 
     fn vec_type(&self, elem: &Type<'_>) -> Type<'static> {

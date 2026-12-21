@@ -6,7 +6,7 @@ use super::*;
 #[mlir::op(
     "linalg.reduce",
     asm_name = "reduced",
-    traits(HasRecursiveMemoryEffects, Reads(operands), Writes(operands))
+    traits(HasRecursiveMemoryEffects, LinalgOp, Reads(operands), Writes(operands))
 )]
 pub struct Reduce {
     pub operands: Vec<ValueId>,

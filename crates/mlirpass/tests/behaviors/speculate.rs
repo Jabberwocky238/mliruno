@@ -1,0 +1,89 @@
+//! 行为"可推测执行"（Speculate）与 trait 位 AlwaysSpeculatableImplTrait / RecursivelySpeculatableImplTrait / LinalgOp。
+//! 经 loop-invariant-code-motion 检验：可推测（且无副作用）的循环不变量才外提。每个用例一个检验点。
+
+use mlircontext::OpId;
+use mlirpass::{LoopInvariantCodeMotion, SpecCx, Speculatability, Speculate};
+
+use crate::test_dialect::Div;
+use crate::{in_loop, run};
+
+/// test.div：除数是非零常量时可推测
+impl Speculate<'_> for Div {
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
+        Speculatability::when(cx.int(self.rhs).is_some_and(|n| n != 0))
+    }
+}
+
+/// 循环体 `body` 放进 scf.for 跑 LICM；`register`：登记 test.div 的行为
+fn licm(body: &str, register: bool) -> String {
+    let src = format!(
+        "func.func @f(%a: i32, %t: tensor<4xi32>, %m: memref<4xi32>, %lb: index, %ub: index, %s: index) {{
+  %c2 = arith.constant 2 : i32
+  %c0 = arith.constant 0 : i32
+  scf.for %i = %lb to %ub step %s {{
+{body}
+  }}
+  return
+}}
+"
+    );
+    let mut pass = LoopInvariantCodeMotion::new();
+    if register {
+        pass.behaviors_mut().speculate_mut().add::<Div>();
+    }
+    run(pass, &src)
+}
+
+#[test]
+fn always_speculatable_bit_hoists() {
+    let out = licm("    %0 = test.always %a : i32", false);
+    assert!(!in_loop(&out, "test.always"), "{out}");
+}
+
+#[test]
+fn recursively_speculatable_bit_hoists_when_body_speculatable() {
+    let out = licm("    test.recursive {\n      %0 = test.always %a : i32\n    }", false);
+    assert!(!in_loop(&out, "test.recursive"), "{out}");
+}
+
+#[test]
+fn recursively_speculatable_bit_stays_when_body_not_speculatable() {
+    let out = licm("    test.recursive {\n      %0 = test.cond %a : i32\n    }", false);
+    assert!(in_loop(&out, "test.recursive"), "{out}");
+}
+
+#[test]
+fn linalg_op_bit_hoists_with_tensor_semantics() {
+    let out = licm("    test.structured %t {\n      %0 = test.always %a : i32\n    } : tensor<4xi32>", false);
+    assert!(!in_loop(&out, "test.structured"), "{out}");
+}
+
+#[test]
+fn linalg_op_bit_stays_with_memref() {
+    let out = licm("    test.structured %m {\n      %0 = test.always %a : i32\n    } : memref<4xi32>", false);
+    assert!(in_loop(&out, "test.structured"), "{out}");
+}
+
+#[test]
+fn conditionally_speculatable_without_behavior_stays() {
+    let out = licm("    %0 = test.cond %a : i32", false);
+    assert!(in_loop(&out, "test.cond"), "{out}");
+}
+
+#[test]
+fn unregistered_behavior_does_not_hoist() {
+    let out = licm("    %0 = test.div %a, %c2 : i32", false);
+    assert!(in_loop(&out, "test.div"), "{out}");
+}
+
+#[test]
+fn registered_behavior_hoists_nonzero_divisor() {
+    let out = licm("    %0 = test.div %a, %c2 : i32", true);
+    assert!(!in_loop(&out, "test.div"), "{out}");
+}
+
+#[test]
+fn registered_behavior_keeps_zero_divisor() {
+    let out = licm("    %0 = test.div %a, %c0 : i32", true);
+    assert!(in_loop(&out, "test.div"), "{out}");
+}

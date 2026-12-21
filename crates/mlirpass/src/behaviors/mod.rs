@@ -27,13 +27,14 @@ pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Buff
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use fold::strides_and_offset;
-pub(crate) use combine::Combiner;
-pub(crate) use partition::{PartitionTable, Partitioner, Sharding};
+pub use combine::{Combine, CombineTable, Combiner};
+pub use partition::{IteratorType, Partition, PartitionTable, Partitioner, Shared, Sharding, trivially_shardable};
 pub use promote::{Access, Allocation, PromotableRegion, PromoteTable, SlotAccess};
 pub(crate) use rewrite::{BufferOrigin, Change, DomFacts, DomMemo, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
 pub use rewrite::{Rewriter, Rule, RuleTable};
+pub use speculation::{SpecCx, Speculatability, Speculate, SpeculateTable};
 pub(crate) use speculation::Speculation;
-pub(crate) use widen::{Reduction, WidenTable};
+pub use widen::{Lanes, Reduction, Widen, WidenTable};
 pub use select::{ReduceKind, VecOp};
 pub(crate) use select::{AsmReg, AsmTemplate, AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, IselExp, IntForm, Full, Word};
 pub use int_range::{CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges};
@@ -45,6 +46,8 @@ pub struct Behaviors {
     fold: FoldTable,
     branch: BranchTable,
     region: RegionBranchTable,
+    combine: CombineTable,
+    speculate: SpeculateTable,
 }
 
 impl Behaviors {
@@ -59,6 +62,8 @@ impl Behaviors {
             fold: FoldTable::upstream(),
             branch: BranchTable::upstream(),
             region: RegionBranchTable::upstream(),
+            combine: CombineTable::upstream(),
+            speculate: SpeculateTable::upstream(),
         }
     }
 
@@ -68,6 +73,24 @@ impl Behaviors {
     }
 
 
+
+    /// 可推测执行（条件可推测的 op 各自的判断）
+    pub fn speculate(&self) -> &SpeculateTable {
+        &self.speculate
+    }
+
+    pub fn speculate_mut(&mut self) -> &mut SpeculateTable {
+        &mut self.speculate
+    }
+
+    /// 组合运算（可归约的二元运算）
+    pub fn combine(&self) -> &CombineTable {
+        &self.combine
+    }
+
+    pub fn combine_mut(&mut self) -> &mut CombineTable {
+        &mut self.combine
+    }
 
     pub fn fold(&self) -> &FoldTable {
         &self.fold

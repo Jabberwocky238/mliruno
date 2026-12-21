@@ -56,6 +56,11 @@ impl AffineVectorize {
         self
     }
 
+    /// 用到的行为表（外部方言的组合运算往里登记）
+    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
+        &mut self.behaviors
+    }
+
     /// 向量化归约循环（`vectorize-reductions`，只支持一维）
     pub fn reductions(mut self, on: bool) -> Self {
         self.reductions = on;
@@ -91,7 +96,7 @@ impl Pass for AffineVectorize {
 
 impl AffineVectorize {
     fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId) {
-        let an = Analysis { cx, ssa };
+        let an = Analysis { cx, ssa, combine: self.behaviors.combine() };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
         for l in ssa.op(func).postorder() {

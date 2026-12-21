@@ -51,6 +51,11 @@ impl SlpVectorize {
     pub fn x86() -> Self {
         Self { target: Target::X86, widen: WidenTable::upstream() }
     }
+
+    /// 可按道做的 op 表：外部方言在这里登记自己的逐元素 op
+    pub fn widen_mut(&mut self) -> &mut WidenTable {
+        &mut self.widen
+    }
 }
 
 impl Pass for SlpVectorize {

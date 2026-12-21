@@ -16,6 +16,8 @@ use mlirformat::AccessKind;
 pub(super) struct Analysis<'r, 's, 'a> {
     pub(super) cx: PassCx<'r>,
     pub(super) ssa: &'s SsaCfg<'a>,
+    /// 认组合运算用的行为表
+    pub(super) combine: &'s crate::behaviors::CombineTable,
 }
 
 impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
@@ -210,7 +212,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         if !ssa.op(next.op).is::<mlirformat::dialects::affine::YieldOp>() || next.index as usize != pos {
             return None;
         }
-        Some((reduced, comb, Kind::of(ssa.op(comb).name())?))
+        Some((reduced, comb, self.combine.of(ssa, comb)?))
     }
 
     /// `v` 在 `l` 里的后向切片含迭代参数 `args`

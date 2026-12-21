@@ -1,12 +1,11 @@
 #![cfg(feature = "std")]
 
-use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use functable::Executor;
 use moremath::{ThreadMulti, ThreadSingle};
 
 fn pool() -> ThreadMulti {
-    ThreadMulti::from(NonZeroUsize::new(4).unwrap())
+    ThreadMulti::default()
 }
 
 #[test]

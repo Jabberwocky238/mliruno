@@ -122,6 +122,11 @@ impl LoopVectorize {
         Self::new(Target::X86)
     }
 
+    /// 可按道做的 op 表：外部方言在这里登记自己的逐元素 op
+    pub fn widen_mut(&mut self) -> &mut WidenTable {
+        &mut self.widen
+    }
+
     fn new(target: Target) -> Self {
         let exp = Exp {
             icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(),
