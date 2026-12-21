@@ -18,6 +18,8 @@ TARGET_DIRS = ["crates/mlirtarget/src"]
 RUSTC_DIRS = ["exts/rustc_codegen_mliruno/src"]
 # trait 本身、文本解析器、select 的 trait 方法不算旧写法
 EXCLUDE = ["constant_like.rs", "text/cursor.rs", "behaviors/select/mod.rs"]
+# 不套用 EXCLUDE 的项：试验开关在哪个文件读都算（select/mod.rs 的 IselExp 读了十几个）
+NO_EXCLUDE = {"V6"}
 
 U1_NAMES = "ty_of|const_int|konst|cint|index_const|i32c|const_index|static_shape|is_int|int_attr|attr_int|float_bits"
 
@@ -63,6 +65,8 @@ CHECKS = [
     ("U8a", "op 判类型比字符串 strip_prefix(T::DIALECT)", PASS_DIRS + ["crates/mlircontext/src"],
      [r"strip_prefix\(T::DIALECT\)"]),
     ("U8b", "按名字判 op name() == \"...\"", PASS_DIRS, [r"name\(\)\s*(==|!=)\s*\""]),
+    ("U8c", "按名字分派 op：match 臂 \"dialect.op\" =>（match op.name() / 名字到枚举、到 op 的映射表；应改 is::<T>() 或挂到 op 本身）；只许变少", ["crates/mlirpass/src"],
+     [r"^\s*\"[a-z_]+\.[a-z_0-9.]+\"(\s*\|\s*\"[^\"]+\")*\s*(if [^=]*)?=>"]),
     # ---- V：bc9850 第 2–5 轮其余可数的项（Q37 / R39 / S41 / S42 / E15 / E16），同样只许变少 ----
     ("V1", "Q37 只为判类型调 get：get::<T>().is_some() / is_none()（应换 is::<T>()）", PASS_DIRS + TARGET_DIRS,
      [r"get::<[A-Za-z0-9_:]+>\(\)\.is_(some|none)\(\)"]),
@@ -73,8 +77,8 @@ CHECKS = [
     ("V4", "R39 rustc 前端从类型字符串里抠位宽 trim_start_matches('i')", RUSTC_DIRS,
      [r"trim_start_matches\('i'\)"]),
     ("V5", "R39 rustc 后端把文本重新 parse（直接建 SsaCfg 后应为 0）", RUSTC_DIRS, [r"dialects\.parse\("]),
-    ("V6", "S41 读试验开关的地方 env::var_os(\"MLIRUNO_EXP_*\")（建 pass 时读一次、判完删开关，只许变少）",
-     PASS_DIRS + TARGET_DIRS + RUSTC_DIRS + ["crates/unoalloc/src"], [r"env::var(_os)?\(\"MLIRUNO_EXP_"]),
+    ("V6", "S41 读试验开关的地方：代码行里的 \"MLIRUNO_EXP_*\" 字面量（直接 env::var_os 与经 on(\"..\") 之类包装读的都算；注释不算；建 pass 时读一次、判完删开关，只许变少）",
+     PASS_DIRS + TARGET_DIRS + RUSTC_DIRS + ["crates/unoalloc/src", "src"], [r"^(?!\s*//).*\"MLIRUNO_EXP_[A-Z0-9_]+\""]),
     ("V7", "S42 开关没开就跳过的单测（var_os(..).is_none() {，测试应自己开开关）", PASS_DIRS,
      [r"env::var_os\(\"MLIRUNO_EXP_[A-Z0-9_]+\"\)\.is_none\(\) \{"]),
     ("V8", "E15 按块线性查序号 blocks.iter().position(", PASS_DIRS + TARGET_DIRS,
@@ -129,7 +133,7 @@ def scan(check):
     if callable(pats):
         for f in files(dirs):
             rel = os.path.relpath(f, ROOT)
-            if any(rel.endswith(e) for e in EXCLUDE) or (cid, rel) in ALLOW:
+            if (cid not in NO_EXCLUDE and any(rel.endswith(e) for e in EXCLUDE)) or (cid, rel) in ALLOW:
                 continue
             with open(f, encoding="utf-8", errors="replace") as fh:
                 lines = fh.read().split("\n")
@@ -138,7 +142,7 @@ def scan(check):
     rx = [re.compile(x) for x in pats]
     for f in files(dirs):
         rel = os.path.relpath(f, ROOT)
-        if any(rel.endswith(e) for e in EXCLUDE) or (cid, rel) in ALLOW:
+        if (cid not in NO_EXCLUDE and any(rel.endswith(e) for e in EXCLUDE)) or (cid, rel) in ALLOW:
             continue
         with open(f, encoding="utf-8", errors="replace") as fh:
             for i, line in enumerate(fh, 1):
