@@ -18,6 +18,7 @@
     - [行为与改写规则](extending/behaviors.md)
     - [编写 pass](extending/passes.md)
     - [目标与容器](extending/targets.md)
+- [基准测试](benchmark.md)
 
 ---
 

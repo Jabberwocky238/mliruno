@@ -4,7 +4,7 @@ on:
   push:
     branches: ['**']
     tags: ['mliruno-v*']
-    paths-ignore: ['**.md', 'mdbook/**']
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
     inputs:
       rehearse:

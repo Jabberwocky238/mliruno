@@ -1,7 +1,5 @@
 # mliruno benchmarks
 
-English | [中文](BENCHMARK.zh-CN.md)
-
 Measured in the night of 2026-12-15 to 16; the parts use different commits, named in each section. Three questions:
 
 1. **Speed of the generated code**: the same Rust code compiled by the mliruno backend and by LLVM — which runs faster?

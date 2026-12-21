@@ -18,6 +18,7 @@
     - [Behaviors and Rewrite Rules](extending/behaviors.md)
     - [Writing a Pass](extending/passes.md)
     - [Targets and Containers](extending/targets.md)
+- [Benchmarks](benchmark.md)
 
 ---
 
