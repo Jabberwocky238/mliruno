@@ -824,6 +824,7 @@ moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库�
 ## 10. 命令行工具与 rustc 后端
 
 - 命令行工具在根包 `src/main/`，每个文件一个，名字带 `uno` 前缀：`uno-opt`（对应 mlir-opt）、`uno-mc`（llvm-mc）、`uno-readelf`（llvm-readelf）、`uno-ld`（ld.lld）。
+- `uno-opt` 的全局分配器是 mimalloc（根包特性 `mimalloc`，缺省开，12.27）；别的工具与库不受影响。
 - **没有编译器驱动**，源语言前端不自己写：
   - `.rs`：`exts/rustc_codegen_mliruno`，用 rustc 做前端，直接写出 `.o`，链接由 rustc 驱动。
   - `.mlir` / `.s` / `.o` / `.a`：流水线用 `uno-opt -p` 写全（没有 `-O` 级别；`march` / `abi` 等是 pass 选项），`--target=<三元组> -march= -mabi=` 定目标机器，
@@ -1212,3 +1213,22 @@ op 宏去掉 x86 编码串解析，改为注册方言时由 x86 方言自己解�
 - 由它查出并修正：`(x op C1) op C2 → x op (C1 op C2)` 原来保留外层的 nsw / nuw，不成立（i8 add nsw 反例 x=-116、74、89）。
   现在外层带标记时新建 op，add / mul 两层都 nuw 才保留 nuw。unotest：`llvm-instcombine/reassociate-{drops-outer-flags,keeps-nuw}`。
 - 待定的 12 条要靠给指针 / 块参数建模才能定；CI 里没有接 Lean。
+
+### 12.27 uno-opt 缺省用 mimalloc（2026-12-21）
+
+- 起因：采样（30000 个函数，`canonicalize,cse`）里系统分配器占忙碌 CPU 约两成，多线程下尤其重。
+- 做法：根包特性 `mimalloc` 改成缺省开，`uno-opt` 以它作全局分配器；`--no-default-features` 关，关掉后与原来完全相同。
+  只影响 `uno-opt`：库与 rustc 后端的分配器由宿主程序定，后端对 `mliruno` 的依赖写 `default-features = false`，不编它。
+  Miri 调不了 C，Miri 下不换。版本钉在 `=0.1.52`。
+- 量得（开对关，墙钟，产物逐字节相同）：
+
+| 机器 | 多线程 | 单线程 | 峰值内存 |
+|---|---|---|---|
+| Apple M 系列，18 线程（编进去） | −12% | −7% | +14% |
+| x86_64 Linux glibc 2.43，24 线程（预加载系统的 mimalloc 3.2，机器当时很忙） | −13% ~ −17% | −6% | +26% |
+| 同上，8 线程绑大核 | −18% ~ −26% | | +14% |
+
+  同一台 Linux 上 jemalloc 5.3 是 −8% ~ −11%、内存 +12%。
+- 代价：峰值内存多一到两成，线程越多越多；构建要 C 编译器（mimalloc 是 C 写的），交叉编译得有目标的 C 工具链。
+- 没做：Linux 上没有量编进去的版本（上表是预加载）；musl 静态构建多线程慢近 10 倍的问题（12.25）换了它会不会好，没量；
+  `uno-mc` / `uno-ld` / `uno-readelf` 没换（没量过）。按函数的区域分配（少分配，而不是分配得更快）只是设想。

@@ -46,10 +46,12 @@ mlirtarget = "=0.4.13"
 functable = "=0.3.1"
 # 命令行工具（src/main/）的参数解析
 clap = { version = "4.6", features = ["derive"] }
-# 试验（缺省关）：命令行工具换用 mimalloc 作全局分配器，`cargo build --features mimalloc`
-mimalloc = { version = "0.1", optional = true, default-features = false }
+# uno-opt 的全局分配器（SPEC 12.27）。C 写的，构建要 C 编译器；编不了的环境用 `--no-default-features` 关掉
+mimalloc = { version = "=0.1.52", optional = true, default-features = false }
 
 [features]
+default = ["mimalloc"]
+# 只影响命令行工具 uno-opt；把 mliruno 当库用的写 `default-features = false`，不必编它
 mimalloc = ["dep:mimalloc"]
 
 # 这些名字在 crates.io 上已有旧版；本地开发时把它们解析到 crates/ 下的新代码。

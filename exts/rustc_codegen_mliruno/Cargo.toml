@@ -13,7 +13,8 @@ publish = false
 crate-type = ["dylib"]
 
 [dependencies]
-mliruno = "=0.3.17"
+# 后端是 dylib，分配器跟 rustc 走：不要根包缺省开的 mimalloc
+mliruno = { version = "=0.3.17", default-features = false }
 functable = "=0.3.1"
 
 [workspace]

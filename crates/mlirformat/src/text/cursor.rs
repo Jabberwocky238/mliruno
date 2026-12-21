@@ -1208,9 +1208,15 @@ impl<'s, 'a> Cursor<'s, 'a> {
         type Read<'a> = R<(SsaCfg<'a>, Vec<(RegionId, RegionId)>)>;
         let mut outs: Vec<Option<Read<'a>>> = groups.iter().map(|_| None).collect();
         let forks: Vec<SsaCfg<'a>> = groups.iter().map(|_| ssa.fork()).collect();
+        // 各组在文本里是连续的一段：从本组第一个 region 到下一组第一个 region（最后一组到文本末尾）。按这段长度给 fork 出的 IR
+        // 预留 op 表、值表（同 `Dialects::parse` 对整段文本的做法）。编译速度：不预留时每个 fork 的表从空的倍增上去，
+        // 30000 个函数时 `Row::put` 里的扩容与搬动合计占解析阶段 CPU 的两成多（采样）
+        let starts: Vec<usize> = groups.iter().map(|g| g[0].start).collect();
+        let spans: Vec<usize> = starts.iter().enumerate().map(|(k, &at)| starts.get(k + 1).copied().unwrap_or(src.len()).saturating_sub(at)).collect();
         exec.split(|s| {
-            for ((group, mut fork), out) in groups.into_iter().zip(forks).zip(outs.iter_mut()) {
+            for (((group, mut fork), out), span) in groups.into_iter().zip(forks).zip(outs.iter_mut()).zip(spans) {
                 s.spawn(move || {
+                    fork.reserve(span / BYTES_PER_OP, span / BYTES_PER_OP);
                     let mut done = Vec::with_capacity(group.len());
                     for d in group {
                         let target = d.target;

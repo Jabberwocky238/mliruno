@@ -74,6 +74,8 @@ unsafe extern "C" {
 }
 
 #[test]
+// 把生成的机器码映射成可执行内存再跳进去跑：Miri 是解释器，做不了
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
 fn darwin_calls() {
     let mut ds = Dialects::new();
     ds.add(Isa::default());

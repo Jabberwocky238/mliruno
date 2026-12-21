@@ -2208,8 +2208,8 @@ fn mlir_style_args(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::f
     .collect()
 }
 
-/// 试验（缺省关，`--features mimalloc`）：全局分配器换成 mimalloc
-#[cfg(feature = "mimalloc")]
+/// 全局分配器用 mimalloc（缺省开，`--no-default-features` 关；SPEC 12.27）。Miri 调不了 C，Miri 下用系统分配器
+#[cfg(all(feature = "mimalloc", not(miri)))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
