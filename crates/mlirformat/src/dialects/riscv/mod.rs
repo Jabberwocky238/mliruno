@@ -1344,6 +1344,41 @@ impl<X: Xlen> Dialect for Riscv<X> {
     }
 }
 
+/// 预实例化：常用位宽（RV64 / RV32）的基本集与各扩展的登记在本 crate 单态化一次。工作区开了 `-Zshare-generics`
+/// （`.cargo/config.toml`），下游按需拼接时（`Riscv::<Rv64>::default()` 再 `register_c()` …）直接链接这里的实例，不再各自
+/// 展开整套 op 登记、重做 ThinLTO。只取函数指针、从不调用；其他组合（插件方言等）照旧在下游展开
+// 不加 inline(never) 时这个小函数会被 rustc 自动当成可跨 crate 内联的，上游不生成它，预实例化就落空
+#[doc(hidden)]
+#[inline(never)]
+pub fn prebuilt() -> (Prebuilt<Rv64>, Prebuilt<Rv32>) {
+    (prebuilt_of::<Rv64>(), prebuilt_of::<Rv32>())
+}
+
+/// 一种位宽的预实例化：构造、各扩展的登记、加进 [`Dialects`](crate::Dialects)
+#[doc(hidden)]
+pub type Prebuilt<X> = (fn() -> Riscv<X>, [fn(&mut Riscv<X>) -> &mut Riscv<X>; 12], fn(&mut crate::Dialects, Riscv<X>));
+
+fn prebuilt_of<X: Xlen>() -> Prebuilt<X> {
+    (
+        Riscv::<X>::default,
+        [
+            Riscv::<X>::without_a,
+            Riscv::<X>::without_d,
+            Riscv::<X>::register_c,
+            Riscv::<X>::register_zba,
+            Riscv::<X>::register_zbb,
+            Riscv::<X>::register_zbs,
+            Riscv::<X>::register_zfh,
+            Riscv::<X>::register_q,
+            Riscv::<X>::register_zfa_q,
+            Riscv::<X>::register_zfa,
+            Riscv::<X>::register_zfa_h,
+            Riscv::<X>::register_zicond,
+        ],
+        crate::Dialects::add::<Riscv<X>>,
+    )
+}
+
 impl<X: Xlen> Default for Riscv<X> {
     /// RV64G / RV32G（I、M、A、F、D、Zicsr）
     fn default() -> Self {

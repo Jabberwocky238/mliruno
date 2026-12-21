@@ -4,3 +4,9 @@
 [env]
 RUST_TEST_THREADS = "18"
 MOREMATH_THREADS = "18"
+
+[build]
+# 下游 crate 复用上游已单态化的泛型实例（release 缺省不共享）。mlirformat 预实例化了常用的 x86 / riscv 方言
+# （dialects::x86::prebuilt、dialects::riscv::prebuilt），下游不再各自展开几千个 op 的登记代码、重做 ThinLTO。
+# 与全局 ~/.cargo/config.toml 的 -Zthreads=18 拼接，不覆盖
+rustflags = ["-Zshare-generics=y"]

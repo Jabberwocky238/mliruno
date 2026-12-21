@@ -290,6 +290,24 @@ impl<M: X86Mode> X86<M> {
     }
 }
 
+/// 预实例化：常用机器模式（64 / 32 / 16 位）的方言构造（带编解码的 `default`、只读写 IR 的 `ir`）在本 crate 单态化
+/// 一次。工作区开了 `-Zshare-generics`（`.cargo/config.toml`），下游的 `X86::<Bits64>::default()` 等直接链接这里的实例，
+/// 不再各自展开 4000 多个 op 的登记代码、重做 ThinLTO。只取函数指针、从不调用；其他组合照旧在下游展开
+// 不加 inline(never) 时这个小函数会被 rustc 自动当成可跨 crate 内联的，上游不生成它，预实例化就落空
+#[doc(hidden)]
+#[inline(never)]
+pub fn prebuilt() -> (Prebuilt<Bits64>, Prebuilt<Bits32>, Prebuilt<Bits16>) {
+    (prebuilt_of::<Bits64>(), prebuilt_of::<Bits32>(), prebuilt_of::<Bits16>())
+}
+
+/// 一种模式的预实例化：带编解码的构造、只读写 IR 的构造、加进 [`Dialects`](crate::Dialects)
+#[doc(hidden)]
+pub type Prebuilt<M> = (fn() -> X86<M>, fn() -> X86<M>, fn(&mut crate::Dialects, X86<M>));
+
+fn prebuilt_of<M: X86Mode>() -> Prebuilt<M> {
+    (X86::<M>::default, X86::<M>::ir, crate::Dialects::add::<X86<M>>)
+}
+
 impl<M: X86Mode> Default for X86<M> {
     /// 全部 op，带汇编与机器码读写（解析各 op 的编码串）
     fn default() -> Self {

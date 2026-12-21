@@ -213,6 +213,7 @@ name = "mliruno"
 version = "0.3.17"
 dependencies = [
  "clap",
+ "functable",
  "mlircontext",
  "mlirformat",
  "mlirpass",
