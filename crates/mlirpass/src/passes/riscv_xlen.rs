@@ -6,7 +6,7 @@ use crate::behaviors::{HighBits, SignExt, SignExtW};
 use mlircontext::{Op, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12, Rv32, Rv64, Xlen};
 
-/// riscv 的 XLEN：寄存器宽（[`Xlen::BITS`]）以外的差异
+/// riscv 的 XLEN：寄存器宽（[`mlircontext::BitWide::BITS`]）以外的差异
 /// （`pub`、但模块私有：`LlvmToRiscv<X>` 等公开 pass 的约束要它，外面拿不到，同 sealed trait）
 pub trait RvXlen: Xlen + 'static {
     /// 通用寄存器的位宽（寄存器分配的溢出槽按它算）

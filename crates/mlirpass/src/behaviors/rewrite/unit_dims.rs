@@ -7,11 +7,10 @@
 //! 降秩的两种做法（选项 `use-rank-reducing-slices`）：重排（`collapse_shape` / `expand_shape`，缺省）或降秩切片
 //! （`extract_slice` / `insert_slice`）。op 的创建顺序与上游一致。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, Op, OpId, Str, StridedLayout, TensorType, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, Op, OpId, StridedLayout, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlirformat::{At, Mapping};
 

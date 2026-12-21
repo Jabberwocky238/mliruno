@@ -59,7 +59,7 @@ impl<'s, K: Id, T> RawSlab<'s, K, T> {
             let to = from + order[from..].iter().take_while(|o| o.0 == seg).count();
             group.clear();
             group.extend(order[from..to].iter().map(|o| o.1));
-            let mut take = |i: u32| self.take_at(seg, i).expect("an item lent");
+            let take = |i: u32| self.take_at(seg, i).expect("an item lent");
             match into.find(seg) {
                 None => {
                     let row = Row::collected(seg, &group, take);
@@ -78,6 +78,7 @@ impl<'s, K: Id, T> RawSlab<'s, K, T> {
 
     /// 取走 `k` 的项（原位置空）；没有、或已被取走（包括别的线程正在取）为 `None`
     #[inline]
+    #[cfg(test)]
     pub(super) fn take(&self, k: K) -> Option<T> {
         self.take_at(k.seg(), k.index())
     }

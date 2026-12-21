@@ -102,6 +102,7 @@ impl<K: Id, T> Slab<K, T> {
     ///
     /// 编译速度：项很大（op 节点两百多字节），不对项本身排序——只排（段, 下标, 位置）的小键，再按次序把项各搬一次；
     /// 已经有序（刚读入的函数多是）时连键也不用排。每组的容量一次给足。结果与对项排序相同（键不重复）
+    #[cfg(test)]
     pub(super) fn put_many(&mut self, items: Vec<(K, T)>) {
         let mut order: Vec<(u32, u32, u32)> = items.iter().enumerate().map(|(at, (k, _))| (k.seg(), k.index(), at as u32)).collect();
         let sorted = order.is_sorted();

@@ -19,7 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Ty, Type, ValueId};
+use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Ty, ValueId};
 use mlirformat::Def;
 use mlirformat::dialects::{affine, arith};
 use mlirformat::{Exec, SsaCfg};

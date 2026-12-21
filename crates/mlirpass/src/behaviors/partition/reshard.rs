@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, Str, Ty, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Dim, Str, Type, ValueId};
 use mlirformat::dialects::{shard, tensor};
 
 use super::{Partitioner, Sharding};

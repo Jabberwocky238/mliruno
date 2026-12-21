@@ -54,7 +54,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{BlockId, Context, NamedAttr, Op, OperationState, OpId, RegionId, Ty, Type, ValueId};
+use mlircontext::{BlockId, Context, Op, OperationState, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;

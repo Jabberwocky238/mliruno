@@ -11,7 +11,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{amdgpu, arith, linalg, memref, tensor, tosa};
 
 use super::affine_apply::{ComposedApply, Ofr};

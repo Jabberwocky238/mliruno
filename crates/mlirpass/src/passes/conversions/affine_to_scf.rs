@@ -17,7 +17,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 

@@ -11,7 +11,6 @@ mod prepare;
 mod slice;
 mod wmma;
 
-use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 

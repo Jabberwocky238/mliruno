@@ -4,7 +4,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 use mlirformat::{At, Def, SsaCfg};
 

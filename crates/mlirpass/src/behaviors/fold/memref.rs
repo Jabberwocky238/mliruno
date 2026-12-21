@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, ShapedType, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Dim, MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::memref;
 

@@ -5,7 +5,7 @@
 //! 再按 32 位寄存器拆开，每两个元素调一条 `nvvm.convert.*x2.to.*x2`，结果拼回寄存器向量后 bitcast 成目标类型。
 //! 其余 nvgpu op 暂不转换。
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{FloatKind, Attribute, Extended, IntoStatic, OpId, Str, Type, ValueId};

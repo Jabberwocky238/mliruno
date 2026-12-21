@@ -1,6 +1,5 @@
 //! `vector.gather` / `scatter` / `load` / `store` → xegpu（MLIR `GatherLowering` / `ScatterLowering` / `LoadLowering` / `StoreLowering`）
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, Type, ValueId};

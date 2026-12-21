@@ -6,7 +6,7 @@ use crate::consts::ConstQuery;
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Ty, Type, ValueId};
+use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, vector, xegpu, xevm};
 

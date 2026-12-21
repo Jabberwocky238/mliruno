@@ -8,7 +8,7 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};

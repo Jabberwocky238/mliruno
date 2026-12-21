@@ -5,7 +5,6 @@
 //! 都插在根 op 之前，最后用新 op 的结果替换根 op。新建的常量不去重，留给驱动下一轮的预扫描。
 //! 优先级是源模式里 op 的个数；同一根 op 的规则按 MLIR 登记的先后登记。
 
-use crate::consts::IrBuild;
 use mlircontext::{ApInt, Const, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::OverflowFlags;

@@ -438,7 +438,7 @@ fn fp_round_trip() {
 /// 通用与浮点数据寄存器同一 op；`:lo12:` 符号是偏移字段，`q` 寄存器用 `ldst128_lo12`
 #[test]
 fn ldst_merged() {
-    use crate::{Fixups, Target};
+    use crate::Target;
 
     let src = "ldur x0, [x1, #8]\nldr x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
     let printed = "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";

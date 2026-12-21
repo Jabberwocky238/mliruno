@@ -31,7 +31,9 @@ use mlirformat::dialects::riscv;
 use mlirformat::SsaCfg;
 
 use super::super::instruction_select::{InstructionSelect, SelectTarget};
-use super::{Conv, Float, block_args, const_pool, removable};
+use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
+
+use super::{block_args, const_pool, removable};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
@@ -39,7 +41,7 @@ pub type ArithToRiscv<X = riscv::Rv64> = InstructionSelect<ArithRiscvSelect<X>>;
 
 /// arith → riscv 选指令的目标差异：调用约定（浮点约定、XLEN）
 pub struct ArithRiscvSelect<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl Default for InstructionSelect<ArithRiscvSelect<riscv::Rv64>> {
@@ -52,29 +54,29 @@ impl Default for InstructionSelect<ArithRiscvSelect<riscv::Rv64>> {
 impl InstructionSelect<ArithRiscvSelect<riscv::Rv64>> {
     /// RV64GC，LP64D
     pub fn rv64() -> Self {
-        Self::rv64_with(Float::Double)
+        Self::rv64_with(FloatAbi::Double)
     }
 
     /// RV64GC，浮点调用约定 `float`（lp64 / lp64f / lp64d）
-    pub fn rv64_with(float: Float) -> Self {
-        Self::with_conv(Conv::new(float))
+    pub fn rv64_with(float: FloatAbi) -> Self {
+        Self::with_conv(RiscvPsabi::new(float))
     }
 }
 
 impl InstructionSelect<ArithRiscvSelect<riscv::Rv32>> {
     /// RV32IMAFDC，ilp32d（`index` 为 32 位，`i64` 放在一对寄存器里）
     pub fn rv32() -> Self {
-        Self::rv32_with(Float::Double)
+        Self::rv32_with(FloatAbi::Double)
     }
 
     /// RV32IMAFDC，浮点调用约定 `float`（ilp32 / ilp32f / ilp32d）
-    pub fn rv32_with(float: Float) -> Self {
-        Self::with_conv(Conv::new(float))
+    pub fn rv32_with(float: FloatAbi) -> Self {
+        Self::with_conv(RiscvPsabi::new(float))
     }
 }
 
 impl<X: RvXlen> InstructionSelect<ArithRiscvSelect<X>> {
-    fn with_conv(cc: Conv<X>) -> Self {
+    fn with_conv(cc: RiscvPsabi<X>) -> Self {
         let mut rules = RuleTable::new();
         // 整数二元运算：公共的 Select（与 llvm op 同一套）
         super::register_arith_int(&mut rules, cc);

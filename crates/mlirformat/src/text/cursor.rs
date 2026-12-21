@@ -1290,7 +1290,6 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if hit { Ok(()) } else { self.err(format!("expected '{s}'")) }
     }
 
-
     /// 正在读的 op 写了几个结果名（`%a, %b:2 = ` 为 3；没写为 0）
     pub fn result_count(&self) -> usize {
         self.frames.last().map_or(0, |f| f.results)
@@ -1638,13 +1637,6 @@ fn bare_number(lit: &str, float: bool) -> Option<Attribute<'static>> {
         None => digits.parse::<i128>().ok()?,
     };
     Some(Attribute::Int { value: mlircontext::IntBits::of(if neg { -v } else { v }), ty: None })
-}
-
-fn canonical_number(a: Attribute<'_>) -> Attribute<'_> {
-    match mlircontext::Const::try_from(&a) {
-        Ok(c) => c.into(),
-        Err(()) => a,
-    }
 }
 
 /// `dense_resource<"键">`：键是合法的 bare-id 时同 MLIR 不加引号（`dense_resource<blob1>`）。已经规范时为 `None`

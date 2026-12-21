@@ -17,12 +17,15 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, IntoStatic, OpId, ValueId};
+use mlircontext::{Attribute, BlockId, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::{Cast, Split};
-use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
+use mlircontext::{ABI, AbiCall, AbiLoc};
+use mlirformat::dialects::riscv::RiscvPsabi;
+
+use super::abi::{self, abi_classes, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
 use super::super::llvm_lower::{Ty, leaf_value, var_fixed};
 use super::agg;
@@ -39,18 +42,19 @@ fn box_half<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
 
 /// 把值 `x`（`c` 类）放到 `l`：寄存器里的拷过去（返回拷贝，作调用 / 返回的隐式读）；栈上的存到 `sp` 起的偏移处
 /// （`sp` 为"调用时的 sp"，第一次用时建）
-fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
+fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: AbiLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
     let double = c == Class::F64;
     match l {
-        ArgLoc::X(n) => Some(e.mv_to(x, Gpr::x(n))),
-        ArgLoc::F(n) if c == Class::H => {
+        // 浮点按位放进整数寄存器（软浮点约定、变参、浮点寄存器用完）
+        AbiLoc::Gpr(n) if double => Some(e.v(&riscv::FmvXD { rs1: x, rd: Gpr::x(n), ..Default::default() })),
+        AbiLoc::Gpr(n) if c == Class::F32 => Some(e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() })),
+        AbiLoc::Gpr(n) => Some(e.mv_to(x, Gpr::x(n))),
+        AbiLoc::Fpr(n) if c == Class::H => {
             let boxed = box_half(e, x);
             Some(e.v(&riscv::FmvWX { rs1: boxed, rd: Fpr::f(n), ..Default::default() }))
         }
-        ArgLoc::F(n) => Some(e.fmv_to(x, Fpr::f(n), double)),
-        ArgLoc::FInX(n) if double => Some(e.v(&riscv::FmvXD { rs1: x, rd: Gpr::x(n), ..Default::default() })),
-        ArgLoc::FInX(n) => Some(e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() })),
-        ArgLoc::Stack(off) => {
+        AbiLoc::Fpr(n) => Some(e.fmv_to(x, Fpr::f(n), double)),
+        AbiLoc::Stack(off) => {
             // `addi sp, sp, 0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp
             let s = *sp.get_or_insert_with(|| {
                 let sp_in = e.live_in(Gpr::x(2));
@@ -68,7 +72,7 @@ fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: ArgLoc
 }
 
 /// 各值的寄存器里的部分，按调用约定的位置 `locs` 摊开成（值，类，位置）：RV32 按整数传的 `f64` 先拆成一对
-fn spread<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<ArgLoc>]) -> Option<Vec<(ValueId, Class, ArgLoc)>> {
+fn spread<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>]) -> Option<Vec<(ValueId, Class, AbiLoc)>> {
     let mut out = Vec::new();
     for ((&v, cs), ls) in vals.iter().zip(classes).zip(locs) {
         let xs = e.parts(v)?;
@@ -87,7 +91,7 @@ fn spread<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[V
 
 /// llvm.return：返回值拷到 `a0` / `fa0`（聚合按叶子拷到 `a0`/`a1`、`fa0`/`fa1`），见 [`ret`]
 struct Return<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Return<X> {
@@ -104,15 +108,15 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
     }
 }
 
-/// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`assign`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
+/// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`ABI::rets`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
 /// `ret`（`jr ra`，隐式读返回值）；转换并替换 `op`
-pub(in super::super) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, vals: &[ValueId]) -> bool {
+pub(in super::super) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, vals: &[ValueId]) -> bool {
     let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
         let Some(c) = Class::parts::<X>(rw.ssa().value(v).ty()) else { return false };
         classes.push(c);
     }
-    let Some(locs) = assign(cc, &classes, RET_REGS, usize::MAX, false) else { return false };
+    let Some(locs) = cc.rets(&abi_classes(&classes)) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let Some(parts) = spread(&mut e, vals, &classes, &locs) else { return false };
     let mut sp = None;
@@ -130,7 +134,7 @@ pub(in super::super) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: 
 /// llvm.call：见 [`call`]。聚合的实参按叶子逐个传（见 `agg.rs`）；聚合的结果按叶子从返回值寄存器取（放不下的
 /// 降级，见 [`demoted_call`]），拼回聚合值
 struct Call<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Call<X> {
@@ -217,7 +221,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
 }
 
 /// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；调用后从槽里取各叶子拼回聚合值
-fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], fixed: usize) -> bool {
+fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], fixed: usize) -> bool {
     let slot = {
         let mut e = Emit::<X>::new(rw, op);
         let mut off = 0;
@@ -277,7 +281,7 @@ pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hid
 
 /// 变参函数 `f`（各固定参数的部分 `fixed`，含隐藏的结果指针）里的各 `llvm.intr.vastart`：`va_list` 是指针，
 /// 指向第一个变参（寄存器里来的已存到帧顶，紧挨着栈上来的，见 `entry_args`）
-pub(super) fn va_starts<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv<X>, fixed: &[Vec<Class>]) {
+pub(super) fn va_starts<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) {
     let Some(off) = abi::va_start_offset(cc, fixed) else { return };
     let ops: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::VaStartOp>()).collect();
     for op in ops {
@@ -373,11 +377,11 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     }
 }
 
-/// 调用（插在 `op` 前，`op` 不动）：实参按调用约定（[`assign`]；下标 ≥ `fixed` 的是变参）拷到参数寄存器、存到
+/// 调用（插在 `op` 前，`op` 不动）：实参按调用约定（[`ABI::args`]；下标 ≥ `fixed` 的是变参）拷到参数寄存器、存到
 /// 栈上，`call sym`（`target` 为 `Ok`）/ `jalr ra, 0(rs)`（`Err`：被调地址），返回值（各值的部分 `rets`）从返回值
 /// 寄存器拷到虚拟寄存器；返回这些拷贝（按 `rets` 摊平）。实参或结果放不下时为 `None`（还没改动）
 #[allow(clippy::too_many_arguments)]
-pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
+pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
     call_op(rw, op, cc, target, args, fixed, rets, None).map(|(vals, _)| vals)
 }
 
@@ -387,8 +391,8 @@ type Edges = ((BlockId, Vec<ValueId>), (BlockId, Vec<ValueId>));
 /// 同 [`call`]；`invoke` 为 `Some` 时调用是终结 op `riscv.invoke`（正常返回落到 `invoke.0`，展开到 `invoke.1`；隐式写总含
 /// a0 / a1，结果在正常去向的开头拷回）。另返回调用 op
 #[allow(clippy::too_many_arguments)]
-fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
-    let ret_locs = assign(cc, rets, RET_REGS, usize::MAX, false)?;
+fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
+    let ret_locs = cc.rets(&abi_classes(rets))?;
     // 正常去向的第一个 op（结果拷回的位置）
     let normal_first = match &invoke {
         Some(((d, _), _)) => Some(rw.ssa().block(*d).first_op()?),
@@ -398,19 +402,19 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: 
     for &v in args {
         classes.push(Class::parts::<X>(rw.ssa().value(v).ty())?);
     }
-    let locs = assign(cc, &classes, ARG_REGS, fixed, true)?;
+    let locs = cc.args(&abi_classes(&classes), AbiCall { fixed: Some(fixed), sret: false })?.locs;
     let mut e = Emit::<X>::new(rw, op);
     let parts = spread(&mut e, args, &classes, &locs)?;
     // 栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
     let mut sp = None;
     for &(x, c, l) in &parts {
-        if matches!(l, ArgLoc::Stack(_)) {
+        if matches!(l, AbiLoc::Stack(_)) {
             place(&mut e, x, c, l, &mut sp);
         }
     }
     let mut implicit_uses = Vec::with_capacity(parts.len());
     for &(x, c, l) in &parts {
-        if !matches!(l, ArgLoc::Stack(_)) {
+        if !matches!(l, AbiLoc::Stack(_)) {
             implicit_uses.push(place(&mut e, x, c, l, &mut sp)?);
         }
     }
@@ -418,9 +422,9 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: 
         .iter()
         .flatten()
         .map(|l| match *l {
-            ArgLoc::F(n) => AnyReg::F(Fpr::f(n)),
-            ArgLoc::X(n) | ArgLoc::FInX(n) => AnyReg::X(Gpr::x(n)),
-            ArgLoc::Stack(_) => unreachable!("返回值不上栈"),
+            AbiLoc::Fpr(n) => AnyReg::F(Fpr::f(n)),
+            AbiLoc::Gpr(n) => AnyReg::X(Gpr::x(n)),
+            AbiLoc::Stack(_) => unreachable!("返回值不上栈"),
         })
         .collect();
     let call = match (target, invoke) {
@@ -464,13 +468,13 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: 
         }
         for ((&p, &c), &l) in phys.iter().zip(cs).zip(ls) {
             vals.push(match (c, l) {
-                (Class::H, ArgLoc::F(_)) => {
+                (Class::H, AbiLoc::Fpr(_)) => {
                     let x = e.v(&riscv::FmvXW { rs1: p, ..Default::default() });
                     e.sext(x, 16)
                 }
                 (Class::X(_) | Class::H, _) => e.mv_to(p, Gpr::default()),
-                (Class::F32, ArgLoc::FInX(_)) => e.v(&riscv::FmvWX { rs1: p, ..Default::default() }),
-                (Class::F64, ArgLoc::FInX(_)) => e.v(&riscv::FmvDX { rs1: p, ..Default::default() }),
+                (Class::F32, AbiLoc::Gpr(_)) => e.v(&riscv::FmvWX { rs1: p, ..Default::default() }),
+                (Class::F64, AbiLoc::Gpr(_)) => e.v(&riscv::FmvDX { rs1: p, ..Default::default() }),
                 (Class::F32, _) => e.fmv_to(p, Fpr::default(), false),
                 (Class::F64, _) => e.fmv_to(p, Fpr::default(), true),
             });
@@ -482,7 +486,7 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: 
 /// llvm.invoke：`riscv.invoke`（同 [`Call`] 的标量 / 两倍宽 / 寄存器里放得下的聚合结果；结果降级的不认）。落地块里的
 /// `llvm.landingpad` 一并转换：异常指针 / 选择子是 invoke 的隐式写 a0 / a1
 struct Invoke<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
@@ -649,8 +653,8 @@ impl<'a> Rule<'a> for Trap {
 }
 
 /// 登记本文件的规则（调用约定 `cc`）
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     // llvm.br / cond_br / switch：公共的 Select（`isel.rs`）
-    crate::behaviors::register_ctrl(t, super::isel::RiscvTarget::<X>::new(cc.float));
+    crate::behaviors::register_ctrl(t, super::isel::RiscvTarget::<X>::new(cc.float()));
     t.add(Return { cc }).add(Call { cc }).add(Invoke { cc }).add(Resume::<X> { _x: core::marker::PhantomData }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy::<X> { _x: core::marker::PhantomData }).add(VaArg::<X> { _x: core::marker::PhantomData });
 }

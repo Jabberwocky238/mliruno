@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, OpId, Shaped, ShapedKind, StridedLayout, Ty, Type};
+use mlircontext::{Attribute, Dim, MemRefType, OpId, Shaped, ShapedKind, StridedLayout, Ty, Type};
 use mlirformat::dialects::{arith, memref};
 
 use super::super::fold::strides_and_offset;

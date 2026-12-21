@@ -77,6 +77,16 @@ impl Class {
         }
     }
 
+    /// 调用约定的分类
+    pub(in super::super) const fn abi(self) -> mlircontext::AbiClass {
+        match self {
+            Self::X(w) => mlircontext::AbiClass::Int(w),
+            Self::F32 => mlircontext::AbiClass::F32,
+            Self::F64 => mlircontext::AbiClass::F64,
+            Self::H => mlircontext::AbiClass::Half,
+        }
+    }
+
     /// 整数位宽；浮点为 `None`
     pub(in super::super) const fn width(self) -> Option<u32> {
         match self {

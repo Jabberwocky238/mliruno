@@ -6,7 +6,7 @@
 
 use alloc::vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, Str, Type};
+use mlircontext::{Attribute, OpId, Str, Type};
 use mlirformat::dialects::{arith, vector};
 use mlirformat::{Exec, SsaCfg};
 

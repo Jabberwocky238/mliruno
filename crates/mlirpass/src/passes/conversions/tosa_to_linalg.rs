@@ -8,7 +8,6 @@
 //!
 //! 部分转换：其余 tosa op 原样留着。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

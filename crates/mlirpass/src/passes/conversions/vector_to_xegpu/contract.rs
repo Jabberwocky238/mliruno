@@ -1,7 +1,6 @@
 //! `vector.contract` → `xegpu.dpas`（MLIR `ContractionLowering`），以及先跑的 `populatePrepareVectorToMMAPatterns`：
 //! 把矩阵乘规整成行主序（`PrepareContractToGPUMMA`），转置并进前面的 `transfer_read`（`CombineTransferReadOpTranspose`）。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

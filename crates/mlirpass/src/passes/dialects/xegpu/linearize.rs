@@ -6,7 +6,6 @@
 //! 3. 线性化（MLIR `populateVectorLinearize*`）：vector 方言的 op、常量与可向量化 op 的秩 ≥ 2 向量换成一维，
 //!    `extract` / `insert`（及 strided 版）与 `shuffle` 改成一维 `shuffle`；与没改的 op 之间用 `vector.shape_cast` 接上。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

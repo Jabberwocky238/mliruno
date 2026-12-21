@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+mod abi;
+mod bit_wide;
 mod context;
 // borrowed from the old mliruno mlircontext as it is: its keywords read by `TryFrom<&str>`
 #[allow(clippy::try_from_instead_of_from_str)]
@@ -20,6 +22,8 @@ mod traits;
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err, clippy::manual_div_ceil)]
 mod values;
 
+pub use abi::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
+pub use bit_wide::BitWide;
 pub use context::{Context, Interners};
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};

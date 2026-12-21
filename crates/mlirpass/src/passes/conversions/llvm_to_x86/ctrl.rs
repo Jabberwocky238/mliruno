@@ -13,10 +13,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, Type, ValueId};
+use mlircontext::{ABI, AbiCall, AbiClass, AbiLoc, Attribute, BlockId, OpId, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
-use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, Vreg};
+use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, SysV64, Vreg};
 use mlirformat::{At, Reg};
 
 use crate::behaviors::Isel as _;
@@ -26,85 +26,25 @@ use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
 use super::super::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};
 
-/// 整数参数寄存器：rdi rsi rdx rcx r8 r9
-const ARG_X: [u8; 6] = [7, 6, 2, 1, 8, 9];
-/// 浮点参数寄存器个数（xmm0–xmm7）
-const ARG_F: u8 = 8;
-/// 整数 / 浮点返回值寄存器：rax rdx rcx r8、xmm0–xmm3（同 LLVM 的 `RetCC_X86Common`：超出 SysV 的两个，
-/// 只在直接返回多个值时用到，如 `{i128, i128}`）
-const RET_X: [u8; 4] = [0, 2, 1, 8];
-const RET_F: [u8; 4] = [0, 1, 2, 3];
-
-/// 一个实参放在哪
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum ArgLoc {
-    /// 通用寄存器（编号）
-    X(u8),
-    /// xmm
-    F(u8),
-    /// 栈上：调用时 `rsp` 起的字节偏移（每个 8 字节）
-    Stack(i64),
+/// 各值的各部分换成调用约定的分类
+fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
+    vals.iter().map(|cs| cs.iter().map(|&c| c.abi()).collect()).collect()
 }
 
-/// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置
-pub(super) fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<ArgLoc>> {
-    let (mut xi, mut fi, mut stack) = (0usize, 0u8, 0i64);
-    let mut out = Vec::with_capacity(vals.len());
-    for cs in vals {
-        let ls = match cs[..] {
-            [Class::X(_), Class::X(_)] => {
-                if xi + 2 <= ARG_X.len() {
-                    xi += 2;
-                    alloc::vec![ArgLoc::X(ARG_X[xi - 2]), ArgLoc::X(ARG_X[xi - 1])]
-                } else {
-                    stack = (stack + 15) / 16 * 16 + 16;
-                    alloc::vec![ArgLoc::Stack(stack - 16), ArgLoc::Stack(stack - 8)]
-                }
-            }
-            _ => cs
-                .iter()
-                .map(|&c| match c {
-                    Class::X(_) if xi < ARG_X.len() => {
-                        xi += 1;
-                        ArgLoc::X(ARG_X[xi - 1])
-                    }
-                    Class::F32 | Class::F64 | Class::V { .. } if fi < ARG_F => {
-                        fi += 1;
-                        ArgLoc::F(fi - 1)
-                    }
-                    // 向量上栈：16 字节、按 16 字节对齐
-                    Class::V { .. } => {
-                        stack = (stack + 15) / 16 * 16 + 16;
-                        ArgLoc::Stack(stack - 16)
-                    }
-                    _ => {
-                        stack += 8;
-                        ArgLoc::Stack(stack - 8)
-                    }
-                })
-                .collect(),
-        };
-        out.push(ls);
-    }
-    out
+/// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置（[`SysV64`]）
+fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<AbiLoc>> {
+    SysV64.args(&abi_classes(vals), AbiCall::default()).expect("SysV x86-64 的实参总放得下").locs
 }
 
-/// 返回值 / 结果寄存器（类型）：整数依次 `rax` `rdx` `rcx` `r8`，浮点依次 `xmm0`–`xmm3`
+/// 返回值 / 结果寄存器（类型，[`SysV64`]）
 fn ret_regs(cs: &[Class]) -> Option<Vec<Type<'static>>> {
-    let (mut xi, mut fi) = (0usize, 0usize);
-    cs.iter()
-        .map(|&c| match c {
-            Class::X(_) if xi < RET_X.len() => {
-                xi += 1;
-                Some(phys(RET_X[xi - 1]).into())
-            }
-            Class::F32 | Class::F64 | Class::V { .. } if fi < RET_F.len() => {
-                fi += 1;
-                Some(xmm(RET_F[fi - 1]).to_type())
-            }
-            _ => None,
-        })
-        .collect()
+    let vals: Vec<Vec<AbiClass>> = cs.iter().map(|&c| alloc::vec![c.abi()]).collect();
+    let locs = SysV64.rets(&vals)?;
+    Some(locs.iter().map(|l| match l[..] {
+        [AbiLoc::Gpr(n)] => phys(n).into(),
+        [AbiLoc::Fpr(n)] => xmm(n).to_type(),
+        _ => unreachable!("x86-64 的返回值只放寄存器"),
+    }).collect())
 }
 
 /// 把值 `x` 拷到物理寄存器（类型 `r`）
@@ -237,12 +177,12 @@ fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs:
 /// （经寄存器调用、或有栈上实参时有）
 fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>) -> (Vec<ValueId>, Option<ValueId>) {
     let locs = assign_args(classes);
-    let vector_regs = locs.iter().flatten().filter(|l| matches!(l, ArgLoc::F(_))).count() as i64;
+    let vector_regs = locs.iter().flatten().filter(|l| matches!(l, AbiLoc::Fpr(_))).count() as i64;
     let xs: Vec<ValueId> = xs.concat();
     let classes: Vec<Class> = classes.concat();
-    let locs: Vec<ArgLoc> = locs.concat();
+    let locs: Vec<AbiLoc> = locs.concat();
     // 调用时的 rsp：`mov rsp, rsp_in` 标出（寄存器分配时换成序言之后的 rsp）；栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
-    let need_sp = indirect || locs.iter().any(|l| matches!(l, ArgLoc::Stack(_)));
+    let need_sp = indirect || locs.iter().any(|l| matches!(l, AbiLoc::Stack(_)));
     let cur_sp = need_sp.then(|| {
         let sp_in = e.sp();
         e.mv_to(sp_in, phys(RSP))
@@ -250,7 +190,7 @@ fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], clas
     let mut regs: Vec<(ValueId, Type<'static>)> = Vec::with_capacity(xs.len());
     for ((&x, &c), &l) in xs.iter().zip(&classes).zip(&locs) {
         match l {
-            ArgLoc::Stack(off) => {
+            AbiLoc::Stack(off) => {
                 let base = cur_sp;
                 match c {
                     Class::F32 => e.op(&x86::MovssMr { src1: x, base, index: None, addr: at(off), ..Default::default() }),
@@ -259,8 +199,8 @@ fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], clas
                     Class::X(_) => e.op(&x86::MovMr { base, addr: at(off), src: x, size: Size::Q, ..Default::default() }),
                 };
             }
-            ArgLoc::X(n) => regs.push((x, phys(n).into())),
-            ArgLoc::F(n) => regs.push((x, xmm(n).to_type())),
+            AbiLoc::Gpr(n) => regs.push((x, phys(n).into())),
+            AbiLoc::Fpr(n) => regs.push((x, xmm(n).to_type())),
         }
     }
     let mut implicit_uses: Vec<ValueId> = regs.iter().map(|(x, r)| copy_to(e, *x, r)).collect();
@@ -565,11 +505,11 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
         let mut copies = Vec::with_capacity(ls.len());
         for (p, (&c, &l)) in cs.iter().zip(ls).enumerate() {
             let v = match l {
-                ArgLoc::X(_) | ArgLoc::F(_) => {
+                AbiLoc::Gpr(_) | AbiLoc::Fpr(_) => {
                     let phys_ty: Type<'static> = match l {
-                        ArgLoc::X(n) => phys(n).into(),
-                        ArgLoc::F(n) => xmm(n).to_type(),
-                        ArgLoc::Stack(_) => unreachable!("寄存器"),
+                        AbiLoc::Gpr(n) => phys(n).into(),
+                        AbiLoc::Fpr(n) => xmm(n).to_type(),
+                        AbiLoc::Stack(_) => unreachable!("寄存器"),
                     };
                     let x = if p == 0 {
                         let h_ty = b.ssa.interners().legacy_ty(&phys_ty);
@@ -591,7 +531,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                         _ => v,
                     }
                 }
-                ArgLoc::Stack(off) => {
+                AbiLoc::Stack(off) => {
                     if p == 0 {
                         gone.push(i);
                     }

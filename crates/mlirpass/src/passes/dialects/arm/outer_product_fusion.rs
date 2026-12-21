@@ -11,7 +11,6 @@
 //!   好让外积的操作数直接是扩展（优先级 1024，同 MLIR）。
 
 use alloc::boxed::Box;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, FloatKind, IntoStatic, OpId, Type, ValueId, VectorType};

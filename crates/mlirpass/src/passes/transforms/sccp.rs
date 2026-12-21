@@ -521,7 +521,7 @@ impl<'s, 'a> Rewrite<'s, 'a> {
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
             None => {
-                let Some((name, mut st)) = self.b.fold().materialize(ssa, dialect, a, ty_id) else { return false };
+                let Some((name, st)) = self.b.fold().materialize(ssa, dialect, a, ty_id) else { return false };
                 let c = self.dialects.create_state(ssa, name, st, At::Start(ib));
                 if !self.ctx.has_trait(ssa.op(c).data(), Traits::CONSTANT_LIKE) || ssa.op(c).results().len() != 1 {
                     ssa.op_mut(c).erase();

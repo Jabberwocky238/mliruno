@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Str, Ty, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{affine, arith, ub, vector};
 use mlirformat::{Def, Mapping, SsaCfg};
 
@@ -362,7 +362,6 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     /// `lhs ⊕ rhs`（MLIR `arith::getReductionOp`）
     fn combine(&mut self, k: Kind, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result_id = self.ssa().value(lhs).ty_id();
-        let result = self.ssa().value(lhs).ty().owned();
         match k {
             Kind::AddF => self.put_value(&arith::AddF { lhs, rhs, result: result_id, ..Default::default() }),
             Kind::MulF => self.put_value(&arith::MulF { lhs, rhs, result: result_id, ..Default::default() }),

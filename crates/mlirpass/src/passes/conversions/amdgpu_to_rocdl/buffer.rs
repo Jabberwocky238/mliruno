@@ -1,6 +1,5 @@
 //! 缓冲区访存：`amdgpu.fat_raw_buffer_cast` 与 `raw_buffer_{load,store,atomic_*}`
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Ty, Type, ValueId};

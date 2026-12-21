@@ -17,7 +17,8 @@ use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
 use crate::behaviors::Isel as _;
 use super::super::Cast;
-use super::ctrl::{Aapcs64, Conv, emit_call, emit_call_regs};
+use mlirformat::dialects::aarch64::Aapcs64;
+use super::ctrl::{Conv, emit_call, emit_call_regs};
 use super::emit::{Class, Emit};
 use crate::Rewriter;
 

@@ -113,7 +113,7 @@ pub use llvm_to_aarch64::LlvmToAarch64;
 pub(crate) use llvm_to_aarch64::Aarch64;
 pub use llvm_to_x86::LlvmToX86;
 pub(crate) use llvm_to_x86::X86;
-pub use llvm_to_riscv::{FloatAbi as RiscvFloatAbi, LlvmToRiscv};
+pub use llvm_to_riscv::LlvmToRiscv;
 pub use arith_emulate_wide_int::ArithEmulateWideInt;
 pub use arith_expand::{ArithExpand, ExpandOptions};
 pub use arith_to_emitc::ArithToEmitC;
@@ -923,7 +923,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg
                 Folded::Attr(a) => {
                     let ty = ssa.op(o).data().result_types()[i];
                     let state = behaviors.fold().materialize(ssa, &dialect, &a, ty).filter(|(name, _)| convertible(name));
-                    let Some((name, mut st)) = state else {
+                    let Some((name, st)) = state else {
                         for c in made {
                             ssa.op_mut(c).erase();
                         }

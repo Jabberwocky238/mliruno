@@ -19,7 +19,7 @@ use alloc::format;
 use alloc::vec;
 
 use super::super::Cast;
-use super::abi::Conv;
+use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
 use super::mem::frame_object;
@@ -182,7 +182,7 @@ fn with_overflow_wide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lh
 
 /// 两倍 XLEN 宽的有符号乘：`__mulo{di,ti}4(a, b, &flag)`
 struct SMulWide<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
@@ -305,7 +305,7 @@ impl<'a, X: RvXlen> Rule<'a> for UMul<X> {
 }
 
 /// 登记本文件的规则
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(SMulWide { cc });
     t.add(SAdd::<X> { _x: core::marker::PhantomData }).add(UAdd::<X> { _x: core::marker::PhantomData }).add(SSub::<X> { _x: core::marker::PhantomData }).add(USub::<X> { _x: core::marker::PhantomData }).add(SMul::<X> { _x: core::marker::PhantomData }).add(UMul::<X> { _x: core::marker::PhantomData });
 }

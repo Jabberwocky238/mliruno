@@ -4,9 +4,10 @@
 use crate::passes::RvXlen;
 use mlircontext::OpId;
 use mlirformat::dialects::arith;
+use mlirformat::dialects::riscv::RiscvPsabi;
 
 use super::super::{
-    Bit, Conv, Shift, wide_add, wide_bitwise, wide_constant, wide_divide, wide_extend, wide_fp_to_int, wide_icmp, wide_int_to_fp, wide_mul, wide_select, wide_shift, wide_sub,
+    Bit, Shift, wide_add, wide_bitwise, wide_constant, wide_divide, wide_extend, wide_fp_to_int, wide_icmp, wide_int_to_fp, wide_mul, wide_select, wide_shift, wide_sub,
     wide_truncate,
 };
 use super::int::cmpi_predicate;
@@ -131,7 +132,7 @@ impl<'a, X: RvXlen> Rule<'a> for ShRSI<X> {
 
 /// arith.divsi
 struct DivSI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for DivSI<X> {
@@ -144,7 +145,7 @@ impl<'a, X: RvXlen> Rule<'a> for DivSI<X> {
 
 /// arith.divui
 struct DivUI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for DivUI<X> {
@@ -157,7 +158,7 @@ impl<'a, X: RvXlen> Rule<'a> for DivUI<X> {
 
 /// arith.remsi
 struct RemSI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for RemSI<X> {
@@ -170,7 +171,7 @@ impl<'a, X: RvXlen> Rule<'a> for RemSI<X> {
 
 /// arith.remui
 struct RemUI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for RemUI<X> {
@@ -296,7 +297,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 
 /// arith.sitofp
 struct SIToFP<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
@@ -310,7 +311,7 @@ impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
 
 /// arith.uitofp
 struct UIToFP<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
@@ -324,7 +325,7 @@ impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
 
 /// arith.fptosi
 struct FPToSI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
@@ -338,7 +339,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
 
 /// arith.fptoui
 struct FPToUI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
@@ -351,7 +352,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
 }
 
 /// 登记本文件的规则
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(AddI::<X> { _x: core::marker::PhantomData }).add(SubI::<X> { _x: core::marker::PhantomData }).add(MulI::<X> { _x: core::marker::PhantomData }).add(AndI::<X> { _x: core::marker::PhantomData }).add(OrI::<X> { _x: core::marker::PhantomData }).add(XOrI::<X> { _x: core::marker::PhantomData });
     t.add(ShLI::<X> { _x: core::marker::PhantomData }).add(ShRUI::<X> { _x: core::marker::PhantomData }).add(ShRSI::<X> { _x: core::marker::PhantomData }).add(DivSI { cc }).add(DivUI { cc }).add(RemSI { cc });
     t.add(RemUI { cc }).add(CmpI::<X> { _x: core::marker::PhantomData }).add(Select::<X> { _x: core::marker::PhantomData }).add(ExtSI::<X> { _x: core::marker::PhantomData }).add(ExtUI::<X> { _x: core::marker::PhantomData }).add(TruncI::<X> { _x: core::marker::PhantomData });

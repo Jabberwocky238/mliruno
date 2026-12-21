@@ -16,7 +16,7 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::super::{Cast, Split};
-use super::abi::{Conv, FloatAbi};
+use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
 use crate::{Rewriter, Rule, RuleTable};
@@ -79,7 +79,7 @@ fn libm(name: &str, w: u32) -> String {
 }
 
 /// 调 `name`（实参 `args`），结果的类型为 `res`，替换 `op`
-fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: String, args: &[ValueId], res: &Type<'_>) -> bool {
+fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], res: &Type<'_>) -> bool {
     let Some(rets) = Class::parts::<X>(res) else { return false };
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
@@ -91,7 +91,7 @@ fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: St
 }
 
 /// 二元运算：`__<name><sf|df>3`（`frem` 走 libm，`name` 为 `None`）
-fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: Option<&str>, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
+fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: Option<&str>, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     let Some(w) = soft_width(rw, lhs) else { return false };
     let f = match name {
         Some(n) => alloc::format!("__{n}{}3", kind(w)),
@@ -102,7 +102,7 @@ fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: Opt
 
 /// llvm.fadd
 struct FAdd<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FAdd<X> {
@@ -116,7 +116,7 @@ impl<'a, X: RvXlen> Rule<'a> for FAdd<X> {
 
 /// llvm.fsub
 struct FSub<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FSub<X> {
@@ -130,7 +130,7 @@ impl<'a, X: RvXlen> Rule<'a> for FSub<X> {
 
 /// llvm.fmul
 struct FMul<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FMul<X> {
@@ -144,7 +144,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMul<X> {
 
 /// llvm.fdiv
 struct FDiv<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FDiv<X> {
@@ -158,7 +158,7 @@ impl<'a, X: RvXlen> Rule<'a> for FDiv<X> {
 
 /// llvm.frem
 struct FRem<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FRem<X> {
@@ -246,7 +246,7 @@ impl<'a, X: RvXlen> Rule<'a> for CopySign<X> {
 
 /// llvm.fcmp：调比较函数，结果与 0 比
 struct FCmp<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
@@ -310,7 +310,7 @@ impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
 
 /// llvm.fpext：`__extendsfdf2`
 struct FPExt<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FPExt<X> {
@@ -327,7 +327,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPExt<X> {
 
 /// llvm.fptrunc：`__truncdfsf2`
 struct FPTrunc<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FPTrunc<X> {
@@ -343,7 +343,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPTrunc<X> {
 }
 
 /// 浮点转整数：`__fix{,uns}<sf|df><si|di>`；比 32 位窄的结果按约定扩展
-fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let (Some(fw), Some(iw)) = (soft_width(rw, arg), res.scalar_int_width()) else { return false };
     let name = alloc::format!("__fix{}{}{}", if signed { "" } else { "uns" }, kind(fw), if iw > 32 { "di" } else { "si" });
     if iw >= 32 {
@@ -357,7 +357,7 @@ fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: b
 }
 
 /// 整数转浮点：`__float{,un}<si|di><sf|df>`；比 32 位窄的实参先按有无符号扩展到 32 位
-fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let (Some(fw), Some(iw)) = (res.scalar_int_width(), rw.ssa().value(arg).ty().scalar_int_width()) else { return false };
     if !matches!(fw, 32 | 64) {
         return false;
@@ -381,7 +381,7 @@ fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed:
 
 /// llvm.fptosi
 struct FPToSI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
@@ -395,7 +395,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
 
 /// llvm.fptoui
 struct FPToUI<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
@@ -409,7 +409,7 @@ impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
 
 /// llvm.sitofp
 struct SIToFP<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
@@ -423,7 +423,7 @@ impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
 
 /// llvm.uitofp
 struct UIToFP<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
@@ -481,14 +481,14 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 }
 
 /// 一元 libm 函数
-fn unary_libm<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: &str, x: ValueId, res: &Type<'_>) -> bool {
+fn unary_libm<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: &str, x: ValueId, res: &Type<'_>) -> bool {
     let Some(w) = soft_width(rw, x) else { return false };
     libcall(rw, op, cc, libm(name, w), &[x], res)
 }
 
 /// llvm.intr.sqrt
 struct Sqrt<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
@@ -502,7 +502,7 @@ impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
 
 /// llvm.intr.maxnum
 struct MaxNum<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
@@ -517,7 +517,7 @@ impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
 
 /// llvm.intr.minnum
 struct MinNum<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
@@ -532,7 +532,7 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
 
 /// llvm.intr.fma：libm 的 `fma`
 struct Fma<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
@@ -547,7 +547,7 @@ impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
 
 /// llvm.intr.fmuladd：不融合，先乘后加
 struct FMulAdd<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
@@ -572,7 +572,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
 }
 
 /// 登记本文件的规则（硬件有的浮点类型不会是整数，这些规则不匹配）
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(FAdd { cc }).add(FSub { cc }).add(FMul { cc }).add(FDiv { cc }).add(FRem { cc }).add(FNeg::<X> { _x: core::marker::PhantomData }).add(FAbs::<X> { _x: core::marker::PhantomData }).add(CopySign::<X> { _x: core::marker::PhantomData });
     t.add(FCmp { cc }).add(FPExt { cc }).add(FPTrunc { cc }).add(FPToSI { cc }).add(FPToUI { cc }).add(SIToFP { cc }).add(UIToFP { cc });
     t.add(Bitcast).add(Constant::<X> { _x: core::marker::PhantomData }).add(Sqrt { cc }).add(MaxNum { cc }).add(MinNum { cc }).add(Fma { cc }).add(FMulAdd { cc });

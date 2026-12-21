@@ -9,7 +9,6 @@
 //! - `select`：谓词是 `logical_not` 时去掉它并交换两支；`row_gather` 行数为 1 换成 `gather`；
 //! - `tile`：只做广播的 `tile` 喂给二元逐元素 op 时去掉。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

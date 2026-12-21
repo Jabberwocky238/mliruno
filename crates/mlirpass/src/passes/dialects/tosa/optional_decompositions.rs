@@ -2,7 +2,6 @@
 //! 拆成普通 `conv2d` 配合 `reshape` / `transpose` / `reverse` / `pad` / `slice`（MLIR 的 `-tosa-optional-decompositions`，
 //! `Dialect/Tosa/Transforms/TosaDecomposeDepthwise.cpp`、`TosaDecomposeTransposeConv.cpp`）。贪心驱动，只用这两条规则加折叠。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

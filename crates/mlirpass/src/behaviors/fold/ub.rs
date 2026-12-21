@@ -1,6 +1,6 @@
 //! ub 方言的折叠与常量物化（MLIR `UBOps.cpp`）：`ub.poison` 的值是它的属性，整个是 poison 的值物化成 `ub.poison`。
 
-use mlircontext::{Attribute, Extended, IntoStatic, OpId, Str, Ty, Type};
+use mlircontext::{Attribute, Extended, OpId, Str, Ty};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::ub;
 

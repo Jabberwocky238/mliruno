@@ -10,7 +10,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use mlircontext::{MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{MemRefType, OpId, Ty, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref};
 use mlirformat::{At, Def, SsaCfg};
 

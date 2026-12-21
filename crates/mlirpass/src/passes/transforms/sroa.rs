@@ -17,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, Dim, OpId, Shaped, ShapedKind, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Dim, OpId, Shaped, ShapedKind, Type, ValueId};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -447,7 +447,6 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
         let Some(ty) = slot.subs.get(i).cloned() else { continue };
         let o = if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
             let res_id = ssa.value(slot.ptr).ty_id();
-            let res = mlircontext::IntoStatic::into_static(ssa.value(slot.ptr).ty().clone());
             Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res: res_id, ..Default::default() }, At::After(at))
         } else {
             let mt = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));

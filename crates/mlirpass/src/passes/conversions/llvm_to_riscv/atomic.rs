@@ -13,7 +13,7 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, OpId, ValueId};
+use mlircontext::{OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Gpr};

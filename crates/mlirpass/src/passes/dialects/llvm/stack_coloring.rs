@@ -15,7 +15,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, IdMap, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, IdMap, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, ConstQuery, Exec, SsaCfg};
 

@@ -17,7 +17,6 @@
 //! 指针的宽度不在 IR 里（没有数据布局），由类型参数给（`ScalarReplacementOfAggregates::<P64>` / `<P32>`，uno-opt 选项 `ptr-bits`，缺省 64）。
 
 use core::marker::PhantomData;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -93,7 +92,6 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
     }
 }
 
-
 /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
 fn narrower_within(ssa: &SsaCfg<'_>, p: ValueId, bits: u32) -> bool {
     let Some(root) = crate::alias::root_alloca(ssa, p) else { return false };
@@ -125,21 +123,6 @@ fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
     uses_of(ssa, ssa.op(alloca).result(0), &LlvmLayout::<P64>::new()).iter().any(|u| match &u.kind {
         UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => width(ty).is_some_and(|w| w < bits),
         _ => false,
-    })
-}
-
-/// 槽（经常量偏移的 gep 追到 alloca）在偏移 `off` 处按 `size` 字节的整向量读写过时，那个向量类型
-fn vector_at<P: PtrWidth>(ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
-    let (base, off) = crate::alias::decompose(ssa, p);
-    let root = crate::alias::root_alloca(ssa, base)?;
-    let l = LlvmLayout::<P>::new();
-    uses_of(ssa, ssa.op(root).result(0), &l).into_iter().find_map(|u| match u.kind {
-        UseKind::Load { ty, .. } | UseKind::Store { ty, .. }
-            if u.off == Some(off) && crate::alias::fixed_vector(&ty).is_some() && crate::alias::size_of(&l, &ty) == Some(size) =>
-        {
-            Some(ty)
-        }
-        _ => None,
     })
 }
 
@@ -391,8 +374,6 @@ fn align_attr(a: u64) -> Option<Attribute<'static>> {
 fn low_bit(x: u64) -> u64 {
     if x == 0 { u64::MAX } else { 1 << x.trailing_zeros() }
 }
-
-
 
 /// `getelementptr` 带 `inbounds` 与 `nuw`：结果不出所在的分配、只比基址高（下标不是常量也到不了基址之前）
 fn gep_nuw_inbounds(ssa: &SsaCfg<'_>, o: OpId) -> bool {

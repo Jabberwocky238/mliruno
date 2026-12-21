@@ -6,7 +6,6 @@
 //! x0 恒为零：读它得到入口处的 live-in（单元 0），写它等于丢弃。
 
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 

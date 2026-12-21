@@ -536,7 +536,7 @@ pub(super) fn redundant_slot_stores(
         }
     }
     // 不动点之后按各块入口状态收集多余的写（没收敛就什么也不删）
-    if out.iter().any(Option::is_none) {
+    if !converged || out.iter().any(Option::is_none) {
         return;
     }
     let mut dead = Vec::new();
@@ -933,7 +933,7 @@ mod tests {
     use mlircontext::{Context, OpId};
     use mlirformat::{dialect, Dialects};
 
-    use super::*;
+    
     use super::super::Aarch64PostRa;
     use crate::{PassCx, PassManager};
 

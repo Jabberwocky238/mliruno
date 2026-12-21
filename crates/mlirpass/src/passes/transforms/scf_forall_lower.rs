@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, OpId, Str, Ty, ValueId};
 use mlirformat::dialects::{arith, scf};
 use mlirformat::{At, Exec, SsaCfg};
 

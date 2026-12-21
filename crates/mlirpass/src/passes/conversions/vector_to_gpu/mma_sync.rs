@@ -1,7 +1,6 @@
 //! `use-nvgpu`：换成 `nvgpu.ldmatrix` / `nvgpu.mma.sync` 与逐 lane 的读写（MLIR `convertVectorToNVVMCompatibleMMASync`，
 //! 片段推导照 `NVGPU/Utils/MMAUtils.cpp`）
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

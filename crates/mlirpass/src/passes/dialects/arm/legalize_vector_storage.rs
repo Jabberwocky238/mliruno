@@ -11,7 +11,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, IntoStatic, MemRefType, OpId, Str, Type};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, IntoStatic, MemRefType, OpId, Type};
 use mlirformat::dialects::{memref, vector};
 use mlirformat::{Exec, SsaCfg};
 

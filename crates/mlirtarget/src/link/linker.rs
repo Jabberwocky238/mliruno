@@ -20,7 +20,6 @@
 //! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD`、`PT_TLS` 与 `PT_GNU_STACK`）、各节（节头表按输出次序）、
 //!    `.symtab`、节头表。
 
-use crate::ElfArch;
 use crate::Arch;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use mlirformat::Exec;

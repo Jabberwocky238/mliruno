@@ -131,7 +131,6 @@ fn slice(rw: &mut Rewriter<'_, '_>, v: ValueId, offsets: &[i64], sizes: &[i64], 
 fn insert_slice(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, offsets: &[i64], before: OpId) -> ValueId {
     let strides = vec![1; offsets.len()];
     let result_id = rw.ssa().value(dest).ty_id();
-    let result = rw.ssa().value(dest).ty().clone().into_static();
     let op = vector::InsertStridedSliceOp { value_to_store: v, dest, offsets: Attribute::int_array(offsets), strides: Attribute::int_array(&strides), result: result_id, ..Default::default() };
     rw.create_value(&op, before)
 }

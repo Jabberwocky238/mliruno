@@ -15,7 +15,9 @@ use mlirformat::At;
 use mlirformat::dialects::{cf, func, riscv};
 
 use super::super::super::Cast;
-use super::super::{Class, Conv, Emit, call, ret};
+use mlirformat::dialects::riscv::RiscvPsabi;
+
+use super::super::{Class, Emit, call, ret};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块
@@ -42,7 +44,7 @@ impl<'a, X: RvXlen> Rule<'a> for Assert<X> {
 
 /// func.return
 struct Return<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Return<X> {
@@ -54,7 +56,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 }
 
 /// 调用：`target` 为符号名（`Ok`）或被调地址（`Err`），结果类型 `results`；转换并替换 `op`
-fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
+fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
     let mut rets = Vec::with_capacity(results.len());
     for t in results {
         let Some(c) = Class::parts::<X>(t) else { return false };
@@ -77,7 +79,7 @@ fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, targe
 
 /// func.call
 struct Call<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Call<X> {
@@ -93,7 +95,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
 
 /// func.call_indirect
 struct CallIndirect<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for CallIndirect<X> {
@@ -125,7 +127,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 }
 
 /// 登记本文件的规则（调用约定 `cc`）
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(Assert::<X> { _x: core::marker::PhantomData });
     t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant::<X> { _x: core::marker::PhantomData });
 }

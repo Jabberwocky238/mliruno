@@ -21,7 +21,7 @@ mod speculation;
 mod widen;
 
 pub use branch::{Branch, BranchTable};
-pub(crate) use bits::{Bits, BitsTable, Ext, Known, KnownMap};
+pub(crate) use bits::BitsTable;
 pub(crate) use bufferize::{ArgAttrs, MemRefCast, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
@@ -33,7 +33,7 @@ pub use promote::{Access, Allocation, PromotableRegion, PromoteTable, SlotAccess
 pub(crate) use rewrite::{BufferOrigin, Change, DomFacts, DomMemo, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use speculation::Speculation;
-pub(crate) use widen::{Lanes, Reduction, WidenTable};
+pub(crate) use widen::{Reduction, WidenTable};
 pub use select::{ReduceKind, VecOp};
 pub(crate) use select::{AsmReg, AsmTemplate, AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, IselExp, IntForm, Full, Word};
 pub use int_range::{CmpPred, ConstantIntRanges, InferIntRange, IntRangeTable, IntRanges};

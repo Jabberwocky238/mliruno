@@ -1,6 +1,6 @@
 use super::*;
 
-use mlircontext::{Dim, Shaped, ShapedKind, Str};
+use mlircontext::{Dim, Shaped, ShapedKind};
 
 /// `vector.shuffle %v1, %v2 [i, ..] {attrs} : vector<..>, vector<..>`
 ///

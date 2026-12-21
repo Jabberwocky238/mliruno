@@ -9,7 +9,7 @@ use super::exec_memory::ExecMemory;
 use super::host::Host;
 use super::segment::Segment;
 use super::{CodeBlock, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitFn};
-use crate::{Arch, ElfArch, LinkArch, RelocValue, TargetError};
+use crate::{Arch, LinkArch, RelocValue, TargetError};
 
 /// 各区的缺省大小：桩 8MiB、基线 56MiB、优化 64MiB（合计 128MiB，都在 aarch64 `bl` 的 ±128MiB 内），数据 64MiB
 const STUB: usize = 8 << 20;

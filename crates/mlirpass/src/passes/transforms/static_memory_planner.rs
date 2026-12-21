@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, MemRefType, OpId, Shaped, ShapedKind, ShapedType, Ty, Type, ValueId};
+use mlircontext::{Attribute, Dim, MemRefType, OpId, Shaped, ShapedKind, ShapedType, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, func, memref};
 use mlirformat::{Exec, SsaCfg};
 

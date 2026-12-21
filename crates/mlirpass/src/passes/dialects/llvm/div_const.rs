@@ -14,7 +14,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, IntoStatic, OpId, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};

@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
+use mlircontext::{Attribute, OpId, Ty, ValueId};
 use mlirformat::dialects::shard;
 
 use super::super::region_branch::Bound;

@@ -12,7 +12,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, IntoStatic, MemRefType, OpId, Ty, Type, ValueId};
+use mlircontext::{Dim, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
 use super::super::bufferize::{BufferCast, MemRefCast};

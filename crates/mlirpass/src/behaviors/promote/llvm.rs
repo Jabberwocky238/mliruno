@@ -10,7 +10,7 @@
 //! 不做 SROA，不处理 gep 进槽内部。
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, Const, FloatKind, IntoStatic, Op as _, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{ApInt, Attribute, Const, FloatKind, IntoStatic, Op as _, OpId, Type, ValueId, VectorType};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};

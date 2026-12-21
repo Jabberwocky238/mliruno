@@ -75,6 +75,7 @@ impl<T> Row<T> {
     }
 
     /// 由按下标升序、不重复的项建一行：跨度不大于项数的两倍多一点时稠密，否则稀疏
+    #[cfg(test)]
     pub(super) fn from_sorted(seg: u32, items: Vec<(u32, T)>) -> Self {
         let (Some(&(lo, _)), Some(&(hi, _))) = (items.first(), items.last()) else { return Self::new(seg) };
         let span = (hi - lo) as usize + 1;

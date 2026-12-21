@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedType, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedType, Ty, ValueId};
 use mlirformat::dialects::{affine, memref};
 
 use crate::Rewriter;

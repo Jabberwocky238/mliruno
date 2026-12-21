@@ -120,31 +120,31 @@ fn shift_amount(b: ApInt) -> Option<u32> {
 }
 
 impl<'a> Fold<'a> for index::ConstantOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         Some(vec![Folded::Attr(self.value.clone())])
     }
 }
 
 impl<'a> Fold<'a> for index::BoolConstantOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         Some(vec![Folded::Attr(self.value.clone())])
     }
 }
 
 impl<'a> Fold<'a> for index::AddOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         unchecked(c, |a, b| Some(a.add(b))).or_else(|| idx(c, 1).filter(|b| b.is_zero()).and_then(|_| value(self.lhs)))
     }
 }
 
 impl<'a> Fold<'a> for index::SubOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         unchecked(c, |a, b| Some(a.sub(b))).or_else(|| idx(c, 1).filter(|b| b.is_zero()).and_then(|_| value(self.lhs)))
     }
 }
 
 impl<'a> Fold<'a> for index::MulOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if let Some(r) = unchecked(c, |a, b| Some(a.mul(b))) {
             return Some(r);
         }
@@ -160,103 +160,103 @@ impl<'a> Fold<'a> for index::MulOp {
 }
 
 impl<'a> Fold<'a> for index::DivSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| if b.is_zero() { None } else { a.sdiv(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::DivUOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| if b.is_zero() { None } else { a.udiv(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::CeilDivSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, ceil_div_s)
     }
 }
 
 impl<'a> Fold<'a> for index::CeilDivUOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, ceil_div_u)
     }
 }
 
 impl<'a> Fold<'a> for index::FloorDivSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, floor_div_s)
     }
 }
 
 impl<'a> Fold<'a> for index::RemSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| if b.is_zero() { None } else { a.srem(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::RemUOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| if b.is_zero() { None } else { a.urem(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::MaxSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| Some(if a.scmp(b) == Ordering::Greater { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::MaxUOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| Some(if a.ucmp(b) == Ordering::Greater { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::MinSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| Some(if a.scmp(b) == Ordering::Less { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::MinUOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| Some(if a.ucmp(b) == Ordering::Less { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::ShlOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         unchecked(c, |a, b| Some(a.shl(shift_amount(b)?)))
     }
 }
 
 impl<'a> Fold<'a> for index::ShrSOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| Some(a.ashr(shift_amount(b)?)))
     }
 }
 
 impl<'a> Fold<'a> for index::ShrUOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         checked(c, |a, b| Some(a.lshr(shift_amount(b)?)))
     }
 }
 
 impl<'a> Fold<'a> for index::AndOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         unchecked(c, |a, b| Some(a.and(b)))
     }
 }
 
 impl<'a> Fold<'a> for index::OrOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         unchecked(c, |a, b| Some(a.or(b)))
     }
 }
 
 impl<'a> Fold<'a> for index::XOrOp {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         unchecked(c, |a, b| Some(a.xor(b)))
     }
 }

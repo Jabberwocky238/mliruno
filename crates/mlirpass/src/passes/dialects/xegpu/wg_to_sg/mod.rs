@@ -11,7 +11,7 @@ mod ops;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, NamedAttr, OpId, Ty, Type, ValueId};
+use mlircontext::{BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{builtin, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 

@@ -4,7 +4,6 @@
 //! 位运算、无符号除余与无符号移位在无符号类型上做，前后用 `emitc.cast` 转；移位另外判断移位量不超过位宽（超过给 0，
 //! 包在一个 `emitc.expression` 里）。浮点比较按有序 / 无序补上 NaN 判断。转不了的 op 报错（arith 是非法方言）。
 
-use crate::consts::IrBuild;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;

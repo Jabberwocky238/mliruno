@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, MemRefType, OpId, ShapedType, ValueId};
+use mlircontext::{MemRefType, OpId, ShapedType, ValueId};
 use mlirformat::dialects::memref;
 
 use crate::Rewriter;

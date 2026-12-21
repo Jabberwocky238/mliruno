@@ -1,6 +1,5 @@
 //! 预处理规则：contract 规整成 gemm 的标准下标形式，转置并进 `transfer_read`
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type, ValueId};

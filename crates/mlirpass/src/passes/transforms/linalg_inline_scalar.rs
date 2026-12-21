@@ -8,7 +8,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OperationState, OpId, Str, TensorType, Ty, Type};
+use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OperationState, OpId, TensorType, Ty, Type};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlirformat::{At, Exec, SsaCfg};
 

@@ -14,7 +14,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{affine, arith, scf};
 use mlirformat::{At, Exec, SsaCfg};
 

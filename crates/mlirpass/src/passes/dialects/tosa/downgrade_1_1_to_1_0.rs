@@ -5,7 +5,6 @@
 //! - 布尔值、`i32` 下标的 `gather` / `scatter` 先转 `i8` 再转回；
 //! - `matmul_t` 换成 `transpose` 后的 `matmul`，`b` 的批维为 1 而 `a` 不为 1 时再 `tile` 广播。
 
-use crate::consts::IrBuild;
 use mlircontext::{Dim, FloatKind, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::tosa;
 use mlirformat::{Exec, SsaCfg};

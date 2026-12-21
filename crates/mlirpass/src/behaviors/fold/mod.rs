@@ -41,7 +41,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OperationState, OpId, Traits, Ty, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OperationState, OpId, Traits, Ty, ValueId};
 use mlirformat::dialects;
 use mlirformat::SsaCfg;
 

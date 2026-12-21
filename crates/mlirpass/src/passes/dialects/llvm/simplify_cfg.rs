@@ -100,7 +100,6 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
             let h_res = rw.ssa().interners().legacy_ty(&ty);
             let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: h_res, ..Default::default() }, op));
             let res_id = rw.ssa().value(va).ty_id();
-            let res = rw.ssa().value(va).ty().clone().into_static();
             args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res: res_id, ..Default::default() }, op));
         }
         let n = llvm::CondBrOp { condition: c1, true_dest: lone.0, true_dest_operands: lone.1, false_dest: a.0, false_dest_operands: args, ..Default::default() };
@@ -512,7 +511,7 @@ fn thread_const_wide(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, op
 fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
     let t = ssa.block(succ).last_op()?;
-    let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
+    let (cb_cond, cb_t, _, cb_f, _) = cond_br(ssa, t)?;
     // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
     // 先后不影响结果；大块上每条边都先整块扫一遍很贵（regex_lite instcombine 里 thread_const_wide 自身 6.6%）
     let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
@@ -575,7 +574,7 @@ impl<'a> Rule<'a> for EdgeSelect {
         let Some(home) = ssa.op(op).parent_block() else { return false };
         let Some(t) = ssa.block(home).last_op() else { return false };
         // 跳转按 c 或 !c（`xor c, true`：sha256 消息字循环里 Range::next 融合后的 has = i < 16、出口按 !has）
-        let Some((cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops)) = cond_br(ssa, t).filter(|c| c.1 != c.3) else { return false };
+        let Some((cb_cond, cb_t, _, cb_f, _)) = cond_br(ssa, t).filter(|c| c.1 != c.3) else { return false };
         let inverted = if cb_cond == r.condition {
             false
         } else if ssa.value(cb_cond).defining::<llvm::XOrOp>().is_some_and(|x| {
@@ -1030,7 +1029,6 @@ impl<'a> Rule<'a> for CondBr {
                         continue;
                     }
                     let res_id = rw.ssa().value(t).ty_id();
-                    let res = rw.ssa().value(t).ty().clone().into_static();
                     merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: t, false_value: f, res: res_id, ..Default::default() }, op));
                 }
                 return replace_with_br(rw, op, r.true_dest, merged);
@@ -1274,7 +1272,6 @@ fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
             continue;
         }
         let res_id = rw.ssa().value(a).ty_id();
-        let res = rw.ssa().value(a).ty().clone().into_static();
         merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: a, false_value: b, res: res_id, ..Default::default() }, op));
     }
     replace_with_br(rw, op, merge, merged)

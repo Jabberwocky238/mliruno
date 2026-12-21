@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::affine;
 use mlirformat::{At, Exec, SsaCfg};
 

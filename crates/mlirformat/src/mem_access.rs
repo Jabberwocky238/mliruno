@@ -252,7 +252,6 @@ impl MemItem {
     /// 不分配。判断同 [`Self::accesses`] 读出访存再看（有序的访问会另记一次不特定位置的写）；条件字段读不出时为 `None`
     pub fn dead_if_unused(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<bool> {
         let data = ssa.op(op).data();
-        let unit = Attribute::Unit;
         let slot = |k: u8| &slots[usize::from(k)];
         let raw = |k: u8| data.prop_or_attr(ssa.interners(), slot(k).name);
         let cond = |k: u8| -> Option<bool> {
@@ -318,7 +317,6 @@ impl MemItem {
     /// op 的分组或属性读不出（不合槽位表）为 `None`
     pub fn accesses(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId, buffer: &dyn Fn(&Type<'_>) -> bool) -> Option<Vec<Access>> {
         let data = ssa.op(op).data();
-        let unit = Attribute::Unit;
         let slot = |k: u8| &slots[usize::from(k)];
         let raw = |k: u8| data.prop_or_attr(ssa.interners(), slot(k).name);
         // 条件字段"成立"：按字段类型读出的值（`bool` 为真、`Option` 为 `Some`、`Attribute` 为 `i1` 真）

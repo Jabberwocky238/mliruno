@@ -10,7 +10,6 @@
 //! - constant_matrix：标量填满向量后填满结构体；
 //! - elementwise：逐个片段做 addf / mulf / divf / maxf / minf（max / min 为比较 + 选择，NaN 时取 NaN）。
 
-use crate::consts::IrBuild;
 use alloc::format;
 use alloc::vec::Vec;
 

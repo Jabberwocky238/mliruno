@@ -19,7 +19,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, scf};
 use mlirformat::{At, Exec, SsaCfg};
 

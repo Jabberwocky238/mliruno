@@ -54,7 +54,7 @@ use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
 use smallvec::SmallVec;
-use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, ValueId};
 
 use self::block_data::BlockData;
 use self::links::Links;
@@ -943,6 +943,7 @@ mod tests {
     use mlircontext::Context;
 
     use super::*;
+    use mlircontext::Type;
     use crate::dialects::{arith, func};
     use crate::{Dialect, Dialects};
 

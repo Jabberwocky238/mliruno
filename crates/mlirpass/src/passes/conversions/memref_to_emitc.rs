@@ -5,7 +5,6 @@
 //! `copy` 调 `memcpy`（秩 0 的直接读出写入）；`global` / `get_global` 是 emitc 的全局变量。用到的库函数在模块开头
 //! 补 `emitc.include`（`lower-to-cpp` 时为 C++ 头文件）。
 
-use crate::consts::IrBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;

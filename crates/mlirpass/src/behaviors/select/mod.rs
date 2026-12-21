@@ -240,7 +240,6 @@ pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
         's: 'r,
         'a: 's;
 
-
 }
 
 /// 比 XLEN 窄的整数在寄存器里高位的约定：目标差异写在各自的实现里
@@ -378,10 +377,6 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// `v` 已经是从不多于 `w` 位零扩展来的（如零扩展的取数），`zext` 不用再扩展
     fn zero_extended(&mut self, _: ValueId, _: u32) -> bool {
         false
-    }
-    /// 32 位比较 `a` 与 `b` 的低 `w` 位零扩展（`a` 已零扩展；aarch64 的 `cmp w, w, uxtb|uxth`）；目标没有时 `None`
-    fn cmp_zext(&mut self, _a: ValueId, _b: ValueId, _w: u32) -> Option<Self::Flags> {
-        None
     }
 
     /// 目标有 `w` 位（8 / 16）的比较指令时直接比低 `w` 位，两边都不用先扩展（x86 的 `cmp r8, r8`）；`Err` 是按 `w` 位符号

@@ -16,7 +16,8 @@ use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12
 
 use crate::behaviors::{AnyExt, Dest, Full, IntForm, Isel, Ret, Test, Word};
 use mlirformat::At;
-use super::ctrl::{Aapcs64, Conv, emit_call};
+use mlirformat::dialects::aarch64::Aapcs64;
+use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use super::super::Cast;
@@ -88,6 +89,16 @@ impl Class {
             Self::F32 => Fpr { size: FpSize::S, num: None }.into(),
             Self::F64 => Fpr { size: FpSize::D, num: None }.into(),
             Self::V { .. } => Fpr { size: FpSize::Q, num: None }.into(),
+        }
+    }
+
+    /// 调用约定的分类
+    pub(super) const fn abi(self) -> mlircontext::AbiClass {
+        match self {
+            Self::X(w) => mlircontext::AbiClass::Int(w),
+            Self::F32 => mlircontext::AbiClass::F32,
+            Self::F64 => mlircontext::AbiClass::F64,
+            Self::V { bits, .. } => mlircontext::AbiClass::Vec(bits),
         }
     }
 
@@ -1654,16 +1665,6 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             return q;
         }
         self.v(&aarch64::Msub { rn: q, rm: b, ra: a, rd: self.xv(), ..Default::default() })
-    }
-
-    /// `cmp wa, wb, uxtb|uxth`（`subs wzr, wa, wb, uxt?`）
-    fn cmp_zext(&mut self, a: ValueId, b: ValueId, w: u32) -> Option<ValueId> {
-        let option = match w {
-            8 => 0,
-            16 => 1,
-            _ => return None,
-        };
-        Some(self.flags(&aarch64::SubsExt { rn: a, rm: b, rd: Gpr { wide: false, num: Some(31) }, option, amount: 0 }))
     }
 
     /// 零扩展的取数（`ldrb` / `ldrh` / `ldr w`，见 `mem.rs` 的 Load）

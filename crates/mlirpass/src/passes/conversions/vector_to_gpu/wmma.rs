@@ -1,6 +1,5 @@
 //! 换成 `gpu.subgroup_mma_*`（MLIR `convertVectorToMMAOps`）
 
-use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;

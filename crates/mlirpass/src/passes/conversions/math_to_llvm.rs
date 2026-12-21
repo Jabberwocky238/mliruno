@@ -12,7 +12,7 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
-use mlircontext::{Attribute, OpId, ShapedType, Str, Type, ValueId, VectorType};
+use mlircontext::{Attribute, OpId, ShapedType, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, math};
 use mlirformat::{Exec, SsaCfg};
 

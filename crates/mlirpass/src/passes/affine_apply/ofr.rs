@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, Type, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ofr {

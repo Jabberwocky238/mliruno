@@ -4,7 +4,7 @@
 //!   `a7` 时低半在 `a7`、高半在栈上；整个在栈上时按两倍 XLEN 对齐。变参里的这种整数放在对齐的一对寄存器里
 //!   （从偶数号开始，跳过一个）。
 //! - 浮点（不比 FLEN 宽、不是变参）依次放 `fa0`–`fa7`；浮点寄存器用完、比 FLEN 宽（ilp32 / ilp32f 的 `f64`…）
-//!   或是变参的，按同样大小的整数传：RV64 一个整数寄存器（[`ArgLoc::FInX`]），RV32 的 `f64` 同两倍 XLEN 宽的
+//!   或是变参的，按同样大小的整数传：RV64 一个整数寄存器（[`AbiLoc::FInX`]），RV32 的 `f64` 同两倍 XLEN 宽的
 //!   整数（两个位置，[`f64_to_pair`] / [`pair_to_f64`] 经栈上的临时槽搬）。
 //! - 返回值同第一个实参的分法，只用 `a0`/`a1`、`fa0`/`fa1`，不上栈。聚合的返回值按叶子（标量字段）分；放不下的
 //!   降级（同 LLVM 的 sret demotion）：调用方在帧里备好地址，作隐藏的第一个参数（`a0`）传进去，被调方把各叶子存到
@@ -15,144 +15,16 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{ABI, AbiCall, AbiClass, ValueId};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::riscv::{self, Lo12};
+use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
 use super::super::llvm_lower::Ty;
 use super::emit::{Class, Emit, fits12};
 
-/// 浮点调用约定：浮点实参 / 返回值放浮点寄存器的最大宽度（FLEN）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FloatAbi {
-    /// 不用浮点寄存器传参（ilp32 / lp64）
-    Soft,
-    /// `f32` 放浮点寄存器（ilp32f / lp64f）
-    Single,
-    /// `f32`、`f64` 放浮点寄存器（ilp32d / lp64d）
-    #[default]
-    Double,
-}
-
-/// 调用约定：寄存器宽（`X`）+ 浮点约定
-pub(in super::super) struct Conv<X> {
-    pub(in super::super) _x: core::marker::PhantomData<fn() -> X>,
-    pub(in super::super) float: FloatAbi,
-}
-
-impl<X> Clone for Conv<X> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<X> Copy for Conv<X> {}
-
-impl<X: RvXlen> Conv<X> {
-    /// 浮点约定 `float`（寄存器宽是 `X`）
-    pub(in super::super) const fn new(float: FloatAbi) -> Self {
-        Self { _x: core::marker::PhantomData, float }
-    }
-
-    /// 浮点类 `c` 能不能放浮点寄存器
-    const fn in_fpr(self, c: Class) -> bool {
-        match (c, self.float) {
-            (Class::F32, FloatAbi::Single | FloatAbi::Double) => true,
-            (Class::F64, FloatAbi::Double) => true,
-            _ => false,
-        }
-    }
-}
-
-/// 一个实参（的一部分）放在哪
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in super::super) enum ArgLoc {
-    /// 整数寄存器 `x<n>`
-    X(u8),
-    /// 浮点寄存器 `f<n>`
-    F(u8),
-    /// 浮点数按位放进整数寄存器 `x<n>`
-    FInX(u8),
-    /// 栈上：调用时 `sp` 起的字节偏移
-    Stack(i64),
-}
-
-/// 参数寄存器的个数（`a0`–`a7`、`fa0`–`fa7`）
-pub(in super::super) const ARG_REGS: u8 = 8;
-
-/// 返回值寄存器的个数（`a0`/`a1`、`fa0`/`fa1`）
-pub(in super::super) const RET_REGS: u8 = 2;
-
-/// 各值（`vals[i]` 是第 i 个值的各部分，见 [`Class::parts`]）的位置：每个值一组，同它的部分一一对应；RV32 按整数
-/// 传的 `f64` 一个部分占两个位置。`regs` 是整数、浮点寄存器各有几个；下标 ≥ `fixed` 的是变参。要上栈而
-/// `stack` 为假（返回值）时为 `None`
-pub(in super::super) fn assign<X: RvXlen>(cc: Conv<X>, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<Vec<Vec<ArgLoc>>> {
-    assign_used(cc, vals, regs, fixed, stack).map(|(locs, _, _)| locs)
-}
-
-/// 同 [`assign`]，另返回用掉的整数寄存器个数与栈上的字节数
-fn assign_used<X: RvXlen>(cc: Conv<X>, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<(Vec<Vec<ArgLoc>>, u8, i64)> {
-    let slot = i64::from(X::BITS / 8);
-    let (mut xi, mut fi, mut sp) = (0u8, 0u8, 0i64);
-    let mut on_stack = |size: i64, align: i64| -> Option<i64> {
-        if !stack {
-            return None;
-        }
-        sp = (sp + align - 1) / align * align;
-        sp += size;
-        Some(sp - size)
-    };
-    let mut out = Vec::with_capacity(vals.len());
-    for (i, parts) in vals.iter().enumerate() {
-        let variadic = i >= fixed;
-        let locs = match parts[..] {
-            [c @ (Class::F32 | Class::F64)] if !variadic && cc.in_fpr(c) && fi < regs => {
-                fi += 1;
-                alloc::vec![ArgLoc::F(9 + fi)]
-            }
-            // 按整数传的浮点：放得进一个通用寄存器的（RV64 的 f32 / f64，RV32 的 f32）
-            [c @ (Class::F32 | Class::F64)] if c == Class::F32 || 64 <= X::BITS => {
-                if xi < regs {
-                    xi += 1;
-                    alloc::vec![ArgLoc::FInX(9 + xi)]
-                } else {
-                    alloc::vec![ArgLoc::Stack(on_stack(slot, slot)?)]
-                }
-            }
-            // 半精度：硬浮点约定放浮点寄存器（NaN-boxing），否则同整数
-            [Class::H] if !variadic && cc.float != FloatAbi::Soft && fi < regs => {
-                fi += 1;
-                alloc::vec![ArgLoc::F(9 + fi)]
-            }
-            [Class::X(_) | Class::H] => {
-                if xi < regs {
-                    xi += 1;
-                    alloc::vec![ArgLoc::X(9 + xi)]
-                } else {
-                    alloc::vec![ArgLoc::Stack(on_stack(slot, slot)?)]
-                }
-            }
-            // 两倍 XLEN 宽：整数对，或 RV32 按整数传的 f64
-            [Class::X(_), Class::X(_)] | [Class::F64] => {
-                if variadic && xi % 2 == 1 && xi < regs {
-                    xi += 1;
-                }
-                if xi + 2 <= regs {
-                    xi += 2;
-                    alloc::vec![ArgLoc::X(8 + xi), ArgLoc::X(9 + xi)]
-                } else if xi + 1 == regs {
-                    xi += 1;
-                    alloc::vec![ArgLoc::X(9 + xi), ArgLoc::Stack(on_stack(slot, slot)?)]
-                } else {
-                    let at = on_stack(2 * slot, 2 * slot)?;
-                    alloc::vec![ArgLoc::Stack(at), ArgLoc::Stack(at + slot)]
-                }
-            }
-            _ => return None,
-        };
-        out.push(locs);
-    }
-    Some((out, xi, sp))
+/// 各值的各部分换成调用约定的分类
+pub(in super::super) fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
+    vals.iter().map(|cs| cs.iter().map(|&c| c.abi()).collect()).collect()
 }
 
 /// 布局类型 `t` 的标量占的寄存器（[`Class::parts`] 的同类）；聚合等为 `None`
@@ -196,10 +68,10 @@ pub(in super::super) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
     out
 }
 
-/// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`assign`] 分）
-pub(in super::super) fn ret_fits<X: RvXlen>(cc: Conv<X>, t: &Ty) -> bool {
+/// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`ABI::rets`] 分）
+pub(in super::super) fn ret_fits<X: RvXlen>(cc: RiscvPsabi<X>, t: &Ty) -> bool {
     let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts::<X>(l)).collect();
-    parts.is_some_and(|p| assign(cc, &p, RET_REGS, usize::MAX, false).is_some())
+    parts.is_some_and(|p| cc.rets(&abi_classes(&p)).is_some())
 }
 
 /// llvm 函数类型的文字（`!llvm.func<R (P, ...)>` 尖括号里的部分）：（结果，各固定参数，是否变参）。结果 `void` 为 `None`
@@ -256,14 +128,15 @@ fn of_text<X: RvXlen>(t: &str) -> Option<Ty> {
 
 /// 变参函数（固定参数的各部分 `fixed`，含隐藏的结果地址）里第一个变参相对进入时 sp 的偏移：固定参数没用完整数
 /// 寄存器时是存剩下的 `a<k>`–`a7` 的区域的起点（负），否则是固定参数之后的栈上实参
-pub(in super::super) fn va_start_offset<X: RvXlen>(cc: Conv<X>, fixed: &[Vec<Class>]) -> Option<i64> {
-    let (_, xi, sp) = assign_used(cc, fixed, ARG_REGS, usize::MAX, true)?;
-    Some(if xi < ARG_REGS { -i64::from(ARG_REGS - xi) * i64::from(X::BITS / 8) } else { sp })
+pub(in super::super) fn va_start_offset<X: RvXlen>(cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) -> Option<i64> {
+    let a = cc.args(&abi_classes(fixed), AbiCall::default())?;
+    let regs = RiscvPsabi::<X>::GPR_ARGS;
+    Some(if a.gprs < regs { -i64::from(regs - a.gprs) * i64::from(X::BITS / 8) } else { a.stack })
 }
 
 /// 变参函数的入口：没被固定参数用掉的整数参数寄存器从几号起（`a<k>` 的 k）
-pub(in super::super) fn va_first_reg<X: RvXlen>(cc: Conv<X>, fixed: &[Vec<Class>]) -> Option<u8> {
-    assign_used(cc, fixed, ARG_REGS, usize::MAX, true).map(|(_, xi, _)| xi)
+pub(in super::super) fn va_first_reg<X: RvXlen>(cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) -> Option<u8> {
+    cc.args(&abi_classes(fixed), AbiCall::default()).map(|a| a.gprs)
 }
 
 /// 函数里栈帧对象已占的字节数：`sp_in`（进入时的 sp）的使用者里最深的负偏移（`addi rd, sp_in, -k`，或

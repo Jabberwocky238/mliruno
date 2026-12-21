@@ -4,11 +4,10 @@
 //! 部分转换：其余 tosa op（`const_shape` 等）原样留着。上游 `createOrFold` 的地方照样先建、能折就折
 //! （同类型的 `tensor.cast` / 重排直接取源，`divsi x, 1` 取 `x`，`tensor.extract` 常量取标量常量）；op 的创建顺序与上游一致。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Signedness, Str, Ty, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, Signedness, Ty, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
 use mlirformat::{At, Exec, SsaCfg};

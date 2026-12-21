@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, OpId, Type};
+use mlircontext::{ApInt, OpId, Type};
 use mlirformat::dialects::index::{self, IndexCmpPredicate};
 use mlirformat::{OverflowFlags, SsaCfg};
 

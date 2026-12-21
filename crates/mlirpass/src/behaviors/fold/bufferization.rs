@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId};
+use mlircontext::{Attribute, OpId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::bufferization;
 

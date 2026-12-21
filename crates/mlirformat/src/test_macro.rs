@@ -7,7 +7,7 @@
 
 use mlircontext::{AffineMap, AffineSet, Attribute, Context, Traits, Ty, ValueId};
 
-use crate::dialects::aarch64::{Gpr, Nzcv};
+use crate::dialects::aarch64::Gpr;
 use crate::dialects::riscv::Gpr as RvGpr;
 use crate::{mlir, Dialect, Dialects, OpTable};
 

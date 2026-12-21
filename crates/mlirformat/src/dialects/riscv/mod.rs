@@ -111,6 +111,7 @@ mod cform;
 mod clz;
 mod clzw;
 mod common;
+mod psabi;
 mod cpop;
 mod cpopw;
 mod csr;
@@ -718,6 +719,7 @@ pub use mulw::Mulw;
 pub use or::Or;
 pub use orc_b::OrcB;
 pub use ori::Ori;
+pub use psabi::{FloatAbi, RiscvPsabi};
 pub use reg::{AnyReg, Fpr, Frm, Gpr};
 pub use orn::Orn;
 pub use rev8::Rev8;
@@ -781,10 +783,7 @@ pub use zext_h_rv32::ZextHRv32;
 /// riscv 方言的 XLEN（[`Riscv`] 的类型参数）：[`Rv32`]、[`Rv64`]。
 ///
 /// 两种 XLEN 的 op 集合不同，XLEN 独有的那部分在这里注册；共有的由 [`Riscv`] 注册。
-pub trait Xlen: core::fmt::Debug + Sized {
-    /// 整数寄存器位数：32 / 64
-    const BITS: u32;
-
+pub trait Xlen: mlircontext::BitWide + core::fmt::Debug + Sized {
     /// 只有这个 XLEN 有的基础 op（RV64 的 `*w`、`ld` / `sd`，RV32 的 `*_rv32` …）
     fn base(d: &mut Riscv<Self>);
     /// C 扩展（压缩指令）
@@ -1355,9 +1354,11 @@ impl<X: Xlen> Default for Riscv<X> {
     }
 }
 
-impl Xlen for Rv64 {
+impl mlircontext::BitWide for Rv64 {
     const BITS: u32 = 64;
+}
 
+impl Xlen for Rv64 {
     fn base(d: &mut Riscv<Self>) {
         d.register_op::<Csrrw>();
         d.register_asm::<Csrrw>();
@@ -1986,9 +1987,11 @@ impl Xlen for Rv64 {
     fn zfa(_d: &mut Riscv<Self>) {}
 }
 
-impl Xlen for Rv32 {
+impl mlircontext::BitWide for Rv32 {
     const BITS: u32 = 32;
+}
 
+impl Xlen for Rv32 {
     fn base(d: &mut Riscv<Self>) {
         d.register_op::<CsrrwRv32>();
         d.register_asm::<CsrrwRv32>();

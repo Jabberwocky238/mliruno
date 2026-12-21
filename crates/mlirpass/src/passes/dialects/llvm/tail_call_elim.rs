@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg, SymbolOp, Table};
 

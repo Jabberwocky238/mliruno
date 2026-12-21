@@ -31,8 +31,8 @@ pub(crate) use isel::Aarch64;
 use crate::behaviors::IselExp;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type};
-use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Gpr, Lo12};
+use mlircontext::{ABI, AbiLoc, OpId, Type};
+use mlirformat::dialects::aarch64::{self, Aapcs64, DarwinArm64, DataReg, FpSize, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
@@ -43,7 +43,7 @@ use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 /// llvm → aarch64 选指令（公共遍历见 [`InstructionSelect`]）
-pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<ctrl::Aapcs64>>;
+pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<Aapcs64>>;
 
 /// aarch64 选指令的目标差异：调用约定 `A`（AAPCS64 / Apple arm64，见 `ctrl.rs`）
 pub struct Aarch64Select<A> {
@@ -52,25 +52,25 @@ pub struct Aarch64Select<A> {
     x: IselExp,
 }
 
-impl Default for InstructionSelect<Aarch64Select<ctrl::Aapcs64>> {
+impl Default for InstructionSelect<Aarch64Select<Aapcs64>> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl InstructionSelect<Aarch64Select<ctrl::Aapcs64>> {
+impl InstructionSelect<Aarch64Select<Aapcs64>> {
     /// 按 AAPCS64（Linux 等）
     pub fn new() -> Self {
         Self::with_abi()
     }
 
     /// 按 Apple arm64 的调用约定（macOS 本机运行、JIT 调宿主函数），与 AAPCS64 的不同见 `ctrl.rs` 开头
-    pub fn darwin() -> InstructionSelect<Aarch64Select<ctrl::Darwin>> {
+    pub fn darwin() -> InstructionSelect<Aarch64Select<DarwinArm64>> {
         InstructionSelect::with_abi()
     }
 }
 
-impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
+impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
     fn with_abi() -> Self {
         let x = IselExp::read();
         let mut rules = RuleTable::new();
@@ -89,7 +89,7 @@ impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
     }
 }
 
-impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
+impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
     fn vector_bits() -> u32 {
         <isel::Aarch64 as crate::behaviors::IselTarget>::VECTOR_BITS
     }
@@ -213,9 +213,9 @@ fn join_vectors(ssa: &mut SsaCfg<'_>, root: OpId) {
     }
 }
 
-/// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
+/// 入口块参数按调用约定（[`ctrl::Conv::assign`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；`i128` 的高半添一个参数；放在栈上的从进入时的 `sp` 起读出，参数删掉。`attrs`：函数的 `arg_attrs`
-fn entry_args<A: ctrl::Abi>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<&mlircontext::Attribute<'_>>) -> Result<(), PassError> {
+fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<&mlircontext::Attribute<'_>>) -> Result<(), PassError> {
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
@@ -225,7 +225,7 @@ fn entry_args<A: ctrl::Abi>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontex
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
         }
     }
-    let locs = ctrl::assign_args(&classes, &ctrl::Conv::<A>::of_attrs(attrs, args.len()));
+    let locs = ctrl::Conv::<A>::of_attrs(attrs, args.len()).assign(&classes);
     let first = b.ssa.block(entry).first_op();
     let at = move || match first {
         Some(o) => At::Before(o),
@@ -240,7 +240,7 @@ fn entry_args<A: ctrl::Abi>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontex
         let mut copies = Vec::with_capacity(ls.len());
         for (p, (&c, &l)) in cs.iter().zip(ls).enumerate() {
             let v = match l {
-                ctrl::ArgLoc::X(n) | ctrl::ArgLoc::F(n) => {
+                AbiLoc::Gpr(n) | AbiLoc::Fpr(n) => {
                     let phys = ctrl::reg(c, n);
                     // 第一部分用原参数，其余的添新参数
                     let x = if p == 0 {
@@ -261,7 +261,7 @@ fn entry_args<A: ctrl::Abi>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontex
                     copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
                     v
                 }
-                ctrl::ArgLoc::Stack(off) => {
+                AbiLoc::Stack(off) => {
                     if p == 0 {
                         gone.push(i);
                     }

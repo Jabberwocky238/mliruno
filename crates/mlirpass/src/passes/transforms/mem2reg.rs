@@ -497,7 +497,7 @@ impl Mem2Reg {
         // 产物逐字节相同。有子 region 时不剪（finalize_region 要用各块出口处的值 `at_end`）
         let keep: Option<Vec<bool>> = plan.nested.is_empty().then(|| {
             let mut keep = vec![false; n];
-            let mut mark = |mut i: usize, keep: &mut Vec<bool>| {
+            let mark = |mut i: usize, keep: &mut Vec<bool>| {
                 while !keep[i] {
                     keep[i] = true;
                     match cfg.idom[i] {

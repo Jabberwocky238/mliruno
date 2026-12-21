@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{IntoStatic, MemRefType, Op, OpId, ShapedType, ValueId};
+use mlircontext::{MemRefType, Op, OpId, ShapedType, ValueId};
 use mlirformat::dialects::{amdgpu, memref, nvgpu};
 
 use super::alias::{AliasOf, Folded};

@@ -5,7 +5,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, OpId, Ty, Type, ValueId};
+use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{linalg, tensor};
 use mlirformat::{Exec, SsaCfg};
 

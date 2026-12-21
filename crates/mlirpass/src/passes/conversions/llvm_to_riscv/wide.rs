@@ -17,7 +17,7 @@ use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::llvm::ICmpPredicate;
 
 use super::super::Cast;
-use super::abi::Conv;
+use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
 use crate::Rewriter;
@@ -268,7 +268,7 @@ pub(in super::super) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, l
 
 
 /// 调运行库函数 `name`（实参 `args`，结果各部分 `rets`）替换 `op`：结果一个的直接替换，两个的合成一对
-fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
+fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -279,7 +279,7 @@ fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: St
 }
 
 /// 除法、取余：调 `__{div,udiv,mod,umod}{di,ti}3`
-pub(in super::super) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, base: &str, a: ValueId, b: ValueId) -> bool {
+pub(in super::super) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, base: &str, a: ValueId, b: ValueId) -> bool {
     let xlen = X::BITS;
     if !is_wide::<X>(rw, op) {
         return false;
@@ -394,7 +394,7 @@ fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
 }
 
 /// 整数（两倍 XLEN 宽）转浮点：`__float{,un}{di,ti}{sf,df}`
-pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     if wide::<X>(rw.ssa().value(arg).ty()).is_none() {
         return false;
     }
@@ -404,7 +404,7 @@ pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
 }
 
 /// 浮点转整数（两倍 XLEN 宽，向零舍入）：`__fix{,uns}{sf,df}{di,ti}`
-pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let xlen = X::BITS;
     if wide::<X>(res).is_none() {
         return false;

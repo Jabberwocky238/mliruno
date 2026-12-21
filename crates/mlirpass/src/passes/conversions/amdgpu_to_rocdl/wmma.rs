@@ -1,6 +1,5 @@
 //! 点积与 WMMA：`amdgpu.dot` → `rocdl.*dot*`，`amdgpu.wmma` → `rocdl.wmma.*`（RDNA3 / RDNA4）
 
-use crate::consts::IrBuild;
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 

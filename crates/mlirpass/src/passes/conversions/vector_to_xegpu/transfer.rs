@@ -1,6 +1,5 @@
 //! `vector.transfer_read` / `transfer_write` → xegpu（MLIR `TransferReadLowering` / `TransferWriteLowering`）
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

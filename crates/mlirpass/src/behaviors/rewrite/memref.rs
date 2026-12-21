@@ -14,7 +14,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, IntoStatic, MemRefType, OpId, Type, ValueId};
+use mlircontext::{Dim, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, memref};
 use mlirformat::{At, SsaCfg};
 

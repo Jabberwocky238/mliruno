@@ -19,7 +19,7 @@
 //!
 //! 不支持：脚本表达式引用输入文件里的符号。
 
-use crate::{ElfArch, LinkArch};
+use crate::LinkArch;
 use std::collections::{HashMap, HashSet};
 
 use super::super::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Region, Script, glob};

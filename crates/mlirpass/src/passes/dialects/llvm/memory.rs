@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
@@ -826,7 +826,6 @@ impl<'a> Rule<'a> for LoadFromCopy {
             src
         } else {
             let res_id = rw.ssa().value(src).ty_id();
-            let res = mlircontext::IntoStatic::into_static(rw.ssa().value(src).ty().clone());
             rw.create_value(
                 &llvm::GEPOp {
                     base: src,

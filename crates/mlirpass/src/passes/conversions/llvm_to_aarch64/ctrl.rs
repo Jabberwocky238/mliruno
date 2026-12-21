@@ -10,7 +10,7 @@
 //!   高位不定（与 RISC-V 不同），收到时按值的约定扩展。`i128` 占一对从偶数编号起的 `x`；带 `llvm.sret` 的首个实参
 //!   （放结果的地址）在 `x8`。放进物理寄存器的拷贝作
 //!   调用 / 返回指令的隐式读，返回值寄存器作调用的隐式写（同 LLVM MIR）。聚合不做（规则不匹配）。
-//! - Apple arm64（[`Darwin`]）与 AAPCS64 的不同：栈上的实参按自身大小对齐、紧挨着放（不是每个 8 字节）；
+//! - Apple arm64（[`DarwinArm64`]）与 AAPCS64 的不同：栈上的实参按自身大小对齐、紧挨着放（不是每个 8 字节）；
 //!   变参一律放栈上（每个 8 字节，`i128` 16 字节）；带 `llvm.zeroext` 的窄整数实参 / 返回值由调用方 / 被调方零扩展
 //!   到 32 位（`signext` 的本来就按约定符号扩展了）。`x18` 保留不分配两边都一样（见寄存器分配）。
 
@@ -18,8 +18,8 @@ use crate::behaviors::IselExp;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
-use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
+use mlircontext::{ABI, AbiCall, AbiClass, AbiLoc, Attribute, OpId, ValueId};
+use mlirformat::dialects::aarch64::{self, Aapcs64, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::Isel as _;
@@ -28,12 +28,8 @@ use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
-/// 参数 / 返回值寄存器的个数（`x0`–`x7`、`v0`–`v7`）
-const ARG_REGS: u8 = 8;
 /// 返回地址寄存器
 const LR: u8 = 30;
-/// 放结果的地址（间接返回）的寄存器
-const SRET_REG: u8 = 8;
 
 /// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个带属性 `name`
 pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
@@ -41,65 +37,32 @@ pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> b
     matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
 }
 
-/// aarch64 的调用约定变体：差异方法由具体类型实现（AAPCS64 [`Aapcs64`] / Apple arm64 [`Darwin`]，不同处见本文件开头）
-pub(super) trait Abi: Clone + Default + 'static {
-    /// 第 `i` 个实参算变参、单独排（全放栈上）；`fixed`：变参调用的固定参数个数
-    fn variadic(fixed: Option<usize>, i: usize) -> bool;
-    /// 不是向量的实参（类 `c`）放在栈上时占的字节数；`variadic`：它是变参
-    fn stack_slot(c: Class, variadic: bool) -> i64;
-    /// 返回值的窄整数由被调方扩展到 32 位：（`zeroext`，`signext`），按 `op`（`llvm.return`）所在函数的 `res_attrs`
-    fn ret_ext(rw: &Rewriter<'_, '_>, op: OpId) -> (bool, bool);
-    /// 实参（`xs[i]` 各部分，类 `classes[i]`）就位前由调用方做的扩展
-    fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<Self>);
+/// 返回值的窄整数由被调方扩展到 32 位（[`ABI::EXTENDS_NARROW`] 的约定）：（`zeroext`，`signext`），按 `op`（`llvm.return`）所在
+/// 函数的 `res_attrs`
+fn ret_ext<A: ABI>(rw: &Rewriter<'_, '_>, op: OpId) -> (bool, bool) {
+    if !A::EXTENDS_NARROW {
+        return (false, false);
+    }
+    let f = rw.ssa().op(op).parent_op();
+    let attrs = f.and_then(|f| rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).and_then(|f| f.res_attrs);
+    (has_attr(attrs.as_ref(), 0, "llvm.zeroext"), has_attr(attrs.as_ref(), 0, "llvm.signext"))
 }
 
-/// AAPCS64（Linux 等）：栈上实参每个占 8 字节，变参与固定参数一样排，窄整数的高位由使用方扩展
-#[derive(Clone, Default)]
-pub struct Aapcs64;
-
-impl Abi for Aapcs64 {
-    fn variadic(_: Option<usize>, _: usize) -> bool {
-        false
+/// 实参（`xs[i]` 各部分，类 `classes[i]`）就位前由调用方做的扩展：[`ABI::EXTENDS_NARROW`] 的约定下带 `llvm.zeroext` /
+/// `llvm.signext` 的窄整数扩展到 32 位
+fn extend_args<A: ABI>(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>) {
+    if !A::EXTENDS_NARROW {
+        return;
     }
-
-    fn stack_slot(_: Class, _: bool) -> i64 {
-        8
+    for (i, (x, cs)) in xs.iter_mut().zip(classes).enumerate() {
+        let at = |v: &[bool]| v.get(i).copied().unwrap_or(false);
+        x[0] = ext32(e, x[0], &cs[..], at(&conv.zext), at(&conv.sext));
     }
-
-    fn ret_ext(_: &Rewriter<'_, '_>, _: OpId) -> (bool, bool) {
-        (false, false)
-    }
-
-    fn extend_args(_: &mut Emit<'_, '_, '_>, _: &mut [Vec<ValueId>], _: &[Vec<Class>], _: &Conv<Self>) {}
 }
 
-/// Apple arm64（macOS / iOS）
-#[derive(Clone, Default)]
-pub struct Darwin;
-
-impl Abi for Darwin {
-    fn variadic(fixed: Option<usize>, i: usize) -> bool {
-        fixed.is_some_and(|n| i >= n)
-    }
-
-    fn stack_slot(c: Class, variadic: bool) -> i64 {
-        if variadic { 8 } else { stack_size(c) }
-    }
-
-    // 带 `llvm.zeroext` / `llvm.signext` 的窄整数返回值由被调方扩展到 32 位
-    fn ret_ext(rw: &Rewriter<'_, '_>, op: OpId) -> (bool, bool) {
-        let f = rw.ssa().op(op).parent_op();
-        let attrs = f.and_then(|f| rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).and_then(|f| f.res_attrs);
-        (has_attr(attrs.as_ref(), 0, "llvm.zeroext"), has_attr(attrs.as_ref(), 0, "llvm.signext"))
-    }
-
-    // 带 `llvm.zeroext` / `llvm.signext` 的窄整数扩展到 32 位
-    fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<Self>) {
-        for (i, (x, cs)) in xs.iter_mut().zip(classes).enumerate() {
-            let at = |v: &[bool]| v.get(i).copied().unwrap_or(false);
-            x[0] = ext32(e, x[0], &cs[..], at(&conv.zext), at(&conv.sext));
-        }
-    }
+/// 各值的各部分换成调用约定的分类
+fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
+    vals.iter().map(|cs| cs.iter().map(|&c| c.abi()).collect()).collect()
 }
 
 /// 一次调用（或一个函数的入口）用的调用约定
@@ -117,7 +80,7 @@ pub(super) struct Conv<A> {
     pub(super) sext: Vec<bool>,
 }
 
-impl<A: Abi> Conv<A> {
+impl<A: ABI> Conv<A> {
     /// 按参数属性 `attrs`（`arg_attrs`，`n` 个实参）定 `sret` / `zext`
     pub(super) fn of_attrs(attrs: Option<&Attribute<'_>>, n: usize) -> Self {
         Self {
@@ -129,82 +92,10 @@ impl<A: Abi> Conv<A> {
         }
     }
 
-    /// 第 `i` 个实参是变参（Apple arm64 才区别对待）
-    fn variadic(&self, i: usize) -> bool {
-        A::variadic(self.fixed, i)
+    /// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置（[`ABI::args`]）
+    pub(super) fn assign(&self, vals: &[Vec<Class>]) -> Vec<Vec<AbiLoc>> {
+        A::default().args(&abi_classes(vals), AbiCall { fixed: self.fixed, sret: self.sret }).expect("aarch64 的实参总放得下").locs
     }
-}
-
-/// 值在栈上占的字节数（Apple arm64 按它对齐、紧挨着放）
-fn stack_size(c: Class) -> i64 {
-    match c {
-        Class::X(w) => i64::from(w.div_ceil(8).next_power_of_two().min(8)),
-        Class::F32 => 4,
-        Class::F64 => 8,
-        Class::V { .. } => 16,
-    }
-}
-
-/// 一个实参放在哪（AAPCS64）
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum ArgLoc {
-    /// 整数寄存器 `x<n>`
-    X(u8),
-    /// 浮点寄存器 `v<n>`
-    F(u8),
-    /// 栈上：调用时 `sp` 起的字节偏移（每个 8 字节）
-    Stack(i64),
-}
-
-/// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置：整数依次 `x0`–`x7`，浮点依次 `v0`–`v7`，
-/// 用完的按次序放栈上（每个 8 字节）。`i128` 占一对从偶数编号起的 `x`（放不下时整个上栈，按 16 字节对齐），同 AAPCS64。
-/// `conv.sret`：第一个实参是放结果的地址，在 `x8`；Apple arm64 的不同见 [`Conv`]
-pub(super) fn assign_args<A: Abi>(vals: &[Vec<Class>], conv: &Conv<A>) -> Vec<Vec<ArgLoc>> {
-    let (mut xi, mut fi, mut stack) = (0u8, 0u8, 0i64);
-    let mut out = Vec::with_capacity(vals.len());
-    for (i, cs) in vals.iter().enumerate() {
-        if conv.sret && i == 0 {
-            out.push(alloc::vec![ArgLoc::X(SRET_REG)]);
-            continue;
-        }
-        let variadic = conv.variadic(i);
-        let ls = match cs[..] {
-            [Class::X(_), Class::X(_)] => {
-                let n = xi.next_multiple_of(2);
-                if !variadic && n + 2 <= ARG_REGS {
-                    xi = n + 2;
-                    alloc::vec![ArgLoc::X(n), ArgLoc::X(n + 1)]
-                } else {
-                    if !variadic {
-                        xi = ARG_REGS;
-                    }
-                    stack = (stack + 15) / 16 * 16 + 16;
-                    alloc::vec![ArgLoc::Stack(stack - 16), ArgLoc::Stack(stack - 8)]
-                }
-            }
-            _ => cs
-                .iter()
-                .map(|&c| match c {
-                    Class::X(_) if !variadic && xi < ARG_REGS => {
-                        xi += 1;
-                        ArgLoc::X(xi - 1)
-                    }
-                    Class::F32 | Class::F64 | Class::V { .. } if !variadic && fi < ARG_REGS => {
-                        fi += 1;
-                        ArgLoc::F(fi - 1)
-                    }
-                    _ => {
-                        // 向量（AAPCS64 的短向量）总占 16 字节、16 字节对齐
-                        let size = if c.is_vec() { 16 } else { A::stack_slot(c, variadic) };
-                        stack = (stack + size - 1) / size * size + size;
-                        ArgLoc::Stack(stack - size)
-                    }
-                })
-                .collect(),
-        };
-        out.push(ls);
-    }
-    out
 }
 
 /// 类 `c` 的物理寄存器 `n`
@@ -231,22 +122,14 @@ fn struct_parts(t: &mlircontext::Type<'_>) -> Option<Vec<Vec<Class>>> {
         .collect()
 }
 
-/// 返回值 / 结果寄存器：整数依次 `x0`–`x7`，浮点依次 `v0`–`v7`（同 LLVM 对一等聚合返回值的做法）
-fn ret_regs(cs: &[Class]) -> Option<Vec<DataReg>> {
-    let (mut xi, mut fi) = (0u8, 0u8);
-    cs.iter()
-        .map(|&c| match c {
-            Class::X(_) if xi < ARG_REGS => {
-                xi += 1;
-                Some(reg(c, xi - 1))
-            }
-            Class::F32 | Class::F64 | Class::V { .. } if fi < ARG_REGS => {
-                fi += 1;
-                Some(reg(c, fi - 1))
-            }
-            _ => None,
-        })
-        .collect()
+/// 返回值 / 结果寄存器（[`ABI::rets`]）
+fn ret_regs<A: ABI>(cs: &[Class]) -> Option<Vec<DataReg>> {
+    let vals: Vec<Vec<AbiClass>> = cs.iter().map(|&c| alloc::vec![c.abi()]).collect();
+    let locs = A::default().rets(&vals)?;
+    Some(cs.iter().zip(locs).map(|(&c, l)| match l[..] {
+        [AbiLoc::Gpr(n) | AbiLoc::Fpr(n)] => reg(c, n),
+        _ => unreachable!("aarch64 的返回值只放寄存器"),
+    }).collect())
 }
 
 /// 把值 `x` 拷到物理寄存器 `r`
@@ -260,11 +143,11 @@ fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
 /// llvm.return：返回值拷到 `x0` / `v0`（两个标量的结构体按字段），`ret`（隐式读返回值）
 struct Return<A>(core::marker::PhantomData<fn() -> A>, IselExp);
 
-impl<'a, A: Abi> Rule<'a> for Return<A> {
+impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (zext, sext) = A::ret_ext(rw, op);
+        let (zext, sext) = ret_ext::<A>(rw, op);
         let mut e = Emit::new(rw, op, self.1);
         let mut implicit = Vec::new();
         match r.arg[..] {
@@ -279,7 +162,7 @@ impl<'a, A: Abi> Rule<'a> for Return<A> {
                         (groups.concat(), fields)
                     }
                 };
-                let Some(regs) = ret_regs(&cs) else { return false };
+                let Some(regs) = ret_regs::<A>(&cs) else { return false };
                 let mut xs = Vec::with_capacity(cs.len());
                 for f in fields {
                     let Some(p) = e.parts(f) else { return false };
@@ -305,8 +188,8 @@ impl<'a, A: Abi> Rule<'a> for Return<A> {
 /// llvm.call：实参拷到参数寄存器（多的存到栈上），`bl sym` / `blr rs`，返回值从 `x0` / `v0` 拷出
 /// 按 AAPCS64 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`bl` / `blr`，
 /// 返回值（类 `rets`）拷回虚拟寄存器。实参类型不认识时为 `None`（什么也没生成）
-pub(super) fn emit_call<A: Abi>(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], conv: &Conv<A>, rets: &[Class]) -> Option<Vec<ValueId>> {
-    ret_regs(rets)?;
+pub(super) fn emit_call<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], conv: &Conv<A>, rets: &[Class]) -> Option<Vec<ValueId>> {
+    ret_regs::<A>(rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
         classes.push(Class::parts(e.rw.ssa().value(v).ty())?);
@@ -320,8 +203,8 @@ pub(super) fn emit_call<A: Abi>(e: &mut Emit<'_, '_, '_>, target: Result<String,
 }
 
 /// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
-pub(super) fn emit_call_regs<A: Abi>(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>, rets: &[Class]) -> Option<Vec<ValueId>> {
-    let implicit_defs = ret_regs(rets)?;
+pub(super) fn emit_call_regs<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>, rets: &[Class]) -> Option<Vec<ValueId>> {
+    let implicit_defs = ret_regs::<A>(rets)?;
     let implicit_uses = call_args(e, xs, classes, conv);
     let call = match callee {
         Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name: name.into(), addend: 0 }), implicit_uses, implicit_defs }),
@@ -331,20 +214,20 @@ pub(super) fn emit_call_regs<A: Abi>(e: &mut Emit<'_, '_, '_>, callee: Result<St
 }
 
 /// 实参就位（栈上的先存，再拷进参数寄存器，拷贝紧挨着调用）；返回调用的隐式读
-fn call_args<A: Abi>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>) -> Vec<ValueId> {
-    let locs = assign_args(classes, conv);
+fn call_args<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>) -> Vec<ValueId> {
+    let locs = conv.assign(classes);
     let mut xs: Vec<Vec<ValueId>> = xs.to_vec();
-    A::extend_args(e, &mut xs, classes, conv);
+    extend_args(e, &mut xs, classes, conv);
     let xs: Vec<ValueId> = xs.concat();
     let classes: Vec<Class> = classes.concat();
-    let locs: Vec<ArgLoc> = locs.concat();
+    let locs: Vec<AbiLoc> = locs.concat();
     // 栈上的实参先存（`add sp, sp, #0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
     // 再拷进参数寄存器（拷贝紧挨着调用）
     let mut regs = Vec::with_capacity(xs.len());
     let mut cur_sp = None;
     for ((&x, &c), &l) in xs.iter().zip(&classes).zip(&locs) {
         match l {
-            ArgLoc::Stack(off) => {
+            AbiLoc::Stack(off) => {
                 let sp = match cur_sp {
                     Some(sp) => sp,
                     None => {
@@ -364,8 +247,8 @@ fn call_args<A: Abi>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], classes: &[V
                     Class::F32 | Class::F64 | Class::V { .. } => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp_reg().expect("浮点")), rn, offset, unscaled }),
                 };
             }
-            ArgLoc::X(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),
-            ArgLoc::F(n) => regs.push((x, reg(c, n))),
+            AbiLoc::Gpr(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),
+            AbiLoc::Fpr(n) => regs.push((x, reg(c, n))),
         }
     }
     regs.into_iter().map(|(x, r)| copy_to(e, x, r)).collect()
@@ -408,7 +291,7 @@ struct CallShape<A> {
     is_struct: bool,
 }
 
-impl<A: Abi> CallShape<A> {
+impl<A: ABI + 'static> CallShape<A> {
     /// 结果：一个标量 / `i128`，或这些组成的结构体（只被 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
     #[allow(clippy::too_many_arguments)]
     fn of(
@@ -493,7 +376,7 @@ impl<A: Abi> CallShape<A> {
     }
 }
 
-impl<'a, A: Abi> Rule<'a> for Call<A> {
+impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -514,7 +397,7 @@ impl<'a, A: Abi> Rule<'a> for Call<A> {
 /// 选择子，落地块开头的 `llvm.landingpad` 也在这里转换（见 [`landing_pad`]）
 struct Invoke<A>(core::marker::PhantomData<fn() -> A>, IselExp);
 
-impl<'a, A: Abi> Rule<'a> for Invoke<A> {
+impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
     type Root = llvm::InvokeOp;
 
     fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -524,7 +407,7 @@ impl<'a, A: Abi> Rule<'a> for Invoke<A> {
         let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let rets = shape.rets();
-        let Some(mut implicit_defs) = ret_regs(&rets) else { return false };
+        let Some(mut implicit_defs) = ret_regs::<A>(&rets) else { return false };
         // x0 / x1 不是返回值时也作隐式写（排在返回值之后），落地块从这里取
         for n in [0, 1] {
             let x = DataReg::Gpr(Gpr::x(n));
@@ -655,8 +538,8 @@ impl<'a> Rule<'a> for Trap {
     }
 }
 
-/// 登记本文件的规则，按调用约定 `A`（见 [`Abi`]）
-pub(super) fn register<A: Abi>(t: &mut RuleTable, x: IselExp) {
+/// 登记本文件的规则，按调用约定 `A`（见 [`ABI`]）
+pub(super) fn register<A: ABI + 'static>(t: &mut RuleTable, x: IselExp) {
     crate::behaviors::register_ctrl(t, super::isel::Aarch64 { x });
     t.add(Return::<A>(core::marker::PhantomData, x)).add(Call::<A>(core::marker::PhantomData, x)).add(Invoke::<A>(core::marker::PhantomData, x)).add(Resume { x }).add(Unreachable).add(Trap);
 }

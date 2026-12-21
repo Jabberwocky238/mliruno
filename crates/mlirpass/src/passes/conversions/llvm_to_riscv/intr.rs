@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use mlircontext::Attribute;
 
 use super::super::Cast;
-use super::abi::Conv;
+use mlirformat::dialects::riscv::RiscvPsabi;
 use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
 use crate::{Rewriter, Rule, RuleTable};
@@ -555,7 +555,7 @@ impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
 }
 
 /// 调 C 库的 `name(dst, x, len)`（`len` 为 `None` 时用常量 `fixed`）；结果不要
-fn libc<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: &str, dst: ValueId, x: ValueId, len: Result<ValueId, &Attribute<'_>>) -> bool {
+fn libc<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: &str, dst: ValueId, x: ValueId, len: Result<ValueId, &Attribute<'_>>) -> bool {
     let len = {
         let mut e = Emit::<X>::new(rw, op);
         match len {
@@ -586,7 +586,7 @@ fn rw_ty<'r>(rw: &'r Rewriter<'_, '_>, v: ValueId) -> &'r Type<'r> {
 
 /// llvm.intr.memset
 struct Memset<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Memset<X> {
@@ -599,7 +599,7 @@ impl<'a, X: RvXlen> Rule<'a> for Memset<X> {
 
 /// llvm.intr.memset.inline
 struct MemsetInline<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for MemsetInline<X> {
@@ -612,7 +612,7 @@ impl<'a, X: RvXlen> Rule<'a> for MemsetInline<X> {
 
 /// llvm.intr.memcpy
 struct Memcpy<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Memcpy<X> {
@@ -625,7 +625,7 @@ impl<'a, X: RvXlen> Rule<'a> for Memcpy<X> {
 
 /// llvm.intr.memcpy.inline
 struct MemcpyInline<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for MemcpyInline<X> {
@@ -638,7 +638,7 @@ impl<'a, X: RvXlen> Rule<'a> for MemcpyInline<X> {
 
 /// llvm.intr.memmove
 struct Memmove<X> {
-    cc: Conv<X>,
+    cc: RiscvPsabi<X>,
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Memmove<X> {
@@ -790,7 +790,7 @@ impl<'a, X: RvXlen> Rule<'a> for USubSat<X> {
 }
 
 /// 登记本文件的规则
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
     t.add(LifetimeStart).add(LifetimeEnd).add(Freeze::<X> { _x: core::marker::PhantomData }).add(Abs::<X> { _x: core::marker::PhantomData }).add(CtPop::<X> { _x: core::marker::PhantomData }).add(Ctlz::<X> { _x: core::marker::PhantomData }).add(Cttz::<X> { _x: core::marker::PhantomData }).add(Bswap::<X> { _x: core::marker::PhantomData }).add(BitReverse::<X> { _x: core::marker::PhantomData }).add(PtrMask::<X> { _x: core::marker::PhantomData });
     t.add(Fshl::<X> { _x: core::marker::PhantomData }).add(Fshr::<X> { _x: core::marker::PhantomData }).add(FAbs::<X> { _x: core::marker::PhantomData }).add(CopySign::<X> { _x: core::marker::PhantomData }).add(FMulAdd::<X> { _x: core::marker::PhantomData }).add(Fma::<X> { _x: core::marker::PhantomData }).add(IsFpClass::<X> { _x: core::marker::PhantomData });

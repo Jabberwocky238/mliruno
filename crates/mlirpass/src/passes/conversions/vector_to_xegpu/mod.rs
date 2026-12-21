@@ -14,7 +14,6 @@ mod contract;
 mod slm;
 mod transfer;
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, MemRefType, OpId, Ty, Type, ValueId};

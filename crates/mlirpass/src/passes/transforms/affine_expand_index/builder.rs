@@ -65,14 +65,12 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
     /// `arith.muli lhs, rhs overflow<flags>`，类型同 `lhs`
     pub(super) fn mul(&mut self, lhs: ValueId, rhs: ValueId, flags: &str) -> ValueId {
         let result_id = self.rw.ssa().value(lhs).ty_id();
-        let result = self.rw.ssa().value(lhs).ty().owned();
         self.put(&arith::MulI { lhs, rhs, overflow_flags: Self::flags(flags), result: result_id, ..Default::default() })
     }
 
     /// `arith.addi lhs, rhs overflow<nsw>`
     pub(super) fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result_id = self.rw.ssa().value(lhs).ty_id();
-        let result = self.rw.ssa().value(lhs).ty().owned();
         self.put(&arith::AddI { lhs, rhs, overflow_flags: Self::flags("nsw"), result: result_id, ..Default::default() })
     }
 

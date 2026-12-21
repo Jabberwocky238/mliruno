@@ -139,7 +139,6 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Type<'s
 /// 新建 `arith.select`
 fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: ValueId, false_value: ValueId, before: OpId) -> ValueId {
     let result_id = rw.ssa().value(true_value).ty_id();
-    let result = rw.ssa().value(true_value).ty().clone().into_static();
     let s = rw.create(
         &arith::Select {
             condition,

@@ -10,11 +10,10 @@
 //! - 结果：只给一个满足同样条件的 `vector.transfer_write` 用时直接 `tile_store` 到它的目标并删掉它；否则存进新缓冲
 //!   再 `vector.transfer_read` 出来。
 
-use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, IntoStatic, OpId, ShapedKind, Str, Ty, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, IntoStatic, OpId, ShapedKind, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
 use mlirformat::{Exec, SsaCfg};
 

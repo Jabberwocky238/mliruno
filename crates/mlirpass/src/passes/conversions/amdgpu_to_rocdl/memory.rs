@@ -1,7 +1,6 @@
 //! 访存：`amdgpu.transpose_load`、`global_transpose_load`、`gather_to_lds`
 
 
-use crate::consts::IrBuild;
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, rocdl};
 

@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Op, Operation, OperationState, Signedness, Str, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, Op, Operation, OperationState, Signedness, Type, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 

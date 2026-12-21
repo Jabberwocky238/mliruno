@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Str};
+use mlircontext::Attribute;
 
 use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropValue};
 use mlircontext::Slot;

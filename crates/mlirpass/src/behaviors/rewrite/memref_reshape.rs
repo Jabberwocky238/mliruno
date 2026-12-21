@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, IntoStatic, MemRefType, OpId, Type, ValueId};
+use mlircontext::{Dim, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::memref;
 
 use super::super::bufferize::ViewTypes;

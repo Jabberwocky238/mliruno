@@ -7,7 +7,7 @@
 //! 与源方言无关的部分（[`int_op`]、[`compare`]、[`select`] …）也给 `arith_to_riscv` 用（arith / index 的二元运算已走公共 Select）。
 
 use crate::passes::RvXlen;
-use mlircontext::{IntoStatic, OpId, ValueId};
+use mlircontext::{OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv;
@@ -16,22 +16,14 @@ use super::super::Cast;
 use super::emit::{Class, Emit, fits12};
 use crate::{Rewriter, Rule, RuleTable};
 
-/// 二元整数运算
+/// 二元整数运算（其余的走公共 Select）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum Bin {
     Add,
     Sub,
-    Mul,
-    And,
-    Or,
-    Xor,
-    Shl,
-    LShr,
-    AShr,
     SDiv,
     UDiv,
     SRem,
-    URem,
 }
 
 /// `w` 位（2..=XLEN）整数的运算；`imm`：右边是常量时的值
@@ -41,9 +33,8 @@ pub(in super::super) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w
     let w32 = w == 32 && w < X::BITS;
     // 立即数形式
     if let Some(c) = imm {
-        let shift = u8::try_from(c).ok().filter(|&s| u32::from(s) < w);
-        match (k, shift) {
-            (Bin::Add, _) if fits12(c) => {
+        match k {
+            Bin::Add if fits12(c) => {
                 return if w32 {
                     e.addiw(a, c)
                 } else {
@@ -51,78 +42,31 @@ pub(in super::super) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w
                     if small { e.sext(r, w) } else { r }
                 };
             }
-            (Bin::Sub, _) if fits12(-c) => return int_op(e, Bin::Add, w, a, b, Some(-c)),
-            (Bin::And, _) if fits12(c) => return e.andi(a, c),
-            (Bin::Or, _) if fits12(c) => return e.v(&riscv::Ori { rs1: a, imm: riscv::Lo12::Imm(c), ..Default::default() }),
-            (Bin::Xor, _) if fits12(c) => return e.xori(a, c),
-            (Bin::Shl, Some(s)) => {
-                return if w32 {
-                    e.v(&riscv::Slliw { rs1: a, shamt: mlirformat::UImm(u32::from(s)), ..Default::default() })
-                } else {
-                    let r = e.slli(a, s);
-                    if small { e.sext(r, w) } else { r }
-                };
-            }
-            (Bin::LShr, Some(0) | None) | (Bin::AShr, Some(0)) | (Bin::Shl, None) => {}
-            (Bin::LShr, Some(s)) => {
-                return if w32 {
-                    e.v(&riscv::Srliw { rs1: a, shamt: mlirformat::UImm(u32::from(s)), ..Default::default() })
-                } else if small {
-                    let z = e.zext(a, w);
-                    e.srli(z, s)
-                } else {
-                    e.srli(a, s)
-                };
-            }
-            (Bin::AShr, Some(s)) => return if w32 { e.v(&riscv::Sraiw { rs1: a, shamt: mlirformat::UImm(u32::from(s)), ..Default::default() }) } else { e.srai(a, s) },
+            Bin::Sub if fits12(-c) => return int_op(e, Bin::Add, w, a, b, Some(-c)),
             _ => {}
         }
     }
     let (rs1, rs2) = (a, b);
-    match k {
-        Bin::And => return e.and(a, b),
-        Bin::Or => return e.or(a, b),
-        Bin::Xor => return e.xor(a, b),
-        _ => {}
-    }
     if w32 {
         return match k {
             Bin::Add => e.v(&riscv::Addw { rs1, rs2, ..Default::default() }),
             Bin::Sub => e.v(&riscv::Subw { rs1, rs2, ..Default::default() }),
-            Bin::Mul => e.v(&riscv::Mulw { rs1, rs2, ..Default::default() }),
-            Bin::Shl => e.v(&riscv::Sllw { rs1, rs2, ..Default::default() }),
-            Bin::LShr => e.v(&riscv::Srlw { rs1, rs2, ..Default::default() }),
-            Bin::AShr => e.v(&riscv::Sraw { rs1, rs2, ..Default::default() }),
             Bin::SDiv => e.v(&riscv::Divw { rs1, rs2, ..Default::default() }),
             Bin::UDiv => e.v(&riscv::Divuw { rs1, rs2, ..Default::default() }),
             Bin::SRem => e.v(&riscv::Remw { rs1, rs2, ..Default::default() }),
-            Bin::URem => e.v(&riscv::Remuw { rs1, rs2, ..Default::default() }),
-            Bin::And | Bin::Or | Bin::Xor => unreachable!("上面已返回"),
         };
     }
-    // 无符号的除法与右移要先零扩展
-    let (rs1, rs2) = if small && matches!(k, Bin::UDiv | Bin::URem) {
-        (e.zext(a, w), e.zext(b, w))
-    } else if small && k == Bin::LShr {
-        (e.zext(a, w), b)
-    } else {
-        (a, b)
-    };
+    // 无符号的除法要先零扩展
+    let (rs1, rs2) = if small && k == Bin::UDiv { (e.zext(a, w), e.zext(b, w)) } else { (a, b) };
     let r = match k {
         Bin::Add => e.add(rs1, rs2),
         Bin::Sub => e.sub(rs1, rs2),
-        Bin::Mul => e.mul(rs1, rs2),
-        Bin::Shl => e.v(&riscv::Sll { rs1, rs2, ..Default::default() }),
-        Bin::LShr => e.v(&riscv::Srl { rs1, rs2, ..Default::default() }),
-        Bin::AShr => e.v(&riscv::Sra { rs1, rs2, ..Default::default() }),
         Bin::SDiv => e.v(&riscv::Div { rs1, rs2, ..Default::default() }),
         Bin::UDiv => e.v(&riscv::Divu { rs1, rs2, ..Default::default() }),
         Bin::SRem => e.v(&riscv::Rem { rs1, rs2, ..Default::default() }),
-        Bin::URem => e.v(&riscv::Remu { rs1, rs2, ..Default::default() }),
-        Bin::And | Bin::Or | Bin::Xor => unreachable!("上面已返回"),
     };
-    // 回绕的运算补符号扩展（有符号的除法、余数与算术右移不会越出 w 位）
-    if small && !matches!(k, Bin::SDiv | Bin::SRem | Bin::AShr) { e.sext(r, w) } else { r }
+    // 回绕的运算补符号扩展（有符号的除法与余数不会越出 w 位）
+    if small && !matches!(k, Bin::SDiv | Bin::SRem) { e.sext(r, w) } else { r }
 }
 
 // ---- 比较 ----

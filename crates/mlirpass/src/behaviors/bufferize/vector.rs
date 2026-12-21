@@ -5,7 +5,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, Ty, Type, ValueId, VectorType};
+use mlircontext::{Dim, OpId, ShapedType, Ty, ValueId, VectorType};
 use mlirformat::dialects::{arith, bufferization, vector};
 use mlirformat::Def;
 

@@ -1,7 +1,6 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use crate::Error;
-use crate::Str;
 use alloc::format;
 use alloc::vec::Vec;
 

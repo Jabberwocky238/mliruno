@@ -3,7 +3,6 @@
 //! 不像上游那样每个 op 先拆再拼（`extract_strided_slice` / `insert_strided_slice` 与临时 cast，最后靠折叠消掉），
 //! 这里记下每个值已有的分块（[`State`]），后面的 op 直接取；没有分块的向量才现切。
 
-use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 

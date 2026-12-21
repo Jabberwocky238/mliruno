@@ -2,7 +2,6 @@
 //! `LowerVectorMultiReduction.cpp`）。同上游分三轮贪心改写：先转置把归约维挪到最内（或最外），再摊平成二维，最后按行展开。
 //! 被 `vector.mask` 包着时遮罩跟着转置、摊平、取行。
 
-use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Scalar, ShapedType, Ty, Type, ValueId, VectorType};

@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::ConstQuery;
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Str, Ty, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
 use mlirformat::{At, Mapping, SsaCfg};

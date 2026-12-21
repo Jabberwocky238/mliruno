@@ -1782,7 +1782,6 @@ impl<'a> Rule<'a> for ICmpCanonicalizeConst {
         if rw.ssa().interners().legacy_type(r.res).scalar_int_width() != Some(1) {
             return false;
         }
-        let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width() else { return false };
         let cb = rw.ssa().const_u64(r.rhs);
         // 比较常量的规范化（同 LLVM InstCombine）：hex BytesToHexChars::next 里 `(x + 1) ≤u 0 && zext(x + 1) == 0` 两个比较都是
         // `x == -1`，选指令出 add + cmp + ccmp 三条（LLVM 一条 cmn）
@@ -2417,11 +2416,13 @@ impl<'a> Rule<'a> for Bitcast {
         {
             return to_value(rw, op, b.arg);
         }
-        let digits = match (rw.ssa().interners().legacy_type(r.res), rw.ssa().value(r.arg).ty().scalar_int_width()) {
-            (Type::Float(mlircontext::FloatKind::F64), Some(64)) => 16,
-            (Type::Float(mlircontext::FloatKind::F32), Some(32)) => 8,
-            _ => return false,
-        };
+        // 只折同宽的整数 → f32 / f64
+        if !matches!(
+            (rw.ssa().interners().legacy_type(r.res), rw.ssa().value(r.arg).ty().scalar_int_width()),
+            (Type::Float(mlircontext::FloatKind::F64), Some(64)) | (Type::Float(mlircontext::FloatKind::F32), Some(32))
+        ) {
+            return false;
+        }
         let Some(bits) = rw.ssa().const_u64(r.arg) else { return false };
         let Type::Float(kind) = *rw.ssa().interners().legacy_type(r.res) else { return false };
         let Some(f) = mlircontext::ApFloat::from_bits(kind, bits) else { return false };

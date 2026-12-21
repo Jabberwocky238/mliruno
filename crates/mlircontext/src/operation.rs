@@ -183,9 +183,6 @@ impl<'a> Operation<'a> {
         self.prop(itn, name).or_else(|| self.attr(itn, name))
     }
 
-    /// unit 属性的值
-    const UNIT: &'static Attribute<'static> = &Attribute::Unit;
-
     /// 把 `n` 个值按各组个数（[`SlotArity`]）分成区间；多于一个可变组时按 `segments`
     /// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
     /// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。

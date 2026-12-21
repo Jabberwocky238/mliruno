@@ -18,7 +18,7 @@ use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
 use super::super::Cast;
 use super::super::llvm_lower::Ty;
-use super::abi::{Conv, FloatAbi};
+use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};
 use super::float::{cvt_to_fp, cvt_to_int, fbits_value, fcmp_value};
@@ -67,14 +67,14 @@ impl<X: RvXlen> IselTarget for RiscvTarget<X> {
         's: 'r,
         'a: 's,
     {
-        RvIsel { e: Emit::<X>::new(rw, at), conv: Conv::new(self.float), _x: PhantomData }
+        RvIsel { e: Emit::<X>::new(rw, at), conv: RiscvPsabi::new(self.float), _x: PhantomData }
     }
 }
 
 /// 发射器：在被转换的 op 之前生成 riscv 指令；整数原语的形式是类型参数 `W`
 pub(crate) struct RvIsel<'r, 's, 'a, X, W = Full> {
     e: Emit<'r, 's, 'a, X>,
-    conv: Conv<X>,
+    conv: RiscvPsabi<X>,
     _x: PhantomData<fn() -> (X, W)>,
 }
 

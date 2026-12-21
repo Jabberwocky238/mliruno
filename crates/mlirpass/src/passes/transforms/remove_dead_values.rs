@@ -23,7 +23,7 @@
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
 use mlirformat::dialects::{func, ub};
 use mlirformat::{Dialects, Exec, SsaCfg};
 

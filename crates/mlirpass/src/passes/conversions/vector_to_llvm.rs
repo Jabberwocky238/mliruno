@@ -672,7 +672,6 @@ impl<'a> Rule<'a> for ScalableInsert {
         let srcvec = Cast::operand(rw, &self.0, r.value_to_store, op);
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
         let res_id = rw.ssa().value(dstvec).ty_id();
-        let res = rw.ssa().value(dstvec).ty().clone().into_static();
         let pos = match &r.pos {
             Attribute::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Type::int(64)),
             a => a.clone(),

@@ -285,7 +285,6 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 continue;
             }
             let result_id = rw.ssa().value(t).ty_id();
-            let result = rw.ssa().value(t).ty().clone().into_static();
             let s = rw.create(
                 &arith::Select {
                     condition: r.condition,

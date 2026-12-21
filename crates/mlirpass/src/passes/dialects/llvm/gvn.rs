@@ -23,7 +23,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{Access, At, Exec, SsaCfg};
 

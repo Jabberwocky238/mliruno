@@ -1080,7 +1080,6 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             out.push(b.ssa.op(copy).result(0));
         }
         let vt = vector_ty(&Type::int(64), self.vf);
-        let h_res = b.ssa.interners().legacy_ty(&vt);
         let mut vecs = Vec::with_capacity(self.ic as usize);
         for xs in out.chunks(self.vf as usize) {
             // 从全 0 起拼：第 0 道成 `fmov d, x`，不依赖寄存器的旧值
@@ -1915,7 +1914,6 @@ fn red_op(kind: ReduceKind) -> VecOp {
 /// 累加器 `acc` 与 `x` 按道归约一步
 fn red_apply(b: &mut Build<'_, '_>, kind: ReduceKind, acc: ValueId, x: ValueId, at: At) -> ValueId {
     let res_id = b.ssa.value(acc).ty_id();
-    let res = mlircontext::IntoStatic::into_static(b.ssa.value(acc).ty().clone());
     match kind {
         ReduceKind::Add => b.value(&llvm::AddOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
         ReduceKind::Mul => b.value(&llvm::MulOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
