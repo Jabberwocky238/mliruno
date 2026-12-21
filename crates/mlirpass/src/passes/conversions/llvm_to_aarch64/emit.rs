@@ -321,9 +321,20 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
-    ///
-    /// [`ISel::MUL_U32`] 的实现
-    fn umull(&mut self, a: ValueId, b: ValueId) -> ValueId {
+    /// `ubfm x, x, #0, #31`（uxtw）的源；W 型虚拟寄存器的值（写 W 清零高 32 位，如 `ldr w`）就是它自己
+    pub(super) fn u32_src(&self, x: ValueId) -> Option<ValueId> {
+        let v = self.rw.ssa().value(x);
+        if let Some(u) = v.defining::<aarch64::Ubfm>()
+            && u.immr == 0
+            && u.imms == 31
+            && u.rd.num.is_none()
+        {
+            return Some(u.rn);
+        }
+        Gpr::try_from(v.ty()).is_ok_and(|g| !g.wide && g.num.is_none()).then_some(x)
+    }
+
+    pub(super) fn umull(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let ra = self.zero();
         self.v(&aarch64::Umaddl { rn: a, rm: b, ra, rd: GprX::default(), ..Default::default() })
     }
@@ -843,7 +854,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         zero_reg_sub: true,
     };
     const JUMP_TABLE: Option<fn(&mut Self, ValueId, Vec<mlircontext::BlockId>, At)> = Some(Self::br_table);
-    const MUL_U32: Option<fn(&mut Self, ValueId, ValueId) -> ValueId> = Some(Self::umull);
     #[allow(clippy::type_complexity)]
     const CCMP: Option<fn(&mut Self, ValueId, Result<i64, ValueId>, bool, ValueId, u8, u8, bool) -> Option<ValueId>> = Some(Self::ccmp);
     const EQ: u8 = 0;
@@ -1193,19 +1203,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
     type HighBits = AnyExt;
-
-    /// `ubfm x, x, #0, #31`（uxtw）的源；W 型虚拟寄存器的值（写 W 清零高 32 位，如 `ldr w`）就是它自己
-    fn u32_src(&self, x: ValueId) -> Option<ValueId> {
-        let v = self.rw.ssa().value(x);
-        if let Some(u) = v.defining::<aarch64::Ubfm>()
-            && u.immr == 0
-            && u.imms == 31
-            && u.rd.num.is_none()
-        {
-            return Some(u.rn);
-        }
-        Gpr::try_from(v.ty()).is_ok_and(|g| !g.wide && g.num.is_none()).then_some(x)
-    }
 
     /// `msub`
     fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {

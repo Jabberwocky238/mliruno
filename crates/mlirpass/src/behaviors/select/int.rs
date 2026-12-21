@@ -17,50 +17,6 @@ use crate::{Rewriter, RuleTable};
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
 /// 同 LLVM 的 `madd` / `msub`）
-/// `i64` 乘法 `mul` 能用 [`ISel::MUL_U32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
-/// 且至少一边是 `zext`。只认源恰为 32 位的：更窄的源按约定是符号扩展的，低 32 位不等于零扩展的值
-/// `umull` 的一边：还没转换的 `zext i32`（llvm 的源，只被这次乘法用时连 zext 一起删），或已经转换成 32 位零扩展的
-/// 寄存器值（[`ISel::u32_src`]：转换会立即改接使用者，先转换了的 zext 按 llvm op 认不出）
-#[derive(Clone, Copy)]
-enum U32Src {
-    Llvm(ValueId, Option<OpId>),
-    Reg(ValueId),
-}
-
-fn mul_u32_parts<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U32Src; 2]> {
-    E::MUL_U32?;
-    let ssa = e.rw().ssa();
-    let m = ssa.op(mul).get::<llvm::MulOp>()?;
-    if E::width_of(ssa.interners().legacy_type(m.res)) != Some(64) {
-        return None;
-    }
-    let part = |v: ValueId| -> Option<U32Src> {
-        let d = ssa.value(v).defining_op()?;
-        let z = ssa.op(d).get::<llvm::ZExtOp>()?;
-        (ssa.value(z.arg).ty().int_width().map(|(w, _)| w) == Some(32)).then(|| U32Src::Llvm(z.arg, (ssa.value(v).uses().len() == 1).then_some(d)))
-    };
-    // 已转换的一边：类型转换的输入是目标的 32 位零扩展
-    let cast_in = |v: ValueId| -> Option<ValueId> {
-        let c = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()?;
-        match c.inputs[..] {
-            [x] => Some(x),
-            _ => None,
-        }
-    };
-    let (pa, pb) = (part(m.lhs), part(m.rhs));
-    let (ca, cb) = (cast_in(m.lhs), cast_in(m.rhs));
-    let (lhs, rhs) = (m.lhs, m.rhs);
-    let pa = pa.or_else(|| ca.and_then(|x| e.u32_src(x)).map(U32Src::Reg));
-    let pb = pb.or_else(|| cb.and_then(|x| e.u32_src(x)).map(U32Src::Reg));
-    let small = |k: Option<i64>| k.is_some_and(|k| (0..=i64::from(u32::MAX)).contains(&k));
-    match (pa, pb) {
-        (Some(a), Some(b)) => Some([a, b]),
-        (Some(a), None) if small(e.const_int(rhs)) => Some([a, U32Src::Llvm(rhs, None)]),
-        (None, Some(b)) if small(e.const_int(lhs)) => Some([U32Src::Llvm(lhs, None), b]),
-        _ => None,
-    }
-}
-
 /// `v` 是 `i1` 常量时的值
 fn bool_const(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<bool> {
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
@@ -319,7 +275,7 @@ fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
 
 /// 乘法 `mul` 只被一个 add / sub 用、合成乘加时给出那个 add / sub。`same_block` 只在乘法那边决定留不留时要：留下之后
 /// 中间拆块的 op（riscv 的分支式 select）可能把 add 挪到别的块，这时 add 照样要合成，不然乘法没人转
-fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
+pub(crate) fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let &[res] = ssa.op(mul).results() else { return None };
     let [u] = ssa.value(res).uses() else { return None };
@@ -1005,16 +961,6 @@ impl<'a> Select<'a> for llvm::ZExtOp {
             erase_if_dead(e, d);
             return true;
         }
-        // 只被一次能用 `umull` 的乘法用到：留给乘法直接读源
-        let res = e.rw().ssa().op(op).result(0);
-        if let [u] = e.rw().ssa().value(res).uses()
-            && let user = u.op
-            && e.rw().ssa().op(user).is::<llvm::MulOp>()
-            && fused_mul(e.rw(), user, true).is_none()
-            && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
-        {
-            return false;
-        }
         let Some(v) = zext(e, r) else { return false };
         e.replace(op, &[v]);
         true
@@ -1322,7 +1268,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     {
         wide::mul(e, op, a, b)
     }
-    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减；两边是 `i32` 的零扩展：`umull`（[`ISel::MUL_U32`]）
+    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减
     fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
     where
         'a: 's,
@@ -1330,26 +1276,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
         if fused_mul(e.rw(), op, true).is_some() {
             return Some(false);
         }
-        let umull = E::MUL_U32?;
-        let parts = mul_u32_parts(e, op)?;
-        let mut regs = [ValueId::default(); 2];
-        let mut dead = [None; 2];
-        for (i, p) in parts.into_iter().enumerate() {
-            regs[i] = match p {
-                U32Src::Llvm(v, z) => {
-                    dead[i] = z;
-                    let Some(r) = e.get(v) else { return Some(false) };
-                    r
-                }
-                U32Src::Reg(r) => r,
-            };
-        }
-        let r = umull(e, regs[0], regs[1]);
-        e.replace(op, &[r]);
-        for z in dead.into_iter().flatten() {
-            e.rw().erase(z);
-        }
-        Some(true)
+        None
     }
 }
 

@@ -59,3 +59,43 @@ fn shared_inner_xor_not_deferred() {
     assert!(!out.contains("aarch64.bic"), "{out}");
     assert!(!out.contains("llvm.xor") && !out.contains("llvm.and"), "{out}");
 }
+
+/// `zext(a) * zext(b)`（源 `iN`）；`add` 时乘积再加 `%c`（让给乘加合成）
+fn widen_mul(n: u32, add: bool) -> String {
+    let (tail, ret) = if add { ("  %s = llvm.add %p, %c : i64\n", "%s") } else { ("", "%p") };
+    format!(
+        "module {{
+  llvm.func @f(%a: i{n}, %b: i{n}, %c: i64) -> i64 {{
+  %x = llvm.zext %a : i{n} to i64
+  %y = llvm.zext %b : i{n} to i64
+  %p = llvm.mul %x, %y : i64
+{tail}  llvm.return {ret} : i64
+  }}
+}}
+"
+    )
+}
+
+/// 正例：两边是 `i32` 的零扩展，选成 `umaddl`（`umull`），两个 `zext` 不再单独出 `ubfm`
+#[test]
+fn zext_i32_mul_selects_umull() {
+    let out = select(&widen_mul(32, false));
+    assert!(out.contains("aarch64.umaddl"), "{out}");
+    assert!(!out.contains("aarch64.ubfm"), "{out}");
+}
+
+/// 反例：源是 `i16`（低 32 位不等于零扩展值的约定不同），不用 `umull`；`zext` 照常转换、不残留
+#[test]
+fn zext_i16_mul_not_umull() {
+    let out = select(&widen_mul(16, false));
+    assert!(!out.contains("aarch64.umaddl"), "{out}");
+    assert!(!out.contains("llvm.zext") && !out.contains("llvm.mul"), "{out}");
+}
+
+/// 反例：乘积只给同块一个 `add` 用，让给乘加合成（`madd`），不出 `umull`
+#[test]
+fn mul_feeding_add_left_to_madd() {
+    let out = select(&widen_mul(32, true));
+    assert!(!out.contains("aarch64.umaddl"), "{out}");
+    assert!(out.contains("aarch64.madd"), "{out}");
+}
