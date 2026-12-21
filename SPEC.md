@@ -1145,6 +1145,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 完成 S3c：带 `Materialize` 的 14 个常量类 op 的字段与 `materialize` 改收 `Ty`（4c3f21295、17923c1f7、1f82e295f、cd4487b32）；op 宏删掉结果字段存 `Type` 的分支，写 `Type` 直接报错（3652ccb7f）。
   - 完成 S3d：`Op::state(itn)` 当场驻留，`Reg` 直接出 `Ty`（e9e318aa6、434578de7，73）；按名字建 op 只收 `Ty`，`ResultTy` 删除（d68e127b0、1c3bf81a5，6e0c4d）。S3 全部完成（2026-12-16）。
   - 进行中 S4（6e0c4d）：pass 层不再深拷贝、结构化比较类型。门槛 U6a 302→180、U6b 338→130、U7 155→84（2026-12-16 03:50）；剩下多是要存起来的类型（结构体字段、`Vec<Type>`、返回值），逐处改存句柄；方言约束里传 `&Type` 的二十多处最后单独定。
+  - 完成 S4a 换底（2026-12-20，ad37bf）：`Ty` 的正本改为浅的 `TypeData`（子类型、属性、名字都是句柄），驻留表每项带同编号的旧结构化 `Type` 缓存（`TyEntry`），`legacy_type` 仍是 O(1)；`legacy_ty(&Type)` 逐层转成 `TypeData` 再浅查，标量预置类型不查表；新增 `Interners::ty(TypeData)` / `ty_data(Ty)`。unotest 10022 例 uno-opt 输出与 rustc 后端 kern 31 个 crate（release、debug）目标文件逐字节不变，编译时间不慢。下一步 S4b：调用点从 `legacy_type` / `legacy_ty` 迁到 `ty_data` / `ty`，迁完删缓存。
   - 待做：S5 属性驻留；S6 op 名改按编号比（`is::<T>()` 比编号，删 `Operation.name`）；S7 剩余 `Str<'a>` → `Sym`，删 `'a`。
   - S4 规矩：
     - 比较类型只许比句柄 `ValueRef::ty_id()`（U7 的正则继续抓 `.ty() ==`）；`ty() -> &Type` 只用来看结构，只借用。

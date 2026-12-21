@@ -224,9 +224,63 @@ const PRESETS: [(Ty, TypeData); 11] = [
     (Ty::F64, TypeData::Float(FloatKind::F64)),
 ];
 
-impl Interner<Type<'static>> {
-    /// S3a 过渡（S4 删）：[`Ty`] 暂时指向这张旧结构化类型的表；预置类型同样在各自的固定编号上
-    pub fn legacy() -> Self {
+/// 类型驻留表的一项：正本是浅的 [`TypeData`]（哈希、比较只看它）；`legacy` 是同一类型的旧结构化 [`Type`]，
+/// S4a 起只作同编号的只读缓存，给还没迁走的 `Interners::legacy_type` 读（S4b 迁完删）
+#[derive(Debug)]
+pub(crate) struct TyEntry {
+    pub(crate) data: TypeData,
+    pub(crate) legacy: Type<'static>,
+}
+
+impl Hash for TyEntry {
+    #[inline]
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.data.hash(h)
+    }
+}
+
+impl PartialEq for TyEntry {
+    #[inline]
+    fn eq(&self, o: &Self) -> bool {
+        self.data == o.data
+    }
+}
+
+impl Eq for TyEntry {}
+
+impl Ty {
+    /// 驻留表给出的编号转成句柄（只给本 crate 的驻留表用）
+    #[inline]
+    pub(crate) const fn at(id: u32) -> Self {
+        Self(id)
+    }
+
+    /// 预置的标量类型直接给句柄，不查表
+    #[inline]
+    pub(crate) fn preset(data: &TypeData) -> Option<Ty> {
+        Some(match *data {
+            TypeData::NoneType => Ty::NONE,
+            TypeData::Index => Ty::INDEX,
+            TypeData::Integer { signedness: Signedness::Signless, width } => match width {
+                1 => Ty::I1,
+                8 => Ty::I8,
+                16 => Ty::I16,
+                32 => Ty::I32,
+                64 => Ty::I64,
+                _ => return None,
+            },
+            TypeData::Float(FloatKind::F16) => Ty::F16,
+            TypeData::Float(FloatKind::BF16) => Ty::BF16,
+            TypeData::Float(FloatKind::F32) => Ty::F32,
+            TypeData::Float(FloatKind::F64) => Ty::F64,
+            _ => return None,
+        })
+    }
+}
+
+impl Interner<TyEntry> {
+    /// 类型的驻留表：预置类型已在各自的固定编号上
+    pub(crate) fn types() -> Self {
         let t = Self::new();
         for (ty, data) in PRESETS {
             let legacy = match data {
@@ -236,42 +290,10 @@ impl Interner<Type<'static>> {
                 TypeData::Float(k) => Type::Float(k),
                 _ => unreachable!(),
             };
-            let id = t.intern(legacy);
+            let id = t.intern(TyEntry { data, legacy });
             debug_assert_eq!(id, ty.0);
         }
         t
-    }
-}
-
-impl Ty {
-    /// 驻留表给出的编号转成句柄（只给本 crate 的驻留表用）
-    #[inline]
-    pub(crate) const fn at(id: u32) -> Self {
-        Self(id)
-    }
-}
-
-impl Interner<TypeData> {
-    /// 类型的驻留表：预置类型已在各自的固定编号上
-    pub fn types() -> Self {
-        let t = Self::new();
-        for (ty, data) in PRESETS {
-            let id = t.intern(data);
-            debug_assert_eq!(id, ty.0);
-        }
-        t
-    }
-
-    /// 驻留类型
-    #[inline]
-    pub fn ty(&self, data: TypeData) -> Ty {
-        Ty(self.intern(data))
-    }
-
-    /// 类型的值
-    #[inline]
-    pub fn ty_data(&self, ty: Ty) -> &TypeData {
-        self.get(ty.0)
     }
 }
 
@@ -315,14 +337,35 @@ mod tests {
 
     #[test]
     fn presets_at_fixed_ids() {
-        let t = Interner::types();
+        let t = crate::Interners::default();
         assert_eq!(t.ty(TypeData::Integer { signedness: Signedness::Signless, width: 32 }), Ty::I32);
         assert_eq!(t.ty(TypeData::Index), Ty::INDEX);
         assert_eq!(t.ty_data(Ty::F64), &TypeData::Float(FloatKind::F64));
+        assert_eq!(t.legacy_ty(&Type::Float(FloatKind::F64)), Ty::F64);
         assert_eq!(Ty::default(), Ty::NONE);
         let v = t.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Static(4)])), elem: Ty::F32, extras: Box::from([]) });
         assert_eq!(t.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Static(4)])), elem: Ty::F32, extras: Box::from([]) }), v);
         assert_ne!(v, Ty::F32);
+    }
+
+    /// 由 TypeData 建与由旧结构化类型驻留，给同一个句柄；旧结构化的缓存与原样一致
+    #[test]
+    fn typedata_and_legacy_agree() {
+        let t = crate::Interners::default();
+        let vec4 = Type::Shaped(Box::new(crate::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![Dim::Static(4)]), elem: Box::new(Type::int(32)), extras: alloc::vec::Vec::new() }));
+        let a = t.legacy_ty(&vec4);
+        assert_eq!(t.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(Box::from([Dim::Static(4)])), elem: Ty::I32, extras: Box::from([]) }), a);
+        assert_eq!(t.legacy_type(a), &vec4);
+        let ptr = Type::Extended(Box::new(crate::Extended { name: crate::Str::from("llvm.ptr"), body: None, params: alloc::vec::Vec::new() }));
+        let p = t.legacy_ty(&ptr);
+        let made = t.ty(TypeData::Extended { name: t.sym("llvm.ptr"), body: None, params: Box::from([]) });
+        assert_eq!(made, p);
+        assert_eq!(t.legacy_type(made), &ptr);
+        // 新建的（先由 TypeData 来）也能读到旧结构化
+        let f = t.ty(TypeData::Function { inputs: Box::from([Ty::I64, p]), results: Box::from([Ty::I1]) });
+        let ft = Type::Function(Box::new(crate::FunctionType { inputs: alloc::vec![Type::int(64), ptr.clone()], results: alloc::vec![Type::I1] }));
+        assert_eq!(t.legacy_type(f), &ft);
+        assert_eq!(t.legacy_ty(&ft), f);
     }
 
     #[test]

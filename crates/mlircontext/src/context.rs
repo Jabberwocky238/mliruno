@@ -3,16 +3,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::trait_names::{known_bit, KNOWN_BITS};
-use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, KindSlots, NamedAttr, Operation, Slot, Sym, Ty, Type, TypeData};
+use crate::interned::TyEntry;
+use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, KindSlots, NamedAttr, Operation, Slot, Str, Sym, Ty, Type, TypeData};
 
 /// 驻留表（类型、字符串；SPEC 12.24 T45）：[`Context`] 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
 /// 所以各处驻留出的句柄可以直接比较
 #[derive(Debug, Clone)]
 pub struct Interners {
-    types: Arc<Interner<TypeData>>,
+    /// 类型：正本是 [`TypeData`]，每项带同编号的旧结构化 `Type` 缓存（S4a；S4b 迁完删缓存）
+    types: Arc<Interner<TyEntry>>,
     syms: Arc<Interner<Box<str>>>,
-    /// S2/S3a 过渡（S4 删）：值与 op 结果的类型先以旧的结构化 `Type` 驻留，[`Ty`] 指向这张表
-    legacy: Arc<Interner<Type<'static>>>,
     /// S5 过渡：属性先以旧的结构化 `Attribute` 驻留，[`Attr`] 指向这张表
     attrs: Arc<Interner<Attribute<'static>>>,
     /// 各 op 的槽位表，按注册编号（properties 的名字从这里取）
@@ -21,7 +21,7 @@ pub struct Interners {
 
 impl Default for Interners {
     fn default() -> Self {
-        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), legacy: Arc::new(Interner::legacy()), attrs: Arc::new(Interner::legacy_attrs()), kinds: Arc::new(Interner::new()) }
+        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), attrs: Arc::new(Interner::legacy_attrs()), kinds: Arc::new(Interner::new()) }
     }
 }
 
@@ -29,13 +29,41 @@ impl Interners {
     /// 与 `o` 是不是同一份表：是才能拿一边的句柄到另一边取
     #[inline]
     pub fn same(&self, o: &Self) -> bool {
-        Arc::ptr_eq(&self.legacy, &o.legacy)
+        Arc::ptr_eq(&self.types, &o.types)
     }
 
-    /// 类型的驻留表
+    /// 句柄 `t` 的类型
     #[inline]
-    pub fn types(&self) -> &Interner<TypeData> {
-        &self.types
+    pub fn ty_data(&self, t: Ty) -> &TypeData {
+        &self.types.get(t.index()).data
+    }
+
+    /// 驻留类型（子类型、属性、名字已是句柄）
+    pub fn ty(&self, data: TypeData) -> Ty {
+        if let Some(t) = Ty::preset(&data) {
+            return t;
+        }
+        Ty::at(self.types.intern_by(&data, |e, k| e.data == *k, || TyEntry { legacy: self.legacy_of(&data), data: data.clone() }))
+    }
+
+    /// S4a 过渡（S4b 删）：由 `TypeData` 拼出旧结构化类型，作驻留表里的缓存
+    fn legacy_of(&self, data: &TypeData) -> Type<'static> {
+        let ty = |t: &Ty| self.legacy_type(*t).clone();
+        let tys = |ts: &[Ty]| ts.iter().map(ty).collect::<Vec<_>>();
+        let attrs = |a: &[Attr]| a.iter().map(|a| self.legacy_attr(*a).clone()).collect::<Vec<_>>();
+        let s = |x: Sym| Str::from(alloc::string::String::from(self.sym_str(x)));
+        match data {
+            TypeData::Integer { signedness, width } => Type::Integer { signedness: *signedness, width: *width },
+            TypeData::Float(k) => Type::Float(*k),
+            TypeData::Index => Type::Index,
+            TypeData::NoneType => Type::NoneType,
+            TypeData::Token => Type::Token,
+            TypeData::Complex(t) => Type::Complex(Box::new(ty(t))),
+            TypeData::Tuple(ts) => Type::Tuple(Box::new(tys(ts))),
+            TypeData::Function { inputs, results } => Type::Function(Box::new(crate::FunctionType { inputs: tys(inputs), results: tys(results) })),
+            TypeData::Shaped { kind, shape, elem, extras } => Type::Shaped(Box::new(crate::Shaped { kind: *kind, shape: shape.as_ref().map(|d| d.to_vec()), elem: Box::new(ty(elem)), extras: attrs(extras) })),
+            TypeData::Extended { name, body, params } => Type::Extended(Box::new(crate::Extended { name: s(*name), body: body.map(s), params: attrs(params) })),
+        }
     }
 
     /// 字符串的驻留表
@@ -109,22 +137,36 @@ impl Interners {
         ))
     }
 
-    /// S3a 过渡（S4 删）：句柄 `t` 对应的旧结构化类型
+    /// S4b 过渡（迁完删）：句柄 `t` 对应的旧结构化类型（驻留表里同编号的缓存）
     #[inline]
     pub fn legacy_type(&self, t: Ty) -> &Type<'static> {
-        self.legacy.get(t.index())
+        &self.types.get(t.index()).legacy
     }
 
-    /// S2/S3a 过渡（S4 删）：驻留旧的结构化类型，给出句柄；只在第一次见到时拷一份（字符串转成自有）
+    /// S4b 过渡（迁完删）：驻留旧的结构化类型，给出句柄。先逐层转成 [`TypeData`]（子类型、属性、名字各自驻留），
+    /// 按它浅查；第一次见到时把原样拷一份作缓存
     pub fn legacy_ty(&self, ty: &Type<'_>) -> Ty {
-        Ty::at(self.legacy.intern_by(
-            ty,
-            |s, k| {
-                let s: &Type<'_> = s;
-                s == k
+        let data = match ty {
+            Type::Integer { signedness, width } => TypeData::Integer { signedness: *signedness, width: *width },
+            Type::Float(k) => TypeData::Float(*k),
+            Type::Index => return Ty::INDEX,
+            Type::NoneType => return Ty::NONE,
+            Type::Token => TypeData::Token,
+            Type::Complex(t) => TypeData::Complex(self.legacy_ty(t)),
+            Type::Tuple(ts) => TypeData::Tuple(ts.iter().map(|t| self.legacy_ty(t)).collect()),
+            Type::Function(f) => TypeData::Function { inputs: f.inputs.iter().map(|t| self.legacy_ty(t)).collect(), results: f.results.iter().map(|t| self.legacy_ty(t)).collect() },
+            Type::Shaped(s) => TypeData::Shaped {
+                kind: s.kind,
+                shape: s.shape.as_deref().map(Box::from),
+                elem: self.legacy_ty(&s.elem),
+                extras: s.extras.iter().map(|a| self.legacy_attr_id(a)).collect(),
             },
-            || ty.clone().into_static(),
-        ))
+            Type::Extended(e) => TypeData::Extended { name: self.sym(&e.name), body: e.body.as_deref().map(|b| self.sym(b)), params: e.params.iter().map(|a| self.legacy_attr_id(a)).collect() },
+        };
+        if let Some(t) = Ty::preset(&data) {
+            return t;
+        }
+        Ty::at(self.types.intern_by(&data, |e, k| e.data == *k, || TyEntry { legacy: ty.clone().into_static(), data: data.clone() }))
     }
 }
 
