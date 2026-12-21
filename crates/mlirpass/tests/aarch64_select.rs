@@ -179,3 +179,211 @@ fn few_cases_not_jump_table() {
     assert!(!out.contains("aarch64.br_table"), "{out}");
     assert!(!out.contains("llvm.switch"), "{out}");
 }
+
+/// 一个参数、一个结果的函数：`%r = <body>`（`body` 用 `%a`、`%b`，类型 `iN`）
+fn unary_fn(n: u32, body: &str) -> String {
+    format!(
+        "module {{
+  llvm.func @f(%a: i{n}, %b: i{n}) -> i{n} {{
+  %r = {body}
+  llvm.return %r : i{n}
+  }}
+}}
+"
+    )
+}
+
+/// 正例：`ctpop i64` 用 `cnt` + `addv`，不出 SWAR 展开（没有 0x5555… 掩码的 `and`）
+#[test]
+fn ctpop_selects_cnt() {
+    let out = select(&unary_fn(64, "llvm.intr.ctpop(%a) : (i64) -> i64"));
+    assert!(out.contains("aarch64.cnt_v"), "{out}");
+    assert!(!out.contains("llvm.intr.ctpop") && !out.contains("6148914691236517205"), "{out}");
+}
+
+/// 正例：64 位无符号饱和加用 `adds` 的进位，不另比一次
+#[test]
+fn uadd_sat_i64_uses_adds_carry() {
+    let out = select(&unary_fn(64, "llvm.intr.uadd.sat(%a, %b) : (i64, i64) -> i64"));
+    assert!(out.contains("aarch64.adds_shift"), "{out}");
+    assert!(!out.contains("aarch64.subs"), "{out}");
+}
+
+/// 正例：32 位无符号饱和减用 32 位的 `subs`
+#[test]
+fn usub_sat_i32_uses_subs_borrow() {
+    let out = select(&unary_fn(32, "llvm.intr.usub.sat(%a, %b) : (i32, i32) -> i32"));
+    assert!(out.contains("aarch64.subs_shift"), "{out}");
+    // 公共规则先 `sub` 再比一次
+    assert!(!out.contains("aarch64.sub_shift") && !out.contains("llvm.intr"), "{out}");
+}
+
+/// 反例：16 位的在 64 位里算准再夹，不用 `adds` 的进位
+#[test]
+fn uadd_sat_i16_not_adds_carry() {
+    let out = select(&unary_fn(16, "llvm.intr.uadd.sat(%a, %b) : (i16, i16) -> i16"));
+    assert!(!out.contains("aarch64.adds_shift"), "{out}");
+    assert!(!out.contains("llvm.intr"), "{out}");
+}
+
+/// 正例：`i128` 加用 `adds` + `adc`
+#[test]
+fn i128_add_uses_adc() {
+    let out = select(&unary_fn(128, "llvm.add %a, %b : i128"));
+    assert!(out.contains("aarch64.adds_shift") && out.contains("aarch64.adc"), "{out}");
+}
+
+/// 正例：`i128` 减用 `subs` + `sbc`
+#[test]
+fn i128_sub_uses_sbc() {
+    let out = select(&unary_fn(128, "llvm.sub %a, %b : i128"));
+    assert!(out.contains("aarch64.subs_shift") && out.contains("aarch64.sbc"), "{out}");
+}
+
+/// 反例：64 位的加是一条 `add`，不带进位
+#[test]
+fn i64_add_no_carry() {
+    let out = select(&unary_fn(64, "llvm.add %a, %b : i64"));
+    assert!(!out.contains("aarch64.adc") && !out.contains("aarch64.adds_shift"), "{out}");
+    assert!(!out.contains("llvm.add"), "{out}");
+}
+
+/// 正例：乘 5（2 的幂 + 1）拆成 `add x, x, x, lsl #2`，不出 `madd`
+#[test]
+fn mul_by_five_selects_add_shift() {
+    let out = select(&unary_fn(64, "llvm.mul %a, %c5 : i64").replace("  %r =", "  %c5 = llvm.mlir.constant(5 : i64) : i64\n  %r ="));
+    assert!(out.contains("aarch64.add_shift"), "{out}");
+    assert!(!out.contains("aarch64.madd"), "{out}");
+}
+
+/// 反例：乘 11 拆不开，照常 `mul`（`madd` 加零寄存器）
+#[test]
+fn mul_by_eleven_stays_mul() {
+    let out = select(&unary_fn(64, "llvm.mul %a, %c11 : i64").replace("  %r =", "  %c11 = llvm.mlir.constant(11 : i64) : i64\n  %r ="));
+    assert!(out.contains("aarch64.madd"), "{out}");
+    assert!(!out.contains("llvm.mul"), "{out}");
+}
+
+/// `n` 字节的 `memcpy`（`set` 时 memset 字节 0x41）
+fn mem_fn(n: u64, set: bool) -> String {
+    let call = if set {
+        "  %v = llvm.mlir.constant(65 : i8) : i8\n  \"llvm.intr.memset\"(%d, %v, %n) <{isVolatile = false}> : (!llvm.ptr, i8, i64) -> ()".to_string()
+    } else {
+        "  \"llvm.intr.memcpy\"(%d, %s, %n) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i64) -> ()".to_string()
+    };
+    format!(
+        "module {{
+  llvm.func @f(%d: !llvm.ptr, %s: !llvm.ptr) {{
+  %n = llvm.mlir.constant({n} : i64) : i64
+{call}
+  llvm.return
+  }}
+}}
+"
+    )
+}
+
+/// 正例：3 字节复制就地展开成两个重叠的 2 字节读写（`ldrh` / `strh`），不调库函数
+#[test]
+fn small_memcpy_uses_halfwords() {
+    let out = select(&mem_fn(3, false));
+    assert!(out.contains("aarch64.ldrh") && out.contains("aarch64.strh"), "{out}");
+    assert!(!out.contains("memcpy"), "{out}");
+}
+
+/// 反例：9 字节按 8 字节字展开，不用窄读写
+#[test]
+fn word_memcpy_no_halfwords() {
+    let out = select(&mem_fn(9, false));
+    assert!(!out.contains("aarch64.ldrh") && !out.contains("aarch64.ldrb"), "{out}");
+    assert!(!out.contains("llvm.intr.memcpy"), "{out}");
+}
+
+/// 正例：2 字节 memset 一次 `strh`
+#[test]
+fn small_memset_uses_halfword() {
+    let out = select(&mem_fn(2, true));
+    assert!(out.contains("aarch64.strh"), "{out}");
+    assert!(!out.contains("memset"), "{out}");
+}
+
+/// 选指令后再跑 aarch64 窥孔
+fn select_peephole(ir: &str) -> String {
+    let mut ds = Dialects::new();
+    ds.add(dialect!(Builtin));
+    ds.add(dialect!(Llvm));
+    ds.add(dialect!(Func));
+    ds.add(mlirformat::dialects::aarch64::Aarch64::default());
+    let mut ctx = Context::new();
+    ds.declare_traits(&mut ctx);
+    let exec = moremath::ThreadMulti::default();
+    let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
+    PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
+    ds.print(&ctx, &ssa, false, &exec)
+}
+
+/// `(a & 0xf0) <p> k` 的结果给 `cond_br`
+fn and_branch_on(p: u32, k: i64) -> String {
+    format!(
+        "module {{
+  llvm.func @f(%a: i64) -> i64 {{
+  %m0 = llvm.mlir.constant(240 : i64) : i64
+  %k = llvm.mlir.constant({k} : i64) : i64
+  %m = llvm.and %a, %m0 : i64
+  %c = \"llvm.icmp\"(%m, %k) <{{predicate = {p} : i64}}> : (i64, i64) -> i1
+  \"llvm.cond_br\"(%c)[^bb1, ^bb2] <{{operandSegmentSizes = array<i32: 1, 0, 0>}}> : (i1) -> ()
+^bb1:
+  llvm.return %a : i64
+^bb2:
+  llvm.return %m : i64
+  }}
+}}
+"
+    )
+}
+
+/// 正例：`and` 后与 0 比相等（只看 Z）：窥孔合成 `ands`，不留 `cmp #0`
+#[test]
+fn and_then_cmp_zero_becomes_ands() {
+    let out = select_peephole(&and_branch_on(0, 0));
+    assert!(out.contains("aarch64.ands_imm"), "{out}");
+    assert!(!out.contains("aarch64.subs_imm") && !out.contains("aarch64.and_imm"), "{out}");
+}
+
+/// 反例：与 1 比（不是与 0 比），`and` 与 `cmp` 照旧
+#[test]
+fn and_then_cmp_one_not_ands() {
+    let out = select_peephole(&and_branch_on(0, 1));
+    assert!(!out.contains("aarch64.ands_imm"), "{out}");
+    assert!(out.contains("aarch64.and_imm"), "{out}");
+}
+
+/// `load iN` 与常量 34 比相等（`load` 时读内存，否则比参数）
+fn narrow_eq(load: bool) -> String {
+    let (arg, val) = if load { ("%p: !llvm.ptr", "  %x = llvm.load %p : !llvm.ptr -> i8\n") } else { ("%x: i8", "") };
+    format!(
+        "module {{
+  llvm.func @f({arg}) -> i1 {{
+{val}  %k = llvm.mlir.constant(34 : i8) : i8
+  %c = \"llvm.icmp\"(%x, %k) <{{predicate = 0 : i64}}> : (i8, i8) -> i1
+  llvm.return %c : i1
+  }}
+}}
+"
+    )
+}
+
+/// 正例：`ldrb` 读出的已知零扩展（`known_bits`），直接 32 位比，不先符号扩展
+#[test]
+fn loaded_byte_compares_without_extend() {
+    let out = select(&narrow_eq(true));
+    assert!(out.contains("aarch64.ldrb"), "{out}");
+    assert!(!out.contains("aarch64.sbfm"), "{out}");
+}
+
+/// 反例：参数里的 `i8` 高位不定，比之前先 `sxtb`
+#[test]
+fn arg_byte_extends_before_compare() {
+    let out = select(&narrow_eq(false));
+    assert!(out.contains("aarch64.sbfm"), "{out}");
+}

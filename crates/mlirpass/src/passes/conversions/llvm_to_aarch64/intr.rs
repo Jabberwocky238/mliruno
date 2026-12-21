@@ -12,7 +12,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
 
-use crate::behaviors::ISel as _;
+use crate::behaviors::ISel;
 use crate::passes::conversions::Cast;
 use super::emit::{Class, Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};
@@ -263,7 +263,28 @@ impl<'a> Rule<'a> for NeonBinary {
     }
 }
 
+/// `ctpop`（2..=64 位）：零扩展后 `cnt` + `addv`（[`Emit::popcount`]）；公共规则用 SWAR 展开
+struct CtPop {
+    x: ISelExp,
+}
+
+impl<'a> Rule<'a> for CtPop {
+    type Root = llvm::CtPopOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(w) = <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(rw.ssa().value(r.in_).ty()).filter(|&w| w > 1) else { return false };
+        let mut e = Emit::new(rw, op, self.x);
+        let Some(x) = e.get(r.in_) else { return false };
+        let v = e.zext(x, w);
+        let n = e.popcount(v);
+        e.replace(op, &[n]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
     t.add(FAbs { x }).add(FAbsBits { x }).add(MaxNum { x }).add(MinNum { x });
     t.add(Pmull64 { x }).add(Crc32 { x }).add(NeonBinary { x });
+    t.add(CtPop { x });
 }

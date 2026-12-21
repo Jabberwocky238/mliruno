@@ -18,7 +18,7 @@ use super::{HighBits, ISel, Ret, int_cond, wide_of};
 use crate::Rewriter;
 
 /// 结果是不是 `i128`
-pub(super) fn wide_result<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(crate) fn wide_result<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     wide_of::<E>(rw.ssa().value(rw.ssa().op(op).result(0)).ty())
 }
 
@@ -47,10 +47,6 @@ pub(super) fn add_sub<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: Value
     // 高半已知为 0 的一边不加（ryu mul_shift_64 的 `(b0 >> 64) + b2`：原来多一条 `add hi, hi, xzr`）
     let (za, zb) = (hi_zero::<E>(e.rw(), a), hi_zero::<E>(e.rw(), b));
     let Some(((a0, a1), (b0, b1))) = operands(e, a, b) else { return false };
-    // 带进位的加减（目标有时）；高半已知为 0 的一边交 `None`
-    if let Some((lo, hi)) = e.add_carry((a0, (!za).then_some(a1)), (b0, (!zb).then_some(b1)), sub) {
-        return done(e, op, lo, hi);
-    }
     let lo_cc = cc(e).2;
     let (lo, hi) = if sub {
         // 借位：a0 < b0（无符号）
@@ -77,7 +73,7 @@ pub(super) fn add_sub<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: Value
 
 /// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来、高半为 0 的常量，或它们的 or / xor（两边都是）、
 /// and（一边是）——mul128 的 `w as u128 | 1`：原来高半当未知，多一条乘零寄存器的 madd
-fn hi_zero<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+pub(crate) fn hi_zero<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     hi_zero_at::<E>(rw, v, 4)
 }
 

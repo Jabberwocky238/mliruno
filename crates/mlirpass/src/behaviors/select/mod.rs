@@ -34,6 +34,7 @@ pub(crate) use asm::{AsmReg, AsmTemplate};
 pub(crate) use ctrl::{branch, pass_args, jump, switch_prepare, switch_clusters, switch_compare, Case, field0_source, landing_info, register as register_ctrl, register_cf};
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
+pub(crate) use wide::{hi_zero, wide_result};
 pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition};
 pub(crate) use ctrl::three_way_part;
 
@@ -362,9 +363,9 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn minus_imm(&self, _v: ValueId) -> Option<(ValueId, i64)> {
         None
     }
-    /// `v` 已经是从不多于 `w` 位零扩展来的（如零扩展的取数），`zext` 不用再扩展
-    fn zero_extended(&mut self, _: ValueId, _: u32) -> bool {
-        false
+    /// 已选的值 `v` 的已知位（[`KnownBits`]）：零扩展 / 符号扩展的取数之类，`zext` / `sext` 不用再扩展；缺省不知道
+    fn known_bits(&self, _v: ValueId) -> KnownBits {
+        KnownBits::UNKNOWN
     }
 
     /// 目标有 `w` 位（8 / 16）的比较指令时直接比低 `w` 位，两边都不用先扩展（x86 的 `cmp r8, r8`）；`Err` 是按 `w` 位符号
@@ -373,10 +374,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
         None
     }
 
-    /// `v` 已经是从不多于 `w` 位符号扩展到 64 位来的（如符号扩展的取数），`sext` 不用再扩展
-    fn sign_extended(&mut self, _: ValueId, _: u32) -> bool {
-        false
-    }
 
     fn li(&mut self, k: i64) -> ValueId;
 
@@ -426,10 +423,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     }
     /// 64 位除法（`signed` 有符号），`rem` 取余数否则取商
     fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId;
-    /// 乘常量 `c`（结果的低位对即可，扩展由调用方补）拆成移位加减；拆不划算为 `None`，走 `mul`
-    fn mul_imm(&mut self, _a: ValueId, _c: i64) -> Option<ValueId> {
-        None
-    }
     /// 常量移位（0..64）
     fn shl(&mut self, a: ValueId, n: u8) -> ValueId;
     fn lshr(&mut self, a: ValueId, n: u8) -> ValueId;
@@ -452,29 +445,9 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
         None
     }
-    /// `a == 0` 这类只看 N / Z 的比较（V 为 0）：`a` 是本块里同宽的 `and #imm` 时出 `ands`、给出它的标志（aarch64）；
-    /// 没有时为 `None`。`ands` 的 C 是 0、`cmp #0` 的是 1，无符号比较不能用（调用方只给 eq / ne / 有符号的）
-    fn ands_zero(&mut self, _a: ValueId, _w: u32) -> Option<Self::Flags> {
-        None
-    }
-    /// `a + b`（`sub` 时 `a - b`）同时给出标志（aarch64 `adds` / `subs`）：进位 / 借位用 `Uge` / `Ult` 读（无符号的
-    /// 加溢出为 `Uge`，减借位为 `Ult`）；目标没有时为 `None`（调用方另算比较）
-    fn add_flags(&mut self, _a: ValueId, _b: ValueId, _sub: bool) -> Option<(ValueId, Self::Flags)> {
-        None
-    }
-    /// 零扩展到 64 位的 `a` 里 1 的个数；目标没有对应指令时为 `None`（公共层用 SWAR 展开）
-    fn popcount(&mut self, _a: ValueId) -> Option<ValueId> {
-        None
-    }
     /// 按字节（`bytes`）/ 按位翻转；目标没有对应指令时为 `None`
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
 
-    /// 两倍寄存器宽的加（`sub` 为减）：`a`、`b` 是（低半，高半；高半已知为 0 时 `None`），给出（低半，高半）。目标有
-    /// 带进位的加减时用它（aarch64 `adds` + `adc`、`subs` + `sbc`，同 LLVM 的 `UADDO` / `ADDCARRY`）；缺省 `None`，
-    /// 调用方用比较求进位
-    fn add_carry(&mut self, _a: (ValueId, Option<ValueId>), _b: (ValueId, Option<ValueId>), _sub: bool) -> Option<(ValueId, ValueId)> {
-        None
-    }
 
     /// 比较 `a`、`b`，结果是标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> Self::Flags;
@@ -495,10 +468,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn mem_kind(t: &Type<'_>, load: bool) -> Option<Self::MemKind>;
     /// 一个寄存器宽的整数（64 位目标 8 字节，RV32 4 字节）
     fn word_kind() -> Self::MemKind;
-    /// `bytes`（1 / 2 / 4）字节的零扩展整数、16 字节的向量；目标没有时 `None`（小复制退回调库函数）
-    fn narrow_kind(_bytes: u8) -> Option<Self::MemKind> {
-        None
-    }
     /// `op`（llvm.load）的结果只给符号扩展用：取数直接符号扩展（aarch64 `ldrs*`）
     fn load_sext_only(&self, _op: OpId) -> bool {
         false
@@ -649,6 +618,38 @@ pub(crate) enum Test<F> {
 
 /// 跳转目标与块参数
 pub(crate) type Dest = (BlockId, Vec<ValueId>);
+
+/// 已选的值在寄存器里的已知位（同 LLVM 的 computeKnownBits / ComputeNumSignBits，由各目标按自己的指令描述）：从第几位起
+/// 往上都是 0（零扩展自几位），从第几位起往上都是符号位的副本（符号扩展自几位）；不知道为 `u8::MAX`
+#[derive(Clone, Copy)]
+pub(crate) struct KnownBits {
+    zext: u8,
+    sext: u8,
+}
+
+impl KnownBits {
+    pub(crate) const UNKNOWN: Self = Self { zext: u8::MAX, sext: u8::MAX };
+
+    /// 零扩展自 `bits` 位
+    pub(crate) const fn zext_from(bits: u8) -> Self {
+        Self { zext: bits, sext: u8::MAX }
+    }
+
+    /// 符号扩展自 `bits` 位
+    pub(crate) const fn sext_from(bits: u8) -> Self {
+        Self { zext: u8::MAX, sext: bits }
+    }
+
+    /// 值已经是从不多于 `w` 位零扩展来的
+    pub(crate) fn zero_extended(self, w: u32) -> bool {
+        u32::from(self.zext) <= w
+    }
+
+    /// 值已经是从不多于 `w` 位符号扩展来的
+    pub(crate) fn sign_extended(self, w: u32) -> bool {
+        u32::from(self.sext) <= w
+    }
+}
 
 /// 交给 [`ISel::funnel`] 的一次漏斗移位
 pub(crate) struct Funnel {

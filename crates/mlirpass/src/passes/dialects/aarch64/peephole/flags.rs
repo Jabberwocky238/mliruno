@@ -120,6 +120,60 @@ pub(super) fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
     }
 }
 
+/// `r = and a, #m` …… `cmp r, #0`（同块、同宽），两者之间不写标志，比较的标志只给不看 C 的条件码（eq / ne / mi / pl / ge /
+/// lt / gt / le）用：`and` 换成 `ands r, a, #m`，标志直接给原比较的使用者（同 LLVM AArch64 的 optimizeCompareInstr）。
+/// `ands` 的 C、V 都是 0，`cmp r, #0` 的 C 是 1、V 是 0：N、Z、V 一样，只看 C 的（hs / lo / hi / ls）不能换
+#[inline(never)]
+pub(super) fn and_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64::{AndImm, AndsImm, SubsImm};
+    for b in ssa.region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (j, &c) in ops.iter().enumerate() {
+            if !ssa.op(c).exists() {
+                continue;
+            }
+            let Some(cmp) = ssa.op(c).get::<SubsImm>() else { continue };
+            if cmp.imm12 != 0 || cmp.lsl12 || cmp.rd.num != Some(31) || ssa.value(ssa.op(c).result(0)).has_uses() {
+                continue;
+            }
+            let flags = ssa.op(c).result(1);
+            let no_c = |k: u8| matches!(k, 0 | 1 | 4 | 5 | 10..=13);
+            if !ssa.value(flags).has_uses() || !ssa.value(flags).uses().iter().all(|u| cond_of(ssa, u.op).is_some_and(no_c)) {
+                continue;
+            }
+            let r = cmp.rn;
+            let Some(d) = ssa.value(r).defining_op() else { continue };
+            let Some(x) = ssa.op(d).get::<AndImm>() else { continue };
+            let Some(i) = ops[..j].iter().position(|&o| o == d) else { continue };
+            if x.rd.num.is_some() || x.rd.wide != cmp.rd.wide || ops[i + 1..j].iter().any(|&o| writes_flags(ssa, o)) {
+                continue;
+            }
+            let n = dialects.create_op(ssa, &AndsImm { rn: x.rn, rd: x.rd, imm: x.imm }, mlirformat::At::Before(d));
+            let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
+            ssa.value_mut(r).replace_all_uses(v);
+            ssa.value_mut(flags).replace_all_uses(f);
+            ssa.op_mut(c).erase();
+            ssa.op_mut(d).erase();
+        }
+    }
+}
+
+/// 读标志的 op 的条件码（条件跳转、条件选择、条件比较）
+fn cond_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<u8> {
+    let op = ssa.op(o);
+    op.get::<a64::BCond>()
+        .map(|x| x.cond.0)
+        .or_else(|| op.get::<a64::Csel>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::Csinc>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::Csinv>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::Csneg>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::Fcsel>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::CcmpImm>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::CcmpReg>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::CcmnImm>().map(|x| x.cond.0))
+        .or_else(|| op.get::<a64::CcmnReg>().map(|x| x.cond.0))
+}
+
 /// `sub r, a, #k`（或 `add`）…… `cmp r, #0`，标志只给看 Z / N 的条件码（eq / ne / mi / pl）用，`r` 在两者之间没人用：
 /// 把减法挪到比较跟前合成 `subs r, a, #k`（Z、N 与 `cmp r, #0` 相同，C、V 不同所以只认这几种条件码；中间隔着调用
 /// 也行，调用不读写 `r`），同 LLVM 循环计数 `adds; b.ne`

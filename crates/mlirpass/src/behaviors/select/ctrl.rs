@@ -172,7 +172,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                 };
                 let w = value_width(e, x)?;
                 let v = e.get(x)?;
-                (w == 32 || w == 64 || (w < 32 && e.zero_extended(v, w))).then_some((v, eq))
+                (w == 32 || w == 64 || (w < 32 && e.known_bits(v).zero_extended(w))).then_some((v, eq))
             })
         } else {
             None
@@ -336,7 +336,7 @@ pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r
             };
             let mask = (1i64 << w.min(62)) - 1;
             let tighter = w < 32 && span(&|k| k & mask) <= span(&|k| normalize(k, w));
-            zx = tighter && e.exp().swzx && e.zero_extended(v, w);
+            zx = tighter && e.exp().swzx && e.known_bits(v).zero_extended(w);
             let v = if (ks.len() > BISECT_MIN || E::HighBits::ANYEXT) && w < E::XLEN && !zx { e.sext(v, w) } else { v };
             (v, None)
         };

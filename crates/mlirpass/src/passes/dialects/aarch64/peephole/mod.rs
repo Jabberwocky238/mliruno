@@ -21,7 +21,7 @@ use crate::behaviors::BitsTable;
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 use consts::{merge_consts, zero_operands};
-use flags::{csel_inc_to_csinc, cset_add_to_cinc, cset_branch, cset_retest, merge_flags, merge_flags_across, sink_sub_into_cmp, sub_with_cmp};
+use flags::{and_into_cmp, csel_inc_to_csinc, cset_add_to_cinc, cset_branch, cset_retest, merge_flags, merge_flags_across, sink_sub_into_cmp, sub_with_cmp};
 use mem::{frame_base_fold, pair_loads, post_index, uniform_entry_args};
 
 /// aarch64 的窥孔优化
@@ -88,6 +88,7 @@ impl Pass for Aarch64Peephole {
             if self.exp.zrop {
                 zero_operands(ssa, region);
             }
+            and_into_cmp(ssa, region, cx.dialects());
             sink_sub_into_cmp(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）
             if self.exp.subscmp {

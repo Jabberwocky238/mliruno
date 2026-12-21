@@ -80,7 +80,7 @@ fn emit_chain(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, u8)> {
     let mut a = e.get(lc.lhs)?;
     // 窄叶子（[`chain_leaf`]）：零扩展到 32 位比（读出时多半已零扩展，否则补一条），常量按位宽截断
     let narrow = w < 32;
-    if narrow && !e.zero_extended(a, w) {
+    if narrow && !e.known_bits(a).zero_extended(w) {
         a = e.zext(a, w);
     }
     let cond = int_cond::<A64>(lc.predicate, if narrow { 32 } else { w });

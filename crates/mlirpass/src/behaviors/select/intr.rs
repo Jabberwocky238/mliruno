@@ -54,29 +54,9 @@ fn copy_inline<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
     if n == 0 || n > INLINE_COPY_BYTES || volatile.as_bool() != Some(false) {
         return false;
     }
-    // 不到 8 字节：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个从 `n - 宽度` 处读写、与第一个重叠
-    // （同 LLVM 的 memcpy 展开；原试验开关 MLIRUNO_EXP_SMCPY，转默认并顶替中端的 ODDCPY：见 memory.rs SmallMemcpy）。
-    // 目标没有窄读写（narrow_kind 为 None）时照旧调库函数
+    // 不到 8 字节的要窄读写，公共层没有：调库函数
     if n < 8 {
-        let w: u8 = match n {
-            1 => 1,
-            2 | 3 => 2,
-            _ => 4,
-        };
-        let offs: alloc::vec::Vec<i32> = if n == u64::from(w) { alloc::vec![0] } else { alloc::vec![0, (n - u64::from(w)) as i32] };
-        let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
-        let mut words = alloc::vec::Vec::with_capacity(offs.len());
-        let Some(k) = E::narrow_kind(w) else { return false };
-        for &o in &offs {
-            let a = e.addr_imm(src, o);
-            words.push(e.load(k, &a, false));
-        }
-        for (&o, v) in offs.iter().zip(words) {
-            let a = e.addr_imm(dst, o);
-            e.store(k, &a, v);
-        }
-        e.rw().erase(op);
-        return true;
+        return false;
     }
     // 地址取选指令后的值（直接用 llvm 的指针值会留下 unrealized_conversion_cast）
     let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
@@ -146,22 +126,9 @@ fn set_inline<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, va
     let byte = (b as u64) & 0xff;
     let pattern = (0..word).fold(0u64, |acc, _| (acc << 8) | byte);
     let Some(dst) = e.get(dst) else { return false };
+    // 不到一字的要窄写，公共层没有：调库函数
     if n < word {
-        let w: u8 = match n {
-            1 => 1,
-            2 | 3 => 2,
-            _ => 4,
-        };
-        let Some(k) = E::narrow_kind(w) else { return false };
-        // 窄写只用低 w 字节：常量也按 w 字节（不出 64 位立即数）
-        let v = e.li(((1u64 << (8 * u32::from(w))) - 1 & pattern) as i64);
-        let offs: alloc::vec::Vec<i32> = if n == u64::from(w) { alloc::vec![0] } else { alloc::vec![0, (n - u64::from(w)) as i32] };
-        for o in offs {
-            let a = e.addr_imm(dst, o);
-            e.store(k, &a, v);
-        }
-        e.rw().erase(op);
-        return true;
+        return false;
     }
     // 字宽 4 字节（RV32）时按 32 位有符号给 li
     let v = e.li(if word == 8 { pattern as i64 } else { i64::from(pattern as u32 as i32) });
@@ -263,10 +230,6 @@ impl<'a> Select<'a> for llvm::CtPopOp {
         let Some(w) = width::<E>(e.rw(), r.in_) else { return false };
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.zext(x, w);
-        if let Some(n) = e.popcount(v) {
-            e.replace(op, &[n]);
-            return true;
-        }
         let a = e.lshr(v, 1);
         let a = and_const(e, a, 0x5555_5555_5555_5555);
         let v = e.sub(v, a);
@@ -446,16 +409,6 @@ fn saturate<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
 /// 整宽（`bits` 位，`e` 的整数原语就是这么宽）的饱和加减
 fn full_sat<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId, add: bool, signed: bool, bits: u32) -> ValueId {
     let cc = E::cc;
-    // 加减本身给出进位 / 借位：`adds` + `csinv … lo`、`subs` + `csel zr … lo`（同 LLVM）
-    if !signed && let Some((s, f)) = e.add_flags(x, y, !add) {
-        return if add {
-            let ones = e.li(-1);
-            e.select(f, cc(ICmpPredicate::Uge), ones, s)
-        } else {
-            let z = e.zero();
-            e.select(f, cc(ICmpPredicate::Ult), z, s)
-        };
-    }
     if !signed {
         let s = if add { e.add(x, y) } else { e.sub(x, y) };
         if add {

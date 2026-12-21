@@ -252,12 +252,12 @@ pub(crate) fn cmp_int<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
     }
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
     let ldrs = e.exp().ldrs;
-    let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
+    let a = if ax && w < 32 && !(ldrs && e.known_bits(a).sign_extended(w)) { e.sext(a, w) } else { a };
     let b = match e.const_int(rhs).filter(|&k| E::imm_cmp(k)) {
         Some(k) => Ok(k),
         None => {
             let b = e.get(rhs)?;
-            Err(if ax && w < 32 && !(ldrs && e.sign_extended(b, w)) { e.sext(b, w) } else { b })
+            Err(if ax && w < 32 && !(ldrs && e.known_bits(b).sign_extended(w)) { e.sext(b, w) } else { b })
         }
     };
     let flags = match (ax, b) {
@@ -425,15 +425,6 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
         P::Ule if zero => P::Eq,
         p => p,
     };
-    // 与 0 比、只看 N / Z（V 为 0）的谓词：`and` 的结果直接给标志（`and; cmp #0` → `ands`）
-    if matches!(pred, P::Eq | P::Ne | P::Slt | P::Sge | P::Sgt | P::Sle)
-        && zero
-        && (w == E::XLEN || (w == 32 && E::HighBits::anyext(32)))
-        && let Some(a) = e.get(c.lhs)
-        && let Some(f) = e.ands_zero(a, w)
-    {
-        return Some((f, int_cond::<E>(pred, w)));
-    }
     // 窄整数（高位不定义的约定下）的 eq / ne：两边都已经零扩展（`ldrb` / `ldrh` 一类）时不用先符号扩展，常量按 w 位
     // 截断直接比（同 LLVM 的 `cmp w8, #0xff`，不是 `sxtb` + `cmn #1`）。无符号的大小比较同理：零扩展和符号扩展一样
     // 保序（`c >= '0'`、`c <= '9'` 一类）
@@ -441,14 +432,14 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
     if (matches!(pred, P::Eq | P::Ne) || unsigned) && w < 32 && E::HighBits::anyext(w) {
         let mask = (1i64 << w) - 1;
         let a = e.get(c.lhs)?;
-        if e.zero_extended(a, w) {
+        if e.known_bits(a).zero_extended(w) {
             let k = e.const_int(c.rhs).map(|k| k & mask);
             let flags = match k {
                 Some(k) if E::imm_arith(k) => Some(e.w32().cmp_imm(a, k)),
                 Some(_) => None,
                 None => {
                     let b = e.get(c.rhs)?;
-                    e.zero_extended(b, w).then(|| e.w32().cmp(a, b))
+                    e.known_bits(b).zero_extended(w).then(|| e.w32().cmp(a, b))
                 }
             };
             if let Some(f) = flags {
@@ -469,7 +460,7 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
         && let Some((b, d)) = e.minus_imm(a)
         && (1..(1i64 << w)).contains(&d)
         && k <= (1i64 << w) - d
-        && e.zero_extended(b, w)
+        && e.known_bits(b).zero_extended(w)
     {
         return Some((e.w32().cmp_imm(a, k), int_cond::<E>(pred, 32)));
     }
@@ -828,7 +819,7 @@ fn zext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId>
     let a = e.get(r.arg)?;
     // i1 本来就是 0 / 1；更宽的零扩展后在目标位宽的正数范围里（目标总比源宽），符号扩展的约定不破；
     // 零扩展的取数已经是零扩展的
-    Some(if from == 1 || from >= to || e.zero_extended(a, from) { a } else { e.zext(a, from) })
+    Some(if from == 1 || from >= to || e.known_bits(a).zero_extended(from) { a } else { e.zext(a, from) })
 }
 
 /// `llvm::ZExtOp`（`i128`）
@@ -881,7 +872,7 @@ fn sext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId>
     let a = e.get(r.arg)?;
     Some(match from {
         1 => e.neg(a),
-        w if E::HighBits::anyext(w) && !e.sign_extended(a, w) => e.sext(a, w),
+        w if E::HighBits::anyext(w) && !e.known_bits(a).sign_extended(w) => e.sext(a, w),
         _ => a,
     })
 }
@@ -1164,11 +1155,6 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     /// `i1` 的乘即与
     fn bool_op<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.and(a, b)
-    }
-    /// 乘常量：目标拆成移位加减（[`ISel::mul_imm`]）
-    fn imm<'s, E: ISel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        let r = e.mul_imm(a, c)?;
-        Some(ext(e, r, w, extend))
     }
     fn wide<'s, E: ISel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
