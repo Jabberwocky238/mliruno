@@ -220,7 +220,7 @@ fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
         (2..32, true) if E::HighBits::ANYEXT => e.sext(a, w),
         (1, false) | (_, true) => a,
         (w, _) if w >= E::XLEN => a,
-        (32, false) if E::CVTF_W32 => a,
+        (32, false) if E::FEATURES.cvtf_w32 => a,
         (_, false) => e.zext(a, w),
     };
     let v = e.int_to_fp(fw, signed, w, src);

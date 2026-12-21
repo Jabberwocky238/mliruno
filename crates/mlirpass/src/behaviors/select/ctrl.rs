@@ -15,7 +15,7 @@ use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
-use super::{HighBits, Dest, ISel, ISelTarget, Select, SelectRule, Test, chain_root, split_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
+use super::{HighBits, Dest, ISel, value_width, ISelTarget, Select, SelectRule, Test, chain_root, split_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -148,7 +148,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             let ssa = rw.ssa();
             ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>() || ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).is_some_and(|f| ssa.op(f).preorder().take(SMALL + 1).count() <= SMALL)
         };
-        let i1bit = if E::BIT_TEST && !chain && ic.is_none() && fc.is_none() && e.exp().brbit && near(e.rw()) {
+        let i1bit = if E::FEATURES.bit_test && !chain && ic.is_none() && fc.is_none() && e.exp().brbit && near(e.rw()) {
             match not_of(e.rw(), r.condition) {
                 Some(c) => Some((c, true, e.rw().ssa().value(r.condition).defining_op())),
                 None => Some((r.condition, false, None)),
@@ -172,7 +172,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                 } else {
                     return None;
                 };
-                let w = e.value_width(x)?;
+                let w = value_width(e, x)?;
                 let v = e.get(x)?;
                 (w == 32 || w == 64 || (w < 32 && e.zero_extended(v, w))).then_some((v, eq))
             })
@@ -182,9 +182,9 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // 试验开关（验证中，默认关，MLIRUNO_EXP_TBZBIT）：合进跳转的单个位测试直接 `tbz` / `tbnz`：`icmp eq / ne (and x, 2^k), 0`
         // 测第 k 位，`icmp slt x, 0` / `icmp sgt x, -1` 测符号位（窄整数测它自己宽度的最高位，与高位怎么扩展无关）。
         // hashbrown reserve_rehash 的控制字节 `ldrb; and #0x80; sxtb; cmp #0; b.ne` → `ldrb; tbnz w, #7`。给出（值，位，位为 1 时走真去向）
-        let bit_test = if E::BIT_TEST && !chain && zero_test.is_none() && e.exp().tbzbit && near(e.rw()) {
+        let bit_test = if E::FEATURES.bit_test && !chain && zero_test.is_none() && e.exp().tbzbit && near(e.rw()) {
             ic.as_ref().and_then(|c| {
-                let w = e.value_width(c.lhs)?;
+                let w = value_width(e, c.lhs)?;
                 match c.predicate {
                     ICmpPredicate::Eq | ICmpPredicate::Ne => {
                         let (x, z) = if e.const_int(c.rhs) == Some(0) { (c.lhs, true) } else { (c.rhs, e.const_int(c.lhs) == Some(0)) };
@@ -358,7 +358,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
             ranges(e, op, from, v, cases, rs, (r.default_destination, default_args));
             return true;
         }
-        if E::JUMP_TABLE && !wide && let Some((lo, span)) = dense(&cases) {
+        if E::FEATURES.jump_table && !wide && let Some((lo, span)) = dense(&cases) {
             table(e, op, from, v, cases, (r.default_destination, default_args), lo, span);
             return true;
         }

@@ -26,7 +26,7 @@ use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
 use crate::passes::RvXlen;
-use crate::behaviors::{Dest, FBin, FCond, FISel, FpWidth, Full, IntForm, ISel, ISelTarget, Ret, Test, VecOp, Word};
+use crate::behaviors::{Dest, FBin, FCond, FISel, Features, FpWidth, Full, IntForm, ISel, ISelTarget, Ret, Test, VecOp, Word};
 
 /// riscv（XLEN 为 `X`），带浮点调用约定
 pub(crate) struct RiscvTarget<X> {
@@ -285,7 +285,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     const XLEN: u32 = X::BITS;
     type HighBits = X::HighBits;
     /// `fcvt.{s,d}.wu` 读源的低 32 位
-    const CVTF_W32: bool = true;
+    const FEATURES: Features = Features { cvtf_w32: true, ..Features::NONE };
     const EQ: u8 = 0;
     const NE: u8 = 1;
     const LO: u8 = 6;

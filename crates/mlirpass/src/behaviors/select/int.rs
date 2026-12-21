@@ -11,7 +11,7 @@ use mlirformat::dialects::{arith, index};
 use super::cmp::{IntCmp, IntCompare, choice, cond_branch_condition, int_compare};
 use super::wide;
 use super::float::{fcmp_flags, fcmp_single, fconst, fselect, fzero, FpWidth};
-use super::{HighBits, ISel, ISelTarget, Select, SelectRule, wide_of};
+use super::{HighBits, ISel, ISelTarget, Select, SelectRule, int_cond, value_width, wide_of};
 use crate::{Rewriter, RuleTable};
 
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
@@ -28,7 +28,7 @@ enum U32Src {
 }
 
 fn mul_u32_parts<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U32Src; 2]> {
-    if !E::MUL_U32 {
+    if !E::FEATURES.mul_u32 {
         return None;
     }
     let ssa = e.rw().ssa();
@@ -134,7 +134,7 @@ fn chain_len<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, dep
 /// `v` 是只给 `cond_br` 当条件的条件链的根（同 LLVM AArch64 的 conjunction tree：`cmp` + `ccmp` 链直接给标志，中间的
 /// `i1` 不物化）
 pub(crate) fn chain_root<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
-    if !E::CCMP {
+    if !E::FEATURES.ccmp {
         return false;
     }
     let ssa = rw.ssa();
@@ -247,7 +247,7 @@ pub(crate) fn emit_chain<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, v: ValueId) -> 
     if narrow && !e.zero_extended(a, w) {
         a = e.zext(a, w);
     }
-    let cond = E::int_cond(lc.predicate, if narrow { 32 } else { w });
+    let cond = int_cond::<E>(lc.predicate, if narrow { 32 } else { w });
     let b = match e.const_int(lc.rhs) {
         Some(k) if narrow => Ok(k & ((1i64 << w) - 1)),
         Some(k) => Ok(k),
@@ -391,8 +391,8 @@ pub(crate) fn cmp_int<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
     let ldrs = e.exp().ldrs;
     let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
-    // 移位的 12 位立即数（见 [`ISel::CMP_LSL12`]；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
-    let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096;
+    // 移位的 12 位立即数（见 [`Features::cmp_lsl12`]；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
+    let lsl12 = |k: i64| E::FEATURES.cmp_lsl12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096;
     let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k) || lsl12(k)) {
         Some(k) => Ok(k),
         None => {
@@ -557,7 +557,7 @@ fn mul_acc<'s, 'a: 's, E: ISel<'s, 'a>>(
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
 pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E::Flags, u8)> {
     use ICmpPredicate as P;
-    let w = e.value_width(c.lhs)?;
+    let w = value_width(e, c.lhs)?;
     // 与 0 比时无符号的 `>` / `<=` 就是 `!=` / `==`
     let zero = e.const_int(c.rhs) == Some(0);
     let pred = match c.predicate {
@@ -572,7 +572,7 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
         && let Some(a) = e.get(c.lhs)
         && let Some(f) = e.ands_zero(a, w)
     {
-        return Some((f, E::int_cond(pred, w)));
+        return Some((f, int_cond::<E>(pred, w)));
     }
     // 窄整数（高位不定义的约定下）的 eq / ne：两边都已经零扩展（`ldrb` / `ldrh` 一类）时不用先符号扩展，常量按 w 位
     // 截断直接比（同 LLVM 的 `cmp w8, #0xff`，不是 `sxtb` + `cmn #1`）。无符号的大小比较同理：零扩展和符号扩展一样
@@ -592,7 +592,7 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
                 }
             };
             if let Some(f) = flags {
-                return Some((f, E::int_cond(pred, 32)));
+                return Some((f, int_cond::<E>(pred, 32)));
             }
         }
     }
@@ -611,7 +611,7 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
         && k <= (1i64 << w) - d
         && e.zero_extended(b, w)
     {
-        return Some((e.w32().cmp_imm(a, k), E::int_cond(pred, 32)));
+        return Some((e.w32().cmp_imm(a, k), int_cond::<E>(pred, 32)));
     }
     // eq / ne 与非 0 常量 k 比，而同块里已经算了 `x - k`（`add x, -k` / `sub x, k`，循环计数的递减）：改成那个差与 0 比
     // （同 LLVM LSR 把出口条件改写成与 0 比，ICmpZero）。比旧值时旧值、新值在回边上同时活着，多一条拷贝和一个跳转块
@@ -621,10 +621,10 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
         && let Some(k) = e.const_int(c.rhs).filter(|&k| k != 0)
         && let Some(a) = minus_const(e, c, k, w)
     {
-        return Some((e.test(a), E::int_cond(pred, w)));
+        return Some((e.test(a), int_cond::<E>(pred, w)));
     }
     let flags = cmp_int(e, w, c.lhs, c.rhs)?;
-    Some((flags, E::int_cond(c.predicate, w)))
+    Some((flags, int_cond::<E>(c.predicate, w)))
 }
 
 /// 比较 `c`（`x` 与常量 `k`，`w` 位）同块里的 `x - k` 在寄存器里的值：还没转换的 `llvm.add x, -k` / `llvm.sub x, k`，或已经选成
@@ -921,7 +921,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
         if in_chain::<E>(e.rw(), op) {
             return false;
         }
-        if E::SATURATING_FCVT {
+        if E::FEATURES.saturating_fcvt {
             if let Some(conv) = saturating_cast(e.rw().ssa(), r) {
                 let Some(v) = e.get(conv) else { return false };
                 e.replace(op, &[v]);
@@ -963,7 +963,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
 // ---- 扩展、截断、常量 ----
 
 fn zext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId> {
-    let from = e.value_width(r.arg)?;
+    let from = value_width(e, r.arg)?;
     let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
     // i1 本来就是 0 / 1；更宽的零扩展后在目标位宽的正数范围里（目标总比源宽），符号扩展的约定不破；
@@ -1026,7 +1026,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
 }
 
 fn sext<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId> {
-    let from = e.value_width(r.arg)?;
+    let from = value_width(e, r.arg)?;
     E::width_of(e.ir().interners().legacy_type(r.res))?;
     let a = e.get(r.arg)?;
     Some(match from {
@@ -1070,7 +1070,7 @@ fn narrow<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<V
 
 fn trunc<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueId> {
     let to = E::width_of(e.ir().interners().legacy_type(r.res))?;
-    e.value_width(r.arg)?;
+    value_width(e, r.arg)?;
     narrow(e, r.arg, to)
 }
 
@@ -1286,7 +1286,7 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
     where
         'a: 's,
     {
-        if E::ZERO_REG_SUB
+        if E::FEATURES.zero_reg_sub
             && w == E::XLEN
             && e.const_int(self.lhs) == Some(0)
             && e.exp().negzr
@@ -1439,7 +1439,7 @@ fn masked_merge(ssa: &mlirformat::SsaCfg<'_>, outer: OpId) -> Option<(OpId, OpId
 
 /// `op`（`and` 或内层 `xor`）是某个掩码合并链的一环、整条链由外层 `xor` 一起展开：先不转换它
 fn in_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &E, op: OpId) -> bool {
-    if !E::HAS_AND_NOT {
+    if !E::FEATURES.and_not {
         return false;
     }
     let ssa = e.ir();
@@ -1454,7 +1454,7 @@ fn in_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &E, op: OpId) -> bool {
     let outer = if ssa.op(op).is::<llvm::AndOp>() { up(op) } else { up(op).and_then(up) };
     // 与外层展开同样的宽度条件，否则外层不展开、这里又跳过，链上的 op 没人转换
     // 使用者可能是没有结果的 op（store 等）：先认外层是 `xor`，再取结果
-    let fits = |x: OpId| ssa.op(x).is::<llvm::XOrOp>() && ssa.op(x).results().first().is_some_and(|&r| e.value_width(r).is_some_and(|w| w > 1 && w <= E::XLEN));
+    let fits = |x: OpId| ssa.op(x).is::<llvm::XOrOp>() && ssa.op(x).results().first().is_some_and(|&r| value_width(e, r).is_some_and(|w| w > 1 && w <= E::XLEN));
     outer.filter(|&x| fits(x)).and_then(|x| masked_merge(ssa, x)).is_some_and(|(a, b, ..)| a == op || b == op)
 }
 
@@ -1462,12 +1462,12 @@ fn in_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &E, op: OpId) -> bool {
 /// 掩码 m 上比 `eor; and; eor` 少一级依赖）。sha1 前 20 轮的 Ch = (b & c) | (~b & d) 被中端规范成 `((c ^ d) & b) ^ d`，b 是
 /// 上一轮刚算出的值、在关键路径上（A510 顺序核每轮多一拍）
 fn unfold_masked_merge<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId) -> Option<bool> {
-    if !E::HAS_AND_NOT {
+    if !E::FEATURES.and_not {
         return None;
     }
     let (and_op, xor_op, x, y, m) = masked_merge(e.ir(), op)?;
     let r = e.ir().op(op).result(0);
-    if !e.value_width(r).is_some_and(|w| w > 1 && w <= E::XLEN) {
+    if !value_width(e, r).is_some_and(|w| w > 1 && w <= E::XLEN) {
         return None;
     }
     let (Some(xr), Some(yr), Some(mr)) = (e.get(x), e.get(y), e.get(m)) else { return Some(false) };
@@ -2285,7 +2285,7 @@ impl<'a> Select<'a> for arith::Select {
 /// arith / index 的整数位宽转换（含 `index`）：变宽扩展（`signed` 为符号扩展），变窄截断（同 llvm.sext / zext / trunc 的选法），
 /// 等宽不用指令
 fn resize<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, out: Ty) -> bool {
-    let (Some(from), Some(to)) = (e.value_width(arg), E::width_of(e.ir().interners().legacy_type(out))) else { return false };
+    let (Some(from), Some(to)) = (value_width(e, arg), E::width_of(e.ir().interners().legacy_type(out))) else { return false };
     if from > to {
         return llvm::TruncOp { arg, res: out, ..Default::default() }.select(op, e);
     }

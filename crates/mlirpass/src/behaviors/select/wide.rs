@@ -14,7 +14,7 @@ use alloc::string::String;
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{HighBits, ISel, Ret, wide_of};
+use super::{HighBits, ISel, Ret, int_cond, wide_of};
 use crate::Rewriter;
 
 /// 结果是不是 `i128`
@@ -288,7 +288,7 @@ pub(super) fn compare<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: V
             let y = e.xor(a1, b1);
             let d = e.or(x, y);
             let f = e.test(d);
-            e.setcc(f, E::int_cond(p, E::XLEN))
+            e.setcc(f, int_cond::<E>(p, E::XLEN))
         }
         _ => {
             // 低半总按无符号比
@@ -300,9 +300,9 @@ pub(super) fn compare<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: V
                 q => q,
             };
             let fl = e.cmp(a0, b0);
-            let lo = e.setcc(fl, E::int_cond(unsigned, E::XLEN));
+            let lo = e.setcc(fl, int_cond::<E>(unsigned, E::XLEN));
             let fh = e.cmp(a1, b1);
-            let hi = e.setcc(fh, E::int_cond(p, E::XLEN));
+            let hi = e.setcc(fh, int_cond::<E>(p, E::XLEN));
             e.select(fh, E::EQ, lo, hi)
         }
     };

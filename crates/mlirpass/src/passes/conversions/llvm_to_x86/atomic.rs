@@ -13,7 +13,7 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
-use crate::behaviors::ISel as _;
+use crate::behaviors::{cmpxchg_users, deliver_cmpxchg, ISel as _};
 use crate::passes::conversions::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
 use crate::Rewriter;
@@ -44,7 +44,7 @@ const fn rax(s: Size) -> Gpr {
 pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let Some(s) = int_size(rw, r.cmp) else { return false };
     let mut e = Emit::new(rw, op);
-    let Some(users) = e.cmpxchg_users(op) else { return false };
+    let Some(users) = cmpxchg_users(&e, op) else { return false };
     let (Some(want), Some(new), Some(p)) = (e.get(r.cmp), e.get(r.val), e.get(r.ptr)) else { return false };
     // 整个 rax 拷（8 / 16 位的 mov 要读入旧值；cmpxchg 只看低位）
     let a = e.mv_to(want, rax(Size::Q));
@@ -61,7 +61,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
     let eq = e.setcc(zf, CC_E);
     let old = e.mv_to(old, XV);
-    e.deliver_cmpxchg(users, old, eq);
+    deliver_cmpxchg(&mut e, users, old, eq);
     e.rw.erase(op);
     true
 }

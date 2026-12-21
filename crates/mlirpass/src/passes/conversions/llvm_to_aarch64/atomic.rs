@@ -15,7 +15,7 @@ use alloc::format;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
-use crate::behaviors::ISel as _;
+use crate::behaviors::{cmpxchg_users, deliver_cmpxchg, ISel as _};
 use crate::passes::conversions::Cast;
 use mlirformat::dialects::aarch64::Aapcs64;
 use super::ctrl::{Conv, emit_call, emit_call_regs};
@@ -58,7 +58,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm:
     };
     let name = format!("__aarch64_cas{n}_{}", suffix(o));
     let mut e = Emit::new(rw, op, x);
-    let Some(users) = e.cmpxchg_users(op) else { return false };
+    let Some(users) = cmpxchg_users(&e, op) else { return false };
     let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
         return false;
     };
@@ -74,7 +74,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm:
         _ => e.cmp(old, want),
     };
     let eq = e.setcc(f, EQ);
-    e.deliver_cmpxchg(users, old, eq);
+    deliver_cmpxchg(&mut e, users, old, eq);
     e.rw.erase(op);
     true
 }

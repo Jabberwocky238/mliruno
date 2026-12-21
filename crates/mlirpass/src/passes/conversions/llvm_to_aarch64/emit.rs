@@ -14,7 +14,7 @@ use core::marker::PhantomData;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
-use crate::behaviors::{AnyExt, Dest, Full, IntForm, ISel, Ret, Test, Word};
+use crate::behaviors::{AnyExt, Dest, Features, Full, IntForm, ISel, Ret, Test, Word};
 use mlirformat::At;
 use mlirformat::dialects::aarch64::Aapcs64;
 use super::ctrl::{Conv, emit_call};
@@ -732,9 +732,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.view()
     }
 
-    const SATURATING_FCVT: bool = true;
-    const CVTF_W32: bool = true;
-    const HAS_AND_NOT: bool = true;
 
     fn and_not(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&aarch64::BicShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
@@ -781,7 +778,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
     }
 
-    const JUMP_TABLE: bool = true;
 
     /// `br_table`：下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏（同 LLVM 的
     /// JumpTableDest16 用任意寄存器的下标；原 JTFREE，第十三轮转默认，不再把下标拷进 x16、`movz x17, #0`）
@@ -801,6 +797,17 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         rw.ssa().op(cmp).result(1)
     }
 
+    const FEATURES: Features = Features {
+        saturating_fcvt: true,
+        cvtf_w32: true,
+        jump_table: true,
+        mul_u32: true,
+        bit_test: true,
+        zero_reg_sub: true,
+        cmp_lsl12: true,
+        and_not: true,
+        ccmp: true,
+    };
     const EQ: u8 = 0;
     fn exp(&self) -> ISelExp {
         self.x
@@ -1093,10 +1100,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: self.xv(), ..Default::default() })
     }
 
-    const MUL_U32: bool = true;
-    const BIT_TEST: bool = true;
-    const ZERO_REG_SUB: bool = true;
-    const CMP_LSL12: bool = true;
 
     /// `and x, #2^k` 的第 k 位；`lsr x, #(宽 - 1)`（`ubfm x, #63, #63` / W 的 `#31, #31`）的最高位
     /// `sub #d`，或 `add` 负的立即数
@@ -1149,7 +1152,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
         None
     }
-    const CCMP: bool = true;
 
     /// `ccmp` / `ccmn`（立即数 0..31 / -31..-1，否则寄存器）；`#nzcv` 取让 `cond` 为 `want` 的标志
     fn ccmp(&mut self, a: ValueId, b: Result<i64, ValueId>, wide: bool, flags: ValueId, pcond: u8, cond: u8, want: bool) -> Option<ValueId> {
