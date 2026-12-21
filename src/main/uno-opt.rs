@@ -11,6 +11,7 @@
 //! 写 `.s`（顶层的 `builtin.module` 先拆平）。如：
 //! `uno-opt x.mlir --target=riscv32 -march=rv32imafdc -mabi=ilp32d -p 'builtin.module(convert-scf-to-cf,convert-arith-to-riscv{march=rv32imafdc abi=ilp32d},riscv-regalloc{march=rv32imafdc})' -c -o x.o`
 
+use functable::FnTable;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -403,6 +404,1199 @@ impl Options {
     }
 }
 
+/// 按名字建 pass 的构造函数：名字、`k=v` 选项
+type Ctor = for<'k> fn(&str, Vec<(&'k str, &'k str)>) -> Result<Box<dyn Pass>, String>;
+
+/// 没有选项的 pass 收到选项时报错
+fn no_opts(name: &str, kv: &[(&str, &str)]) -> Result<(), String> {
+    match kv.first() {
+        Some((k, _)) => Err(format!("{name} 没有选项 {k}")),
+        None => Ok(()),
+    }
+}
+
+/// pass 注册表：名字 → 构造函数（每个 pass 一个小函数，代替一整个按名字分派的大 `match`）
+fn registry<'n>() -> FnTable<&'n str, Ctor> {
+    let mut t: FnTable<&'n str, Ctor> = FnTable::new();
+    t.insert("canonicalize", |_, kv| {
+        let mut level = RegionSimplify::default();
+        let mut top_down = true;
+        let mut cse = false;
+        let mut max = None;
+        for (k, v) in kv {
+            match (k, v) {
+                ("top-down", "true" | "1") => top_down = true,
+                ("top-down", "false" | "0") => top_down = false,
+                ("region-simplify", "normal") => level = RegionSimplify::Normal,
+                ("region-simplify", "aggressive") => level = RegionSimplify::Aggressive,
+                ("region-simplify", "disabled") => level = RegionSimplify::Disabled,
+                ("cse-between-iterations", "true" | "1") => cse = true,
+                ("cse-between-iterations", "false" | "0") => cse = false,
+                ("max-iterations", "-1") => max = Some(usize::MAX),
+                ("max-iterations", n) => max = Some(n.parse::<usize>().map_err(|_| format!("canonicalize 的 max-iterations 应是非负整数：{n}"))?),
+                // 只是要求收敛（不收敛时报错）；这里的规范化总是跑到不动点
+                ("test-convergence", "true" | "1" | "false" | "0") => {}
+                _ => return Err(format!("canonicalize 不认识选项 {k}={v}")),
+            }
+        }
+        let mut c = Canonicalize::new().region_simplify(level).top_down(top_down).cse_between_iterations(cse);
+        if let Some(n) = max {
+            c = c.max_iterations(n);
+        }
+        Ok(Box::new(c))
+    });
+    t.insert("cse", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>)
+    });
+    t.insert("trivial-dce", |name, kv| {
+        let mut p = TrivialDeadCodeElimination::new();
+        for (k, v) in &kv {
+            p = match (*k, v.as_ref()) {
+                ("recursive", "true" | "1") => p.recursive(true),
+                ("recursive", "false" | "0") => p.recursive(false),
+                ("remove-blocks", "true" | "1") => p.remove_blocks(true),
+                ("remove-blocks", "false" | "0") => p.remove_blocks(false),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：recursive=true|false、remove-blocks=true|false）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("mem2reg", |_, kv| {
+        for (k, v) in kv {
+            match (k, v) {
+                // 这里的 mem2reg 本来就不做 region 化简：只接受关掉
+                ("region-simplify", "false" | "0") => {}
+                _ => return Err(format!("mem2reg 不认识选项 {k}={v}（可用：region-simplify=false）")),
+            }
+        }
+        Ok(Box::new(Mem2Reg::new()))
+    });
+    t.insert("sroa", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(Sroa::new()) as Box<dyn Pass>)
+    });
+    t.insert("instcombine", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass>)
+    });
+    t.insert("gvn", |_, kv| {
+        match kv.as_slice() {
+            [] | [("ptr-bits", "64")] => Ok(Box::new(GlobalValueNumbering::<P64>::new()) as Box<dyn Pass>),
+            [("ptr-bits", "32")] => Ok(Box::new(GlobalValueNumbering::<P32>::new()) as Box<dyn Pass>),
+            _ => Err(String::from("gvn 只认选项 ptr-bits=32|64")),
+        }
+    });
+    t.insert("llvm-const-copy-elim", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ConstantCopyElim::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-div-by-constant", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(DivByConstant::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-loop-vectorize", |_, kv| {
+        match kv.as_slice() {
+        [("target", "aarch64")] | [] => Ok(Box::new(LoopVectorize::aarch64()) as Box<dyn Pass>),
+        [("target", "x86")] => Ok(Box::new(LoopVectorize::x86()) as Box<dyn Pass>),
+        _ => Err(String::from("llvm-loop-vectorize 只认 target=aarch64|x86")),
+    }
+    });
+    t.insert("llvm-switch-to-table", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(SwitchToTable::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-remat-constants", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(RematerializeConstants::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-stack-coloring", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(StackColoring::<P64>::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-float-const-pool", |_, kv| {
+        match kv.as_slice() {
+        [("target", "x86")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::X86)) as Box<dyn Pass>),
+        [] | [("target", "aarch64")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::Aarch64)) as Box<dyn Pass>),
+        _ => Err(String::from("llvm-float-const-pool 只认选项 target=aarch64|x86")),
+    }
+    });
+    t.insert("llvm-constraint-elim", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ConstraintElimination::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-indvars", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(IndVarSimplify::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-licm", |_, kv| {
+        match kv.as_slice() {
+            [] | [("ptr-bits", "64")] => Ok(Box::new(LoopHoist::<P64>::new()) as Box<dyn Pass>),
+            [("ptr-bits", "32")] => Ok(Box::new(LoopHoist::<P32>::new()) as Box<dyn Pass>),
+            _ => Err(String::from("llvm-licm 只认选项 ptr-bits=32|64")),
+        }
+    });
+    t.insert("llvm-tailcallelim", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-loop-rotate", |_, kv| {
+        let mut p = LoopRotate::new();
+        for (k, v) in kv {
+            p = match k {
+                "max-header" => p.max_header(v.parse().map_err(|_| format!("llvm-loop-rotate 的 max-header 应是整数：{v}"))?),
+                _ => return Err(format!("llvm-loop-rotate 不认识选项 {k}={v}")),
+            };
+        }
+        Ok(Box::new(p) as Box<dyn Pass>)
+    });
+    // 流水线最后那遍只改出口用处的 LoopRotate（rustc 后端 target.rs 的 `LoopRotate::new().exit_uses_only()`）
+    t.insert("llvm-loop-exit-iv", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LoopRotate::new().exit_uses_only()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-loop-unroll", |_, kv| {
+        let mut p = LoopUnroll::new();
+        for (k, v) in kv {
+            p = match k {
+                "max-trip" => p.max_trip(v.parse().map_err(|_| format!("llvm-loop-unroll 的 max-trip 应是整数：{v}"))?),
+                "threshold" => p.threshold(v.parse().map_err(|_| format!("llvm-loop-unroll 的 threshold 应是整数：{v}"))?),
+                "trial-threshold" => p.trial_threshold(v.parse().map_err(|_| format!("llvm-loop-unroll 的 trial-threshold 应是整数：{v}"))?),
+                _ => return Err(format!("llvm-loop-unroll 不认识选项 {k}={v}")),
+            };
+        }
+        Ok(Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("llvm-sroa", |_, kv| {
+        match kv.as_slice() {
+            [] | [("ptr-bits", "64")] => Ok(Box::new(ScalarReplacementOfAggregates::<P64>::new()) as Box<dyn Pass>),
+            [("ptr-bits", "32")] => Ok(Box::new(ScalarReplacementOfAggregates::<P32>::new()) as Box<dyn Pass>),
+            _ => Err(String::from("llvm-sroa 只认选项 ptr-bits=32|64")),
+        }
+    });
+    t.insert("aarch64-sched", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(Aarch64Sched::new()) as Box<dyn Pass>)
+    });
+    t.insert("x86-sched", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(X86Sched::new()) as Box<dyn Pass>)
+    });
+    t.insert("aarch64-peephole", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(Aarch64Peephole::new()) as Box<dyn Pass>)
+    });
+    t.insert("aarch64-ext-elim", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(Aarch64ExtElim::new()) as Box<dyn Pass>)
+    });
+    t.insert("x86-ext-elim", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(X86ExtElim::new()) as Box<dyn Pass>)
+    });
+    t.insert("aarch64-post-ra", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(Aarch64PostRa::new()) as Box<dyn Pass>)
+    });
+    t.insert("riscv-sched", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(RiscvSched::new()) as Box<dyn Pass>)
+    });
+    t.insert("riscv-regalloc", |name, kv| {
+        // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
+        let (mut pool, mut fpr_spill, mut fast) = (Vec::new(), false, false);
+        let mut rest = Vec::new();
+        for &(k, v) in &kv {
+            match k {
+                "const-pool" => {
+                    for r in v.split(',') {
+                        pool.push(match r {
+                            "gp" => 3,
+                            "tp" => 4,
+                            _ => return Err(format!("{name} 的 const-pool 只能用 gp、tp：{r}")),
+                        });
+                    }
+                }
+                "fpr-spill" => fpr_spill = flag(v).ok_or_else(|| format!("{name} 的 fpr-spill 要 true / false"))?,
+                "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
+                _ => rest.push((k, v)),
+            }
+        }
+        riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvRegAlloc::<Rv32>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> } else { Box::new(RiscvRegAlloc::<Rv64>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> })
+    });
+    t.insert("aarch64-regalloc", |name, kv| {
+        let mut fast = false;
+        for &(k, v) in &kv {
+            match k {
+                "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
+            }
+        }
+        Ok(Box::new(Aarch64RegAlloc::new().fast(fast)) as Box<dyn Pass>)
+    });
+    t.insert("x86-regalloc", |name, kv| {
+        let mut fast = false;
+        for &(k, v) in &kv {
+            match k {
+                "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
+            }
+        }
+        Ok(Box::new(X86RegAlloc::new().fast(fast)) as Box<dyn Pass>)
+    });
+    t.insert("convert-arith-to-amdgpu", |name, kv| {
+        let (mut sat, mut rtz) = (false, false);
+        let mut rest = Vec::new();
+        for &(k, v) in &kv {
+            match (k, flag(v)) {
+                ("saturate-fp8-truncf", Some(b)) => sat = b,
+                ("allow-packed-f16-round-to-zero", Some(b)) => rtz = b,
+                _ => rest.push((k, v)),
+            }
+        }
+        chipset(name, &rest).map(|c| Box::new(ArithToAmdgpu::new(c, sat, rtz)) as Box<dyn Pass>)
+    });
+    t.insert("amdgpu-maskedload-to-load", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AmdgpuMaskedloadToLoad::new()) as Box<dyn Pass>)
+    });
+    t.insert("amdgpu-resolve-strided-metadata", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AmdgpuResolveStridedMetadata::new()) as Box<dyn Pass>)
+    });
+    t.insert("nvgpu-optimize-shared-memory", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(NvgpuOptimizeSharedMemory::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-amdgpu-to-rocdl", |name, kv| {
+        chipset(name, &kv).map(|c| Box::new(AmdgpuToRocdl::new(c)) as Box<dyn Pass>)
+    });
+    t.insert("convert-gpu-to-rocdl", |name, kv| {
+        gpu_to_rocdl(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("convert-gpu-to-nvvm", |name, kv| {
+        gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("convert-math-to-xevm", |name, kv| {
+        math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("convert-xevm-to-llvm", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass>)
+    });
+    t.insert("gpu-to-llvm", |name, kv| {
+        gpu_to_llvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("convert-nvgpu-to-nvvm", |_, _| {
+        Ok(Box::new(mlirpass::NvgpuToNvvm::new(LlvmTypes::default())) as Box<dyn Pass>)
+    });
+    t.insert("convert-nvvm-to-llvm", |_, _| {
+        Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-xegpu-to-xevm", |name, kv| {
+        xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("convert-vector-to-amx", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::VectorToAmx::new()) as Box<dyn Pass>)
+    });
+    t.insert("arm-sme-vector-legalization", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSmeVectorLegalization::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-add-comdats", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::AddComdats::new()) as Box<dyn Pass>)
+    });
+    t.insert("lower-vector-mask", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::LowerVectorMask::new()) as Box<dyn Pass>)
+    });
+    t.insert("arm-sve-legalize-vector-storage", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSveLegalizeVectorStorage::new()) as Box<dyn Pass>)
+    });
+    t.insert("arm-sme-outer-product-fusion", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mlirpass::ArmSmeOuterProductFusion::new()) as Box<dyn Pass>)
+    });
+    t.insert("enable-arm-streaming", |name, kv| {
+        enable_arm_streaming(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("amdgpu-emulate-atomics", |name, kv| {
+        chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>)
+    });
+    t.insert("convert-arith-to-llvm", |name, kv| {
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>)
+    });
+    t.insert("convert-cf-to-llvm", |name, kv| {
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>)
+    });
+    t.insert("convert-complex-to-llvm", |name, kv| {
+        let mut range = ComplexRange::default();
+        for (k, v) in kv {
+            range = match (k, v) {
+                ("complex-range", "improved") => ComplexRange::Improved,
+                ("complex-range", "basic") => ComplexRange::Basic,
+                ("complex-range", "none") => ComplexRange::None,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+            };
+        }
+        Ok(Box::new(ComplexToLlvm::new(LlvmTypes::default(), range)) as Box<dyn Pass>)
+    });
+    t.insert("convert-complex-to-standard", |name, kv| {
+        let mut range = ComplexRange::Improved;
+        for (k, v) in kv {
+            range = match (k, v) {
+                ("complex-range", "improved") => ComplexRange::Improved,
+                ("complex-range", "basic") => ComplexRange::Basic,
+                ("complex-range", "none") => ComplexRange::None,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+            };
+        }
+        Ok(Box::new(ComplexToStandard::new(range)) as Box<dyn Pass>)
+    });
+    t.insert("convert-func-to-llvm", |name, kv| {
+        llvm_types(name, &kv, &["use-bare-ptr-memref-call-conv"]).map(|(t, f)| Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(f.contains(&"use-bare-ptr-memref-call-conv"))) as Box<dyn Pass>)
+    });
+    t.insert("convert-index-to-llvm", |name, kv| {
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(IndexToLlvm::new(t)) as Box<dyn Pass>)
+    });
+    t.insert("convert-math-to-llvm", |name, kv| {
+        let mut approximate = true;
+        for (k, v) in kv {
+            match (k, flag(v)) {
+                ("approximate-log1p", Some(b)) => approximate = b,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+            }
+        }
+        Ok(Box::new(MathToLlvm::with_options(LlvmTypes::default(), approximate)))
+    });
+    t.insert("convert-math-to-libm", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-scf-to-cf", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-ub-to-llvm", |name, kv| {
+        llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>)
+    });
+    t.insert("convert-to-llvm", |name, kv| {
+        let mut filter: Vec<&str> = Vec::new();
+        let mut rest = Vec::new();
+        for &(k, v) in &kv {
+            match k {
+                "filter-dialects" => filter.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
+                "dynamic" | "allow-pattern-rollback" => {
+                    flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
+                }
+                _ => rest.push((k, v)),
+            }
+        }
+        let (t, _) = llvm_types(name, &rest, &[])?;
+        ConvertToLlvm::new(t).filter_dialects(&filter).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("convert-vector-to-llvm", |name, kv| {
+        let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw", "vector-contract-lowering", "vector-transpose-lowering"];
+        let mut o = VectorToLlvmOptions::default();
+        for (k, v) in &kv {
+            match (*k, *v) {
+                ("vector-contract-lowering", "dot") => o.contract_to_llvm_intr = false,
+                ("vector-contract-lowering", "llvmintr") => o.contract_to_llvm_intr = true,
+                ("vector-transpose-lowering", "eltwise") => o.transpose_to_llvm_intr = false,
+                ("vector-transpose-lowering", "llvmintr") => o.transpose_to_llvm_intr = true,
+                ("vector-contract-lowering" | "vector-transpose-lowering", _) => return Err(format!("{name} 的 {k}={v} 还没实现（可用：dot / eltwise、llvmintr）")),
+                _ => {}
+            }
+            if matches!(*k, "vector-contract-lowering" | "vector-transpose-lowering") {
+                continue;
+            }
+            let Some(on) = flag(v) else { return Err(format!("{name} 的 {k} 应是 true / false：{v}")) };
+            match *k {
+                "reassociate-fp-reductions" => o.reassociate_fp_reductions = on,
+                "force-32bit-vector-indices" => o.force_32bit_vector_indices = on,
+                "use-vector-alignment" => o.use_vector_alignment = on,
+                "enable-gep-inbounds-nuw" => o.enable_gep_inbounds_nuw = on,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：{}）", names.join("、"))),
+            }
+        }
+        Ok(Box::new(VectorToLlvm::new(LlvmTypes::default(), o)) as Box<dyn Pass>)
+    });
+    t.insert("expand-strided-metadata", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass>)
+    });
+    t.insert("finalize-memref-to-llvm", |name, kv| {
+        llvm_types(name, &kv, &["use-aligned-alloc", "use-generic-functions"]).map(|(t, f)| {
+        Box::new(MemRefToLlvm::new(t).use_aligned_alloc(f.contains(&"use-aligned-alloc")).use_generic_functions(f.contains(&"use-generic-functions"))) as Box<dyn Pass>
+    })
+    });
+    t.insert("lower-affine", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>)
+    });
+    t.insert("reconcile-unrealized-casts", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-request-c-wrappers", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-llvm-to-riscv", |name, kv| {
+        riscv_target(name, &kv).map(|(rv32, abi, fpu)| {
+        if rv32 { Box::new(LlvmToRiscv::rv32_with(abi).fpu(fpu)) as Box<dyn Pass> } else { Box::new(LlvmToRiscv::rv64_with(abi).fpu(fpu)) as Box<dyn Pass> }
+    })
+    });
+    t.insert("convert-arith-to-riscv", |name, kv| {
+        riscv_target(name, &kv).map(|(rv32, abi, _)| {
+        if rv32 { Box::new(ArithToRiscv::rv32_with(abi)) as Box<dyn Pass> } else { Box::new(ArithToRiscv::rv64_with(abi)) as Box<dyn Pass> }
+    })
+    });
+    t.insert("convert-llvm-to-aarch64", |name, kv| {
+        let mut darwin = false;
+        for (k, v) in kv {
+            match k {
+                "darwin" => darwin = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 没有选项 {k}")),
+            }
+        }
+        Ok(if darwin { Box::new(LlvmToAarch64::darwin()) as Box<dyn Pass> } else { Box::new(LlvmToAarch64::new()) })
+    });
+    t.insert("convert-llvm-to-x86", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>)
+    });
+    t.insert("shard-partition", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(mliruno::pass::ShardPartition::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-layerwise-constant-fold", |name, kv| {
+        let mut aggressive = false;
+        for &(k, v) in &kv {
+            match k {
+                "aggressive-reduce-constant" => aggressive = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}")),
+            }
+        }
+        Ok(Box::new(TosaLayerwiseConstantFold::new(aggressive)) as Box<dyn Pass>)
+    });
+    t.insert("gpu-map-parallel-loops", |name, kv| {
+        let mut policy = MappingPolicy::OutermostFirst;
+        for &(k, v) in &kv {
+            match k {
+                "mapping-policy" => policy = MappingPolicy::parse(v).ok_or_else(|| format!("{name} 的 mapping-policy 不认识 {v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：mapping-policy）")),
+            }
+        }
+        Ok(Box::new(GpuMapParallelLoops::new(policy)) as Box<dyn Pass>)
+    });
+    let ctor_nvvm_attach_target: Ctor = |name, kv| {
+        let kind = match name {
+            "nvvm-attach-target" => TargetKind::Nvvm,
+            "rocdl-attach-target" => TargetKind::Rocdl,
+            _ => TargetKind::Xevm,
+        };
+        let mut p = AttachTarget::new(kind);
+        for (k, v) in &kv {
+            p = p.option(k, v.as_ref())?;
+        }
+        Ok(Box::new(p) as Box<dyn Pass>)
+    };
+    t.insert("nvvm-attach-target", ctor_nvvm_attach_target);
+    t.insert("rocdl-attach-target", ctor_nvvm_attach_target);
+    t.insert("xevm-attach-target", ctor_nvvm_attach_target);
+    t.insert("xegpu-blocking", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(XeGPUBlocking::new()) as Box<dyn Pass>)
+    });
+    t.insert("xegpu-wg-to-sg-distribute", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(XeGPUWgToSgDistribute::new()) as Box<dyn Pass>)
+    });
+    t.insert("xegpu-vector-linearize", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(XeGPUVectorLinearize::new()) as Box<dyn Pass>)
+    });
+    t.insert("xegpu-optimize-peephole", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(XeGPUPeepholeOptimizer::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-vector-to-gpu", |name, kv| {
+        let mut nv = false;
+        for &(k, v) in &kv {
+            match k {
+                "use-nvgpu" => nv = flag(v).ok_or_else(|| format!("{name} 的 use-nvgpu 要 true / false"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：use-nvgpu）")),
+            }
+        }
+        Ok(Box::new(VectorToGpu::new(nv)) as Box<dyn Pass>)
+    });
+    t.insert("convert-vector-to-xegpu", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(VectorToXeGPU::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-to-mlprogram", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaToMLProgram::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-to-linalg", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaToLinalg::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-to-tensor", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaToTensor::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-arith-const-to-tosa-const", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaArithConstantToTosaConst::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-convert-integer-type-to-signless", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaConvertIntegerTypeToSignless::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-downgrade-1-1-to-1-0", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaDowngrade1p1To1p0::new()) as Box<dyn Pass>)
+    });
+    t.insert("tosa-optional-decompositions", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TosaOptionalDecompositions::new()) as Box<dyn Pass>)
+    });
+    t.insert("symbol-dce", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>)
+    });
+    t.insert("ensure-debug-info-scope-on-llvm-func", |name, kv| {
+        let mut p = DiScopeForLlvmFunc::new();
+        for (k, v) in &kv {
+            p = match (*k, *v) {
+                ("emission-kind", "None") => p.emission_kind("None"),
+                ("emission-kind", "Full") => p.emission_kind("Full"),
+                ("emission-kind", "LineTablesOnly") => p.emission_kind("LineTablesOnly"),
+                ("emission-kind", "DebugDirectivesOnly") => p.emission_kind("DebugDirectivesOnly"),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("drop-equivalent-buffer-results", |name, kv| {
+        let mut modify = false;
+        for (k, v) in kv {
+            match k {
+                "modify-public-functions" => modify = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 没有选项 {k}")),
+            }
+        }
+        Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass>)
+    });
+    t.insert("eliminate-empty-tensors", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass>)
+    });
+    t.insert("bufferization-lower-deallocations", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass>)
+    });
+    t.insert("buffer-deallocation-simplification", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(BufferDeallocationSimplification::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-forall-to-for", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ForallToForLoop::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-forall-to-parallel", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ForallToParallelLoop::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-parallel-for-to-nested-fors", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ParallelForToNestedFors::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-for-to-while", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ForToWhileLoop::new()) as Box<dyn Pass>)
+    });
+    t.insert("static-memory-planner-analysis", |name, kv| {
+        let (mut algorithm, mut arena) = (MemoryPlannerAlgorithm::Trivial, ArenaMode::Allocate);
+        for (k, v) in &kv {
+            match *k {
+                "algorithm" => algorithm = MemoryPlannerAlgorithm::parse(v)?,
+                "arena-mode" => arena = ArenaMode::parse(v)?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：algorithm、arena-mode）")),
+            }
+        }
+        Ok(Box::new(StaticMemoryPlanner::new(algorithm, arena)) as Box<dyn Pass>)
+    });
+    t.insert("expand-realloc", |name, kv| {
+        let mut emit = true;
+        for (k, v) in &kv {
+            match *k {
+                "emit-deallocs" => emit = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emit-deallocs）")),
+            }
+        }
+        Ok(Box::new(ExpandRealloc::new(emit)) as Box<dyn Pass>)
+    });
+    t.insert("empty-tensor-to-alloc-tensor", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(EmptyTensorToAllocTensor::new()) as Box<dyn Pass>)
+    });
+    t.insert("buffer-loop-hoisting", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(BufferLoopHoisting::new()) as Box<dyn Pass>)
+    });
+    t.insert("buffer-results-to-out-params", |name, kv| {
+        let mut p = BufferResultsToOutParams::default();
+        for (k, v) in kv {
+            let on = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
+            match k {
+                "add-result-attribute" => p.add_result_attribute = on,
+                "hoist-static-allocs" => p.hoist_static_allocs = on,
+                "hoist-dynamic-allocs" => p.hoist_dynamic_allocs = on,
+                "modify-public-functions" => p.modify_public_functions = on,
+                _ => return Err(format!("{name} 没有选项 {k}")),
+            }
+        }
+        Ok(Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("linalg-generalize-named-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>)
+    });
+    t.insert("linalg-specialize-generic-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>)
+    });
+    t.insert("linalg-inline-scalar-operands", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>)
+    });
+    t.insert("linalg-fold-into-elementwise", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>)
+    });
+    t.insert("affine-expand-index-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass>)
+    });
+    t.insert("affine-expand-index-ops-as-affine", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>)
+    });
+    t.insert("scf-for-loop-range-folding", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ForLoopRangeFolding::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-for-loop-specialization", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ForLoopSpecialization::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-parallel-loop-specialization", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ParallelLoopSpecialization::new()) as Box<dyn Pass>)
+    });
+    t.insert("set-llvm-module-datalayout", |name, kv| {
+        let mut layout = String::new();
+        for &(k, v) in &kv {
+            match k {
+                "data-layout" => layout = v.to_string(),
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：data-layout）")),
+            }
+        }
+        Ok(Box::new(SetLlvmModuleDataLayout::new(layout)) as Box<dyn Pass>)
+    });
+    t.insert("shape-to-shape-lowering", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ShapeToShapeLowering::new()) as Box<dyn Pass>)
+    });
+    t.insert("scf-for-loop-peeling", |name, kv| {
+        let (mut front, mut skip) = (false, true);
+        for &(k, v) in &kv {
+            match k {
+                "peel-front" => front = flag(v).ok_or_else(|| format!("{name} 的 peel-front 要 true / false"))?,
+                "skip-partial" => skip = flag(v).ok_or_else(|| format!("{name} 的 skip-partial 要 true / false"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：peel-front、skip-partial）")),
+            }
+        }
+        Ok(Box::new(ForLoopPeeling::new(front, skip)) as Box<dyn Pass>)
+    });
+    t.insert("duplicate-function-elimination", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(DuplicateFunctionElimination::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-async-to-llvm", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ConvertAsyncToLlvm::new()) as Box<dyn Pass>)
+    });
+    t.insert("async-parallel-for", |name, kv| {
+        let (mut dispatch, mut workers, mut min_task) = (true, 8i32, 1000i32);
+        for &(k, v) in &kv {
+            let bad = || format!("{name} 的 {k} 取值不对：{v}");
+            match k {
+                "async-dispatch" => dispatch = flag(v).ok_or_else(bad)?,
+                "num-workers" => workers = v.parse().map_err(|_| bad())?,
+                "min-task-size" => min_task = v.parse().map_err(|_| bad())?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：async-dispatch、num-workers、min-task-size）")),
+            }
+        }
+        Ok(Box::new(AsyncParallelFor::new(dispatch, workers, min_task)) as Box<dyn Pass>)
+    });
+    t.insert("async-to-async-runtime", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AsyncToAsyncRuntime::new()) as Box<dyn Pass>)
+    });
+    t.insert("async-func-to-async-runtime", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AsyncFuncToAsyncRuntime::new()) as Box<dyn Pass>)
+    });
+    t.insert("control-flow-sink", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ControlFlowSink::new()) as Box<dyn Pass>)
+    });
+    t.insert("affine-loop-unroll", |name, kv| {
+        let mut p = AffineLoopUnroll::new();
+        for &(k, v) in &kv {
+            let bad = || format!("{name} 的 {k} 取值不对：{v}");
+            p = match k {
+                "unroll-factor" => p.factor(v.parse().map_err(|_| bad())?),
+                "unroll-up-to-factor" => p.up_to_factor(flag(v).ok_or_else(bad)?),
+                "unroll-num-reps" => p.reps(v.parse().map_err(|_| bad())?),
+                "unroll-full-threshold" => p.full_threshold(v.parse().map_err(|_| bad())?),
+                "cleanup-unroll" => p.cleanup(flag(v).ok_or_else(bad)?),
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：unroll-factor、unroll-up-to-factor、unroll-num-reps、unroll-full-threshold、cleanup-unroll）")),
+            };
+        }
+        Ok(Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("affine-loop-normalize", |name, kv| {
+        let mut promote = false;
+        for &(k, v) in &kv {
+            match k {
+                "promote-single-iter" => promote = flag(v).ok_or_else(|| format!("{name} 的 promote-single-iter 要 true / false"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}（可用：promote-single-iter）")),
+            }
+        }
+        Ok(Box::new(AffineLoopNormalize::new().promote_single_iter(promote)) as Box<dyn Pass>)
+    });
+    t.insert("affine-loop-invariant-code-motion", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>)
+    });
+    t.insert("affine-fold-memref-alias-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>)
+    });
+    t.insert("fold-memref-alias-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(FoldMemRefAliasOps::new()) as Box<dyn Pass>)
+    });
+    t.insert("promote-buffers-to-stack", |name, kv| {
+        let mut p = PromoteBuffersToStack::new();
+        for (k, v) in &kv {
+            p = match (*k, v.parse::<u64>()) {
+                ("max-alloc-size-in-bytes", Ok(n)) => p.max_alloc_size_in_bytes(n),
+                ("max-rank-of-allocated-memref", Ok(n)) => p.max_rank_of_allocated_memref(n as usize),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：max-alloc-size-in-bytes=N、max-rank-of-allocated-memref=N）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("arith-expand", |name, kv| {
+        let mut o = ExpandOptions::default();
+        for (k, v) in &kv {
+            let on = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
+            match *k {
+                "include-bf16" => o.bf16 = on,
+                "include-f8e8m0" => o.f8e8m0 = on,
+                "include-f4e2m1" => o.f4e2m1 = on,
+                "include-flush-denormals" => o.flush_denormals = on,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：include-bf16、include-f8e8m0、include-f4e2m1、include-flush-denormals）")),
+            }
+        }
+        Ok(Box::new(ArithExpand::new(o)))
+    });
+    t.insert("linalg-block-pack-matmul", |name, kv| {
+        let mut o = BlockPackOptions::default();
+        let list = |k: &str, v: &str| v.split(',').map(|x| x.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>().map_err(|_| format!("{name} 的 {k} 应是逗号分隔的整数：{v}"));
+        for (k, v) in &kv {
+            let on = || flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"));
+            match *k {
+                "block-factors" => o.block_factors = list(k, v)?,
+                "mnk-padded-multiples" => o.mnk_padded_multiples = list(k, v)?,
+                "mnk-order" => o.mnk_order = list(k, v)?,
+                "allow-padding" => o.allow_padding = on()?,
+                "lhs-transpose-outer-blocks" => o.lhs_transpose_outer_blocks = on()?,
+                "lhs-transpose-inner-blocks" => o.lhs_transpose_inner_blocks = on()?,
+                "rhs-transpose-outer-blocks" => o.rhs_transpose_outer_blocks = on()?,
+                "rhs-transpose-inner-blocks" => o.rhs_transpose_inner_blocks = on()?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+            }
+        }
+        Ok(Box::new(LinalgBlockPackMatmul::new(o)))
+    });
+    t.insert("scalarize-single-element-tensor-return", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ScalarizeSingleElementTensorReturn::default()) as Box<dyn Pass>)
+    });
+    t.insert("memref-expand", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(MemRefExpand) as Box<dyn Pass>)
+    });
+    t.insert("optimize-allocation-liveness", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(OptimizeAllocationLiveness::default()) as Box<dyn Pass>)
+    });
+    t.insert("buffer-hoisting", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(BufferHoisting::default()) as Box<dyn Pass>)
+    });
+    t.insert("arith-emulate-unsupported-floats", |name, kv| {
+        let (mut sources, mut target) = (Vec::new(), "");
+        for (k, v) in &kv {
+            match *k {
+                "source-types" => sources.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
+                "target-type" => target = v,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：source-types、target-type）")),
+            }
+        }
+        ArithEmulateUnsupportedFloats::new(&sources, target).map(|p| Box::new(p) as Box<dyn Pass>).map_err(|e| format!("{name}：{e}"))
+    });
+    t.insert("math-extend-to-supported-types", |name, kv| {
+        let (mut extra, mut target) = (Vec::new(), "f32");
+        for (k, v) in &kv {
+            match *k {
+                "extra-types" => extra.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
+                "target-type" => target = v,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：extra-types、target-type）")),
+            }
+        }
+        MathExtendToSupportedTypes::new(&extra, target).map(|p| Box::new(p) as Box<dyn Pass>).map_err(|e| format!("{name}：{e}"))
+    });
+    t.insert("math-uplift-to-fma", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(MathUpliftToFma::default()) as Box<dyn Pass>)
+    });
+    t.insert("math-sincos-fusion", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(MathSincosFusion::default()) as Box<dyn Pass>)
+    });
+    t.insert("simplify-depthwise-conv", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(SimplifyDepthwiseConv::default()) as Box<dyn Pass>)
+    });
+    t.insert("convert-linalg-to-loops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::For)) as Box<dyn Pass>)
+    });
+    t.insert("convert-linalg-to-affine-loops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Affine)) as Box<dyn Pass>)
+    });
+    t.insert("convert-linalg-to-parallel-loops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Parallel)) as Box<dyn Pass>)
+    });
+    t.insert("convert-linalg-to-std", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgToStandard::default()) as Box<dyn Pass>)
+    });
+    t.insert("reify-result-shapes", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ReifyResultShapes::default()) as Box<dyn Pass>)
+    });
+    t.insert("sparse-assembler", |name, kv| {
+        let mut direct = false;
+        for (k, v) in &kv {
+            match *k {
+                "direct-out" => direct = matches!(v.to_ascii_lowercase().as_str(), "true" | "1"),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：direct-out）")),
+            }
+        }
+        Ok(Box::new(SparseAssembler::new(direct)) as Box<dyn Pass>)
+    });
+    t.insert("sparse-buffer-rewrite", |name, kv| {
+        let mut init = false;
+        for (k, v) in &kv {
+            match *k {
+                "enable-buffer-initialization" => init = matches!(v.to_ascii_lowercase().as_str(), "true" | "1"),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：enable-buffer-initialization）")),
+            }
+        }
+        Ok(Box::new(SparseBufferRewrite::new(init)) as Box<dyn Pass>)
+    });
+    t.insert("generate-runtime-verification", |name, kv| {
+        let mut verbose = 1;
+        for (k, v) in &kv {
+            match *k {
+                "verbose-level" => verbose = v.parse().map_err(|_| format!("{name} 的 verbose-level 应是整数：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：verbose-level）")),
+            }
+        }
+        Ok(Box::new(GenerateRuntimeVerification::new(verbose)) as Box<dyn Pass>)
+    });
+    let ctor_ownership_based_buffer_deallocation: Ctor = |name, kv| {
+        let mut private = false;
+        for (k, v) in &kv {
+            match *k {
+                "private-function-dynamic-ownership" => private = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：private-function-dynamic-ownership）")),
+            }
+        }
+        Ok(if name == "buffer-deallocation-pipeline" { Box::new(BufferDeallocationPipeline::new(private)) as Box<dyn Pass> } else { Box::new(OwnershipBasedBufferDeallocation::new(private)) })
+    };
+    t.insert("ownership-based-buffer-deallocation", ctor_ownership_based_buffer_deallocation);
+    t.insert("buffer-deallocation-pipeline", ctor_ownership_based_buffer_deallocation);
+    t.insert("memref-elide-reinterpret-cast", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ElideReinterpretCast::new()) as Box<dyn Pass>)
+    });
+    t.insert("arith-emulate-wide-int", |name, kv| {
+        let mut widest = 32;
+        for (k, v) in &kv {
+            match *k {
+                "widest-int-supported" => widest = v.parse().map_err(|_| format!("{name} 的 {k} 应是正整数：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
+            }
+        }
+        Ok(Box::new(ArithEmulateWideInt::new(widest)) as Box<dyn Pass>)
+    });
+    t.insert("memref-emulate-wide-int", |name, kv| {
+        let mut widest = 32;
+        for (k, v) in &kv {
+            match *k {
+                "widest-int-supported" => widest = v.parse().map_err(|_| format!("{name} 的 {k} 应是正整数：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
+            }
+        }
+        Ok(Box::new(ArithEmulateWideInt::memref(widest)) as Box<dyn Pass>)
+    });
+    t.insert("int-range-optimizations", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(IntRangeOptimizations::new()) as Box<dyn Pass>)
+    });
+    t.insert("arith-unsigned-when-equivalent", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(UnsignedWhenEquivalent::new()) as Box<dyn Pass>)
+    });
+    t.insert("arith-int-range-narrowing", |name, kv| {
+        let mut widths = Vec::new();
+        for (k, v) in &kv {
+            match *k {
+                "int-bitwidths-supported" => {
+                    for w in v.split(',').filter(|w| !w.is_empty()) {
+                        widths.push(w.trim().parse::<u32>().map_err(|_| format!("{name} 的 {k} 应是逗号分隔的位宽：{v}"))?);
+                    }
+                }
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：int-bitwidths-supported）")),
+            }
+        }
+        Ok(Box::new(IntRangeNarrowing::new(widths)) as Box<dyn Pass>)
+    });
+    t.insert("llvm-legalize-for-export", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LegalizeForExport::new()) as Box<dyn Pass>)
+    });
+    t.insert("llvm-use-default-visibility", |name, kv| {
+        use mliruno::format::dialects::llvm::Visibility;
+        let mut vis = Visibility::Default;
+        for (k, v) in &kv {
+            match (*k, *v) {
+                ("visibility", "default") => vis = Visibility::Default,
+                ("visibility", "hidden") => vis = Visibility::Hidden,
+                ("visibility", "protected") => vis = Visibility::Protected,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：visibility=default|hidden|protected）")),
+            }
+        }
+        Ok(Box::new(UseDefaultVisibility::new(vis)) as Box<dyn Pass>)
+    });
+    t.insert("convert-tensor-to-linalg", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(TensorToLinalg::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-math-to-emitc", |name, kv| {
+        let mut target = mliruno::pass::LanguageTarget::C99;
+        for (k, v) in &kv {
+            match (*k, *v) {
+                ("language-target", "c99") => target = mliruno::pass::LanguageTarget::C99,
+                ("language-target", "cpp11") => target = mliruno::pass::LanguageTarget::Cpp11,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：language-target=c99|cpp11）")),
+            }
+        }
+        Ok(Box::new(MathToEmitC::new(target)) as Box<dyn Pass>)
+    });
+    t.insert("convert-complex-to-libm", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ComplexToLibm::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-bufferization-to-memref", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(BufferizationToMemRef::new()) as Box<dyn Pass>)
+    });
+    t.insert("fold-tensor-subset-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(FoldTensorSubsetOps::new()) as Box<dyn Pass>)
+    });
+    t.insert("flatten-memref", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(FlattenMemRefs::new()) as Box<dyn Pass>)
+    });
+    t.insert("normalize-memrefs", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(NormalizeMemRefs::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-arith-to-apfloat", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ArithToApFloat::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-math-to-apfloat", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(MathToApFloat::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-arith-to-emitc", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-func-to-emitc", |name, kv| {
+        let mut p = FuncToEmitC::new();
+        for (k, v) in &kv {
+            p = match *k {
+                "lower-to-cpp" => p.lower_to_cpp(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lower-to-cpp=true|false）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("convert-memref-to-emitc", |name, kv| {
+        let mut p = MemRefToEmitC::new();
+        for (k, v) in &kv {
+            p = match *k {
+                "lower-to-cpp" => p.lower_to_cpp(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lower-to-cpp=true|false）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("convert-to-emitc", |name, kv| {
+        let mut filter = Vec::new();
+        let mut cpp = None;
+        for (k, v) in &kv {
+            match *k {
+                "filter-dialects" => filter.extend(v.split(',').map(str::trim).filter(|d| !d.is_empty()).map(String::from)),
+                "lower-to-cpp" => cpp = Some(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：filter-dialects=a,b、lower-to-cpp=true|false）")),
+            }
+        }
+        ConvertToEmitC::new(&filter, cpp).map(|p| Box::new(p) as Box<dyn Pass>)
+    });
+    t.insert("lift-cf-to-scf", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LiftControlFlowToScf::new()) as Box<dyn Pass>)
+    });
+    t.insert("lower-vector-to-from-elements-to-shuffle-tree", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LowerVectorToFromElementsToShuffleTree::new()) as Box<dyn Pass>)
+    });
+    t.insert("lower-vector-multi-reduction", |name, kv| {
+        let mut s = MultiReductionLowering::InnerParallel;
+        for (k, v) in &kv {
+            s = match (*k, *v) {
+                ("lowering-strategy", "inner-parallel") => MultiReductionLowering::InnerParallel,
+                ("lowering-strategy", "inner-reduction") => MultiReductionLowering::InnerReduction,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lowering-strategy=inner-parallel|inner-reduction）")),
+            };
+        }
+        Ok(Box::new(LowerVectorMultiReduction::new(s)))
+    });
+    t.insert("lower-quant-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LowerQuantOps::new()) as Box<dyn Pass>)
+    });
+    t.insert("wrap-emitc-func-in-class", |name, kv| {
+        let mut p = WrapFuncInClass::new();
+        for (k, v) in &kv {
+            p = match *k {
+                "func-name" => p.func_name(v),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：func-name=名字）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("convert-elementwise-to-linalg", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ElementwiseToLinalg::new()) as Box<dyn Pass>)
+    });
+    t.insert("convert-math-to-funcs", |name, kv| {
+        let mut p = MathToFuncs::new();
+        for (k, v) in &kv {
+            p = match (*k, v.as_ref()) {
+                ("min-width-of-fpowi-exponent", n) if n.parse::<u32>().is_ok() => p.min_width_of_fpowi_exponent(n.parse().unwrap_or(1)),
+                ("convert-ctlz", "true" | "1") => p.convert_ctlz(true),
+                ("convert-ctlz", "false" | "0") => p.convert_ctlz(false),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：min-width-of-fpowi-exponent=N、convert-ctlz=true|false）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("scf-parallel-loop-tiling", |name, kv| {
+        let mut p = ScfParallelLoopTiling::new();
+        for (k, v) in &kv {
+            p = match (*k, v.as_ref()) {
+                ("parallel-loop-tile-sizes", l) => match l.split(',').map(|x| x.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>() {
+                    Ok(sizes) => p.tile_sizes(sizes),
+                    Err(_) => return Err(format!("{name} 的 parallel-loop-tile-sizes 要逗号分隔的整数：{l}")),
+                },
+                ("no-min-max-bounds", "true" | "1") => p.no_min_max_bounds(true),
+                ("no-min-max-bounds", "false" | "0") => p.no_min_max_bounds(false),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：parallel-loop-tile-sizes=a,b,..、no-min-max-bounds=true|false）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("affine-simplify-with-bounds", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(AffineSimplifyWithBounds::new()) as Box<dyn Pass>)
+    });
+    t.insert("remove-dead-values", |name, kv| {
+        let mut p = RemoveDeadValues::new();
+        for (k, v) in &kv {
+            p = match (*k, v.as_ref()) {
+                ("canonicalize", "true" | "1") => p.canonicalize(true),
+                ("canonicalize", "false" | "0") => p.canonicalize(false),
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：canonicalize=true|false）")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("scf-for-loop-canonicalization", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ScfForLoopCanonicalization::new()) as Box<dyn Pass>)
+    });
+    t.insert("resolve-shaped-type-result-dims", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(false)) as Box<dyn Pass>)
+    });
+    t.insert("resolve-ranked-shaped-type-result-dims", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(true)) as Box<dyn Pass>)
+    });
+    t.insert("linalg-fold-unit-extent-dims", |name, kv| {
+        let mut slices = false;
+        for &(k, v) in &kv {
+            match k {
+                "use-rank-reducing-slices" => slices = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}")),
+            }
+        }
+        Ok(Box::new(LinalgFoldUnitExtentDims::new(slices)) as Box<dyn Pass>)
+    });
+    t.insert("math-expand-ops", |name, kv| {
+        let mut ops: Vec<&str> = Vec::new();
+        for &(k, v) in &kv {
+            match k {
+                "ops" => ops.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
+                _ => return Err(format!("{name} 不认识选项 {k}")),
+            }
+        }
+        Ok(Box::new(MathExpandOps::new(&ops)) as Box<dyn Pass>)
+    });
+    t.insert("one-shot-bufferize", |_, kv| {
+        let flag = |v: &str| matches!(v, "true" | "1");
+        let layout = |v: &str| match v {
+            "fully-dynamic-layout-map" => Ok(LayoutMap::FullyDynamic),
+            "identity-layout-map" => Ok(LayoutMap::Identity),
+            "infer-layout-map" => Ok(LayoutMap::Infer),
+            _ => Err(format!("one-shot-bufferize 不认识布局 {v}")),
+        };
+        let mut o = BufferizeOptions::default();
+        for (k, v) in kv {
+            match k {
+                "copy-before-write" => o.copy_before_write = flag(v),
+                "dialect-filter" => o.dialect_filter = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
+                "no-analysis-func-filter" => o.no_analysis_funcs = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
+                "bufferize-function-boundaries" => o.function_boundaries = flag(v),
+                "unknown-type-conversion" => o.unknown_layout = layout(v)?,
+                "function-boundary-type-conversion" => o.function_layout = layout(v)?,
+                "allow-unknown-ops" => o.allow_unknown_ops = flag(v),
+                "allow-return-allocs-from-loops" => o.allow_return_allocs_from_loops = flag(v),
+                "buffer-alignment" => o.alignment = v.parse().map_err(|_| format!("buffer-alignment 不是整数：{v}"))?,
+                "must-infer-memory-space" if flag(v) => o.memory_space = MemorySpace::MustInfer,
+                "use-encoding-for-memory-space" if flag(v) => o.memory_space = MemorySpace::Encoding,
+                "must-infer-memory-space" | "use-encoding-for-memory-space" => {}
+                "test-analysis-only" => o.test_analysis_only = flag(v),
+                "dump-alias-sets" => o.dump_alias_sets = flag(v),
+                "check-parallel-regions" => o.check_parallel_regions = flag(v),
+                "analysis-fuzzer-seed" => o.fuzzer_seed = v.parse().map_err(|_| format!("analysis-fuzzer-seed 不是整数：{v}"))?,
+                "analysis-heuristic" => {
+                    o.heuristic = match v {
+                        "bottom-up" => Heuristic::BottomUp,
+                        "top-down" => Heuristic::TopDown,
+                        "bottom-up-from-terminators" => Heuristic::BottomUpFromTerminators,
+                        "fuzzer" => Heuristic::Fuzzer,
+                        _ => return Err(format!("one-shot-bufferize 不支持分析顺序 {v}")),
+                    }
+                }
+                _ => return Err(format!("one-shot-bufferize 不认识选项 {k}={v}")),
+            }
+        }
+        if o.unknown_layout == LayoutMap::Infer {
+            return Err(String::from("Invalid option: 'infer-layout-map' is not a valid value for 'unknown-type-conversion'"));
+        }
+        Ok(Box::new(OneShotBufferize::new(o)) as Box<dyn Pass>)
+    });
+    t.insert("affine-super-vectorize", |name, kv| {
+        let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
+        let (mut sizes, mut fastest, mut red) = (Vec::new(), Vec::new(), false);
+        for (k, v) in &kv {
+            match *k {
+                "virtual-vector-size" => sizes = ints(v)?,
+                "test-fastest-varying" => fastest = ints(v)?,
+                "vectorize-reductions" => red = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：virtual-vector-size、test-fastest-varying、vectorize-reductions）")),
+            }
+        }
+        Ok(Box::new(AffineVectorize::new(sizes).fastest_varying(fastest).reductions(red)) as Box<dyn Pass>)
+    });
+    t.insert("linalg-fuse-elementwise-ops", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LinalgFuseElementwise::new()) as Box<dyn Pass>)
+    });
+    t.insert("linalg-morph-ops", |name, kv| {
+        let mut d = MorphDirections::default();
+        for (k, v) in &kv {
+            let on = matches!(*v, "true" | "1");
+            match *k {
+                "named-to-category" => d.named_to_category = on,
+                "category-to-named" => d.category_to_named = on,
+                "named-to-generic" => d.named_to_generic = on,
+                "category-to-generic" => d.category_to_generic = on,
+                "generic-to-named" => d.generic_to_named = on,
+                "generic-to-category" => d.generic_to_category = on,
+                _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+            }
+        }
+        Ok(Box::new(LinalgMorph::new(d)) as Box<dyn Pass>)
+    });
+    t.insert("inline", |_, kv| {
+        let mut p = Inline::new();
+        for (k, v) in kv {
+            p = match k {
+                // 空管线可以写成 `default-pipeline=` 或 `default-pipeline=''`
+                "default-pipeline" => match v.trim_matches(|c| c == '\'' || c == '"') {
+                    "" => p.canonicalize(false),
+                    "canonicalize" => p.canonicalize(true),
+                    other => return Err(format!("inline 的 default-pipeline 只支持 canonicalize 或空：{other}")),
+                },
+                "max-iterations" => p.max_iterations(v.parse().map_err(|_| format!("inline 的 max-iterations 应是整数：{v}"))?),
+                "inlining-threshold" => p.threshold(Some(v.parse().map_err(|_| format!("inline 的 inlining-threshold 应是整数：{v}"))?)),
+                "callee-limit" => p.callee_limit(Some(v.parse().map_err(|_| format!("inline 的 callee-limit 应是整数：{v}"))?)),
+                _ => return Err(format!("inline 不认识选项 {k}={v}")),
+            };
+        }
+        Ok(Box::new(p))
+    });
+    t.insert("loop-invariant-code-motion", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(LoopInvariantCodeMotion::new()) as Box<dyn Pass>)
+    });
+    t.insert("sccp", |name, kv| {
+        no_opts(name, &kv).map(|()| Box::new(Sccp::new()) as Box<dyn Pass>)
+    });
+    t
+}
+
 /// 按名字建一个 pass；`opts` 是 `k=v` 以空格分隔的选项
 fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
     let kv: Vec<(&str, &str)> = opts
@@ -410,917 +1604,9 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         // 同 MLIR：只写名字的布尔选项即为 true（`canonicalize{test-convergence}`）
         .map(|s| s.split_once('=').unwrap_or((s, "true")))
         .collect();
-    let no_opts = |kv: &[(&str, &str)]| match kv.first() {
-        Some((k, _)) => Err(format!("{name} 没有选项 {k}")),
-        None => Ok(()),
-    };
-    match name {
-        "canonicalize" => {
-            let mut level = RegionSimplify::default();
-            let mut top_down = true;
-            let mut cse = false;
-            let mut max = None;
-            for (k, v) in kv {
-                match (k, v) {
-                    ("top-down", "true" | "1") => top_down = true,
-                    ("top-down", "false" | "0") => top_down = false,
-                    ("region-simplify", "normal") => level = RegionSimplify::Normal,
-                    ("region-simplify", "aggressive") => level = RegionSimplify::Aggressive,
-                    ("region-simplify", "disabled") => level = RegionSimplify::Disabled,
-                    ("cse-between-iterations", "true" | "1") => cse = true,
-                    ("cse-between-iterations", "false" | "0") => cse = false,
-                    ("max-iterations", "-1") => max = Some(usize::MAX),
-                    ("max-iterations", n) => max = Some(n.parse::<usize>().map_err(|_| format!("canonicalize 的 max-iterations 应是非负整数：{n}"))?),
-                    // 只是要求收敛（不收敛时报错）；这里的规范化总是跑到不动点
-                    ("test-convergence", "true" | "1" | "false" | "0") => {}
-                    _ => return Err(format!("canonicalize 不认识选项 {k}={v}")),
-                }
-            }
-            let mut c = Canonicalize::new().region_simplify(level).top_down(top_down).cse_between_iterations(cse);
-            if let Some(n) = max {
-                c = c.max_iterations(n);
-            }
-            Ok(Box::new(c))
-        }
-        "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
-        "trivial-dce" => {
-            let mut p = TrivialDeadCodeElimination::new();
-            for (k, v) in &kv {
-                p = match (*k, v.as_ref()) {
-                    ("recursive", "true" | "1") => p.recursive(true),
-                    ("recursive", "false" | "0") => p.recursive(false),
-                    ("remove-blocks", "true" | "1") => p.remove_blocks(true),
-                    ("remove-blocks", "false" | "0") => p.remove_blocks(false),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：recursive=true|false、remove-blocks=true|false）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "mem2reg" => {
-            for (k, v) in kv {
-                match (k, v) {
-                    // 这里的 mem2reg 本来就不做 region 化简：只接受关掉
-                    ("region-simplify", "false" | "0") => {}
-                    _ => return Err(format!("mem2reg 不认识选项 {k}={v}（可用：region-simplify=false）")),
-                }
-            }
-            Ok(Box::new(Mem2Reg::new()))
-        }
-        "sroa" => no_opts(&kv).map(|()| Box::new(Sroa::new()) as Box<dyn Pass>),
-        "instcombine" => no_opts(&kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass>),
-        "gvn" => {
-            match kv.as_slice() {
-                [] | [("ptr-bits", "64")] => Ok(Box::new(GlobalValueNumbering::<P64>::new()) as Box<dyn Pass>),
-                [("ptr-bits", "32")] => Ok(Box::new(GlobalValueNumbering::<P32>::new()) as Box<dyn Pass>),
-                _ => Err(String::from("gvn 只认选项 ptr-bits=32|64")),
-            }
-        }
-        "llvm-const-copy-elim" => no_opts(&kv).map(|()| Box::new(ConstantCopyElim::new()) as Box<dyn Pass>),
-        "llvm-div-by-constant" => no_opts(&kv).map(|()| Box::new(DivByConstant::new()) as Box<dyn Pass>),
-        "llvm-loop-vectorize" => match kv.as_slice() {
-            [("target", "aarch64")] | [] => Ok(Box::new(LoopVectorize::aarch64()) as Box<dyn Pass>),
-            [("target", "x86")] => Ok(Box::new(LoopVectorize::x86()) as Box<dyn Pass>),
-            _ => Err(String::from("llvm-loop-vectorize 只认 target=aarch64|x86")),
-        },
-        "llvm-switch-to-table" => no_opts(&kv).map(|()| Box::new(SwitchToTable::new()) as Box<dyn Pass>),
-        "llvm-remat-constants" => no_opts(&kv).map(|()| Box::new(RematerializeConstants::new()) as Box<dyn Pass>),
-        "llvm-stack-coloring" => no_opts(&kv).map(|()| Box::new(StackColoring::<P64>::new()) as Box<dyn Pass>),
-        "llvm-float-const-pool" => match kv.as_slice() {
-            [("target", "x86")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::X86)) as Box<dyn Pass>),
-            [] | [("target", "aarch64")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::Aarch64)) as Box<dyn Pass>),
-            _ => Err(String::from("llvm-float-const-pool 只认选项 target=aarch64|x86")),
-        },
-        "llvm-constraint-elim" => no_opts(&kv).map(|()| Box::new(ConstraintElimination::new()) as Box<dyn Pass>),
-        "llvm-indvars" => no_opts(&kv).map(|()| Box::new(IndVarSimplify::new()) as Box<dyn Pass>),
-        "llvm-licm" => {
-            match kv.as_slice() {
-                [] | [("ptr-bits", "64")] => Ok(Box::new(LoopHoist::<P64>::new()) as Box<dyn Pass>),
-                [("ptr-bits", "32")] => Ok(Box::new(LoopHoist::<P32>::new()) as Box<dyn Pass>),
-                _ => Err(String::from("llvm-licm 只认选项 ptr-bits=32|64")),
-            }
-        }
-        "llvm-tailcallelim" => no_opts(&kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass>),
-        "llvm-loop-rotate" => {
-            let mut p = LoopRotate::new();
-            for (k, v) in kv {
-                p = match k {
-                    "max-header" => p.max_header(v.parse().map_err(|_| format!("llvm-loop-rotate 的 max-header 应是整数：{v}"))?),
-                    _ => return Err(format!("llvm-loop-rotate 不认识选项 {k}={v}")),
-                };
-            }
-            Ok(Box::new(p) as Box<dyn Pass>)
-        }
-        // 流水线最后那遍只改出口用处的 LoopRotate（rustc 后端 target.rs 的 `LoopRotate::new().exit_uses_only()`）
-        "llvm-loop-exit-iv" => no_opts(&kv).map(|()| Box::new(LoopRotate::new().exit_uses_only()) as Box<dyn Pass>),
-        "llvm-loop-unroll" => {
-            let mut p = LoopUnroll::new();
-            for (k, v) in kv {
-                p = match k {
-                    "max-trip" => p.max_trip(v.parse().map_err(|_| format!("llvm-loop-unroll 的 max-trip 应是整数：{v}"))?),
-                    "threshold" => p.threshold(v.parse().map_err(|_| format!("llvm-loop-unroll 的 threshold 应是整数：{v}"))?),
-                    "trial-threshold" => p.trial_threshold(v.parse().map_err(|_| format!("llvm-loop-unroll 的 trial-threshold 应是整数：{v}"))?),
-                    _ => return Err(format!("llvm-loop-unroll 不认识选项 {k}={v}")),
-                };
-            }
-            Ok(Box::new(p) as Box<dyn Pass>)
-        }
-        "llvm-sroa" => {
-            match kv.as_slice() {
-                [] | [("ptr-bits", "64")] => Ok(Box::new(ScalarReplacementOfAggregates::<P64>::new()) as Box<dyn Pass>),
-                [("ptr-bits", "32")] => Ok(Box::new(ScalarReplacementOfAggregates::<P32>::new()) as Box<dyn Pass>),
-                _ => Err(String::from("llvm-sroa 只认选项 ptr-bits=32|64")),
-            }
-        }
-        "aarch64-sched" => no_opts(&kv).map(|()| Box::new(Aarch64Sched::new()) as Box<dyn Pass>),
-        "x86-sched" => no_opts(&kv).map(|()| Box::new(X86Sched::new()) as Box<dyn Pass>),
-        "aarch64-peephole" => no_opts(&kv).map(|()| Box::new(Aarch64Peephole::new()) as Box<dyn Pass>),
-        "aarch64-ext-elim" => no_opts(&kv).map(|()| Box::new(Aarch64ExtElim::new()) as Box<dyn Pass>),
-        "x86-ext-elim" => no_opts(&kv).map(|()| Box::new(X86ExtElim::new()) as Box<dyn Pass>),
-        "aarch64-post-ra" => no_opts(&kv).map(|()| Box::new(Aarch64PostRa::new()) as Box<dyn Pass>),
-        "riscv-sched" => no_opts(&kv).map(|()| Box::new(RiscvSched::new()) as Box<dyn Pass>),
-        "riscv-regalloc" => {
-            // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
-            let (mut pool, mut fpr_spill, mut fast) = (Vec::new(), false, false);
-            let mut rest = Vec::new();
-            for &(k, v) in &kv {
-                match k {
-                    "const-pool" => {
-                        for r in v.split(',') {
-                            pool.push(match r {
-                                "gp" => 3,
-                                "tp" => 4,
-                                _ => return Err(format!("{name} 的 const-pool 只能用 gp、tp：{r}")),
-                            });
-                        }
-                    }
-                    "fpr-spill" => fpr_spill = flag(v).ok_or_else(|| format!("{name} 的 fpr-spill 要 true / false"))?,
-                    "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
-                    _ => rest.push((k, v)),
-                }
-            }
-            riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvRegAlloc::<Rv32>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> } else { Box::new(RiscvRegAlloc::<Rv64>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> })
-        }
-        "aarch64-regalloc" => {
-            let mut fast = false;
-            for &(k, v) in &kv {
-                match k {
-                    "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
-                }
-            }
-            Ok(Box::new(Aarch64RegAlloc::new().fast(fast)) as Box<dyn Pass>)
-        }
-        "x86-regalloc" => {
-            let mut fast = false;
-            for &(k, v) in &kv {
-                match k {
-                    "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
-                }
-            }
-            Ok(Box::new(X86RegAlloc::new().fast(fast)) as Box<dyn Pass>)
-        }
-        "convert-arith-to-amdgpu" => {
-            let (mut sat, mut rtz) = (false, false);
-            let mut rest = Vec::new();
-            for &(k, v) in &kv {
-                match (k, flag(v)) {
-                    ("saturate-fp8-truncf", Some(b)) => sat = b,
-                    ("allow-packed-f16-round-to-zero", Some(b)) => rtz = b,
-                    _ => rest.push((k, v)),
-                }
-            }
-            chipset(name, &rest).map(|c| Box::new(ArithToAmdgpu::new(c, sat, rtz)) as Box<dyn Pass>)
-        }
-        "amdgpu-maskedload-to-load" => no_opts(&kv).map(|()| Box::new(AmdgpuMaskedloadToLoad::new()) as Box<dyn Pass>),
-        "amdgpu-resolve-strided-metadata" => no_opts(&kv).map(|()| Box::new(AmdgpuResolveStridedMetadata::new()) as Box<dyn Pass>),
-        "nvgpu-optimize-shared-memory" => no_opts(&kv).map(|()| Box::new(NvgpuOptimizeSharedMemory::new()) as Box<dyn Pass>),
-        "convert-amdgpu-to-rocdl" => chipset(name, &kv).map(|c| Box::new(AmdgpuToRocdl::new(c)) as Box<dyn Pass>),
-        "convert-gpu-to-rocdl" => gpu_to_rocdl(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
-        "convert-gpu-to-nvvm" => gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
-        "convert-math-to-xevm" => math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
-        "convert-xevm-to-llvm" => no_opts(&kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass>),
-        "gpu-to-llvm" => gpu_to_llvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
-        "convert-nvgpu-to-nvvm" => Ok(Box::new(mlirpass::NvgpuToNvvm::new(LlvmTypes::default())) as Box<dyn Pass>),
-        "convert-nvvm-to-llvm" => Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>),
-        "convert-xegpu-to-xevm" => xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
-        "convert-vector-to-amx" => no_opts(&kv).map(|()| Box::new(mlirpass::VectorToAmx::new()) as Box<dyn Pass>),
-        "arm-sme-vector-legalization" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSmeVectorLegalization::new()) as Box<dyn Pass>),
-        "llvm-add-comdats" => no_opts(&kv).map(|()| Box::new(mlirpass::AddComdats::new()) as Box<dyn Pass>),
-        "lower-vector-mask" => no_opts(&kv).map(|()| Box::new(mlirpass::LowerVectorMask::new()) as Box<dyn Pass>),
-        "arm-sve-legalize-vector-storage" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSveLegalizeVectorStorage::new()) as Box<dyn Pass>),
-        "arm-sme-outer-product-fusion" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSmeOuterProductFusion::new()) as Box<dyn Pass>),
-        "enable-arm-streaming" => enable_arm_streaming(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
-        "amdgpu-emulate-atomics" => chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>),
-        "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
-        "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
-        "convert-complex-to-llvm" => {
-            let mut range = ComplexRange::default();
-            for (k, v) in kv {
-                range = match (k, v) {
-                    ("complex-range", "improved") => ComplexRange::Improved,
-                    ("complex-range", "basic") => ComplexRange::Basic,
-                    ("complex-range", "none") => ComplexRange::None,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
-                };
-            }
-            Ok(Box::new(ComplexToLlvm::new(LlvmTypes::default(), range)) as Box<dyn Pass>)
-        }
-        "convert-complex-to-standard" => {
-            let mut range = ComplexRange::Improved;
-            for (k, v) in kv {
-                range = match (k, v) {
-                    ("complex-range", "improved") => ComplexRange::Improved,
-                    ("complex-range", "basic") => ComplexRange::Basic,
-                    ("complex-range", "none") => ComplexRange::None,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
-                };
-            }
-            Ok(Box::new(ComplexToStandard::new(range)) as Box<dyn Pass>)
-        }
-        "convert-func-to-llvm" => llvm_types(name, &kv, &["use-bare-ptr-memref-call-conv"]).map(|(t, f)| Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(f.contains(&"use-bare-ptr-memref-call-conv"))) as Box<dyn Pass>),
-        "convert-index-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(IndexToLlvm::new(t)) as Box<dyn Pass>),
-        "convert-math-to-llvm" => {
-            let mut approximate = true;
-            for (k, v) in kv {
-                match (k, flag(v)) {
-                    ("approximate-log1p", Some(b)) => approximate = b,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
-                }
-            }
-            Ok(Box::new(MathToLlvm::with_options(LlvmTypes::default(), approximate)))
-        }
-        "convert-math-to-libm" => no_opts(&kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass>),
-        "convert-scf-to-cf" => no_opts(&kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>),
-        "convert-ub-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>),
-        "convert-to-llvm" => {
-            let mut filter: Vec<&str> = Vec::new();
-            let mut rest = Vec::new();
-            for &(k, v) in &kv {
-                match k {
-                    "filter-dialects" => filter.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
-                    "dynamic" | "allow-pattern-rollback" => {
-                        flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
-                    }
-                    _ => rest.push((k, v)),
-                }
-            }
-            let (t, _) = llvm_types(name, &rest, &[])?;
-            ConvertToLlvm::new(t).filter_dialects(&filter).map(|p| Box::new(p) as Box<dyn Pass>)
-        }
-        "convert-vector-to-llvm" => {
-            let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw", "vector-contract-lowering", "vector-transpose-lowering"];
-            let mut o = VectorToLlvmOptions::default();
-            for (k, v) in &kv {
-                match (*k, *v) {
-                    ("vector-contract-lowering", "dot") => o.contract_to_llvm_intr = false,
-                    ("vector-contract-lowering", "llvmintr") => o.contract_to_llvm_intr = true,
-                    ("vector-transpose-lowering", "eltwise") => o.transpose_to_llvm_intr = false,
-                    ("vector-transpose-lowering", "llvmintr") => o.transpose_to_llvm_intr = true,
-                    ("vector-contract-lowering" | "vector-transpose-lowering", _) => return Err(format!("{name} 的 {k}={v} 还没实现（可用：dot / eltwise、llvmintr）")),
-                    _ => {}
-                }
-                if matches!(*k, "vector-contract-lowering" | "vector-transpose-lowering") {
-                    continue;
-                }
-                let Some(on) = flag(v) else { return Err(format!("{name} 的 {k} 应是 true / false：{v}")) };
-                match *k {
-                    "reassociate-fp-reductions" => o.reassociate_fp_reductions = on,
-                    "force-32bit-vector-indices" => o.force_32bit_vector_indices = on,
-                    "use-vector-alignment" => o.use_vector_alignment = on,
-                    "enable-gep-inbounds-nuw" => o.enable_gep_inbounds_nuw = on,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：{}）", names.join("、"))),
-                }
-            }
-            Ok(Box::new(VectorToLlvm::new(LlvmTypes::default(), o)) as Box<dyn Pass>)
-        }
-        "expand-strided-metadata" => no_opts(&kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass>),
-        "finalize-memref-to-llvm" => llvm_types(name, &kv, &["use-aligned-alloc", "use-generic-functions"]).map(|(t, f)| {
-            Box::new(MemRefToLlvm::new(t).use_aligned_alloc(f.contains(&"use-aligned-alloc")).use_generic_functions(f.contains(&"use-generic-functions"))) as Box<dyn Pass>
-        }),
-        "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
-        "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
-        "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
-        "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, fpu)| {
-            if rv32 { Box::new(LlvmToRiscv::rv32_with(abi).fpu(fpu)) as Box<dyn Pass> } else { Box::new(LlvmToRiscv::rv64_with(abi).fpu(fpu)) as Box<dyn Pass> }
-        }),
-        "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, _)| {
-            if rv32 { Box::new(ArithToRiscv::rv32_with(abi)) as Box<dyn Pass> } else { Box::new(ArithToRiscv::rv64_with(abi)) as Box<dyn Pass> }
-        }),
-        "convert-llvm-to-aarch64" => {
-            let mut darwin = false;
-            for (k, v) in kv {
-                match k {
-                    "darwin" => darwin = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 没有选项 {k}")),
-                }
-            }
-            Ok(if darwin { Box::new(LlvmToAarch64::darwin()) as Box<dyn Pass> } else { Box::new(LlvmToAarch64::new()) })
-        }
-        "convert-llvm-to-x86" => no_opts(&kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>),
-        "shard-partition" => no_opts(&kv).map(|()| Box::new(mliruno::pass::ShardPartition::new()) as Box<dyn Pass>),
-        "tosa-layerwise-constant-fold" => {
-            let mut aggressive = false;
-            for &(k, v) in &kv {
-                match k {
-                    "aggressive-reduce-constant" => aggressive = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}")),
-                }
-            }
-            Ok(Box::new(TosaLayerwiseConstantFold::new(aggressive)) as Box<dyn Pass>)
-        }
-        "gpu-map-parallel-loops" => {
-            let mut policy = MappingPolicy::OutermostFirst;
-            for &(k, v) in &kv {
-                match k {
-                    "mapping-policy" => policy = MappingPolicy::parse(v).ok_or_else(|| format!("{name} 的 mapping-policy 不认识 {v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：mapping-policy）")),
-                }
-            }
-            Ok(Box::new(GpuMapParallelLoops::new(policy)) as Box<dyn Pass>)
-        }
-        "nvvm-attach-target" | "rocdl-attach-target" | "xevm-attach-target" => {
-            let kind = match name {
-                "nvvm-attach-target" => TargetKind::Nvvm,
-                "rocdl-attach-target" => TargetKind::Rocdl,
-                _ => TargetKind::Xevm,
-            };
-            let mut p = AttachTarget::new(kind);
-            for (k, v) in &kv {
-                p = p.option(k, v.as_ref())?;
-            }
-            Ok(Box::new(p) as Box<dyn Pass>)
-        }
-        "xegpu-blocking" => no_opts(&kv).map(|()| Box::new(XeGPUBlocking::new()) as Box<dyn Pass>),
-        "xegpu-wg-to-sg-distribute" => no_opts(&kv).map(|()| Box::new(XeGPUWgToSgDistribute::new()) as Box<dyn Pass>),
-        "xegpu-vector-linearize" => no_opts(&kv).map(|()| Box::new(XeGPUVectorLinearize::new()) as Box<dyn Pass>),
-        "xegpu-optimize-peephole" => no_opts(&kv).map(|()| Box::new(XeGPUPeepholeOptimizer::new()) as Box<dyn Pass>),
-        "convert-vector-to-gpu" => {
-            let mut nv = false;
-            for &(k, v) in &kv {
-                match k {
-                    "use-nvgpu" => nv = flag(v).ok_or_else(|| format!("{name} 的 use-nvgpu 要 true / false"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：use-nvgpu）")),
-                }
-            }
-            Ok(Box::new(VectorToGpu::new(nv)) as Box<dyn Pass>)
-        }
-        "convert-vector-to-xegpu" => no_opts(&kv).map(|()| Box::new(VectorToXeGPU::new()) as Box<dyn Pass>),
-        "tosa-to-mlprogram" => no_opts(&kv).map(|()| Box::new(TosaToMLProgram::new()) as Box<dyn Pass>),
-        "tosa-to-linalg" => no_opts(&kv).map(|()| Box::new(TosaToLinalg::new()) as Box<dyn Pass>),
-        "tosa-to-tensor" => no_opts(&kv).map(|()| Box::new(TosaToTensor::new()) as Box<dyn Pass>),
-        "tosa-arith-const-to-tosa-const" => no_opts(&kv).map(|()| Box::new(TosaArithConstantToTosaConst::new()) as Box<dyn Pass>),
-        "tosa-convert-integer-type-to-signless" => no_opts(&kv).map(|()| Box::new(TosaConvertIntegerTypeToSignless::new()) as Box<dyn Pass>),
-        "tosa-downgrade-1-1-to-1-0" => no_opts(&kv).map(|()| Box::new(TosaDowngrade1p1To1p0::new()) as Box<dyn Pass>),
-        "tosa-optional-decompositions" => no_opts(&kv).map(|()| Box::new(TosaOptionalDecompositions::new()) as Box<dyn Pass>),
-        "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
-        "ensure-debug-info-scope-on-llvm-func" => {
-            let mut p = DiScopeForLlvmFunc::new();
-            for (k, v) in &kv {
-                p = match (*k, *v) {
-                    ("emission-kind", "None") => p.emission_kind("None"),
-                    ("emission-kind", "Full") => p.emission_kind("Full"),
-                    ("emission-kind", "LineTablesOnly") => p.emission_kind("LineTablesOnly"),
-                    ("emission-kind", "DebugDirectivesOnly") => p.emission_kind("DebugDirectivesOnly"),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "drop-equivalent-buffer-results" => {
-            let mut modify = false;
-            for (k, v) in kv {
-                match k {
-                    "modify-public-functions" => modify = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 没有选项 {k}")),
-                }
-            }
-            Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass>)
-        }
-        "eliminate-empty-tensors" => no_opts(&kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass>),
-        "bufferization-lower-deallocations" => no_opts(&kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass>),
-        "buffer-deallocation-simplification" => no_opts(&kv).map(|()| Box::new(BufferDeallocationSimplification::new()) as Box<dyn Pass>),
-        "scf-forall-to-for" => no_opts(&kv).map(|()| Box::new(ForallToForLoop::new()) as Box<dyn Pass>),
-        "scf-forall-to-parallel" => no_opts(&kv).map(|()| Box::new(ForallToParallelLoop::new()) as Box<dyn Pass>),
-        "scf-parallel-for-to-nested-fors" => no_opts(&kv).map(|()| Box::new(ParallelForToNestedFors::new()) as Box<dyn Pass>),
-        "scf-for-to-while" => no_opts(&kv).map(|()| Box::new(ForToWhileLoop::new()) as Box<dyn Pass>),
-        "static-memory-planner-analysis" => {
-            let (mut algorithm, mut arena) = (MemoryPlannerAlgorithm::Trivial, ArenaMode::Allocate);
-            for (k, v) in &kv {
-                match *k {
-                    "algorithm" => algorithm = MemoryPlannerAlgorithm::parse(v)?,
-                    "arena-mode" => arena = ArenaMode::parse(v)?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：algorithm、arena-mode）")),
-                }
-            }
-            Ok(Box::new(StaticMemoryPlanner::new(algorithm, arena)) as Box<dyn Pass>)
-        }
-        "expand-realloc" => {
-            let mut emit = true;
-            for (k, v) in &kv {
-                match *k {
-                    "emit-deallocs" => emit = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emit-deallocs）")),
-                }
-            }
-            Ok(Box::new(ExpandRealloc::new(emit)) as Box<dyn Pass>)
-        }
-        "empty-tensor-to-alloc-tensor" => no_opts(&kv).map(|()| Box::new(EmptyTensorToAllocTensor::new()) as Box<dyn Pass>),
-        "buffer-loop-hoisting" => no_opts(&kv).map(|()| Box::new(BufferLoopHoisting::new()) as Box<dyn Pass>),
-        "buffer-results-to-out-params" => {
-            let mut p = BufferResultsToOutParams::default();
-            for (k, v) in kv {
-                let on = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
-                match k {
-                    "add-result-attribute" => p.add_result_attribute = on,
-                    "hoist-static-allocs" => p.hoist_static_allocs = on,
-                    "hoist-dynamic-allocs" => p.hoist_dynamic_allocs = on,
-                    "modify-public-functions" => p.modify_public_functions = on,
-                    _ => return Err(format!("{name} 没有选项 {k}")),
-                }
-            }
-            Ok(Box::new(p) as Box<dyn Pass>)
-        }
-        "linalg-generalize-named-ops" => no_opts(&kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>),
-        "linalg-specialize-generic-ops" => no_opts(&kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>),
-        "linalg-inline-scalar-operands" => no_opts(&kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>),
-        "linalg-fold-into-elementwise" => no_opts(&kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>),
-        "affine-expand-index-ops" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass>),
-        "affine-expand-index-ops-as-affine" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>),
-        "scf-for-loop-range-folding" => no_opts(&kv).map(|()| Box::new(ForLoopRangeFolding::new()) as Box<dyn Pass>),
-        "scf-for-loop-specialization" => no_opts(&kv).map(|()| Box::new(ForLoopSpecialization::new()) as Box<dyn Pass>),
-        "scf-parallel-loop-specialization" => no_opts(&kv).map(|()| Box::new(ParallelLoopSpecialization::new()) as Box<dyn Pass>),
-        "set-llvm-module-datalayout" => {
-            let mut layout = String::new();
-            for &(k, v) in &kv {
-                match k {
-                    "data-layout" => layout = v.to_string(),
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：data-layout）")),
-                }
-            }
-            Ok(Box::new(SetLlvmModuleDataLayout::new(layout)) as Box<dyn Pass>)
-        }
-        "shape-to-shape-lowering" => no_opts(&kv).map(|()| Box::new(ShapeToShapeLowering::new()) as Box<dyn Pass>),
-        "scf-for-loop-peeling" => {
-            let (mut front, mut skip) = (false, true);
-            for &(k, v) in &kv {
-                match k {
-                    "peel-front" => front = flag(v).ok_or_else(|| format!("{name} 的 peel-front 要 true / false"))?,
-                    "skip-partial" => skip = flag(v).ok_or_else(|| format!("{name} 的 skip-partial 要 true / false"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：peel-front、skip-partial）")),
-                }
-            }
-            Ok(Box::new(ForLoopPeeling::new(front, skip)) as Box<dyn Pass>)
-        }
-        "duplicate-function-elimination" => no_opts(&kv).map(|()| Box::new(DuplicateFunctionElimination::new()) as Box<dyn Pass>),
-        "convert-async-to-llvm" => no_opts(&kv).map(|()| Box::new(ConvertAsyncToLlvm::new()) as Box<dyn Pass>),
-        "async-parallel-for" => {
-            let (mut dispatch, mut workers, mut min_task) = (true, 8i32, 1000i32);
-            for &(k, v) in &kv {
-                let bad = || format!("{name} 的 {k} 取值不对：{v}");
-                match k {
-                    "async-dispatch" => dispatch = flag(v).ok_or_else(bad)?,
-                    "num-workers" => workers = v.parse().map_err(|_| bad())?,
-                    "min-task-size" => min_task = v.parse().map_err(|_| bad())?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：async-dispatch、num-workers、min-task-size）")),
-                }
-            }
-            Ok(Box::new(AsyncParallelFor::new(dispatch, workers, min_task)) as Box<dyn Pass>)
-        }
-        "async-to-async-runtime" => no_opts(&kv).map(|()| Box::new(AsyncToAsyncRuntime::new()) as Box<dyn Pass>),
-        "async-func-to-async-runtime" => no_opts(&kv).map(|()| Box::new(AsyncFuncToAsyncRuntime::new()) as Box<dyn Pass>),
-        "control-flow-sink" => no_opts(&kv).map(|()| Box::new(ControlFlowSink::new()) as Box<dyn Pass>),
-        "affine-loop-unroll" => {
-            let mut p = AffineLoopUnroll::new();
-            for &(k, v) in &kv {
-                let bad = || format!("{name} 的 {k} 取值不对：{v}");
-                p = match k {
-                    "unroll-factor" => p.factor(v.parse().map_err(|_| bad())?),
-                    "unroll-up-to-factor" => p.up_to_factor(flag(v).ok_or_else(bad)?),
-                    "unroll-num-reps" => p.reps(v.parse().map_err(|_| bad())?),
-                    "unroll-full-threshold" => p.full_threshold(v.parse().map_err(|_| bad())?),
-                    "cleanup-unroll" => p.cleanup(flag(v).ok_or_else(bad)?),
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：unroll-factor、unroll-up-to-factor、unroll-num-reps、unroll-full-threshold、cleanup-unroll）")),
-                };
-            }
-            Ok(Box::new(p) as Box<dyn Pass>)
-        }
-        "affine-loop-normalize" => {
-            let mut promote = false;
-            for &(k, v) in &kv {
-                match k {
-                    "promote-single-iter" => promote = flag(v).ok_or_else(|| format!("{name} 的 promote-single-iter 要 true / false"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}（可用：promote-single-iter）")),
-                }
-            }
-            Ok(Box::new(AffineLoopNormalize::new().promote_single_iter(promote)) as Box<dyn Pass>)
-        }
-        "affine-loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>),
-        "affine-fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>),
-        "fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(FoldMemRefAliasOps::new()) as Box<dyn Pass>),
-        "promote-buffers-to-stack" => {
-            let mut p = PromoteBuffersToStack::new();
-            for (k, v) in &kv {
-                p = match (*k, v.parse::<u64>()) {
-                    ("max-alloc-size-in-bytes", Ok(n)) => p.max_alloc_size_in_bytes(n),
-                    ("max-rank-of-allocated-memref", Ok(n)) => p.max_rank_of_allocated_memref(n as usize),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：max-alloc-size-in-bytes=N、max-rank-of-allocated-memref=N）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "arith-expand" => {
-            let mut o = ExpandOptions::default();
-            for (k, v) in &kv {
-                let on = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
-                match *k {
-                    "include-bf16" => o.bf16 = on,
-                    "include-f8e8m0" => o.f8e8m0 = on,
-                    "include-f4e2m1" => o.f4e2m1 = on,
-                    "include-flush-denormals" => o.flush_denormals = on,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：include-bf16、include-f8e8m0、include-f4e2m1、include-flush-denormals）")),
-                }
-            }
-            Ok(Box::new(ArithExpand::new(o)))
-        }
-        "linalg-block-pack-matmul" => {
-            let mut o = BlockPackOptions::default();
-            let list = |k: &str, v: &str| v.split(',').map(|x| x.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>().map_err(|_| format!("{name} 的 {k} 应是逗号分隔的整数：{v}"));
-            for (k, v) in &kv {
-                let on = || flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"));
-                match *k {
-                    "block-factors" => o.block_factors = list(k, v)?,
-                    "mnk-padded-multiples" => o.mnk_padded_multiples = list(k, v)?,
-                    "mnk-order" => o.mnk_order = list(k, v)?,
-                    "allow-padding" => o.allow_padding = on()?,
-                    "lhs-transpose-outer-blocks" => o.lhs_transpose_outer_blocks = on()?,
-                    "lhs-transpose-inner-blocks" => o.lhs_transpose_inner_blocks = on()?,
-                    "rhs-transpose-outer-blocks" => o.rhs_transpose_outer_blocks = on()?,
-                    "rhs-transpose-inner-blocks" => o.rhs_transpose_inner_blocks = on()?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
-                }
-            }
-            Ok(Box::new(LinalgBlockPackMatmul::new(o)))
-        }
-        "scalarize-single-element-tensor-return" => no_opts(&kv).map(|()| Box::new(ScalarizeSingleElementTensorReturn::default()) as Box<dyn Pass>),
-        "memref-expand" => no_opts(&kv).map(|()| Box::new(MemRefExpand) as Box<dyn Pass>),
-        "optimize-allocation-liveness" => no_opts(&kv).map(|()| Box::new(OptimizeAllocationLiveness::default()) as Box<dyn Pass>),
-        "buffer-hoisting" => no_opts(&kv).map(|()| Box::new(BufferHoisting::default()) as Box<dyn Pass>),
-        "arith-emulate-unsupported-floats" => {
-            let (mut sources, mut target) = (Vec::new(), "");
-            for (k, v) in &kv {
-                match *k {
-                    "source-types" => sources.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
-                    "target-type" => target = v,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：source-types、target-type）")),
-                }
-            }
-            ArithEmulateUnsupportedFloats::new(&sources, target).map(|p| Box::new(p) as Box<dyn Pass>).map_err(|e| format!("{name}：{e}"))
-        }
-        "math-extend-to-supported-types" => {
-            let (mut extra, mut target) = (Vec::new(), "f32");
-            for (k, v) in &kv {
-                match *k {
-                    "extra-types" => extra.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
-                    "target-type" => target = v,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：extra-types、target-type）")),
-                }
-            }
-            MathExtendToSupportedTypes::new(&extra, target).map(|p| Box::new(p) as Box<dyn Pass>).map_err(|e| format!("{name}：{e}"))
-        }
-        "math-uplift-to-fma" => no_opts(&kv).map(|()| Box::new(MathUpliftToFma::default()) as Box<dyn Pass>),
-        "math-sincos-fusion" => no_opts(&kv).map(|()| Box::new(MathSincosFusion::default()) as Box<dyn Pass>),
-        "simplify-depthwise-conv" => no_opts(&kv).map(|()| Box::new(SimplifyDepthwiseConv::default()) as Box<dyn Pass>),
-        "convert-linalg-to-loops" => no_opts(&kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::For)) as Box<dyn Pass>),
-        "convert-linalg-to-affine-loops" => no_opts(&kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Affine)) as Box<dyn Pass>),
-        "convert-linalg-to-parallel-loops" => no_opts(&kv).map(|()| Box::new(LinalgToLoops::new(LoopKind::Parallel)) as Box<dyn Pass>),
-        "convert-linalg-to-std" => no_opts(&kv).map(|()| Box::new(LinalgToStandard::default()) as Box<dyn Pass>),
-        "reify-result-shapes" => no_opts(&kv).map(|()| Box::new(ReifyResultShapes::default()) as Box<dyn Pass>),
-        "sparse-assembler" => {
-            let mut direct = false;
-            for (k, v) in &kv {
-                match *k {
-                    "direct-out" => direct = matches!(v.to_ascii_lowercase().as_str(), "true" | "1"),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：direct-out）")),
-                }
-            }
-            Ok(Box::new(SparseAssembler::new(direct)) as Box<dyn Pass>)
-        }
-        "sparse-buffer-rewrite" => {
-            let mut init = false;
-            for (k, v) in &kv {
-                match *k {
-                    "enable-buffer-initialization" => init = matches!(v.to_ascii_lowercase().as_str(), "true" | "1"),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：enable-buffer-initialization）")),
-                }
-            }
-            Ok(Box::new(SparseBufferRewrite::new(init)) as Box<dyn Pass>)
-        }
-        "generate-runtime-verification" => {
-            let mut verbose = 1;
-            for (k, v) in &kv {
-                match *k {
-                    "verbose-level" => verbose = v.parse().map_err(|_| format!("{name} 的 verbose-level 应是整数：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：verbose-level）")),
-                }
-            }
-            Ok(Box::new(GenerateRuntimeVerification::new(verbose)) as Box<dyn Pass>)
-        }
-        "ownership-based-buffer-deallocation" | "buffer-deallocation-pipeline" => {
-            let mut private = false;
-            for (k, v) in &kv {
-                match *k {
-                    "private-function-dynamic-ownership" => private = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：private-function-dynamic-ownership）")),
-                }
-            }
-            Ok(if name == "buffer-deallocation-pipeline" { Box::new(BufferDeallocationPipeline::new(private)) as Box<dyn Pass> } else { Box::new(OwnershipBasedBufferDeallocation::new(private)) })
-        }
-        "memref-elide-reinterpret-cast" => no_opts(&kv).map(|()| Box::new(ElideReinterpretCast::new()) as Box<dyn Pass>),
-        "arith-emulate-wide-int" => {
-            let mut widest = 32;
-            for (k, v) in &kv {
-                match *k {
-                    "widest-int-supported" => widest = v.parse().map_err(|_| format!("{name} 的 {k} 应是正整数：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
-                }
-            }
-            Ok(Box::new(ArithEmulateWideInt::new(widest)) as Box<dyn Pass>)
-        }
-        "memref-emulate-wide-int" => {
-            let mut widest = 32;
-            for (k, v) in &kv {
-                match *k {
-                    "widest-int-supported" => widest = v.parse().map_err(|_| format!("{name} 的 {k} 应是正整数：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：widest-int-supported）")),
-                }
-            }
-            Ok(Box::new(ArithEmulateWideInt::memref(widest)) as Box<dyn Pass>)
-        }
-        "int-range-optimizations" => no_opts(&kv).map(|()| Box::new(IntRangeOptimizations::new()) as Box<dyn Pass>),
-        "arith-unsigned-when-equivalent" => no_opts(&kv).map(|()| Box::new(UnsignedWhenEquivalent::new()) as Box<dyn Pass>),
-        "arith-int-range-narrowing" => {
-            let mut widths = Vec::new();
-            for (k, v) in &kv {
-                match *k {
-                    "int-bitwidths-supported" => {
-                        for w in v.split(',').filter(|w| !w.is_empty()) {
-                            widths.push(w.trim().parse::<u32>().map_err(|_| format!("{name} 的 {k} 应是逗号分隔的位宽：{v}"))?);
-                        }
-                    }
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：int-bitwidths-supported）")),
-                }
-            }
-            Ok(Box::new(IntRangeNarrowing::new(widths)) as Box<dyn Pass>)
-        }
-        "llvm-legalize-for-export" => no_opts(&kv).map(|()| Box::new(LegalizeForExport::new()) as Box<dyn Pass>),
-        "llvm-use-default-visibility" => {
-            use mliruno::format::dialects::llvm::Visibility;
-            let mut vis = Visibility::Default;
-            for (k, v) in &kv {
-                match (*k, *v) {
-                    ("visibility", "default") => vis = Visibility::Default,
-                    ("visibility", "hidden") => vis = Visibility::Hidden,
-                    ("visibility", "protected") => vis = Visibility::Protected,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：visibility=default|hidden|protected）")),
-                }
-            }
-            Ok(Box::new(UseDefaultVisibility::new(vis)) as Box<dyn Pass>)
-        }
-        "convert-tensor-to-linalg" => no_opts(&kv).map(|()| Box::new(TensorToLinalg::new()) as Box<dyn Pass>),
-        "convert-math-to-emitc" => {
-            let mut target = mliruno::pass::LanguageTarget::C99;
-            for (k, v) in &kv {
-                match (*k, *v) {
-                    ("language-target", "c99") => target = mliruno::pass::LanguageTarget::C99,
-                    ("language-target", "cpp11") => target = mliruno::pass::LanguageTarget::Cpp11,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：language-target=c99|cpp11）")),
-                }
-            }
-            Ok(Box::new(MathToEmitC::new(target)) as Box<dyn Pass>)
-        }
-        "convert-complex-to-libm" => no_opts(&kv).map(|()| Box::new(ComplexToLibm::new()) as Box<dyn Pass>),
-        "convert-bufferization-to-memref" => no_opts(&kv).map(|()| Box::new(BufferizationToMemRef::new()) as Box<dyn Pass>),
-        "fold-tensor-subset-ops" => no_opts(&kv).map(|()| Box::new(FoldTensorSubsetOps::new()) as Box<dyn Pass>),
-        "flatten-memref" => no_opts(&kv).map(|()| Box::new(FlattenMemRefs::new()) as Box<dyn Pass>),
-        "normalize-memrefs" => no_opts(&kv).map(|()| Box::new(NormalizeMemRefs::new()) as Box<dyn Pass>),
-        "convert-arith-to-apfloat" => no_opts(&kv).map(|()| Box::new(ArithToApFloat::new()) as Box<dyn Pass>),
-        "convert-math-to-apfloat" => no_opts(&kv).map(|()| Box::new(MathToApFloat::new()) as Box<dyn Pass>),
-        "convert-arith-to-emitc" => no_opts(&kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>),
-        "convert-func-to-emitc" => {
-            let mut p = FuncToEmitC::new();
-            for (k, v) in &kv {
-                p = match *k {
-                    "lower-to-cpp" => p.lower_to_cpp(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lower-to-cpp=true|false）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "convert-memref-to-emitc" => {
-            let mut p = MemRefToEmitC::new();
-            for (k, v) in &kv {
-                p = match *k {
-                    "lower-to-cpp" => p.lower_to_cpp(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lower-to-cpp=true|false）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "convert-to-emitc" => {
-            let mut filter = Vec::new();
-            let mut cpp = None;
-            for (k, v) in &kv {
-                match *k {
-                    "filter-dialects" => filter.extend(v.split(',').map(str::trim).filter(|d| !d.is_empty()).map(String::from)),
-                    "lower-to-cpp" => cpp = Some(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：filter-dialects=a,b、lower-to-cpp=true|false）")),
-                }
-            }
-            ConvertToEmitC::new(&filter, cpp).map(|p| Box::new(p) as Box<dyn Pass>)
-        }
-        "lift-cf-to-scf" => no_opts(&kv).map(|()| Box::new(LiftControlFlowToScf::new()) as Box<dyn Pass>),
-        "lower-vector-to-from-elements-to-shuffle-tree" => no_opts(&kv).map(|()| Box::new(LowerVectorToFromElementsToShuffleTree::new()) as Box<dyn Pass>),
-        "lower-vector-multi-reduction" => {
-            let mut s = MultiReductionLowering::InnerParallel;
-            for (k, v) in &kv {
-                s = match (*k, *v) {
-                    ("lowering-strategy", "inner-parallel") => MultiReductionLowering::InnerParallel,
-                    ("lowering-strategy", "inner-reduction") => MultiReductionLowering::InnerReduction,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lowering-strategy=inner-parallel|inner-reduction）")),
-                };
-            }
-            Ok(Box::new(LowerVectorMultiReduction::new(s)))
-        }
-        "lower-quant-ops" => no_opts(&kv).map(|()| Box::new(LowerQuantOps::new()) as Box<dyn Pass>),
-        "wrap-emitc-func-in-class" => {
-            let mut p = WrapFuncInClass::new();
-            for (k, v) in &kv {
-                p = match *k {
-                    "func-name" => p.func_name(v),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：func-name=名字）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "convert-elementwise-to-linalg" => no_opts(&kv).map(|()| Box::new(ElementwiseToLinalg::new()) as Box<dyn Pass>),
-        "convert-math-to-funcs" => {
-            let mut p = MathToFuncs::new();
-            for (k, v) in &kv {
-                p = match (*k, v.as_ref()) {
-                    ("min-width-of-fpowi-exponent", n) if n.parse::<u32>().is_ok() => p.min_width_of_fpowi_exponent(n.parse().unwrap_or(1)),
-                    ("convert-ctlz", "true" | "1") => p.convert_ctlz(true),
-                    ("convert-ctlz", "false" | "0") => p.convert_ctlz(false),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：min-width-of-fpowi-exponent=N、convert-ctlz=true|false）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "scf-parallel-loop-tiling" => {
-            let mut p = ScfParallelLoopTiling::new();
-            for (k, v) in &kv {
-                p = match (*k, v.as_ref()) {
-                    ("parallel-loop-tile-sizes", l) => match l.split(',').map(|x| x.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>() {
-                        Ok(sizes) => p.tile_sizes(sizes),
-                        Err(_) => return Err(format!("{name} 的 parallel-loop-tile-sizes 要逗号分隔的整数：{l}")),
-                    },
-                    ("no-min-max-bounds", "true" | "1") => p.no_min_max_bounds(true),
-                    ("no-min-max-bounds", "false" | "0") => p.no_min_max_bounds(false),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：parallel-loop-tile-sizes=a,b,..、no-min-max-bounds=true|false）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "affine-simplify-with-bounds" => no_opts(&kv).map(|()| Box::new(AffineSimplifyWithBounds::new()) as Box<dyn Pass>),
-        "remove-dead-values" => {
-            let mut p = RemoveDeadValues::new();
-            for (k, v) in &kv {
-                p = match (*k, v.as_ref()) {
-                    ("canonicalize", "true" | "1") => p.canonicalize(true),
-                    ("canonicalize", "false" | "0") => p.canonicalize(false),
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：canonicalize=true|false）")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "scf-for-loop-canonicalization" => no_opts(&kv).map(|()| Box::new(ScfForLoopCanonicalization::new()) as Box<dyn Pass>),
-        "resolve-shaped-type-result-dims" => no_opts(&kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(false)) as Box<dyn Pass>),
-        "resolve-ranked-shaped-type-result-dims" => no_opts(&kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(true)) as Box<dyn Pass>),
-        "linalg-fold-unit-extent-dims" => {
-            let mut slices = false;
-            for &(k, v) in &kv {
-                match k {
-                    "use-rank-reducing-slices" => slices = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}")),
-                }
-            }
-            Ok(Box::new(LinalgFoldUnitExtentDims::new(slices)) as Box<dyn Pass>)
-        }
-        "math-expand-ops" => {
-            let mut ops: Vec<&str> = Vec::new();
-            for &(k, v) in &kv {
-                match k {
-                    "ops" => ops.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
-                    _ => return Err(format!("{name} 不认识选项 {k}")),
-                }
-            }
-            Ok(Box::new(MathExpandOps::new(&ops)) as Box<dyn Pass>)
-        }
-        "one-shot-bufferize" => {
-            let flag = |v: &str| matches!(v, "true" | "1");
-            let layout = |v: &str| match v {
-                "fully-dynamic-layout-map" => Ok(LayoutMap::FullyDynamic),
-                "identity-layout-map" => Ok(LayoutMap::Identity),
-                "infer-layout-map" => Ok(LayoutMap::Infer),
-                _ => Err(format!("one-shot-bufferize 不认识布局 {v}")),
-            };
-            let mut o = BufferizeOptions::default();
-            for (k, v) in kv {
-                match k {
-                    "copy-before-write" => o.copy_before_write = flag(v),
-                    "dialect-filter" => o.dialect_filter = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
-                    "no-analysis-func-filter" => o.no_analysis_funcs = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
-                    "bufferize-function-boundaries" => o.function_boundaries = flag(v),
-                    "unknown-type-conversion" => o.unknown_layout = layout(v)?,
-                    "function-boundary-type-conversion" => o.function_layout = layout(v)?,
-                    "allow-unknown-ops" => o.allow_unknown_ops = flag(v),
-                    "allow-return-allocs-from-loops" => o.allow_return_allocs_from_loops = flag(v),
-                    "buffer-alignment" => o.alignment = v.parse().map_err(|_| format!("buffer-alignment 不是整数：{v}"))?,
-                    "must-infer-memory-space" if flag(v) => o.memory_space = MemorySpace::MustInfer,
-                    "use-encoding-for-memory-space" if flag(v) => o.memory_space = MemorySpace::Encoding,
-                    "must-infer-memory-space" | "use-encoding-for-memory-space" => {}
-                    "test-analysis-only" => o.test_analysis_only = flag(v),
-                    "dump-alias-sets" => o.dump_alias_sets = flag(v),
-                    "check-parallel-regions" => o.check_parallel_regions = flag(v),
-                    "analysis-fuzzer-seed" => o.fuzzer_seed = v.parse().map_err(|_| format!("analysis-fuzzer-seed 不是整数：{v}"))?,
-                    "analysis-heuristic" => {
-                        o.heuristic = match v {
-                            "bottom-up" => Heuristic::BottomUp,
-                            "top-down" => Heuristic::TopDown,
-                            "bottom-up-from-terminators" => Heuristic::BottomUpFromTerminators,
-                            "fuzzer" => Heuristic::Fuzzer,
-                            _ => return Err(format!("one-shot-bufferize 不支持分析顺序 {v}")),
-                        }
-                    }
-                    _ => return Err(format!("one-shot-bufferize 不认识选项 {k}={v}")),
-                }
-            }
-            if o.unknown_layout == LayoutMap::Infer {
-                return Err(String::from("Invalid option: 'infer-layout-map' is not a valid value for 'unknown-type-conversion'"));
-            }
-            Ok(Box::new(OneShotBufferize::new(o)) as Box<dyn Pass>)
-        }
-        "affine-super-vectorize" => {
-            let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
-            let (mut sizes, mut fastest, mut red) = (Vec::new(), Vec::new(), false);
-            for (k, v) in &kv {
-                match *k {
-                    "virtual-vector-size" => sizes = ints(v)?,
-                    "test-fastest-varying" => fastest = ints(v)?,
-                    "vectorize-reductions" => red = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：virtual-vector-size、test-fastest-varying、vectorize-reductions）")),
-                }
-            }
-            Ok(Box::new(AffineVectorize::new(sizes).fastest_varying(fastest).reductions(red)) as Box<dyn Pass>)
-        }
-        "linalg-fuse-elementwise-ops" => no_opts(&kv).map(|()| Box::new(LinalgFuseElementwise::new()) as Box<dyn Pass>),
-        "linalg-morph-ops" => {
-            let mut d = MorphDirections::default();
-            for (k, v) in &kv {
-                let on = matches!(*v, "true" | "1");
-                match *k {
-                    "named-to-category" => d.named_to_category = on,
-                    "category-to-named" => d.category_to_named = on,
-                    "named-to-generic" => d.named_to_generic = on,
-                    "category-to-generic" => d.category_to_generic = on,
-                    "generic-to-named" => d.generic_to_named = on,
-                    "generic-to-category" => d.generic_to_category = on,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
-                }
-            }
-            Ok(Box::new(LinalgMorph::new(d)) as Box<dyn Pass>)
-        }
-        "inline" => {
-            let mut p = Inline::new();
-            for (k, v) in kv {
-                p = match k {
-                    // 空管线可以写成 `default-pipeline=` 或 `default-pipeline=''`
-                    "default-pipeline" => match v.trim_matches(|c| c == '\'' || c == '"') {
-                        "" => p.canonicalize(false),
-                        "canonicalize" => p.canonicalize(true),
-                        other => return Err(format!("inline 的 default-pipeline 只支持 canonicalize 或空：{other}")),
-                    },
-                    "max-iterations" => p.max_iterations(v.parse().map_err(|_| format!("inline 的 max-iterations 应是整数：{v}"))?),
-                    "inlining-threshold" => p.threshold(Some(v.parse().map_err(|_| format!("inline 的 inlining-threshold 应是整数：{v}"))?)),
-                    "callee-limit" => p.callee_limit(Some(v.parse().map_err(|_| format!("inline 的 callee-limit 应是整数：{v}"))?)),
-                    _ => return Err(format!("inline 不认识选项 {k}={v}")),
-                };
-            }
-            Ok(Box::new(p))
-        }
-        "loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(LoopInvariantCodeMotion::new()) as Box<dyn Pass>),
-        "sccp" => no_opts(&kv).map(|()| Box::new(Sccp::new()) as Box<dyn Pass>),
-        _ => Err(format!("未知 pass {name}")),
+    match registry().get(name) {
+        Some(ctor) => ctor(name, kv),
+        None => Err(format!("未知 pass {name}")),
     }
 }
 
