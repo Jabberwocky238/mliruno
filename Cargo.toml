@@ -16,7 +16,7 @@ name = "mliruno"
 version = "0.3.17"
 edition = "2024"
 description = "mliruno 聚合导出包"
-license = "MIT"
+license = "Apache-2.0"
 
 # 命令行工具：src/main/ 下每个文件一个
 [[bin]]

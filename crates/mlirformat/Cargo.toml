@@ -3,7 +3,7 @@ name = "mlirformat"
 version = "0.16.13"
 edition = "2024"
 description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 SsaCfg"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }

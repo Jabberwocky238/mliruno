@@ -34,3 +34,9 @@ echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
   (tools, library, rustc backend) and extending mliruno. Build it with `mdbook build docs`.
 - [Benchmarks](docs/src/benchmark.md): numbers, method and steps to reproduce.
 - [SPEC.md](SPEC.md) (Chinese): the authoritative design; chapter 12 lists open work.
+
+## License
+
+Apache 2.0 with the UNO exception (same terms as the LLVM exception): code of mliruno that ends up in what you compile
+carries no license or attribution duty. See [LICENSE](LICENSE). `crates/unoalloc` derives from upstream code and stays under
+Apache 2.0 with the LLVM exception; see [its LICENSE](crates/unoalloc/LICENSE).

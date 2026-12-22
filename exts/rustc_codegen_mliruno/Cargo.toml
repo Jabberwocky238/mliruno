@@ -6,7 +6,7 @@ name = "rustc_codegen_mliruno"
 version = "0.1.0"
 edition = "2024"
 description = "rustc codegen backend that lowers MIR to mliruno IR"
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 
 [lib]

@@ -33,3 +33,8 @@ echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
   （命令行工具、库、rustc 后端）与扩展。构建：`mdbook build docs/zh-CN`。
 - [基准测试](docs/zh-CN/src/benchmark.md)：数字、方法与复现步骤。
 - [SPEC.md](SPEC.md)：设计以它为准，第 12 章是待办和已知缺口。
+
+## 许可证
+
+Apache 2.0 加 UNO 例外（条款与 LLVM 例外相同）：mliruno 的代码随编译进入你的产物时，不要求附带许可证或署名。见 [LICENSE](LICENSE)。
+`crates/unoalloc` 派生自上游代码，仍是 Apache 2.0 加 LLVM 例外，见[它的 LICENSE](crates/unoalloc/LICENSE)。
