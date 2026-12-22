@@ -4,21 +4,29 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::cform::{Fields, Form};
 use super::reg::{AnyReg, Gpr};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.SUB：减，`sub rd', rd', rs2'`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_sub",
+    format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct CSub {
     /// 源寄存器 rs1（与 rd 相同）
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 源寄存器 rs2
+    #[dtype(reg = Gpr)]
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 
@@ -34,39 +42,13 @@ fn gpr(r: Option<AnyReg>) -> Gpr {
 
 impl From<Fields> for CSub {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rs2: f.srcs.get(1).copied().unwrap_or_default(), rd: gpr(f.rd) }
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rs2: f.srcs.get(1).copied().unwrap_or_default(), rd: gpr(f.rd), ..Self::default() }
     }
 }
 
 impl CSub {
     fn fields(&self) -> Fields {
         Fields { srcs: alloc::vec![self.rs1, self.rs2], rd: Some(AnyReg::X(self.rd)), imm: 0 }
-    }
-}
-
-impl<'a> Op<'a> for CSub {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "c_sub";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CSub {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CSub {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -109,7 +91,3 @@ mod tests {
         check_c::<CSub>(&[("c.sub a5, a4", &[0x99, 0x8F])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CSub {}
-impl crate::MemAccess for CSub {}

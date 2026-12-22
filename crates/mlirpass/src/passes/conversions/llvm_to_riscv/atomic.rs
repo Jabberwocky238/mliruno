@@ -100,7 +100,7 @@ fn llsc<X: RvXlen>(
     let h = hold(e, head);
     let mut l = Emit::<X>::new(e.rw, h);
     // seq_cst 同 LLVM：lr.aqrl、sc.rl
-    let old = if double { l.v(&riscv::LrD { rs1: addr, rd, aq, rl: aq && rl }) } else { l.v(&riscv::LrW { rs1: addr, rd, aq, rl: aq && rl }) };
+    let old = if double { l.v(&riscv::LrD { rs1: addr, rd, aq, rl: aq && rl, ..Default::default() }) } else { l.v(&riscv::LrW { rs1: addr, rd, aq, rl: aq && rl, ..Default::default() }) };
     if let Some(check) = check {
         let (a, b) = check(&mut l, old);
         l.rw.create(&riscv::Bcond { rs1: a, rs2: b, cond: 1, dest: cont, dest_args: Vec::new(), fall: body, fall_args: Vec::new() }, h);
@@ -109,7 +109,7 @@ fn llsc<X: RvXlen>(
     let s = if check.is_some() { hold(e, body) } else { h };
     let mut l = Emit::<X>::new(e.rw, s);
     let new = merge(&mut l, old);
-    let fail = if double { l.v(&riscv::ScD { rs2: new, rs1: addr, rd, aq: false, rl }) } else { l.v(&riscv::ScW { rs2: new, rs1: addr, rd, aq: false, rl }) };
+    let fail = if double { l.v(&riscv::ScD { rs2: new, rs1: addr, rd, aq: false, rl, ..Default::default() }) } else { l.v(&riscv::ScW { rs2: new, rs1: addr, rd, aq: false, rl, ..Default::default() }) };
     l.rw.create(&riscv::Bcond { rs1: fail, rs2: z, cond: 1, dest: head, dest_args: Vec::new(), fall: cont, fall_args: Vec::new() }, s);
     l.rw.erase(s);
     Some(old)
@@ -156,24 +156,24 @@ fn word<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (boo
     }
     let rs2 = if bin == AtomicBinOp::Sub { e.neg(val) } else { val };
     Some(match (bin, double) {
-        (AtomicBinOp::Xchg, false) => e.v(&riscv::AmoswapW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Add | AtomicBinOp::Sub, false) => e.v(&riscv::AmoaddW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::And, false) => e.v(&riscv::AmoandW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Or, false) => e.v(&riscv::AmoorW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Xor, false) => e.v(&riscv::AmoxorW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Max, false) => e.v(&riscv::AmomaxW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Min, false) => e.v(&riscv::AmominW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Umax, false) => e.v(&riscv::AmomaxuW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Umin, false) => e.v(&riscv::AmominuW { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Xchg, true) => e.v(&riscv::AmoswapD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Add | AtomicBinOp::Sub, true) => e.v(&riscv::AmoaddD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::And, true) => e.v(&riscv::AmoandD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Or, true) => e.v(&riscv::AmoorD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Xor, true) => e.v(&riscv::AmoxorD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Max, true) => e.v(&riscv::AmomaxD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Min, true) => e.v(&riscv::AmominD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Umax, true) => e.v(&riscv::AmomaxuD { rs2, rs1, rd, aq, rl }),
-        (AtomicBinOp::Umin, true) => e.v(&riscv::AmominuD { rs2, rs1, rd, aq, rl }),
+        (AtomicBinOp::Xchg, false) => e.v(&riscv::AmoswapW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Add | AtomicBinOp::Sub, false) => e.v(&riscv::AmoaddW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::And, false) => e.v(&riscv::AmoandW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Or, false) => e.v(&riscv::AmoorW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Xor, false) => e.v(&riscv::AmoxorW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Max, false) => e.v(&riscv::AmomaxW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Min, false) => e.v(&riscv::AmominW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Umax, false) => e.v(&riscv::AmomaxuW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Umin, false) => e.v(&riscv::AmominuW { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Xchg, true) => e.v(&riscv::AmoswapD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Add | AtomicBinOp::Sub, true) => e.v(&riscv::AmoaddD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::And, true) => e.v(&riscv::AmoandD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Or, true) => e.v(&riscv::AmoorD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Xor, true) => e.v(&riscv::AmoxorD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Max, true) => e.v(&riscv::AmomaxD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Min, true) => e.v(&riscv::AmominD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Umax, true) => e.v(&riscv::AmomaxuD { rs2, rs1, rd, aq, rl, ..Default::default() }),
+        (AtomicBinOp::Umin, true) => e.v(&riscv::AmominuD { rs2, rs1, rd, aq, rl, ..Default::default() }),
         _ => return None,
     })
 }
@@ -188,10 +188,10 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
         AtomicBinOp::And => {
             let outside = e.xori(mask, -1);
             let rs2 = e.or(inc, outside);
-            e.v(&riscv::AmoandW { rs2, rs1: aligned, rd, aq, rl })
+            e.v(&riscv::AmoandW { rs2, rs1: aligned, rd, aq, rl, ..Default::default() })
         }
-        AtomicBinOp::Or => e.v(&riscv::AmoorW { rs2: inc, rs1: aligned, rd, aq, rl }),
-        AtomicBinOp::Xor => e.v(&riscv::AmoxorW { rs2: inc, rs1: aligned, rd, aq, rl }),
+        AtomicBinOp::Or => e.v(&riscv::AmoorW { rs2: inc, rs1: aligned, rd, aq, rl, ..Default::default() }),
+        AtomicBinOp::Xor => e.v(&riscv::AmoxorW { rs2: inc, rs1: aligned, rd, aq, rl, ..Default::default() }),
         AtomicBinOp::Max | AtomicBinOp::Min | AtomicBinOp::Umax | AtomicBinOp::Umin => {
             let signed = matches!(bin, AtomicBinOp::Max | AtomicBinOp::Min);
             let max = matches!(bin, AtomicBinOp::Max | AtomicBinOp::Umax);

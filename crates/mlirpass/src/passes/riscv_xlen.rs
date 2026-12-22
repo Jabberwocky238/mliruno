@@ -62,15 +62,15 @@ impl RvXlen for Rv32 {
     const PAIR_SUFFIX: &str = "di";
 
     fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SlliRv32 {
-        riscv::SlliRv32 { rs1, rd, shamt }
+        riscv::SlliRv32 { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SrliRv32 {
-        riscv::SrliRv32 { rs1, rd, shamt }
+        riscv::SrliRv32 { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SraiRv32 {
-        riscv::SraiRv32 { rs1, rd, shamt }
+        riscv::SraiRv32 { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     type LoadWord = riscv::Lw;
@@ -116,15 +116,15 @@ impl RvXlen for Rv64 {
     const PAIR_SUFFIX: &str = "ti";
 
     fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Slli {
-        riscv::Slli { rs1, rd, shamt }
+        riscv::Slli { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Srli {
-        riscv::Srli { rs1, rd, shamt }
+        riscv::Srli { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Srai {
-        riscv::Srai { rs1, rd, shamt }
+        riscv::Srai { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     type LoadWord = riscv::Ld;

@@ -277,7 +277,7 @@ fn fp_atomic() {
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
-    assert!(ir.contains("riscv.lr_d %") && ir.contains("[aq = 1] : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
+    assert!(ir.contains("riscv.lr_d %") && ir.contains(" aq : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
     let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
@@ -382,6 +382,48 @@ fn compressed() {
         ds.parse_asm("riscv", &ctx, s, r, &far).unwrap();
     });
     assert!(ds.print_mc(&ctx, &f, fr, 0, 0).is_err());
+}
+
+/// 压缩指令与移位、原子指令的 IR 文字：打印成约定的写法，读回后打印、编码都不变；缺立即数、移位量超界、开关写错的读不进来
+#[test]
+fn compressed_ir_text() {
+    let src = "c.nop\nc.li a0, -3\nc.lui a1, 5\nc.addi a0, 1\nc.add a0, a1\nc.mv a2, a0\nc.lw a3, 4(a2)\nc.sw a3, 8(a2)\n\
+               c.fld fa0, 8(a2)\nc.fsd fa0, 16(a2)\nc.jalr a2\nslli a4, a3, 33\nlr.w.aqrl a5, (a4)\namoor.d.rl a5, a5, (a4)\n";
+    let ctx = Context::new();
+    let ds = dialects_c();
+    let mut ssa = SsaCfg::new(&ctx);
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
+    });
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    // 值编号不入比对
+    let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) }).collect();
+    for want in [
+        "riscv.c_nop\n",
+        "riscv.c_li [imm = -3] : -> !riscv.x<10>\n",
+        "riscv.c_lui [imm = 5] : -> !riscv.x<11>\n",
+        "riscv.c_addi  [imm = 1] : !riscv.x<10> -> !riscv.x<10>\n",
+        "riscv.c_add ,  : !riscv.x<10>, !riscv.x<11> -> !riscv.x<10>\n",
+        "riscv.c_mv  : !riscv.x<10> -> !riscv.x<12>\n",
+        "riscv.c_lw  [imm = 4] : !riscv.x<12> -> !riscv.x<13>\n",
+        "riscv.c_sw ,  [imm = 8] : !riscv.x<13>, !riscv.x<12> -> ()\n",
+        "riscv.c_fld  [imm = 8] : !riscv.x<12> -> !riscv.f<10>\n",
+        "riscv.c_fsd ,  [imm = 16] : !riscv.f<10>, !riscv.x<12> -> ()\n",
+        "riscv.c_jalr  : !riscv.x<12> -> !riscv.x<1>\n",
+        "riscv.slli  [shamt = 33] : !riscv.x<13> -> !riscv.x<14>\n",
+        "riscv.lr_w  aq rl : !riscv.x<14> -> !riscv.x<15>\n",
+        "riscv.amoor_d ,  rl : !riscv.x<15>, !riscv.x<14> -> !riscv.x<15>\n",
+    ] {
+        assert!(text.contains(want), "没有 {want}{text}");
+    }
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), mc_bytes(&ds, &ctx, &ssa, r));
+
+    for (good, bad) in [(" [imm = -3]", ""), ("[shamt = 33]", "[shamt = 64]"), (" aq rl :", " rl aq :")] {
+        assert!(ir.contains(good), "{ir}");
+        assert!(ds.parse(&ctx, &ir.replace(good, bad), &crate::test_exec()).is_err(), "`{bad}` 不该读进来");
+    }
 }
 
 /// `%pcrel_lo` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 auipc 的结果值；

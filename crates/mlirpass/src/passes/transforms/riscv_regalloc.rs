@@ -479,8 +479,8 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
         match reg_of(cx.ssa.value(src).ty()) {
-            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst) }),
-            Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst) }),
+            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
             _ => cx.val(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0) }),
         }
     }
@@ -549,10 +549,10 @@ pub(super) fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
         return Some(i64::from((h << 12) as i32));
     }
     if let Some(a) = ssa.op(o).get::<riscv::Slli>() {
-        return Some(const_of(ssa, a.rs1)? << a.shamt);
+        return Some(const_of(ssa, a.rs1)? << a.shamt.0);
     }
     if let Some(a) = ssa.op(o).get::<riscv::SlliRv32>() {
-        return Some(i64::from((const_of(ssa, a.rs1)? << a.shamt) as i32));
+        return Some(i64::from((const_of(ssa, a.rs1)? << a.shamt.0) as i32));
     }
     None
 }

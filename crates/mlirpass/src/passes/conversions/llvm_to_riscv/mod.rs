@@ -410,9 +410,9 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                 AbiLoc::Fpr(r) => {
                     let x = reg_arg(b, Fpr::f(r).into());
                     if c == Class::F64 {
-                        b.value(&riscv::FsgnjD { rs1: x, rs2: x, rd: Fpr::default() }, at())
+                        b.value(&riscv::FsgnjD { rs1: x, rs2: x, ..Default::default() }, at())
                     } else {
-                        b.value(&riscv::FsgnjS { rs1: x, rs2: x, rd: Fpr::default() }, at())
+                        b.value(&riscv::FsgnjS { rs1: x, rs2: x, ..Default::default() }, at())
                     }
                 }
                 AbiLoc::Stack(off) => {

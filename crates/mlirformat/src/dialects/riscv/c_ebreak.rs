@@ -4,52 +4,31 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
 use super::cform::{Fields, Form};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.EBREAK：断点，`ebreak`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_ebreak",
+    format = "attr-dict"
+)]
+#[derive(PartialEq)]
 pub struct CEbreak {}
 
 const FORM: Form = Form { op: "riscv.c_ebreak", rvc: Rvc::Ebreak };
 
 impl From<Fields> for CEbreak {
     fn from(_: Fields) -> Self {
-        Self {}
+        Self::default()
     }
 }
 
 impl CEbreak {
     fn fields(&self) -> Fields {
         Fields::default()
-    }
-}
-
-impl<'a> Op<'a> for CEbreak {
-    const NAME: &str = "c_ebreak";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CEbreak {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CEbreak {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -92,7 +71,3 @@ mod tests {
         check_c::<CEbreak>(&[("c.ebreak", &[0x02, 0x90])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CEbreak {}
-impl crate::MemAccess for CEbreak {}

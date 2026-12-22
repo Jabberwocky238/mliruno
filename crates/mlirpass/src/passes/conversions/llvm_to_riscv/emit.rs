@@ -384,7 +384,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 浮点寄存器拷贝（`fmv.s` / `fmv.d`），结果为 `rd`
     pub(in crate::passes::conversions) fn fmv_to(&mut self, a: ValueId, rd: Fpr, double: bool) -> ValueId {
-        if double { self.v(&riscv::FsgnjD { rs1: a, rs2: a, rd }) } else { self.v(&riscv::FsgnjS { rs1: a, rs2: a, rd }) }
+        if double { self.v(&riscv::FsgnjD { rs1: a, rs2: a, rd, ..Default::default() }) } else { self.v(&riscv::FsgnjS { rs1: a, rs2: a, rd, ..Default::default() }) }
     }
 
     /// 常量放进寄存器（同 LLVM `RISCVMatInt` 的基本序列：`addi` / `lui`+`addiw` / 递归 + `slli` + `addi`）

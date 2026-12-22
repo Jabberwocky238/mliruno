@@ -4,74 +4,44 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::frtype::{Alias, Fields, Form};
+use super::frtype::{Alias, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FLE.H：半精度比较小于等于则置 1
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.fle_h",
+    format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct FleH {
     /// 源 rs1（浮点寄存器）
+    #[dtype(reg = Fpr)]
     pub rs1: ValueId,
     /// 源 rs2（浮点寄存器）
+    #[dtype(reg = Fpr)]
     pub rs2: ValueId,
     /// 结果 rd 的通用寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.fle_h", mnemonic: "fle.h", bits: 0xA400_0053, srcs: 2, src_fp: true, rm: None, alias: Alias::Swap("fge.h") };
-
-impl From<Fields<Gpr>> for FleH {
-    fn from(f: Fields<Gpr>) -> Self {
-        Self { rs1: f.rs[0], rs2: f.rs[1], rd: f.rd }
-    }
-}
-
-impl FleH {
-    fn fields(&self) -> Fields<Gpr> {
-        Fields { rs: [self.rs1, self.rs2, ValueId::default()], rd: self.rd, rm: 0 }
-    }
-}
-
-impl<'a> Op<'a> for FleH {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "fle_h";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FleH {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FleH {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
+const FORM: Form = Form { op: "riscv.fle_h", mnemonic: "fle.h", bits: 0xA400_0053, alias: Alias::Swap("fge.h") };
 
 impl<'a> AsmParse<'a> for FleH {
     const MNEMONICS: &'static [&'static str] = &["fle.h", "fge.h"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl AsmPrint for FleH {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
+        FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
     }
 }
 
@@ -79,13 +49,13 @@ impl<'a> MCParse<'a> for FleH {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
+        FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl MCPrint for FleH {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
+        out.u32_le(FORM.mc_print(self.rs1, self.rs2, self.rd, ssa)?);
         Ok(())
     }
 }
@@ -110,7 +80,3 @@ mod tests {
         rejects_asm::<FleH>(&["fle.h fa0, fa1, fa2", "fle.h a0, a1, fa2"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for FleH {}
-impl crate::MemAccess for FleH {}
