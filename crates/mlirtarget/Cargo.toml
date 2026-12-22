@@ -1,6 +1,6 @@
 [package]
 name = "mlirtarget"
-version = "0.4.17"
+version = "0.4.18"
 edition = "2024"
 description = "mliruno 目标输出：通过 trait 与目标约束把 IR 输出为 ELF / .o / x86 等"
 license = "Apache-2.0"
@@ -12,9 +12,9 @@ dialect-aarch64 = ["mlirformat/dialect-aarch64"]
 dialect-riscv = ["mlirformat/dialect-riscv"]
 
 [dependencies]
-mlirformat = "=0.16.17"
-mlircontext = "=0.4.10"
-moremath = { version = "=0.2.14", features = ["alloc"] }
+mlirformat = "=0.16.18"
+mlircontext = "=0.4.11"
+moremath = { version = "=0.2.15", features = ["alloc"] }
 
 [dev-dependencies]
 functable = { version = "=0.3.2", features = ["std"] }
