@@ -14,7 +14,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// CSRRCI：读出旧值并清掉 5 位立即数中为 1 的位
 #[mlir::op(
     "riscv.csrrci_rv32",
-    format = "`[` `csr` `=` $csr `,` `uimm` `=` $uimm `]` attr-dict `:` `->` type($rd) (`,` type($frm)^)?",
+    format = "` ` `[` `csr` `=` $csr `,` `uimm` `=` $uimm `]` attr-dict `:` `->` type($rd) (`,` type($frm)^)?",
     asm_names = super::common::unnamed
 )]
 #[derive(PartialEq)]

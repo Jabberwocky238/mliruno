@@ -14,7 +14,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// CSRRWI：读出旧值写入 5 位立即数
 #[mlir::op(
     "riscv.csrrwi_rv32",
-    format = "`[` `csr` `=` $csr `,` `uimm` `=` $uimm `]` attr-dict `:` `->` type($rd) (`,` type($frm)^)?",
+    format = "` ` `[` `csr` `=` $csr `,` `uimm` `=` $uimm `]` attr-dict `:` `->` type($rd) (`,` type($frm)^)?",
     asm_names = super::common::unnamed
 )]
 #[derive(PartialEq)]

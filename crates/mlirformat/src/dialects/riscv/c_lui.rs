@@ -15,7 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// C.LUI：装入高位立即数，`lui rd, imm`
 #[mlir::op(
     "riscv.c_lui",
-    format = "`[` `imm` `=` $imm `]` attr-dict `:` `->` type($rd)",
+    format = "` ` `[` `imm` `=` $imm `]` attr-dict `:` `->` type($rd)",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]

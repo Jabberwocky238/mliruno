@@ -12,7 +12,7 @@ use crate::{UImm, AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, M
 /// FENCE：访存屏障
 #[mlir::op(
     "riscv.fence",
-    format = "`[` `pred` `=` $pred `,` `succ` `=` $succ `]` attr-dict `:` `->` `(` `)`"
+    format = "` ` `[` `pred` `=` $pred `,` `succ` `=` $succ `]` attr-dict `:` `->` `(` `)`"
 )]
 #[derive(PartialEq)]
 pub struct Fence {

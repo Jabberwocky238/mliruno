@@ -15,7 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// C.LI：装入 6 位立即数，`addi rd, x0, imm`
 #[mlir::op(
     "riscv.c_li",
-    format = "`[` `imm` `=` $imm `]` attr-dict `:` `->` type($rd)",
+    format = "` ` `[` `imm` `=` $imm `]` attr-dict `:` `->` type($rd)",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
