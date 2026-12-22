@@ -12,38 +12,39 @@ use mlircontext::{BlockId, Context, IdMap, Op, OpId, RegionId, Type, ValueId};
 use unoalloc::RegClass;
 use mlirformat::{AccessKind, AccessSize, Dialects, Entry, OpRef, SsaCfg, Table, Typed};
 
-/// op 在寄存器分配里的角色：由具体 op 结构体实现，登记进 [`Roles`]
+/// op 在寄存器分配里的角色：由具体 op 结构体实现，登记进 [`Roles`]。
+///
+/// 这种指令固有的事实按类型答（没有 `self`）；要看这一条的字段才知道的是可选的行为（`const .. : Option<fn(&Self) -> ..>`），
+/// 没有这个行为的 op 不用从属性还原结构体就能答
 pub(super) trait MachineOp<'a>: Op<'a> {
     /// 寄存器拷贝的源
-    fn copy_src(&self) -> Option<ValueId> {
-        None
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = None;
     /// 第 0 个结果与第几个 operand 必须同一个寄存器（读改写，如 aarch64 `movk`）
-    fn tied(&self) -> Option<usize> {
+    fn tied() -> Option<usize> {
         None
     }
-    /// 所有必须同一个寄存器的（结果下标, operand 下标）：默认就是 [`MachineOp::tied`] 的第 0 个结果；多个结果里有
-    /// 读改写的（如 aarch64 后变址取数回写的基址是第 1 个结果）覆写这个
-    fn tied_defs(&self) -> Vec<(usize, usize)> {
-        self.tied().map(|o| vec![(0, o)]).unwrap_or_default()
+    /// 必须同一个寄存器的（结果下标, operand 下标）：默认就是 [`MachineOp::tied`] 的第 0 个结果；读改写的是别的结果时
+    /// （如 aarch64 后变址取数回写的基址是第 1 个结果）覆写这个
+    fn tied_def() -> Option<(usize, usize)> {
+        Self::tied().map(|o| (0, o))
     }
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         false
     }
     /// 返回：有返回地址寄存器时第 [`ra_operand`](Self::ra_operand) 个 operand 是返回地址
-    fn is_ret(&self) -> bool {
+    fn is_ret() -> bool {
         false
     }
     /// 返回地址是第几个 operand
-    fn ra_operand(&self) -> usize {
+    fn ra_operand() -> usize {
         0
     }
     /// 是返回，但跳去别的函数（保证的尾调用）：还读实参寄存器，前面的调用不能和它合成尾调用
-    fn jumps_away(&self) -> bool {
+    fn jumps_away() -> bool {
         false
     }
     /// 落空的后继（必须紧跟在本块之后）
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         None
     }
     /// 条件跳转：条件取反、跳转目标与落空目标对调后的同一条指令；不是条件跳转为 `None`
@@ -58,68 +59,62 @@ pub(super) trait MachineOp<'a>: Op<'a> {
         None
     }
     /// 只装常量、可以在用处重做（rematerialize）：没有 operand，或 operand 也是这样的、且只给它用
-    fn remat(&self) -> bool {
-        false
-    }
+    const REMAT: Option<fn(&Self) -> bool> = None;
     /// 结果 = 唯一的寄存器 operand 加一个常量（`add` / `sub` 立即数），没有别的作用：以帧指针为 operand 时
     /// 是栈上地址，可以在用处重做（见 寄存器分配的 `remat_frame_addrs`）
-    fn adds_const(&self) -> bool {
-        false
-    }
+    const ADDS_CONST: Option<fn(&Self) -> bool> = None;
     /// 各 operand 的寄存器可任意换（编码里随便填：没有固定寄存器、寄存器对之类的要求），分配后的复制传播只改这类 op
-    fn plain_operands(&self) -> bool {
+    fn plain_operands() -> bool {
         false
     }
     /// 存数：存进内存的值（地址、大小见访存事实）
-    fn stored_value(&self) -> Option<ValueId> {
-        None
-    }
+    const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = None;
 }
 
 /// [`Roles`] 的表项：知道具体类型
 pub(super) trait Role {
     fn copy_src(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId>;
-    fn tied_defs(&self, op: OpRef<&SsaCfg<'_>>) -> Vec<(usize, usize)>;
-    fn is_call(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
-    fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
-    fn ra_operand(&self, op: OpRef<&SsaCfg<'_>>) -> usize;
-    fn jumps_away(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
-    fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize>;
+    fn tied_def(&self) -> Option<(usize, usize)>;
+    fn is_call(&self) -> bool;
+    fn is_ret(&self) -> bool;
+    fn ra_operand(&self) -> usize;
+    fn jumps_away(&self) -> bool;
+    fn fall(&self) -> Option<usize>;
     fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool;
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
-    fn plain_operands(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
+    fn plain_operands(&self) -> bool;
     fn stored_value(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId>;
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
     fn copy_src(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId> {
-        op.get::<T>()?.copy_src()
+        T::COPY_SRC?(&op.get::<T>()?)
     }
 
-    fn tied_defs(&self, op: OpRef<&SsaCfg<'_>>) -> Vec<(usize, usize)> {
-        op.get::<T>().map(|t| t.tied_defs()).unwrap_or_default()
+    fn tied_def(&self) -> Option<(usize, usize)> {
+        T::tied_def()
     }
 
-    fn is_call(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
-        op.get::<T>().is_some_and(|t| t.is_call())
+    fn is_call(&self) -> bool {
+        T::is_call()
     }
 
-    fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
-        op.get::<T>().is_some_and(|t| t.is_ret())
+    fn is_ret(&self) -> bool {
+        T::is_ret()
     }
 
-    fn ra_operand(&self, op: OpRef<&SsaCfg<'_>>) -> usize {
-        op.get::<T>().map_or(0, |t| t.ra_operand())
+    fn ra_operand(&self) -> usize {
+        T::ra_operand()
     }
 
-    fn jumps_away(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
-        op.get::<T>().is_some_and(|t| t.jumps_away())
+    fn jumps_away(&self) -> bool {
+        T::jumps_away()
     }
 
-    fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize> {
-        op.get::<T>()?.fall()
+    fn fall(&self) -> Option<usize> {
+        T::fall()
     }
 
     fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
@@ -132,19 +127,19 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
     }
 
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
-        op.get::<T>().is_some_and(|t| t.remat())
+        T::REMAT.is_some_and(|f| op.get::<T>().is_some_and(|t| f(&t)))
     }
 
     fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
-        op.get::<T>().is_some_and(|t| t.adds_const())
+        T::ADDS_CONST.is_some_and(|f| op.get::<T>().is_some_and(|t| f(&t)))
     }
 
-    fn plain_operands(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
-        op.get::<T>().is_some_and(|t| t.plain_operands())
+    fn plain_operands(&self) -> bool {
+        T::plain_operands()
     }
 
     fn stored_value(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId> {
-        op.get::<T>()?.stored_value()
+        T::STORED_VALUE?(&op.get::<T>()?)
     }
 }
 
@@ -171,36 +166,36 @@ impl Roles {
         self.table.handler(ssa, op)?.copy_src(ssa.op(op))
     }
 
-    /// 第 0 个结果 tied 到的 operand（[`Roles::tied_defs`] 里结果下标为 0 的那对）
+    /// 第 0 个结果 tied 到的 operand（结果下标为 0 的 [`Roles::tied_def`]）
     pub(super) fn tied(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
-        self.tied_defs(ssa, op).into_iter().find(|&(r, _)| r == 0).map(|(_, o)| o)
+        self.tied_def(ssa, op).filter(|&(r, _)| r == 0).map(|(_, o)| o)
     }
 
-    /// （结果下标, operand 下标）必须同一个寄存器的各对，见 [`MachineOp::tied_defs`]
-    pub(super) fn tied_defs(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<(usize, usize)> {
-        self.table.handler(ssa, op).map(|h| h.tied_defs(ssa.op(op))).unwrap_or_default()
+    /// （结果下标, operand 下标）必须同一个寄存器的一对，见 [`MachineOp::tied_def`]
+    pub(super) fn tied_def(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(usize, usize)> {
+        self.table.handler(ssa, op)?.tied_def()
     }
 
     pub(super) fn is_call(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        self.table.handler(ssa, op).is_some_and(|h| h.is_call(ssa.op(op)))
+        self.table.handler(ssa, op).is_some_and(|h| h.is_call())
     }
 
     pub(super) fn is_ret(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        self.table.handler(ssa, op).is_some_and(|h| h.is_ret(ssa.op(op)))
+        self.table.handler(ssa, op).is_some_and(|h| h.is_ret())
     }
 
     /// 返回 `op` 的返回地址是第几个 operand
     pub(super) fn ra_operand(&self, ssa: &SsaCfg<'_>, op: OpId) -> usize {
-        self.table.handler(ssa, op).map_or(0, |h| h.ra_operand(ssa.op(op)))
+        self.table.handler(ssa, op).map_or(0, |h| h.ra_operand())
     }
 
     /// 见 [`MachineOp::jumps_away`]
     pub(super) fn jumps_away(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        self.table.handler(ssa, op).is_some_and(|h| h.jumps_away(ssa.op(op)))
+        self.table.handler(ssa, op).is_some_and(|h| h.jumps_away())
     }
 
     pub(super) fn fall(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
-        self.table.handler(ssa, op)?.fall(ssa.op(op))
+        self.table.handler(ssa, op)?.fall()
     }
 
     /// 条件跳转取反、两个目标对调（见 [`MachineOp::inverted`]）；不是条件跳转时什么也不做、为 `false`
@@ -222,7 +217,7 @@ impl Roles {
 
     /// `op` 的 operand 寄存器可任意换（见 [`MachineOp::plain_operands`]）
     pub(super) fn plain_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        self.table.handler(ssa, op).is_some_and(|h| h.plain_operands(ssa.op(op)))
+        self.table.handler(ssa, op).is_some_and(|h| h.plain_operands())
     }
 
     pub(super) fn adds_const(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
@@ -882,6 +877,14 @@ impl LiveBytes {
     }
 }
 
+/// 一条 op 对栈槽做什么
+enum SlotUse {
+    /// 可能读到任何一个槽
+    ReadAll,
+    Read((ValueId, i64, i64)),
+    Write(OpId, (ValueId, i64, i64)),
+}
+
 impl FromIterator<(ValueId, i64, i64)> for LiveBytes {
     fn from_iter<T: IntoIterator<Item = (ValueId, i64, i64)>>(segments: T) -> Self {
         let mut live = Self::default();
@@ -946,90 +949,83 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             _ => None,
         }
     };
-    // 一个块从出口走到入口；`dead` 收集死写
-    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut live: Live, dead: &mut Vec<OpId>| -> Live {
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        for (i, &o) in ops.iter().enumerate().rev() {
-            if roles.is_call(ssa, o) {
-                // 调用读栈上出参区（调用前写、给被调者读）；栈地址外泄或不知道出参区时一切都活跃
-                // 外泄的只能是帧对象的地址（溢出槽的地址从不外泄），帧对象在保存区之上、已含在 call_reads 里，所以有记录时
-                // 不必再看 leaks
-                live = match (live, outgoing, bases.first()) {
-                    (Some(mut l), Some(_), Some(&sp)) => {
-                        call_reads(sp).into_iter().for_each(|k| l.add(k));
-                        Some(l)
-                    }
-                    _ => None,
-                };
-                continue;
-            }
-            // 终结符：出口状态由 exit_of 按它给出（返回什么都不活跃；陷入、尾调用只读出参区与保存区）；跳转不读写内存
-            // 块的最后一条就是终结符（不看 trait：aarch64 的 `brk` 没带终结符 trait，原来被当成没有访存事实的 op、打成一切都活跃，
-            // quicksort 82 块里 77 块入口全活，入口常量的三条死写因此删不掉）
-            if i + 1 == ops.len() {
-                continue;
-            }
-            match slot_of(ssa, o) {
-                Some((k, true)) => {
-                    if let Some(l) = live.as_mut() {
-                        l.add(k);
-                    }
+    // 调用读栈上出参区（调用前写、给被调者读）；栈地址外泄或不知道出参区时一切都活跃
+    // 外泄的只能是帧对象的地址（溢出槽的地址从不外泄），帧对象在保存区之上、已含在 call_reads 里，所以有记录时
+    // 不必再看 leaks
+    let frame = |out: &mut Vec<SlotUse>| match (outgoing, bases.first()) {
+        (Some(_), Some(&sp)) => out.extend(call_reads(sp).into_iter().map(SlotUse::Read)),
+        _ => out.push(SlotUse::ReadAll),
+    };
+    // 每块里与栈槽有关的读写，按程序序：下面要反复走，认一条 op 的访存比走一步贵得多
+    let uses: Vec<Vec<SlotUse>> = blocks
+        .iter()
+        .map(|&b| {
+            let mut out = Vec::new();
+            let last = ssa.block(b).last_op();
+            for o in ssa.block(b).ops() {
+                if roles.is_call(ssa, o) {
+                    frame(&mut out);
+                    continue;
                 }
-                Some((k, false)) => match live.as_mut() {
-                    None => {}
-                    Some(l) => {
-                        if !l.overlaps(k) {
-                            dead.push(o);
-                            continue;
-                        }
-                        // 整个落在这次写里的活跃段作废（部分重叠的保守留着）
-                        l.kill(k);
-                    }
-                },
-                None => match dialects.mem_access(ctx, ssa, o) {
-                    None => live = None,
-                    Some(acc) => {
-                        // 成对读写（`ldp` / `stp`）等多段的：以 sp 为基址的定长读各段都活跃，写的不删也不作废（保守）；
-                        // 读别处不影响栈槽；其余读（基址不明、不定长）一切都活跃
-                        for a in &acc {
-                            if a.kind == AccessKind::Write {
-                                continue;
-                            }
-                            let based = a.addr.and_then(|p| addrs.slot(ssa, p, a.offset, &is_sp));
-                            match (a.addr, based, &a.size) {
-                                // 由 sp 算出、认不出偏移的地址：可能读到任何一个槽
-                                (Some(p), None, _) if addrs.vague.contains(&p) => live = None,
-                                // 经别的指针读：栈地址外泄时可能读到帧对象（有记录时它们在 call_reads 那一段里），否则读不到栈槽
-                                (Some(_), None, _) => {
-                                    if leaks {
-                                        live = match (live.take(), outgoing, bases.first()) {
-                                            (Some(mut l), Some(_), Some(&sp)) => {
-                                                call_reads(sp).into_iter().for_each(|k| l.add(k));
-                                                Some(l)
-                                            }
-                                            _ => None,
-                                        };
-                                    }
+                // 终结符：出口状态由 exit_of 按它给出（返回什么都不活跃；陷入、尾调用只读出参区与保存区）；跳转不读写内存
+                // 块的最后一条就是终结符（不看 trait：aarch64 的 `brk` 没带终结符 trait，原来被当成没有访存事实的 op、打成一切都活跃，
+                // quicksort 82 块里 77 块入口全活，入口常量的三条死写因此删不掉）
+                if last == Some(o) {
+                    continue;
+                }
+                match slot_of(ssa, o) {
+                    Some((k, true)) => out.push(SlotUse::Read(k)),
+                    Some((k, false)) => out.push(SlotUse::Write(o, k)),
+                    None => match dialects.mem_access(ctx, ssa, o) {
+                        None => out.push(SlotUse::ReadAll),
+                        Some(acc) => {
+                            // 成对读写（`ldp` / `stp`）等多段的：以 sp 为基址的定长读各段都活跃，写的不删也不作废（保守）；
+                            // 读别处不影响栈槽；其余读（基址不明、不定长）一切都活跃
+                            for a in &acc {
+                                if a.kind == AccessKind::Write {
+                                    continue;
                                 }
-                                (Some(_), Some((p, off)), AccessSize::Fixed(Some(n))) if !a.ordered => {
-                                    if let Some(l) = live.as_mut() {
-                                        l.add((p, off, off + *n as i64));
+                                let based = a.addr.and_then(|p| addrs.slot(ssa, p, a.offset, &is_sp));
+                                match (a.addr, based, &a.size) {
+                                    // 由 sp 算出、认不出偏移的地址：可能读到任何一个槽
+                                    (Some(p), None, _) if addrs.vague.contains(&p) => out.push(SlotUse::ReadAll),
+                                    // 经别的指针读：栈地址外泄时可能读到帧对象（有记录时它们在 call_reads 那一段里），否则读不到栈槽
+                                    (Some(_), None, _) => {
+                                        if leaks {
+                                            frame(&mut out);
+                                        }
                                     }
+                                    (Some(_), Some((p, off)), AccessSize::Fixed(Some(n))) if !a.ordered => out.push(SlotUse::Read((p, off, off + *n as i64))),
+                                    // 变址、不定长地读帧对象：帧对象都在 call_reads 那一段里
+                                    (Some(p), Some((sp, _)), _) if !a.ordered && addrs.in_object(p) => out.extend(call_reads(sp).into_iter().map(SlotUse::Read)),
+                                    _ => out.push(SlotUse::ReadAll),
                                 }
-                                // 变址、不定长地读帧对象：帧对象都在 call_reads 那一段里
-                                (Some(p), Some((sp, _)), _) if !a.ordered && addrs.in_object(p) => {
-                                    if let Some(l) = live.as_mut() {
-                                        call_reads(sp).into_iter().for_each(|k| l.add(k));
-                                    }
-                                }
-                                _ => live = None,
                             }
                         }
-                    }
-                },
+                    },
+                }
+            }
+            out
+        })
+        .collect();
+    // 没有写栈槽的（没溢出的小函数都是）没有可删的
+    if !uses.iter().flatten().any(|u| matches!(u, SlotUse::Write(..))) {
+        return;
+    }
+    // 一个块从出口走到入口；`dead` 收集死写
+    let walk = |i: usize, live: Live, dead: &mut Vec<OpId>| -> Live {
+        let mut live = live?;
+        // 一切都活跃的读之前（更靠入口处）没有死写
+        for u in uses[i].iter().rev() {
+            match *u {
+                SlotUse::ReadAll => return None,
+                SlotUse::Read(k) => live.add(k),
+                SlotUse::Write(o, k) if !live.overlaps(k) => dead.push(o),
+                // 整个落在这次写里的活跃段作废（部分重叠的保守留着）
+                SlotUse::Write(_, k) => live.kill(k),
             }
         }
-        live
+        Some(live)
     };
     // 块出口状态：后继入口之并；没有后继的块按终结符给
     let exit_of = |ssa: &SsaCfg<'_>, i: usize, ins: &[Option<Live>]| -> Option<Live> {
@@ -1067,7 +1063,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         for i in (0..blocks.len()).rev() {
             let Some(exit) = exit_of(ssa, i, &ins) else { continue };
             let mut scratch = Vec::new();
-            let st = walk(ssa, blocks[i], exit, &mut scratch);
+            let st = walk(i, exit, &mut scratch);
             if ins[i].as_ref() != Some(&st) {
                 ins[i] = Some(st);
                 changed = true;
@@ -1084,7 +1080,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     let mut dead = Vec::new();
     for i in 0..blocks.len() {
         if let Some(exit) = exit_of(ssa, i, &ins) {
-            let _ = walk(ssa, blocks[i], exit, &mut dead);
+            let _ = walk(i, exit, &mut dead);
         }
     }
     for o in dead {

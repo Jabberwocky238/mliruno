@@ -968,13 +968,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     // 挪过的区间里有读改写同一个操作数的 op（如后变址存回基址）时不挪：定义的操作数活过它，分配器只好先拷一份
                     let ins = self.ssa().op(d).operands().to_vec();
-                    let blockers: Vec<OpId> = ops[at + 1..ops.len() - 1].iter().copied().filter(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x)))).collect();
+                    let blockers: Vec<OpId> = ops[at + 1..ops.len() - 1].iter().copied().filter(|&o| roles.tied_def(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x)))).collect();
                     if !blockers.is_empty() {
                         // 恰一条后变址改写了 d 的基址：d 挪到终结符前、改以写回后的基址为基址（常量减去增量）
                         let [o] = blockers[..] else { continue };
                         let Some(inc) = self.isa.post_inc(self.ssa(), o) else { continue };
                         let Some((base, _)) = self.isa.imm_offset(self.ssa(), d) else { continue };
-                        let Some(&(ri, _)) = roles.tied_defs(self.ssa(), o).iter().find(|&&(_, k)| self.ssa().op(o).operands().get(k) == Some(&base)) else { continue };
+                        let Some(&(ri, _)) = roles.tied_def(self.ssa(), o).iter().find(|&&(_, k)| self.ssa().op(o).operands().get(k) == Some(&base)) else { continue };
                         let nb = self.ssa().op(o).result(ri);
                         let mut c = Cursor { at: At::Before(t) };
                         let Some(nv) = self.isa.readd(&mut self.cx, &mut c, d, nb, -inc) else { continue };
@@ -1026,7 +1026,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 if ins.iter().any(|&x| !matches!(self.isa.reg_of(self.ssa().value(x).ty()), Some((_, None)))) {
                     continue;
                 }
-                let tied = block_ops[at + 1..].iter().any(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
+                let tied = block_ops[at + 1..].iter().any(|&o| roles.tied_def(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
                 // 只在下沉真能消掉重叠时沉：某个操作数沿前驱的另一条出边还活着（quicksort 出口块还读旧指针）。否则沉下去只是
                 // 让本来能删掉的空边块留下来，回边多一条 `b`（cg-r23 regstat：kern::ops 的计数环各多 8 条 `b`）
                 let succs: Vec<BlockId> = block_ops.last().map(|&t| self.ssa().op(t).successors().to_vec()).unwrap_or_default();
@@ -1985,7 +1985,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for b in self.ssa().region(self.region).blocks().to_vec() {
             let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
             for (at, &o) in ops.iter().enumerate() {
-                for (_, k) in roles.tied_defs(self.ssa(), o) {
+                for (_, k) in roles.tied_def(self.ssa(), o) {
                     let Some(&s) = self.ssa().op(o).operands().get(k) else { continue };
                     if !matches!(self.isa.reg_of(self.ssa().value(s).ty()), Some((_, None))) {
                         continue;
@@ -2151,7 +2151,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     chain.push(v);
                     let k = ssa.op(d).results().iter().position(|&r| r == v).expect("v 是 d 的结果");
-                    match roles.tied_defs(ssa, d).iter().find(|&&(r, _)| r == k) {
+                    match roles.tied_def(ssa, d).iter().find(|&&(r, _)| r == k) {
                         Some(&(_, q)) => v = ssa.op(d).operand(q),
                         None => {
                             head = Some(d);
@@ -2298,7 +2298,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 continue;
             }
             let Some(inc) = self.isa.post_inc(self.ssa(), d) else { break };
-            let Some(&(_, k)) = roles.tied_defs(self.ssa(), d).iter().find(|&&(ri, _)| self.ssa().op(d).results().get(ri) == Some(&v)) else { break };
+            let Some(&(_, k)) = roles.tied_def(self.ssa(), d).iter().find(|&&(ri, _)| self.ssa().op(d).results().get(ri) == Some(&v)) else { break };
             let Some(&base) = self.ssa().op(d).operands().get(k) else { break };
             v = base;
             acc += inc;

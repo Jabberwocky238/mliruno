@@ -10,7 +10,7 @@ use crate::BranchTable;
 
 /// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
-/// 与 `a` 放同一个寄存器（`MachineOp::tied_defs`）。只给这两条用，所以中间没有别的读 `a`
+/// 与 `a` 放同一个寄存器（`MachineOp::tied_def`）。只给这两条用，所以中间没有别的读 `a`
 #[inline(never)]
 pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64 as a64;

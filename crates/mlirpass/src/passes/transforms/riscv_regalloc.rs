@@ -234,9 +234,7 @@ impl<X: RvXlen> Riscv<X> {
 
 /// `addi rd, rs, 0` 是拷贝；`addi` 的立即数是相对 sp 的偏移
 impl<'a> MachineOp<'a> for riscv::Addi {
-    fn copy_src(&self) -> Option<ValueId> {
-        matches!(self.imm, Lo12::Imm(0)).then_some(self.rs1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| matches!(op.imm, Lo12::Imm(0)).then_some(op.rs1));
 
     fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
         imm(&self.imm)
@@ -245,9 +243,7 @@ impl<'a> MachineOp<'a> for riscv::Addi {
 
 /// `fsgnj.d rd, rs, rs` 是拷贝
 impl<'a> MachineOp<'a> for riscv::FsgnjD {
-    fn copy_src(&self) -> Option<ValueId> {
-        (self.rs1 == self.rs2).then_some(self.rs1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.rs1 == op.rs2).then_some(op.rs1));
 }
 
 /// `add sp, k`（`k` 是常量）
@@ -259,35 +255,35 @@ impl<'a> MachineOp<'a> for riscv::Add {
 
 /// 调用并终结本块：正常返回落空到第 0 个后继
 impl<'a> MachineOp<'a> for riscv::Invoke {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Call {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Jalr {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Jr {
-    fn is_ret(&self) -> bool {
+    fn is_ret() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Bcond {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(1)
     }
 
@@ -302,7 +298,7 @@ impl<'a> MachineOp<'a> for riscv::Bcond {
 }
 
 impl<'a> MachineOp<'a> for riscv::Fallthrough {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
@@ -393,9 +389,7 @@ impl<'a> MachineOp<'a> for riscv::Fsw {
 
 /// `fsgnj.s rd, rs, rs` 是拷贝
 impl<'a> MachineOp<'a> for riscv::FsgnjS {
-    fn copy_src(&self) -> Option<ValueId> {
-        (self.rs1 == self.rs2).then_some(self.rs1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.rs1 == op.rs2).then_some(op.rs1));
 }
 
 impl<'a> MachineOp<'a> for riscv::Fsd {
@@ -514,7 +508,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
             cx.val(c, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v) })
         } else {
             let k = li::<X>(cx, c, v);
-            cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd) })
+            cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd), ..Default::default() })
         }
     }
 
