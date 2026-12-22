@@ -293,7 +293,7 @@ fn landing_pad(o: &OpRef<&SsaCfg<'_>>) -> Option<(String, bool)> {
     }
     #[cfg(feature = "dialect-riscv")]
     if let Some(p) = o.get::<riscv::LandingPad>() {
-        return Some((p.personality, p.catch_all));
+        return Some((p.personality.name, p.catch_all));
     }
     None
 }
