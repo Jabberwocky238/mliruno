@@ -2,7 +2,7 @@
 //!
 //! `mul` 的规则（优先级高于公共的整数二元运算、排在 `umull` 之后）只认右边是常量、拆得开的；其余交给公共规则。
 
-use crate::behaviors::{fused_mul, wide_result, AnyExt, HighBits, ISelExp};
+use crate::behaviors::{fused_mul, wide_result, AnyExt, HighBits};
 use mlircontext::OpId;
 use mlirformat::dialects::llvm;
 
@@ -13,9 +13,7 @@ use crate::{Rewriter, Rule, RuleTable};
 /// 公共选指令辅助函数的目标参数
 type A64<'r, 's, 'a> = Emit<'r, 's, 'a>;
 
-struct MulByConst {
-    x: ISelExp,
-}
+struct MulByConst;
 
 impl<'a> Rule<'a> for MulByConst {
     type Root = llvm::MulOp;
@@ -29,7 +27,7 @@ impl<'a> Rule<'a> for MulByConst {
         let Some(w) = A64::width_of(rw.ssa().value(r.lhs).ty()).filter(|&w| w > 1) else { return false };
         // 高位不定义的约定：32 位及更窄的在 32 位里算；更宽、不满 64 位的算完补符号扩展
         let w32 = AnyExt::anyext(w);
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(m) = e.const_int(r.rhs).and_then(|c| MulImm::of(c, if w32 { 32 } else { 64 })) else { return false };
         let Some(a) = e.get(r.lhs) else { return false };
         let v = if w32 { e.w32().mul_imm(a, m) } else { e.mul_imm(a, m) };
@@ -39,6 +37,6 @@ impl<'a> Rule<'a> for MulByConst {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(MulByConst { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(MulByConst);
 }

@@ -328,7 +328,7 @@ pub(super) trait Isa {
     fn tuple_part_ty(&self, _t: &Type<'_>, _n: u8) -> Type<'static> {
         unreachable!("目标没有寄存器元组")
     }
-    /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值（`MLIRUNO_EXP_CMPNARROW`），
+    /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值，
     /// 扩展没人用了就删；改了为真
     fn narrow_ext_cmp(&self, _cx: &mut Cx<'_, '_>, _op: OpId) -> bool {
         false
@@ -344,14 +344,14 @@ pub(super) trait Isa {
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
 /// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
 /// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
-pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exp: Exp, exec: &dyn Exec) -> Result<(), String> {
+pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &dyn Exec) -> Result<(), String> {
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
     let mut pending = Vec::with_capacity(funcs.len());
     for &f in &funcs {
         let r = ssa.op(f).region(0);
-        pending.push(Func::new(ssa, dialects, r, isa, &branches, exp).prepare(algorithm)?);
+        pending.push(Func::new(ssa, dialects, r, isa, &branches).prepare(algorithm)?);
     }
     let mut outs = Vec::with_capacity(pending.len());
     exec.execute_ordered(pending.iter().map(|(_, job)| move || job.allocate()).collect(), |o| outs.push(o));
@@ -424,7 +424,6 @@ struct Parked {
     ra_slot: Option<i64>,
     tail_ok: bool,
     ra_store: Option<OpId>,
-    exp: Exp,
 }
 
 /// 一个位置：寄存器或栈槽
@@ -476,38 +475,6 @@ impl State {
 }
 
 
-/// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，建 pass 时读一次（[`Exp::read`]），随 [`run`] 传下去
-#[derive(Clone, Copy, Default)]
-pub(super) struct Exp {
-    /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
-    cmp_narrow: bool,
-    /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
-    tail_dup_ret: bool,
-    /// `MLIRUNO_EXP_ARGREDIR`：入口参数拷进虚拟寄存器、两者跨调用活着时，参数别处的用处改用拷贝（不加提示），
-    /// 免得同一个值占两个寄存器跨环（[`Func::unify_entry_args`]）
-    arg_redirect: bool,
-    /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
-    remat_pred: bool,
-    /// `MLIRUNO_EXP_REGLIVE`：回边拷贝块并进前驱（[`Func::sink_edge_copies`]）判"目标寄存器活进另一个后继"时按寄存器做活跃分析
-    /// （[`Func::regs_live_in_flow`]），不按值名回溯：分配后同一寄存器在不同路径上是不同名字的值，按名字回溯会把出循环之后才定义的值
-    /// 算成活进出口块（ryu format64 的两个写数字环：回边与出口两边是同样的两条拷贝，却因此留着回边块 + 跳转）
-    reg_live: bool,
-}
-
-impl Exp {
-    /// 读环境变量（建 pass 时调一次）
-    pub(super) fn read() -> Self {
-        let on = |name: &str| std::env::var_os(name).is_some();
-        Self {
-            cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
-            tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
-            arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
-            remat_pred: on("MLIRUNO_EXP_REMATPRED"),
-            reg_live: on("MLIRUNO_EXP_REGLIVE"),
-        }
-    }
-}
-
 /// 判“调用之后”用的整函数事实（见 [`Func::call_facts`]）
 struct CallFacts {
     /// 含调用的块
@@ -558,21 +525,20 @@ struct Func<'s, 'a, 'i, I: Isa> {
     tail_ok: bool,
     /// 入口存返回地址的 op（[`Func::save_return_address`]）
     ra_store: Option<OpId>,
-    exp: Exp,
 }
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
-    fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable, exp: Exp) -> Self {
+    fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let h_ty = ssa.interners().legacy_ty(&phys(isa, &regs, RegClass::Int, regs.sp));
         let sp1 = ssa.forward(h_ty);
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, exp }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None }
     }
 
     /// 收尾时接回准备时的状态
     fn resume(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, isa: &'i I, branches: &'i BranchTable, p: Parked) -> Self {
-        let Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp } = p;
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }
+        let Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store } = p;
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -583,19 +549,15 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn prepare(mut self, algorithm: Algorithm) -> Result<(Parked, Job), String> {
         self.drop_unreachable();
         self.uniform_args();
-        if self.exp.cmp_narrow {
-            for o in self.ops() {
-                if self.ssa().op(o).exists() {
-                    self.isa.narrow_ext_cmp(&mut self.cx, o);
-                }
+        for o in self.ops() {
+            if self.ssa().op(o).exists() {
+                self.isa.narrow_ext_cmp(&mut self.cx, o);
             }
         }
         self.iv_merge();
         self.iv_rebase();
         self.sink_edge_args();
-        if self.exp.arg_redirect {
-            self.unify_entry_args();
-        }
+        self.unify_entry_args();
         let regs = self.isa.regs(false);
         let entry = self.ssa().region(self.region).blocks()[0];
         let sp_in = self.live_in(&regs, entry, RegClass::Int, regs.sp);
@@ -627,8 +589,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>(&self.isa.tuples());
         let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit, self.used));
-        let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
-        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts, retry }))
+        let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, .. } = self;
+        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store }, Job { regs, entry, sp_in, frame, fp, prog, env, opts, retry }))
     }
 
     /// 收尾：按分配结果 `out` 改写、建帧
@@ -675,7 +637,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let pushed = self.isa.entry_pushed();
         let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
         let frame_size = |used| if pushed != 0 && used + frame == 0 && !calls { 0 } else { (used + frame + pushed + 15) / 16 * 16 - pushed };
-        // 叶函数（不调用）不建帧指针（同 LLVM；原试验开关 MLIRUNO_EXP_LEAFNOFP 转默认）：经帧指针的访存与地址（`[x29, #-k]`）改成相对
+        // 叶函数（不调用）不建帧指针（同 LLVM）：经帧指针的访存与地址（`[x29, #-k]`）改成相对
         // 序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29；经帧指针的每个用处都能改写才做（函数体里不改 sp）。
         // libm log1p / exp / atan 每次调用省 str x29 / add x29 / ldr x29 三条
         let mut fp_uses: Vec<OpId> = match fp {
@@ -759,9 +721,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.sink_cold_edges();
         self.sink_edge_copies();
         self.thread_jumps();
-        if self.exp.tail_dup_ret {
-            self.tail_dup_ret();
-        }
+        self.tail_dup_ret();
         Ok(())
     }
 
@@ -878,7 +838,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if !ok {
                 continue;
             }
-            let live = live_by_reg.get_or_insert_with(|| if self.exp.reg_live { self.regs_live_in_flow() } else { self.regs_live_in() });
+            let live = live_by_reg.get_or_insert_with(|| self.regs_live_in());
             if others.iter().any(|&f| dsts.iter().any(|r| live.get(r).is_some_and(|s| s.contains(&f)))) {
                 continue;
             }
@@ -893,28 +853,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
     }
 
-    /// 各物理寄存器活进的块：分配到它的某个值在块入口活着（全函数一遍算好，原来每次查询都扫全函数、重算每个值）
-    fn regs_live_in(&self) -> BTreeMap<(RegClass, u8), BTreeSet<BlockId>> {
-        let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
-        let blocks = self.ssa().region(self.region).blocks().to_vec();
-        let mut vals: Vec<ValueId> = blocks.first().map(|&e| self.ssa().block(e).args().to_vec()).unwrap_or_default();
-        for &x in &blocks {
-            for o in self.ssa().block(x).ops() {
-                vals.extend(self.ssa().op(o).results().iter().copied());
-            }
-        }
-        let mut out: BTreeMap<(RegClass, u8), BTreeSet<BlockId>> = BTreeMap::new();
-        for v in vals {
-            if let Some(r) = reg(v) {
-                out.entry(r).or_default().extend(self.live_in_blocks(v));
-            }
-        }
-        out
-    }
-
     /// 各物理寄存器活进的块，按寄存器做的活跃分析：块入口活着 = 从这里出发的某条路径上先读后写。调用不算写（只会多算活跃，
     /// 偏保守）
-    fn regs_live_in_flow(&self) -> BTreeMap<(RegClass, u8), BTreeSet<BlockId>> {
+    fn regs_live_in(&self) -> BTreeMap<(RegClass, u8), BTreeSet<BlockId>> {
         let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
@@ -1000,7 +941,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 分配前把只作跳转实参的简单定义（加减立即数、拷贝、常量）挪到终结符之前（同 LLVM MachineScheduler 的 CopyConstrain
-    /// "local src" 情形：复制源的定义排到复制目的其余用处之后；原试验开关 MLIRUNO_EXP_EDGESINK / EDGESINK2，照 LLVM 转默认）：调度常把它放在对应块参数最后一次使用之前
+    /// "local src" 情形：复制源的定义排到复制目的其余用处之后）。调度常把它放在对应块参数最后一次使用之前
     /// （如循环里 `p' = p + 8` 先算、`str [p]` 后用），两者活跃区间重叠，unoalloc 合并不了块参数与实参，回边上多一块拷贝。
     /// 挪到块参数最后一次使用之后，两者就能分到同一个寄存器（SSA 里挪后不改语义）
     fn sink_edge_args(&mut self) {
@@ -1134,7 +1075,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器、两者跨调用活着时，参数在别处的用处（operand 寄存器可任意换的 op）
-    /// 改用拷贝（`MLIRUNO_EXP_ARGREDIR`）：否则同一个值占两个寄存器跨环，参数那份在调用处溢出
+    /// 改用拷贝：否则同一个值占两个寄存器跨环，参数那份在调用处溢出
     fn unify_entry_args(&mut self) {
         let roles = self.isa.roles();
         let Some(&entry) = self.ssa().region(self.region).blocks().first() else { return };
@@ -1468,7 +1409,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 // 块入口时 `v` 能不能直接用：本块（`d` 之后才有）或从不经过调用
                 let mut cur = if Some(b) == home || self.after_call(&calls, &mut after, b) { None } else { Some(v) };
                 if cur.is_none()
-                    && self.exp.remat_pred
                     && Some(b) != home
                     && let Some([p]) = preds.get(&b).map(Vec::as_slice)
                     && let Some(&x) = ends.get(p)
@@ -1502,8 +1442,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         cur = None;
                     }
                 }
-                if self.exp.remat_pred
-                    && let Some(x) = cur
+                if let Some(x) = cur
                 {
                     ends.insert(b, x);
                 }
@@ -1782,7 +1721,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             })
             .collect();
         // 调用之后的用处若在不含调用的循环里，在循环前置块算一次、环里都读它
-        // （同 LLVM 环外算一次；原试验开关 REMATLOOP 转默认：quicksort 划分环每圈 `add x1, x24, #8`）
+        // （同 LLVM 环外算一次）
         let quiet = self.quiet_loops();
         let calls = self.call_facts(&blocks);
         let mut after = AfterCall::default();
@@ -2367,8 +2306,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         (v, acc)
     }
 
-    /// 同一归纳变量的两个块参数合成一个（同 LLVM IndVarSimplify / LSR 把同步长的归纳变量收成一个；原试验开关 MLIRUNO_EXP_IVMERGE，
-    /// eae401906 因 sort 时间不动删掉，用户批照 LLVM 重做成默认：按搬运口径，kern quicksort 插入排序内环回边上 hole / cur 两个块参数
+    /// 同一归纳变量的两个块参数合成一个（同 LLVM IndVarSimplify / LSR 把同步长的归纳变量收成一个：kern quicksort 插入排序内环回边上 hole / cur 两个块参数
     /// 每圈 `add x9, x7, #0; add x7, x16, #0`，cg-r19 约 4.7M 条搬运，LLVM 是一个指针 + `stur [x, #8]`）：块参数 `a` 在每条进来的边上
     /// 都等于块参数 `b` 加同一个常量 `d`（两边的实参按 [`Self::iv_root`] 同根），`a` 的用处全能改以 `b` 为基址、偏移加 `d`
     /// （[`Isa::rebase`]）时就改，删掉 `a` 与各边上它的实参；实参没别人用、是"某值 + 立即数"的一并删。
@@ -2444,7 +2382,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 块参数 `p` 沿一条边换成 `v = p + off`（如循环里指针 `p - 4` 传回循环头）时，`p` 在 `v` 定义之后的用处若是（`p` + 立即数），
     /// 改成从 `v` 算（`p - 2` → `v + 2`），`p` 就死在 `v` 的定义处、能和 `v` 分到同一寄存器，回边上不用再拷贝（同 LLVM LSR 把同一归纳变量的
     /// 多个偏移收成一个）。`p` 在 `v` 定义之前的用处不动；之后的（同块里定义之后的，以及 `v` 的定义块严格支配、从环头出发不经定义块
-    /// 走不到的块里的——那里 `p` 一定还是本圈的值）都能改才改。原试验开关 MLIRUNO_EXP_REBASE（b7f240293）照 LLVM LSR 改成默认：
+    /// 走不到的块里的——那里 `p` 一定还是本圈的值）都能改才改：
     /// cg-r21 kern quicksort 插入排序环出口块 `str x3, [x7]` 用旧指针，回边每圈 `add x7, x9, #0`，2.34M 条搬运
     fn iv_rebase(&mut self) {
         let blocks = self.ssa().region(self.region).blocks().to_vec();

@@ -27,17 +27,11 @@ const MAX_OPS: usize = 160;
 const MAX_PER_FUNC: usize = 4;
 
 /// 把循环不变的分支提到循环前
-pub struct LoopUnswitch {
-    /// 试验开关 MLIRUNO_EXP_UNSWITCHEH：展开出口在循环外的 invoke 也复制（默认不复制，见 [`try_clone`]），建 pass 时读一次
-    eh: bool,
-    /// 试验开关 MLIRUNO_EXP_ANDINV：出口分支的 and / or 条件里循环不变的那一项单独提到循环前（见 [`try_partial`]）
-    andinv: bool,
-}
+pub struct LoopUnswitch;
 
 impl Default for LoopUnswitch {
     fn default() -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some();
-        Self { eh: on("MLIRUNO_EXP_UNSWITCHEH"), andinv: on("MLIRUNO_EXP_ANDINV") }
+        Self
     }
 }
 
@@ -65,7 +59,7 @@ impl Pass for LoopUnswitch {
         for r in ssa.op(op).regions().to_vec() {
             let mut cloned = 0usize;
             for _ in 0..64 {
-                if !unswitch_one(cx, ssa, r, &mut cloned, self.eh, self.andinv) {
+                if !unswitch_one(cx, ssa, r, &mut cloned) {
                     break;
                 }
             }
@@ -74,10 +68,10 @@ impl Pass for LoopUnswitch {
     }
 }
 
-fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut usize, eh: bool, andinv: bool) -> bool {
+fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut usize) -> bool {
     let Some(cfg) = Cfg::new(ssa, r) else { return false };
     for l in loops(&cfg) {
-        if try_trivial(cx, ssa, &cfg, &l) || (andinv && try_partial(cx, ssa, &cfg, &l)) {
+        if try_trivial(cx, ssa, &cfg, &l) || try_partial(cx, ssa, &cfg, &l) {
             return true;
         }
     }
@@ -85,7 +79,7 @@ fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut 
         return false;
     }
     for l in loops(&cfg) {
-        if try_clone(cx, ssa, r, &cfg, &l, eh) {
+        if try_clone(cx, ssa, r, &cfg, &l) {
             *cloned += 1;
             return true;
         }
@@ -287,7 +281,7 @@ fn invariant_leaf(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, c: Valu
     None
 }
 
-/// 试验开关（验证中，默认关，MLIRUNO_EXP_ANDINV）：部分平凡情形（同 LLVM SimpleLoopUnswitch 对 and / or 条件的平凡拆分）。
+/// 部分平凡情形（同 LLVM SimpleLoopUnswitch 对 and / or 条件的平凡拆分）。
 /// 出口分支的条件是 and 树（假边出循环）或 or 树（真边出循环），叶子里有循环不变的 `inv`：`inv` 假（or 时为真）时这条分支
 /// 必定出循环。从循环头到这个分支每块都没有副作用、每块只有一个后继留在循环里、别的后继都是同一个出口且实参相同
 /// （deflate find_match 的探测环：头先按剩余探测次数出去，出口同一块同一组实参）时，入口改成先按 `inv` 判，循环里的 `inv`
@@ -386,7 +380,7 @@ fn side_effect_free(cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 非平凡情形（见模块说明）
-fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, eh: bool) -> bool {
+fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
     let branches = invariant_branches(cx, ssa, cfg, l);
@@ -407,9 +401,7 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
                 }
                 // 展开出口在循环外的 invoke 不复制：两份 invoke 会共用同一个落地块，aarch64 选指令的落地块直接取自
                 // 那一条 invoke 的 x0 / x1（MLIRUNO_UNWIND=1 编 event-listener 的 EventListener::wait_internal）
-                // （MLIRUNO_EXP_UNSWITCHEH 开着时照常复制：配 5b 的 SHAREDPAD 选指令支持共用落地块）
-                if !eh
-                    && let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
+                if let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
                     && !in_loop(inv.unwind_dest)
                 {
                     return false;
@@ -592,8 +584,8 @@ llvm.func @f(%c: i1, %n: i64) -> i64 {
         assert!(got.lines().any(|l| l.contains("llvm.return %") && !l.contains("%arg")), "出口用新的块参数：{got}");
     }
 
-    /// MLIRUNO_EXP_ANDINV：deflate find_match 探测环的形状——头先按剩余次数出去，再读 next、`next != 0 && len - 1 < 258`
-    /// 的 and 出去，两处出口同一块同一组实参；`len - 1 < 258` 在环里不变：开着时提到入口先判，环里那一项换成 true
+    /// deflate find_match 探测环的形状——头先按剩余次数出去，再读 next、`next != 0 && len - 1 < 258`
+    /// 的 and 出去，两处出口同一块同一组实参；`len - 1 < 258` 在环里不变：提到入口先判，环里那一项换成 true
     #[test]
     fn partial_and_invariant() {
         let src = r#"llvm.func @g(i64)
@@ -624,9 +616,10 @@ llvm.func @f(%tab: !llvm.ptr, %len: i64, %r: i64, %n: i32) -> i64 {
 }
 "#;
         let entry = |s: &str| s.split("^bb1").next().unwrap_or_default().to_string();
-        let off = run_with(src, LoopUnswitch { eh: false, andinv: false });
-        assert!(!entry(&off).contains("llvm.cond_br"), "{off}");
-        let on = run_with(src, LoopUnswitch { eh: false, andinv: true });
+        // 反例：那一项每圈都变（用环里读出的 next 算），不能提到入口
+        let varies = run(&src.replace("%ok = llvm.icmp \"ult\" %lm1,", "%ok = llvm.icmp \"ult\" %nx,"));
+        assert!(!entry(&varies).contains("llvm.cond_br"), "{varies}");
+        let on = run(src);
         assert!(entry(&on).contains(r#"llvm.icmp "ult""#) && entry(&on).contains("llvm.cond_br"), "入口先判 len - 1 < 258：{on}");
         assert_eq!(on.matches(r#"llvm.icmp "ult""#).count(), 1, "{on}");
         assert!(on.contains("llvm.mlir.constant(true)"), "环里那一项换成 true：{on}");

@@ -29,60 +29,21 @@ use crate::consts::IrBuild;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// llvm 方言的窥孔化简
-/// 本文件规则用到的试验开关（MLIRUNO_EXP_*），登记规则时读一次存进规则
-#[derive(Debug, Clone, Copy)]
-struct Exp {
-    selandor: bool,
-    /// MLIRUNO_EXP_CMP3（见 [`three_way_cmp`]）
-    cmp3: bool,
-    edgerange: bool,
-    gepsplit: bool,
-    signbit: bool,
-    /// MLIRUNO_EXP_SIGNRANGE（见 [`sign_range_pair`]）
-    signrange: bool,
-    /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
-    inssplat: bool,
-    /// MLIRUNO_EXP_BITEQ（见 [`ICmpBitEqMask`]）
-    biteq: bool,
-}
-
-impl Exp {
-    /// 读环境变量；`extra` 里列出的开关另外打开（与环境变量取并，见 [`InstCombine::with_flags`]）
-    fn read(extra: &[&str]) -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some() || extra.contains(&n);
-        Self {
-            selandor: on("MLIRUNO_EXP_SELANDOR"),
-            cmp3: on("MLIRUNO_EXP_CMP3"),
-            edgerange: on("MLIRUNO_EXP_EDGERANGE"),
-            gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
-            signbit: on("MLIRUNO_EXP_SIGNBIT"),
-            signrange: on("MLIRUNO_EXP_SIGNRANGE"),
-            inssplat: on("MLIRUNO_EXP_INSSPLAT"),
-            biteq: on("MLIRUNO_EXP_BITEQ"),
-        }
-    }
-}
-
 pub struct InstCombine {
     driver: Canonicalize,
 }
 
 impl Default for InstCombine {
     fn default() -> Self {
-        Self::with_flags(&[])
+        Self::new()
     }
 }
 
 impl InstCombine {
     /// 登记了全部规则
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 同 [`InstCombine::new`]，另外打开 `flags` 里列出的试验开关（`MLIRUNO_EXP_*` 的名字，与环境变量取并）
-    pub fn with_flags(flags: &[&str]) -> Self {
         let mut driver = Canonicalize::new();
-        register(driver.rules_mut(), Exp::read(flags));
+        register(driver.rules_mut());
         Self { driver }
     }
 }
@@ -485,9 +446,7 @@ impl<'a> Rule<'a> for Mul {
 }
 
 /// llvm.and
-struct And {
-    x: Exp,
-}
+struct And;
 
 impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
@@ -499,8 +458,7 @@ impl<'a> Rule<'a> for And {
         if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, true) {
             return to_value(rw, op, v);
         }
-        if self.x.signrange
-            && let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, true)
+        if let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, true)
         {
             let rhs = rw.llvm_const_bits(w, k, At::Before(op));
             return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Sge, res: mlircontext::Ty::I1, ..Default::default() });
@@ -901,7 +859,7 @@ impl<'a> Rule<'a> for SplatOfExtract {
     }
 }
 
-/// 试验开关（验证中，默认关，MLIRUNO_EXP_INSSPLAT）：同一个标量逐道填满整个向量的 insertelement 链（每一环只给下一环用）
+/// 同一个标量逐道填满整个向量的 insertelement 链（每一环只给下一环用）
 /// 换成放进第 0 道再全 0 掩码铺满（同 LLVM InstCombine 的 foldInsSequenceIntoSplat），选指令出一条 `dup`。zmij 的
 /// `vdupq_n_*` 原来逐道 `mov v.b[k], w` 十六条
 struct InsertChainSplat;
@@ -944,9 +902,7 @@ impl<'a> Rule<'a> for InsertChainSplat {
 }
 
 /// llvm.or
-struct Or {
-    x: Exp,
-}
+struct Or;
 
 impl<'a> Rule<'a> for Or {
     type Root = llvm::OrOp;
@@ -996,8 +952,7 @@ impl<'a> Rule<'a> for Or {
         if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, false) {
             return to_value(rw, op, v);
         }
-        if self.x.signrange
-            && let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, false)
+        if let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, false)
         {
             let rhs = rw.llvm_const_bits(w, k, At::Before(op));
             return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Slt, res: mlircontext::Ty::I1, ..Default::default() });
@@ -1007,7 +962,7 @@ impl<'a> Rule<'a> for Or {
     }
 }
 
-/// 同一个 x 与两个不同常量的比较（同 LLVM InstCombine foldAndOrOfICmps 的区间合并；原试验开关 MLIRUNO_EXP_ICMPOR，照 LLVM 转默认）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）
+/// 同一个 x 与两个不同常量的比较（同 LLVM InstCombine foldAndOrOfICmps 的区间合并）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）
 /// 后一个蕴含 / 被蕴含于前一个，整体就是前一个（`outer` 为 Ne 时是 or、Eq 时是 and）。hex 的 Option<char>::None 判断：
 /// `c != 0x110000 || c == 0`
 fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate) -> Option<ValueId> {
@@ -1026,8 +981,8 @@ fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate) 
     None
 }
 
-/// 同一个 x 的两个无符号上界（`x <u a` / `x <=u a`）或两个无符号下界（`x >u a` / `x >=u a`）比较的与 / 或（原试验开关
-/// MLIRUNO_EXP_ICMPRANGE，照 LLVM 转默认）：与取更紧的那个、或取更松的那个（另一个被它蕴含 / 蕴含它），整体就是那一个比较。fastrand 的
+/// 同一个 x 的两个无符号上界（`x <u a` / `x <=u a`）或两个无符号下界（`x >u a` / `x >=u a`）比较的与 / 或：
+/// 与取更紧的那个、或取更松的那个（另一个被它蕴含 / 蕴含它），整体就是那一个比较。fastrand 的
 /// `u32(1..1000)` 拒绝采样：`lo <u 999 && lo <u 562` → `lo <u 562`（同 LLVM InstCombine 的 icmp 范围合并）
 fn bound_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool) -> Option<ValueId> {
     use ICmpPredicate as P;
@@ -1053,7 +1008,7 @@ fn bound_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool) -> Option<Val
     Some(if keep_a { a } else { b })
 }
 
-/// 同一个 x 的无符号界与符号判断（试验中：开关 MLIRUNO_EXP_SIGNRANGE），0 < K < 2^(w−1)：或 `x <u K || x 为负` → `x <s K`，
+/// 同一个 x 的无符号界与符号判断，0 < K < 2^(w−1)：或 `x <u K || x 为负` → `x <s K`，
 /// 与（`and`）`x >=u K && x 非负` → `x >=s K`；返回 (x, K, 位宽)。libm 的 log / log10 / log1p 入口判特殊值：
 /// `hx < 0x00100000 || (hx >> 31) != 0`（同 LLVM InstCombine 的 icmp 范围合并）
 fn sign_range_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool) -> Option<(ValueId, u64, u32)> {
@@ -1137,7 +1092,7 @@ impl<'a> Rule<'a> for Xor {
     }
 }
 
-/// 三路比较的结果再和常量比（试验中：开关 MLIRUNO_EXP_CMP3）：`v = zext(x > y) - zext(x < y)`（rustc 后端的 `Ord::cmp`，
+/// 三路比较的结果再和常量比：`v = zext(x > y) - zext(x < y)`（rustc 后端的 `Ord::cmp`，
 /// 有符号或无符号，外面可再套一层 sext），`icmp P v, C` 只看 v ∈ {-1, 0, 1} 里哪些满足：{-1} → `x < y`、{0} → `x == y`、
 /// {1} → `x > y`、{-1, 0} → `x <= y`、{0, 1} → `x >= y`、{-1, 1} → `x != y`，全满足 / 都不满足为常量（同 LLVM InstCombine
 /// 对 scmp / ucmp 的折叠）。serde_json BTreeMap insert 的键比较：memcmp 之后先物化 Ordering 再 `cmn #1; b.eq`
@@ -1197,7 +1152,7 @@ fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Optio
     Some(rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs: y, predicate: pred, res: r.res, ..Default::default() }))
 }
 
-/// xor 提公因式（and 对 xor 可分配，同 LLVM InstCombine 的 tryFactorization；原试验开关 MLIRUNO_EXP_XORFACT 转默认）：
+/// xor 提公因式（and 对 xor 可分配，同 LLVM InstCombine 的 tryFactorization）：
 /// `(x & y) ^ (x & z)` → `x & (y ^ z)`；隔一层 xor 也做：`(p ^ (x & y)) ^ (x & z)` → `p ^ (x & (y ^ z))`。
 /// 被吃掉的 and、里层 xor 都只此一处用。SHA-1 的多数函数 Maj = (b&c) ^ (b&d) ^ (c&d)：5 条 → 4 条
 fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
@@ -1257,7 +1212,7 @@ impl<'a> Rule<'a> for LShr {
     type Root = llvm::LShrOp;
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        // `(X << c1) >> c2`（逻辑右移；原试验开关 MLIRUNO_EXP_SHLSHR 转默认，同 LLVM InstCombine），c1 <= c2，X 是不宽于 `位宽 - c1` 位的整数零扩展来的
+        // `(X << c1) >> c2`（逻辑右移，同 LLVM InstCombine），c1 <= c2，X 是不宽于 `位宽 - c1` 位的整数零扩展来的
         // （左移不丢位）：`X >> (c2 - c1)`，c1 = c2 时就是 X。fastrand `u8(..8)` 的旋转量 `((x as u32 as u64) << 3) >> 32`
         // → `x >> 29`（原来 ubfx; lsl; neg lsr 三条）
         if let Some(s) = rw.ssa().value(r.lhs).defining::<llvm::ShlOp>()
@@ -1345,7 +1300,7 @@ impl<'a> Rule<'a> for SRem {
 /// 驱动按 BENEFIT 降序试、第一条成功生效，与原 if 链"按顺序第一个成立的分支生效"相同。
 /// 开关（cmp3 / edgerange / signbit）不在规则里查，按开关决定登记不登记（见 register）
 
-/// 三路比较（开关 MLIRUNO_EXP_CMP3）
+/// 三路比较
 struct ICmpThreeWay;
 
 impl<'a> Rule<'a> for ICmpThreeWay {
@@ -1364,7 +1319,7 @@ impl<'a> Rule<'a> for ICmpThreeWay {
     }
 }
 
-/// 块参数与常量按入边条件折常量（开关 MLIRUNO_EXP_EDGERANGE）
+/// 块参数与常量按入边条件折常量
 struct ICmpEdgeRange;
 
 impl<'a> Rule<'a> for ICmpEdgeRange {
@@ -1378,7 +1333,7 @@ impl<'a> Rule<'a> for ICmpEdgeRange {
         // 块参数与常量的无符号比较：每条入边上送进来的值都被那条边的分支条件限定在同一边时折成常量（同 LLVM 的
         // LazyValueInfo / CorrelatedValuePropagation 按边合并 phi 的范围）。xxh64 的 `while input.len() >= 32`：rustc 出的就是
         // 转好的循环，头里 `remaining <u 32` 的越界检查没有支配它的条件，但进来的那条边有 `len >=u 32`、回边有
-        // `!(rem − 32 <u 32)`，每圈多一次比较与跳转。验证中：开关 MLIRUNO_EXP_EDGERANGE
+        // `!(rem − 32 <u 32)`，每圈多一次比较与跳转。
         if let Some(c) = rw.ssa().const_u64(r.rhs)
             && let Some(w) = rw.ssa().value(r.lhs).ty().scalar_int_width()
             && let Some(v) = edge_range_fold(rw.ssa(), r.predicate, r.lhs, c, w)
@@ -1389,7 +1344,7 @@ impl<'a> Rule<'a> for ICmpEdgeRange {
     }
 }
 
-/// 符号位判断（开关 MLIRUNO_EXP_SIGNBIT）
+/// 符号位判断
 struct ICmpSignBit;
 
 impl<'a> Rule<'a> for ICmpSignBit {
@@ -1401,7 +1356,7 @@ impl<'a> Rule<'a> for ICmpSignBit {
             return false;
         }
         // 符号位判断：`(x >>u (W−1)) != 0` → `x <s 0`，`== 0` → `x >=s 0`（同 LLVM；选指令出 tbnz / tbz）。
-        // ryu format32 / format64 入口取符号位既给分支又当长度。验证中：开关 MLIRUNO_EXP_SIGNBIT
+        // ryu format32 / format64 入口取符号位既给分支又当长度。
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
             && rw.ssa().const_u64(r.rhs) == Some(0)
             && let Some(x) = sign_bit_of(rw.ssa(), r.lhs)
@@ -1546,7 +1501,7 @@ impl<'a> Rule<'a> for ICmpKnownLowZeros {
     }
 }
 
-/// 试验开关（验证中，默认关，MLIRUNO_EXP_BITEQ）：`icmp eq / ne (and x, 2^k), 2^k` → `icmp ne / eq (and x, 2^k), 0`
+/// `icmp eq / ne (and x, 2^k), 2^k` → `icmp ne / eq (and x, 2^k), 0`
 /// （同 LLVM InstCombine 的规范形）。与 0 比的才认得成单个位测试：deflate compress_block 热环里 `and w, #1; cmp x, #1; b.eq`，
 /// LLVM 一条 `tbnz w, #0`
 struct ICmpBitEqMask;
@@ -1880,9 +1835,7 @@ fn select_arms(rw: &Rewriter<'_, '_>, r: &llvm::ICmpOp, w: u32) -> Option<(llvm:
 
 
 /// llvm.select
-struct Select {
-    x: Exp,
-}
+struct Select;
 
 impl<'a> Rule<'a> for Select {
     type Root = llvm::SelectOp;
@@ -1899,7 +1852,6 @@ impl<'a> Rule<'a> for Select {
         // `select(x == K, K, x)`、`select(x != K, x, K)` → `x`（x 可以经
         // `ptrtoint` 比，K 为 0 时那一边可以是 `null`；同 LLVM InstSimplify 的 simplifySelectWithICmpCond）。serde_json
         // collect_seq 每个元素 serialize 之后的 `?`：`select(ptrtoint r == 0, null, r)` 连着两层，原来各出 `cmp; csel`
-        // （原试验开关 MLIRUNO_EXP_SELIDENT，照 LLVM 转默认）
         if let Some(cmp) = rw.ssa().value(r.condition).defining::<llvm::ICmpOp>()
             && matches!(cmp.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
         {
@@ -1952,13 +1904,13 @@ impl<'a> Rule<'a> for Select {
                     let t = rw.llvm_const_bits(1, 1, At::Before(op));
                     return rw.replace_with(op, &llvm::XOrOp { lhs: r.condition, rhs: t, res: mlircontext::Ty::I1, ..Default::default() });
                 }
-                // 验证中（MLIRUNO_EXP_SELANDOR）：逻辑与 / 或（`&&` / `||` 降成的 select）另一边是比较时改成按位与 / 或（同 LLVM：
+                // 逻辑与 / 或（`&&` / `||` 降成的 select）另一边是比较时改成按位与 / 或（同 LLVM：
                 // 比较没有副作用、不会出错，先算也一样），区间判断（range_of_and）才认得。regex 的 is_ascii_alphanumeric：
                 // `select(x >=u 0x30, x <=u 0x39, false)` 原来出 cmp; cset ls; cmp; csel; and #1 三段
-                (None, Some(0)) if self.x.selandor && rw.ssa().value(r.true_value).defining::<llvm::ICmpOp>().is_some() => {
+                (None, Some(0)) if rw.ssa().value(r.true_value).defining::<llvm::ICmpOp>().is_some() => {
                     return rw.replace_with(op, &llvm::AndOp { lhs: r.condition, rhs: r.true_value, res: mlircontext::Ty::I1, ..Default::default() });
                 }
-                (Some(1), None) if self.x.selandor && rw.ssa().value(r.false_value).defining::<llvm::ICmpOp>().is_some() => {
+                (Some(1), None) if rw.ssa().value(r.false_value).defining::<llvm::ICmpOp>().is_some() => {
                     return rw.replace_with(op, &llvm::OrOp { lhs: r.condition, rhs: r.false_value, res: mlircontext::Ty::I1, ..Default::default() });
                 }
                 _ => {}
@@ -2061,18 +2013,14 @@ fn cast_wide(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &T
 }
 
 /// llvm.zext
-struct ZExt {
-    x: Exp,
-}
+struct ZExt;
 
 impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // zext (x <s 0) → x >>u (W−1)（单位比较再扩展就是那一位本身，同 LLVM）；W 与结果宽不同时再截 / 扩。
-        // 验证中：开关 MLIRUNO_EXP_SIGNBIT
-        if self.x.signbit
-            && let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
+        if let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
             && c.predicate == ICmpPredicate::Slt
             && rw.ssa().const_u64(c.rhs) == Some(0)
             && let (Some(w), Some(wr)) = (rw.ssa().value(c.lhs).ty().scalar_int_width(), rw.ssa().interners().legacy_type(r.res).scalar_int_width())
@@ -2113,9 +2061,7 @@ impl<'a> Rule<'a> for SExt {
 }
 
 /// llvm.trunc
-struct Trunc {
-    x: Exp,
-}
+struct Trunc;
 
 impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
@@ -2125,10 +2071,9 @@ impl<'a> Rule<'a> for Trunc {
         {
             return to_value(rw, op, v);
         }
-        // 验证中（MLIRUNO_EXP_SELANDOR）：trunc 成 i1 的 select，两边都是 i1 的 zext 或常量：在 i1 上选（Rust 的 bool 以 i8
+        // trunc 成 i1 的 select，两边都是 i1 的 zext 或常量：在 i1 上选（Rust 的 bool 以 i8
         // 经过 select：regex 的 `select(x >=u lo, zext(x <=u hi), 0) : i8` 再 trunc，之后 Select 才改得成 and）
-        if self.x.selandor
-            && rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1)
+        if rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1)
             && let Some(sel) = rw.ssa().value(r.arg).defining::<llvm::SelectOp>()
             && rw.ssa().value(sel.condition).ty().scalar_int_width() == Some(1)
         {
@@ -2156,7 +2101,7 @@ impl<'a> Rule<'a> for Trunc {
     }
 }
 
-/// 拼起来再拆（原试验开关 MLIRUNO_EXP_TRUNCPAIR 转默认）：`x = zext a | (zext b << k)`，`trunc x` 取回 a（a 的宽正好是结果宽、
+/// 拼起来再拆：`x = zext a | (zext b << k)`，`trunc x` 取回 a（a 的宽正好是结果宽、
 /// k ≥ 它），`trunc (x >> k)` 取回 b（b 的宽是结果宽、a 的宽 ≤ k）。SROA 把两个 u32 字段合成 i64 槽后留下的
 /// （sha1 process 每轮一处：orr x, lo, hi, lsl #32 + lsr #32，同 LLVM InstCombine）
 fn trunc_of_pair(ssa: &SsaCfg<'_>, r: &llvm::TruncOp) -> Option<ValueId> {
@@ -2230,18 +2175,13 @@ impl<'a> Rule<'a> for Gep {
 /// llvm.getelementptr：唯一的下标是 `add x, C`（C 常量）时拆成 `gep i8 (gep base[x])[C × 元素大小]`（同 LLVM InstCombine 把
 /// 常量偏移从下标里分出来）：`base[x]` 与别处同样的地址经 CSE 合成一个，剩下的常量字节偏移由选指令折进访存
 /// （drift::create_run 的 `a[i]` / `a[i - 1]`：`ldr w, [x]` + `ldur w, [x, #-16]`，不再各算一次地址）。
-/// 里层不保留不回绕标志（`base[x]` 本身未必在界内）。试验开关（验证中，默认关）
-struct GepSplitConst {
-    x: Exp,
-}
+/// 里层不保留不回绕标志（`base[x]` 本身未必在界内）。
+struct GepSplitConst;
 
 impl<'a> Rule<'a> for GepSplitConst {
     type Root = llvm::GEPOp;
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !self.x.gepsplit {
-            return false;
-        }
         let ssa = rw.ssa();
         let single_dynamic = matches!(&r.raw_constant_indices, Attribute::DenseArray { values, .. } if values.len() == 1 && values[0] == DYNAMIC);
         let [idx] = r.dynamic_indices[..] else { return false };
@@ -2736,29 +2676,18 @@ impl<'a> Rule<'a> for ThreeWay {
     }
 }
 
-fn register(t: &mut RuleTable, x: Exp) {
-    // 试验开关在建 pass 时读一次（[`Exp::read`]）存进规则，规则里不再每次调用都读环境变量
-    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    if x.cmp3 {
-        t.add(ICmpThreeWay);
-    }
-    if x.edgerange {
-        t.add(ICmpEdgeRange);
-    }
-    if x.signbit {
-        t.add(ICmpSignBit);
-    }
+fn register(t: &mut RuleTable) {
+    t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
+    t.add(ICmpThreeWay);
+    t.add(ICmpEdgeRange);
+    t.add(ICmpSignBit);
     t.add(ICmpPtrSameBase).add(ICmpGepZero).add(ICmpConstFold).add(ICmpSameOperand).add(ICmpKnownLowZeros).add(ICmpUSubSatZero).add(ICmpSelectZero);
     t.add(ICmpConstToRhs).add(ICmpSelectSplit).add(ICmpSubZero).add(ICmpAllocaNonZero).add(ICmpCanonicalizeConst).add(ICmpZero);
-    t.add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
-    t.add(GepSplitConst { x });
+    t.add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
+    t.add(GepSplitConst);
     t.add(SplatOfExtract);
-    if x.inssplat {
-        t.add(InsertChainSplat);
-    }
-    if x.biteq {
-        t.add(ICmpBitEqMask);
-    }
+    t.add(InsertChainSplat);
+    t.add(ICmpBitEqMask);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
@@ -2771,18 +2700,13 @@ mod tests {
     use crate::{InstCombine, PassCx, PassManager};
 
     fn run(src: &str) -> String {
-        run_with(&[], src)
-    }
-
-    /// 同 [`run`]，另外打开试验开关 `flags`
-    fn run_with(flags: &[&str], src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(InstCombine::with_flags(flags)).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
@@ -3247,7 +3171,6 @@ llvm.func @f(%n: i64) {
     /// 符号位：`(x >> 63) != 0` 给分支 → `x <s 0`；同一个比较再 zext 成 i64 → `x >> 63` 本身
     #[test]
     fn sign_bit_compare_and_zext() {
-        // 验证中的开关 MLIRUNO_EXP_SIGNBIT 由测试自己打开（去开关时改回 run）
         let src = r#"llvm.func @f(%x: i64) -> i64 {
   %c63 = llvm.mlir.constant(63 : i64) : i64
   %z = llvm.mlir.constant(0 : i64) : i64
@@ -3261,7 +3184,7 @@ llvm.func @f(%n: i64) {
   llvm.return %z : i64
 }
 "#;
-        let got = run_with(&["MLIRUNO_EXP_SIGNBIT"], src);
+        let got = run(src);
         assert!(got.contains(r#"llvm.icmp "slt" %arg0"#) && !got.contains("llvm.zext") && !got.contains(r#"icmp "ne""#), "{got}");
     }
 
@@ -3283,20 +3206,18 @@ llvm.func @f(%n: i64) {
 "#
             )
         };
-        let on = |src: &str| run_with(&["MLIRUNO_EXP_SIGNRANGE"], src);
-        let or = on(&f(0x3fda_827a, "ult", "ne", "or"));
+        let or = run(&f(0x3fda_827a, "ult", "ne", "or"));
         assert!(or.contains(r#"llvm.icmp "slt" %arg0"#) && !or.contains("llvm.or") && !or.contains("llvm.lshr"), "{or}");
-        let and = on(&f(0x3fda_827a, "uge", "eq", "and"));
+        let and = run(&f(0x3fda_827a, "uge", "eq", "and"));
         assert!(and.contains(r#"llvm.icmp "sge" %arg0"#) || and.contains(r#"llvm.icmp "sgt" %arg0"#), "{and}");
         assert!(!and.contains("llvm.and") && !and.contains("llvm.lshr"), "{and}");
-        let high = on(&f(-5, "ult", "ne", "or"));
+        let high = run(&f(-5, "ult", "ne", "or"));
         assert!(high.contains("llvm.or"), "{high}");
     }
 
     /// xxh64 的形状：进来的边有 `len >=u 32`、回边有 `!(rem - 32 <u 32)`，头里 `rem <u 32` 恒假；进来的边没有守卫时不折
     #[test]
     fn block_arg_range_from_edges() {
-        // 验证中的开关 MLIRUNO_EXP_EDGERANGE 由测试自己打开（去开关时改回 run）
         let f = |guard: &str| {
             alloc::format!(
                 r#"llvm.func @p()
@@ -3322,10 +3243,10 @@ llvm.func @f(%len: i64) -> i64 {{
 "#
             )
         };
-        let got = run_with(&["MLIRUNO_EXP_EDGERANGE"], &f(r#"%g = llvm.icmp "uge" %len, %c32 : i64
+        let got = run(&f(r#"%g = llvm.icmp "uge" %len, %c32 : i64
   llvm.cond_br %g, ^bb1, ^bb4(%len : i64)"#));
         assert!(!got.contains("llvm.call @p"), "越界检查折掉：{got}");
-        let got = run_with(&["MLIRUNO_EXP_EDGERANGE"], &f("llvm.br ^bb1"));
+        let got = run(&f("llvm.br ^bb1"));
         assert!(got.contains("llvm.call @p"), "进来的边没守卫不折：{got}");
     }
 

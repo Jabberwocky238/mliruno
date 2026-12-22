@@ -35,7 +35,6 @@ mod vec;
 mod isel;
 pub(crate) use isel::Aarch64;
 
-use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 
 use mlircontext::{ABI, AbiLoc, OpId, Type};
@@ -55,8 +54,6 @@ pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<Aapcs64>>;
 /// aarch64 选指令的目标差异：调用约定 `A`（AAPCS64 / Apple arm64，见 `ctrl.rs`）
 pub struct Aarch64Select<A> {
     abi: core::marker::PhantomData<fn() -> A>,
-    /// 试验开关（建 pass 时读一次）
-    x: ISelExp,
 }
 
 impl Default for InstructionSelect<Aarch64Select<Aapcs64>> {
@@ -79,28 +76,27 @@ impl InstructionSelect<Aarch64Select<Aapcs64>> {
 
 impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
     fn with_abi() -> Self {
-        let x = ISelExp::read();
         let mut rules = RuleTable::new();
-        crate::behaviors::register_int(&mut rules, isel::Aarch64 { x });
-        mem::register(&mut rules, x);
-        ctrl::register::<A>(&mut rules, x);
-        crate::behaviors::register_float(&mut rules, isel::Aarch64 { x });
-        crate::behaviors::register_intr(&mut rules, isel::Aarch64 { x });
-        crate::behaviors::register_overflow(&mut rules, isel::Aarch64 { x });
-        intr::register(&mut rules, x);
-        merge::register(&mut rules, x);
-        carry::register(&mut rules, x);
-        umull::register(&mut rules, x);
-        mulimm::register(&mut rules, x);
-        smallmem::register(&mut rules, x);
-        ccmp::register(&mut rules, x);
-        switch::register(&mut rules, x);
-        crate::behaviors::register_rotate(&mut rules, isel::Aarch64 { x });
-        crate::behaviors::register_atomic(&mut rules, isel::Aarch64 { x });
-        asm::register(&mut rules, x);
-        crate::behaviors::register_mem(&mut rules, isel::Aarch64 { x });
-        vec::register(&mut rules, x);
-        Self::with_rules(Aarch64Select { abi: core::marker::PhantomData, x }, rules)
+        crate::behaviors::register_int(&mut rules, isel::Aarch64);
+        mem::register(&mut rules);
+        ctrl::register::<A>(&mut rules);
+        crate::behaviors::register_float(&mut rules, isel::Aarch64);
+        crate::behaviors::register_intr(&mut rules, isel::Aarch64);
+        crate::behaviors::register_overflow(&mut rules, isel::Aarch64);
+        intr::register(&mut rules);
+        merge::register(&mut rules);
+        carry::register(&mut rules);
+        umull::register(&mut rules);
+        mulimm::register(&mut rules);
+        smallmem::register(&mut rules);
+        ccmp::register(&mut rules);
+        switch::register(&mut rules);
+        crate::behaviors::register_rotate(&mut rules, isel::Aarch64);
+        crate::behaviors::register_atomic(&mut rules, isel::Aarch64);
+        asm::register(&mut rules);
+        crate::behaviors::register_mem(&mut rules, isel::Aarch64);
+        vec::register(&mut rules);
+        Self::with_rules(Aarch64Select { abi: core::marker::PhantomData }, rules)
     }
 }
 
@@ -149,7 +145,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
             }
         }
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
-        mem::frame_objects(&mut rw, f, self.x);
+        mem::frame_objects(&mut rw, f);
         Ok(true)
     }
 
@@ -158,7 +154,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() {
             2
-        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) || intr::sign_mask_for_float(ssa, o) || crate::behaviors::three_way_part(ssa, o, self.x.sw3way) {
+        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) || intr::sign_mask_for_float(ssa, o) || crate::behaviors::three_way_part(ssa, o) {
             1
         } else {
             0

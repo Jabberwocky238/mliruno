@@ -1,6 +1,5 @@
 //! AArch64 的 [`ISelTarget`]：公共选指令规则（`isel/`，如 `i128` 拆分）要的基本指令。
 
-use crate::behaviors::ISelExp;
 use mlircontext::OpId;
 
 use crate::behaviors::{ISelTarget, VecOp};
@@ -9,10 +8,7 @@ use crate::Rewriter;
 
 /// AArch64
 #[derive(Clone, Copy)]
-pub(crate) struct Aarch64 {
-    /// 试验开关（建 pass 时读的）
-    pub(super) x: ISelExp,
-}
+pub(crate) struct Aarch64;
 
 impl ISelTarget for Aarch64 {
     /// NEON 的 q 寄存器
@@ -61,7 +57,7 @@ impl ISelTarget for Aarch64 {
         's: 'r,
         'a: 's,
     {
-        Emit::new(rw, at, self.x)
+        Emit::new(rw, at)
     }
 
 }

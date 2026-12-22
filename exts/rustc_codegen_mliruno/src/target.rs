@@ -231,9 +231,9 @@ impl Machine {
             // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
             // 拷贝的槽、Option 临时量）拆掉提升，第二轮按清理后的大小判（xxh3 的 accumulate_512_neon 200 → ~110 行、hex 的 next）
             .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
-        // 清理之后再去虚化一次（验证中：MLIRUNO_EXP_DEVIRT）：第一轮内联展开的常量条件、只收常量与自身的块参数在清理里才折掉，
+        // 清理之后再去虚化一次：第一轮内联展开的常量条件、只收常量与自身的块参数在清理里才折掉，
         // 之后被调者才是 addressof（xxh64 收尾的 get_unaligned_chunk 函数指针）
-        let pm = if std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some() { pm.add(ConstantCopyElim::new()) } else { pm };
+        let pm = pm.add(ConstantCopyElim::new());
         // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
         let pm = pm.add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         // 内联之后推出模块内函数哪些指针参数不被捕获（同 LLVM FunctionAttrs）：只传给这些参数的栈对象，别的调用改不到，
@@ -247,12 +247,12 @@ impl Machine {
             None => pm,
         };
         let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
-        // 试验中（MLIRUNO_EXP_JT2）：SROA / mem2reg 把栈上的枚举拆成块参数以后再穿透一次（同 LLVM 跑两遍 JumpThreading）：
+        // SROA / mem2reg 把栈上的枚举拆成块参数以后再穿透一次（同 LLVM 跑两遍 JumpThreading）：
         // HashMap::entry 的 RustcEntry 合流后按判别值再分 Occupied / Vacant，前一次穿透时它还在栈上
-        // 试验中（MLIRUNO_EXP_FA2）：再推一次指针参数不被捕获——前一次（内联之后）闭包环境还在栈上，参数存进去算捕获，
+        // 再推一次指针参数不被捕获——前一次（内联之后）闭包环境还在栈上，参数存进去算捕获，
         // SROA 拆掉以后只剩读：hashbrown reserve_rehash 的 hasher 指针（kern::map 传 &map.hasher，map 因此算逃逸）
-        let pm = if std::env::var_os("MLIRUNO_EXP_FA2").is_some() { pm.add(FunctionAttrs::new()) } else { pm };
-        let pm = if std::env::var_os("MLIRUNO_EXP_JT2").is_some() { pm.add(JumpThreading::new()).add(InstCombine::new()) } else { pm };
+        let pm = pm.add(FunctionAttrs::new());
+        let pm = pm.add(JumpThreading::new()).add(InstCombine::new());
         let pm = pm.add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
             // 消不掉的越界检查（for i in 0..len - 3 { d[i] * d[i + 3] }）：按检查成立的迭代分出不检查的主循环，向量化认得它
             .add(RangeCheckSplit::new())
@@ -385,7 +385,7 @@ impl Machine {
         let top = ssa.top();
         let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
         let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
-        // 最内层环头对齐由各架构照 LLVM 给出（mlirtarget ElfArch::loop_align；原试验开关 MLIRUNO_EXP_LOOPALIGN 删除）
+        // 最内层环头对齐由各架构照 LLVM 给出（mlirtarget ElfArch::loop_align）
         let builder = ObjectBuilder::new().function_sections(own_sections);
         let target = ElfObject::new(self.writer(), &builder, Module::new(dialects, &ctx, &ssa, body));
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;

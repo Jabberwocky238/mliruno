@@ -4,7 +4,7 @@
 //! `cond_br` 的规则（优先级高于公共的条件跳转）出链再跳；链上的比较、`and` / `or` / 短路 `select` 先不转换
 //! （[`RuleTable::defer`]），出完链由 [`erase_chain`] 删。公共规则照 LLVM 拆成两次跳转的（[`split_root`]）不归这里。
 
-use crate::behaviors::{branch, from_read, icmp, in_logic_tree, int_compare, int_cond, logic_of, pass_args, split_root, AnyExt, HighBits, ISelExp, Test, cond_branch_condition};
+use crate::behaviors::{branch, from_read, icmp, in_logic_tree, int_compare, int_cond, logic_of, pass_args, split_root, AnyExt, HighBits, Test, cond_branch_condition};
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -121,9 +121,7 @@ fn in_chain(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
 }
 
 /// `cond_br`：条件是链根时出链再跳；否则（含拆成两次跳转的）交给公共规则
-struct CcmpChain {
-    x: ISelExp,
-}
+struct CcmpChain;
 
 impl<'a> Rule<'a> for CcmpChain {
     type Root = llvm::CondBrOp;
@@ -134,7 +132,7 @@ impl<'a> Rule<'a> for CcmpChain {
         if split_root::<A64>(rw, r.condition).is_some() || !chain_root(rw, r.condition) {
             return false;
         }
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some((flags, cond)) = emit_chain(&mut e, r.condition) else { return false };
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(&mut e, &r.true_dest_operands), pass_args(&mut e, &r.false_dest_operands)) else { return false };
@@ -145,8 +143,8 @@ impl<'a> Rule<'a> for CcmpChain {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(CcmpChain { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(CcmpChain);
     t.defer::<llvm::AndOp>(|op, rw| in_chain(rw, op));
     t.defer::<llvm::OrOp>(|op, rw| in_chain(rw, op));
     t.defer::<llvm::SelectOp>(|op, rw| in_chain(rw, op));

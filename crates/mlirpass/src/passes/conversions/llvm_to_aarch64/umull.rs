@@ -3,7 +3,7 @@
 //! `mul` 的规则（优先级高于公共的整数二元运算）连同只给它用的 `zext` 一起选；那些 `zext` 先不转换
 //! （[`RuleTable::defer`]），由这条规则删掉。乘法只被同块一个 `add` / `sub` 用时让给公共规则合成乘加。
 
-use crate::behaviors::{fused_mul, ISelExp};
+use crate::behaviors::{fused_mul};
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 
@@ -55,7 +55,7 @@ fn mul_u32_parts(e: &Emit<'_, '_, '_>, mul: OpId) -> Option<[U32Src; 2]> {
 }
 
 /// 只被一次能用 `umull` 的乘法用到的 `zext`：留给乘法直接读源
-fn deferred_zext(rw: &mut Rewriter<'_, '_>, op: OpId, x: ISelExp) -> bool {
+fn deferred_zext(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let ssa = rw.ssa();
     let res = ssa.op(op).result(0);
     let [u] = ssa.value(res).uses() else { return false };
@@ -63,13 +63,11 @@ fn deferred_zext(rw: &mut Rewriter<'_, '_>, op: OpId, x: ISelExp) -> bool {
     if !ssa.op(user).is::<llvm::MulOp>() || fused_mul(rw, user, true).is_some() {
         return false;
     }
-    mul_u32_parts(&Emit::new(rw, op, x), user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
+    mul_u32_parts(&Emit::new(rw, op), user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
 }
 
 /// `mul`：两边是 `i32` 的零扩展时 `umull`；否则交给公共规则
-struct Umull {
-    x: ISelExp,
-}
+struct Umull;
 
 impl<'a> Rule<'a> for Umull {
     type Root = llvm::MulOp;
@@ -79,7 +77,7 @@ impl<'a> Rule<'a> for Umull {
         if fused_mul(rw, op, true).is_some() {
             return false;
         }
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(parts) = mul_u32_parts(&e, op) else { return false };
         let mut regs = [ValueId::default(); 2];
         let mut dead = [None; 2];
@@ -102,7 +100,7 @@ impl<'a> Rule<'a> for Umull {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(Umull { x });
-    t.defer::<llvm::ZExtOp>(move |op, rw| deferred_zext(rw, op, x));
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(Umull);
+    t.defer::<llvm::ZExtOp>(move |op, rw| deferred_zext(rw, op));
 }

@@ -37,17 +37,11 @@ fn small_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 便宜常量按块复制
-pub struct RematerializeConstants {
-    /// 试验开关（建 pass 时读一次）：`MLIRUNO_EXP_REMATNCD`
-    ncd: bool,
-    /// `MLIRUNO_EXP_REMATHOIST`
-    hoist: bool,
-}
+pub struct RematerializeConstants;
 
 impl RematerializeConstants {
     pub fn new() -> Self {
-        let on = |k: &str| std::env::var_os(k).is_some();
-        Self { ncd: on("MLIRUNO_EXP_REMATNCD"), hoist: on("MLIRUNO_EXP_REMATHOIST") }
+        Self
     }
 }
 
@@ -121,15 +115,13 @@ impl Pass for RematerializeConstants {
                 }
                 None
             };
-            // 验证中（MLIRUNO_EXP_REMATNCD）：要三条以上指令才装得出的整数常量（64 位魔数，mov + 三条 movk）不按块各复制一份，
+            // 要三条以上指令才装得出的整数常量（64 位魔数，mov + 三条 movk）不按块各复制一份，
             // 只在各用处块的最近公共支配者放一份（同 LLVM 物化一次一直用）：ryu format64 里 10^8 / 10^4 的除法魔数在
             // 四个块里各装一次，一次调用走过其中几块，movk 执行数是 LLVM 的 2.1 倍
-            let rematncd = self.ncd;
-            // 验证中（MLIRUNO_EXP_REMATHOIST）：循环里定义的常量（之后的 pass 就地造的，如 llvm-div-by-constant 在除法处放的魔数）
+            // 循环里定义的常量（之后的 pass 就地造的，如 llvm-div-by-constant 在除法处放的魔数）
             // 先挪到入口块首，再按下面的规则复制 / 提到循环外；原来只提定义在循环外的，循环里的每圈重做（kern::json 的
             // `% 44` 魔数 mov + 三条 movk 与 44、0x1000000 在 1677 万圈的环里每圈都装）。只挪没有 operand 的（不挪常量池的读）
-            if self.hoist
-                && let Some(&entry) = cfg.blocks.first()
+            if let Some(&entry) = cfg.blocks.first()
             {
                 let in_loop: Vec<OpId> = cfg
                     .blocks
@@ -186,7 +178,7 @@ impl Pass for RematerializeConstants {
                 }
                 // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
                 let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
-                let dear = rematncd && ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(k.value, mlircontext::Attribute::Int { .. })) && !stay_in;
+                let dear = ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(k.value, mlircontext::Attribute::Int { .. })) && !stay_in;
                 if dear && groups.len() >= 2 {
                     // 各用处块（与 home 里剩下的用处）的最近公共支配者
                     let left_home = ssa.value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();

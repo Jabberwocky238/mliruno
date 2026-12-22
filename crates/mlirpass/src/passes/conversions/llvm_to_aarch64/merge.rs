@@ -3,7 +3,6 @@
 //! 外层 `xor` 的规则（优先级高于公共的整数二元运算）连同链上的 `and`、内层 `xor` 一起选；那两个先不转换
 //! （[`RuleTable::defer`]），由这条规则删掉。
 
-use crate::behaviors::ISelExp;
 use mlircontext::{OpId, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm;
@@ -80,22 +79,20 @@ fn unfold(e: &mut Emit<'_, '_, '_>, op: OpId) -> Option<bool> {
 
 
 /// 外层 `xor`：掩码合并展开；不是掩码合并的交给公共规则
-struct MaskedMerge {
-    x: ISelExp,
-}
+struct MaskedMerge;
 
 impl<'a> Rule<'a> for MaskedMerge {
     type Root = llvm::XOrOp;
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, _: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         unfold(&mut e, op) == Some(true)
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(MaskedMerge { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(MaskedMerge);
     t.defer::<llvm::AndOp>(|op, rw| in_masked_merge(rw.ssa(), op));
     t.defer::<llvm::XOrOp>(|op, rw| in_masked_merge(rw.ssa(), op));
 }

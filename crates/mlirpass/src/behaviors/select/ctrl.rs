@@ -139,7 +139,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let fc = cmp
             .and_then(|d| e.rw().ssa().op(d).get::<llvm::FCmpOp>())
             .and_then(|c| fcmp_single::<E>(c.predicate).map(|(cond, swap)| (c, cond, swap)));
-        // 试验开关（验证中，默认关）：条件是 i1 值本身（不是合进跳转的比较，如循环里的标志）：按第 0 位跳（i1 只有第 0 位
+        // 条件是 i1 值本身（不是合进跳转的比较，如循环里的标志）：按第 0 位跳（i1 只有第 0 位
         // 有定义），条件是取反 `xor c, true` 时剥掉、两个去向对调（同 LLVM 的 `tbz w, #0`；json next_entry_seed 里
         // `and; mov #1; eor; cbz` → 一条）
         // `tbz` 只能跳 ±32KB（`b.cond` 是 ±1MB），没有分支放宽：只在不大的函数里用（llvm op 不过 3000 个，机器码远不到
@@ -149,7 +149,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             let ssa = rw.ssa();
             ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>() || ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).is_some_and(|f| ssa.op(f).preorder().take(SMALL + 1).count() <= SMALL)
         };
-        let i1bit = if E::FEATURES.bit_test && ic.is_none() && fc.is_none() && e.exp().brbit && near(e.rw()) {
+        let i1bit = if E::FEATURES.bit_test && ic.is_none() && fc.is_none() && near(e.rw()) {
             match not_of(e.rw(), r.condition) {
                 Some(c) => Some((c, true, e.rw().ssa().value(r.condition).defining_op())),
                 None => Some((r.condition, false, None)),
@@ -157,33 +157,30 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         } else {
             None
         };
-        // 试验开关（验证中，默认关）：合进跳转的 `icmp eq / ne x, 0`：`cbz` / `cbnz x`（`eq` 时两个去向对调），不先 `cmp #0`
+        // 合进跳转的 `icmp eq / ne x, 0`：`cbz` / `cbnz x`（`eq` 时两个去向对调），不先 `cmp #0`
         // （json format_escaped_str 每字节的 `ldrb; cmp w, #0; b.eq` → `cbz`）。窄整数要已知零扩展（高位不定时不能整个判零）
-        let zero_test = if e.exp().cbz {
-            ic.as_ref().and_then(|c| {
-                let eq = match c.predicate {
-                    ICmpPredicate::Eq => true,
-                    ICmpPredicate::Ne => false,
-                    _ => return None,
-                };
-                let x = if e.const_int(c.rhs) == Some(0) {
-                    c.lhs
-                } else if e.const_int(c.lhs) == Some(0) {
-                    c.rhs
-                } else {
-                    return None;
-                };
-                let w = value_width(e, x)?;
-                let v = e.get(x)?;
-                (w == 32 || w == 64 || (w < 32 && e.known_bits(v).zero_extended(w))).then_some((v, eq))
-            })
-        } else {
-            None
-        };
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_TBZBIT）：合进跳转的单个位测试直接 `tbz` / `tbnz`：`icmp eq / ne (and x, 2^k), 0`
+        let zero_test =
+        ic.as_ref().and_then(|c| {
+            let eq = match c.predicate {
+                ICmpPredicate::Eq => true,
+                ICmpPredicate::Ne => false,
+                _ => return None,
+            };
+            let x = if e.const_int(c.rhs) == Some(0) {
+                c.lhs
+            } else if e.const_int(c.lhs) == Some(0) {
+                c.rhs
+            } else {
+                return None;
+            };
+            let w = value_width(e, x)?;
+            let v = e.get(x)?;
+            (w == 32 || w == 64 || (w < 32 && e.known_bits(v).zero_extended(w))).then_some((v, eq))
+        });
+        // 合进跳转的单个位测试直接 `tbz` / `tbnz`：`icmp eq / ne (and x, 2^k), 0`
         // 测第 k 位，`icmp slt x, 0` / `icmp sgt x, -1` 测符号位（窄整数测它自己宽度的最高位，与高位怎么扩展无关）。
         // hashbrown reserve_rehash 的控制字节 `ldrb; and #0x80; sxtb; cmp #0; b.ne` → `ldrb; tbnz w, #7`。给出（值，位，位为 1 时走真去向）
-        let bit_test = if E::FEATURES.bit_test && zero_test.is_none() && e.exp().tbzbit && near(e.rw()) {
+        let bit_test = if E::FEATURES.bit_test && zero_test.is_none() && near(e.rw()) {
             ic.as_ref().and_then(|c| {
                 let w = value_width(e, c.lhs)?;
                 match c.predicate {
@@ -319,11 +316,10 @@ pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r
             return Err(false);
         }
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return Err(false) };
-        let sw3 = e.exp().sw3way;
-        if !wide && let Some(t) = three_way_switch(e.rw().ssa(), op, sw3) {
+        if !wide && let Some(t) = three_way_switch(e.rw().ssa(), op) {
             return Err(switch_three_way(e, op, from, r, t, &ks, w, &sizes));
         }
-        // 试验开关（验证中，默认关）：比较值已经零扩展（json parse_whitespace 的 `match b { b' ' | b'\n' | … }`）
+        // 比较值已经零扩展（json parse_whitespace 的 `match b { b' ' | b'\n' | … }`）
         let mut zx = false;
         let (v, halves) = if wide {
             let Some(p) = e.pair(r.value) else { return Err(false) };
@@ -339,7 +335,7 @@ pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r
             };
             let mask = (1i64 << w.min(62)) - 1;
             let tighter = w < 32 && span(&|k| k & mask) <= span(&|k| normalize(k, w));
-            zx = tighter && e.exp().swzx && e.known_bits(v).zero_extended(w);
+            zx = tighter && e.known_bits(v).zero_extended(w);
             let v = if (ks.len() > BISECT_MIN || E::HighBits::ANYEXT) && w < E::XLEN && !zx { e.sext(v, w) } else { v };
             (v, None)
         };
@@ -380,11 +376,11 @@ pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r
         Ok(Switch { from, v, cases, default: (r.default_destination, default_args), wide, extended })
 }
 
-/// 值连成少数几段（[`clusters`]）或都去同一处（位测试，试验开关）的 switch 按段比较 / 按位测试选完（给 `None`）；否则原样交回
+/// 值连成少数几段（[`clusters`]）或都去同一处（位测试）的 switch 按段比较 / 按位测试选完（给 `None`）；否则原样交回
 pub(crate) fn switch_clusters<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, s: Switch) -> Option<Switch> {
     let Switch { from, v, cases, default, wide, extended } = s;
-    // 试验开关（验证中，默认关）：所有 case 去同一处、值在 64 位之内时按位测试（同 LLVM SwitchLowering 的 bit test）
-    if !wide && extended && e.exp().swbit && let Some((base, top, mask)) = bit_cluster::<E>(&cases) {
+    // 所有 case 去同一处、值在 64 位之内时按位测试（同 LLVM SwitchLowering 的 bit test）
+    if !wide && extended && let Some((base, top, mask)) = bit_cluster::<E>(&cases) {
         switch_bits(e, op, from, v, cases, default, base, top, mask);
         return None;
     }
@@ -435,13 +431,10 @@ fn three_way(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<(ValueId, Value
     }
 }
 
-/// 试验开关（验证中，默认关，MLIRUNO_EXP_SW3WAY）：`switch` 的值是只给它用的三路比较（[`three_way`]）、case 都在 `{-1, 0, 1}` 里
+/// `switch` 的值是只给它用的三路比较（[`three_way`]）、case 都在 `{-1, 0, 1}` 里
 /// （json BTreeMap insert 按键比较后 `match ord { Less => .., Equal => .., Greater => .. }`）：（x，c，有符号）。不物化
 /// `Ordering`，直接 `cmp x, c` 按 `lt` / `eq` / `gt` 跳（`cset; cset; sub; sxtb; cmn; b.eq; cmp; b.eq` → `cmp; b.lt; cmp; b.eq`）
-fn three_way_switch(ssa: &mlirformat::SsaCfg<'_>, op: OpId, on: bool) -> Option<(ValueId, ValueId, bool)> {
-    if !on {
-        return None;
-    }
+fn three_way_switch(ssa: &mlirformat::SsaCfg<'_>, op: OpId) -> Option<(ValueId, ValueId, bool)> {
     let s = ssa.op(op).get::<llvm::SwitchOp>()?;
     if ssa.value(s.value).uses().len() != 1 {
         return None;
@@ -453,7 +446,7 @@ fn three_way_switch(ssa: &mlirformat::SsaCfg<'_>, op: OpId, on: bool) -> Option<
 }
 
 /// 三路比较 op（sub、两个 zext、两个比较）的使用者是 [`three_way_switch`] 认得的 `switch`：放第 1 轮，`switch` 先认出整条
-pub(crate) fn three_way_part(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: bool) -> bool {
+pub(crate) fn three_way_part(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
     let only_user = |v: ValueId| {
         let u = ssa.value(v).uses();
         (u.len() == 1).then(|| u[0].op)
@@ -462,7 +455,7 @@ pub(crate) fn three_way_part(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: bool) ->
     for _ in 0..3 {
         let op = ssa.op(cur);
         if op.is::<llvm::SwitchOp>() {
-            return cur != o && three_way_switch(ssa, cur, on).is_some();
+            return cur != o && three_way_switch(ssa, cur).is_some();
         }
         if !(op.is::<llvm::SubOp>() || op.is::<llvm::ZExtOp>() || op.is::<llvm::ICmpOp>()) {
             return false;
@@ -471,7 +464,7 @@ pub(crate) fn three_way_part(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: bool) ->
         let Some(n) = only_user(r) else { return false };
         cur = n;
     }
-    ssa.op(cur).is::<llvm::SwitchOp>() && three_way_switch(ssa, cur, on).is_some()
+    ssa.op(cur).is::<llvm::SwitchOp>() && three_way_switch(ssa, cur).is_some()
 }
 
 /// [`three_way_switch`] 认出的 `switch`：每个 case 一次 `cmp x, c` + 条件跳（-1 → 小于、0 → 相等、1 → 大于），都不中走 default；

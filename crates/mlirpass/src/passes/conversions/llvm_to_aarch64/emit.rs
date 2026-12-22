@@ -7,7 +7,6 @@
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
-use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
@@ -24,7 +23,7 @@ use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::Ty;
 use crate::Rewriter;
 
-/// 试验开关 MLIRUNO_EXP_RORBLK：一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）
+/// 一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）
 const RORBLK_MIN: usize = 16;
 
 /// 64 位虚拟通用寄存器
@@ -295,14 +294,12 @@ impl Width for Word {
 pub(crate) struct Emit<'r, 's, 'a, W = Full> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
-    /// 试验开关（建 pass 时读的）
-    pub(super) x: ISelExp,
     width: PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, x: ISelExp) -> Self {
-        Self { rw, at, x, width: PhantomData }
+    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+        Self { rw, at, width: PhantomData }
     }
 }
 
@@ -498,7 +495,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
     /// 同一处、整数原语 `V` 位宽的发射器（重借用）
     fn view<V>(&mut self) -> Emit<'_, 's, 'a, V> {
-        Emit { rw: &mut *self.rw, at: self.at, x: self.x, width: PhantomData }
+        Emit { rw: &mut *self.rw, at: self.at, width: PhantomData }
     }
 
     /// 整数原语的结果寄存器
@@ -521,7 +518,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// 变量移位的位数：`lslv` / `lsrv` / `asrv` 只看低 log2(位宽) 位，位数是 `and y, #imm`、`imm` 的这几位全是 1 时直接用 `y`
-    /// （原试验开关 MLIRUNO_EXP_SHAMT 转默认；inflate 解码环的 `and x, y, #0x3f; lsr x, x, x`，同 LLVM）。`and` 还有别的
+    /// （inflate 解码环的 `and x, y, #0x3f; lsr x, x, x`，同 LLVM）。`and` 还有别的
     /// 使用者时照样留给它们
     fn shift_amount(&self, s: ValueId) -> ValueId {
         let low = u64::from(W::BITS) - 1;
@@ -567,34 +564,32 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if !(val.uses().len() == 1 && x.rn == x.rm && x.lsb != 0 && x.rd.num.is_none() && x.rd.wide == (W::BITS == 64)) {
             return None;
         }
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_RORBLK）：本块里循环移位（已选成的 extr x, x, x 与还没选的 llvm fshl / fshr 同源）
+        // 本块里循环移位（已选成的 extr x, x, x 与还没选的 llvm fshl / fshr 同源）
         // 不少于 RORBLK_MIN 条时不折。按块数是吞吐受限的便宜近似：带 ror 移位操作数的逻辑运算在 Apple 核上能发的端口少，sha1/256/512
         // 整轮展开的大块里几十上百条，拆成单独的 ror 发得更快（NOROR 一律不折时各 −4%）；siphash 每块几条、串行延迟受限，折进去省一条
         // （NOROR 时 sip +6%、op_dyn_calls +3.5%，超 1.1× 的线）。原 RORDEP（按定义先后）分不开这两种，已删
-        if self.x.rorblk {
-            let blk = ssa.op(val.defining_op()?).parent_block()?;
-            let rotates = ssa
-                .block(blk)
-                .ops()
-                .filter(|&o| {
-                    let op = ssa.op(o);
-                    if let Some(e) = op.get::<aarch64::Extr>() {
-                        return e.rn == e.rm && e.lsb != 0;
-                    }
-                    (op.is::<mlirformat::dialects::llvm::FshlOp>() || op.is::<mlirformat::dialects::llvm::FshrOp>()) && op.operands().first() == op.operands().get(1)
-                })
-                .take(RORBLK_MIN)
-                .count();
-            // 只在被移位的值是加法算出来的时候不折：sha1 的 c = rol(b, 30)、sha256 的 Σ0(a) / Σ1(e) 移的都是本轮加法链算出的 a / e，
-            // 几轮并行、吞吐受限；siphash 折进去的那几条移的是上一步 eor 的结果（v1 = rotl(v1, 13) 之前 v1 ^= v2），照折省一条。
-            // 统筹第十四轮只按块数分时 sha1 0.948 / sha256 0.962 / sha512 0.966，但 sip 1.053
-            let by_add = ssa.value(x.rn).defining_op().is_some_and(|d| {
-                let o = ssa.op(d);
-                o.is::<aarch64::AddShift>() || o.is::<aarch64::AddImm>() || o.is::<aarch64::AddExt>() || o.is::<aarch64::Madd>()
-            });
-            if rotates >= RORBLK_MIN && by_add {
-                return None;
-            }
+        let blk = ssa.op(val.defining_op()?).parent_block()?;
+        let rotates = ssa
+            .block(blk)
+            .ops()
+            .filter(|&o| {
+                let op = ssa.op(o);
+                if let Some(e) = op.get::<aarch64::Extr>() {
+                    return e.rn == e.rm && e.lsb != 0;
+                }
+                (op.is::<mlirformat::dialects::llvm::FshlOp>() || op.is::<mlirformat::dialects::llvm::FshrOp>()) && op.operands().first() == op.operands().get(1)
+            })
+            .take(RORBLK_MIN)
+            .count();
+        // 只在被移位的值是加法算出来的时候不折：sha1 的 c = rol(b, 30)、sha256 的 Σ0(a) / Σ1(e) 移的都是本轮加法链算出的 a / e，
+        // 几轮并行、吞吐受限；siphash 折进去的那几条移的是上一步 eor 的结果（v1 = rotl(v1, 13) 之前 v1 ^= v2），照折省一条。
+        // 统筹第十四轮只按块数分时 sha1 0.948 / sha256 0.962 / sha512 0.966，但 sip 1.053
+        let by_add = ssa.value(x.rn).defining_op().is_some_and(|d| {
+            let o = ssa.op(d);
+            o.is::<aarch64::AddShift>() || o.is::<aarch64::AddImm>() || o.is::<aarch64::AddExt>() || o.is::<aarch64::Madd>()
+        });
+        if rotates >= RORBLK_MIN && by_add {
+            return None;
         }
         Some((x.rn, 3, x.lsb))
     }
@@ -860,22 +855,20 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if self.is_zero_reg(a) {
             return self.v(&aarch64::Movz { rd, imm16: 0, hw: 0 });
         }
-        // 试验开关（验证中，默认关）：一条指令的常量（`movz` / `movn`、零寄存器上的 `orr #imm`）在目标寄存器里重新物化，
+        // 一条指令的常量（`movz` / `movn`、零寄存器上的 `orr #imm`）在目标寄存器里重新物化，
         // 不经原来的寄存器拷贝（同一常量给几个实参时 `mov x11, #1; mov x3, x11; mov x4, x11` → 各自 `mov`；原来的没人用就删）
-        if self.x.argimm {
-            let ssa = self.rw.ssa();
-            let wide = |g: Gpr| g.wide == rd.wide;
-            if let Some(m) = ssa.value(a).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
-                return self.v(&aarch64::Movz { rd, ..m });
-            }
-            if let Some(m) = ssa.value(a).defining::<aarch64::Movn>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
-                return self.v(&aarch64::Movn { rd, ..m });
-            }
-            if let Some(m) = ssa.value(a).defining::<aarch64::OrrImm>().filter(|m| m.rd.num.is_none() && wide(m.rd))
-                && self.is_zero_reg(m.rn)
-            {
-                return self.v(&aarch64::OrrImm { rd, ..m });
-            }
+        let ssa = self.rw.ssa();
+        let wide = |g: Gpr| g.wide == rd.wide;
+        if let Some(m) = ssa.value(a).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
+            return self.v(&aarch64::Movz { rd, ..m });
+        }
+        if let Some(m) = ssa.value(a).defining::<aarch64::Movn>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
+            return self.v(&aarch64::Movn { rd, ..m });
+        }
+        if let Some(m) = ssa.value(a).defining::<aarch64::OrrImm>().filter(|m| m.rd.num.is_none() && wide(m.rd))
+            && self.is_zero_reg(m.rn)
+        {
+            return self.v(&aarch64::OrrImm { rd, ..m });
         }
         self.v(&aarch64::AddImm { rn: a, rd, imm: Lo12::Imm(0), lsl12: false })
     }
@@ -983,9 +976,6 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         zero_reg_sub: true,
     };
     const EQ: u8 = 0;
-    fn exp(&self) -> ISelExp {
-        self.x
-    }
     const NE: u8 = 1;
     const LO: u8 = 3;
 
@@ -1150,7 +1140,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
                 _ => {}
             }
         }
-        // （原试验开关 MLIRUNO_EXP_UBFX64 转默认）W 形式的 `and` 读的是只给它用的 64 位逻辑右移 `lsr x, #k`
+        // W 形式的 `and` 读的是只给它用的 64 位逻辑右移 `lsr x, #k`
         // （`k` ≥ 32，[`Self::shifted`] 不当 32 位移位认），掩码是低 `n` 位、`k + n` ≤ 64：一条 64 位 `ubfx x, x, #k, #n`
         // （结果只有低 `n` 位，W 的使用者照读）。libm rem_pio2 / exp 取指数 `lsr x, #52; and w, #0x7ff` → `ubfx`（同 LLVM）。
         // 移位还有别的使用者时照样从源取（移位留给它们；它们也合成了就没人用，最后删掉）
@@ -1172,7 +1162,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        // （原试验开关 MLIRUNO_EXP_BFXIL 转默认）`(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
+        // `(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
         // （同 LLVM 的位段插入；hex 解码把一个字节放进低 8 位：`and; ubfx; orr` → `bfxil`）
         {
             let bits = u32::from(W::BITS);
@@ -1326,9 +1316,8 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if v.defining::<aarch64::Ldrsw>().is_some() || v.defining::<aarch64::LdrswReg>().is_some() {
             return KnownBits::sext_from(32);
         }
-        // 试验开关（验证中，默认关）：`sxtb` / `sxth` / `sxtw`（X 形式的 `sbfm x, #0, #k`）出来的也算
-        if self.x.ldrs
-            && let Some(s) = v.defining::<aarch64::Sbfm>()
+        // `sxtb` / `sxth` / `sxtw`（X 形式的 `sbfm x, #0, #k`）出来的也算
+        if let Some(s) = v.defining::<aarch64::Sbfm>()
             && s.immr == 0
             && s.rd.wide
         {
@@ -1476,34 +1465,32 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             let z = self.zero();
             return self.v(&aarch64::Csinv { rn: t, rm: z, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
         }
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_SELCONST）：常量操作数不先装寄存器——0 用零寄存器；相差 1 的两个常量
+        // 常量操作数不先装寄存器——0 用零寄存器；相差 1 的两个常量
         // （K / K + 1）出 `csinc`（`select c, 1, 0` 即 `cset`、`select c, 0, 1` 即 `cset` 取反，K 为 0 时一个寄存器都不用）。
         // kern::regex 每字节的 `mov x1, #0; csel w2, w2, w1` 与 `mov x1, #1; mov x2, #2; csel x24, x1, x2`
-        if self.x.selconst {
-            let k = |e: &Self, v: ValueId| -> Option<i64> {
-                if e.is_zero_reg(v) {
-                    return Some(0);
-                }
-                e.rw.ssa().value(v).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && (m.rd.wide || W::BITS == 32)).map(|m| i64::from(m.imm16) << (16 * u32::from(m.hw)))
-            };
-            let zr = |e: &mut Self, v: ValueId| if k(e, v) == Some(0) { e.zero() } else { v };
-            match (k(self, t), k(self, f)) {
-                // f = t + 1：成立取 t，不成立取 t + 1
-                (Some(a), Some(b)) if b == a.wrapping_add(1) => {
-                    let r = zr(self, t);
-                    return self.v(&aarch64::Csinc { rn: r, rm: r, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
-                }
-                // t = f + 1：条件取反
-                (Some(a), Some(b)) if a == b.wrapping_add(1) => {
-                    let r = zr(self, f);
-                    return self.v(&aarch64::Csinc { rn: r, rm: r, flags, rd: self.xv(), cond: Cond(cc ^ 1), ..Default::default() });
-                }
-                (Some(0), _) | (_, Some(0)) => {
-                    let (t, f) = (zr(self, t), zr(self, f));
-                    return self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
-                }
-                _ => {}
+        let k = |e: &Self, v: ValueId| -> Option<i64> {
+            if e.is_zero_reg(v) {
+                return Some(0);
             }
+            e.rw.ssa().value(v).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && (m.rd.wide || W::BITS == 32)).map(|m| i64::from(m.imm16) << (16 * u32::from(m.hw)))
+        };
+        let zr = |e: &mut Self, v: ValueId| if k(e, v) == Some(0) { e.zero() } else { v };
+        match (k(self, t), k(self, f)) {
+            // f = t + 1：成立取 t，不成立取 t + 1
+            (Some(a), Some(b)) if b == a.wrapping_add(1) => {
+                let r = zr(self, t);
+                return self.v(&aarch64::Csinc { rn: r, rm: r, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
+            }
+            // t = f + 1：条件取反
+            (Some(a), Some(b)) if a == b.wrapping_add(1) => {
+                let r = zr(self, f);
+                return self.v(&aarch64::Csinc { rn: r, rm: r, flags, rd: self.xv(), cond: Cond(cc ^ 1), ..Default::default() });
+            }
+            (Some(0), _) | (_, Some(0)) => {
+                let (t, f) = (zr(self, t), zr(self, f));
+                return self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
+            }
+            _ => {}
         }
         self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() })
     }
@@ -1537,11 +1524,11 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn atomic_rmw(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicRMWOp) -> bool {
-        super::atomic::atomic_rmw(&mut *self.rw, self.x, op, r)
+        super::atomic::atomic_rmw(&mut *self.rw, op, r)
     }
 
     fn cmpxchg(&mut self, op: OpId, r: &mlirformat::dialects::llvm::AtomicCmpXchgOp) -> bool {
-        super::atomic::cmpxchg(&mut *self.rw, self.x, op, r)
+        super::atomic::cmpxchg(&mut *self.rw, op, r)
     }
 
     fn mem_kind(t: &Type<'_>, _load: bool) -> Option<Class> {
@@ -1565,7 +1552,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
 
     fn load_sext_only(&self, op: OpId) -> bool {
-        super::mem::only_sext(self.rw, op, self.x.ldrs)
+        super::mem::only_sext(self.rw, op)
     }
 
     fn addr(&mut self, p: ValueId, k: Class) -> super::mem::MemAddr {
@@ -1646,7 +1633,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if (-4095..0).contains(&c) {
             return self.flags(&aarch64::AddsImm { rn: a, rd: self.zr(), imm12: (-c) as u16, lsl12: false });
         }
-        // （原试验开关 MLIRUNO_EXP_CMPLSL 转默认）低 12 位为 0、高位放得进 12 位的用移位立即数 `cmp a, #k, lsl #12`，不先把常量放进
+        // 低 12 位为 0、高位放得进 12 位的用移位立即数 `cmp a, #k, lsl #12`，不先把常量放进
         // 寄存器（map get 扫描循环每圈的 `mov x15, #0x100000`；同 LLVM）
         if c != 0 && c.unsigned_abs() & 0xfff == 0 && c.unsigned_abs() >> 12 < 4096 {
             let imm12 = (c.unsigned_abs() >> 12) as u16;
@@ -1695,7 +1682,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         k.unsigned_abs() < 4096
     }
 
-    /// 还认移位的 12 位立即数（`cmp x, #k, lsl #12`；原试验开关 MLIRUNO_EXP_CMPLSL 转默认）
+    /// 还认移位的 12 位立即数（`cmp x, #k, lsl #12`）
     fn imm_cmp(k: i64) -> bool {
         Self::imm_arith(k) || k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096
     }

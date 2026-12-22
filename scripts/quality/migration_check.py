@@ -77,7 +77,7 @@ CHECKS = [
     ("V4", "R39 rustc 前端从类型字符串里抠位宽 trim_start_matches('i')", RUSTC_DIRS,
      [r"trim_start_matches\('i'\)"]),
     ("V5", "R39 rustc 后端把文本重新 parse（直接建 SsaCfg 后应为 0）", RUSTC_DIRS, [r"dialects\.parse\("]),
-    ("V6", "S41 读试验开关的地方：代码行里的 \"MLIRUNO_EXP_*\" 字面量（直接 env::var_os 与经 on(\"..\") 之类包装读的都算；注释不算；建 pass 时读一次、判完删开关，只许变少）",
+    ("V6", "S41 读试验开关的地方：代码行里的 \"MLIRUNO_EXP_*\" 字面量（直接 env::var_os 与经 on(\"..\") 之类包装读的都算；注释不算；试验开关已全部删除，须为 0）",
      PASS_DIRS + TARGET_DIRS + RUSTC_DIRS + ["crates/unoalloc/src", "src"], [r"^(?!\s*//).*\"MLIRUNO_EXP_[A-Z0-9_]+\""]),
     ("V7", "S42 开关没开就跳过的单测（var_os(..).is_none() {，测试应自己开开关）", PASS_DIRS,
      [r"env::var_os\(\"MLIRUNO_EXP_[A-Z0-9_]+\"\)\.is_none\(\) \{"]),

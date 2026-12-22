@@ -9,7 +9,6 @@
 //!   32 位用 W 比较、更窄的先零扩展）。
 //! - `fence`：`dmb ish`；单线程作用域（`atomic_signal_fence`）不出指令。
 
-use crate::behaviors::ISelExp;
 use alloc::format;
 
 use mlircontext::{OpId, ValueId};
@@ -49,7 +48,7 @@ fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
 }
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
-pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
     let Some((c, n)) = int_bytes(rw, r.cmp) else { return false };
     // 失败序是 acquire 而成功序只有 release 时取两者之和
     let o = match (r.success_ordering, r.failure_ordering) {
@@ -57,7 +56,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm:
         (s, _) => s,
     };
     let name = format!("__aarch64_cas{n}_{}", suffix(o));
-    let mut e = Emit::new(rw, op, x);
+    let mut e = Emit::new(rw, op);
     let Some(users) = cmpxchg_users(&e, op) else { return false };
     let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
         return false;
@@ -80,7 +79,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm:
 }
 
 /// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
-pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
     let Some((c, n)) = int_bytes(rw, r.val) else { return false };
     let base = match r.bin_op {
         AtomicBinOp::Xchg => "swp",
@@ -91,7 +90,7 @@ pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, x: ISelExp, op: OpId, r: &ll
         _ => return false,
     };
     let name = format!("__aarch64_{base}{n}_{}", suffix(r.ordering));
-    let mut e = Emit::new(rw, op, x);
+    let mut e = Emit::new(rw, op);
     let Some(x) = e.get(r.val) else { return false };
     let arg = match r.bin_op {
         AtomicBinOp::Sub => e.neg(x),

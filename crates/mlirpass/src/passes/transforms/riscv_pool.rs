@@ -27,7 +27,7 @@ const POOL: &str = "__uno_const_pool";
 const AUIPC: u8 = 28;
 
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
-pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8], near_on: bool) -> Result<(), String> {
+pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
@@ -52,9 +52,9 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
     if cands.is_empty() {
         return Ok(());
     }
-    // 试验开关 MLIRUNO_EXP_POOLNEAR：同一块里不远处前面有另一个候选、两者之差放得进 12 位立即数时，不进池，改成
+    // 同一块里不远处前面有另一个候选、两者之差放得进 12 位立即数时，不进池，改成
     // 「前者 + 差」（一条 addi，不读内存）；只算剩下的进池
-    let near = if near_on { near_bases(ssa, &cands) } else { alloc::vec![None; cands.len()] };
+    let near = near_bases(ssa, &cands);
     if near.iter().any(Option::is_some) {
         count.clear();
         for (k, &(_, _, v)) in cands.iter().enumerate() {

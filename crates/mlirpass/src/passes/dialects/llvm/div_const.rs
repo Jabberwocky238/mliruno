@@ -25,14 +25,11 @@ use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
 /// 常量除数的除法改乘法
-pub struct DivByConstant {
-    /// 试验开关 MLIRUNO_EXP_DIVBOUND（见 [`small_magic`]、[`widen_shl_index`]），建 pass 时读一次
-    bound: bool,
-}
+pub struct DivByConstant;
 
 impl Default for DivByConstant {
     fn default() -> Self {
-        Self { bound: std::env::var_os("MLIRUNO_EXP_DIVBOUND").is_some() }
+        Self
     }
 }
 
@@ -446,7 +443,7 @@ impl Pass for DivByConstant {
             return run_each(self, cx, ssa, children, exec);
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
-        // 已经展开掉的 urem / udiv 的结果 → 原来的上界（MLIRUNO_EXP_DIVBOUND）
+        // 已经展开掉的 urem / udiv 的结果 → 原来的上界
         let mut known: alloc::collections::BTreeMap<ValueId, u64> = alloc::collections::BTreeMap::new();
         // 魔数乘数建在函数入口块开头（支配所有用处）；每次现取（入口块的第一个 op 可能就是刚换掉的除法）
         let Some(entry) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied()) else { return Ok(()) };
@@ -495,9 +492,9 @@ impl Pass for DivByConstant {
             if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
                 continue;
             }
-            let bound = if self.bound { upper_bound(ssa, &known, x, 6) } else { None };
+            let bound = upper_bound(ssa, &known, x, 6);
             // 被除数的上界（结果的上界要在改写前记下：展开以后的 sub / lshr 看不出来）
-            let res_bound = if self.bound { upper_bound(ssa, &known, ssa.op(o).result(0), 6) } else { None };
+            let res_bound = upper_bound(ssa, &known, ssa.op(o).result(0), 6);
             if let Some((z, m, t)) = bound.and_then(|bv| small_magic(dv, bv, w)) {
                 let mut b = Build::new(ssa, cx.dialects());
                 let at = At::Before(o);
@@ -599,14 +596,12 @@ impl Pass for DivByConstant {
             ssa.value_mut(r).replace_all_uses(out);
             ssa.op_mut(o).erase();
         }
-        if self.bound {
-            widen_shl_index(ssa, cx, op, &known);
-        }
+        widen_shl_index(ssa, cx, op, &known);
         Ok(())
     }
 }
 
-/// `zext (shl r, k)` → `shl (zext r), k`（MLIRUNO_EXP_DIVBOUND）：r 的上界左移 k 位不溢出（同 LLVM 从 urem 的范围推出 shl nuw，
+/// `zext (shl r, k)` → `shl (zext r), k`：r 的上界左移 k 位不溢出（同 LLVM 从 urem 的范围推出 shl nuw，
 /// 再把 zext 挪进去）。ryu 的数字表下标 `(n % 100) << 1` 再 zext 作 gep 下标：选指令才折得成 `ldrh [x, w, uxtw #1]`。
 /// 这个 pass 之后不再跑 instcombine，展开 urem 丢的范围只能在这里用
 fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &alloc::collections::BTreeMap<ValueId, u64>) {

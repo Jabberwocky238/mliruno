@@ -343,19 +343,38 @@ fn and_branch_on(p: u32, k: i64) -> String {
     )
 }
 
-/// 正例：`and` 后与 0 比相等（只看 Z）：窥孔合成 `ands`，不留 `cmp #0`
+/// 正例：`and` 后与 0 比相等、结果当值用（只看 Z）：窥孔合成 `ands`，不留 `cmp #0`
 #[test]
 fn and_then_cmp_zero_becomes_ands() {
-    let out = select_peephole(&and_branch_on(0, 0));
+    let out = select_peephole(
+        "module {
+  llvm.func @f(%a: i64) -> i1 {
+  %m0 = llvm.mlir.constant(240 : i64) : i64
+  %k = llvm.mlir.constant(0 : i64) : i64
+  %m = llvm.and %a, %m0 : i64
+  %c = \"llvm.icmp\"(%m, %k) <{predicate = 0 : i64}> : (i64, i64) -> i1
+  llvm.return %c : i1
+  }
+}
+",
+    );
     assert!(out.contains("aarch64.ands_imm"), "{out}");
     assert!(!out.contains("aarch64.subs_imm") && !out.contains("aarch64.and_imm"), "{out}");
+}
+
+/// 正例：同样的比较只用来跳转时是 `and` + `cbz` / `cbnz`，不写标志；反例见 [`and_then_cmp_one_not_ands`]（与 1 比要 `cmp`）
+#[test]
+fn and_then_branch_on_zero_uses_cbz() {
+    let out = select_peephole(&and_branch_on(0, 0));
+    assert!(out.contains("aarch64.cb"), "{out}");
+    assert!(!out.contains("aarch64.subs_imm") && !out.contains("aarch64.ands_imm"), "{out}");
 }
 
 /// 反例：与 1 比（不是与 0 比），`and` 与 `cmp` 照旧
 #[test]
 fn and_then_cmp_one_not_ands() {
     let out = select_peephole(&and_branch_on(0, 1));
-    assert!(!out.contains("aarch64.ands_imm"), "{out}");
+    assert!(!out.contains("aarch64.ands_imm") && !out.contains("aarch64.cb"), "{out}");
     assert!(out.contains("aarch64.and_imm"), "{out}");
 }
 
@@ -374,11 +393,11 @@ fn narrow_eq(load: bool) -> String {
     )
 }
 
-/// 正例：`ldrb` 读出的已知零扩展（`known_bits`），直接 32 位比，不先符号扩展
+/// 正例：读出的字节只作相等比较：直接符号扩展读出（`ldrsb`），32 位比，不另作符号扩展；反例见参数那条（没有读，要 `sxtb`）
 #[test]
 fn loaded_byte_compares_without_extend() {
     let out = select(&narrow_eq(true));
-    assert!(out.contains("aarch64.ldrb"), "{out}");
+    assert!(out.contains("aarch64.ldrsb"), "{out}");
     assert!(!out.contains("aarch64.sbfm"), "{out}");
 }
 

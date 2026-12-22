@@ -34,8 +34,6 @@ pub struct IndVarSimplify {
     branches: BranchTable,
     /// 只合并归纳变量（[`IndVarSimplify::merge_only`]）
     merge_only: bool,
-    /// 试验开关 MLIRUNO_EXP_PTRLAG（指针的滞后归纳变量），建 pass 时读一次
-    ptrlag: bool,
 }
 
 impl Default for IndVarSimplify {
@@ -46,7 +44,7 @@ impl Default for IndVarSimplify {
 
 impl IndVarSimplify {
     pub fn new() -> Self {
-        Self { branches: BranchTable::upstream(), merge_only: false, ptrlag: std::env::var_os("MLIRUNO_EXP_PTRLAG").is_some() }
+        Self { branches: BranchTable::upstream(), merge_only: false }
     }
 
     /// 只合并同步步进的归纳变量（不做 LFTR、不按范围折比较）：放在 loop-rotate 之后——旋转给头里算出、体里用到的值
@@ -170,66 +168,63 @@ impl IndVarSimplify {
             }
             // 指针版的滞后形状：a 每圈前进 c 字节，b 回边上传 a + K 字节、进入值 init_b = init_a + (K - c)：b 恒等于 gep a[K - c]
             // （core::slice::sort 的 partition：gap 指针总是落后 lst 一个元素，单独占一个寄存器、回边上还要一次复制）。
-            // 试验中：开关 MLIRUNO_EXP_PTRLAG
-            if self.ptrlag {
-                let is_ptr = |v: ValueId| crate::alias::is_llvm_ptr(ssa.value(v).ty());
-                let pstep: Vec<Option<i64>> = (0..args.len()).map(|j| if is_ptr(args[j]) { ptr_offset(ssa, next[j], args[j]).filter(|&c| c != 0) } else { None }).collect();
-                for i in 0..args.len() {
-                    let Some(c) = pstep[i] else { continue };
-                    for j in 0..args.len() {
-                        if j == i || pstep[j].is_some() || !is_ptr(args[j]) || !ssa.value(args[j]).has_uses() {
-                            continue;
-                        }
-                        let Some(k) = ptr_offset(ssa, next[j], args[i]) else { continue };
-                        let Some(d) = k.checked_sub(c) else { continue };
-                        // 进入值可能是只有一个前驱的块（前置块）的块参数：追到那条边上传进来的值
-                        let resolve = |mut v: ValueId| {
-                            for _ in 0..4 {
-                                let mlirformat::Def::Arg(blk, n) = ssa.value(v).def() else { break };
-                                let [pu] = ssa.block(blk).preds() else { break };
-                                let Some(pb) = ssa.op(pu.op).parent_block() else { break };
-                                let Some((_, _, ins)) = edge_operands(ssa, &self.branches, pb, blk) else { break };
-                                let Some(&w) = ins.get(n as usize) else { break };
-                                v = w;
-                            }
-                            v
-                        };
-                        let (ii, ij) = (resolve(init[i]), resolve(init[j]));
-                        // 两个进入值各自沿常量下标的 gep 追到根，根相同时比偏移（gap = base + 8、lst = base + 16）
-                        let root = |mut v: ValueId| {
-                            let mut off = 0i64;
-                            for _ in 0..8 {
-                                let Some(g) = ssa.value(v).defining::<llvm::GEPOp>() else { break };
-                                let Some(o) = ptr_offset(ssa, v, g.base) else { break };
-                                off = off.wrapping_add(o);
-                                v = g.base;
-                            }
-                            (v, off)
-                        };
-                        let ((ri, oi), (rj, oj)) = (root(ii), root(ij));
-                        let init_ok = ri == rj && oj.wrapping_sub(oi) == d;
-                        if !init_ok || i32::try_from(d).is_err() {
-                            continue;
-                        }
-                        let b = args[j];
-                        let ty = ssa.value(b).ty_id();
-                        let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
-                        let repl = if d == 0 {
-                            args[i]
-                        } else {
-                            let g = llvm::GEPOp {
-                                base: args[i],
-                                dynamic_indices: alloc::vec::Vec::new(),
-                                raw_constant_indices: Attribute::dense_array(32, &[d]),
-                                elem_type: Attribute::Type(mlircontext::Type::int(8)),
-                                res: ty,
-                                ..Default::default()
-                            };
-                            Build::new(ssa, cx.dialects()).value(&g, at)
-                        };
-                        ssa.value_mut(b).replace_all_uses(repl);
-                        return true;
+            let is_ptr = |v: ValueId| crate::alias::is_llvm_ptr(ssa.value(v).ty());
+            let pstep: Vec<Option<i64>> = (0..args.len()).map(|j| if is_ptr(args[j]) { ptr_offset(ssa, next[j], args[j]).filter(|&c| c != 0) } else { None }).collect();
+            for i in 0..args.len() {
+                let Some(c) = pstep[i] else { continue };
+                for j in 0..args.len() {
+                    if j == i || pstep[j].is_some() || !is_ptr(args[j]) || !ssa.value(args[j]).has_uses() {
+                        continue;
                     }
+                    let Some(k) = ptr_offset(ssa, next[j], args[i]) else { continue };
+                    let Some(d) = k.checked_sub(c) else { continue };
+                    // 进入值可能是只有一个前驱的块（前置块）的块参数：追到那条边上传进来的值
+                    let resolve = |mut v: ValueId| {
+                        for _ in 0..4 {
+                            let mlirformat::Def::Arg(blk, n) = ssa.value(v).def() else { break };
+                            let [pu] = ssa.block(blk).preds() else { break };
+                            let Some(pb) = ssa.op(pu.op).parent_block() else { break };
+                            let Some((_, _, ins)) = edge_operands(ssa, &self.branches, pb, blk) else { break };
+                            let Some(&w) = ins.get(n as usize) else { break };
+                            v = w;
+                        }
+                        v
+                    };
+                    let (ii, ij) = (resolve(init[i]), resolve(init[j]));
+                    // 两个进入值各自沿常量下标的 gep 追到根，根相同时比偏移（gap = base + 8、lst = base + 16）
+                    let root = |mut v: ValueId| {
+                        let mut off = 0i64;
+                        for _ in 0..8 {
+                            let Some(g) = ssa.value(v).defining::<llvm::GEPOp>() else { break };
+                            let Some(o) = ptr_offset(ssa, v, g.base) else { break };
+                            off = off.wrapping_add(o);
+                            v = g.base;
+                        }
+                        (v, off)
+                    };
+                    let ((ri, oi), (rj, oj)) = (root(ii), root(ij));
+                    let init_ok = ri == rj && oj.wrapping_sub(oi) == d;
+                    if !init_ok || i32::try_from(d).is_err() {
+                        continue;
+                    }
+                    let b = args[j];
+                    let ty = ssa.value(b).ty_id();
+                    let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
+                    let repl = if d == 0 {
+                        args[i]
+                    } else {
+                        let g = llvm::GEPOp {
+                            base: args[i],
+                            dynamic_indices: alloc::vec::Vec::new(),
+                            raw_constant_indices: Attribute::dense_array(32, &[d]),
+                            elem_type: Attribute::Type(mlircontext::Type::int(8)),
+                            res: ty,
+                            ..Default::default()
+                        };
+                        Build::new(ssa, cx.dialects()).value(&g, at)
+                    };
+                    ssa.value_mut(b).replace_all_uses(repl);
+                    return true;
                 }
             }
             // （下标，宽度，步长）

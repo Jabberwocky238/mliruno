@@ -2,7 +2,6 @@
 //! memcpy 展开：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个从 `n - 宽度` 处读写、与第一个重叠。
 //! 复制全部先读再全部写（重叠的 memmove 也对）。8 字节起的按字宽展开在公共规则里。
 
-use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm;
@@ -31,10 +30,10 @@ fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: &Attribute<'_>) -> Optio
 }
 
 /// 小复制：替换 `op`；不是小常量返回 `false`、不改 IR
-fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: ISelExp, dst: ValueId, src: ValueId, len: ValueId, volatile: &Attribute<'_>) -> bool {
+fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &Attribute<'_>) -> bool {
     let Some((w, offs)) = small(rw, len, volatile) else { return false };
     let Some(k) = A64::narrow_kind(w) else { return false };
-    let mut e = Emit::new(rw, op, x);
+    let mut e = Emit::new(rw, op);
     let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
     let mut words = Vec::with_capacity(offs.len());
     for &o in &offs {
@@ -49,36 +48,30 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: ISelExp, dst: ValueId, src: Valu
     true
 }
 
-struct Memcpy {
-    x: ISelExp,
-}
+struct Memcpy;
 
 impl<'a> Rule<'a> for Memcpy {
     type Root = llvm::MemcpyOp;
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        copy(rw, op, self.x, r.dst, r.src, r.len, &r.is_volatile)
+        copy(rw, op, r.dst, r.src, r.len, &r.is_volatile)
     }
 }
 
-struct Memmove {
-    x: ISelExp,
-}
+struct Memmove;
 
 impl<'a> Rule<'a> for Memmove {
     type Root = llvm::MemmoveOp;
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        copy(rw, op, self.x, r.dst, r.src, r.len, &r.is_volatile)
+        copy(rw, op, r.dst, r.src, r.len, &r.is_volatile)
     }
 }
 
 /// 常量字节的小 memset：窄写只用低 `w` 字节，常量也按 `w` 字节（不出 64 位立即数）
-struct Memset {
-    x: ISelExp,
-}
+struct Memset;
 
 impl<'a> Rule<'a> for Memset {
     type Root = llvm::MemsetOp;
@@ -87,7 +80,7 @@ impl<'a> Rule<'a> for Memset {
     fn rewrite(&self, r: &llvm::MemsetOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((w, offs)) = small(rw, r.len, &r.is_volatile) else { return false };
         let Some(k) = A64::narrow_kind(w) else { return false };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(b) = e.const_int(r.val) else { return false };
         let Some(dst) = e.get(r.dst) else { return false };
         let byte = (b as u64) & 0xff;
@@ -102,6 +95,6 @@ impl<'a> Rule<'a> for Memset {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(Memcpy { x }).add(Memmove { x }).add(Memset { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(Memcpy).add(Memmove).add(Memset);
 }

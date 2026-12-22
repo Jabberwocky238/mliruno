@@ -134,8 +134,6 @@ pub struct Inline {
     /// 被调者 op 数上限（mliruno 扩展，同 LLVM 的内联代价门限）；可丢弃的被调者只剩这一处调用时放宽到 `SINGLE_USE_LIMIT`；`None` 为不限
     callee_limit: Option<usize>,
     table: InlineTable,
-    /// 试验开关 MLIRUNO_EXP_BIGCALLER（见 [`BIG_CALLER`]），建 pass 时读一次
-    big_caller: bool,
     /// 只内联 `alwaysinline` 的被调者（同 LLVM -O0 的 AlwaysInliner）：rustc 后端 `-Copt-level=0` 的短流水线用
     always_only: bool,
     /// 临时诊断（内联代价取证，查完连同代码删）：MLIRUNO_INLINE_STATS 时每个判定往 stderr 打一行
@@ -144,7 +142,7 @@ pub struct Inline {
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), stats: std::env::var_os("MLIRUNO_INLINE_STATS").is_some(), always_only: false }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), stats: std::env::var_os("MLIRUNO_INLINE_STATS").is_some(), always_only: false }
     }
 }
 
@@ -555,7 +553,7 @@ fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         || op.is::<llvm::AddressOfOp>()
 }
 
-/// 验证中（MLIRUNO_EXP_BIGCALLER）：调用者已超过这么多 op 时，带循环的被调者即使只此一处调用也按普通上限判断（不给
+/// 调用者已超过这么多 op 时，带循环的被调者即使只此一处调用也按普通上限判断（不给
 /// `SINGLE_USE_LIMIT` 的放宽）。miniz_oxide inflate：decompress_fast（几百 op、热的解码循环）并进上千 op 的 decompress 状态机，
 /// 循环里的状态（输出位置、输入指针、剩余长度）被挤到栈上、每圈存取七八次；LLVM 留着 decompress_fast 不内联
 const BIG_CALLER: usize = 1000;
@@ -858,7 +856,7 @@ impl Inline {
         // 被调者在互递归的环里（mliruno 扩展，有被调者上限时）：内联一次就把环往外展开一层，下一个调用又是环里的函数，
         // 一直展到调用者增长预算为止（同 LLVM 的内联历史防的情形）。regex_lite 的 Hir：drop_glue<Hir> → Hir::drop →
         // drop_glue<Vec<Hir>> → drop_glue<Hir>，凡是丢一个 Hir 的函数都长到 8–9 万条指令（LLVM 两三千）
-        // 只剩这一处引用的不受这条限制（原试验开关 MLIRUNO_EXP_CYCLIC1，统筹第十三轮与 ODDCPY 一起转默认：json 0.928）（内联不复制代码，展不出指数；递归检查与内联历史照旧，
+        // 只剩这一处引用的不受这条限制（内联不复制代码，展不出指数；递归检查与内联历史照旧，
         // 环至多拆开一处）。serde_json 反序列化 deserialize_any → visit_seq / visit_map → next_element_seed / next_entry_seed →
         // Value::deserialize 成环、各只一处调用，LLVM 全并进 deserialize（73M），我们各自留成函数（合计 202M）
         // 调用点折算后很小（不超过 CYCLIC_SMALL）的照常内联：展一层只多几条，反复展开由内联历史与调用者增长预算兜住（同 LLVM
@@ -896,12 +894,11 @@ impl Inline {
         if !always && self.callee_limit.is_some() && llvm::LLVMFuncOp::cold_of(ssa, target) == Some(true) {
             return false;
         }
-        // 验证中（MLIRUNO_EXP_BIGCALLER）：被调者自己有真调用（调用、长度不是小常量的 memcpy / memmove / memset——选指令后都是
+        // 被调者自己有真调用（调用、长度不是小常量的 memcpy / memmove / memset——选指令后都是
         // 调用）、调用点在调用者的环里、调用者已经很大时不内联：内联后那次调用落进外层环，跨环活着的值只能放被调者保存寄存器，
         // 放不下就整段溢出（miniz_oxide transfer 并进 decompress_fast；LLVM 把 transfer 留成调用）
         // 被调者本身没超过普通上限的（copy_from_slice、Vec::push 这类小函数）照常内联：留成调用只多调用开销
         if !always
-            && self.big_caller
             && self.callee_limit.is_some_and(|l| st.size(ssa, target) > l)
             && has_real_call(ssa, target)
             && st.size(ssa, source) > BIG_CALLER
@@ -922,7 +919,7 @@ impl Inline {
                 || cold_by_weights(ssa, call);
             let cap = if cold {
                 COLD_LIMIT
-            } else if st.uses(ssa, target) == Some(1) && !(self.big_caller && has_loop(ssa, target) && st.size(ssa, source) > BIG_CALLER) {
+            } else if st.uses(ssa, target) == Some(1) && !(has_loop(ssa, target) && st.size(ssa, source) > BIG_CALLER) {
                 SINGLE_USE_LIMIT.max(limit)
             } else if single {
                 limit + limit / 2

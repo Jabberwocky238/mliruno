@@ -26,39 +26,14 @@ use mem::{frame_base_fold, pair_loads, post_index, uniform_entry_args};
 
 /// aarch64 的窥孔优化
 pub struct Aarch64Peephole {
-    exp: Exp,
     /// 常量物化（行为 `Bits` 的常量值）
     table: BitsTable,
     branches: BranchTable,
 }
 
-/// 试验开关（验证中，默认关；SPEC 12.18.1：建 pass 时读一次）
-struct Exp {
-    zrop: bool,
-    subscmp: bool,
-    frameoff: bool,
-    prepair: bool,
-    csetrt: bool,
-    csinc: bool,
-}
-
-impl Exp {
-    fn read() -> Self {
-        let on = |k: &str| std::env::var_os(k).is_some();
-        Self {
-            zrop: on("MLIRUNO_EXP_ZROP"),
-            subscmp: on("MLIRUNO_EXP_SUBSCMP"),
-            frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
-            prepair: on("MLIRUNO_EXP_PREPAIR"),
-            csetrt: on("MLIRUNO_EXP_CSETRT"),
-            csinc: on("MLIRUNO_EXP_CSINC"),
-        }
-    }
-}
-
 impl Aarch64Peephole {
     pub fn new() -> Self {
-        Self { exp: Exp::read(), table: BitsTable::aarch64(), branches: BranchTable::machine() }
+        Self { table: BitsTable::aarch64(), branches: BranchTable::machine() }
     }
 }
 
@@ -84,38 +59,21 @@ impl Pass for Aarch64Peephole {
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             merge_consts(ssa, region, table);
-            // 试验开关（验证中，默认关）
-            if self.exp.zrop {
-                zero_operands(ssa, region);
-            }
+            zero_operands(ssa, region);
             and_into_cmp(ssa, region, cx.dialects());
             sink_sub_into_cmp(ssa, region, cx.dialects());
-            // 试验开关（验证中，默认关）
-            if self.exp.subscmp {
-                sub_with_cmp(ssa, region, cx.dialects());
-            }
+            sub_with_cmp(ssa, region, cx.dialects());
             post_index(ssa, region, cx.dialects());
-            // 试验开关（验证中，默认关）
             // 帧对象上的整块读写（成块存储、16 字节的读）不经选指令的地址折叠：基址折回 sp_in（FRAMEOFF 的一部分）
-            if self.exp.frameoff {
-                uniform_entry_args(ssa, region, branches);
-                frame_base_fold(ssa, region, cx.dialects());
-            }
-            if self.exp.prepair {
-                pair_loads(ssa, region, cx.dialects(), cx.ctx());
-            }
+            uniform_entry_args(ssa, region, branches);
+            frame_base_fold(ssa, region, cx.dialects());
+            pair_loads(ssa, region, cx.dialects(), cx.ctx());
             merge_flags(ssa, region);
             merge_flags_across(ssa, region, cx.dialects(), cx.ctx());
             cset_add_to_cinc(ssa, region, cx.dialects());
             cset_branch(ssa, region, cx.dialects());
-            // 试验开关（验证中，默认关）
-            if self.exp.csetrt {
-                cset_retest(ssa, region, cx.dialects());
-            }
-            // 试验开关（验证中，默认关）
-            if self.exp.csinc {
-                csel_inc_to_csinc(ssa, region, cx.dialects());
-            }
+            cset_retest(ssa, region, cx.dialects());
+            csel_inc_to_csinc(ssa, region, cx.dialects());
         }
         Ok(())
     }

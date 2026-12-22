@@ -66,10 +66,9 @@ enum Base {
     Unknown,
     /// 机器层的帧：进入函数时的 sp（`sp_in`）之下本函数的帧对象
     Frame,
-    /// 由 `llvm.load` 读出来的指针（试验中：开关 MLIRUNO_EXP_LOADPTR，关时算 [`Base::Other`]）
+    /// 由 `llvm.load` 读出来的指针
     Loaded(ValueId),
-    /// 本函数里新分配的对象：`__rust_alloc` / `__rust_alloc_zeroed` / `malloc` / `calloc` 的结果（试验中：开关
-    /// MLIRUNO_EXP_FRESHBASE，关时算 [`Base::Other`]）
+    /// 本函数里新分配的对象：`__rust_alloc` / `__rust_alloc_zeroed` / `malloc` / `calloc` 的结果
     Fresh(ValueId),
     /// 空指针（`llvm.mlir.zero`）：经它访问是未定义行为，与什么都不重叠（开关同 [`Base::Fresh`]）
     Null,
@@ -119,10 +118,7 @@ pub(crate) struct FuncAlias<P = P64> {
     deref: Vec<(ValueId, u64)>,
     /// 逃逸了、但只是传给了直接调用里不被捕获（`llvm.nocapture`）的参数的 `alloca`：只有拿到它的那次调用改得到它
     passed: IdSet<ValueId>,
-    /// 试验开关 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（见 [`Base::Loaded`]、[`Base::Fresh`]），建 pass 时读（[`AliasExp`]）
-    loadptr: bool,
-    fresh: bool,
-    /// 逃逸了的 `alloca` 的捕获点（见 [`FuncAlias::captured_at`]；原试验开关 MLIRUNO_EXP_EARLYESC，统筹第十四轮与 STORESINK 一起转默认）
+    /// 逃逸了的 `alloca` 的捕获点（见 [`FuncAlias::captured_at`]）
     caps: Vec<Captures>,
     /// 建表时函数体的块（捕获点、查询点按所在的函数体块算；不在里面的块当作已捕获）
     body: IdSet<BlockId>,
@@ -137,30 +133,13 @@ struct Captures {
     after: IdSet<BlockId>,
 }
 
-/// 别名层的试验开关（验证中，默认关）：用到 [`FuncAlias`] 的 pass 在建 pass 时 [`AliasExp::read`] 一次，建表时传进来
-#[derive(Clone, Copy, Default)]
-pub(crate) struct AliasExp {
-    loadptr: bool,
-    fresh: bool,
-}
-
-impl AliasExp {
-    /// 读环境变量 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（建 pass 时调一次）
-    pub(crate) fn read() -> Self {
-        let on = |name: &str| std::env::var_os(name).is_some();
-        Self { loadptr: on("MLIRUNO_EXP_LOADPTR"), fresh: on("MLIRUNO_EXP_FRESHBASE") }
-    }
-}
-
 impl<P: PtrWidth> FuncAlias<P> {
     /// 函数 `func` 的第 `region` 个 region（通常是函数体）；指针宽 `P::BITS` 位
-    /// `exp`：试验开关（[`AliasExp`]，建 pass 时读好的）
-    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId, exp: AliasExp) -> Self {
+    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId) -> Self {
         let args: Vec<ValueId> = ssa.region(r).blocks().first().map_or_else(Vec::new, |&b| ssa.block(b).args().to_vec());
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
         let mut deref = Vec::new();
-        let AliasExp { loadptr, fresh } = exp;
         // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
@@ -168,7 +147,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                 let a = ssa.op(o).result(0);
                 if escapes(ssa, a) {
                     escaped.insert(a);
-                    if only_passed(ssa, a, loadptr) {
+                    if only_passed(ssa, a, true) {
                         passed.insert(a);
                     }
                 }
@@ -202,7 +181,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        Self { width: PhantomData, args, noalias, escaped, deref, passed, loadptr, fresh, caps, body }
+        Self { width: PhantomData, args, noalias, escaped, deref, passed, caps, body }
     }
 
     /// 逃逸了的 `alloca` `a` 到 op `at`（执行它之前，含 `at` 本身拿到地址的情形）时可能已经被捕获：`at` 所在的函数体块从某个
@@ -291,11 +270,11 @@ impl<P: PtrWidth> FuncAlias<P> {
             }
         } else if matches!(ssa.value(p).def(), Def::Arg(..)) && self.args.contains(&p) {
             Base::Arg(p)
-        } else if self.loadptr && ssa.value(p).defining::<llvm::LoadOp>().is_some() {
+        } else if ssa.value(p).defining::<llvm::LoadOp>().is_some() {
             Base::Loaded(p)
-        } else if self.fresh && ssa.value(p).defining::<llvm::ZeroOp>().is_some() {
+        } else if ssa.value(p).defining::<llvm::ZeroOp>().is_some() {
             Base::Null
-        } else if self.fresh && ssa.value(p).defining::<llvm::CallOp>().is_some_and(|c| is_allocator(&c.callee)) {
+        } else if ssa.value(p).defining::<llvm::CallOp>().is_some_and(|c| is_allocator(&c.callee)) {
             Base::Fresh(p)
         } else {
             Base::Other(p)

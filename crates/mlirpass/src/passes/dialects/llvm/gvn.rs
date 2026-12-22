@@ -31,7 +31,7 @@ use crate::passes::conversions::{Build, case_values};
 use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{clobbers, reaching, same_gep, AliasExp, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, P64};
+use crate::alias::{clobbers, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -39,18 +39,11 @@ use crate::{BranchTable, Pass, PassCx, PassError};
 pub struct GlobalValueNumbering<P = P64> {
     width: PhantomData<fn() -> P>,
     branches: BranchTable,
-    /// 试验开关 MLIRUNO_EXP_LDSEL（见 [`Func::loads`]），建 pass 时读一次
-    ldsel: bool,
-    /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
-    selprop: bool,
-    /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
-    alias: AliasExp,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
+        Self { width: PhantomData, branches: BranchTable::upstream() }
     }
 }
 
@@ -153,7 +146,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
 
         // 2. 冗余读
-        let mem = FuncAlias::<P>::new(ssa, func, r, self.gvn.alias);
+        let mem = FuncAlias::<P>::new(ssa, func, r);
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
             self.loads(ssa, &mem, blocks[b], &mut known);
@@ -191,7 +184,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             budget -= 1;
         }
 
-        // 4. 存下沉（原试验开关 MLIRUNO_EXP_STORESINK，统筹第十四轮与 EARLYESC 一起转默认：regex −3%）
+        // 4. 存下沉
         {
             let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).map(|o| ssa.op(o).result(0)).collect();
             for a in allocas {
@@ -485,7 +478,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     Some(d) => ssa.op(d).parent_block().is_some_and(|db| chain.iter().any(|&c| blocks[c] == db)),
                     None => chain.iter().any(|&c| ssa.block(blocks[c]).args().contains(&v)),
                 };
-                // 地址翻译（原试验开关 MLIRUNO_EXP_PHITR 转默认）：地址是 gep base[a + c]（base 在链外、a 是 H 的块参数、c 常量）时，
+                // 地址翻译：地址是 gep base[a + c]（base 在链外、a 是 H 的块参数、c 常量）时，
                 // 各前驱里按"a 换成传进来的值"找读过的同址值——循环里读 v[i - 1] 沿回边就是上一圈读过的 v[i]（同 LLVM GVN 的
                 // PHI 翻译；core::slice::sort drift::create_run 找升序段）
                 let mut trans: Option<(ValueId, usize, u64, u64)> = None;
@@ -682,40 +675,38 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         } else {
             return;
         }
-        // 验证中（MLIRUNO_EXP_SELPROP）：已知的 i1 是 `xor x, true` 时 x 也已知；用已知 i1 作条件的 select 在 `to` 支配的地方换成
+        // 已知的 i1 是 `xor x, true` 时 x 也已知；用已知 i1 作条件的 select 在 `to` 支配的地方换成
         // 选中的那一边（同 LLVM GVN propagateEquality + InstCombine 的支配条件 select）。base64 internal_decode：
         // `chunks_exact(32).next()` 的 (ptr, len) 是 `select some, 32, 0`，进了 Some 分支之后切片长度检查 `len >= 16` 仍按 select 算
-        if self.gvn.selprop {
-            let mut i = 0;
-            while i < facts.len() {
-                let (v, k) = facts[i];
-                if let Some(x) = ssa.value(v).defining::<llvm::XOrOp>()
-                    && ssa.value(v).ty().scalar_int_width() == Some(1)
+        let mut i = 0;
+        while i < facts.len() {
+            let (v, k) = facts[i];
+            if let Some(x) = ssa.value(v).defining::<llvm::XOrOp>()
+                && ssa.value(v).ty().scalar_int_width() == Some(1)
+            {
+                let t = |w: ValueId| ssa.const_int(w).and_then(ApInt::as_u64) == Some(1);
+                let other = if t(x.rhs) { Some(x.lhs) } else if t(x.lhs) { Some(x.rhs) } else { None };
+                if let Some(o) = other
+                    && !facts.iter().any(|f| f.0 == o)
                 {
-                    let t = |w: ValueId| ssa.const_int(w).and_then(ApInt::as_u64) == Some(1);
-                    let other = if t(x.rhs) { Some(x.lhs) } else if t(x.lhs) { Some(x.rhs) } else { None };
-                    if let Some(o) = other
-                        && !facts.iter().any(|f| f.0 == o)
-                    {
-                        facts.push((o, k ^ 1));
-                    }
+                    facts.push((o, k ^ 1));
                 }
-                i += 1;
             }
-            let dominated = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
-            for &(v, k) in &facts {
-                if ssa.value(v).ty().scalar_int_width() != Some(1) {
-                    continue;
-                }
-                let sels: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| ssa.op(o).get::<llvm::SelectOp>().is_some_and(|s| s.condition == v)).collect();
-                for so in sels {
-                    let Some(sel) = ssa.op(so).get::<llvm::SelectOp>() else { continue };
-                    let arm = if k & 1 == 1 { sel.true_value } else { sel.false_value };
-                    let r = ssa.op(so).result(0);
-                    let uses: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).filter(|&o| dominated(ssa, o)).collect();
-                    if !uses.is_empty() {
-                        ssa.value_mut(r).replace_uses_if(arm, |u| uses.contains(&u.op));
-                    }
+            i += 1;
+        }
+        let dominated = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
+        for &(v, k) in &facts {
+            if ssa.value(v).ty().scalar_int_width() != Some(1) {
+                continue;
+            }
+            let sels: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| ssa.op(o).get::<llvm::SelectOp>().is_some_and(|s| s.condition == v)).collect();
+            for so in sels {
+                let Some(sel) = ssa.op(so).get::<llvm::SelectOp>() else { continue };
+                let arm = if k & 1 == 1 { sel.true_value } else { sel.false_value };
+                let r = ssa.op(so).result(0);
+                let uses: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).filter(|&o| dominated(ssa, o)).collect();
+                if !uses.is_empty() {
+                    ssa.value_mut(r).replace_uses_if(arm, |u| uses.contains(&u.op));
                 }
             }
         }
@@ -771,13 +762,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 let loc = mem.loc(ssa, &acc);
                 let res = ssa.op(o).result(0);
                 let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty_id() == l.res).map(|k| k.val);
-                // 试验中（开关 MLIRUNO_EXP_LDSEL）：读 select(c, p, q)、p 与 q 处刚读过（中间没有改到它们的写）时，改成在两个读出的值
+                // 读 select(c, p, q)、p 与 q 处刚读过（中间没有改到它们的写）时，改成在两个读出的值
                 // 之间选（同 LLVM InstCombine 两边都已读过的 load(select)）——sort bidirectional_merge 每步读 l、读 r、比较后
                 // 选出指针再读一次，3 次读 → 2 次
                 let hit = hit.or_else(|| {
-                    if !self.gvn.ldsel {
-                        return None;
-                    }
                     let sel = ssa.value(l.addr).defining::<llvm::SelectOp>()?;
                     let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty_id() == l.res).map(|k| k.val);
                     let (a, b) = (val_of(sel.true_value)?, val_of(sel.false_value)?);

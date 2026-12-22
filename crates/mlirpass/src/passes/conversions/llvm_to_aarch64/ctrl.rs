@@ -14,7 +14,6 @@
 //!   变参一律放栈上（每个 8 字节，`i128` 16 字节）；带 `llvm.zeroext` 的窄整数实参 / 返回值由调用方 / 被调方零扩展
 //!   到 32 位（`signext` 的本来就按约定符号扩展了）。`x18` 保留不分配两边都一样（见寄存器分配）。
 
-use crate::behaviors::ISelExp;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -141,14 +140,14 @@ fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
 }
 
 /// llvm.return：返回值拷到 `x0` / `v0`（两个标量的结构体按字段），`ret`（隐式读返回值）
-struct Return<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
+struct Return<A>(core::marker::PhantomData<fn() -> A>);
 
 impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (zext, sext) = ret_ext::<A>(rw, op);
-        let mut e = Emit::new(rw, op, self.1);
+        let mut e = Emit::new(rw, op);
         let mut implicit = Vec::new();
         match r.arg[..] {
             [] => {}
@@ -281,7 +280,7 @@ fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: b
 /// 保证的尾调用（`llvm.call musttail` 与紧跟的 `llvm.return`）：实参就位后直接跳走（`b sym` / `br x16`），两个 op 一起换掉
 /// （同 LLVM 的 `TCRETURN`）。分配器把跳转当返回，在它前面拆栈帧；返回值由被调函数留在寄存器里，这里不碰。
 /// 实参要放到栈上的不做：那块在调用者的帧里，不一定够大。做不到时返回 `false`（选指令报错），不退成普通调用
-fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, '_>, x: ISelExp) -> bool {
+fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
     let Some(ret) = rw.ssa().op(op).next() else { return false };
     let Some(back) = rw.ssa().op(ret).get::<llvm::ReturnOp>() else { return false };
     if r.var_callee_type.is_some() || back.arg != rw.ssa().op(op).results() {
@@ -300,7 +299,7 @@ fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_,
     if conv.assign(&classes).iter().flatten().any(|l| matches!(l, AbiLoc::Stack(_))) {
         return false;
     }
-    let mut e = Emit::new(rw, op, x);
+    let mut e = Emit::new(rw, op);
     let Some(xs) = args.iter().map(|&v| e.parts(v)).collect::<Option<Vec<_>>>() else { return false };
     let target = match name {
         Some(_) => None,
@@ -327,7 +326,7 @@ fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_,
     true
 }
 
-struct Call<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
+struct Call<A>(core::marker::PhantomData<fn() -> A>);
 
 /// 一次调用的样子（`llvm.call` / `llvm.invoke` 共用）
 struct CallShape<A> {
@@ -433,11 +432,11 @@ impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
             return false;
         }
         if r.is_musttail() {
-            return must_tail::<A>(r, op, rw, self.1);
+            return must_tail::<A>(r, op, rw);
         }
         let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
-        let mut e = Emit::new(rw, op, self.1);
+        let mut e = Emit::new(rw, op);
         let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, &shape.conv, &shape.rets()) else { return false };
         shape.replace(e.rw, op, &vals);
         true
@@ -447,7 +446,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
 /// llvm.invoke：`aarch64.invoke`（调用并终结本块：正常返回落到 `normal_dest`，须是下一块，见 `layout_blocks`；
 /// 展开到 `unwind_dest`）；结果在正常去向的开头拷回虚拟寄存器。隐式写总含 x0 / x1：展开到落地块时那里是异常指针 /
 /// 选择子，落地块开头的 `llvm.landingpad` 也在这里转换（见 [`landing_pad`]）
-struct Invoke<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
+struct Invoke<A>(core::marker::PhantomData<fn() -> A>);
 
 impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
     type Root = llvm::InvokeOp;
@@ -472,11 +471,11 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
         let Some(first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
         // 落地块里的 `llvm.landingpad`：前面可能有重算的常量（`llvm-remat-constants` 放在用处所在块的开头），展开器跳到块开头，
         // 它们照样执行；异常指针 / 选择子是 invoke 的隐式写，常量不会占 x0 / x1
-        // 落地块只认"那一条" invoke（共用落地块的试验开关 MLIRUNO_EXP_SHAREDPAD 全 bench 零触发，已删）
+        // 落地块只认"那一条" invoke：前面的 pass 不许让两条 invoke 共用一个落地块
         let Some(lp) = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
         // 落地块的标记要的信息先取好：之后就改 IR 了，失败不能留半截
         let Some(pad) = pad_marker(rw, lp) else { return false };
-        let mut e = Emit::new(rw, op, self.1);
+        let mut e = Emit::new(rw, op);
         let mut classes = Vec::with_capacity(shape.args.len());
         for &v in &shape.args {
             let Some(c) = Class::parts(e.rw.ssa().value(v).ty()) else { return false };
@@ -503,10 +502,10 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
         };
         let call = e.op(&aarch64::Invoke { callee, rn, implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
         let (ptr, sel) = (e.rw.ssa().op(call).result(ptr_at), e.rw.ssa().op(call).result(sel_at));
-        let mut e = Emit::new(e.rw, first, self.1);
+        let mut e = Emit::new(e.rw, first);
         let vals = call_results(&mut e, call, &rets);
         shape.replace(e.rw, op, &vals);
-        landing_pad(e.rw, lp, &pad, ptr, sel, self.1);
+        landing_pad(e.rw, lp, &pad, ptr, sel);
         true
     }
 }
@@ -514,8 +513,8 @@ impl<'a, A: ABI + 'static> Rule<'a> for Invoke<A> {
 /// llvm.landingpad（落地块的第一个 op，`lp`）：`aarch64.landing_pad` 标记落地点，记下函数的 personality 与是否捕获一切
 /// （`catch null`）；异常指针 / 选择子是 invoke 的隐式写 x0 / x1（`ptr` / `sel`），拷回虚拟寄存器。结果的 `extractvalue`
 /// 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
-fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId, x: ISelExp) {
-    let mut e = Emit::new(rw, lp, x);
+fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId) {
+    let mut e = Emit::new(rw, lp);
     e.op(pad);
     let parts = [e.mv_to(ptr, XV), e.mv_to(sel, XV)];
     let res = e.rw.ssa().op(lp).result(0);
@@ -537,9 +536,7 @@ fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<aarch64::LandingPad> {
 
 /// llvm.resume：`bl _Unwind_Resume(异常指针)`，不返回（`brk #1` 结束本块）。异常指针是落地块的第 0 个字段
 /// （落地块的结果，或 `insertvalue` 拼回的结构体）
-struct Resume {
-    x: ISelExp,
-}
+struct Resume;
 
 /// 结构体 `v` 的第 0 个字段（转换后的值）
 fn field0(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
@@ -553,7 +550,7 @@ impl<'a> Rule<'a> for Resume {
     type Root = llvm::ResumeOp;
 
     fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(ptr) = field0(&mut e, r.value) else { return false };
         if emit_call_regs(&mut e, Ok(String::from("_Unwind_Resume")), &[alloc::vec![ptr]], &[alloc::vec![Class::X(64)]], &Conv::<Aapcs64>::default(), &[]).is_none() {
             return false;
@@ -591,7 +588,7 @@ impl<'a> Rule<'a> for Trap {
 }
 
 /// 登记本文件的规则，按调用约定 `A`（见 [`ABI`]）
-pub(super) fn register<A: ABI + 'static>(t: &mut RuleTable, x: ISelExp) {
-    crate::behaviors::register_ctrl(t, super::isel::Aarch64 { x });
-    t.add(Return::<A>(core::marker::PhantomData, x)).add(Call::<A>(core::marker::PhantomData, x)).add(Invoke::<A>(core::marker::PhantomData, x)).add(Resume { x }).add(Unreachable).add(Trap);
+pub(super) fn register<A: ABI + 'static>(t: &mut RuleTable) {
+    crate::behaviors::register_ctrl(t, super::isel::Aarch64);
+    t.add(Return::<A>(core::marker::PhantomData)).add(Call::<A>(core::marker::PhantomData)).add(Invoke::<A>(core::marker::PhantomData)).add(Resume).add(Unreachable).add(Trap);
 }

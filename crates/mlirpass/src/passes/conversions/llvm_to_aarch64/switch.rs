@@ -3,7 +3,7 @@
 //! `switch` 的规则（优先级高于公共规则）照公共下降的次序走：备值（[`switch_prepare`]）→ 区间 / 位测试
 //! （[`switch_clusters`]）→ 稠密时查表 → 否则比较（[`switch_compare`]）。
 
-use crate::behaviors::{jump, switch_clusters, switch_compare, switch_prepare, Case, Dest, ISelExp, Test};
+use crate::behaviors::{jump, switch_clusters, switch_compare, switch_prepare, Case, Dest, Test};
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -93,16 +93,14 @@ fn table(e: &mut Emit<'_, '_, '_>, op: OpId, from: BlockId, v: ValueId, cases: V
 
 
 /// `switch`：同公共下降，只在比较之前多试一次查表
-struct Switch {
-    x: ISelExp,
-}
+struct Switch;
 
 impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let s = match switch_prepare(&mut e, op, r) {
             Ok(s) => s,
             Err(done) => return done,
@@ -118,6 +116,6 @@ impl<'a> Rule<'a> for Switch {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(Switch { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(Switch);
 }

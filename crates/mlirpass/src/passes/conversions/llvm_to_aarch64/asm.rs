@@ -8,7 +8,7 @@
 //! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理；`svc` 的读写也就是约束给的这些。
 //! 不支持：模板读了约束没给的寄存器、引用段外符号、`i128` / 向量以外放不进一个寄存器的操作数。
 
-use crate::behaviors::{AsmTemplate, ISelExp};
+use crate::behaviors::{AsmTemplate};
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
@@ -47,9 +47,7 @@ fn copy_in(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
     }
 }
 
-struct InlineAsm {
-    x: ISelExp,
-}
+struct InlineAsm;
 
 impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
@@ -59,7 +57,7 @@ impl<'a> Rule<'a> for InlineAsm {
         let Some(classes) = r.res.iter().map(|&t| Class::of(rw.ssa().interners().legacy_type(t))).collect::<Option<Vec<_>>>() else { return false };
         // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
         let Ok((code, live_in, written)) = rw.assemble_asm("aarch64", &src) else { return false };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         // 操作数拷进各自的物理寄存器
         let mut given: Vec<((bool, u8), ValueId)> = Vec::with_capacity(ins.len());
         for (&k, &v) in ins.iter().zip(&r.operands) {
@@ -121,6 +119,6 @@ fn fp_size(e: &Emit<'_, '_, '_>, x: ValueId) -> mlirformat::dialects::aarch64::F
     Fpr::try_from(e.rw.ssa().value(x).ty()).map_or(mlirformat::dialects::aarch64::FpSize::D, |f| f.size)
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(InlineAsm { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(InlineAsm);
 }

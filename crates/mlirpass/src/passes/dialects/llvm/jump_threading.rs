@@ -36,15 +36,11 @@ const MAX_THREADS: usize = 64;
 /// llvm-jump-threading
 pub struct JumpThreading {
     branches: BranchTable,
-    /// 试验开关 MLIRUNO_EXP_JTEDGE（前驱可以是 cond_br 的一条边），建 pass 时读一次
-    edge: bool,
-    /// 试验开关 MLIRUNO_EXP_JTLIFE（单块穿透时 B 里可以有 lifetime 标记），建 pass 时读一次
-    life: bool,
 }
 
 impl Default for JumpThreading {
     fn default() -> Self {
-        Self { branches: BranchTable::upstream(), edge: std::env::var_os("MLIRUNO_EXP_JTEDGE").is_some(), life: std::env::var_os("MLIRUNO_EXP_JTLIFE").is_some() }
+        Self { branches: BranchTable::upstream() }
     }
 }
 
@@ -210,10 +206,10 @@ impl JumpThreading {
             // 复制上限只计代入常量后折不成常量的运算（同 LLVM 的代价估计扣掉会折掉的指令），总数另设上限 MAX_DUP_TOTAL——
             // hex decode 里 GenericShunt 的 Option<Result<u8>> 判别值合流块十来条运算，判别值传常量时几乎全部折掉。
             // 两块穿透时 B 里允许读写；单块穿透仍只认纯运算（见下面 eval 前的判断）
-            // 试验中（开关 MLIRUNO_EXP_JTLIFE）：lifetime.start / end 也算（复制到每条路径上各执行一次，语义不变）——hashbrown
+            // lifetime.start / end 也算（复制到每条路径上各执行一次，语义不变）——hashbrown
             // entry() 的 RustcEntry 合流块里有 lifetime.end，判别值是常量却不穿，表的地址经块参数 / ptrtoint 流走，SROA 拆不开
             // HashMap，插入循环每圈从栈上重读表的字段（map 1.22×）
-            let marker = |o: OpId| self.life && (ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>());
+            let marker = |o: OpId| ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>();
             if ops.len() > MAX_DUP_TOTAL || !ops.iter().all(|&o| dupable(ssa, o) || marker(o)) {
                 continue;
             }
@@ -222,17 +218,16 @@ impl JumpThreading {
             if args.is_empty() {
                 continue;
             }
-            // 试验中（开关 MLIRUNO_EXP_JTEDGE）：前驱也可以是 cond_br / switch 的某一条边（逐个槽位穿），条件是 `块参数 == x`、
+            // 前驱也可以是 cond_br / switch 的某一条边（逐个槽位穿），条件是 `块参数 == x`、
             // 这条边传进来的正是 x 时直接定（不要求常量）——inflate::core::decompress 回拷的三路汇合：只有一条边传进来的判别值
             // 等于比较的那个值，走到 memmove，那条路上长度是常量 4
-            let edge_mode = self.edge;
             for &pi in &cfg.preds[bi] {
                 let p = cfg.blocks[pi];
                 let Some(pt) = ssa.block(p).last_op() else { continue };
                 let is_br = ssa.op(pt).is::<llvm::BrOp>();
                 // 边模式只认 cond_br 的边，前驱不能是 B 自己（自环边：复制的块又用 B 里的值，修补不对，libm 寄存器分配
                 // 报 EntryLivein）
-                if !is_br && !(edge_mode && ssa.op(pt).is::<llvm::CondBrOp>() && p != b) {
+                if !is_br && !(ssa.op(pt).is::<llvm::CondBrOp>() && p != b) {
                     continue;
                 }
                 let Some(h) = self.branches.get(ssa.op(pt).data().name()) else { continue };
@@ -243,7 +238,7 @@ impl JumpThreading {
                     continue;
                 }
                 let env: Vec<(ValueId, u64)> = args.iter().zip(&incoming).filter_map(|(&a, &v)| Some((a, ssa.const_u64(v)?))).collect();
-                let idc = if edge_mode { ident_cmp(ssa, cb.condition, &args, &incoming) } else { None };
+                let idc = ident_cmp(ssa, cb.condition, &args, &incoming);
                 if env.is_empty() && idc.is_none() {
                     continue;
                 }

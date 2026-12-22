@@ -73,13 +73,13 @@ impl Pass for LoopRotate {
         for r in ssa.op(op).regions().to_vec() {
             if self.exit_only {
                 exit_uses_via_next(cx, ssa, r);
-                // 下标 → 指针归纳变量（原试验开关 MLIRUNO_EXP_PTRIV 转默认；在向下数之前，之后 i 可能只剩退出判断）
+                // 下标 → 指针归纳变量（在向下数之前，之后 i 可能只剩退出判断）
                 ptr_iv(cx, ssa, r);
                 drop_lockstep(cx, ssa, r);
                 count_down_eq(cx, ssa, r);
-                // 剩余量计数数到 0（原试验开关 MLIRUNO_EXP_LSR 转默认）
+                // 剩余量计数数到 0
                 count_down_rem(cx, ssa, r);
-                // 等号退出改比加过步长的值（原试验开关 MLIRUNO_EXP_CMPNEXT 转默认）
+                // 等号退出改比加过步长的值
                 cmp_via_next(cx, ssa, r);
                 continue;
             }
@@ -175,7 +175,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
     }
 }
 
-/// 等号比较改比加过常量的值（原试验开关 MLIRUNO_EXP_CMPNEXT 转默认）：`q = add p, K` 与 `icmp eq/ne p, C`，p 只给这两处用、q 的块
+/// 等号比较改比加过常量的值：`q = add p, K` 与 `icmp eq/ne p, C`，p 只给这两处用、q 的块
 /// 支配比较的块（同一块时 q 挪到比较之前）时，改成 `icmp eq/ne q, C + K`（模 2ʷ 下等价）。p 在 q 之后就死了，q 与 p 能占同一个寄存器，回边上不再拷贝，
 /// 减 1 与比较合成 subs（同 LLVM LSR 让出口比较用 IV.next）。hashbrown reserve_rehash 的计数器：`sub x5, x3, #1; cmp x3, #1;
 /// b.eq; mov x3, x5` → `subs; b.eq`
@@ -827,7 +827,7 @@ impl LoopRotate {
         if body == exit || cfg.preds[bi] != [l.header] {
             return false;
         }
-        // 出口块只有 H 一个前驱（原试验开关 MLIRUNO_EXP_ROTEXIT 先拆出口边，A/B 无收益已删）
+        // 出口块只有 H 一个前驱（先拆出口边试过，无收益）
         if cfg.preds[xi] != [l.header] {
             return false;
         }

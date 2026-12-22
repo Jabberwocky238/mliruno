@@ -27,8 +27,6 @@ pub struct Aarch64RegAlloc {
     fast: bool,
     unwind: bool,
     x18: bool,
-    /// 试验开关，建 pass 时读一次
-    exp: regalloc::Exp,
 }
 
 impl Default for Aarch64RegAlloc {
@@ -39,7 +37,7 @@ impl Default for Aarch64RegAlloc {
 
 impl Aarch64RegAlloc {
     pub fn new() -> Self {
-        Self { fast: false, unwind: false, x18: false, exp: regalloc::Exp::read() }
+        Self { fast: false, unwind: false, x18: false }
     }
 
     /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
@@ -72,7 +70,7 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
         // 删死写栈槽在这里先跑一次：跨调用的死写（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再跑一次，删它前面几步
         // 新产生的死写。分配器记在函数 op 上的出参区（machine::OUTGOING_ARGS）由 aarch64-post-ra 用完后删
         let roles = roles();

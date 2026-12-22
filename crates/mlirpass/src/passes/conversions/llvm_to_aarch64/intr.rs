@@ -7,7 +7,6 @@
 //! - `llvm.aarch64.neon.{sqdmulh,umaxp,tbl1}.<向量类型>(a, b)`：一条 `sqdmulh` / `umaxp` / `tbl`（排列取结果类型；64 位向量
 //!   放在寄存器低半，用 `.4h` / `.2s` / `.8b` 排列）。
 
-use crate::behaviors::ISelExp;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
@@ -22,16 +21,14 @@ fn fp(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<FloatReg> {
     Class::of(rw.ssa().value(v).ty()).and_then(Class::fp).map(|size| FloatReg { size, num: None })
 }
 
-struct FAbs {
-    x: ISelExp,
-}
+struct FAbs;
 
 impl<'a> Rule<'a> for FAbs {
     type Root = llvm::FAbsOp;
 
     fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.in_) else { return false };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.v(&aarch64::Fabs { rn: x, rd, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
@@ -61,12 +58,10 @@ pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool
     ssa.op(u.op).is::<llvm::BitcastOp>() && (ssa.const_int(l).is_some() || ssa.const_int(r).is_some())
 }
 
-/// （原试验开关 MLIRUNO_EXP_FABSBITS 转默认）浮点数按位清 / 翻符号位：`bitcast (and (bitcast x), 0x7fff…)` → `fabs`，
+/// 浮点数按位清 / 翻符号位：`bitcast (and (bitcast x), 0x7fff…)` → `fabs`，
 /// `bitcast (xor (bitcast x), 0x8000…)` → `fneg`（同 LLVM instcombine；libm atan 的 `f64::from_bits(x.to_bits() & (u64::MAX / 2))`，
 /// 原来 `fmov x, d; and; fmov d, x` 三条）。中间的整数值只给这里用时才换
-struct FAbsBits {
-    x: ISelExp,
-}
+struct FAbsBits;
 
 impl<'a> Rule<'a> for FAbsBits {
     type Root = llvm::BitcastOp;
@@ -109,7 +104,7 @@ impl<'a> Rule<'a> for FAbsBits {
             return false;
         }
         let x0 = b.arg;
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(x) = e.get(x0) else { return false };
         let rd = FloatReg { size, num: None };
         let out = if abs { e.v(&aarch64::Fabs { rn: x, rd, ..Default::default() }) } else { e.v(&aarch64::Fneg { rn: x, rd, ..Default::default() }) };
@@ -118,16 +113,14 @@ impl<'a> Rule<'a> for FAbsBits {
     }
 }
 
-struct MaxNum {
-    x: ISelExp,
-}
+struct MaxNum;
 
 impl<'a> Rule<'a> for MaxNum {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.a) else { return false };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
         let v = e.v(&aarch64::Fmaxnm { rn: x, rm: y, rd, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
@@ -135,16 +128,14 @@ impl<'a> Rule<'a> for MaxNum {
     }
 }
 
-struct MinNum {
-    x: ISelExp,
-}
+struct MinNum;
 
 impl<'a> Rule<'a> for MinNum {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.a) else { return false };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
         let v = e.v(&aarch64::Fminnm { rn: x, rm: y, rd, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
@@ -152,9 +143,7 @@ impl<'a> Rule<'a> for MinNum {
     }
 }
 
-struct Pmull64 {
-    x: ISelExp,
-}
+struct Pmull64;
 
 impl<'a> Rule<'a> for Pmull64 {
     type Root = llvm::CallIntrinsicOp;
@@ -164,7 +153,7 @@ impl<'a> Rule<'a> for Pmull64 {
             return false;
         }
         let d = Fpr { size: FpSize::D, num: None };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
         let a = e.v(&aarch64::FmovToFp { rn: a, rd: d, wide: true });
         let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true });
@@ -183,9 +172,7 @@ impl<'a> Rule<'a> for Pmull64 {
 }
 
 /// `llvm.call_intrinsic "llvm.aarch64.fjcvtzs"(f64) -> i32`；`"llvm.aarch64.neon.uaddlv.i32.v{8,16}i8"(向量) -> i32`
-struct Unary {
-    x: ISelExp,
-}
+struct Unary;
 
 impl<'a> Rule<'a> for Unary {
     type Root = llvm::CallIntrinsicOp;
@@ -194,7 +181,7 @@ impl<'a> Rule<'a> for Unary {
         let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
         let &[a] = r.args.as_slice() else { return false };
         let name = alloc::string::String::from(&**lit);
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let rd = aarch64::Gpr { wide: false, num: None };
         let v = match name.as_str() {
             "llvm.aarch64.fjcvtzs" => {
@@ -215,9 +202,7 @@ impl<'a> Rule<'a> for Unary {
 
 /// `llvm.call_intrinsic "llvm.aarch64.crc32{,c}{b,h,w,x}"(crc: i32, 数据) -> i32`：一条 `crc32*`，虚拟寄存器（同 LLVM）。
 /// 结果写 W（高 32 位为 0），按约定补符号扩展；只被只看低位的使用者用到（下一次 `crc32*` 的 crc 等）时不补
-struct Crc32 {
-    x: ISelExp,
-}
+struct Crc32;
 
 impl<'a> Rule<'a> for Crc32 {
     type Root = llvm::CallIntrinsicOp;
@@ -230,7 +215,7 @@ impl<'a> Rule<'a> for Crc32 {
         }
         let insn = alloc::string::String::from(insn);
         let rd = aarch64::Gpr { wide: false, num: None };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let (Some(rn), Some(rm)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
         let v = match insn.as_str() {
             "crc32b" => e.v(&aarch64::Crc32b { rn, rm, rd, ..Default::default() }),
@@ -251,9 +236,7 @@ impl<'a> Rule<'a> for Crc32 {
 /// `llvm.call_intrinsic "llvm.aarch64.neon.<名>.<向量类型>"(a, b)` 直接对到一条向量指令（同 LLVM；rustc 后端的 stdarch
 /// 内建按 `link_name` 交下来，不逐道展开）：`sqdmulh`（`h` / `s` 道）、`umaxp`（无 `d` 道）、`tbl1`（表 `16b`，下标与结果
 /// `16b` / `8b`）。排列取结果类型：128 位为 `Q`，64 位向量放在寄存器低半
-struct NeonBinary {
-    x: ISelExp,
-}
+struct NeonBinary;
 
 impl<'a> Rule<'a> for NeonBinary {
     type Root = llvm::CallIntrinsicOp;
@@ -282,7 +265,7 @@ impl<'a> Rule<'a> for NeonBinary {
         if !ok {
             return false;
         }
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let (Some(rn), Some(rm)) = (e.get(a), e.get(b)) else { return false };
         let v = match name.as_str() {
             "sqdmulh" => e.v(&aarch64::SqdmulhV { rn, rm, rd, ..Default::default() }),
@@ -295,9 +278,7 @@ impl<'a> Rule<'a> for NeonBinary {
 }
 
 /// `ctpop`（2..=64 位）：零扩展后 `cnt` + `addv`（[`Emit::popcount`]）；公共规则用 SWAR 展开
-struct CtPop {
-    x: ISelExp,
-}
+struct CtPop;
 
 impl<'a> Rule<'a> for CtPop {
     type Root = llvm::CtPopOp;
@@ -305,7 +286,7 @@ impl<'a> Rule<'a> for CtPop {
 
     fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(w) = <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(rw.ssa().value(r.in_).ty()).filter(|&w| w > 1) else { return false };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.zext(x, w);
         let n = e.popcount(v);
@@ -314,8 +295,8 @@ impl<'a> Rule<'a> for CtPop {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(FAbs { x }).add(FAbsBits { x }).add(MaxNum { x }).add(MinNum { x });
-    t.add(Pmull64 { x }).add(Crc32 { x }).add(Unary { x }).add(NeonBinary { x });
-    t.add(CtPop { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(FAbs).add(FAbsBits).add(MaxNum).add(MinNum);
+    t.add(Pmull64).add(Crc32).add(Unary).add(NeonBinary);
+    t.add(CtPop);
 }

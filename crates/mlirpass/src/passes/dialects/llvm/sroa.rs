@@ -38,22 +38,12 @@ const MAX_ROUNDS: usize = 8;
 /// 栈上聚合的标量替换；指针宽度是类型参数（[`P64`] / [`P32`]）
 pub struct ScalarReplacementOfAggregates<P = P64> {
     width: PhantomData<fn() -> P>,
-    /// 试验开关 MLIRUNO_EXP_SROA8：只被复制碰到的段按 8 字节切成 i64（曾有的按 16 字节切成 i128 的 SROA16 已删：i128 片要靠
-    /// 寄存器对搬，m1 里让 json 慢了 13%）
-    sroa8: bool,
-    /// 试验开关 MLIRUNO_EXP_PRESPLIT64：[`presplit`] 也拆 64 位的读写对（见那里）
-    presplit64: bool,
-    /// 试验开关 MLIRUNO_EXP_SROAPTR：指针与同宽整数混着读写的分区定成指针类型（见 [`Self::partition`]）
-    sroaptr: bool,
 }
 
 impl<P> Default for ScalarReplacementOfAggregates<P> {
     fn default() -> Self {
         Self {
             width: PhantomData,
-            sroa8: std::env::var_os("MLIRUNO_EXP_SROA8").is_some(),
-            presplit64: std::env::var_os("MLIRUNO_EXP_PRESPLIT64").is_some(),
-            sroaptr: std::env::var_os("MLIRUNO_EXP_SROAPTR").is_some(),
         }
     }
 }
@@ -76,7 +66,7 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
             retype_copies::<P>(ssa, op);
-            presplit(cx, ssa, op, if self.presplit64 { 64 } else { 128 });
+            presplit(cx, ssa, op, 64);
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
             let mut changed = false;
             for a in allocas {
@@ -199,7 +189,7 @@ impl VectorUses {
 /// 拆成窄的读写（否则整块读写跨过几个分区，槽就拆不开）。两边都是 alloca 用 `memcpy`；另一边是别处的内存（hex 的
 /// GenericShunt 把 Option<Result<u8, FromHexError>> 整块写进 `*residual`）用 `memmove`，不需要证两边不重叠
 ///
-/// `min`：拆的最小位宽（128；开关 MLIRUNO_EXP_PRESPLIT64 时 64）。sha1_smol 的 u32x4 按调用约定以两个 i64 传，内联后
+/// `min`：拆的最小位宽。sha1_smol 的 u32x4 按调用约定以两个 i64 传，内联后
 /// `store (load i64 %arg0), %slot` 一次写两个字，0..8 并成一个分区、整个槽按 i64 加宽，每轮多出取高半 / extr
 fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
@@ -532,7 +522,6 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
         let mut parts = Vec::new();
         let mut at = 0u64;
-        let sroa8 = self.sroa8;
         let push_runs = |from: u64, to: u64, parts: &mut Vec<Part>| {
             let mut i = from;
             while i < to {
@@ -545,12 +534,12 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     i += 1;
                 }
                 let len = i - s;
-                // 验证中（MLIRUNO_EXP_SROA8）：只被复制碰到的一段按 8 字节切成 i64、之后 mem2reg 进寄存器（同 LLVM SROA 把只被整块
+                // 只被复制碰到的一段按 8 字节切成 i64、之后 mem2reg 进寄存器（同 LLVM SROA 把只被整块
                 // 复制的临时槽拆成寄存器值）：json BTreeMap::insert 的 32 字节 Value 在五六个栈槽之间倒手（曾试过按 16 字节切成
                 // i128 的 SROA16，memcpy 41 → 15 条，但 i128 靠寄存器对搬，时间反而慢 13%，已删）
                 // 只切 24 / 32 字节的段（String、serde_json::Value）：16 字节的（xxh3 按 u128 / 向量读写的）拆成两个 i64、
                 // 64 / 128 字节的累加数组切开都整片溢出（a82 / a83：xxh3 各函数 +450..+900 条）
-                if sroa8 && matches!(len, 24 | 32) {
+                if matches!(len, 24 | 32) {
                     let mut c = s;
                     while c < i {
                         parts.push(Part { start: c, end: c + 8, ty: None, ptr: None, align: 1 });
@@ -620,11 +609,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     None => true,
                 };
                 (len == 8 && tys.iter().all(short)).then(|| Type::int(64))
-            } else if self.sroaptr
-                && let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(t), Some(Kind::Ptr)))
+            } else if let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(t), Some(Kind::Ptr)))
                 && tys.iter().all(|t| matches!(kind::<P>(t), Some(Kind::Ptr)) || matches!(kind::<P>(t), Some(Kind::Int(w)) if u64::from(w) == len * 8))
             {
-                // 试验开关 MLIRUNO_EXP_SROAPTR：指针与同宽整数混着读写（枚举两个变体共用一个槽：RustcEntry 的 Occupied 放
+                // 指针与同宽整数混着读写（枚举两个变体共用一个槽：RustcEntry 的 Occupied 放
                 // &mut RawTable、Vacant 放 hash）时分区定成指针，整数读写那边经 inttoptr / ptrtoint（convert）。原来定成整数，
                 // 放指针的那条路要 ptrtoint 栈上 HashMap 的地址，逃逸分析一律当捕获，读出来的指针（ctrl 数组）就证不出指不到
                 // 这个 HashMap，kern::map 主环每圈重读 ctrl / bucket_mask（同 LLVM：它的 SROA 在这种情形下也保留指针）
@@ -1069,22 +1057,7 @@ mod tests {
     use crate::{Mem2Reg, PassManager};
 
     fn run(src: &str) -> String {
-        let mut ds = Dialects::new();
-        ds.add(dialect!(Builtin));
-        ds.add(dialect!(Llvm));
-        let mut ctx = Context::new();
-        ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new()
-            .add(ScalarReplacementOfAggregates::<crate::alias::P64>::new())
-            .add(Mem2Reg::new())
-            .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
-            .unwrap();
-        ds.print(&ctx, &ssa, false, &crate::test_exec())
-    }
-
-    /// 同 [`run`]，SROA 用给定的开关
-    fn run_with(src: &str, pass: ScalarReplacementOfAggregates<crate::alias::P64>) -> String {
+        let pass = ScalarReplacementOfAggregates::<crate::alias::P64>::new();
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
@@ -1095,12 +1068,8 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
-    fn sroaptr() -> ScalarReplacementOfAggregates<crate::alias::P64> {
-        ScalarReplacementOfAggregates { sroaptr: true, ..ScalarReplacementOfAggregates::new() }
-    }
-
-    /// SROAPTR：枚举两个变体共用一个 8 字节槽，一条路放指针、一条路放 i64（RustcEntry 的 Occupied / Vacant）。关着时分区定成
-    /// i64、放指针那条路 ptrtoint 指针本身（逃逸分析当捕获）；开着时分区定成指针，整数那条路 inttoptr，指针不再被转成整数。两种都提升
+    /// 枚举两个变体共用一个 8 字节槽，一条路放指针、一条路放 i64（RustcEntry 的 Occupied / Vacant）：分区定成指针，整数那条路
+    /// inttoptr，指针不被转成整数（逃逸分析会当捕获）
     #[test]
     fn ptr_and_int_share_slot() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %h: i64, %c: i1) -> i64 {
@@ -1118,15 +1087,13 @@ mod tests {
   llvm.return %x : i64
 }
 "#;
-        let off = run(src);
-        assert!(!off.contains("llvm.alloca") && off.contains("llvm.ptrtoint %arg0"), "{off}");
-        let on = run_with(src, sroaptr());
+        let on = run(src);
         assert!(!on.contains("llvm.alloca") && !on.contains("llvm.ptrtoint %arg0") && on.contains("llvm.inttoptr"), "{on}");
     }
 
-    /// SROAPTR 开着时短向量与 i64 混着的槽照旧定成 i64、向量经 bitcast（不受指针那条规则影响），指针与短向量混着的槽也照旧提升
+    /// 短向量与 i64 混着的槽照旧定成 i64、向量经 bitcast（不受指针那条规则影响），指针与短向量混着的槽也照旧提升
     #[test]
-    fn sroaptr_keeps_vector_mixes() {
+    fn ptr_int_partition_keeps_vector_mixes() {
         let vec_i64 = r#"llvm.func @f(%v: vector<2xi32>) -> i64 {
   %n = llvm.mlir.constant(8 : i64) : i64
   %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
@@ -1135,7 +1102,7 @@ mod tests {
   llvm.return %x : i64
 }
 "#;
-        let got = run_with(vec_i64, sroaptr());
+        let got = run(vec_i64);
         assert!(got.contains("llvm.bitcast") && !got.contains("llvm.alloca"), "{got}");
         let ptr_vec = r#"llvm.func @f(%p: !llvm.ptr, %v: vector<2xi32>, %c: i1) -> vector<2xi32> {
   %n = llvm.mlir.constant(8 : i64) : i64
@@ -1152,9 +1119,8 @@ mod tests {
   llvm.return %x : vector<2xi32>
 }
 "#;
-        for got in [run(ptr_vec), run_with(ptr_vec, sroaptr())] {
-            assert!(!got.contains("llvm.alloca"), "{got}");
-        }
+        let got = run(ptr_vec);
+        assert!(!got.contains("llvm.alloca"), "{got}");
     }
 
     /// lifetime 标记不挡拆分：能拆的槽连标记一起拆掉、提升；地址被调用拿走、拆不动的槽保留标记给栈着色

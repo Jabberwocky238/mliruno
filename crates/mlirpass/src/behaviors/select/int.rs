@@ -250,14 +250,13 @@ pub(crate) fn cmp_int<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
             return Some(f);
         }
     }
-    // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
-    let ldrs = e.exp().ldrs;
-    let a = if ax && w < 32 && !(ldrs && e.known_bits(a).sign_extended(w)) { e.sext(a, w) } else { a };
+    // 已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
+    let a = if ax && w < 32 && !(e.known_bits(a).sign_extended(w)) { e.sext(a, w) } else { a };
     let b = match e.const_int(rhs).filter(|&k| E::imm_cmp(k)) {
         Some(k) => Ok(k),
         None => {
             let b = e.get(rhs)?;
-            Err(if ax && w < 32 && !(ldrs && e.known_bits(b).sign_extended(w)) { e.sext(b, w) } else { b })
+            Err(if ax && w < 32 && !(e.known_bits(b).sign_extended(w)) { e.sext(b, w) } else { b })
         }
     };
     let flags = match (ax, b) {
@@ -314,13 +313,13 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
         }
         let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
         let imm = e.const_int(rhs);
-        // 试验开关（验证中，默认关，MLIRUNO_EXP_BOOLIMM）：i1 的与 / 或 / 异或常量（取反 `xor c, true`）用立即数形式
+        // i1 的与 / 或 / 异或常量（取反 `xor c, true`）用立即数形式
         // （寄存器里的 i1 是 0 / 1，常量按 `& 1` 取），不先把常量 `mov` 进寄存器（regex search 的 `mov #1; eor x, x, x10`）
         let logic = {
             let o = e.rw().ssa().op(op);
             o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>()
         };
-        let bimm = if w == 1 && e.exp().boolimm && logic { imm.map(|c| c & 1).filter(|&c| c != 0) } else { None };
+        let bimm = if w == 1 && logic { imm.map(|c| c & 1).filter(|&c| c != 0) } else { None };
         let r = if let Some(c) = bimm
             && let Some(r) = O::imm(e, a, c, w, loose)
         {
@@ -450,7 +449,7 @@ pub(crate) fn icmp<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
     // 窄整数的无符号比较，左边是零扩展的值减常量 `c`（`(b - c) <u k`，`b` 是 `ldrb` 读的字节），
     // 右边常量 `k <= 2^w - c` 时按 32 位直接比，不先 `sxtb`（`b >= c` 时两边是同一个数；`b < c` 时 32 位的差回绕得很大、
     // `w` 位的差 >= 2^w - c >= k，都不成立；同 LLVM 的 hex 解码 `sub w, w, #0x41; cmp w, #6`）
-    // json 解析数字的 `(c - '0') <u 10`（deserialize 的 sxtb 6.74M 大半在这）；原试验开关 MLIRUNO_EXP_ZXSUB 转默认
+    // json 解析数字的 `(c - '0') <u 10`（deserialize 的 sxtb 6.74M 大半在这）
     if matches!(pred, P::Ult | P::Uge)
         && w < 32
         && E::HighBits::anyext(w)
@@ -542,7 +541,7 @@ fn fused_into_select<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && (!same_block || ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())).then_some(u.op)
 }
 
-/// （原试验开关 MLIRUNO_EXP_FSELFUSE 转默认）整数比较只被同一块里的一个浮点 select 当条件用一次：留给 select
+/// 整数比较只被同一块里的一个浮点 select 当条件用一次：留给 select
 /// （[`fselect`](super::float::fselect) 在跟前重发比较、`fcsel` 读标志）。原来只认整数 / 指针结果的 select
 /// （[`fused_into_select`]），浮点的只在比较有两个以上使用者时（[`flag_users`]）才合成，单用的先 `cset` 再
 /// `cmp`（libm log1p 的 `cmp; cset; cmp; fcsel` → `cmp; fcsel`，同 LLVM）
@@ -1121,7 +1120,7 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
         wide::add_sub(e, op, a, b, true)
     }
     /// 右边是只被这次减法用的乘法：合成乘减（同 LLVM 的 `msub`）。
-    /// 试验开关（验证中，默认关，MLIRUNO_EXP_NEGZR）：`0 - y`（全宽）直接 `neg`（`sub` 的 Rn 用零寄存器，y 的移位照样并进去），
+    /// `0 - y`（全宽）直接 `neg`（`sub` 的 Rn 用零寄存器，y 的移位照样并进去），
     /// 不先 `mov #0`（hashbrown reserve_rehash 每元素两处 `mov x7, #0; sub x8, x7, x15, lsl #4`）
     fn fuse<'s, E: ISel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
     where
@@ -1130,7 +1129,6 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
         if E::FEATURES.zero_reg_sub
             && w == E::XLEN
             && e.const_int(self.lhs) == Some(0)
-            && e.exp().negzr
             // 右边是乘法时留给下面的乘减合成（`0 - a * b` → `mneg`，乘法跟着这条一起选，单独取它的值会落空）
             && e.rw().ssa().value(self.rhs).defining::<llvm::MulOp>().is_none()
             && let Some(y) = e.get(self.rhs)

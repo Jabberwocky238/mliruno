@@ -19,20 +19,11 @@ use super::machine::{self, Roles};
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 寄存器分配之后的机器层整理
-pub struct Aarch64PostRa {
-    fl: Flags,
-}
-
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_QPOST
-#[derive(Clone, Copy)]
-struct Flags {
-    qpost: bool,
-}
+pub struct Aarch64PostRa;
 
 impl Default for Aarch64PostRa {
     fn default() -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self
     }
 }
 
@@ -73,13 +64,13 @@ impl Pass for Aarch64PostRa {
                 unoalloc::RegClass::Float => (8..=15).contains(&n),
                 _ => false,
             });
-            // 删死的写栈槽（原试验开关 MLIRUNO_EXP_DEADSLOT 转默认）：b1ab5f460 读回可重算值改为就地重算后，那次溢出存栈
+            // 删死的写栈槽：b1ab5f460 读回可重算值改为就地重算后，那次溢出存栈
             // 再没人读；其它原因的死存（槽复用后值在寄存器里用完）一并删
             machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
             machine::drop_outgoing_args(ssa, region);
         }
         pair_ldst(ssa, cx.dialects(), op);
-        post_index(self.fl, ssa, cx.dialects(), op);
+        post_index(ssa, cx.dialects(), op);
         epilogue_post(ssa, cx.dialects(), op);
         prologue_pre(ssa, cx.dialects(), op);
         Ok(())
@@ -99,7 +90,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
             }
         }
     }
-    // 两个数据寄存器都是 64 位：8（32 位的 ldp w 试过，MLIRUNO_EXP_LDPW，统筹 A/B 叠在 NOROR 上无收益，已删）
+    // 两个数据寄存器都是 64 位：8（32 位的 ldp w 试过，统筹 A/B 叠在 NOROR 上无收益，已删）
     let width = |a: &DataReg, b: &DataReg| match (a, b) {
         (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
         _ => None,
@@ -329,7 +320,7 @@ fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpI
     }
 }
 
-fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
     use aarch64::{Ldr, LdpQ};
     type QOff = mlirformat::PairOff<16>;
     /// 合成后变址的取数：`ldr`，或配好的 `ldp q`
@@ -349,9 +340,8 @@ fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, 
         }
     }
     let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
-    // 试验开关（验证中，默认关）：中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
+    // 中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
     // 它们改读回写后的基址、偏移减 `k`（同 LLVM 的 `ldp q, q, [x, #-32]` 配后变址）
-    let mids_ok = fl.qpost;
     let load = |ssa: &SsaCfg<'_>, o: OpId| -> Option<Load> {
         if let Some(l) = ssa.op(o).get::<Ldr>() {
             return Some(Load::One(l));
@@ -385,7 +375,7 @@ fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, 
                     continue;
                 }
                 let mid = load(ssa, x).is_some_and(|m| base_of(&m) == rn && !matches!(&m, Load::One(l) if !matches!(l.offset, Lo12::Imm(_))));
-                if mids_ok && mid {
+                if mid {
                     mids.push(x);
                     continue;
                 }

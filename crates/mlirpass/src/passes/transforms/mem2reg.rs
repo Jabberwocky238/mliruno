@@ -28,13 +28,11 @@ use crate::{BranchTable, Pass, PassCx, PassError, PromoteTable};
 pub struct Mem2Reg {
     promote: PromoteTable,
     branch: BranchTable,
-    /// 试验开关 MLIRUNO_EXP_COLDESC（见 [`cold_escape`]），建 pass 时读一次
-    coldesc: bool,
 }
 
 impl Default for Mem2Reg {
     fn default() -> Self {
-        Self { promote: PromoteTable::upstream(), branch: BranchTable::upstream(), coldesc: std::env::var_os("MLIRUNO_EXP_COLDESC").is_some() }
+        Self { promote: PromoteTable::upstream(), branch: BranchTable::upstream() }
     }
 }
 
@@ -183,7 +181,7 @@ struct Plan {
     escapes: Vec<OpId>,
 }
 
-/// 地址逃逸的用法 `o`（llvm.store 把槽的地址当值写走、或把它当调用的实参）只在冷路径上（试验中：开关 MLIRUNO_EXP_COLDESC）：
+/// 地址逃逸的用法 `o`（llvm.store 把槽的地址当值写走、或把它当调用的实参）只在冷路径上：
 /// 从 `o` 所在的块起能走到的每个块都不离开函数（终结符没有后继的必须是 llvm.unreachable，没有 return / resume / invoke），
 /// 这些块里（含 `o` 所在的块）也没有槽的别的读写——逃逸之后不会再回到读写这个槽的地方，提升之后在逃逸前补写一次当前值即可
 /// （Rust 越界 / 断言失败时格式化报错信息，把局部变量的地址放进 fmt::Arguments；epsilon_closure 的状态号、sparse set 的 len）
@@ -327,7 +325,7 @@ impl Mem2Reg {
         // 读写所在的 region；可删用法与别名在哪里都行
         let mut discard = Vec::new();
         let mut escapes = Vec::new();
-        let coldesc = self.coldesc && ssa.op(alloc).is::<mlirformat::dialects::llvm::AllocaOp>();
+        let coldesc = ssa.op(alloc).is::<mlirformat::dialects::llvm::AllocaOp>();
         let (mut store_regions, mut use_regions) = (Vec::new(), Vec::new());
         for u in ssa.value(slot).uses() {
             let Some(acc) = self.promote.access(ssa, u.op, slot) else {

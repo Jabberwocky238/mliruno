@@ -10,7 +10,6 @@
 //!   （`add` 没别的使用者时随后被删掉）。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
-use crate::behaviors::ISelExp;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
@@ -51,15 +50,14 @@ fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
     }
 }
 
-/// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去。试验开关 `MLIRUNO_EXP_FRAMEOFF`（验证中，
-/// 默认关）：再往里折一层（帧对象 `sub v, sp_in, #off` 上的字段 `add v, #k`：合起来 `[sp_in, #k - off]`，同 LLVM 的
+/// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去。
+/// 再往里折一层（帧对象 `sub v, sp_in, #off` 上的字段 `add v, #k`：合起来 `[sp_in, #k - off]`，同 LLVM 的
 /// frame index + 常量偏移；按 SSA 值推，不按分配后的寄存器）。合起来放不下就只折外层。只折到 `sp`（帧对象）：别的基址上
 /// 折两层会让外层地址与里层基址同时活着（regex PikeVM::search 的 `self + 0x18` 还要当实参传，读却改成以 `self` 为基址，
 /// 寄存器不够就溢出到栈上，+16 ldr / +8 str）
 fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
     let Some((b, k)) = plus_imm(e, v) else { return (v, Lo12::Imm(0)) };
-    if e.x.frameoff
-        && let Some((b2, k2)) = plus_imm(e, b)
+    if let Some((b2, k2)) = plus_imm(e, b)
         && aarch64::Gpr::try_from(e.rw.ssa().value(b2).ty()).is_ok_and(|g| g.num == Some(31))
         && let Some(t) = k.checked_add(k2)
         && encodable(t, size)
@@ -172,11 +170,11 @@ const fn bytes(c: Class) -> Option<i64> {
 }
 
 /// `op` 的结果有使用者、且都是 `sext`
-pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
+pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
     let uses = ssa.value(ssa.op(op).result(0)).uses();
-    // 试验开关（验证中，默认关）：相等 / 有符号比较也要符号扩展过的两边（窄整数比较先 `sxth`，见 `cmp_int`）：取数直接符号
+    // 相等 / 有符号比较也要符号扩展过的两边（窄整数比较先 `sxth`，见 `cmp_int`）：取数直接符号
     // 扩展，比较就不用再扩展（deflate compress_inner 的 `ldrh; sxth; cmp`）
     let res = ssa.op(op).result(0);
     // 相等比较的另一边已知零扩展（窄整数取数、`zext`，或已转换成 `ldrb` / `ldrh` / `ldr w` / `ubfm` / `and #mask` 的值）时
@@ -201,8 +199,7 @@ pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
     };
     let signed_use = |o: OpId| {
         ssa.op(o).is::<llvm::SExtOp>()
-            || ldrs
-                && ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|c| match c.predicate {
+            || ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|c| match c.predicate {
                     P::Slt | P::Sle | P::Sgt | P::Sge => true,
                     P::Eq | P::Ne => !other_zero(&c),
                     _ => false,
@@ -213,9 +210,7 @@ pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
 
 /// `llvm.intr.threadlocal.address(addressof @x)`：TLS 的 Local Exec 模型（可执行文件里定义的线程局部量）：
 /// `mrs xd, TPIDR_EL0; add xd, xd, :tprel_hi12:x, lsl #12; add xd, xd, :tprel_lo12_nc:x`
-struct ThreadlocalAddress {
-    x: ISelExp,
-}
+struct ThreadlocalAddress;
 
 /// `TPIDR_EL0` 的系统寄存器编号（op0:op1:CRn:CRm:op2 = 3:3:13:0:2）
 const TPIDR_EL0: u16 = 0xDE82;
@@ -229,7 +224,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
         let Attribute::SymbolRef(path) = &a.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let sym = aarch64::Symbol { name: alloc::string::String::from(&**name), addend: 0 };
-        let mut e = Emit::new(rw, op, self.x);
+        let mut e = Emit::new(rw, op);
         let tp = e.v(&aarch64::Mrs { rd: XV, sysreg: TPIDR_EL0, ..Default::default() });
         let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true });
         let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false });
@@ -344,15 +339,15 @@ pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, loa
     }
 }
 
-pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
-    t.add(ThreadlocalAddress { x });
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(ThreadlocalAddress);
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，
 /// 按对齐向下排），结果是 `sub rd, sp_in, #偏移`（大偏移先减多再加回，第一条的偏移即最深处）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成帧指针。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, x: ISelExp) {
+pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -361,7 +356,7 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, x: ISelExp) {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
         let Some(t) = Ty::of(elem) else { continue };
-        let mut e = Emit::new(rw, op, x);
+        let mut e = Emit::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {

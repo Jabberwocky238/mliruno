@@ -29,7 +29,7 @@ use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use unoalloc::RegClass;
 
-use crate::alias::{AliasExp, AliasResult, FuncAlias, MemEffects, MemLoc, P64};
+use crate::alias::{AliasResult, FuncAlias, MemEffects, MemLoc, P64};
 use super::machine::Roles;
 use crate::PassCx;
 
@@ -92,10 +92,6 @@ pub(super) struct Model {
     width: u32,
     /// 每类寄存器（整数、浮点）活跃的虚拟寄存器到多少时先顾寄存器压力
     pressure: [usize; 2],
-    /// 试验开关 MLIRUNO_EXP_LDCLUSTER（见 [`schedule`]）：建模型（即建 pass）时读一次
-    cluster: bool,
-    /// 别名层的试验开关（[`AliasExp`]），建模型时读一次
-    alias: AliasExp,
     /// 乱序执行的核（x86）：延迟由硬件藏，可排时机也不看延迟，只做 biasPhysReg、超压减压、
     /// CopyConstrain 与源次序（同 LLVM：调度模型有 MicroOpBufferSize 的乱序核，GenericScheduler 基本不按延迟重排）
     out_of_order: bool,
@@ -103,7 +99,7 @@ pub(super) struct Model {
 
 impl Model {
     pub(super) fn new(width: u32, pressure: [usize; 2]) -> Self {
-        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read(), out_of_order: false }
+        Self { table: Table::new(), width, pressure, out_of_order: false }
     }
 
     /// 标成乱序执行的核（见 [`Model::out_of_order`] 字段）
@@ -191,18 +187,17 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 
 /// 调度 `root` 里每个 `func.func` 的每个块
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
-    let cluster = t.model().cluster;
     let branches = crate::BranchTable::machine();
     let roles = t.copy_roles();
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let through = live_through(ssa, t, region);
-        let fa = FuncAlias::<P64>::new(ssa, f, region, t.model().alias);
+        let fa = FuncAlias::<P64>::new(ssa, f, region);
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, cluster, &loop_carried(ssa, &branches, b), &roles)?;
+            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, &loop_carried(ssa, &branches, b), &roles)?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
@@ -264,7 +259,7 @@ fn loop_carried(ssa: &SsaCfg<'_>, branches: &crate::BranchTable, b: BlockId) -> 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], cluster: bool, carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -420,9 +415,9 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         d
     };
 
-    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDCLUSTER）：上一条排的是读时，就绪的读里有同基址、偏移紧挨着的先排
+    // 上一条排的是读时，就绪的读里有同基址、偏移紧挨着的先排
     // （同 LLVM MachineScheduler 的读聚拢，好让分配后配成 ldp）
-    let near: Vec<Option<(u64, [MemLoc; 3])>> = if cluster {
+    let near: Vec<Option<(u64, [MemLoc; 3])>> = {
         (0..n)
             .map(|i| {
                 let acc = mem.get(i)?.as_ref()?;
@@ -440,8 +435,6 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
                 Some((*sz, [at(0), at(-k), at(k)]))
             })
             .collect()
-    } else {
-        Vec::new()
     };
 
     // 自底向上的表调度（同 LLVM GenericScheduler 的自底向上那一半）：按拍从块末往上排，每拍至多 width 条；一个 op 的后继
@@ -506,24 +499,20 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             in_cycle = 0;
             continue;
         }
-        let partner = if cluster {
+        let partner = {
             last_load.and_then(|l| near[l].as_ref()).and_then(|(sz, [_, before, after])| {
                 now.iter().copied().find(|&i| excess(i) <= 0 && near[i].as_ref().is_some_and(|(s2, [here, ..])| s2 == sz && (here.same(before) || here.same(after))))
             })
-        } else {
-            None
         };
         let pick = partner.unwrap_or_else(|| {
             *now.iter()
                 .max_by_key(|&&i| (bias[i], if any_over { -excess(i) } else { 0 }, i))
                 .expect("非空")
         });
-        if cluster {
-            if near[pick].is_some() {
-                last_load = Some(pick);
-            } else if mem.get(pick).is_none_or(|m| m.as_ref().is_none_or(|a| !a.is_empty())) {
-                last_load = None;
-            }
+        if near[pick].is_some() {
+            last_load = Some(pick);
+        } else if mem.get(pick).is_none_or(|m| m.as_ref().is_none_or(|a| !a.is_empty())) {
+            last_load = None;
         }
         let d = delta(&live, pick);
         for c in 0..2 {

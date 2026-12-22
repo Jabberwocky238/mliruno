@@ -125,13 +125,8 @@ struct FnB<'s, 'tcx, 'u> {
     caller_location: Option<ValueId>,
     /// 本函数是外部调用约定（同 `FnCx::self_foreign`）
     foreign: bool,
-    /// 试验开关（同 function.rs 里读环境变量的两处）
-    indnoalias: bool,
-    move_arg: bool,
     /// 正在建 `become` 的调用：`call` 建成保证的尾调用、直接返回它的结果，建完清掉（内建函数就地展开的不清）
     tail: bool,
-    /// 试验开关 MLIRUNO_EXP_PTRATTR（见 [`FnB::pointee_attrs`]）
-    ptr_attr: bool,
     /// 入口块（alloca 与形参落地）
     entry: BlockId,
     /// MIR 基本块对应的块
@@ -143,10 +138,8 @@ struct FnB<'s, 'tcx, 'u> {
 }
 
 /// 翻译一个函数，建在 `part`（从模块派生的一部分）里；有不支持的构造时报 [`Unsupported`]（带当时的源码位置）。
-/// `indnoalias` / `move_arg` / `ptr_attr`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG /
-/// MLIRUNO_EXP_PTRATTR（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, ptr_attr: bool) -> Result<Built<'s>, Unsupported> {
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
@@ -166,10 +159,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
         si: mir::SourceInfo::outermost(mir.span),
         caller_location: None,
         foreign,
-        indnoalias,
-        move_arg,
         tail: false,
-        ptr_attr,
         entry: BlockId::default(),
         blocks: Vec::new(),
         cur: BlockId::default(),
@@ -537,7 +527,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Some(d)
     }
 
-    /// 试验开关 MLIRUNO_EXP_PTRATTR：形参类型不是引用、布局却是单个安全指针时（只抓一个引用的闭包、包着引用的新类型、Box），
+    /// 形参类型不是引用、布局却是单个安全指针时（只抓一个引用的闭包、包着引用的新类型、Box），
     /// 照 rustc 的 adjust_for_rust_scalar 从 `pointee_info_at(偏移 0)` 给属性：冻结的共享引用 noalias + readonly，Unpin 的可变引用
     /// 与 Unpin、全局分配器的 Box noalias；nonnull / noundef / align；两种引用另给 dereferenceable（Box 可能在调用中途释放，不给）。
     /// 原来只有形参类型本身是引用（[`Self::ref_attrs`]）才给：hashbrown reserve_rehash 的 hasher 闭包只抓 &RandomState、按值传成
@@ -611,7 +601,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             match self.repr(l) {
                 Repr::Zst => {}
                 Repr::Scalar(s) => {
-                    let d = self.ref_attrs(self.local_ty(local), true).or_else(|| if self.ptr_attr { self.pointee_attrs(l) } else { None });
+                    let d = self.ref_attrs(self.local_ty(local), true).or_else(|| self.pointee_attrs(l));
                     any_attrs |= d.is_some();
                     params.push((self.imm_ty(s)?, d));
                 }
@@ -623,8 +613,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 Repr::Mem if self.foreign && self.c_vec(l) => params.push((self.c_vec_ty(l)?, None)),
                 Repr::Mem => {
-                    // MLIRUNO_EXP_INDNOALIAS：按内存传的形参标 noalias（同 function.rs）
-                    let d = (self.indnoalias && l.size.bytes() > 0).then(|| {
+                    // 按内存传的形参标 noalias（同 function.rs）
+                    let d = (l.size.bytes() > 0).then(|| {
                         let flag = |name: &'static str| NamedAttr { name: Str::from(name), value: None };
                         vec![
                             flag("llvm.noalias"),
@@ -1911,7 +1901,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         // rust-call：最后一个实参是元组，拆成各字段分别传（同 function.rs）
         let rust_call = matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && fty.fn_sig(tcx).abi() == rustc_abi::ExternAbi::RustCall;
         let mut items = Vec::with_capacity(args.len());
-        // MLIRUNO_EXP_MOVEARG：Move 的整个本地变量（不是目标本身）直接传地址（同 function.rs）
+        // Move 的整个本地变量（不是目标本身）直接传地址（同 function.rs）
         let mut direct: Vec<bool> = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let l = self.layout(self.operand_ty(&a.node));
@@ -1924,7 +1914,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 direct.extend(parts.iter().map(|_| false));
                 items.extend(parts);
             } else {
-                direct.push(self.move_arg && matches!(&a.node, Operand::Move(p) if p.as_local().is_some_and(|x| x != dest.local)));
+                direct.push(matches!(&a.node, Operand::Move(p) if p.as_local().is_some_and(|x| x != dest.local)));
                 items.push((v, l));
             }
         }
@@ -2715,7 +2705,7 @@ or rax, rdx"), ty: None },
                 let (a, b) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
-                // umaxp 交成内建、选指令出一条 umaxp（8a69afb67；原试验开关 MLIRUNO_EXP_NEONINTR，统筹第十五轮核过转默认）；
+                // umaxp 交成内建、选指令出一条 umaxp（8a69afb67）；
                 // smaxp / uminp / sminp 选指令不认，照旧展开
                 if name.starts_with("aarch64.neon.umaxp.") {
                     self.neon_call(&name, n, t, a, b, daddr);
@@ -2736,7 +2726,7 @@ or rax, rdx"), ty: None },
                 }
                 Ok(())
             }
-            // sqdmulh / tbl1：交成内建，选指令各出一条（原试验开关 MLIRUNO_EXP_NEONINTR，统筹第十五轮核过转默认：zmij 的定点乘
+            // sqdmulh / tbl1：交成内建，选指令各出一条（zmij 的定点乘
             // 原来逐道 sext / mul / ashr / 饱和 / trunc 展开）
             "aarch64.neon" if name.starts_with("aarch64.neon.sqdmulh.") => {
                 let (n, s, daddr) = simd_dest(self)?;

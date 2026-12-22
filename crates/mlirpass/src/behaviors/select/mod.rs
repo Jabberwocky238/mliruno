@@ -54,46 +54,6 @@ pub(crate) trait Select<'a> {
 }
 
 /// 把源 op `O` 的 [`Select`] 登成目标 `T` 的一条规则
-/// 选指令的试验开关（MLIRUNO_EXP_*，验证中，默认都关）：建 pass 时读一次（[`ISelExp::read`]），存进目标值与发射器，
-/// 选指令时不再逐 op 读环境变量。都是 aarch64 的试验：riscv / x86 用 [`ISel::exp`] 的缺省（全关）
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ISelExp {
-    pub(crate) brbit: bool,
-    pub(crate) cbz: bool,
-    pub(crate) tbzbit: bool,
-    pub(crate) swzx: bool,
-    pub(crate) swbit: bool,
-    pub(crate) sw3way: bool,
-    pub(crate) ldrs: bool,
-    pub(crate) boolimm: bool,
-    pub(crate) negzr: bool,
-    pub(crate) rorblk: bool,
-    pub(crate) argimm: bool,
-    pub(crate) selconst: bool,
-    pub(crate) frameoff: bool,
-}
-
-impl ISelExp {
-    pub(crate) fn read() -> Self {
-        let on = |n: &str| std::env::var_os(n).is_some();
-        Self {
-            brbit: on("MLIRUNO_EXP_BRBIT"),
-            cbz: on("MLIRUNO_EXP_CBZ"),
-            tbzbit: on("MLIRUNO_EXP_TBZBIT"),
-            swzx: on("MLIRUNO_EXP_SWZX"),
-            swbit: on("MLIRUNO_EXP_SWBIT"),
-            sw3way: on("MLIRUNO_EXP_SW3WAY"),
-            ldrs: on("MLIRUNO_EXP_LDRS"),
-            boolimm: on("MLIRUNO_EXP_BOOLIMM"),
-            negzr: on("MLIRUNO_EXP_NEGZR"),
-            rorblk: on("MLIRUNO_EXP_RORBLK"),
-            argimm: on("MLIRUNO_EXP_ARGIMM"),
-            selconst: on("MLIRUNO_EXP_SELCONST"),
-            frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
-        }
-    }
-}
-
 /// 整数原语的形式（选指令各目标共用的类型标记）：[`Full`]（目标的自然宽度）或 [`Word`]（32 位视图：aarch64 的 W 寄存器，
 /// RV64 的 `*w`，结果符号扩展），由 [`ISel::w32`] 借出。目标自己的差异（结果寄存器、零寄存器等）挂在目标的 trait 上
 pub(crate) trait IntForm {
@@ -302,10 +262,6 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     /// 相等 / 不等 / 无符号小于 的条件码
     const EQ: u8;
     const NE: u8;
-    /// 试验开关（[`ISelExp`]）
-    fn exp(&self) -> ISelExp {
-        ISelExp::default()
-    }
     const LO: u8;
 
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;

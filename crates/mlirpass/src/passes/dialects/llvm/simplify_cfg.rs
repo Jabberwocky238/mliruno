@@ -24,31 +24,24 @@ use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
-    let devirt = std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some();
-    t.add(Br { devirt }).add(SinkCommonTail);
-    let on = |n: &str| std::env::var_os(n).is_some();
-    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") });
-    t.add(Switch { devirt });
+    t.add(Br).add(SinkCommonTail);
+    t.add(CondBr);
+    t.add(Switch);
     t.add(EdgeSelect);
-    t.add(ThreeWaySwitch { on: on("MLIRUNO_EXP_CMP3") });
+    t.add(ThreeWaySwitch);
 }
 
-/// 验证中（MLIRUNO_EXP_CMP3）：按三路比较 `v = zext(x > y) - zext(x < y)`（rustc 后端的 `Ord::cmp`，有符号或无符号）分支的
+/// 按三路比较 `v = zext(x > y) - zext(x < y)`（rustc 后端的 `Ord::cmp`，有符号或无符号）分支的
 /// `llvm.switch`，三个结果（-1 / 0 / 1，没有分支的走默认）里有两个去同一块时，改成一次比较跳走单独的那个、另两个跳同一块，
 /// 实参不同的位置用另一次比较的 select 选（同 LLVM 对 scmp / ucmp 的 switch：不物化 Ordering）。serde_json BTreeMap insert
 /// 的键比较：memcmp 之后 `cset gt; cset lt; sub; sxtb` 再 `cmn #1; b.eq` / `cmp #0; b.eq`
-struct ThreeWaySwitch {
-    on: bool,
-}
+struct ThreeWaySwitch;
 
 impl<'a> Rule<'a> for ThreeWaySwitch {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         use llvm::ICmpPredicate as P;
-        if !self.on {
-            return false;
-        }
         let ssa = rw.ssa();
         let Some(sub) = ssa.value(r.value).defining::<llvm::SubOp>() else { return false };
         let zarg = |x: ValueId| ssa.value(x).defining::<llvm::ZExtOp>().and_then(|z| ssa.value(z.arg).defining::<llvm::ICmpOp>());
@@ -185,12 +178,12 @@ fn is_unreachable(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
 }
 
 /// 各后继里统一的块参数换成传入的值
-fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId, devirt: bool) -> bool {
+fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let mut changed = false;
     // 大 switch 的许多分支去同一块，看一次就够
     let mut seen = HashSet::new();
     for s in rw.ssa().op(op).successors().to_vec().into_iter().filter(|&s| seen.insert(s)) {
-        changed |= uniform_block_args(rw, s, devirt);
+        changed |= uniform_block_args(rw, s, true);
     }
     changed
 }
@@ -650,7 +643,7 @@ const COMMON_DEST_OPS: usize = 4;
 /// 块参数，里面只有几个纯运算和 `cond_br c2, Y, F`（或 `F, Y`），两条到 F 的边实参相同：T 的运算挪进本块，跳转成
 /// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
 /// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
-fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, cdargs: bool) -> bool {
+fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
     let ssa = rw.ssa();
     let Some(home) = ssa.op(op).parent_block() else { return false };
     let cheap = |o: OpId| {
@@ -674,10 +667,10 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, 
         } else {
             (r.false_dest, &r.false_dest_operands, r.true_dest, &r.true_dest_operands)
         };
-        // 试验开关（验证中，默认关）：T 只有本块一个前驱时可以带块参数——参数就是这条边传来的值，合并时直接代入
+        // T 只有本块一个前驱时可以带块参数——参数就是这条边传来的值，合并时直接代入
         // （fastrand u32(1..1000) 的 `lo < 999` → `lo < 562` 两层分支，内层块带着循环状态的参数）
         let has_args = !t_ops.is_empty() || !ssa.block(t).args().is_empty();
-        if t == home || t == f || ssa.block(t).preds().len() != 1 || (has_args && !(cdargs && t_ops.len() == ssa.block(t).args().len())) {
+        if t == home || t == f || ssa.block(t).preds().len() != 1 || (has_args && !(t_ops.len() == ssa.block(t).args().len())) {
             continue;
         }
         // T 的块参数 → 本块传来的值
@@ -841,10 +834,7 @@ const MAX_WALK: usize = 256;
 
 // ---- llvm.br ----
 
-struct Br {
-    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 cf::uniform_block_args），建表时读一次
-    devirt: bool,
-}
+struct Br;
 
 /// 前驱尾部相同的 op 下沉到公共后继（LLVM SimplifyCFG SinkCommonCodeFromPredecessors 的最小版）：几个前驱都以
 /// `X; br ^B(同样的实参)` 结尾、X 完全相同（同名、同属性、同操作数，没有 region，结果不用）时只留一份——全部前驱都是这样时
@@ -963,18 +953,13 @@ impl<'a> Rule<'a> for Br {
         if let Some((dest, ops)) = thread_switch(ssa, succ, &r.dest_operands) {
             return replace_with_br(rw, op, dest, ops);
         }
-        uniform_block_args(rw, succ, self.devirt)
+        uniform_block_args(rw, succ, true)
     }
 }
 
 // ---- llvm.cond_br ----
 
-struct CondBr {
-    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 cf::uniform_block_args），建表时读一次
-    devirt: bool,
-    /// 试验开关 MLIRUNO_EXP_CDARGS（见 [`fold_to_common_dest`]），登记规则时读一次
-    cdargs: bool,
-}
+struct CondBr;
 
 impl<'a> Rule<'a> for CondBr {
     type Root = llvm::CondBrOp;
@@ -1083,13 +1068,13 @@ impl<'a> Rule<'a> for CondBr {
         if fold_arms(rw, op, r) {
             return true;
         }
-        if fold_to_common_dest(rw, op, r, self.cdargs) {
+        if fold_to_common_dest(rw, op, r) {
             return true;
         }
         if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
             return true;
         }
-        uniform_successors(rw, op, self.devirt)
+        uniform_successors(rw, op)
     }
 }
 
@@ -1354,10 +1339,7 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
     true
 }
 
-struct Switch {
-    /// 试验开关 MLIRUNO_EXP_DEVIRT（见 cf::uniform_block_args），建表时读一次
-    devirt: bool,
-}
+struct Switch;
 
 impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
@@ -1478,7 +1460,7 @@ impl<'a> Rule<'a> for Switch {
         if forward_tag_args(rw, op, r) {
             return true;
         }
-        uniform_successors(rw, op, self.devirt)
+        uniform_successors(rw, op)
     }
 }
 

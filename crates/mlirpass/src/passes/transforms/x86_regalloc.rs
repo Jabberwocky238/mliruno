@@ -26,8 +26,6 @@ use crate::{Pass, PassCx, PassError};
 pub struct X86RegAlloc {
     fast: bool,
     unwind: bool,
-    /// 试验开关，建 pass 时读一次
-    exp: regalloc::Exp,
 }
 
 impl Default for X86RegAlloc {
@@ -38,7 +36,7 @@ impl Default for X86RegAlloc {
 
 impl X86RegAlloc {
     pub fn new() -> Self {
-        Self { fast: false, unwind: false, exp: regalloc::Exp::read() }
+        Self { fast: false, unwind: false }
     }
 
     /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
@@ -66,7 +64,7 @@ impl Pass for X86RegAlloc {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let isa = X86 { unwind: self.unwind, ..X86::new() };
-        regalloc::run(ssa, cx.dialects(), op, &isa, self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &isa, self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
         post_ra(ssa, cx, op, isa.roles());
         Ok(())
     }
