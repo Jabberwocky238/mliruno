@@ -22,8 +22,7 @@
   - `mlirtarget`
   - `moremath`
   - `unoalloc`（寄存器分配器，fork 自 regalloc2 0.15.2；只给 mlirpass 用，不经 `mliruno` 导出）
-- `exts/` 放**不算 mliruno 成员 crate** 的外部扩展，各自独立 workspace：`exts/rustc_codegen_mliruno`（rustc 后端，见第 10 节）、
-  `exts/riscvc`（git submodule，已归档、不再兼容，只留作对拍用例的来源）。
+- `exts/` 放**不算 mliruno 成员 crate** 的外部扩展，各自独立 workspace：`exts/rustc_codegen_mliruno`（rustc 后端，见第 10 节）。
 
 ## 2. 与 MLIR / LLVM 的关系
 
@@ -269,8 +268,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
   共用（`llvm_to_riscv` 里与源方言无关的函数带调用约定 `Conv`），两条入口只是根 op 不同，值的约定、调用约定、比较合进跳转一致。
   两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）放一对寄存器（除法、与浮点互转走 libgcc）；调用约定按 psABI：参数放不下上栈、
   寄存器对可跨 a7 与栈、变参的对从偶数寄存器起；放不进返回寄存器的聚合结果降级成隐藏的第一个参数；变参被调方把剩下的参数寄存器
-  存到帧顶，`va_list` 是指针。与 riscvc 的对拍：`scripts/riscv32/parity.py`（uno-opt + uno-ld vs llc + ld.lld，
-  qemu 里比 main 的返回值）；2026-12-11 四种 ABI 配置都是 175/178，余下 f128 与宽于 2×XLEN 的整数（`_BitInt`）不做。
+  存到帧顶，`va_list` 是指针。f128 与宽于 2×XLEN 的整数（`_BitInt`）不做。
   f16 / bf16 的位放通用寄存器（符号扩展的 `i16`），硬浮点调用约定下 NaN-box 进浮点寄存器传；聚合按叶子拆开读写、传参、返回；
   比字窄的原子与 `cmpxchg` 用 LR/SC 循环。`-march` 没有的浮点（没有 F 的 `f32`、没有 D 的 `f64`）走软件浮点（`LlvmToRiscv::fpu`，
   同 LLVM 的 softening：值换成同宽整数，运算调 compiler-rt / libm，符号位运算直接做）。
@@ -928,7 +926,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 - **build、test、bench、unotest、采样只由统筹跑**，其他会话只 `cargo check`；rustc 后端是独立 workspace，改它的人要自己在那里 check。
   写好直接提交报号，编不过由统筹发回主人修。测试命令由 `~/.claude/hooks/no-test.sh` 拦截。
 - 回归项：四个成员 crate 的单测（`--no-fail-fast`）、unotest 全量、21 个 crate 的测试、算子集逐函数反汇编对拍、
-  `exts/rustc_codegen_mliruno/tests/run-{riscv,aarch64,x86}.sh` 与 `probe/`、`scripts/link-check.sh`、`scripts/link-cmp.py`、`scripts/riscv32/parity.py`、`scripts/mc/compare.py`。
+  `exts/rustc_codegen_mliruno/tests/run-{riscv,aarch64,x86}.sh` 与 `probe/`、`scripts/link-check.sh`、`scripts/link-cmp.py`、`scripts/mc/compare.py`。
 - unotest 用例随改动同时写：行为变化配 `test/pass/<pass>/` 一对用例，新校验配 `verify/` 下至少一个报错用例。上游同名 pass 的期望取自上游 mlir-opt，
   mliruno 专有 pass 手写，不许用自己编的 uno-opt 生成。
 - 现状（2026-12-15）：21 个 crate 与基准提交 5e703634b 一致；hashbrown、libm 的测试中止（rc=134）、sha1_smol 因 openssl 构建脚本编不过，三个都是旧问题，未解决。
