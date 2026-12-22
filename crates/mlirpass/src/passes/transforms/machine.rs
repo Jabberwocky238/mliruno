@@ -846,6 +846,50 @@ pub(super) fn redundant_slot_loads(
     }
 }
 
+/// 活跃的字节段（基址，起，止），按起点排好，没有一段包住另一段：同一基址上止点因此也递增，查、加、作废都二分。
+/// 被包住的段不用记：它与一次写是否重叠由包住它的段答，那一段作废时它也作废。
+/// 溢出槽上千的函数里每条访存都要查一次，逐段扫是平方级的
+#[derive(Clone, Default, PartialEq)]
+struct LiveBytes(Vec<(ValueId, i64, i64)>);
+
+impl LiveBytes {
+    /// 整个落在 `k` 里的那些段
+    fn within(&self, k: (ValueId, i64, i64)) -> core::ops::Range<usize> {
+        let from = self.0.partition_point(|x| (x.0, x.1) < (k.0, k.1));
+        let to = self.0.partition_point(|x| (x.0, x.2) <= (k.0, k.2));
+        from..to.max(from)
+    }
+
+    fn add(&mut self, k: (ValueId, i64, i64)) {
+        // 起点不晚于 `k` 的段里止点最远的是最后一段
+        let before = self.0.partition_point(|x| (x.0, x.1) <= (k.0, k.1));
+        if before.checked_sub(1).is_some_and(|i| self.0[i].0 == k.0 && k.2 <= self.0[i].2) {
+            return;
+        }
+        let within = self.within(k);
+        self.0.splice(within, [k]);
+    }
+
+    fn overlaps(&self, k: (ValueId, i64, i64)) -> bool {
+        // 止点过了 `k` 起点的第一段
+        let i = self.0.partition_point(|x| (x.0, x.2) <= (k.0, k.1));
+        self.0.get(i).is_some_and(|x| x.0 == k.0 && x.1 < k.2)
+    }
+
+    fn kill(&mut self, k: (ValueId, i64, i64)) {
+        let within = self.within(k);
+        self.0.drain(within);
+    }
+}
+
+impl FromIterator<(ValueId, i64, i64)> for LiveBytes {
+    fn from_iter<T: IntoIterator<Item = (ValueId, i64, i64)>>(segments: T) -> Self {
+        let mut live = Self::default();
+        segments.into_iter().for_each(|k| live.add(k));
+        live
+    }
+}
+
 /// 分配后删掉死的写栈槽：写进槽的值在任何路径上都不会再被读
 /// （下一次读之前槽已被整个改写，或走到返回）。寄存器分配复用溢出槽时，一个值溢出进去、却在寄存器里用完了，
 /// 这条写就白做了（sha512 的展开轮里 253 条写溢出槽有 130 条这样）。
@@ -869,7 +913,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         v
     };
     // 活跃的字节段（基址，起，止）；`None` 为一切都活跃
-    type Live = Option<Vec<(ValueId, i64, i64)>>;
+    type Live = Option<LiveBytes>;
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
@@ -902,7 +946,6 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             _ => None,
         }
     };
-    let overlaps = |x: &(ValueId, i64, i64), y: &(ValueId, i64, i64)| x.0 == y.0 && x.1 < y.2 && y.1 < x.2;
     // 一个块从出口走到入口；`dead` 收集死写
     let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut live: Live, dead: &mut Vec<OpId>| -> Live {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -913,7 +956,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                 // 不必再看 leaks
                 live = match (live, outgoing, bases.first()) {
                     (Some(mut l), Some(_), Some(&sp)) => {
-                        l.extend(call_reads(sp));
+                        call_reads(sp).into_iter().for_each(|k| l.add(k));
                         Some(l)
                     }
                     _ => None,
@@ -929,18 +972,18 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             match slot_of(ssa, o) {
                 Some((k, true)) => {
                     if let Some(l) = live.as_mut() {
-                        l.push(k);
+                        l.add(k);
                     }
                 }
                 Some((k, false)) => match live.as_mut() {
                     None => {}
                     Some(l) => {
-                        if !l.iter().any(|x| overlaps(x, &k)) {
+                        if !l.overlaps(k) {
                             dead.push(o);
                             continue;
                         }
                         // 整个落在这次写里的活跃段作废（部分重叠的保守留着）
-                        l.retain(|x| !(x.0 == k.0 && k.1 <= x.1 && x.2 <= k.2));
+                        l.kill(k);
                     }
                 },
                 None => match dialects.mem_access(ctx, ssa, o) {
@@ -961,7 +1004,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                                     if leaks {
                                         live = match (live.take(), outgoing, bases.first()) {
                                             (Some(mut l), Some(_), Some(&sp)) => {
-                                                l.extend(call_reads(sp));
+                                                call_reads(sp).into_iter().for_each(|k| l.add(k));
                                                 Some(l)
                                             }
                                             _ => None,
@@ -970,13 +1013,13 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                                 }
                                 (Some(_), Some((p, off)), AccessSize::Fixed(Some(n))) if !a.ordered => {
                                     if let Some(l) = live.as_mut() {
-                                        l.push((p, off, off + *n as i64));
+                                        l.add((p, off, off + *n as i64));
                                     }
                                 }
                                 // 变址、不定长地读帧对象：帧对象都在 call_reads 那一段里
                                 (Some(p), Some((sp, _)), _) if !a.ordered && addrs.in_object(p) => {
                                     if let Some(l) = live.as_mut() {
-                                        l.extend(call_reads(sp));
+                                        call_reads(sp).into_iter().for_each(|k| l.add(k));
                                     }
                                 }
                                 _ => live = None,
@@ -997,25 +1040,21 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             // 栈上实参时做），至多读出参区——栈地址没外泄、知道出参区时只把它当活（原来一律"一切都活跃"，任何能走到 panic
             // 的路径都让入口的死写活着，quicksort 入口常量的三条溢出存储因此删不掉）
             if t.is_some_and(|t| roles.is_ret(ssa, t) && !roles.jumps_away(ssa, t)) {
-                return Some(Some(Vec::new()));
+                return Some(Some(LiveBytes::default()));
             }
             return Some(match (outgoing, bases.first()) {
-                (Some(_), Some(&sp)) => Some(call_reads(sp)),
+                (Some(_), Some(&sp)) => Some(call_reads(sp).into_iter().collect()),
                 _ => None,
             });
         }
-        let mut out: Vec<(ValueId, i64, i64)> = Vec::new();
+        let mut out = LiveBytes::default();
         for &s in &succs[i] {
             match &ins[s] {
                 // 后继还没算：当什么都不活跃（乐观起点，迭代到不动点）
                 None => {}
                 Some(None) => return Some(None),
                 Some(Some(l)) => {
-                    for x in l {
-                        if !out.contains(x) {
-                            out.push(*x);
-                        }
-                    }
+                    if out.0.is_empty() { out.clone_from(l) } else { l.0.iter().for_each(|&x| out.add(x)) }
                 }
             }
         }
@@ -1028,11 +1067,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         for i in (0..blocks.len()).rev() {
             let Some(exit) = exit_of(ssa, i, &ins) else { continue };
             let mut scratch = Vec::new();
-            let mut st = walk(ssa, blocks[i], exit, &mut scratch);
-            if let Some(l) = st.as_mut() {
-                l.sort_unstable();
-                l.dedup();
-            }
+            let st = walk(ssa, blocks[i], exit, &mut scratch);
             if ins[i].as_ref() != Some(&st) {
                 ins[i] = Some(st);
                 changed = true;
@@ -1153,5 +1188,54 @@ mod tests {
         let (object, spill) = (f(64), f(16));
         assert!(object.contains("ldr x0, [sp, #64]"), "{object}");
         assert!(!spill.contains("ldr"), "{spill}");
+    }
+}
+
+#[cfg(test)]
+mod live_bytes_tests {
+    use alloc::vec::Vec;
+
+    use mlircontext::ValueId;
+
+    use super::LiveBytes;
+
+    type Segment = (ValueId, i64, i64);
+
+    /// 每一步都与逐段扫、什么都不去掉的写法比：重叠的答案处处相同，剩下的段有序且互不包住
+    #[test]
+    fn answers_as_a_plain_list_does() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let bases = [ValueId::default(), ValueId::at(0, 7)];
+        let (mut hits, mut misses) = (0, 0);
+        for _ in 0..200 {
+            let (mut live, mut plain) = (LiveBytes::default(), Vec::<Segment>::new());
+            for _ in 0..100 {
+                let from = next(48) as i64;
+                let k = (bases[next(2) as usize], from, from + 1 + next(12) as i64);
+                if next(3) == 0 {
+                    live.kill(k);
+                    plain.retain(|x| !(x.0 == k.0 && k.1 <= x.1 && x.2 <= k.2));
+                } else {
+                    live.add(k);
+                    plain.push(k);
+                }
+                assert!(live.0.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 < w[1].1 && w[0].2 < w[1].2)), "{:?}", live.0);
+                for from in 0..60 {
+                    for (base, len) in [(bases[0], 1), (bases[1], 1), (bases[0], 8), (bases[1], 8)] {
+                        let q = (base, from, from + len);
+                        let want = plain.iter().any(|x| x.0 == q.0 && x.1 < q.2 && q.1 < x.2);
+                        assert_eq!(live.overlaps(q), want, "{q:?} in {:?}", live.0);
+                        if want { hits += 1 } else { misses += 1 }
+                    }
+                }
+            }
+        }
+        assert!(hits > 1000 && misses > 1000, "both answers come up: {hits} and {misses}");
     }
 }
