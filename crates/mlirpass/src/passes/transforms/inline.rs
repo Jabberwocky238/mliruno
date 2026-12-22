@@ -620,6 +620,7 @@ fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
 /// - 不出指令的 op 不计（同 LLVM `TargetTransformInfo` 里免费的）：`bitcast`、`trunc`、`ptrtoint` / `inttoptr`、
 ///   下标全是常量的 `gep`（并进寻址）、`extractvalue` / `insertvalue`、`undef` / `poison` / `zero`、`assume` / `expect`、
 ///   `noalias.scope.decl`、`return`；
+/// - 没折掉的 `llvm.switch` 按 case 数另计（[`switch_cost`]）；
 /// - 内联后省掉调用本身：减去实参个数 + 1（LLVM 内联代价里调用点的节省）。
 ///
 /// 第二个返回值：走得到的块只有一个（LLVM 的 `SingleBBBonus`，上限放宽一半）。
@@ -692,6 +693,7 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
                 work.push(dest);
                 continue;
             }
+            n += switch_cost(sw.case_destinations.len());
         } else if let Some(cond) = llvm::CondBrOp::condition_of(ssa, t) {
             if let Some(taken) = cond_of(cond) {
                 let dest = if taken { llvm::CondBrOp::true_dest_of(ssa, t) } else { llvm::CondBrOp::false_dest_of(ssa, t) };
@@ -1207,6 +1209,14 @@ const COLD_LIMIT: usize = 45;
 
 /// 被调者里每个调用另计的代价（LLVM InlineCost 的 CallPenalty 25，按一条 ≈ 5 的量纲折成 5 条；实参另各计 1）
 const CALL_PENALTY: usize = 5;
+
+/// 没被常量实参折掉的 `llvm.switch` 另计的代价（它自己那一条之外；同 LLVM InlineCost 的 `onFinalizeSwitch`，按一条 ≈ 5 的量纲）：
+/// 不超过 3 个 case 按每个一次比较加跳转（各 2 条），更多的按跳转表（每个 case 1 条，另加取表、跳转 4 条）。
+/// 原来整个 switch 只算一条：gimli 的 `DwAt::static_string`（281 路的 `match`）算下来不到 30 条，被并进 `Display::fmt`
+/// （13760 字节；LLVM 留成调用，172 字节）
+fn switch_cost(cases: usize) -> usize {
+    if cases <= 3 { cases * 2 } else { cases + 4 }
+}
 
 /// 环里不止一处调用的被调者，调用点折算后不超过这么多条时仍内联（见 [`Inline::should_inline`] 的成环规则；与冷调用上限同一量级）
 const CYCLIC_SMALL: usize = 45;
@@ -2223,6 +2233,48 @@ func.func @caller() -> i32 {
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         let f = &got[got.find("llvm.func @f").expect("f")..];
         assert!(f.contains("llvm.call @slow"), "{got}");
+    }
+
+    /// 60 路的 switch（各路只传常量）：op 没几条，按 case 数计超过上限，不内联；常量实参把 switch 折掉的调用点照常内联
+    #[test]
+    fn big_switch_counts_cases() {
+        let cases: String = (0..60).map(|i| format!("      {i}: ^m(%k{} : i64)", i % 3)).collect::<Vec<_>>().join(",\n");
+        let src = format!(
+            r#"module {{
+  llvm.func internal @name(%x: i64) -> i64 {{
+    %k0 = llvm.mlir.constant(10 : i64) : i64
+    %k1 = llvm.mlir.constant(11 : i64) : i64
+    %k2 = llvm.mlir.constant(12 : i64) : i64
+    llvm.switch %x : i64, ^m(%k0 : i64) [
+{cases}
+    ]
+  ^m(%r: i64):
+    llvm.return %r : i64
+  }}
+  llvm.func @f(%x: i64) -> i64 {{
+    %a = llvm.call @name(%x) : (i64) -> i64
+    llvm.return %a : i64
+  }}
+  llvm.func @g() -> i64 {{
+    %c = llvm.mlir.constant(7 : i64) : i64
+    %a = llvm.call @name(%c) : (i64) -> i64
+    llvm.return %a : i64
+  }}
+}}
+"#
+        );
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(30))).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        let f = &got[got.find("llvm.func @f").expect("f")..got.find("llvm.func @g").expect("g")];
+        assert!(f.contains("llvm.call @name"), "{got}");
+        let g = &got[got.find("llvm.func @g").expect("g")..];
+        assert!(!g.contains("llvm.call @name"), "{got}");
     }
 
     /// 冷调用点（调用之后只通向 unreachable，panic 路径）：超过 COLD_LIMIT 的被调者不内联；同一个被调者在热路径上照常内联
