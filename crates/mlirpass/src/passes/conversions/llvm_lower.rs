@@ -98,6 +98,21 @@ impl Ty {
         Some(mlirformat::Cursor::fixed_type(&text))
     }
 
+    /// 栈槽（`llvm.alloca` 一个元素）的（字节数，自然对齐）：[`Ty`] 认得的类型，以及道宽是整字节的定长向量（SROA 分出、没能
+    /// 提升的向量槽；对齐为整个向量的大小）。道不是整字节的（`i1` 掩码）内存里是压紧的，不认
+    pub(in crate::passes) fn slot<P: crate::PtrWidth>(t: &Type<'_>) -> Option<(u64, u64)> {
+        let Some((n, elem)) = crate::alias::fixed_vector(t) else {
+            let t = Self::of_xlen::<P>(t)?;
+            return Some((t.size(), t.align()));
+        };
+        let elem = Self::of_xlen::<P>(elem)?;
+        if matches!(elem, Self::Int(w) if u64::from(w) != elem.size() * 8) {
+            return None;
+        }
+        let size = (n * elem.size()).next_power_of_two();
+        Some((size, size))
+    }
+
     /// 占的字节数（含尾部填充）
     pub(crate) fn size(&self) -> u64 {
         match self {

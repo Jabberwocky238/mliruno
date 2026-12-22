@@ -238,16 +238,16 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
-        let Some(t) = Ty::of_xlen::<X::Ptr>(elem) else { continue };
+        let Some((size, natural)) = Ty::slot::<X::Ptr>(elem) else { continue };
         let mut e = Emit::<X>::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(t.align()),
-            _ => t.align(),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
+            _ => natural,
         }
         .max(1);
-        let v = frame_object(&mut e, &mut off, t.size() * count.max(1), align);
+        let v = frame_object(&mut e, &mut off, size * count.max(1), align);
         Cast::replace(e.rw, op, &[v]);
     }
 }

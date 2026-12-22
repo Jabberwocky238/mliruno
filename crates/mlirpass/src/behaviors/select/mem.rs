@@ -87,6 +87,10 @@ impl<'a> Select<'a> for llvm::LoadOp {
         let Some(k) = E::mem_kind(e.ir().interners().legacy_type(r.res), true) else { return false };
         let sext = e.load_sext_only(op);
         let Some(p) = e.get(r.addr) else { return false };
+        if let Some(v) = e.load_ordered(k, p, r.ordering, sext) {
+            e.replace(op, &[v]);
+            return true;
+        }
         e.mem_fence(r.ordering, r.syncscope.as_ref(), true, false);
         let a = e.addr(p, k);
         let v = e.load(k, &a, sext);
@@ -108,6 +112,10 @@ impl<'a> Select<'a> for llvm::StoreOp {
         }
         let Some(k) = E::mem_kind(e.rw().ssa().value(r.value).ty(), false) else { return false };
         let (Some(d), Some(p)) = (e.get(r.value), e.get(r.addr)) else { return false };
+        if e.store_ordered(k, p, r.ordering, d) {
+            e.rw().erase(op);
+            return true;
+        }
         e.mem_fence(r.ordering, r.syncscope.as_ref(), false, false);
         let a = e.addr(p, k);
         e.store(k, &a, d);

@@ -449,6 +449,13 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     /// 读 `k`（`sext` 见 [`ISel::load_sext_only`]）/ 写 `v`
     fn load(&mut self, k: Self::MemKind, a: &Self::Addr, sext: bool) -> ValueId;
     fn store(&mut self, k: Self::MemKind, a: &Self::Addr, v: ValueId);
+    /// 带序的读 / 写有自己的指令时用它（aarch64 `ldar` / `stlr`），不用 [`ISel::mem_fence`] 的屏障；`None` / 假是没有
+    fn load_ordered(&mut self, _k: Self::MemKind, _p: ValueId, _o: Option<AtomicOrdering>, _sext: bool) -> Option<ValueId> {
+        None
+    }
+    fn store_ordered(&mut self, _k: Self::MemKind, _p: ValueId, _o: Option<AtomicOrdering>, _v: ValueId) -> bool {
+        false
+    }
     /// 全局符号 `name` 的地址（aarch64 `adrp` + `add :lo12:`、riscv `lla`、x86 `lea [rip + sym]`）
     fn symbol_addr(&mut self, name: &str) -> ValueId;
     /// `op`（llvm.mlir.addressof）留给目标自己的规则（aarch64：只给 `threadlocal.address` 用的线程局部量，走 TLS 序列）

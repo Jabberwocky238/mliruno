@@ -1,6 +1,6 @@
 //! `aarch64.ldar`：LDAR（取数，获取语义，64 位），`ldar <Xt>, [<Xn|SP>]`。
 //!
-//! 内联汇编整段编码（[`super::AsmBlob`]）时用，选指令不出它。
+//! acquire / seq_cst 的读，以及内联汇编整段编码（[`super::AsmBlob`]）时用。
 
 use mlircontext::ValueId;
 

@@ -1301,6 +1301,15 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if v.defining::<aarch64::Ldrb>().is_some() || v.defining::<aarch64::LdrbReg>().is_some() {
             return KnownBits::zext_from(8);
         }
+        if v.defining::<aarch64::LdarB>().is_some() {
+            return KnownBits::zext_from(8);
+        }
+        if v.defining::<aarch64::LdarH>().is_some() {
+            return KnownBits::zext_from(16);
+        }
+        if v.defining::<aarch64::LdarW>().is_some() {
+            return KnownBits::zext_from(32);
+        }
         if v.defining::<aarch64::Ldrh>().is_some() || v.defining::<aarch64::LdrhReg>().is_some() {
             return KnownBits::zext_from(16);
         }
@@ -1572,6 +1581,14 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         super::mem::mem_store(&mut self.view::<Full>(), k, a.clone(), v);
     }
 
+    fn load_ordered(&mut self, k: Class, p: ValueId, o: Option<AtomicOrdering>, sext: bool) -> Option<ValueId> {
+        super::mem::load_acquire(&mut self.view::<Full>(), k, p, o, sext)
+    }
+
+    fn store_ordered(&mut self, k: Class, p: ValueId, o: Option<AtomicOrdering>, v: ValueId) -> bool {
+        super::mem::store_release(&mut self.view::<Full>(), k, p, o, v)
+    }
+
     fn mem_fence(&mut self, o: Option<AtomicOrdering>, _scope: Option<&mlircontext::Attribute<'_>>, load: bool, after: bool) {
         super::mem::mem_fence(&mut self.view::<Full>(), o, load, after);
     }
@@ -1657,7 +1674,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         Ty::of(t)
     }
 
-    /// `add x, x, w, lsl #s`（元素大小是不到 64 的 2 的幂），否则乘了再加
+    /// `add x, x, w, lsl #s`（元素大小是不到 64 的 2 的幂），否则乘加
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
         let mut e = self.view::<Full>();
         let x = e.get(v)?;
@@ -1670,11 +1687,17 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
             // 负的 2 的幂（倒着走的指针 `p - i * 16`）：`sub x, base, x, lsl #4`（同 LLVM），不装常量再乘
             s if s < 0 && s.unsigned_abs().is_power_of_two() && s.unsigned_abs() < 1 << 6 => e.sub_lsl(acc, x, s.unsigned_abs().trailing_zeros() as u8),
-            s => {
-                let k = e.li(s);
-                let z = e.mul(x, k);
-                e.add(acc, z)
-            }
+            // 拆得成移位加减的常量不用乘法；其余与基址合成一条 `madd`（同 LLVM）
+            s => match MulImm::of(s, 64) {
+                Some(m) => {
+                    let z = e.mul_imm(x, m);
+                    e.add(acc, z)
+                }
+                None => {
+                    let k = e.li(s);
+                    e.mul_add(x, k, acc)
+                }
+            },
         })
     }
 

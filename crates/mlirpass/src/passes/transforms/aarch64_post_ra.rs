@@ -5,13 +5,15 @@
 //! 3. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`；
 //! 4. `ldr [rn]` 后面的 `add rn, rn, #k` 合成后变址 `ldr [rn], #k`。
 //!
+//! 5. 剩下的拷贝 `add rd, rn, #0` 换成 `mov`（[`copies_to_mov`]）。
+//!
 //! 先传播再配对：传播删掉的拷贝可能让两条读写变得相邻。
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::OpId;
-use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Lo12};
+use mlircontext::{OpId, ValueId};
+use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
 use mlirformat::{Exec, SsaCfg};
 
 use super::aarch64_regalloc::{reg_of, roles};
@@ -73,7 +75,39 @@ impl Pass for Aarch64PostRa {
         post_index(ssa, cx.dialects(), op);
         epilogue_post(ssa, cx.dialects(), op);
         prologue_pre(ssa, cx.dialects(), op);
+        copies_to_mov(ssa, op);
         Ok(())
+    }
+}
+
+/// 最后一步：两边都不是 sp 的拷贝 `add rd, rn, #0` 换成 `mov rd, rn`（`orr rd, xzr, rn`，同 LLVM）。前面各步按 `add #0`
+/// 认拷贝；核心在重命名时消掉 `mov`，`add` 却要占一拍执行
+fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
+    let is_31 = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
+    for f in funcs {
+        let Some(&region) = ssa.op(f).regions().first() else { continue };
+        let blocks = ssa.region(region).blocks().to_vec();
+        let copies: Vec<OpId> = blocks
+            .iter()
+            .flat_map(|&b| ssa.block(b).ops())
+            .filter(|&o| ssa.op(o).get::<aarch64::AddImm>().is_some_and(|a| matches!(a.imm, Lo12::Imm(0)) && a.rd.num.is_some_and(|n| n != 31) && !is_31(ssa, a.rn)))
+            .collect();
+        let Some(&entry) = blocks.first().filter(|_| !copies.is_empty()) else { continue };
+        // 入口块的 31 号参数：第一个是 sp，第二个是零寄存器；不够就添
+        let zero = loop {
+            let found = ssa.block(entry).args().iter().copied().filter(|&v| is_31(ssa, v)).nth(1);
+            if let Some(v) = found {
+                break v;
+            }
+            let ty = ssa.interners().legacy_ty(&mlircontext::Type::from(Gpr::x(31)));
+            ssa.block_mut(entry).add_arg(ty, None);
+        };
+        for o in copies {
+            // 源可能是刚换过的拷贝的结果（换了编号），到这里再读
+            let Some(a) = ssa.op(o).get::<aarch64::AddImm>() else { continue };
+            ssa.op_mut(o).rewrite(&aarch64::OrrShift { rn: zero, rm: a.rn, rd: a.rd, shift: 0, amount: 0 }, None).expect("拷贝的结果类型不变");
+        }
     }
 }
 

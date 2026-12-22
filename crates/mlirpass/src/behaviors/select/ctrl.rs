@@ -143,11 +143,18 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // 有定义），条件是取反 `xor c, true` 时剥掉、两个去向对调（同 LLVM 的 `tbz w, #0`；json next_entry_seed 里
         // `and; mov #1; eor; cbz` → 一条）
         // `tbz` 只能跳 ±32KB（`b.cond` 是 ±1MB），没有分支放宽：只在不大的函数里用（llvm op 不过 3000 个，机器码远不到
-        // 8192 条）。数到上限就停，大函数里每个跳转不会都数一遍
+        // 8192 条）。按块长累加、到上限就停：逐个 op 数的话，大函数里每个跳转都要走几千个
         let near = |rw: &crate::Rewriter<'_, '_>| {
             const SMALL: usize = 3000;
             let ssa = rw.ssa();
-            ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>() || ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).is_some_and(|f| ssa.op(f).preorder().take(SMALL + 1).count() <= SMALL)
+            ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>() || ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).is_some_and(|f| {
+                // 函数 op 自己算 1；llvm 函数里的 op 不带 region，各块的长度加起来就是全部
+                let mut n = 1;
+                ssa.op(f).regions().iter().flat_map(|&r| ssa.region(r).blocks()).all(|&b| {
+                    n += ssa.block(b).len();
+                    n <= SMALL
+                })
+            })
         };
         let i1bit = if E::FEATURES.bit_test && ic.is_none() && fc.is_none() && near(e.rw()) {
             match not_of(e.rw(), r.condition) {
@@ -159,8 +166,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         };
         // 合进跳转的 `icmp eq / ne x, 0`：`cbz` / `cbnz x`（`eq` 时两个去向对调），不先 `cmp #0`
         // （json format_escaped_str 每字节的 `ldrb; cmp w, #0; b.eq` → `cbz`）。窄整数要已知零扩展（高位不定时不能整个判零）
-        let zero_test =
-        ic.as_ref().and_then(|c| {
+        let zero_test = ic.as_ref().and_then(|c| {
             let eq = match c.predicate {
                 ICmpPredicate::Eq => true,
                 ICmpPredicate::Ne => false,

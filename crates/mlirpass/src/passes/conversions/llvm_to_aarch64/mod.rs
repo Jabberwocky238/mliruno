@@ -200,7 +200,7 @@ fn chain_splat(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("aarch64.");
     // asm_blob：内联汇编整段编码，没有输出（isb / dmb / dsb、自旋提示）时结果只剩 clobber，也不能删
-    matches!(n, "bl" | "blr" | "invoke" | "landing_pad" | "svc" | "hvc" | "smc" | "sys" | "sysl" | "msr" | "brk" | "hlt" | "udf" | "asm_blob")
+    matches!(n, "bl" | "blr" | "invoke" | "landing_pad" | "svc" | "hvc" | "smc" | "sys" | "sysl" | "msr" | "brk" | "hlt" | "udf" | "asm_blob" | "ldar" | "ldarw" | "ldarh" | "ldarb")
 }
 
 /// 向量的成对转换 `!aarch64.v<排列>` → llvm 值 → `!aarch64.q` / `s` / `d`（结果的排列与使用者要的虚拟寄存器类型不同名；

@@ -62,6 +62,8 @@ fn zr_slots<'s>(ssa: &'s SsaCfg<'_>, o: OpId) -> &'s [usize] {
         &[0, 1]
     } else if op.is::<a64::Madd>() || op.is::<a64::Msub>() {
         &[0, 1, 2]
+    } else if op.is::<a64::Stlr>() || op.is::<a64::StlrW>() || op.is::<a64::StlrH>() || op.is::<a64::StlrB>() {
+        &[0]
     } else if op.is::<a64::Str>() || op.is::<a64::Strb>() || op.is::<a64::Strh>() {
         &[0]
     } else {

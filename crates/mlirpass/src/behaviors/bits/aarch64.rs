@@ -11,6 +11,7 @@ pub(super) fn register(t: &mut BitsTable) {
     t.narrow("aarch64.w", 32);
     t.add::<aarch64::Ubfm>().add::<aarch64::Sbfm>().add::<aarch64::Movz>().add::<aarch64::Movn>().add::<aarch64::Movk>().add::<aarch64::AndImm>();
     t.add::<aarch64::Ldrb>().add::<aarch64::LdrbReg>().add::<aarch64::Ldrh>().add::<aarch64::LdrhReg>().add::<aarch64::Ldrsb>().add::<aarch64::LdrsbReg>();
+    t.add::<aarch64::LdarB>().add::<aarch64::LdarH>();
     t.add::<aarch64::Ldrsh>().add::<aarch64::LdrshReg>().add::<aarch64::Ldrsw>().add::<aarch64::LdrswReg>();
     t.add::<aarch64::Csel>().add::<aarch64::Csinc>().add::<aarch64::AndShift>().add::<aarch64::OrrShift>().add::<aarch64::EorShift>();
     t.add::<aarch64::AddShift>().add::<aarch64::SubShift>().add::<aarch64::AddImm>().add::<aarch64::SubImm>().add::<aarch64::Madd>().add::<aarch64::Msub>();
@@ -134,6 +135,18 @@ impl<'a> Bits<'a> for aarch64::AndImm {
 impl<'a> Bits<'a> for aarch64::Ldrb {
     fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
         Known::zext(8)
+    }
+}
+
+impl<'a> Bits<'a> for aarch64::LdarB {
+    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+        Known::zext(8)
+    }
+}
+
+impl<'a> Bits<'a> for aarch64::LdarH {
+    fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+        Known::zext(16)
     }
 }
 

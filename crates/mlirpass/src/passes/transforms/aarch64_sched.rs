@@ -255,6 +255,8 @@ fn model() -> Model {
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1).barrier::<aarch64::BrTable>(1);
     m.barrier::<aarch64::Tbz>(1).barrier::<aarch64::Tbnz>(1);
     m.barrier::<aarch64::Invoke>(1).barrier::<aarch64::LandingPad>(1);
+    // 带序的读写：前后的访存都不越过（比架构要求的单向严）
+    m.barrier::<aarch64::Ldar>(4).barrier::<aarch64::LdarB>(4).barrier::<aarch64::StlrB>(1).barrier::<aarch64::LdarH>(4).barrier::<aarch64::StlrH>(1).barrier::<aarch64::LdarW>(4).barrier::<aarch64::StlrW>(1).barrier::<aarch64::Stlr>(1);
     m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::TailB>(1).barrier::<aarch64::TailBr>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1).barrier::<aarch64::AsmBlob>(1);
     m
 }

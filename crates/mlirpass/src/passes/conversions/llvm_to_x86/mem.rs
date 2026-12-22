@@ -117,16 +117,16 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
-        let Some(t) = Ty::of(elem) else { continue };
+        let Some((size, natural)) = Ty::slot::<crate::P64>(elem) else { continue };
         let mut e = Emit::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(t.align()),
-            _ => t.align(),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
+            _ => natural,
         }
         .max(1);
-        off += t.size() * count.max(1);
+        off += size * count.max(1);
         off = if align > 8 { (off.saturating_sub(8)).div_ceil(align) * align + 8 } else { off.div_ceil(align) * align };
         let sp = e.sp();
         let v = e.add_imm(sp, -(off as i64));

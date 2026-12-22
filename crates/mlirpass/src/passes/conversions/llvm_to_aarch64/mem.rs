@@ -2,8 +2,8 @@
 //!
 //! - 取数按位宽：`i1` / `i8` / `i16` / `i32` → `ldrsb` / `ldrsh` / `ldrsw`（符号扩展到 64 位，正合值的约定；`i1` 存的是
 //!   0 / 1），`i64` / `ptr` → `ldr x`；`f32` / `f64` → `ldr s` / `ldr d`。存数 `strb` / `strh` / `str w` / `str x` /
-//!   `str s` / `str d`。原子的（带 `ordering`）同 ARM 的 C++ 映射用屏障：acquire 取数之后、release 存数之前各一条
-//!   `dmb ish`，seq_cst 另在取数之前、存数之后各一条。
+//!   `str s` / `str d`。原子的（带 `ordering`）整数读写：acquire / seq_cst 读用 `ldar` 一族，release / seq_cst 写用
+//!   `stlr` 一族（同 LLVM）；浮点的用屏障：acquire 取数之后、release 存数之前各一条 `dmb ish`，seq_cst 另在取数之前、存数之后各一条。
 //! - 地址是"基址 ± 常量"（`add` / `sub` 立即数）时折进访存指令的偏移：放得进按大小缩放的无符号 12 位偏移就用它，
 //!   否则 -256..256 时用不缩放的编码（`ldur` / `stur`，op 按偏移自己挑）。
 //! - 整数访存的地址是 `add xd, xn, xm` 或 `add xd, xn, xm, lsl #log2(大小)` 时改用寄存器偏移 `[xn, xm{, lsl #n}]`
@@ -13,7 +13,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
-use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, Lo12};
+use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, GprW, GprX, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
 use crate::behaviors::ISel as _;
@@ -326,7 +326,37 @@ pub(super) fn mem_store(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, data: Va
     }
 }
 
-/// 原子序的屏障：读——seq_cst 前、acquire 后 `dmb ish`；写——release 前、seq_cst 后
+/// acquire / seq_cst 的整数读：`ldar` 一族（零扩展；只有 `[xn]` 一种寻址），要符号扩展的另补一条
+pub(super) fn load_acquire(e: &mut Emit<'_, '_, '_>, c: Class, rn: ValueId, o: Option<AtomicOrdering>, sext: bool) -> Option<ValueId> {
+    if !at_least(o, AtomicOrdering::Acquire) {
+        return None;
+    }
+    let (v, w) = match c {
+        Class::X(1 | 8) => (e.v(&aarch64::LdarB { rn, rt: GprW::default(), ..Default::default() }), 8),
+        Class::X(16) => (e.v(&aarch64::LdarH { rn, rt: GprW::default(), ..Default::default() }), 16),
+        Class::X(32) => (e.v(&aarch64::LdarW { rn, rt: GprW::default(), ..Default::default() }), 32),
+        Class::X(64) => (e.v(&aarch64::Ldar { rn, rt: GprX::default(), ..Default::default() }), 64),
+        _ => return None,
+    };
+    Some(if sext && w < 64 { e.sext(v, w) } else { v })
+}
+
+/// release / seq_cst 的整数写：`stlr` 一族；做不了（浮点）时为假
+pub(super) fn store_release(e: &mut Emit<'_, '_, '_>, c: Class, rn: ValueId, o: Option<AtomicOrdering>, rt: ValueId) -> bool {
+    if !at_least(o, AtomicOrdering::Release) {
+        return false;
+    }
+    match c {
+        Class::X(1 | 8) => e.op(&aarch64::StlrB { rt, rn, ..Default::default() }),
+        Class::X(16) => e.op(&aarch64::StlrH { rt, rn, ..Default::default() }),
+        Class::X(32) => e.op(&aarch64::StlrW { rt, rn, ..Default::default() }),
+        Class::X(64) => e.op(&aarch64::Stlr { rt, rn, ..Default::default() }),
+        _ => return false,
+    };
+    true
+}
+
+/// 原子序的屏障（浮点的读写用，整数的是 [`load_acquire`] / [`store_release`]）：读——seq_cst 前、acquire 后 `dmb ish`；写——release 前、seq_cst 后
 pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, load: bool, after: bool) {
     let need = match (load, after) {
         (true, false) => at_least(o, AtomicOrdering::SeqCst),
@@ -355,16 +385,16 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
-        let Some(t) = Ty::of(elem) else { continue };
+        let Some((size, natural)) = Ty::slot::<crate::P64>(elem) else { continue };
         let mut e = Emit::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
-            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(t.align()),
-            _ => t.align(),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
+            _ => natural,
         }
         .max(1);
-        off = (off + t.size() * count.max(1)).div_ceil(align) * align;
+        off = (off + size * count.max(1)).div_ceil(align) * align;
         let sp = e.sp();
         let v = e.add_imm(sp, -(off as i64));
         Cast::replace(e.rw, op, &[v]);

@@ -133,3 +133,10 @@ fn chained_load_kept_after_clobber() {
     let out = run_asm("ldr x3, [sp, #8]\nadd x4, x3, #1\nldr x3, [sp, #8]\nstr x3, [sp, #16]\nbl g\nldr x3, [sp, #16]\nadd x0, x3, #1\nret\n");
     assert!(out.contains("ldr x3, [sp, #16]"), "{out}");
 }
+
+/// 正例：拷贝的源是另一条拷贝的结果（中间隔着调用，复制传播合不掉），两条都换成 `mov`
+#[test]
+fn chained_copies_become_mov() {
+    let out = run_asm("add x19, x0, #0\nbl g\nadd x20, x19, #0\nbl g\nadd x0, x20, #0\nadd x1, x19, #0\nbl g\nret\n");
+    assert!(out.contains("mov x19, x0") && !out.contains("#0"), "{out}");
+}

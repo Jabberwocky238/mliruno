@@ -171,6 +171,7 @@ impl Aarch64 {
         roles.add::<aarch64::Rev>().add::<aarch64::Rev16>().add::<aarch64::Rev32>().add::<aarch64::LdrReg>().add::<aarch64::LdrbReg>().add::<aarch64::LdrhReg>().add::<aarch64::LdrsbReg>().add::<aarch64::LdrshReg>();
         roles.add::<aarch64::LdrswReg>().add::<aarch64::StrReg>().add::<aarch64::StrbReg>().add::<aarch64::StrhReg>().add::<aarch64::CcmpImm>().add::<aarch64::CcmpReg>().add::<aarch64::CcmnImm>().add::<aarch64::CcmnReg>();
         roles.add::<aarch64::Ldr>().add::<aarch64::Ldrb>().add::<aarch64::Ldrh>().add::<aarch64::Ldrsb>().add::<aarch64::Ldrsh>().add::<aarch64::Ldrsw>().add::<aarch64::Str>().add::<aarch64::Strb>().add::<aarch64::Strh>();
+        roles.add::<aarch64::Ldar>().add::<aarch64::LdarB>().add::<aarch64::StlrB>().add::<aarch64::LdarH>().add::<aarch64::StlrH>().add::<aarch64::LdarW>().add::<aarch64::StlrW>().add::<aarch64::Stlr>();
         Self { roles, unwind: false, x18: false }
     }
 
@@ -998,6 +999,54 @@ impl<'a> MachineOp<'a> for aarch64::Ldr {
 
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Ldar {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdarB {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::StlrB {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdarH {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::StlrH {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdarW {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::StlrW {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Stlr {
+    fn plain_operands(&self) -> bool {
+        true
     }
 }
 
