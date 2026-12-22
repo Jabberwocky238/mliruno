@@ -388,3 +388,74 @@ fn arg_byte_extends_before_compare() {
     let out = select(&narrow_eq(false));
     assert!(out.contains("aarch64.sbfm"), "{out}");
 }
+
+/// `llvm.call musttail`；`target` 是被调用者（`@g(` 或 `%f(`），`n` 个 i64 实参
+fn must_tail(target: &str, n: usize, tail: &str) -> String {
+    let args: Vec<String> = (0..n).map(|i| format!("%a{i}")).collect();
+    let tys = vec!["i64"; n].join(", ");
+    let params: Vec<String> = args.iter().map(|a| format!("{a}: i64")).collect();
+    let (sig, open) = if target.starts_with('%') { (format!("!llvm.ptr, ({tys}) -> i64"), "%f") } else { (format!("({tys}) -> i64"), "@g") };
+    format!(
+        "module {{
+  llvm.func @g({tys}) -> i64
+  llvm.func @h({}, %f: !llvm.ptr) -> i64 {{
+  %r = llvm.call musttail {open}({}) : {sig}
+{tail}
+  }}
+}}
+",
+        params.join(", "),
+        args.join(", ")
+    )
+}
+
+/// 保证的尾调用：直接跳走，没有调用也没有返回；间接的经 x16
+#[test]
+fn musttail_becomes_jump() {
+    let out = select(&must_tail("@g(", 4, "  llvm.return %r : i64"));
+    assert!(out.contains("aarch64.tail_b ") && !out.contains("aarch64.bl ") && !out.contains("aarch64.ret"), "{out}");
+    let out = select(&must_tail("%f(", 4, "  llvm.return %r : i64"));
+    let jump = out.lines().find(|l| l.contains("aarch64.tail_br")).unwrap_or_else(|| panic!("{out}"));
+    assert!(jump.contains("!aarch64.x<16>") && !out.contains("aarch64.blr") && !out.contains("aarch64.ret"), "{out}");
+}
+
+/// 反例：做不到保证的报错，不退成普通调用——实参要上栈；后面不是直接返回它的结果
+#[test]
+fn musttail_that_cannot_be_guaranteed_is_an_error() {
+    for ir in [must_tail("@g(", 9, "  llvm.return %r : i64"), must_tail("@g(", 2, "  %s = llvm.add %r, %a0 : i64\n  llvm.return %s : i64"), must_tail("@g(", 2, "  llvm.return %a0 : i64")] {
+        let r = std::panic::catch_unwind(|| select(&ir));
+        assert!(r.is_err(), "{ir}");
+    }
+}
+
+/// 两个对到一条指令的内建函数
+#[test]
+fn unary_intrinsics() {
+    let f = |name: &str, ty: &str| {
+        select(&format!("llvm.func @f(%a: {ty}) -> i32 {{\n  %r = llvm.call_intrinsic \"{name}\"(%a) : ({ty}) -> i32\n  llvm.return %r : i32\n}}\n"))
+    };
+    assert!(f("llvm.aarch64.fjcvtzs", "f64").contains("aarch64.fjcvtzs"));
+    assert!(f("llvm.aarch64.neon.uaddlv.i32.v16i8", "vector<16xi8>").contains("aarch64.uaddlv_b"));
+}
+
+/// 尾调用按 `llvm.sret` 分配实参：放结果的地址进 x8，后面的实参从 x0 起；没有这个属性时它就是普通的首个实参
+#[test]
+fn musttail_sret_goes_to_x8() {
+    let ir = |attr: &str| {
+        format!(
+            "module {{
+  llvm.func @g(!llvm.ptr{attr}, i64)
+  llvm.func @h(%p: !llvm.ptr{attr}, %n: i64) {{
+  llvm.call musttail @g(%p, %n) : (!llvm.ptr{attr}, i64) -> ()
+  llvm.return
+  }}
+}}
+"
+        )
+    };
+    let jump = |out: &str| out.lines().find(|l| l.contains("aarch64.tail_b ")).unwrap_or_else(|| panic!("{out}")).to_string();
+    let j = jump(&select(&ir(" {llvm.sret = !llvm.array<9 x i64>}")));
+    assert!(j.contains("!aarch64.x<8>") && j.contains("!aarch64.x<0>") && !j.contains("!aarch64.x<1>"), "{j}");
+    let j = jump(&select(&ir("")));
+    assert!(!j.contains("!aarch64.x<8>") && j.contains("!aarch64.x<0>") && j.contains("!aarch64.x<1>"), "{j}");
+}

@@ -161,7 +161,7 @@ impl Aarch64 {
         // 后变址：回写的基址与基址同一个寄存器
         roles.add::<aarch64::LdrPost>().add::<aarch64::LdrbPost>().add::<aarch64::LdrhPost>().add::<aarch64::LdrsbPost>().add::<aarch64::LdrshPost>().add::<aarch64::LdrswPost>().add::<aarch64::StrPost>();
         roles.add::<aarch64::InsGprB>().add::<aarch64::InsLaneB>().add::<aarch64::InsGprH>().add::<aarch64::InsLaneH>().add::<aarch64::InsGprS>().add::<aarch64::InsLaneS>().add::<aarch64::InsGprD>().add::<aarch64::InsLaneD>();
-        roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::Invoke>();
+        roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::TailB>().add::<aarch64::TailBr>().add::<aarch64::Invoke>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
         roles.add::<aarch64::Tbz>().add::<aarch64::Tbnz>();
         roles.add::<aarch64::OrrV>();
@@ -916,6 +916,32 @@ impl<'a> MachineOp<'a> for aarch64::Invoke {
 
 impl<'a> MachineOp<'a> for aarch64::Ret {
     fn is_ret(&self) -> bool {
+        true
+    }
+}
+
+/// 尾跳转：选指令给的（保证的尾调用）隐式读第一个就是 x30
+impl<'a> MachineOp<'a> for aarch64::TailB {
+    fn is_ret(&self) -> bool {
+        true
+    }
+
+    fn jumps_away(&self) -> bool {
+        true
+    }
+}
+
+/// 第 0 个 operand 是跳转地址
+impl<'a> MachineOp<'a> for aarch64::TailBr {
+    fn is_ret(&self) -> bool {
+        true
+    }
+
+    fn ra_operand(&self) -> usize {
+        1
+    }
+
+    fn jumps_away(&self) -> bool {
         true
     }
 }

@@ -278,6 +278,55 @@ fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: b
     }
 }
 
+/// 保证的尾调用（`llvm.call musttail` 与紧跟的 `llvm.return`）：实参就位后直接跳走（`b sym` / `br x16`），两个 op 一起换掉
+/// （同 LLVM 的 `TCRETURN`）。分配器把跳转当返回，在它前面拆栈帧；返回值由被调函数留在寄存器里，这里不碰。
+/// 实参要放到栈上的不做：那块在调用者的帧里，不一定够大。做不到时返回 `false`（选指令报错），不退成普通调用
+fn must_tail<A: ABI + 'static>(r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, '_>, x: ISelExp) -> bool {
+    let Some(ret) = rw.ssa().op(op).next() else { return false };
+    let Some(back) = rw.ssa().op(ret).get::<llvm::ReturnOp>() else { return false };
+    if r.var_callee_type.is_some() || back.arg != rw.ssa().op(op).results() {
+        return false;
+    }
+    let (name, args) = match &r.callee {
+        Some(Attribute::SymbolRef(path)) => match path.last() {
+            Some(n) => (Some(String::from(&**n)), &r.callee_operands[..]),
+            None => return false,
+        },
+        Some(_) => return false,
+        None => (None, r.callee_operands.get(1..).unwrap_or(&[])),
+    };
+    let Some(classes) = args.iter().map(|&v| Class::parts(rw.ssa().value(v).ty())).collect::<Option<Vec<_>>>() else { return false };
+    let conv = Conv::<A>::of_attrs(r.arg_attrs.as_ref(), args.len());
+    if conv.assign(&classes).iter().flatten().any(|l| matches!(l, AbiLoc::Stack(_))) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op, x);
+    let Some(xs) = args.iter().map(|&v| e.parts(v)).collect::<Option<Vec<_>>>() else { return false };
+    let target = match name {
+        Some(_) => None,
+        None => match e.get(r.callee_operands[0]) {
+            Some(f) => Some(f),
+            None => return false,
+        },
+    };
+    let mut implicit_uses = alloc::vec![e.live_in(Gpr::x(LR))];
+    implicit_uses.extend(call_args(&mut e, &xs, &classes, &conv));
+    match (name, target) {
+        (Some(name), _) => {
+            e.op(&aarch64::TailB { callee: PcRel::Symbol(Symbol { name: name.into(), addend: 0 }), implicit_uses });
+        }
+        (None, Some(f)) => {
+            // 尾声不恢复 x16：拆完栈帧地址还在
+            let rn = e.mv_to(f, Gpr::x(16));
+            e.op(&aarch64::TailBr { rn, implicit_uses });
+        }
+        (None, None) => return false,
+    }
+    e.rw.erase(ret);
+    e.rw.erase(op);
+    true
+}
+
 struct Call<A>(core::marker::PhantomData<fn() -> A>, ISelExp);
 
 /// 一次调用的样子（`llvm.call` / `llvm.invoke` 共用）
@@ -382,6 +431,9 @@ impl<'a, A: ABI + 'static> Rule<'a> for Call<A> {
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if !r.op_bundle_operands.is_empty() {
             return false;
+        }
+        if r.is_musttail() {
+            return must_tail::<A>(r, op, rw, self.1);
         }
         let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();
         let Some(shape) = CallShape::<A>::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };

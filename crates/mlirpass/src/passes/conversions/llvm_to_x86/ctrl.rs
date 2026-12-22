@@ -319,7 +319,8 @@ impl<'a> Rule<'a> for Call {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !r.op_bundle_operands.is_empty() {
+        // 保证的尾调用还没做：报错，不退成普通调用
+        if r.is_musttail() || !r.op_bundle_operands.is_empty() {
             return false;
         }
         let results: Vec<mlircontext::Type<'static>> = r.result.iter().map(|&t| rw.ssa().interners().legacy_type(t).clone()).collect();

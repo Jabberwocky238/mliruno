@@ -141,7 +141,8 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
+        // 保证的尾调用还没做：报错，不退成普通调用
+        if r.is_musttail() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
         let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().interners().legacy_type(*t)));

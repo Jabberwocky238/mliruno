@@ -128,6 +128,8 @@ struct FnB<'s, 'tcx, 'u> {
     /// 试验开关（同 function.rs 里读环境变量的两处）
     indnoalias: bool,
     move_arg: bool,
+    /// 正在建 `become` 的调用：`call` 建成保证的尾调用、直接返回它的结果，建完清掉（内建函数就地展开的不清）
+    tail: bool,
     /// 试验开关 MLIRUNO_EXP_PTRATTR（见 [`FnB::pointee_attrs`]）
     ptr_attr: bool,
     /// 入口块（alloca 与形参落地）
@@ -166,6 +168,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
         foreign,
         indnoalias,
         move_arg,
+        tail: false,
         ptr_attr,
         entry: BlockId::default(),
         blocks: Vec::new(),
@@ -1666,6 +1669,17 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     }
                 }
             }
+            // `become f(..)`：保证的尾调用，返回值就是它的结果
+            TerminatorKind::TailCall { func, args, .. } => {
+                self.tail = true;
+                let r = self.call(func, args, Place::return_place());
+                let open = std::mem::take(&mut self.tail);
+                r?;
+                // 就地展开的内建函数、空的析构：没有调用，照常返回
+                if open {
+                    self.ret()?;
+                }
+            }
             TerminatorKind::SwitchInt { discr, targets } => {
                 let ty = self.operand_ty(discr);
                 let d = self.imm(discr)?;
@@ -1939,6 +1953,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     vals.push(v);
                     tys.push(vt);
                 }
+                // 按内存传的实参指向本函数的帧，尾调用时帧已拆
+                (V::Mem(_), _) if self.tail => return Err(Uncovered::what(String::from("`become` 按内存传的实参"))),
                 (V::Mem(src), _) if direct[i] => {
                     vals.push(src);
                     tys.push(build::ptr());
@@ -1975,6 +1991,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
         };
         let c = CallOp { callee_operands: operands, callee: callee_attr, op_bundle_sizes: build::dense_array(32, &[]), arg_attrs, result: ret_ty.iter().map(|t| self.ssa.interners().legacy_ty(t)).collect(), ..Default::default() };
+        if std::mem::take(&mut self.tail) {
+            let c = CallOp { tail_call_kind: Some(CallOp::musttail()), ..c };
+            let r = self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));
+            self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: r.into_iter().collect(), ..Default::default() }.state(self.ssa.interners()));
+            return Ok(());
+        }
         let r = self.emit_call(c);
         if let Some(rt) = ret_ty {
             let r = r.expect("有结果的调用");
@@ -2113,6 +2135,19 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     self.val(FshlOp::DIALECT, FshlOp::NAME, FshlOp { a, b, c: n, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 } else {
                     self.val(FshrOp::DIALECT, FshrOp::NAME, FshrOp { a, b, c: n, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
+                }
+            }
+            // 前提是放得下：直接转（超范围是未定义行为，同 LLVM 的 fptosi / fptoui）
+            "float_to_int_unchecked" => {
+                let dl = self.place(dest)?.1;
+                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered::any()) };
+                let signed = matches!(ds.primitive(), Primitive::Int(_, true));
+                let (arg, tt) = (self.imm(&args[0].node)?, self.imm_ty(ds)?);
+                let res = self.ssa.interners().legacy_ty(&tt);
+                if signed {
+                    self.val(FPToSIOp::DIALECT, FPToSIOp::NAME, FPToSIOp { arg, res, ..Default::default() }.state(self.ssa.interners()))
+                } else {
+                    self.val(FPToUIOp::DIALECT, FPToUIOp::NAME, FPToUIOp { arg, res, ..Default::default() }.state(self.ssa.interners()))
                 }
             }
             "rotate_left" | "rotate_right" => {
@@ -2624,6 +2659,27 @@ or rax, rdx"), ty: None },
                 let c = CallIntrinsicOp {
                     args: vec![crc, data],
                     intrin: Attribute::Str { lit: Str::from(format!("llvm.aarch64.{insn}")), ty: None },
+                    op_bundle_sizes: build::dense_array(32, &[]),
+                    results: vec![mliruno::context::Ty::I32],
+                    ..Default::default()
+                };
+                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state(self.ssa.interners()));
+                let (daddr, dl) = self.place(dest)?;
+                self.store(V::Imm(v), daddr, dl)
+            }
+            _ if matches!(name, "aarch64.fjcvtzs" | "aarch64.neon.uaddlv.i32.v16i8" | "aarch64.neon.uaddlv.i32.v8i8") => {
+                let a = match self.operand(&args[0].node)? {
+                    V::Mem(src) => {
+                        let n = if name.ends_with("v8i8") { 8 } else { 16 };
+                        let vt = Type::vector(&[n], &[false], Type::int(8));
+                        self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: src, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()))
+                    }
+                    V::Imm(x) => x,
+                    _ => return Err(Uncovered::any()),
+                };
+                let c = CallIntrinsicOp {
+                    args: vec![a],
+                    intrin: Attribute::Str { lit: Str::from(format!("llvm.{name}")), ty: None },
                     op_bundle_sizes: build::dense_array(32, &[]),
                     results: vec![mliruno::context::Ty::I32],
                     ..Default::default()

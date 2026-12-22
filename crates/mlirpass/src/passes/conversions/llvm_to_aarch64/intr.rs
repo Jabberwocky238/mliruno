@@ -182,6 +182,37 @@ impl<'a> Rule<'a> for Pmull64 {
     }
 }
 
+/// `llvm.call_intrinsic "llvm.aarch64.fjcvtzs"(f64) -> i32`；`"llvm.aarch64.neon.uaddlv.i32.v{8,16}i8"(向量) -> i32`
+struct Unary {
+    x: ISelExp,
+}
+
+impl<'a> Rule<'a> for Unary {
+    type Root = llvm::CallIntrinsicOp;
+
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
+        let &[a] = r.args.as_slice() else { return false };
+        let name = alloc::string::String::from(&**lit);
+        let mut e = Emit::new(rw, op, self.x);
+        let rd = aarch64::Gpr { wide: false, num: None };
+        let v = match name.as_str() {
+            "llvm.aarch64.fjcvtzs" => {
+                let Some(rn) = e.get(a) else { return false };
+                e.v(&aarch64::Fjcvtzs { rn, ..Default::default() })
+            }
+            "llvm.aarch64.neon.uaddlv.i32.v16i8" | "llvm.aarch64.neon.uaddlv.i32.v8i8" => {
+                let Some(rn) = e.get(a) else { return false };
+                let s = e.v(&aarch64::UaddlvB { rn, rd: aarch64::FprH { num: None }, ..Default::default() });
+                e.v(&aarch64::FmovToGp { rn: s, rd, from: FpSize::S })
+            }
+            _ => return false,
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// `llvm.call_intrinsic "llvm.aarch64.crc32{,c}{b,h,w,x}"(crc: i32, 数据) -> i32`：一条 `crc32*`，虚拟寄存器（同 LLVM）。
 /// 结果写 W（高 32 位为 0），按约定补符号扩展；只被只看低位的使用者用到（下一次 `crc32*` 的 crc 等）时不补
 struct Crc32 {
@@ -285,6 +316,6 @@ impl<'a> Rule<'a> for CtPop {
 
 pub(super) fn register(t: &mut RuleTable, x: ISelExp) {
     t.add(FAbs { x }).add(FAbsBits { x }).add(MaxNum { x }).add(MinNum { x });
-    t.add(Pmull64 { x }).add(Crc32 { x }).add(NeonBinary { x });
+    t.add(Pmull64 { x }).add(Crc32 { x }).add(Unary { x }).add(NeonBinary { x });
     t.add(CtPop { x });
 }

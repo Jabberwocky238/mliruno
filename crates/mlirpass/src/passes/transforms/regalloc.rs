@@ -1331,7 +1331,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         let ra = self.live_in(regs, entry, RegClass::Int, lr);
         for &r in &rets {
-            self.cx.ssa.op_mut(r).set_operand(0, ra);
+            let k = roles.ra_operand(self.ssa(), r);
+            self.cx.ssa.op_mut(r).set_operand(k, ra);
         }
         for l in core::mem::take(&mut self.ra_loads) {
             self.cx.ssa.op_mut(l).erase();
@@ -1354,10 +1355,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let tail = regs.lr.and_then(|_| self.tail_call_of(r));
             let mut c = Cursor { at: At::Before(r) };
             if let Some(lr_reg) = regs.lr {
-                let target = self.ssa().op(r).operand(0);
+                let k = roles.ra_operand(self.ssa(), r);
+                let target = self.ssa().op(r).operand(k);
                 if self.isa.reg_of(self.ssa().value(target).ty()) != Some((RegClass::Int, Some(lr_reg))) {
                     let lr = self.isa.mv(&mut self.cx, &mut c, target, lr_reg);
-                    self.cx.ssa.op_mut(r).set_operand(0, lr);
+                    self.cx.ssa.op_mut(r).set_operand(k, lr);
                 }
             }
             let mut i = 0;
@@ -1397,10 +1399,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 返回 `r` 能改成尾调用（同 LLVM 的 sibling call）：本函数没有栈上实参与帧对象，`r` 前面紧挨着一个调用（中间至多是
     /// 读回返回地址的那条），返回的值都是这个调用的结果。给出这个调用
     fn tail_call_of(&self, r: OpId) -> Option<OpId> {
-        if !self.tail_ok {
+        let ssa = self.ssa();
+        if !self.tail_ok || self.isa.roles().jumps_away(ssa, r) {
             return None;
         }
-        let ssa = self.ssa();
         let mut prev = ssa.op(r).prev()?;
         if self.ra_loads.contains(&prev) {
             prev = ssa.op(prev).prev()?;
@@ -1644,13 +1646,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         let rets: Vec<OpId> = ops.into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         let ra = match rets.first() {
-            Some(&first) => self.ssa().op(first).operand(0),
+            Some(&first) => self.ssa().op(first).operand(roles.ra_operand(self.ssa(), first)),
             // 不返回的函数（以 `panic_fmt` 之类结尾）：展开时也要从栈上找到返回地址（否则展开器读到的返回地址寄存器是本函数里
             // 调用的返回点，在这一帧上原地转圈），出调用帧信息时照样存，只是不用读回
             None if self.isa.unwind_info() => self.live_in(regs, entry, RegClass::Int, lr),
             None => return,
         };
-        if self.isa.reg_of(self.ssa().value(ra).ty()) != Some((RegClass::Int, Some(lr))) || rets.iter().any(|&r| self.ssa().op(r).operand(0) != ra) {
+        if self.isa.reg_of(self.ssa().value(ra).ty()) != Some((RegClass::Int, Some(lr))) || rets.iter().any(|&r| self.ssa().op(r).operand(roles.ra_operand(self.ssa(), r)) != ra) {
             return;
         }
         let slot = self.new_slot();
@@ -1665,7 +1667,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };
             let v = self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, lr);
-            self.cx.ssa.op_mut(r).set_operand(0, v);
+            let k = roles.ra_operand(self.ssa(), r);
+            self.cx.ssa.op_mut(r).set_operand(k, v);
             if let Some(d) = self.ssa().value(v).defining_op() {
                 self.ra_loads.push(d);
             }

@@ -212,7 +212,7 @@ fn model() -> Model {
     m.pure::<aarch64::AddV>(3).pure::<aarch64::SubV>(3).pure::<aarch64::NegV>(3).pure::<aarch64::AndV>(3).pure::<aarch64::BicV>(3);
     m.pure::<aarch64::OrrV>(3).pure::<aarch64::OrnV>(3).pure::<aarch64::EorV>(3).pure::<aarch64::NotV>(3);
     // CNT / ADDV（字节）：A510 同为 3 / 4
-    m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4);
+    m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4).pure::<aarch64::UaddlvB>(4).pure::<aarch64::Fjcvtzs>(4);
     // FCVTL / FCVTN：A510 同为 4
     m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4).pure::<aarch64::Fcvtn2V4s>(4).pure::<aarch64::Bfm>(2);
     // DUP（element / general）：A510 为 3
@@ -255,6 +255,6 @@ fn model() -> Model {
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1).barrier::<aarch64::BrTable>(1);
     m.barrier::<aarch64::Tbz>(1).barrier::<aarch64::Tbnz>(1);
     m.barrier::<aarch64::Invoke>(1).barrier::<aarch64::LandingPad>(1);
-    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1).barrier::<aarch64::AsmBlob>(1);
+    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::TailB>(1).barrier::<aarch64::TailBr>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1).barrier::<aarch64::AsmBlob>(1);
     m
 }

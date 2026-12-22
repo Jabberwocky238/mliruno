@@ -61,6 +61,18 @@ pub struct CallOp {
     pub result: Vec<Ty>,
 }
 
+impl CallOp {
+    /// `musttail` 的 `tail_call_kind`
+    pub fn musttail() -> Attribute<'static> {
+        super::common::dialect_attr("llvm.tailcallkind", "musttail")
+    }
+
+    /// 保证的尾调用（`musttail`）：后面紧跟返回，返回的就是它的结果；不能退成普通调用
+    pub fn is_musttail(&self) -> bool {
+        self.tail_call_kind.as_ref().and_then(|a| super::common::dialect_word(a, "llvm.tailcallkind")) == Some("musttail")
+    }
+}
+
 /// attr-dict 里不写的 property（单独写出或由签名表示）
 const CALL_ELIDED: [&str; 8] = ["callee", "TailCallKind", "var_callee_type", "CConv", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"];
 

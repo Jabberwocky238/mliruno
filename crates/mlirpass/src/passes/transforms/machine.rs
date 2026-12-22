@@ -29,8 +29,16 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn is_call(&self) -> bool {
         false
     }
-    /// 返回：有返回地址寄存器时第 0 个 operand 是返回地址
+    /// 返回：有返回地址寄存器时第 [`ra_operand`](Self::ra_operand) 个 operand 是返回地址
     fn is_ret(&self) -> bool {
+        false
+    }
+    /// 返回地址是第几个 operand
+    fn ra_operand(&self) -> usize {
+        0
+    }
+    /// 是返回，但跳去别的函数（保证的尾调用）：还读实参寄存器，前面的调用不能和它合成尾调用
+    fn jumps_away(&self) -> bool {
         false
     }
     /// 落空的后继（必须紧跟在本块之后）
@@ -73,6 +81,8 @@ pub(super) trait Role {
     fn tied_defs(&self, op: OpRef<&SsaCfg<'_>>) -> Vec<(usize, usize)>;
     fn is_call(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
+    fn ra_operand(&self, op: OpRef<&SsaCfg<'_>>) -> usize;
+    fn jumps_away(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize>;
     fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool;
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
@@ -97,6 +107,14 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
 
     fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
         op.get::<T>().is_some_and(|t| t.is_ret())
+    }
+
+    fn ra_operand(&self, op: OpRef<&SsaCfg<'_>>) -> usize {
+        op.get::<T>().map_or(0, |t| t.ra_operand())
+    }
+
+    fn jumps_away(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
+        op.get::<T>().is_some_and(|t| t.jumps_away())
     }
 
     fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize> {
@@ -168,6 +186,16 @@ impl Roles {
 
     pub(super) fn is_ret(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
         self.table.handler(ssa, op).is_some_and(|h| h.is_ret(ssa.op(op)))
+    }
+
+    /// 返回 `op` 的返回地址是第几个 operand
+    pub(super) fn ra_operand(&self, ssa: &SsaCfg<'_>, op: OpId) -> usize {
+        self.table.handler(ssa, op).map_or(0, |h| h.ra_operand(ssa.op(op)))
+    }
+
+    /// 见 [`MachineOp::jumps_away`]
+    pub(super) fn jumps_away(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.table.handler(ssa, op).is_some_and(|h| h.jumps_away(ssa.op(op)))
     }
 
     pub(super) fn fall(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
@@ -362,7 +390,7 @@ fn dead_at_end(
         last = x;
         next = ssa.op(x).next();
     }
-    if roles.is_ret(ssa, last) {
+    if roles.is_ret(ssa, last) && !roles.jumps_away(ssa, last) {
         return true;
     }
     // 没有后继又不是返回的终结符（尾调用、陷入）：不知道谁读，算活（同块内版本）
@@ -397,7 +425,7 @@ fn dead_at_end(
             }
         }
         let Some(t) = end else { return false };
-        if roles.is_ret(ssa, t) {
+        if roles.is_ret(ssa, t) && !roles.jumps_away(ssa, t) {
             continue;
         }
         if ssa.op(t).successors().is_empty() {
@@ -889,7 +917,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             // 返回：什么都不活跃。陷入（`brk`，越界 panic 的路径）、尾调用：陷入之后没人读栈槽；尾调用之前帧已拆（只在没有
             // 栈上实参时做），至多读出参区——栈地址没外泄、知道出参区时只把它当活（原来一律"一切都活跃"，任何能走到 panic
             // 的路径都让入口的死写活着，quicksort 入口常量的三条溢出存储因此删不掉）
-            if t.is_some_and(|t| roles.is_ret(ssa, t)) {
+            if t.is_some_and(|t| roles.is_ret(ssa, t) && !roles.jumps_away(ssa, t)) {
                 return Some(Some(Vec::new()));
             }
             return Some(match (outgoing, bases.first()) {

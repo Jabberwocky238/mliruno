@@ -956,6 +956,10 @@ impl Inline {
             if !llvm_legal(&c, &f) {
                 return None;
             }
+            // 内联进来以后就不在尾部了，保证的尾调用会变成普通调用
+            if ssa.region(f.body).blocks().iter().any(|&b| ssa.block(b).last_op().and_then(|t| ssa.op(t).prev()).and_then(|o| ssa.op(o).get::<llvm::CallOp>()).is_some_and(|c| c.is_musttail())) {
+                return None;
+            }
             f.body
         } else {
             let c = ssa.op(call).get::<func::Call>()?;
