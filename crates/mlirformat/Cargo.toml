@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat"
-version = "0.16.15"
+version = "0.16.16"
 edition = "2024"
 description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 SsaCfg"
 license = "Apache-2.0"
