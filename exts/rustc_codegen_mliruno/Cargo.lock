@@ -165,7 +165,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mlircontext"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "fixedbitset",
  "moremath",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.16.13"
+version = "0.16.14"
 dependencies = [
  "functable",
  "mlircontext",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.16.8"
+version = "0.16.9"
 dependencies = [
  "mlircontext",
  "proc-macro2",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.20.17"
+version = "0.20.18"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "clap",
  "functable",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "moremath"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "functable",
  "moremath-macros",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "moremath-macros"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "proc-macro2",
  "quote",
