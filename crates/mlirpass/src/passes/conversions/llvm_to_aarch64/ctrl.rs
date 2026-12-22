@@ -239,11 +239,11 @@ fn call_args<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], cl
                 // 按值的大小存（AAPCS64 每个占 8 字节，被调方按大小读；Apple arm64 紧挨着放）
                 let (rn, offset, unscaled) = (sp, Lo12::Imm(off), false);
                 match c {
-                    Class::X(w) if w <= 8 => e.op(&aarch64::Strb { data: x, kind: DataKind::W, rn, offset, unscaled }),
-                    Class::X(w) if w <= 16 => e.op(&aarch64::Strh { data: x, kind: DataKind::W, rn, offset, unscaled }),
-                    Class::X(w) if w <= 32 => e.op(&aarch64::Str { data: x, kind: DataKind::W, rn, offset, unscaled }),
-                    Class::X(_) => e.op(&aarch64::Str { data: x, kind: DataKind::X, rn, offset, unscaled }),
-                    Class::F32 | Class::F64 | Class::V { .. } => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp_reg().expect("浮点")), rn, offset, unscaled }),
+                    Class::X(w) if w <= 8 => e.op(&aarch64::Strb { data: x, rn, offset, unscaled, ..Default::default() }),
+                    Class::X(w) if w <= 16 => e.op(&aarch64::Strh { data: x, rn, offset, unscaled, ..Default::default() }),
+                    Class::X(w) if w <= 32 => e.op(&aarch64::Str { data: x, kind: DataKind::W, rn, offset, unscaled, ..Default::default() }),
+                    Class::X(_) => e.op(&aarch64::Str { data: x, kind: DataKind::X, rn, offset, unscaled, ..Default::default() }),
+                    Class::F32 | Class::F64 | Class::V { .. } => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp_reg().expect("浮点")), rn, offset, unscaled, ..Default::default() }),
                 };
             }
             AbiLoc::Gpr(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),

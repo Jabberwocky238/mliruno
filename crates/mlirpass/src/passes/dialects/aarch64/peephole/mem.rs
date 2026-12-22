@@ -96,19 +96,19 @@ pub(super) fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
             let p = match kind {
                 0 => {
                     let l = ssa.op(o).get::<a64::Ldr>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
                 }
                 1 => {
                     let l = ssa.op(o).get::<a64::Ldrb>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrbPost { rt: l.rt, rn: base, wb, offset: k }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::LdrbPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
                 }
                 2 => {
                     let l = ssa.op(o).get::<a64::Ldrh>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::LdrhPost { rt: l.rt, rn: base, wb, offset: k }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::LdrhPost { rt: l.rt, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
                 }
                 _ => {
                     let s = ssa.op(o).get::<a64::Str>().unwrap_or_default();
-                    dialects.create_op(ssa, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k }, mlirformat::At::Before(o))
+                    dialects.create_op(ssa, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o))
                 }
             };
             // 取数：结果依次是读出的值、回写的基址；存数只有回写的基址
@@ -329,7 +329,7 @@ pub(super) fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlir
             let (o1, o2) = (ops[i], ops[j]);
             let rn = ssa.op(o1).get::<a64::Ldr>().map(|l| l.rn).unwrap_or_default();
             let g = Gpr { wide, num: None };
-            let p = dialects.create_op(ssa, &a64::Ldp { rn, rt: g, rt2: g, offset: k }, mlirformat::At::Before(o1));
+            let p = dialects.create_op(ssa, &a64::Ldp { rn, rt: g, rt2: g, offset: k, ..Default::default() }, mlirformat::At::Before(o1));
             let (lo, hi) = if k1 < k2 { (o1, o2) } else { (o2, o1) };
             let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
             let (a, c) = (ssa.op(lo).result(0), ssa.op(hi).result(0));

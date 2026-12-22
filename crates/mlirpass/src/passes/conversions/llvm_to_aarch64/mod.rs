@@ -288,13 +288,13 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     let w32 = DataReg::Gpr(Gpr { wide: false, num: None });
                     match c {
                         // 高位不定义的约定：零扩展取数（同 LLVM）
-                        Class::X(w) if w <= 8 => b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled }, at()),
-                        Class::X(w) if w <= 16 => b.value(&aarch64::Ldrh { rt: w32, rn: sp, offset, unscaled }, at()),
-                        Class::X(w) if w <= 32 => b.value(&aarch64::Ldr { rt: w32, rn: sp, offset, unscaled }, at()),
-                        Class::X(_) => b.value(&aarch64::Ldr { rt, rn: sp, offset, unscaled }, at()),
+                        Class::X(w) if w <= 8 => b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(w) if w <= 16 => b.value(&aarch64::Ldrh { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(w) if w <= 32 => b.value(&aarch64::Ldr { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
+                        Class::X(_) => b.value(&aarch64::Ldr { rt, rn: sp, offset, unscaled, ..Default::default() }, at()),
                         Class::F32 | Class::F64 | Class::V { .. } => {
                             let size = c.fp_reg().expect("浮点");
-                            b.value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled }, at())
+                            b.value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled, ..Default::default() }, at())
                         }
                     }
                 }

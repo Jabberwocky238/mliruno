@@ -1496,7 +1496,7 @@ impl Isa for Aarch64 {
             _ => 8,
         };
         let (base, off) = self.addr(cx, c, base, off, size);
-        cx.val(c, &aarch64::Ldr { rt, rn: base, offset: Lo12::Imm(off), unscaled: false })
+        cx.val(c, &aarch64::Ldr { rt, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() })
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
@@ -1507,7 +1507,7 @@ impl Isa for Aarch64 {
             _ => 8,
         };
         let (base, off) = self.addr(cx, c, base, off, size);
-        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false });
+        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
     }
 
     /// 溢出一律写满槽：浮点 / SIMD 按 128 位写 16 字节，通用寄存器按 64 位写 8 字节。写 `w` / `b` / `h` / `s` / `d` 的
@@ -1517,7 +1517,7 @@ impl Isa for Aarch64 {
     fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
         let (kind, size) = if Fpr::try_from(cx.ssa.value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
         let (base, off) = self.addr(cx, c, base, off, size);
-        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false });
+        cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
     }
 
     /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
@@ -1542,7 +1542,7 @@ impl Isa for Aarch64 {
         // d 寄存器（被调用者保存的 v8–v15 只保存低 64 位）：SIMD 与浮点的 `stp d`（同 LLVM 序言 `stp d8, d9`）
         let d = |v: ValueId| Fpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
         if x(a) && x(b) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::Stp { rt: a, rt2: b, wide: true, rn: base, offset: off });
+            cx.put(c, &aarch64::Stp { rt: a, rt2: b, wide: true, rn: base, offset: off, ..Default::default() });
         } else if d(a) && d(b) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::StpD { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
@@ -1553,7 +1553,7 @@ impl Isa for Aarch64 {
 
     fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, ra: u8, rb: u8) {
         if Gpr::try_from(ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
-            cx.put(c, &aarch64::Ldp { rn: base, rt: Gpr::x(ra), rt2: Gpr::x(rb), offset: off });
+            cx.put(c, &aarch64::Ldp { rn: base, rt: Gpr::x(ra), rt2: Gpr::x(rb), offset: off, ..Default::default() });
         } else if Fpr::try_from(ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
             let r = |n: u8| aarch64::FprD { num: Some(n), ..Default::default() };
             cx.put(c, &aarch64::LdpD { rn: base, rt: r(ra), rt2: r(rb), offset: mlirformat::PairOff::<8>(off), ..Default::default() });

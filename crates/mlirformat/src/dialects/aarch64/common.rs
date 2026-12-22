@@ -1,14 +1,16 @@
 //! aarch64 各 op 共用的小工具：属性读写、寄存器取用、汇编读写的零件。不是 op。
 
+use core::marker::PhantomData;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Interners, NamedAttr, Operation, Str, Ty, Type, ValueId};
+use mlircontext::{Attribute, Interners, NamedAttr, Operation, Str, Ty, Type, ValueId, Context, Op, OpId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
 use super::symbol::Symbol;
-use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg, Constraint, VerifyMsg};
 
 /// 开关属性 `name`：有（单元值或 `true`）为真，没有为假
 pub(super) fn flag_attr(op: &Operation<'_>, itn: &Interners, name: &str) -> Result<bool, ()> {
@@ -230,62 +232,6 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
     Ok(IrParts { operands: vs, attrs: values, results })
 }
 
-/// [`ir_parse_opt`] 读出的各部分：`attrs` 与给定的名字一一对应，没写的为 `None`
-pub(super) struct IrOpt {
-    pub(super) operands: Vec<ValueId>,
-    pub(super) symbol: Option<Symbol>,
-    pub(super) attrs: Vec<Option<i128>>,
-    /// 结果类型（读入时即驻留）
-    pub(super) results: Vec<Ty>,
-}
-
-/// 读 [`ir_print_sym`] 的形式：`operands` 个 operand、可选的 `, @sym`、可省略的属性（只认 `names` 里的，次序不限）
-pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrOpt, ParseError> {
-    let mut vs = Vec::with_capacity(operands);
-    for i in 0..operands {
-        if i > 0 {
-            p.expect(",")?;
-        }
-        vs.push(p.value(ssa)?);
-    }
-    let symbol = if (operands == 0 && p.at(b'@')) || (operands > 0 && p.eat(",")) { Some(Symbol::ir_parse(p)?) } else { None };
-    let mut attrs = alloc::vec![None; names.len()];
-    if p.eat("[") {
-        loop {
-            let k = p.ident()?;
-            let Some(i) = names.iter().position(|n| *n == k) else { return p.err(format!("未知属性 `{k}`")) };
-            if attrs[i].is_some() {
-                return p.err(format!("属性 `{k}` 重复"));
-            }
-            p.expect("=")?;
-            let neg = p.eat("-");
-            let v = p.number::<i128>()?;
-            attrs[i] = Some(if neg { -v } else { v });
-            if !p.eat(",") {
-                break;
-            }
-        }
-        p.expect("]")?;
-    }
-    p.expect(":")?;
-    for (i, &v) in vs.iter().enumerate() {
-        if i > 0 {
-            p.expect(",")?;
-        }
-        let t = p.ty()?;
-        p.typed(ssa, v, t);
-    }
-    p.expect("->")?;
-    let results = if p.eat("(") {
-        p.expect(")")?;
-        Vec::new()
-    } else {
-        let itn = ssa.interners();
-        p.types()?.iter().map(|t| itn.legacy_ty(t)).collect()
-    };
-    Ok(IrOpt { operands: vs, symbol, attrs, results })
-}
-
 /// 值 `v` 的访存数据寄存器，按 `kind` 读（编号取自值的类型，种类须一致，宽度由 op 决定）
 pub(super) fn data_read(ssa: &SsaCfg<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
     let r = DataReg::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
@@ -477,4 +423,19 @@ pub(super) fn read_nzcv<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut Ssa
 /// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
 pub(super) fn unnamed<T>(_: &T, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     Vec::new()
+}
+
+/// 按编码前的检查校验字段的 op
+pub(super) trait Checked {
+    fn checked(&self) -> Result<(), String>;
+}
+
+/// 约束：op 的字段放得进编码。各 op 起别名 `type Fits = Encodable<自己>`，写 `traits(Fits())`；
+/// 限制牵涉的字段随寻址形式与数据种类而定，所以看整个 op，不逐个字段列
+pub(super) struct Encodable<T>(PhantomData<T>);
+
+impl<T: Checked + for<'a> Op<'a>> Constraint<()> for Encodable<T> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), VerifyMsg> {
+        ssa.op(op).get::<T>().ok_or_else(|| String::from("operand、属性或结果不对"))?.checked().map_err(Into::into)
+    }
 }

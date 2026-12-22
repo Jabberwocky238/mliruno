@@ -147,7 +147,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
                 // 低地址的在前
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + sz { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
                 if fits(k, sz) {
-                    let p = dialects.create_op(ssa, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k }, mlirformat::At::Before(o1));
+                    let p = dialects.create_op(ssa, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k, ..Default::default() }, mlirformat::At::Before(o1));
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -188,7 +188,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
             {
                 let (lo, hi, k) = if *k2 == k1 + sz { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
                 if fits(k, sz) {
-                    dialects.create_op(ssa, &aarch64::Stp { rt: lo, rt2: hi, wide: sz == 8, rn: s1.rn, offset: k }, mlirformat::At::Before(o1));
+                    dialects.create_op(ssa, &aarch64::Stp { rt: lo, rt2: hi, wide: sz == 8, rn: s1.rn, offset: k, ..Default::default() }, mlirformat::At::Before(o1));
                     ssa.op_mut(o1).erase();
                     ssa.op_mut(o2).erase();
                     i += 2;
@@ -252,7 +252,7 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: Op
             {
                 let res = ssa.op(a).result(0);
                 let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
-                let p = dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: n }, mlirformat::At::Before(o));
+                let p = dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: n, ..Default::default() }, mlirformat::At::Before(o));
                 let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
                 let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
                 if news.len() != olds.len() + 1 {
@@ -284,7 +284,7 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: Op
                 continue;
             }
             let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
-            let p = dialects.create_op(ssa, &aarch64::LdpPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb, offset: n }, mlirformat::At::Before(o));
+            let p = dialects.create_op(ssa, &aarch64::LdpPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb, offset: n, ..Default::default() }, mlirformat::At::Before(o));
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
             let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
             if news.len() != olds.len() + 1 {
@@ -334,12 +334,12 @@ fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpI
                 if st.rn != sp1 || st.offset != Lo12::Imm(0) || n > 256 || num(ssa, st.data) == Some(31) {
                     continue;
                 }
-                dialects.create_op(ssa, &aarch64::StrPre { data: st.data, kind: st.kind, rn: sub.rn, wb, offset: -n }, mlirformat::At::Before(o))
+                dialects.create_op(ssa, &aarch64::StrPre { data: st.data, kind: st.kind, rn: sub.rn, wb, offset: -n, ..Default::default() }, mlirformat::At::Before(o))
             } else if let Some(st) = ssa.op(o).get::<aarch64::Stp>() {
                 if st.rn != sp1 || st.offset != 0 || n > 512 || n % 8 != 0 || num(ssa, st.rt) == Some(31) || num(ssa, st.rt2) == Some(31) {
                     continue;
                 }
-                dialects.create_op(ssa, &aarch64::StpPre { rt: st.rt, rt2: st.rt2, wide: st.wide, rn: sub.rn, wb, offset: -n }, mlirformat::At::Before(o))
+                dialects.create_op(ssa, &aarch64::StpPre { rt: st.rt, rt2: st.rt2, wide: st.wide, rn: sub.rn, wb, offset: -n, ..Default::default() }, mlirformat::At::Before(o))
             } else {
                 continue;
             };
@@ -471,7 +471,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
                 .collect();
             let Some(moved) = moved else { continue };
             let p = match &head {
-                Load::One(l) => dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k }, mlirformat::At::Before(o)),
+                Load::One(l) => dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k, ..Default::default() }, mlirformat::At::Before(o)),
                 Load::Pair(q) => dialects.create_op(ssa, &aarch64::LdpQPost { rn, offset: mlirformat::PairOff::<16>(k), rt: q.rt, rt2: q.rt2, wb: wb.into(), ..Default::default() }, mlirformat::At::Before(o)),
             };
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();

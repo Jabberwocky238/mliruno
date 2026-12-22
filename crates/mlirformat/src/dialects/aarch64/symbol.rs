@@ -190,13 +190,6 @@ impl Lo12 {
         }
     }
 
-    pub(super) const fn symbol(&self) -> Option<&Symbol> {
-        match self {
-            Self::Imm(_) => None,
-            Self::Symbol(s) => Some(s),
-        }
-    }
-
     /// 汇编：`:lo12:foo+8`；数的写法由各 op 自己打印
     pub(super) fn asm_symbol(s: &Symbol) -> String {
         format!(":lo12:{}", s.asm())
@@ -294,5 +287,42 @@ impl PropValue for Lo12 {
 
     fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
         p.at(b'@') || <i64 as PropValue>::ahead(p, spec)
+    }
+}
+
+/// 数存整数，符号存成符号属性（见 [`Symbol`]）；custom 形式为 `+8` 或 `@foo+16`
+impl PropValue for PcRel {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        Ok(match Lo12::from_attr(a, spec)? {
+            Lo12::Imm(v) => Self::Offset(v),
+            Lo12::Symbol(s) => Self::Symbol(s),
+        })
+    }
+
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+        match self {
+            Self::Offset(v) => Some(Attribute::bare_int(*v)),
+            Self::Symbol(s) => s.to_attr(spec),
+        }
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        Self::ir_parse(p)
+    }
+
+    fn print(&self, _: &Slot) -> String {
+        self.ir()
+    }
+
+    fn present(&self, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.at(b'@') || p.at(b'+') || p.at(b'-')
     }
 }

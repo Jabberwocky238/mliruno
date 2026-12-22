@@ -10,19 +10,18 @@
 //! - Rn 编号 31 是 SP，Rt / Rt2 编号 31 是零寄存器。取数写 Rt、Rt2；变址形式另把新基址写回 Rn（结果 `wb`）。
 //! - 取数的 Rt 与 Rt2 不能相同；变址形式的 Rn 不能与 Rt / Rt2 相同（结果不可预测，汇编时拒绝，同 llvm-mc）。
 //! - IR 文字：取数 ` %n [offset = 16] : !aarch64.x<31> -> !aarch64.x<0>, !aarch64.x<1>[, !aarch64.x<31>]`；
-//!   存数 ` %t, %t2, %n [sf = 1, offset = -16] : .. ->[ !aarch64.x<31>]`
+//!   存数 ` %t, %t2, %n [offset = -16] wide : .. ->[ !aarch64.x<31>]`
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Ty, Type, ValueId, NamedAttr};
+use mlircontext::{Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, ir_parse, ir_print, name, phys};
+use super::common::{asm_gpr, gpr_read, name, phys};
 use super::ldst_imm::{Addr, Variant, asm_addr};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 寻址形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,97 +116,9 @@ impl Form {
         Ok(v)
     }
 
-    const fn has_sf(&self) -> bool {
-        self.store && self.variants.len() > 1
-    }
-
-    fn operands(&self, f: &Fields) -> Vec<ValueId> {
-        if self.store { vec![f.data, f.data2, f.rn] } else { vec![f.rn] }
-    }
-
-    fn results<'a>(&self, f: &Fields) -> Vec<Type<'a>> {
-        let mut r: Vec<Type<'a>> = Vec::new();
-        if !self.store {
-            r.push(f.rt.into());
-            r.push(f.rt2.into());
-        }
-        if self.writeback() {
-            r.push(f.wb.into());
-        }
-        r
-    }
-
-    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
-        let mut a = vec![("offset", f.offset.into())];
-        if self.has_sf() {
-            a.insert(0, ("sf", f.wide.into()));
-        }
-        a
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let attrs = self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)).collect::<Vec<_>>();
-        let mut st = OperationState::default().with_attrs(itn, attrs);
-        for v in self.operands(f) {
-            st = st.operand(v);
-        }
-        st.results_ty((self.results(f)).into_iter().map(|t| itn.legacy_ty(&t)))
-    }
-
-    /// 由 operand、`sf`、偏移、结果类型拼出字段
-    fn assemble(&self, operands: &[ValueId], sf: Option<i128>, offset: i128, results: &[Ty], itn: &Interners) -> Result<Fields, &'static str> {
-        let (data, data2, rn) = match (self.store, operands) {
-            (true, &[d, d2, n]) => (d, d2, n),
-            (false, &[n]) => (ValueId::default(), ValueId::default(), n),
-            _ => return Err("operand 个数不对"),
-        };
-        let gpr = |t: &Ty| Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是 !aarch64.x / !aarch64.w");
-        let none = Gpr::default();
-        let (rt, rt2, wb) = match (self.store, self.writeback(), results) {
-            (false, false, [a, b]) => (gpr(a)?, gpr(b)?, none),
-            (false, true, [a, b, w]) => (gpr(a)?, gpr(b)?, gpr(w)?),
-            (true, false, []) => (none, none, none),
-            (true, true, [w]) => (none, none, gpr(w)?),
-            _ => return Err("结果个数不对"),
-        };
-        let wide = match sf {
-            None => self.store && self.variants[0].wide,
-            Some(0) => false,
-            Some(1) => true,
-            Some(_) => return Err("sf 只能是 0 / 1"),
-        };
-        let offset = i64::try_from(offset).map_err(|_| "偏移超出范围")?;
-        let f = Fields {
-            data,
-            data2,
-            rt,
-            rt2,
-            wide,
-            rn,
-            wb,
-            offset,
-        };
-        self.check(&f)?;
-        Ok(f)
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let sf = if self.has_sf() { Some(i128::from(op.int_attr(itn, "sf").ok_or(())?)) } else { None };
-        self.assemble(op.operands(), sf, op.int_attr(itn, "offset").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let names: &[&str] = if self.has_sf() { &["sf", "offset"] } else { &["offset"] };
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, if self.store { 3 } else { 1 }, names)?;
-        let (sf, offset) = if self.has_sf() { (Some(attrs[0]), attrs[1]) } else { (None, attrs[0]) };
-        self.assemble(&operands, sf, offset, &results, ssa.interners()).or_else(|e| p.err(e))
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &self.operands(f), &self.attrs(f), &self.results(f))
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     /// 读入后登记寄存器：读两个数据（存数）与 Rn，写 Rt、Rt2（取数）与回写的 Rn

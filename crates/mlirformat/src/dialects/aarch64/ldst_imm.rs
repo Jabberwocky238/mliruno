@@ -16,7 +16,7 @@
 //! - 偏移形式的偏移可以是 `:lo12:` 符号（[`Lo12`]）：用缩放编码，imm12 填 0，登记 fixup `ldst<8|16|32|64|128>_lo12`。
 //! - Rn 编号 31 是 SP；Rt 为通用寄存器时编号 31 是零寄存器。
 //! - 读：存数为 Rt（按本 op 的种类与宽度）与 Rn；取数为 Rn。写：取数写 Rt；变址形式另把新基址写回 Rn（结果 `wb`）。
-//! - 存数没有 Rt 结果；有多种变体时数据的种类与宽度记在属性 `size`（位数）与 `fp`（浮点 / SIMD 为 1，否则省略）。
+//! - 存数没有 Rt 结果；`str` 有多种变体，数据的种类与宽度记在属性 `kind`（`w` / `x` / `b` / `h` / `s` / `d` / `q`）。
 //! - 变址形式的 Rt 与 Rn 不能是同一通用寄存器（结果不可预测，汇编时拒绝，同 llvm-mc）。
 //! - IR 文字：取数 ` %n [offset = 8] : !aarch64.x<1> -> !aarch64.x<0>[, !aarch64.x<1>]`，符号 ` %n, @foo+8 : ..`；
 //!   存数 ` %t, %n [size = 64, offset = -16] : !aarch64.x<2>, !aarch64.x<31> ->[ !aarch64.x<31>]`；
@@ -24,16 +24,15 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, NamedAttr, OperationState, Ty, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
 use super::branch::ldst_lo12;
-use super::common::{IrOpt, asm_data, asm_gpr, data_read, dname, dphys, gpr_read, ir_parse_opt, ir_print_sym, name, phys};
+use super::common::{asm_data, asm_gpr, data_read, dname, dphys, gpr_read, name, phys};
 use super::reg::{DataKind, DataReg, Gpr, R31};
-use super::symbol::{Lo12, Symbol};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use super::symbol::Lo12;
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 寻址形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,11 +223,6 @@ impl Form {
         if self.store { f.kind } else { f.rt.kind() }
     }
 
-    /// 存数且有多种变体时 IR 记数据的种类与宽度
-    const fn has_kind(&self) -> bool {
-        self.store && self.variants.len() > 1
-    }
-
     /// 检查并选出（变体，编码形式）
     fn check(&self, f: &Fields) -> Result<(Access, Enc), &'static str> {
         let v = self.variant(self.width(f)).ok_or("该数据类型没有这种寄存器")?;
@@ -253,121 +247,9 @@ impl Form {
         Ok((v, enc))
     }
 
-    fn operands(&self, f: &Fields) -> Vec<ValueId> {
-        if self.store { vec![f.data, f.rn] } else { vec![f.rn] }
-    }
-
-    fn results<'a>(&self, f: &Fields) -> Vec<Type<'a>> {
-        let mut r: Vec<Type<'a>> = Vec::new();
-        if !self.store {
-            r.push(f.rt.into());
-        }
-        if self.writeback() {
-            r.push(f.wb.into());
-        }
-        r
-    }
-
-    /// 整数属性（符号另记）
-    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
-        let mut a = Vec::new();
-        if self.has_kind() {
-            a.push(("size", self.width(f).bits().into()));
-            if self.width(f).is_fp() {
-                a.push(("fp", 1));
-            }
-        }
-        if let Lo12::Imm(o) = f.offset {
-            a.push(("offset", o.into()));
-        }
-        if f.unscaled {
-            a.push(("unscaled", 1));
-        }
-        a
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut attrs: Vec<NamedAttr<'a>> = self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)).collect();
-        if let Lo12::Symbol(s) = &f.offset {
-            attrs.extend(s.attrs());
-        }
-        let mut st = OperationState::default().with_attrs(itn, attrs);
-        for v in self.operands(f) {
-            st = st.operand(v);
-        }
-        st.results_ty((self.results(f)).into_iter().map(|t| itn.legacy_ty(&t)))
-    }
-
-    /// 由 operand、符号、属性（`size`、`fp`、`offset`、`unscaled`，没写为 `None`）、结果类型拼出字段
-    fn assemble(&self, operands: &[ValueId], symbol: Option<Symbol>, attrs: [Option<i128>; 4], results: &[Ty], itn: &Interners) -> Result<Fields, &'static str> {
-        let (data, rn) = match (self.store, operands) {
-            (true, &[d, n]) => (d, n),
-            (false, &[n]) => (ValueId::default(), n),
-            _ => return Err("operand 个数不对"),
-        };
-        let data_reg = |t: &Ty| DataReg::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是寄存器");
-        let gpr = |t: &Ty| Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "回写结果必须是 !aarch64.x");
-        let (rt, wb) = match (self.store, self.writeback(), results) {
-            (false, false, [t]) => (data_reg(t)?, Gpr::default()),
-            (false, true, [t, w]) => (data_reg(t)?, gpr(w)?),
-            (true, false, []) => (DataReg::default(), Gpr::default()),
-            (true, true, [w]) => (DataReg::default(), gpr(w)?),
-            _ => return Err("结果个数不对"),
-        };
-        let [size, fp, offset, unscaled] = attrs;
-        let kind = match (self.store, self.has_kind(), size, fp) {
-            (false, _, None, None) => DataKind::default(),
-            (true, false, None, None) => self.variants[0].kind,
-            (true, true, Some(b), fp) => {
-                let fp = match fp {
-                    None => false,
-                    Some(1) => true,
-                    Some(_) => return Err("fp 只能是 1（或省略）"),
-                };
-                u32::try_from(b).ok().and_then(|b| DataKind::from_bits(fp, b)).ok_or("size / fp 不是合法的数据寄存器")?
-            }
-            _ => return Err("size / fp 属性不对"),
-        };
-        let offset = match (symbol, offset) {
-            (Some(s), None) => Lo12::Symbol(s),
-            (None, Some(o)) => Lo12::Imm(i64::try_from(o).map_err(|_| "偏移超出范围")?),
-            (None, None) => return Err("缺少 offset"),
-            (Some(_), Some(_)) => return Err("符号与 offset 只能有一个"),
-        };
-        let unscaled = match unscaled {
-            None => false,
-            Some(1) => true,
-            Some(_) => return Err("unscaled 只能是 1（或省略）"),
-        };
-        let f = Fields { data, rt, kind, rn, wb, offset, unscaled };
-        self.check(&f)?;
-        Ok(f)
-    }
-
-    const NAMES: [&'static str; 4] = ["size", "fp", "offset", "unscaled"];
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let mut attrs = [None; 4];
-        for (i, n) in Self::NAMES.iter().enumerate() {
-            if op.attr(itn, n).is_some() {
-                attrs[i] = Some(i128::from(op.int_attr(itn, n).ok_or(())?));
-            }
-        }
-        let symbol = Symbol::from_attrs(op, itn)?;
-        self.assemble(op.operands(), symbol, attrs, op.result_types(), itn).map_err(|_| ())
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrOpt { operands, symbol, attrs, results } = ir_parse_opt(ssa, p, 1 + self.store as usize, &Self::NAMES)?;
-        let attrs = [attrs[0], attrs[1], attrs[2], attrs[3]];
-        self.assemble(&operands, symbol, attrs, &results, ssa.interners()).or_else(|e| p.err(e))
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print_sym(ssa, p, &self.operands(f), f.offset.symbol(), &self.attrs(f), &self.results(f))
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     /// 读入后登记寄存器：读数据（存数）与 Rn，写 Rt（取数）与回写的 Rn

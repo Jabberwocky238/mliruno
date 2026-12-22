@@ -96,7 +96,7 @@ fn store_kept_when_slot_address_escapes_to_call() {
   func.func @f(%arg0: !aarch64.x<31>, %arg1: !aarch64.x<19>, %arg2: !aarch64.x<20>) {
     %0 = aarch64.add_imm %arg0, 8 : !aarch64.x<31> -> !aarch64.x<0>
     %1 = aarch64.bl @g implicit(%0) : !aarch64.x<0> -> !aarch64.x<30>
-    aarch64.str %arg1, %arg0 [size = 64, offset = 8] : !aarch64.x<19>, !aarch64.x<31> -> ()
+    aarch64.str %arg1, %arg0 [kind = x, offset = 8] : !aarch64.x<19>, !aarch64.x<31> -> ()
     %2 = aarch64.ldr %arg2 [offset = 0] : !aarch64.x<20> -> !aarch64.x<3>
     aarch64.ret %1 implicit(%2) : !aarch64.x<30>, !aarch64.x<3>
   }
