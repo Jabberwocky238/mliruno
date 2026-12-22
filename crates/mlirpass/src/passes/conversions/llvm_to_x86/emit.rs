@@ -338,7 +338,8 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let rw = &mut *self.rw;
         let (flags, cond) = match test {
             Test::Flags(f, c) => (f, c),
-            Test::Nonzero(v) => {
+            Test::Nonzero(v, low) => {
+                let width = if low { Some(x86::OpWidth::W32) } else { width };
                 let t = rw.create_at(&x86::TestRr { src1: v, src2: v, width, ..Default::default() }, at);
                 (rw.ssa().op(t).result(0), CC_NE)
             }

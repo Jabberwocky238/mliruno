@@ -941,11 +941,11 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
                 let cond = Cond(if negate { cond ^ 1 } else { cond });
                 rw.create_at(&aarch64::BCond { flags, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
             }
-            Test::Nonzero(rt) if negate => {
-                rw.create_at(&aarch64::Cbz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            Test::Nonzero(rt, low) if negate => {
+                rw.create_at(&aarch64::Cbz { rt, wide: !low, dest, dest_args, fall, fall_args, ..Default::default() }, at);
             }
-            Test::Nonzero(rt) => {
-                rw.create_at(&aarch64::Cbnz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            Test::Nonzero(rt, low) => {
+                rw.create_at(&aarch64::Cbnz { rt, wide: !low, dest, dest_args, fall, fall_args, ..Default::default() }, at);
             }
             Test::Bit(rt, bit) if negate => {
                 rw.create_at(&aarch64::Tbz { rt, bit, dest, dest_args, fall, fall_args, ..Default::default() }, at);
@@ -1432,7 +1432,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `cbnz`
     fn branch_test(&mut self, c: ValueId) -> crate::behaviors::Test<ValueId> {
-        crate::behaviors::Test::Nonzero(c)
+        crate::behaviors::Test::Nonzero(c, false)
     }
 
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {

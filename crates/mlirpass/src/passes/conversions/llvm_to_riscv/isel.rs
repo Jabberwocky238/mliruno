@@ -341,7 +341,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
                 let v = self.setcc(f, cc);
                 (v, self.e.zero(), 1)
             }
-            Test::Nonzero(c) => (c, self.e.zero(), 1),
+            // `i32` 在寄存器里是符号扩展的，整个比也一样
+            Test::Nonzero(c, _) => (c, self.e.zero(), 1),
             // BIT_TEST 为假：通用层不会给出
             Test::Bit(..) => unreachable!("riscv 不按一位跳转"),
         };
@@ -353,7 +354,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     /// 浮点比较先算成 0 / 1（`fcmp_value` 在被转换的 op 前出指令，拆块后那里已不是跳转所在的块）；整数比较跳转时直接比两边
     fn settle(&mut self, test: Test<Cmp>) -> Test<Cmp> {
         match test {
-            Test::Flags(f @ Cmp::Float(..), cc) => Test::Nonzero(self.setcc(f, cc)),
+            Test::Flags(f @ Cmp::Float(..), cc) => Test::Nonzero(self.setcc(f, cc), false),
             t => t,
         }
     }

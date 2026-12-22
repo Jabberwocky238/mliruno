@@ -181,7 +181,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             };
             let w = value_width(e, x)?;
             let v = e.get(x)?;
-            (w == 32 || w == 64 || (w < 32 && e.known_bits(v).zero_extended(w))).then_some((v, eq))
+            (w == 32 || w == 64 || (w < 32 && e.known_bits(v).zero_extended(w))).then_some((v, eq, w == 32 && E::HighBits::anyext(w)))
         });
         // 合进跳转的单个位测试直接 `tbz` / `tbnz`：`icmp eq / ne (and x, 2^k), 0`
         // 测第 k 位，`icmp slt x, 0` / `icmp sgt x, -1` 测符号位（窄整数测它自己宽度的最高位，与高位怎么扩展无关）。
@@ -216,8 +216,8 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         } else {
             None
         };
-        let test = if let Some((v, _)) = zero_test {
-            Test::Nonzero(v)
+        let test = if let Some((v, _, low)) = zero_test {
+            Test::Nonzero(v, low)
         } else if let Some((v, bit, _, _)) = bit_test {
             Test::Bit(v, bit)
         } else if let Some((c, _, _)) = i1bit {
@@ -244,7 +244,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
         let weights = r.branch_weights.as_ref().and_then(|a| a.ints()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
-        if i1bit.is_some_and(|(_, neg, _)| neg) || zero_test.is_some_and(|(_, eq)| eq) || bit_test.is_some_and(|(_, _, set_true, _)| !set_true) {
+        if i1bit.is_some_and(|(_, neg, _)| neg) || zero_test.is_some_and(|(_, eq, _)| eq) || bit_test.is_some_and(|(_, _, set_true, _)| !set_true) {
             branch(e, op, from, test, (r.false_dest, fa), (r.true_dest, ta), weights.map(|(x, y)| (y, x)));
         } else {
             branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa), weights);

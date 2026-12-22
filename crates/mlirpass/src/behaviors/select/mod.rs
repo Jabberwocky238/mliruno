@@ -600,7 +600,8 @@ pub(crate) trait FISel<'s, 'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Test<F> {
     Flags(F, u8),
-    Nonzero(ValueId),
+    /// 寄存器非零；为真时只看低 32 位（`i32` 的高位不定义）
+    Nonzero(ValueId, bool),
     /// 值的第 `k` 位为 1（只在 [`Features::bit_test`] 为真的目标上出现：aarch64 `tbnz` / 取反 `tbz`）
     Bit(ValueId, u8),
 }
