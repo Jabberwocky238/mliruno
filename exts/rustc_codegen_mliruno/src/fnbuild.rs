@@ -1851,6 +1851,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let inv = InvokeOp {
             callee_operands: c.callee_operands,
             callee: c.callee,
+            var_callee_type: c.var_callee_type,
             arg_attrs: c.arg_attrs,
             res_attrs: c.res_attrs,
             op_bundle_sizes: c.op_bundle_sizes,
@@ -1947,6 +1948,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         // rust-call：最后一个实参是元组，拆成各字段分别传（同 function.rs）
         let sig = fty.fn_sig(tcx);
         let rust_call = sig.abi() == rustc_abi::ExternAbi::RustCall;
+        // 变参函数：固定参数的个数
+        let fixed = sig.c_variadic().then(|| sig.inputs().skip_binder().len());
+        let mut fixed_tys = None;
         let mut items = Vec::with_capacity(args.len());
         // Move 的整个本地变量（不是目标本身）直接传地址（同 function.rs）
         let mut direct: Vec<bool> = Vec::with_capacity(args.len());
@@ -1966,6 +1970,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
         }
         for (i, (v, l)) in items.into_iter().enumerate() {
+            if fixed == Some(i) {
+                fixed_tys = Some(tys.len());
+            }
             if i == 0 && virtual_self {
                 let V::Pair(data, _) = v else { return Err(Uncovered::any()) };
                 vals.push(data);
@@ -2021,6 +2028,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             Attribute::Array(ds.into_iter().map(Attribute::Dict).collect())
         });
+        let var_callee_type = fixed.map(|_| Attribute::Type(build::variadic_type(&tys[..fixed_tys.unwrap_or(tys.len())], ret_ty.as_ref())));
         let (callee_attr, operands) = match callee {
             Ok(sym) => (Some(sym_attr(&sym)), vals),
             Err(f) => {
@@ -2029,7 +2037,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 (None, ops)
             }
         };
-        let c = CallOp { callee_operands: operands, callee: callee_attr, op_bundle_sizes: build::dense_array(32, &[]), arg_attrs, res_attrs: narrow.ret, result: ret_ty.iter().map(|t| self.ssa.interners().legacy_ty(t)).collect(), ..Default::default() };
+        let c = CallOp { callee_operands: operands, callee: callee_attr, var_callee_type, op_bundle_sizes: build::dense_array(32, &[]), arg_attrs, res_attrs: narrow.ret, result: ret_ty.iter().map(|t| self.ssa.interners().legacy_ty(t)).collect(), ..Default::default() };
         if std::mem::take(&mut self.tail) {
             let c = CallOp { tail_call_kind: Some(CallOp::musttail()), ..c };
             let r = self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));

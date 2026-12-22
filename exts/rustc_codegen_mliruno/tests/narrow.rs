@@ -47,6 +47,7 @@ unsafe extern "C" {
     fn c_i32(x: i32) -> i64;
     fn c_ret_i32(x: u64) -> i32;
     fn c_stack_i32(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, x: i32, y: i32) -> i64;
+    fn c_variadic(n: u8, ...) -> i64;
 }
 
 #[panic_handler]
@@ -141,6 +142,12 @@ pub unsafe extern "C" fn test_calls(x: u64, out: *mut i64) -> usize {
         put((c_ret_i32(x >> 8) == (x >> 8) as i32) as i64);
     }
     n
+}
+
+/// 变参：固定的窄实参照样扩展，变参按各自的宽度取
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn test_variadic(x: u64) -> i64 {
+    unsafe { c_variadic(x as u8, x as i32, x, 2.5f64, (x >> 32) as i32) }
 }
 
 #[unsafe(no_mangle)]

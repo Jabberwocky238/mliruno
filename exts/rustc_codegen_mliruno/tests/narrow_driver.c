@@ -1,8 +1,10 @@
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 void rust_eh_personality(void) {}
 size_t test_calls(uint64_t x, int64_t *out);
 size_t peer_calls(uint64_t x, int64_t *out);
+int64_t test_variadic(uint64_t x);
 #define TYPE(name, type)                                                                             \
   int64_t test_##name(type x);                                                                       \
   type test_ret_##name(uint64_t x);                                                                  \
@@ -32,6 +34,18 @@ TYPE(i16, int16_t)
 TYPE(u32, uint32_t)
 TYPE(i32, int32_t)
 
+int64_t c_variadic(uint8_t n, ...) {
+  va_list ap;
+  va_start(ap, n);
+  int64_t r = n;
+  r = r * 31 + va_arg(ap, int32_t);
+  r = r * 31 + va_arg(ap, int64_t);
+  r = r * 31 + (int64_t)(va_arg(ap, double) * 10);
+  r = r * 31 + va_arg(ap, int32_t);
+  va_end(ap);
+  return r;
+}
+
 int main(void) {
   static const uint64_t xs[] = {0, 0x123456789abcdef0u, 0xffffffffffffff80u, 0xffffff00u, 0xffffffff0000ffffu, 0x8000800080008001u, ~(uint64_t)0};
   for (size_t i = 0; i < sizeof xs / sizeof *xs; i++) {
@@ -50,7 +64,7 @@ int main(void) {
     call_i16(xs[i]);
     call_u32(xs[i]);
     call_i32(xs[i]);
-    printf("\n");
+    printf("\nvariadic %lld\n", (long long)test_variadic(xs[i]));
   }
   return 0;
 }
