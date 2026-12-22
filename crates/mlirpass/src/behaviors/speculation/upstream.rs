@@ -10,6 +10,7 @@ pub(super) fn register(t: &mut SpeculateTable) {
     t.add::<arith::DivUI>().add::<arith::CeilDivUI>().add::<arith::RemUI>();
     t.add::<arith::DivSI>().add::<arith::CeilDivSI>().add::<arith::RemSI>();
     t.add::<llvm::UDivOp>().add::<llvm::SDivOp>();
+    t.add::<llvm::URemOp>().add::<llvm::SRemOp>();
     t.add::<affine::ForOp>().add::<scf::For>();
     t.add::<memref::DimOp>().add::<tensor::DimOp>();
     t.add::<vector::TransferReadOp>().add::<vector::TransferWriteOp>();
@@ -66,6 +67,19 @@ impl Speculate<'_> for arith::CeilDivSI {
 }
 
 impl Speculate<'_> for llvm::SDivOp {
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
+        nonzero_not_minus_one(cx, self.rhs)
+    }
+}
+
+impl Speculate<'_> for llvm::URemOp {
+    fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
+        nonzero(cx, self.rhs)
+    }
+}
+
+/// 除数也不能是 -1：x86 的 `idiv` 算 `INT_MIN rem -1` 同样触发异常（`llvm-licm` 的条件也是这样）
+impl Speculate<'_> for llvm::SRemOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
         nonzero_not_minus_one(cx, self.rhs)
     }
