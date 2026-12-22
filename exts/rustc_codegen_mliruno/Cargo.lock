@@ -165,7 +165,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mlircontext"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "fixedbitset",
  "moremath",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.16.14"
+version = "0.16.15"
 dependencies = [
  "functable",
  "mlircontext",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.16.9"
+version = "0.16.10"
 dependencies = [
  "mlircontext",
  "proc-macro2",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.20.19"
+version = "0.20.20"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.14"
+version = "0.4.15"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "clap",
  "functable",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "moremath"
-version = "0.2.13"
+version = "0.2.14"
 dependencies = [
  "functable",
  "moremath-macros",
@@ -375,7 +375,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unoalloc"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "allocator-api2",
  "bumpalo",

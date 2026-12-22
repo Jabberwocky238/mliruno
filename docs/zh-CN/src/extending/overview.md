@@ -41,7 +41,7 @@ my-isa/
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.3.19", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
+mliruno = { version = "=0.3.20", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
 ```
 
 只需要依赖 `mliruno`。`#[mlir::op]`、`#[mlir::dialect]` 等宏生成的代码引用 `::mliruno::format::..` 与 `::mliruno::context::..`，
