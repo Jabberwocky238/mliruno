@@ -187,7 +187,9 @@ fn is_unreachable(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
 /// 各后继里统一的块参数换成传入的值
 fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId, devirt: bool) -> bool {
     let mut changed = false;
-    for s in rw.ssa().op(op).successors().to_vec() {
+    // 大 switch 的许多分支去同一块，看一次就够
+    let mut seen = HashSet::new();
+    for s in rw.ssa().op(op).successors().to_vec().into_iter().filter(|&s| seen.insert(s)) {
         changed |= uniform_block_args(rw, s, devirt);
     }
     changed

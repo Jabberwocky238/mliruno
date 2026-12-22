@@ -121,36 +121,35 @@ pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId, devir
     if preds.len() == 1 && !exp && !single_const {
         return false;
     }
+    let args = rw.ssa().block(dest).args().to_vec();
+    if !args.iter().any(|&a| rw.ssa().value(a).has_uses()) {
+        return false;
+    }
+    // 各入边送的实参，每个前驱终结符只取一次：几百个分支去同一块的 switch 在 `preds` 里有几百项，逐边逐参数各解析一次整个
+    // switch 是立方级（j8 的字节码分派编几分钟不停）
+    let mut seen = HashSet::new();
+    let mut edges: Vec<Vec<ValueId>> = Vec::with_capacity(preds.len());
+    for u in preds.iter().filter(|u| seen.insert(u.op)) {
+        let Some(all) = rw.behaviors().branch().all_operands(rw.ssa(), u.op) else { return false };
+        edges.extend(rw.ssa().op(u.op).successors().iter().zip(all).filter(|(s, _)| **s == dest).map(|(_, vs)| vs));
+    }
     let mut changed = false;
-    for (n, a) in rw.ssa().block(dest).args().to_vec().into_iter().enumerate() {
+    for (n, a) in args.into_iter().enumerate() {
         if !rw.ssa().value(a).has_uses() {
             continue;
         }
         // 各入边送进来的值都相同（回边送回自己的不算）时换成它；bad：有拿不到实参的边或两个不同的值
         let (mut common, mut bad): (Option<ValueId>, bool) = (None, false);
-        for u in &preds {
-            let succs = rw.ssa().op(u.op).successors().to_vec();
-            if rw.behaviors().branch().operands(rw.ssa(), u.op, 0).is_none() {
+        for vs in &edges {
+            let v = vs.get(n).copied();
+            if exp && v == Some(a) {
+                continue;
+            }
+            if v.is_none() || (common.is_some() && common != v) {
                 bad = true;
                 break;
             }
-            for (i, s) in succs.into_iter().enumerate() {
-                if s != dest {
-                    continue;
-                }
-                let v = rw.behaviors().branch().operands(rw.ssa(), u.op, i).and_then(|vs| vs.get(n).copied());
-                if exp && v == Some(a) {
-                    continue;
-                }
-                if v.is_none() || (common.is_some() && common != v) {
-                    bad = true;
-                    break;
-                }
-                common = v;
-            }
-            if bad {
-                break;
-            }
+            common = v;
         }
         if single_const && common.is_some_and(|c| rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), c).is_none()) {
             continue;
@@ -160,6 +159,8 @@ pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId, devir
             && c != a
         {
             rw.replace_all_uses(a, c);
+            // 边上传的 `a` 也跟着换了
+            edges.iter_mut().flatten().filter(|v| **v == a).for_each(|v| *v = c);
             changed = true;
         }
     }
@@ -388,7 +389,9 @@ impl<'a> Rule<'a> for DropUnreachableCondBranch {
 /// 各后继里统一的块参数换成传入的值（`SimplifyUniformBlockArguments`）
 fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId, devirt: bool) -> bool {
     let mut changed = false;
-    for s in rw.ssa().op(op).successors().to_vec() {
+    // 大 switch 的许多分支去同一块，看一次就够
+    let mut seen = HashSet::new();
+    for s in rw.ssa().op(op).successors().to_vec().into_iter().filter(|&s| seen.insert(s)) {
         changed |= uniform_block_args(rw, s, devirt);
     }
     changed
