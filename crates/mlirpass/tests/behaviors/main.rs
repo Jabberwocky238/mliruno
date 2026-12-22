@@ -27,13 +27,13 @@ mod widen;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{Pass, PassCx, PassManager};
-use moremath::ThreadMulti;
+use functable::MultiThreadExecutor;
 
 use test_dialect::TestDialect;
 
-/// 多线程执行器：线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
-fn exec() -> ThreadMulti {
-    ThreadMulti::default()
+/// 多线程执行器：线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
+fn exec() -> MultiThreadExecutor {
+    MultiThreadExecutor::default()
 }
 
 /// 解析 `src`、跑 `pass`、打印

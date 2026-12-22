@@ -18,7 +18,7 @@ pub trait Pass: Send + Sync {
 ```
 
 - `PassCx` is the read-only environment: `cx.ctx()` and `cx.dialects()`.
-- `Exec` (in `mlirformat`) is the object-safe face of any `moremath::Executor`, whose methods are
+- `Exec` (in `mlirformat`) is the object-safe face of any `functable::Executor`, whose methods are
   generic and cannot be `dyn`. Parallel work goes through `exec.split(|s| { s.spawn(..); .. })`,
   which works like `std::thread::scope`: tasks may borrow from the caller and are all finished when
   `split` returns; a task may `split` again (nested parallelism). One virtual call per op per pass is
@@ -32,7 +32,7 @@ pub trait Pass: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
 - `PassManager::on(anchor)` runs its passes, in order, on every top-level op named `anchor`.

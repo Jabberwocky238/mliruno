@@ -903,7 +903,7 @@ fn first_diff(want: &str, got: &str) -> String {
     format!("length: want {} lines, got {}", want.lines().count(), got.lines().count())
 }
 
-fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &moremath::ThreadMulti) -> Result<(), String> {
+fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functable::MultiThreadExecutor) -> Result<(), String> {
     let g = d.parse(ctx, generic, exec).map_err(|e| format!("parse generic: {e}"))?;
     let out = d.print(ctx, &g, true, exec);
     if out != generic {
@@ -987,7 +987,7 @@ fn round_trip() {
     assert!(failures.is_empty(), "{} of {total} chunks fail", failures.len());
 }
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

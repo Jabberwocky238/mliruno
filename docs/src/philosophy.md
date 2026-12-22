@@ -10,9 +10,9 @@ forces in the code.
 Compilers are usually written sequentially and parallelised later, one hot spot at a time. mliruno
 inverts that: the unit of work is designed to be split from the start.
 
-- Every parse, translation and pass **receives an executor** (`moremath::Executor`, or `&dyn Exec`
+- Every parse, translation and pass **receives an executor** (`functable::Executor`, or `&dyn Exec`
   inside passes). The library never chooses one; only an entry point (a tool's `main`) picks
-  `ThreadSingle` or `ThreadMulti`. There are no parallel `_in` variants of functions — the executor
+  `SingleThreadExecutor` or `MultiThreadExecutor`. There are no parallel `_in` variants of functions — the executor
   is part of the one and only signature.
 - The IR container can be **split and rejoined**: `SsaCfg::fork` / `absorb` and `lend` / `unlend`
   let different threads build or modify disjoint parts of the IR, and ids survive the round trip.

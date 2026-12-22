@@ -9,7 +9,7 @@ use mliruno::format::dialects::aarch64::Aarch64 as Isa;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
-use mliruno::moremath::ThreadSingle;
+use functable::SingleThreadExecutor;
 use mliruno::pass::{Aarch64RegAlloc, LlvmToAarch64, PassCx, PassManager};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 
@@ -85,7 +85,7 @@ fn darwin_calls() {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = ThreadSingle;
+    let exec = SingleThreadExecutor;
     let mut ssa = ds.parse(&ctx, IR, &exec).unwrap();
     PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let top = ssa.top();

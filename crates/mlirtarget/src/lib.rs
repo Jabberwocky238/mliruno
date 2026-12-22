@@ -33,8 +33,8 @@ pub use object_builder::ObjectBuilder;
 pub use object::{Binding, CallFrame, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
 pub use target::{AsmText, Module, Target};
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
 #[cfg(test)]
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

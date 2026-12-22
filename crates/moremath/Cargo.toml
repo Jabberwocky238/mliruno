@@ -10,16 +10,10 @@ keywords = ["bf16", "f16", "tf32", "float", "bitfield"]
 
 [dependencies]
 moremath-macros = "=0.2.5"
-# The executor interface (`Execute` / `Executor` / `Split`) lives in functable; this crate
-# implements it (`ThreadSingle`, `ThreadMulti`).
-functable = { version = "=0.3.1", default-features = false, features = ["alloc"], optional = true }
 
 [features]
-# `ThreadSingle` (`thread_single.rs`): functable's `Executor`, every task on the calling thread.
-# Still `no_std`.
-alloc = ["dep:functable"]
-# `ThreadMulti` (`thread_multi.rs`): the same traits, lock-free, over a pool of OS threads.
-std = ["alloc"]
+# `DomTree` (`dominator.rs`). Still `no_std`.
+alloc = []
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

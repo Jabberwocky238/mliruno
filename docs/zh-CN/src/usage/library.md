@@ -42,9 +42,9 @@ dialects.add(arith);
 ## 2. 选执行器（只在这里）
 
 ```rust
-use mliruno::moremath::{ThreadMulti, ThreadSingle};
+use functable::{MultiThreadExecutor, SingleThreadExecutor};
 
-let exec = ThreadMulti::default();   // 或 &ThreadSingle
+let exec = MultiThreadExecutor::default();   // 或 &SingleThreadExecutor
 ```
 
 库从不自己选执行器。在入口选一个，往下传。

@@ -17,4 +17,4 @@ mlircontext = "=0.4.10"
 moremath = { version = "=0.2.14", features = ["alloc"] }
 
 [dev-dependencies]
-moremath = { version = "=0.2.14", features = ["std"] }
+functable = { version = "=0.3.2", features = ["std"] }

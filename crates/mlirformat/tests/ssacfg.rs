@@ -163,7 +163,7 @@ fn unregistered_is_an_error() {
     assert!(all.parse(&ctx, "%0 = \"test.add\"() : () -> i32\n", &test_exec()).is_err());
 }
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

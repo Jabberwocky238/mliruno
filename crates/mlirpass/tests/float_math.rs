@@ -15,7 +15,7 @@ fn select(target: impl Dialect + 'static, pass: impl Pass + 'static, sched: impl
     ds.add(target);
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadSingle;
+    let exec = functable::SingleThreadExecutor;
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(pass).add(sched).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
@@ -104,7 +104,7 @@ fn x86_asm(ir: &str) -> String {
     ds.add(<X86>::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadSingle;
+    let exec = functable::SingleThreadExecutor;
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let f = ssa.block(ssa.top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();

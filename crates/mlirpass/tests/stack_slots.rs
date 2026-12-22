@@ -21,7 +21,7 @@ fn run_asm(asm: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &exec).unwrap();
     let region = func_region(&ssa);
     ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
@@ -34,7 +34,7 @@ fn run_ir(ir: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let region = func_region(&ssa);

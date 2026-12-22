@@ -34,12 +34,12 @@
 
 - 整个 mliruno 是**并行计算优先**的架构。
 - 性能要求：单线程不要求比谁快；**多线程必须快于所有编译器**。
-- 所有的解析过程、翻译过程和 pass 都必须兼容 moremath 的 execute 架构
-  （`moremath::Execute` 为一个任务，`moremath::Executor` 执行一批任务并按任务顺序返回结果；
-  执行器有单线程 `ThreadSingle` 与线程池 `ThreadMulti` 两种实现）。
-- 兼容方式：所有解析、翻译、pass 的接口都接收执行器参数 `&dyn Exec`（mlirformat 定义，任意 `moremath::Executor` 自动实现，见 7.1），
+- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构
+  （`functable::Execute` 为一个任务，`functable::Executor` 执行一批任务并按任务顺序返回结果；
+  执行器有单线程 `SingleThreadExecutor` 与线程池 `MultiThreadExecutor` 两种实现）。
+- 兼容方式：所有解析、翻译、pass 的接口都接收执行器参数 `&dyn Exec`（mlirformat 定义，任意 `functable::Executor` 自动实现，见 7.1），
   库内不自行选择执行器。直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
-- 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
+- 只有入口（如命令行工具的 `main`）才选择具体的 `SingleThreadExecutor` / `MultiThreadExecutor`。
 - 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `&dyn Exec`（见 6.2）。
 - 全仓库使用 **std**（moremath、unoalloc 自身可以不带 std 编译，别处不要求）。
 - **禁止使用锁**（`Mutex`、`RwLock`、`Condvar`）；并发共享只用原子量，且尽可能少用。现有的：`SsaCfg` 的 id 段计数器、驻留表（12.24.4）、rustc 后端的任务分派。
@@ -542,17 +542,17 @@ pub trait Pass: Send + Sync {
 }
 // mlirformat::Exec：执行器的 dyn 形式（解析、打印、pass 共用）
 pub trait Exec: Sync { fn threads(&self) -> usize; fn split_dyn<'t>(&self, f: &mut dyn FnMut(&mut Split<'t>)); }
-impl<E: moremath::Executor + Sync> Exec for E { .. }   // 任意执行器自动可用
+impl<E: functable::Executor + Sync> Exec for E { .. }   // 任意执行器自动可用
 impl dyn Exec + '_ { pub fn split<'t, F: FnOnce(&mut Split<'t>)>(&self, f: F); }   // 直接用这个
 
 exec.split(|s| for p in parts.iter_mut() { s.spawn(move || work(p)) });   // 同 thread::scope：返回时全部完成
 
 let pm = PassManager::on("func.func").add(Canonicalize).add(CommonSubexpressionElimination::new());   // 或 PassManager::new().nest("func.func", ..)
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
-- `Executor` 的方法是泛型的，不能 dyn；解析、打印与 pass 之间改传 `&dyn Exec`（定义在 mlirformat），入口仍只选 `ThreadSingle` / `ThreadMulti`。
-- 并行一律经 `split`（同 `moremath::Executor::split`，作用如 `std::thread::scope`）：闭包里 `s.spawn(..)` 拆出任务，任务可借用调用方的东西，
+- `Executor` 的方法是泛型的，不能 dyn；解析、打印与 pass 之间改传 `&dyn Exec`（定义在 mlirformat），入口仍只选 `SingleThreadExecutor` / `MultiThreadExecutor`。
+- 并行一律经 `split`（同 `functable::Executor::split`，作用如 `std::thread::scope`）：闭包里 `s.spawn(..)` 拆出任务，任务可借用调用方的东西，
   `split` 返回时全部完成；拆出的任务由空闲线程领走，任务里还可以再 `split`（嵌套并行）。每个 op 每个 pass 一次虚调用，相对 pass 本身的工作量可忽略。
 - `PassCx`：只读环境，`Context` 与 `Dialects`。`PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
 - `PassManager` 按顺序在同一个 op 上跑各 pass；pass 的锚点与当前 op 对不上时报错，不静默跳过。
@@ -815,10 +815,10 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 ## 9. moremath
 
 moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
-执行器 `Executor`（`ThreadSingle` / `ThreadMulti`），以及全仓库共用的支配树 `DomTree` 与函数指针表（6.3）。
+以及全仓库共用的支配树 `DomTree`。执行器与函数指针表（6.3）在 functable：`SingleThreadExecutor` / `MultiThreadExecutor` 实现 `Executor`。
 - `Executor::split(|s| s.spawn(..))`——作用域式拆任务（同 `thread::scope`），任务可借用调用方、可嵌套再拆，返回时全部完成；
   `Exec`（7.1）是它的 dyn 形式。
-- `Executor::execute_ordered(tasks, each)`：按顺序回调 / 流式执行，任务并行、结果按任务顺序逐个交给回调（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
+- `Executor::execute_ordered(tasks, each)`：按顺序回调 / 流式执行，任务并行、结果按任务顺序逐个交给回调（缺省实现先收集再回调；`SingleThreadExecutor` 跑一个回调一个；`MultiThreadExecutor` 每个槽位
   一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。
 
 ## 10. 命令行工具与 rustc 后端
@@ -1029,7 +1029,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 ### 12.18 rustc 后端并行
 
-后端缺省就是多线程，整个后端共用一个 `ThreadMulti`（`MLIRUNO_THREADS` 只用于对比）。各 CGU 的 pass 与发射并行，本线程生成 IR、生成一个交一个；
+后端缺省就是多线程，整个后端共用一个 `MultiThreadExecutor`（`MLIRUNO_THREADS` 只用于对比）。各 CGU 的 pass 与发射并行，本线程生成 IR、生成一个交一个；
 CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模式下 `TyCtxt` 不能跨线程，翻译那一段只有 `-Zthreads=N>1` 时才并行。任务分派用原子量，不用锁。
 
 #### 12.18.1 编译时间

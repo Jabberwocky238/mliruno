@@ -15,7 +15,7 @@ fn run(ir: &str) -> String {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(LoopHoist::<P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)

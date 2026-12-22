@@ -19,7 +19,7 @@ fn pipeline(passes: PassManager, ir: &str) -> Result<String, PassError> {
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     passes.run(PassCx::new(&ctx, &ds), &mut ssa, &exec)?;
     Ok(ds.print(&ctx, &ssa, false, &exec))

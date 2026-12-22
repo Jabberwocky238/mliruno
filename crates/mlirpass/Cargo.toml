@@ -22,5 +22,5 @@ libm = { version = "0.2.16", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 
 [dev-dependencies]
-# 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.14", features = ["std"] }
+# 测试里用线程池 MultiThreadExecutor
+functable = { version = "=0.3.2", features = ["std"] }

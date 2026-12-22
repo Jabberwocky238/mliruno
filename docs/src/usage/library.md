@@ -43,9 +43,9 @@ dialects.add(arith);
 ## 2. Choose an executor (only here)
 
 ```rust
-use mliruno::moremath::{ThreadMulti, ThreadSingle};
+use functable::{MultiThreadExecutor, SingleThreadExecutor};
 
-let exec = ThreadMulti::default();   // or &ThreadSingle
+let exec = MultiThreadExecutor::default();   // or &SingleThreadExecutor
 ```
 
 The library never picks an executor itself. Pick one at your entry point and pass it down.

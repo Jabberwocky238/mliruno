@@ -14,7 +14,7 @@ fn asm(sig: &str, body: &str) -> String {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let src = format!("module {{\n  llvm.func @f{sig} {{\n{body}  }}\n}}\n");
     let mut ssa = ds.parse(&ctx, &src, &exec).unwrap();
     PassManager::new().add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();

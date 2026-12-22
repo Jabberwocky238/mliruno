@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 use mlirformat::{At, Dialect, Dialects, SsaCfg};
-use moremath::{ThreadMulti, ThreadSingle};
+use functable::{MultiThreadExecutor, SingleThreadExecutor};
 
 use super::{Aarch64, ElfArch, ElfReloc, ElfWriter};
 use crate::{ElfObject, Memory, Module, ObjectBuilder, Reloc, Target, TargetError};
@@ -73,10 +73,10 @@ fn both<A: ElfArch>(arch: impl Fn() -> ElfWriter<A>, n: usize) -> (Vec<u8>, Vec<
     let ssa = module(&ds, &ctx, n);
     let w = arch();
     let b = ObjectBuilder::new();
-    let obj = b.build(&ThreadSingle, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &w.arch().layout()).unwrap();
+    let obj = b.build(&SingleThreadExecutor, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &w.arch().layout()).unwrap();
     let mut whole = Memory::new();
     w.write(&obj, &mut whole).unwrap();
-    let pool = ThreadMulti::from(NonZeroUsize::new(4).unwrap());
+    let pool = MultiThreadExecutor::from(NonZeroUsize::new(4).unwrap());
     let mut streamed = Memory::new();
     ElfObject::new(arch(), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }).emit(&mut streamed, &pool).unwrap();
     (whole.into_bytes(), streamed.into_bytes())
@@ -105,8 +105,8 @@ fn streamed_parallel_build_matches() {
     let ssa = module(&ds, &ctx, 40);
     let layout = Aarch64::new().layout();
     let b = ObjectBuilder::new();
-    let one = b.build(&ThreadSingle, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
-    let many = b.build(&ThreadMulti::from(NonZeroUsize::new(4).unwrap()), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
+    let one = b.build(&SingleThreadExecutor, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
+    let many = b.build(&MultiThreadExecutor::from(NonZeroUsize::new(4).unwrap()), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
     let w = ElfWriter::new(Aarch64::new());
     let (mut x, mut y) = (Memory::new(), Memory::new());
     w.write(&one, &mut x).unwrap();
@@ -123,7 +123,7 @@ fn streamed_error_is_reported() {
     let top = ssa.top();
     let op = ssa.create("func.return", Default::default());
     ssa.op_mut(op).insert(At::End(top));
-    let pool = ThreadMulti::from(NonZeroUsize::new(2).unwrap());
+    let pool = MultiThreadExecutor::from(NonZeroUsize::new(2).unwrap());
     let b = ObjectBuilder::new();
     let r = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }).emit(&mut Memory::new(), &pool);
     assert!(r.is_err());

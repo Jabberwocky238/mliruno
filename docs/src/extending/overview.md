@@ -61,7 +61,7 @@ reach the macros as `mliruno::format::mlir`.
 - **Traits are bits, behavior is a table.** Use `traits(..)` for yes/no properties. Put "how" in a
   behavior implementation registered into the pass that needs it.
 - **Take an executor, never choose one.** Your passes receive `&dyn Exec`; only your `main` picks
-  `ThreadSingle` or `ThreadMulti`.
+  `SingleThreadExecutor` or `MultiThreadExecutor`.
 - **No locks, no globals.** Passes run concurrently on different ops.
 - **One op per file, written out by hand.** Don't wrap `#[mlir::op]` in `macro_rules!`. Generating
   files from a template with a script is fine.

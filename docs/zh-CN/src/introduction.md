@@ -16,7 +16,7 @@ operation、region、block、方言、属性、类型——但它是独立项目
 | `mliruno::format` | `mlirformat` | `SsaCfg`、IR / Asm / MC 读写 trait、`#[mlir::op]` 宏、全部方言 |
 | `mliruno::pass` | `mlirpass` | `Pass`、`PassManager`、行为（折叠、改写规则……）、变换与转换、优化、选指令、寄存器分配 |
 | `mliruno::target` | `mlirtarget` | 目标文件模型、ELF 写出、静态链接器、汇编文本、JIT |
-| `mliruno::moremath` | `moremath` | 额外数值类型（bf16、f16、tf32、i4……）与执行器 |
+| `mliruno::moremath` | `moremath` | 额外数值类型（bf16、f16、tf32、i4……）与支配树；执行器在 `functable` |
 
 根包附带四个命令行工具：`uno-opt`（对应 `mlir-opt`）、`uno-mc`（对应 `llvm-mc`）、`uno-ld`（对应 `ld.lld`，静态链接）、
 `uno-readelf`（对应 `llvm-readelf`）。`exts/rustc_codegen_mliruno` 是 rustc 后端，用 mliruno 代替 LLVM 编译 Rust crate。

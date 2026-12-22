@@ -58,8 +58,7 @@ use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
 
 use mliruno::format::Dialects;
-use functable::Executor;
-use mliruno::moremath::ThreadMulti;
+use functable::{Executor, MultiThreadExecutor};
 
 /// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
 struct Ongoing {
@@ -82,7 +81,7 @@ struct Job<'s> {
 impl Job<'_> {
     /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
     /// `machine`：目标机器与它的方言（整个后端建一次）；只出 `.ll` 时为 `None`
-    fn run(&mut self, machine: Option<(&target::Machine, &Dialects)>, exec: &ThreadMulti, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
+    fn run(&mut self, machine: Option<(&target::Machine, &Dialects)>, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
             let printed = m.print(exec);
@@ -164,7 +163,7 @@ impl CodegenBackend for MlirunoBackend {
         // `-Copt-level=0` 走短流水线（见 target::Machine::passes_debug）；1 / 2 / 3 / s / z 都是整条流水线
         let optimize = tcx.sess.opts.optimize != rustc_session::config::OptLevel::No;
         // 整个后端共用的线程池：缺省按 CPU 数；`MLIRUNO_THREADS=n` 指定线程数（对比单 / 多线程的产物与编译时间用）
-        let exec = std::env::var("MLIRUNO_THREADS").ok().and_then(|s| s.parse::<usize>().ok()).and_then(core::num::NonZeroUsize::new).map_or_else(ThreadMulti::default, ThreadMulti::from);
+        let exec = std::env::var("MLIRUNO_THREADS").ok().and_then(|s| s.parse::<usize>().ok()).and_then(core::num::NonZeroUsize::new).map_or_else(MultiThreadExecutor::default, MultiThreadExecutor::from);
         let job = |idx: usize, name: String, kind: ModuleKind, module: ModuleIr<'static>| Job {
             idx,
             ir: (want_ir && kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, &name)),

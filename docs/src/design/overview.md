@@ -3,7 +3,7 @@
 This part describes each layer of mliruno. The crate graph is strictly layered:
 
 ```text
-            moremath            numeric types, executors
+            moremath            numeric types, dominator tree
                │
            mlircontext          Context, Operation, Op/TypeTrait/AttrTrait, ids, raw types/attrs
                │
