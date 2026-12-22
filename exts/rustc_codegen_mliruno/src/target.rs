@@ -23,8 +23,10 @@ use mliruno::moremath::ThreadMulti;
 use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
-/// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
-const INLINE_LIMIT: usize = 150;
+/// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）。
+/// 按内联 pass 里一条 ≈ 5 个代价单位折算，55 条同 LLVM `-O3` 的阈值 275；原先的 150 条时 syn 的 `BinOp::parse` 把 28 处
+/// `punct` 全展开（3207 条指令，LLVM 551 条），编 syn 多用一成 CPU、代码段大一成
+const INLINE_LIMIT: usize = 55;
 
 /// 目标机
 pub(crate) enum Machine {
