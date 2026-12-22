@@ -507,6 +507,39 @@ impl Csr {
     }
 }
 
+/// 存 12 位编号
+impl crate::PropValue for Csr {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        let v = <u16 as crate::PropValue>::from_attr(a, spec)?;
+        if v < 4096 { Ok(Self(v)) } else { Err(()) }
+    }
+
+    fn to_attr(&self, _: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        Some(mlircontext::Attribute::bare_int(i64::from(self.0)))
+    }
+
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
+        let v = <u16 as crate::PropValue>::parse(p, spec)?;
+        if v < 4096 { Ok(Self(v)) } else { p.err(format!("CSR 编号 {v} 超出 12 位")) }
+    }
+
+    fn print(&self, _: &mlircontext::Slot) -> String {
+        format!("{}", self.0)
+    }
+
+    fn present(&self, _: &mlircontext::Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &mlircontext::Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
+        <u16 as crate::PropValue>::ahead(p, spec)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

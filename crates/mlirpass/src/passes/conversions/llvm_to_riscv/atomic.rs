@@ -93,9 +93,9 @@ fn llsc<X: RvXlen>(
     let head = e.rw.split_block(at);
     let body = if check.is_some() { e.rw.split_block(at) } else { head };
     let cont = e.rw.split_block(at);
-    e.rw.create_at(&riscv::Fallthrough { dest: head, dest_args: Vec::new() }, At::End(from));
+    e.rw.create_at(&riscv::Fallthrough { dest: head, dest_args: Vec::new(), ..Default::default() }, At::End(from));
     // 各块先放一个占位的终结，指令插在它前面，最后换成条件跳转
-    let hold = |e: &mut Emit<'_, '_, '_, X>, b| e.rw.create_at(&riscv::Fallthrough { dest: cont, dest_args: Vec::new() }, At::End(b));
+    let hold = |e: &mut Emit<'_, '_, '_, X>, b| e.rw.create_at(&riscv::Fallthrough { dest: cont, dest_args: Vec::new(), ..Default::default() }, At::End(b));
     let rd = Gpr::default();
     let h = hold(e, head);
     let mut l = Emit::<X>::new(e.rw, h);
@@ -103,14 +103,14 @@ fn llsc<X: RvXlen>(
     let old = if double { l.v(&riscv::LrD { rs1: addr, rd, aq, rl: aq && rl, ..Default::default() }) } else { l.v(&riscv::LrW { rs1: addr, rd, aq, rl: aq && rl, ..Default::default() }) };
     if let Some(check) = check {
         let (a, b) = check(&mut l, old);
-        l.rw.create(&riscv::Bcond { rs1: a, rs2: b, cond: 1, dest: cont, dest_args: Vec::new(), fall: body, fall_args: Vec::new() }, h);
+        l.rw.create(&riscv::Bcond { rs1: a, rs2: b, cond: 1, dest: cont, dest_args: Vec::new(), fall: body, fall_args: Vec::new(), ..Default::default() }, h);
         l.rw.erase(h);
     }
     let s = if check.is_some() { hold(e, body) } else { h };
     let mut l = Emit::<X>::new(e.rw, s);
     let new = merge(&mut l, old);
     let fail = if double { l.v(&riscv::ScD { rs2: new, rs1: addr, rd, aq: false, rl, ..Default::default() }) } else { l.v(&riscv::ScW { rs2: new, rs1: addr, rd, aq: false, rl, ..Default::default() }) };
-    l.rw.create(&riscv::Bcond { rs1: fail, rs2: z, cond: 1, dest: head, dest_args: Vec::new(), fall: cont, fall_args: Vec::new() }, s);
+    l.rw.create(&riscv::Bcond { rs1: fail, rs2: z, cond: 1, dest: head, dest_args: Vec::new(), fall: cont, fall_args: Vec::new(), ..Default::default() }, s);
     l.rw.erase(s);
     Some(old)
 }

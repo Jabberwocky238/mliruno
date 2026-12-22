@@ -312,9 +312,9 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
 
     fn jump(&mut self, (dest, dest_args): Dest, fall: bool, at: At) {
         if fall {
-            self.e.rw.create_at(&riscv::Fallthrough { dest, dest_args }, at);
+            self.e.rw.create_at(&riscv::Fallthrough { dest, dest_args, ..Default::default() }, at);
         } else {
-            self.e.rw.create_at(&riscv::J { dest, dest_args }, at);
+            self.e.rw.create_at(&riscv::J { dest, dest_args, ..Default::default() }, at);
         }
     }
 
@@ -336,7 +336,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         };
         // 取反：eq↔ne、lt↔ge、ltu↔geu
         let cond = if negate { cond ^ 1 } else { cond };
-        self.e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest, dest_args, fall, fall_args }, at);
+        self.e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
     }
 
     /// 浮点比较先算成 0 / 1（`fcmp_value` 在被转换的 op 前出指令，拆块后那里已不是跳转所在的块）；整数比较跳转时直接比两边
@@ -636,7 +636,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
             O::Release => (R | W, W),
             _ => (R | W, R | W),
         };
-        self.e.op(&riscv::Fence { pred, succ });
+        self.e.op(&riscv::Fence { pred: mlirformat::UImm(pred.into()), succ: mlirformat::UImm(succ.into()), ..Default::default() });
     }
 
     fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool {

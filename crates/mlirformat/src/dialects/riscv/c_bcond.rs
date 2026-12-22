@@ -5,15 +5,21 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{BlockId, Context, ValueId};
 
 use super::jump::{Fields, Form, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 压缩的条件跳转
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_bcond",
+    format = "$rs1 ` ` `[` `cond` `=` $cond `]` $dest (`(` $dest_args^ `)`)? `,` $fall (`(` $fall_args^ `)`)? attr-dict `:` type($rs1) (`,` type($dest_args)^)? (`,` type($fall_args)^)? `->` `(` `)`",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct CBcond {
     /// 与 0 比较的 rs1（须为 x8..x15）
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 条件：0 eq（`c.beqz`），1 ne（`c.bnez`）
     pub cond: u8,
@@ -31,40 +37,13 @@ const FORM: Form = Form { op: "riscv.c_bcond", kind: Kind::CBcond };
 
 impl From<Fields> for CBcond {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, cond: f.cond, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args }
+        Self { rs1: f.rs1, cond: f.cond, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args, ..Self::default() }
     }
 }
 
 impl CBcond {
     fn fields(&self) -> Fields {
         Fields { rs1: self.rs1, cond: self.cond, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for CBcond {
-    const NAME: &str = "c_bcond";
-    const DIALECT: &str = "riscv";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CBcond {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CBcond {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -95,7 +74,3 @@ impl MCPrint for CBcond {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CBcond {}
-impl crate::MemAccess for CBcond {}

@@ -53,7 +53,7 @@ pub(super) fn fences(o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, l
 /// 一条 `fence pred, succ`
 pub(super) fn fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, f: Option<(u8, u8)>) {
     if let Some((pred, succ)) = f {
-        e.op(&riscv::Fence { pred, succ });
+        e.op(&riscv::Fence { pred: mlirformat::UImm(pred.into()), succ: mlirformat::UImm(succ.into()), ..Default::default() });
     }
 }
 

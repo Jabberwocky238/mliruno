@@ -5,67 +5,44 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::link::{Fields, Form, Kind};
-use super::reg::AnyReg;
 use super::symbol::Lo12;
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// JR：间接跳转
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.jr",
+    format = "$rs1 (`implicit` `(` $implicit_uses^ `)`)? `` $offset (`(` $pair^ `)`)? attr-dict `:` type($rs1) (`,` type($pair)^)? (`,` type($implicit_uses)^)? `->` `(` `)`",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct Jr {
     /// 跳转地址的基址 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
     /// `%pcrel_lo` 配对的 `auipc` 的结果（`offset` 为 [`Lo12::PcrelLo`] 时才有）
+    #[dtype(reg = Gpr, when = offset)]
     pub pair: Option<ValueId>,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
-    /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
-    pub implicit_defs: Vec<AnyReg>,
 }
 
 const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr, rvc: &[Rvc::Jr] };
 
 impl From<Fields> for Jr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, offset: f.offset, pair: f.pair, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { rs1: f.rs1, offset: f.offset, pair: f.pair, implicit_uses: f.implicit_uses, ..Self::default() }
     }
 }
 
 impl Jr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, offset: self.offset.clone(), pair: self.pair, implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Jr {
-    const NAME: &str = "jr";
-    const DIALECT: &str = "riscv";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Jr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Jr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { rs1: self.rs1, offset: self.offset.clone(), pair: self.pair, implicit_uses: self.implicit_uses.clone(), ..Fields::default() }
     }
 }
 
@@ -127,7 +104,3 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Jr {}
-impl crate::MemAccess for Jr {}

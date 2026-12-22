@@ -5,22 +5,27 @@
 //! - 写 ra 与隐式写（返回值所在的物理寄存器，总含 a0 / a1：展开到落地块时那里是异常指针 / 选择子）；隐式读调用参数所在的物理寄存器。
 //! - operand 分组：函数指针（0 或 1 个）、隐式读、`dest` 的块参数、`unwind` 的块参数。
 //! - 机器码同 `riscv.call` / `riscv.jalr`（这里直接用它们的编码）；反汇编读成它们（这里不登记匹配）。
-//! - IR 文字：` @foo implicit(%a) to ^bb1 unwind ^bb2 : !riscv.x<10> -> !riscv.x<1>, !riscv.x<10>, !riscv.x<11>`；
-//!   间接调用为 ` %f implicit(..) to .. unwind ..`（`%f` 的类型排在最前）
+//! - IR 文字：` @foo implicit(%a : !riscv.x<10>) to ^bb1 unwind ^bb2 : -> !riscv.x<1>, !riscv.x<10>, !riscv.x<11>`；
+//!   间接调用为 ` %f implicit(..) to .. unwind .. : <%f 的类型> -> ..`；块参数写作 `^bb1(%x : t)`（同 aarch64 的跳转）
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, OperationState, Part, Traits, Type, ValueId};
+use mlircontext::{BlockId, Context, ValueId};
 
-use super::reg::{AnyReg, Gpr};
-use super::symbol::{Lo12, Symbol};
+use super::reg::{AnyReg, Gpr, Ra};
+use super::symbol::Symbol;
 use super::{Call, Jalr};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 可能展开的调用
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.invoke",
+    format = "($rn^):($callee)? (`implicit` `(` $implicit_uses^ `:` type($implicit_uses) `)`)? `to` $dest (`(` $dest_args^ `:` type($dest_args) `)`)? `unwind` $unwind (`(` $unwind_args^ `:` type($unwind_args) `)`)? attr-dict `:` (type($rn)^)? `->` type($ra) (`,` type($implicit_defs)^)?",
+    traits(IsTerminator),
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct Invoke {
     /// 被调函数（`rn` 为 `None` 时）
     pub callee: Symbol,
@@ -28,7 +33,11 @@ pub struct Invoke {
     pub rn: Option<ValueId>,
     /// 隐式读（调用参数所在的物理寄存器）
     pub implicit_uses: Vec<ValueId>,
+    /// 返回地址：固定写 ra
+    #[dtype]
+    pub ra: Ra,
     /// 隐式写（返回值所在的物理寄存器）
+    #[dtype]
     pub implicit_defs: Vec<AnyReg>,
     /// 正常返回（布局上的下一块）
     pub dest: BlockId,
@@ -38,131 +47,11 @@ pub struct Invoke {
     pub unwind_args: Vec<ValueId>,
 }
 
-const OP: &str = "riscv.invoke";
-/// 返回地址寄存器
-const LR: Gpr = Gpr::RA;
-
-impl<'a> Op<'a> for Invoke {
-    const NAME: &str = "invoke";
-    const DIALECT: &str = "riscv";
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let attrs = if self.rn.is_some() { Vec::new() } else { self.callee.attrs() };
-        OperationState::default().with_attrs(itn, attrs)
-            .operands(self.rn)
-            .operands(self.implicit_uses.iter().copied())
-            .operands(self.dest_args.iter().copied())
-            .operands(self.unwind_args.iter().copied())
-            .result_ty(itn.legacy_ty(&Type::from(LR)))
-            .results_ty((self.implicit_defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)))
-            .successor(self.dest)
-            .successor(self.unwind)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 4 || op.group_sizes(Part::Results).len() != 2 {
-            return Err(());
-        }
-        let rn = match op.operand_group(0) {
-            [] => None,
-            &[f] => Some(f),
-            _ => return Err(()),
-        };
-        if Gpr::try_from(itn.legacy_type(op.result_types()[0])) != Ok(LR) {
-            return Err(());
-        }
-        let defs = op.result_types()[op.group_range(Part::Results, 1)]
-            .iter()
-            .map(|&t| AnyReg::try_from(itn.legacy_type(t)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let callee = if rn.is_some() { Symbol::default() } else { Symbol::from_attrs(op, itn)?.ok_or(())? };
-        Ok(Self {
-            callee,
-            rn,
-            implicit_uses: op.operand_group(1).to_vec(),
-            implicit_defs: defs,
-            dest: op.successors()[0],
-            dest_args: op.operand_group(2).to_vec(),
-            unwind: op.successors()[1],
-            unwind_args: op.operand_group(3).to_vec(),
-        })
-    }
-}
-
-impl<'a> IRParse<'a> for Invoke {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let (callee, rn) = if p.at(b'%') { (Symbol::default(), Some(p.value(ssa)?)) } else { (Symbol::ir_parse(p)?, None) };
-        let mut uses = Vec::new();
-        if p.eat("implicit") {
-            p.expect("(")?;
-            if !p.eat(")") {
-                loop {
-                    uses.push(p.value(ssa)?);
-                    if !p.eat(",") {
-                        break;
-                    }
-                }
-                p.expect(")")?;
-            }
-        }
-        if !p.eat_kw("to") {
-            return p.err("应为 `to`");
-        }
-        let (dest, dest_args) = p.successor_args(ssa)?;
-        if !p.eat_kw("unwind") {
-            return p.err("应为 `unwind`");
-        }
-        let (unwind, unwind_args) = p.successor_args(ssa)?;
-        p.expect(":")?;
-        let operands: Vec<ValueId> = rn.into_iter().chain(uses.iter().copied()).chain(dest_args.iter().copied()).chain(unwind_args.iter().copied()).collect();
-        for (i, &v) in operands.iter().enumerate() {
-            if i > 0 {
-                p.expect(",")?;
-            }
-            let t = p.ty()?;
-            p.typed(ssa, v, t);
-        }
-        p.expect("->")?;
-        let results = p.types()?;
-        let Some((lr, rest)) = results.split_first() else { return p.err("第一个结果必须是 !riscv.x<1>") };
-        if Gpr::try_from(lr) != Ok(LR) {
-            return p.err("第一个结果必须是 !riscv.x<1>");
-        }
-        let Ok(defs) = rest.iter().map(AnyReg::try_from).collect::<Result<Vec<_>, _>>() else {
-            return p.err("隐式写的结果须为物理寄存器");
-        };
-        Ok(Self { callee, rn, implicit_uses: uses, implicit_defs: defs, dest, dest_args, unwind, unwind_args })
-    }
-}
-
-impl IRPrint for Invoke {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = match self.rn {
-            Some(f) => format!(" {}", p.value(f)),
-            None => format!(" {}", self.callee.ir()),
-        };
-        if !self.implicit_uses.is_empty() {
-            out.push_str(&format!(" implicit({})", p.values(&self.implicit_uses)));
-        }
-        out.push_str(&format!(" to {} unwind {}", p.successor_args(self.dest, &self.dest_args), p.successor_args(self.unwind, &self.unwind_args)));
-        let ts: Vec<String> = self.rn.iter().chain(&self.implicit_uses).chain(&self.dest_args).chain(&self.unwind_args).map(|&v| format!("{}", ssa.value(v).ty())).collect();
-        let mut rs = alloc::vec![format!("{}", Type::from(LR))];
-        rs.extend(self.implicit_defs.iter().map(|&r| format!("{}", Type::from(r))));
-        if ts.is_empty() {
-            out.push_str(&format!(" : -> {}", rs.join(", ")));
-        } else {
-            out.push_str(&format!(" : {} -> {}", ts.join(", "), rs.join(", ")));
-        }
-        out
-    }
-}
-
 /// 同样编码的普通调用（`riscv.call` / `riscv.jalr`）
 fn as_call(i: &Invoke) -> Result<Call, Jalr> {
     match i.rn {
-        None => Ok(Call { target: i.callee.clone(), implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone() }),
-        Some(rs1) => Err(Jalr { rs1, rd: LR, offset: Lo12::Imm(0), pair: None, implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone() }),
+        None => Ok(Call { target: i.callee.clone(), implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone(), ..Call::default() }),
+        Some(rs1) => Err(Jalr { rs1, rd: Gpr::RA, implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone(), ..Jalr::default() }),
     }
 }
 
@@ -203,8 +92,3 @@ impl MCPrint for Invoke {
         Ok(())
     }
 }
-
-impl crate::IRVerify for Invoke {}
-
-/// 调用：访存不明
-impl crate::MemAccess for Invoke {}

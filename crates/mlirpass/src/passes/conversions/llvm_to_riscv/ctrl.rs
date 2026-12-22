@@ -440,9 +440,9 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, ta
                 Ok(name) => (Symbol { name: name.into(), addend: 0 }, None),
                 Err(f) => (Symbol::default(), Some(e.get(f)?)),
             };
-            e.op(&riscv::Invoke { callee, rn, implicit_uses, implicit_defs, dest, dest_args, unwind, unwind_args })
+            e.op(&riscv::Invoke { callee, rn, implicit_uses, implicit_defs, dest, dest_args, unwind, unwind_args, ..Default::default() })
         }
-        (Ok(name), None) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs }),
+        (Ok(name), None) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs, ..Default::default() }),
         (Err(f), None) => {
             let rs1 = e.get(f)?;
             e.op(&riscv::Jalr { rs1, rd: Gpr::RA, offset: Lo12::Imm(0), implicit_uses, implicit_defs, ..Default::default() })
@@ -596,7 +596,7 @@ fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::Land
 /// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
 fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<riscv::LandingPad> {
     let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
-    Some(riscv::LandingPad { personality, catch_all })
+    Some(riscv::LandingPad { personality: Symbol { name: personality, addend: 0 }, catch_all, ..Default::default() })
 }
 
 /// llvm.resume：`call _Unwind_Resume(异常指针)`，不返回（`ebreak` 结束本块）。异常指针是落地块的第 0 个字段
@@ -620,7 +620,7 @@ impl<'a, X: RvXlen> Rule<'a> for Resume<X> {
         // 异常指针已在虚拟寄存器里：拷到 a0 作唯一的实参
         let mut e = Emit::<X>::new(rw, op);
         let a0 = e.mv_to(ptr, Gpr::x(10));
-        e.op(&riscv::Call { target: Symbol { name: "_Unwind_Resume".into(), addend: 0 }, implicit_uses: alloc::vec![a0], implicit_defs: Vec::new() });
+        e.op(&riscv::Call { target: Symbol { name: "_Unwind_Resume".into(), addend: 0 }, implicit_uses: alloc::vec![a0], implicit_defs: Vec::new(), ..Default::default() });
         e.rw.create(&riscv::Ebreak::default(), op);
         e.rw.erase(op);
         true

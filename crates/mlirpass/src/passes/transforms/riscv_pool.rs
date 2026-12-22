@@ -228,6 +228,6 @@ fn erase_chain(ssa: &mut SsaCfg<'_>, o: OpId) {
 /// 第 `k` 个基址寄存器 `b` = 池 + 2048 + 4096·k
 fn load_base(cx: &mut Cx<'_, '_>, c: &mut Cursor, k: usize, b: u8) -> ValueId {
     let addend = 2048 + 4096 * k as i64;
-    let hi = cx.val(c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: Hi20::Symbol(Symbol { name: POOL.into(), addend }) });
+    let hi = cx.val(c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: Hi20::Symbol(Symbol { name: POOL.into(), addend }), ..Default::default() });
     cx.val(c, &riscv::Addi { rs1: hi, rd: Gpr::x(b), imm: Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
 }

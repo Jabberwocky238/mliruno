@@ -35,7 +35,7 @@ impl<'a, X: RvXlen> Rule<'a> for Assert<X> {
         let z = e.zero();
         let fail = rw.split_block(op);
         let cont = rw.split_block(op);
-        rw.create_at(&riscv::Bcond { rs1: c, rs2: z, cond: 1, dest: cont, dest_args: Vec::new(), fall: fail, fall_args: Vec::new() }, At::End(from));
+        rw.create_at(&riscv::Bcond { rs1: c, rs2: z, cond: 1, dest: cont, dest_args: Vec::new(), fall: fail, fall_args: Vec::new(), ..Default::default() }, At::End(from));
         rw.create_at(&riscv::Ebreak::default(), At::End(fail));
         rw.erase(op);
         true

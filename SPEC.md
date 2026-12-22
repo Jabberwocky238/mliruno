@@ -300,7 +300,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 - **一个方言一个文件夹**，**一个 op 一个文件**。
 - **上游 MLIR 方言**（builtin、func、arith、linalg、gpu 等，自旧 mliruno 搬入）用 `#[mlir::op]` / `#[mlir::dialect]` 宏定义：
   按格式字符串生成解析 / 打印逻辑的 op 宏是本库的核心；每个 op 仍一个文件，宏调用逐个手写（不套 `macro_rules!`）。
-- aarch64、riscv 的机器指令 op **手写**。x86 的机器指令由 `scripts/x86/gen_simd.py` 生成，按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
+- aarch64、riscv 的机器指令 op 每个文件手写一个 `#[mlir::op]`：IR 文字由 `format` 生成；汇编、机器码能写成 `asmfmt` / `mcfmt` 的也生成，其余（别名、RVC 压缩、符号偏移等）按 trait 手写。x86 的机器指令由 `scripts/x86/gen_simd.py` 生成，按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
   栈和传送一族手写，公共读写放在方言内的接口上，不设来回拷贝字段的中间结构体。
 - 只涉及一个文件的单元测试写在该文件末尾（`#[cfg(test)] mod tests`）；涉及多个 op / 整个方言的测试放同目录 `test_` 前缀文件
   （如 `test_dialect.rs`；测试共用工具 `test_util.rs`），`mod.rs` 里以 `#[cfg(test)] mod test_xxx;` 引用，不在 `mod.rs` 里塞测试。
@@ -363,7 +363,8 @@ pub struct AddI {
   `RegionId` 是 region，`BlockId` 是 successor，其余（`bool`、整数、`Attribute`、`Option<..>` 等）是属性 / property。
   结构体不带生命周期（见 6.3）。
 - 字段标记：`#[name = ".."]` 给出 MLIR 里的名字（缺省同字段名）；`#[attr(..)]` 属性的取值方式（`dialect`、`default`、`int`、`dense` 等）；
-  `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果（见 6.8.1）。
+  `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果，也可以是 `Option<R>` / `Vec<R>`（隐式写的寄存器；见 6.8.1）。
+- 只写类型的可选组（`` (`,` type($x)^)? ``，`$x` 是前面已读过的可选 / 变长 operand）读的时候按 `$x` 有没有值决定，不看后面的文字：几个这样的组可以相邻。
 - 类型约束写进 `traits(..)`，如 `AllTypesMatch(lower_bound, upper_bound, step)`。
 - 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`generic_only` / `generic_when`、`terminator`、`op_en`（x86 SDM 写法）等。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`from_op`（按字段的个数把平铺的 operand / result 分组，

@@ -436,9 +436,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     }
     let handle = is_result && last_segment(inner).as_deref() == Some("Ty");
     let reg = is_result && !handle;
-    if reg && arity != Arity::One {
-        return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
-    }
     Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, handle, when: None, slot: usize::MAX, stripped: stripped.clone() })
 }
 
@@ -726,6 +723,11 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
                     ("results", Arity::One) if f.reg => quote!(<#ty as #root::Reg>::from_type(itn.legacy_type(#list[#at]))?),
+                    ("results", Arity::Optional | Arity::Variadic) if f.reg => {
+                        let inner = arity_of(ty).1;
+                        let each = quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| <#inner as #root::Reg>::from_type(itn.legacy_type(t))));
+                        if f.arity == Arity::Optional { quote!(#each.next().transpose()?) } else { quote!(#each.collect::<::core::result::Result<_, _>>()?) }
+                    }
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
@@ -916,6 +918,11 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
             ("results", Arity::One) if f.reg => quote!(s.results.push((#root::Reg::ty(self.#id, itn))); s.result_groups.push(1);),
             ("results", Arity::One) => quote!(s.results.push(self.#id); s.result_groups.push(1);),
+            ("results", _) if f.reg => quote! {
+                let n = s.results.len();
+                s.results.extend(self.#id.iter().map(|&r| #root::Reg::ty(r, itn)));
+                s.result_groups.push((s.results.len() - n) as u32);
+            },
             ("results", _) => quote! {
                 let n = s.results.len();
                 s.results.extend(self.#id.iter().copied());

@@ -421,6 +421,100 @@ impl crate::Reg for Frm {
     }
 }
 
+/// 固定是 `ra` 的寄存器结果（`call` 等总写它）：类型只能是 `!riscv.x<1>`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ra;
+
+impl crate::Reg for Ra {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        if Gpr::try_from(t)? == Gpr::RA { Ok(Self) } else { Err(()) }
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Gpr::RA.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        crate::Reg::asm_name(&Gpr::RA)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        (<Gpr as crate::Reg>::from_asm(s)? == Gpr::RA).then_some(Self)
+    }
+
+    fn num(&self) -> Option<u32> {
+        crate::Reg::num(&Gpr::RA)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (Some(n) == crate::Reg::num(&self)).then_some(self)
+    }
+
+    fn unit(&self) -> u32 {
+        crate::Reg::unit(&Gpr::RA)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        crate::Reg::def_unit(&Gpr::RA)
+    }
+}
+
+impl Default for AnyReg {
+    fn default() -> Self {
+        Self::X(Gpr::default())
+    }
+}
+
+/// 隐式写的结果类型：只收物理寄存器
+impl crate::Reg for AnyReg {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t).ok().filter(|r| crate::Reg::num(r).is_some()).ok_or(())
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        match self {
+            Self::X(g) => crate::Reg::asm_name(g),
+            Self::F(f) => crate::Reg::asm_name(f),
+        }
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        <Gpr as crate::Reg>::from_asm(s).map(Self::X).or_else(|| <Fpr as crate::Reg>::from_asm(s).map(Self::F))
+    }
+
+    fn num(&self) -> Option<u32> {
+        match self {
+            Self::X(g) => crate::Reg::num(g),
+            Self::F(f) => crate::Reg::num(f),
+        }
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        match self {
+            Self::X(g) => crate::Reg::with_num(g, n).map(Self::X),
+            Self::F(f) => crate::Reg::with_num(f, n).map(Self::F),
+        }
+    }
+
+    fn unit(&self) -> u32 {
+        match self {
+            Self::X(g) => crate::Reg::unit(g),
+            Self::F(f) => crate::Reg::unit(f),
+        }
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        match self {
+            Self::X(g) => crate::Reg::def_unit(g),
+            Self::F(f) => crate::Reg::def_unit(f),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

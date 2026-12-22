@@ -9,11 +9,10 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, Slot, Str, ValueId};
+use mlircontext::{Attribute, Slot, Str, ValueId};
 
-use super::common::{IrRef, asm_int};
+use super::common::asm_int;
 use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S};
 use crate::{AsmCursor, AsmPrinter, Cursor, ImpliesReg, McOut, ParseError, PrintError, PropValue, SsaCfg, Target};
 
@@ -37,26 +36,6 @@ impl Symbol {
     /// IR 写法：`@foo`、`@foo+16`
     pub(super) fn ir(&self) -> String {
         format!("@{}", self.asm())
-    }
-
-    pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
-        let mut a = alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())])) }];
-        if self.addend != 0 {
-            a.push(NamedAttr::int("addend", self.addend));
-        }
-        a
-    }
-
-    /// 从属性取回；没有 `symbol` 属性时为 `None`
-    pub(super) fn from_attrs(op: &Operation<'_>, itn: &mlircontext::Interners) -> Result<Option<Self>, ()> {
-        match op.attr(itn, "symbol") {
-            Some(Attribute::SymbolRef(s)) if s.len() == 1 => {
-                let addend = if op.attr(itn, "addend").is_some() { op.int_attr(itn, "addend").ok_or(())? } else { 0 };
-                Ok(Some(Self { name: s[0].to_string(), addend }))
-            }
-            Some(_) => Err(()),
-            None => Ok(None),
-        }
     }
 
     /// 读汇编 `foo`、`foo+16`、`foo-8`
@@ -126,44 +105,6 @@ impl Lo12 {
     pub(super) const fn imm(&self) -> Option<i64> {
         match self {
             Self::Imm(v) => Some(*v),
-            _ => None,
-        }
-    }
-
-    /// IR 文字里 operand 之后的引用
-    pub(super) fn ir_ref(&self, pair: Option<ValueId>) -> IrRef<'_> {
-        match self {
-            Self::Imm(_) => IrRef::None,
-            Self::Symbol(s) => IrRef::Symbol(s),
-            Self::PcrelLo => pair.map_or(IrRef::None, IrRef::PcrelLo),
-        }
-    }
-
-    /// 属性：数为 `<imm_name> = v`，符号为 `symbol` / `addend`，`%pcrel_lo` 没有（是 operand）
-    pub(super) fn attrs<'a>(&self, imm_name: &'static str) -> Vec<NamedAttr<'a>> {
-        match self {
-            Self::Imm(v) => alloc::vec![NamedAttr::int(imm_name, *v)],
-            Self::Symbol(s) => s.attrs(),
-            Self::PcrelLo => Vec::new(),
-        }
-    }
-
-    /// 从 op 取回：`pair` 为有没有多出的那个 operand（有则是 `%pcrel_lo`）
-    pub(super) fn from_op(op: &Operation<'_>, itn: &mlircontext::Interners, imm_name: &str, pair: bool) -> Result<Self, ()> {
-        Ok(match (pair, Symbol::from_attrs(op, itn)?) {
-            (true, None) => Self::PcrelLo,
-            (false, Some(s)) => Self::Symbol(s),
-            (false, None) => Self::Imm(op.int_attr(itn, imm_name).ok_or(())?),
-            (true, Some(_)) => return Err(()),
-        })
-    }
-
-    /// IR 文字读出的各部分合成；不合法为 `None`
-    pub(super) fn from_ir(symbol: Option<Symbol>, pcrel: bool, imm: Option<i64>) -> Option<Self> {
-        match (symbol, pcrel, imm) {
-            (Some(s), false, None) => Some(Self::Symbol(s)),
-            (None, true, None) => Some(Self::PcrelLo),
-            (None, false, Some(v)) if (-2048..2048).contains(&v) => Some(Self::Imm(v)),
             _ => None,
         }
     }
@@ -238,42 +179,30 @@ impl ImpliesReg for Lo12 {
     }
 }
 
-/// 一个属性：数存整数，符号存 `@foo`（addend 不为 0 时为 `[@foo, 16]`），`%pcrel_lo` 没有属性。
+/// 数存整数，符号存成符号属性（见 [`Symbol`]），`%pcrel_lo` 没有属性。
 /// custom 形式紧跟在 operand 之后，连分隔一起读写：` [offset = 4]`、`, @foo+16`、`, pcrel_lo`（其后是 `(%v)`）
 impl PropValue for Lo12 {
     fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        let name = |s: &[Str<'_>]| if let [s] = s { Ok(s.to_string()) } else { Err(()) };
-        Ok(match a {
-            None => Self::PcrelLo,
-            Some(Attribute::SymbolRef(s)) => Self::Symbol(Symbol { name: name(s)?, addend: 0 }),
-            Some(Attribute::Array(v)) => match v.as_slice() {
-                [Attribute::SymbolRef(s), k] => Self::Symbol(Symbol { name: name(s)?, addend: <i64 as PropValue>::from_attr(Some(k), spec)? }),
-                _ => return Err(()),
+        match a {
+            None => Ok(Self::PcrelLo),
+            Some(_) => match num(a, spec, -2048..2048)? {
+                Some(v) => Ok(Self::Imm(v)),
+                None => Symbol::from_attr(a, spec).map(Self::Symbol),
             },
-            Some(_) => Self::Imm(<i64 as PropValue>::from_attr(a, spec)?),
-        })
+        }
     }
 
-    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
         match self {
             Self::Imm(v) => Some(Attribute::bare_int(*v)),
-            Self::Symbol(s) => {
-                let r = Attribute::SymbolRef(alloc::vec![Str::from(s.name.clone())]);
-                Some(if s.addend == 0 { r } else { Attribute::Array(alloc::vec![r, Attribute::bare_int(s.addend)]) })
-            }
+            Self::Symbol(s) => s.to_attr(spec),
             Self::PcrelLo => None,
         }
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
-        if p.eat("[") {
-            p.expect(spec.name)?;
-            p.expect("=")?;
-            let neg = p.eat("-");
-            let v = p.number::<i64>()?;
-            let v = if neg { -v } else { v };
-            p.expect("]")?;
-            return if (-2048..2048).contains(&v) { Ok(Self::Imm(v)) } else { p.err(format!("{v} 超出 12 位有符号范围")) };
+        if p.at(b'[') {
+            return bracketed(p, spec.name, -2048..2048).map(Self::Imm);
         }
         p.expect(",")?;
         if p.eat("pcrel_lo") { Ok(Self::PcrelLo) } else { Symbol::ir_parse(p).map(Self::Symbol) }
@@ -300,6 +229,72 @@ impl PropValue for Lo12 {
     }
 }
 
+/// 整数属性，须在 `range` 内；不是整数（符号）为 `None`
+fn num(a: Option<&Attribute<'_>>, spec: &Slot, range: core::ops::Range<i64>) -> Result<Option<i64>, ()> {
+    if matches!(a, Some(Attribute::SymbolRef(_) | Attribute::Array(_))) {
+        return Ok(None);
+    }
+    let v = <i64 as PropValue>::from_attr(a, spec)?;
+    if range.contains(&v) { Ok(Some(v)) } else { Err(()) }
+}
+
+/// IR 里的 `[name = 4]`，数须在 `range` 内
+fn bracketed(p: &mut Cursor<'_, '_>, name: &str, range: core::ops::Range<i64>) -> Result<i64, ParseError> {
+    p.expect("[")?;
+    p.expect(name)?;
+    p.expect("=")?;
+    let neg = p.eat("-");
+    let v = p.number::<i64>()?;
+    let v = if neg { -v } else { v };
+    p.expect("]")?;
+    if range.contains(&v) { Ok(v) } else { p.err(format!("`{name}` 的值 {v} 超出范围")) }
+}
+
+/// 符号存 `@foo`，addend 不为 0 时为 `[@foo, 16]`；没有名字的（`invoke` 经寄存器调用时）不存
+impl PropValue for Symbol {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let (s, addend) = match a {
+            None => return Ok(Self::default()),
+            Some(Attribute::SymbolRef(s)) => (s, 0),
+            Some(Attribute::Array(v)) => match v.as_slice() {
+                [Attribute::SymbolRef(s), k] => (s, <i64 as PropValue>::from_attr(Some(k), spec)?),
+                _ => return Err(()),
+            },
+            Some(_) => return Err(()),
+        };
+        let [name] = s.as_slice() else { return Err(()) };
+        Ok(Self { name: name.to_string(), addend })
+    }
+
+    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+        if self.name.is_empty() {
+            return None;
+        }
+        let r = Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())]);
+        Some(if self.addend == 0 { r } else { Attribute::Array(alloc::vec![r, Attribute::bare_int(self.addend)]) })
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        Self::ir_parse(p)
+    }
+
+    fn print(&self, _: &Slot) -> String {
+        self.ir()
+    }
+
+    fn present(&self, _: &Slot) -> bool {
+        !self.name.is_empty()
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.at(b'@')
+    }
+}
+
 /// 高 20 位的立即数字段（`lui`、`auipc`）：数（0..2^20），或符号（`lui` 为 `%hi(..)`，`auipc` 为 `%pcrel_hi(..)`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hi20 {
@@ -315,20 +310,6 @@ impl Default for Hi20 {
 }
 
 impl Hi20 {
-    pub(super) const fn imm(&self) -> Option<i64> {
-        match self {
-            Self::Imm(v) => Some(*v),
-            Self::Symbol(_) => None,
-        }
-    }
-
-    pub(super) const fn symbol(&self) -> Option<&Symbol> {
-        match self {
-            Self::Imm(_) => None,
-            Self::Symbol(s) => Some(s),
-        }
-    }
-
     /// 汇编：数或 `%<modifier>(foo)`
     pub(super) fn asm(&self, modifier: &str) -> String {
         match self {
@@ -364,20 +345,6 @@ impl Default for PcRel {
 }
 
 impl PcRel {
-    pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
-        match self {
-            Self::Symbol(s) => s.attrs(),
-            Self::Offset(o) => alloc::vec![NamedAttr::int("offset", *o)],
-        }
-    }
-
-    pub(super) fn from_attrs(op: &Operation<'_>, itn: &mlircontext::Interners) -> Result<Self, ()> {
-        match Symbol::from_attrs(op, itn)? {
-            Some(s) => Ok(Self::Symbol(s)),
-            None => Ok(Self::Offset(op.int_attr(itn, "offset").ok_or(())?)),
-        }
-    }
-
     /// 汇编：`foo+16` 或数
     pub(super) fn asm(&self) -> String {
         match self {
@@ -396,5 +363,85 @@ impl PcRel {
             p.reset(save);
             Symbol::asm_parse(p).map(Self::Symbol)
         }
+    }
+}
+
+/// 数存整数，符号存成符号属性（见 [`Symbol`]）；custom 形式为 `[imm = 4]` 或 `@foo+16`
+impl PropValue for Hi20 {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        match num(a, spec, 0..1 << 20)? {
+            Some(v) => Ok(Self::Imm(v)),
+            None => Symbol::from_attr(a, spec).map(Self::Symbol),
+        }
+    }
+
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+        match self {
+            Self::Imm(v) => Some(Attribute::bare_int(*v)),
+            Self::Symbol(s) => s.to_attr(spec),
+        }
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        if p.at(b'[') { bracketed(p, "imm", 0..1 << 20).map(Self::Imm) } else { Symbol::ir_parse(p).map(Self::Symbol) }
+    }
+
+    fn print(&self, _: &Slot) -> String {
+        match self {
+            Self::Imm(v) => format!("[imm = {v}]"),
+            Self::Symbol(s) => s.ir(),
+        }
+    }
+
+    fn present(&self, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.at(b'[') || p.at(b'@')
+    }
+}
+
+/// 数存整数，符号存成符号属性（见 [`Symbol`]）；custom 形式为 `[offset = 4]` 或 `@foo+16`
+impl PropValue for PcRel {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        match num(a, spec, i64::MIN..i64::MAX)? {
+            Some(v) => Ok(Self::Offset(v)),
+            None => Symbol::from_attr(a, spec).map(Self::Symbol),
+        }
+    }
+
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+        match self {
+            Self::Offset(v) => Some(Attribute::bare_int(*v)),
+            Self::Symbol(s) => s.to_attr(spec),
+        }
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
+        if p.at(b'[') { bracketed(p, "offset", i64::MIN..i64::MAX).map(Self::Offset) } else { Symbol::ir_parse(p).map(Self::Symbol) }
+    }
+
+    fn print(&self, _: &Slot) -> String {
+        match self {
+            Self::Offset(v) => format!("[offset = {v}]"),
+            Self::Symbol(s) => s.ir(),
+        }
+    }
+
+    fn present(&self, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.at(b'[') || p.at(b'@')
     }
 }

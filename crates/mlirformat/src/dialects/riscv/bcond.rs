@@ -5,17 +5,24 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{BlockId, Context, ValueId};
 
 use super::jump::{Fields, Form, BCOND_MNEMONICS, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 条件跳转
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.bcond",
+    format = "$rs1 `,` $rs2 ` ` `[` `cond` `=` $cond `]` $dest (`(` $dest_args^ `)`)? `,` $fall (`(` $fall_args^ `)`)? attr-dict `:` type($rs1) `,` type($rs2) (`,` type($dest_args)^)? (`,` type($fall_args)^)? `->` `(` `)`",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct Bcond {
     /// 比较的 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 比较的 rs2
+    #[dtype(reg = Gpr)]
     pub rs2: ValueId,
     /// 条件（funct3）：0 eq，1 ne，4 lt，5 ge，6 ltu，7 geu
     pub cond: u8,
@@ -33,40 +40,13 @@ const FORM: Form = Form { op: "riscv.bcond", kind: Kind::Bcond };
 
 impl From<Fields> for Bcond {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rs2: f.rs2, cond: f.cond, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args }
+        Self { rs1: f.rs1, rs2: f.rs2, cond: f.cond, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args, ..Self::default() }
     }
 }
 
 impl Bcond {
     fn fields(&self) -> Fields {
         Fields { rs1: self.rs1, rs2: self.rs2, cond: self.cond, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone() }
-    }
-}
-
-impl<'a> Op<'a> for Bcond {
-    const NAME: &str = "bcond";
-    const DIALECT: &str = "riscv";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Bcond {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Bcond {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -97,7 +77,3 @@ impl MCPrint for Bcond {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Bcond {}
-impl crate::MemAccess for Bcond {}

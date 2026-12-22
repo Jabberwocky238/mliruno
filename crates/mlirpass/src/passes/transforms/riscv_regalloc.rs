@@ -150,7 +150,7 @@ fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpI
             let Some((i, t, bc)) = far else { break };
             let hop = ssa.region_mut(region).insert_block(i + 1);
             let mut cx = Cx::new(ssa, dialects);
-            cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new() });
+            cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new(), ..Default::default() });
             let flipped = riscv::Bcond { cond: bc.cond ^ 1, dest: bc.fall, dest_args: bc.fall_args.clone(), fall: hop, fall_args: Vec::new(), ..bc };
             // 同一个 op 换属性与后继，不会失败
             let _ = ssa.op_mut(t).update(&flipped);
@@ -189,7 +189,7 @@ const AUIPC: u8 = 28;
 fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
     let lo = (v << 52) >> 52;
     let hi = ((v - lo) >> 12) & 0xF_FFFF;
-    let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi) });
+    let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi), ..Default::default() });
     if lo != 0 {
         r = cx.val(c, &X::add_imm_word(r, Gpr::x(ADDR), Lo12::Imm(lo)));
     }
@@ -470,7 +470,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
             users.dedup();
             for u in users {
                 let mut c = Cursor { at: At::Before(u) };
-                let nv = cx.val(&mut c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: op.imm.clone() });
+                let nv = cx.val(&mut c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: op.imm.clone(), ..Default::default() });
                 cx.ssa.value_mut(v).replace_uses_if(nv, |x| x.op == u);
             }
             cx.ssa.op_mut(a).erase();
@@ -514,9 +514,9 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
         if fall {
-            cx.put(c, &riscv::Fallthrough { dest, dest_args: Vec::new() });
+            cx.put(c, &riscv::Fallthrough { dest, dest_args: Vec::new(), ..Default::default() });
         } else {
-            cx.put(c, &riscv::J { dest, dest_args: Vec::new() });
+            cx.put(c, &riscv::J { dest, dest_args: Vec::new(), ..Default::default() });
         }
     }
 

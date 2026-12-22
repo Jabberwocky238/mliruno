@@ -502,6 +502,7 @@ fn implicit_operands() {
         target: Symbol { name: "foo".into(), addend: 0 },
         implicit_uses: alloc::vec![a0],
         implicit_defs: alloc::vec![AnyReg::X(Gpr::x(10)), AnyReg::F(Fpr::f(10))],
+        ..Call::default()
     };
     let c = ssa.create("riscv.call", call.state(ssa.interners()));
     ssa.op_mut(c).insert(At::Before(ops[1]));

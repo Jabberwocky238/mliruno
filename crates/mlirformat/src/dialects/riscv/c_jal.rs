@@ -6,21 +6,30 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::link::{Fields, Form, Kind};
-use super::reg::{AnyReg, Gpr};
+use super::reg::{AnyReg, Gpr, Ra};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.JAL：跳转并链接（结果是 ra）
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_jal",
+    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($ra) (`,` type($implicit_defs)^)?",
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct CJal {
     /// 目标：符号或已知偏移（±2KB）
     pub target: PcRel,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
+    /// 返回地址：固定写 ra
+    #[dtype]
+    pub ra: Ra,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
+    #[dtype]
     pub implicit_defs: Vec<AnyReg>,
 }
 
@@ -28,38 +37,13 @@ const FORM: Form = Form { op: "riscv.c_jal", kind: Kind::CJal, rvc: &[] };
 
 impl From<Fields> for CJal {
     fn from(f: Fields) -> Self {
-        Self { target: f.target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { target: f.target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs, ..Self::default() }
     }
 }
 
 impl CJal {
     fn fields(&self) -> Fields {
         Fields { rd: Gpr::RA, target: self.target.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for CJal {
-    const NAME: &str = "c_jal";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CJal {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CJal {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -107,7 +91,3 @@ mod tests {
         rejects_asm::<CJal>(&["c.jal 2048", "c.jal 3", "c.jal ra, 8"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CJal {}
-impl crate::MemAccess for CJal {}
