@@ -287,6 +287,11 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     let unscaled = false;
                     let w32 = DataReg::Gpr(Gpr { wide: false, num: None });
                     match c {
+                        // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
+                        Class::X(1) => {
+                            let x = b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at());
+                            b.value(&aarch64::AndImm { rn: x, rd: XV, imm: 1, ..Default::default() }, at())
+                        }
                         // 高位不定义的约定：零扩展取数（同 LLVM）
                         Class::X(w) if w <= 8 => b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),
                         Class::X(w) if w <= 16 => b.value(&aarch64::Ldrh { rt: w32, rn: sp, offset, unscaled, ..Default::default() }, at()),

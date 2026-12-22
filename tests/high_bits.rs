@@ -105,6 +105,8 @@ const BOOL_OPS: &[(&str, &str, &str)] = &[
     ("sext", "%r = llvm.sext %a : T to i64", "i64"),
     ("uitofp", "%f = llvm.uitofp %a : T to f64\n%r = llvm.bitcast %f : f64 to i64", "i64"),
     ("sitofp", "%f = llvm.sitofp %a : T to f64\n%r = llvm.bitcast %f : f64 to i64", "i64"),
+    ("zeroext arg", "%r = llvm.call @zext_arg(%a) : (T {llvm.zeroext}) -> i64", "i64"),
+    ("signext arg", "%r = llvm.call @sext_arg(%a) : (T {llvm.signext}) -> i64", "i64"),
 ];
 
 /// 实参怎么来、结果怎么用
@@ -166,9 +168,7 @@ extern "C" fn sext_arg(x: i32) -> i64 {
     i64::from(x)
 }
 
-#[test]
-#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
-fn the_bits_above_a_value_do_not_matter() {
+fn dialects() -> (Dialects, Context) {
     let mut ds = Dialects::new();
     ds.add(<Isa>::default());
     ds.add(FuncDialect::all());
@@ -176,6 +176,68 @@ fn the_bits_above_a_value_do_not_matter() {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
+    (ds, ctx)
+}
+
+/// 模块 `ir` 编好装进 JIT；选不了指令时给出原因
+fn compile(ds: &Dialects, ctx: &Context, ir: &str) -> Result<JitEngine, String> {
+    let mut ssa = ds.parse(ctx, ir, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    PassManager::new().add(Select::new()).add(Alloc::new()).run(PassCx::new(ctx, ds), &mut ssa, &SingleThreadExecutor).map_err(|e| e.to_string())?;
+    let m = ssa.block(ssa.top()).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
+    let body = ssa.region(ssa.op(m).region(0)).blocks()[0];
+    let b = ObjectBuilder::new();
+    let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(ds, ctx, &ssa, body));
+    let mut jit = JitEngine::new(arch()).unwrap();
+    let resolve = |n: &str| match n {
+        "zext_arg" => Some(zext_arg as *const () as u64),
+        "sext_arg" => Some(sext_arg as *const () as u64),
+        _ => None,
+    };
+    jit.add(&obj, &SingleThreadExecutor, &resolve).unwrap();
+    Ok(jit)
+}
+
+/// 栈上来的窄实参（第 9 个起）同样只有低位有意义
+#[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
+fn stack_arguments_keep_only_their_bits() {
+    let (ds, ctx) = dialects();
+    for w in [1, 8, 16, 32] {
+        let regs: String = (0..8).map(|i| format!("%{i}: i64, ")).collect();
+        let ir = format!("module {{\nllvm.func @f({regs}%x: i{w}) -> i64 {{\n%r = llvm.zext %x : i{w} to i64\nllvm.return %r : i64\n}}\n}}\n");
+        let jit = compile(&ds, &ctx, &ir).unwrap();
+        // SAFETY: 装进去的 f 前 8 个实参占满参数寄存器，第 9 个在栈上占 8 字节
+        let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };
+        for x in [0, 1, 0x80, 0x1234_5678_9abc_def0, u64::MAX - 1, u64::MAX] {
+            assert_eq!(f(0, 0, 0, 0, 0, 0, 0, 0, x), x & ((1 << w) - 1), "i{w}，{x:#x}");
+        }
+    }
+}
+
+/// 返回值带 `zeroext` / `signext`：由被调方扩展到 32 位，调用方直接当 32 位的用；没写属性的不保证，不查
+#[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
+fn extended_returns_fill_the_low_word() {
+    let (ds, ctx) = dialects();
+    for w in [1, 8, 16] {
+        for (attr, signed) in [("zeroext", false), ("signext", true)] {
+            let ir = format!("module {{\nllvm.func @f(%x: i64) -> (i{w} {{llvm.{attr}}}) {{\n%t = llvm.trunc %x : i64 to i{w}\nllvm.return %t : i{w}\n}}\n}}\n");
+            let jit = compile(&ds, &ctx, &ir).unwrap();
+            // SAFETY: 装进去的 f 收一个 i64，返回值扩展到了 32 位
+            let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64) -> u32>(jit.function("f").unwrap().addr() as usize) };
+            for x in [0, 1, 0x7f, 0x80, 0x7fff, 0x8000, 0x1234_5678_9abc_def0, u64::MAX] {
+                let top = (x as u32) << (32 - w);
+                let want = if signed { ((top as i32) >> (32 - w)) as u32 } else { top >> (32 - w) };
+                assert_eq!(f(x), want, "i{w} {attr}，{x:#x}");
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
+fn the_bits_above_a_value_do_not_matter() {
+    let (ds, ctx) = dialects();
     let (mut wrong, mut unsupported, mut ran) = (Vec::new(), Vec::new(), 0);
     for t in ["i1", "i8", "i16", "i32"] {
         let w: u32 = t[1..].parse().unwrap();
@@ -184,22 +246,13 @@ fn the_bits_above_a_value_do_not_matter() {
             for (how, note) in [(Use::Value, ""), (Use::Branch, "，按结果跳转"), (Use::Switch(false), "，按结果 switch（稀疏）"), (Use::Switch(true), "，按结果 switch（连续）"), (Use::Narrow, "，窄实参与返回值")] {
                 let Some(ir) = module(op, ret, t, how) else { continue };
                 let what = format!("{name} {t}{note}");
-                let mut ssa = ds.parse(&ctx, &ir, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{what}: {e}\n{ir}"));
-                if let Err(e) = PassManager::new().add(Select::new()).add(Alloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &SingleThreadExecutor) {
-                    unsupported.push(format!("{what}: {e}"));
-                    continue;
-                }
-                let m = ssa.block(ssa.top()).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
-                let body = ssa.region(ssa.op(m).region(0)).blocks()[0];
-                let b = ObjectBuilder::new();
-                let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
-                let mut jit = JitEngine::new(arch()).unwrap();
-                let resolve = |n: &str| match n {
-                    "zext_arg" => Some(zext_arg as *const () as u64),
-                    "sext_arg" => Some(sext_arg as *const () as u64),
-                    _ => None,
+                let jit = match compile(&ds, &ctx, &ir) {
+                    Ok(jit) => jit,
+                    Err(e) => {
+                        unsupported.push(format!("{what}: {e}"));
+                        continue;
+                    }
                 };
-                jit.add(&obj, &SingleThreadExecutor, &resolve).unwrap();
                 ran += 1;
                 // SAFETY: 装进去的 f 收两个通用寄存器的实参、从通用寄存器返回；窄整数只用低位，多给高位是约定允许的
                 let raw = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };

@@ -17,6 +17,46 @@ use mlirformat::{At, SsaCfg};
 
 use crate::{PassCx, Rewriter};
 
+/// 窄整数过调用边界时由产生它的一方（实参是调用方，返回值是被调方）做的扩展：参数属性 `llvm.zeroext` / `llvm.signext`。
+/// LLVM 在每个目标上都按它扩展，它编的另一方也就当成已扩展的来用
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum NarrowExt {
+    #[default]
+    None,
+    Zero,
+    Sign,
+}
+
+impl NarrowExt {
+    /// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个的
+    pub(super) fn of(attrs: Option<&Attribute<'_>>, i: usize) -> Self {
+        if has_attr(attrs, i, "llvm.zeroext") {
+            Self::Zero
+        } else if has_attr(attrs, i, "llvm.signext") {
+            Self::Sign
+        } else {
+            Self::None
+        }
+    }
+
+    /// 前 `n` 个参数的
+    pub(super) fn all(attrs: Option<&Attribute<'_>>, n: usize) -> Vec<Self> {
+        (0..n).map(|i| Self::of(attrs, i)).collect()
+    }
+
+    /// `llvm.return`（`op`）所在函数的返回值的
+    pub(super) fn of_return(ssa: &SsaCfg<'_>, op: OpId) -> Self {
+        let f = ssa.op(op).parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>());
+        Self::of(f.and_then(|f| f.res_attrs).as_ref(), 0)
+    }
+}
+
+/// 参数属性 `attrs` 里第 `i` 个带属性 `name`
+pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
+    let Some(Attribute::Array(dicts)) = attrs else { return false };
+    matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
+}
+
 /// 能算布局的 llvm 类型
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ty {
