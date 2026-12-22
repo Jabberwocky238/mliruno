@@ -71,8 +71,11 @@ fn cell(ssa: &SsaCfg<'_>, v: ValueId, tls: &[String]) -> Option<Cell> {
     if d.defining::<llvm::UndefOp>().is_some() || d.defining::<llvm::PoisonOp>().is_some() {
         return Some(Cell::Any);
     }
-    if d.ty().llvm_ptr_space().is_none() {
-        return literal(ssa, v).map(Cell::Lit);
+    match d.ty().llvm_ptr_space() {
+        None => return literal(ssa, v).map(Cell::Lit),
+        Some(0) => {}
+        // 表的元素是 0 号地址空间的指针，别的地址空间类型对不上
+        Some(_) => return None,
     }
     if d.defining::<llvm::ZeroOp>().is_some() {
         return Some(Cell::Null);
@@ -290,13 +293,13 @@ impl Pass for SwitchToTable {
                         },
                         At::Before(f),
                     );
-                    // 指针表：初值在 initializer 区域里从 undef 起逐格插入（同前端给带指针的全局量的写法），空指针的格子留着不填
+                    // 指针表：初值在 initializer 区域里从全 0 起逐格插入，空指针的格子就是 0
                     if by_region {
                         let r = b.ssa.op(global).region(0);
                         let end = At::End(b.ssa.region_mut(r).add_block());
                         let h_gty = b.ssa.interners().legacy_ty(&gty);
                         let h_ptr = b.ssa.interners().legacy_ty(&ptr);
-                        let mut acc = b.value(&llvm::UndefOp { res: h_gty, ..Default::default() }, end);
+                        let mut acc = b.value(&llvm::ZeroOp { res: h_gty, ..Default::default() }, end);
                         for (i, c) in table.iter().enumerate() {
                             let Cell::Addr(sym) = c else { continue };
                             let a = b.value(&llvm::AddressOfOp { global_name: sym.clone(), res: h_ptr, ..Default::default() }, end);
@@ -448,6 +451,7 @@ mod tests {
         // 指针表：5 格，3 号（没有 case）是空指针，不插入
         assert!(got.contains("@__switch_table.f()") && got.contains(": !llvm.array<5 x !llvm.ptr> {"), "{got}");
         assert_eq!(got.matches("llvm.insertvalue").count(), 4, "{got}");
+        assert!(got.contains("llvm.mlir.zero : !llvm.array<5 x !llvm.ptr>") && !got.contains("llvm.mlir.undef"), "没填的格子要是空指针：{got}");
         // 长度表：缺省是 poison，空位随便填，读出后不用再选
         assert!(got.contains("[2, 2, 3, 2, 2]"), "{got}");
         assert_eq!(got.matches("llvm.select").count(), 2, "下标钳位一次、指针选空一次：{got}");
@@ -488,5 +492,40 @@ mod tests {
         assert!(!got.contains("llvm.icmp") && !got.contains("llvm.select"), "{got}");
         // 表从 -128 起：-128（= 128，128 % 7 = 2）在第 0 格，0（没有 case）在第 128 格
         assert!(got.contains("<[12, 13, 99,"), "{got}");
+    }
+
+    /// 跨度差一格没占满位宽（i8 的 -128..=126，跨度 255）：127 不在表内，越界检查要留着
+    #[test]
+    fn almost_full_width_checked() {
+        let cases: String = (-128..=126i32).filter(|v| v % 5 != 0 || *v == -128 || *v == 126).map(|v| format!("      {v}: ^m(%k{} : i32),\n", v.rem_euclid(7))).collect();
+        let consts: String = (0..7).map(|k| format!("    %k{k} = llvm.mlir.constant({} : i32) : i32\n", k + 10)).collect();
+        let src = format!("module {{\n  llvm.func @f(%x: i8) -> i32 {{\n{consts}    %d = llvm.mlir.constant(99 : i32) : i32\n    llvm.switch %x : i8, ^m(%d : i32) [\n{}\n    ]\n  ^m(%r: i32):\n    llvm.return %r : i32\n  }}\n}}\n", cases.trim_end_matches(",\n"));
+        let got = run(&src);
+        assert!(!got.contains("llvm.switch") && got.contains("!llvm.array<255 x i8>"), "{got}");
+        assert!(got.contains("llvm.icmp \"ult\"") && got.matches("llvm.select").count() == 2, "下标钳位一次、越界选缺省一次：{got}");
+    }
+
+    /// 1 号地址空间的指针：表的元素类型对不上，不换
+    #[test]
+    fn other_address_space_kept() {
+        let src = r#"module {
+  llvm.mlir.global internal @g(0 : i32) {addr_space = 1 : i32} : i32
+  llvm.mlir.global internal @h(0 : i32) {addr_space = 1 : i32} : i32
+  llvm.func @f(%x: i8) -> !llvm.ptr<1> {
+    %pg = llvm.mlir.addressof @g : !llvm.ptr<1>
+    %ph = llvm.mlir.addressof @h : !llvm.ptr<1>
+    %null = llvm.mlir.zero : !llvm.ptr<1>
+    llvm.switch %x : i8, ^m(%null : !llvm.ptr<1>) [
+      0: ^m(%pg : !llvm.ptr<1>),
+      1: ^m(%ph : !llvm.ptr<1>),
+      2: ^m(%pg : !llvm.ptr<1>)
+    ]
+  ^m(%p: !llvm.ptr<1>):
+    llvm.return %p : !llvm.ptr<1>
+  }
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.switch") && !got.contains("__switch_table"), "{got}");
     }
 }
