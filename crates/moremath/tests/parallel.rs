@@ -97,7 +97,7 @@ fn ordered_delivers_before_the_batch_ends() {
                     let start = std::time::Instant::now();
                     while !first_seen.load(Ordering::Acquire) {
                         assert!(start.elapsed() < std::time::Duration::from_secs(10), "callback never ran before the batch ended");
-                        std::thread::yield_now();
+                        std::thread::sleep(std::time::Duration::from_micros(100));
                     }
                 }
                 i
@@ -142,4 +142,65 @@ fn ordered_single_matches() {
     let mut a = Vec::new();
     ThreadSingle.execute_ordered((0..10u32).map(|i| move || i + 1).collect::<Vec<_>>(), |o| a.push(o));
     assert_eq!(a, (1..=10).collect::<Vec<_>>());
+}
+
+/// Many callers with short batches: places in the table are given back and taken again while other
+/// threads still look at them, and there are more batches than places.
+#[test]
+fn places_in_the_table_are_reused_under_load() {
+    const CALLERS: usize = if cfg!(miri) { 3 } else { 80 };
+    const ROUNDS: u64 = if cfg!(miri) { 10 } else { 500 };
+    let x = pool();
+    std::thread::scope(|s| {
+        for c in 0..CALLERS as u64 {
+            let x = &x;
+            s.spawn(move || {
+                for r in 0..ROUNDS {
+                    // On this thread's stack and gone right after the call.
+                    let data: Vec<u64> = (0..2 + r % 5).map(|i| c * 1_000_000 + r * 10 + i).collect();
+                    let ran = AtomicUsize::new(0);
+                    let tasks: Vec<_> = data
+                        .iter()
+                        .map(|v| {
+                            let ran = &ran;
+                            move || {
+                                ran.fetch_add(1, Ordering::Relaxed);
+                                Box::new(*v)
+                            }
+                        })
+                        .collect();
+                    if r % 2 == 0 {
+                        assert_eq!(x.execute(tasks).into_iter().map(|b| *b).collect::<Vec<_>>(), data);
+                    } else {
+                        let mut seen = Vec::new();
+                        x.execute_ordered(tasks, |b| seen.push(*b));
+                        assert_eq!(seen, data);
+                    }
+                    assert_eq!(ran.into_inner(), data.len(), "each task runs once");
+                }
+            });
+        }
+    });
+}
+
+/// A panic is its own caller's, whoever ran the task.
+#[test]
+fn panics_under_load_reach_only_their_caller() {
+    const CALLERS: usize = if cfg!(miri) { 2 } else { 16 };
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 50 };
+    let x = pool();
+    std::thread::scope(|s| {
+        for c in 0..CALLERS {
+            let x = &x;
+            s.spawn(move || {
+                for _ in 0..ROUNDS {
+                    let tasks: Vec<_> = (0..4).map(|i| move || if c % 2 == 0 && i == 2 { std::panic::panic_any(c) } else { i }).collect();
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| x.execute(tasks))) {
+                        Ok(got) => assert_eq!((c % 2, got), (1, vec![0, 1, 2, 3])),
+                        Err(p) => assert_eq!((c % 2, p.downcast_ref::<usize>()), (0, Some(&c))),
+                    }
+                }
+            });
+        }
+    });
 }

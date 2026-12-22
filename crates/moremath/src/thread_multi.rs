@@ -8,10 +8,11 @@
 //! batch takes its own tasks first, then helps the other batches until its own are done, so a
 //! nested call never idles a worker.
 //!
-//! Nothing locks: tasks are handed out by `fetch_add`, batches listed with compare-and-swap,
-//! and threads sleep and wake with `park` / `unpark`. A call returns only once all its tasks are
-//! done and no thread looks at its batch any more, so tasks may borrow anything that outlives
-//! the call.
+//! Nothing locks or spins: tasks are handed out and batches listed with compare-and-swap, and
+//! threads sleep and wake with `park` / `unpark`. A call returns once all its tasks are done, so
+//! tasks may borrow anything that outlives the call. It need not wait for threads that merely
+//! look at its place in the table: they touch a batch only after taking one of its tasks, and a
+//! ticket that names the batch lets them take none of a batch that is gone.
 //!
 //! [`execute_ordered`](Executor::execute_ordered) streams: every slot has its own done flag, and
 //! the caller hands each output to the callback as soon as it and every earlier one are done,
@@ -24,7 +25,7 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::num::NonZeroUsize;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::thread::{JoinHandle, Thread};
@@ -82,15 +83,13 @@ impl Executor for ThreadMulti {
         }
         let batch = Batch::from(tasks);
         // With the table full, the caller runs its batch alone.
-        // The header pointer comes from the whole batch, so `help_erased` may reach every field.
-        if let Some(entry) = self.shared.list(ptr::from_ref(&batch).cast::<Header>()) {
-            let listed = Listed { shared: &self.shared, entry, batch: &batch };
+        if let Some(listed) = self.shared.list(&batch) {
             for t in &self.pool {
                 t.thread().unpark();
             }
             drop(listed);
         } else {
-            while batch.help() {}
+            batch.run_alone();
         }
         batch.outputs()
     }
@@ -101,15 +100,14 @@ impl Executor for ThreadMulti {
         }
         let mut batch = Batch::from(tasks);
         batch.ordered = true;
-        if let Some(entry) = self.shared.list(ptr::from_ref(&batch).cast::<Header>()) {
-            // Dropped — even if `each` panics — it waits for every task and unlists the batch.
-            let listed = Listed { shared: &self.shared, entry, batch: &batch };
+        // Dropped — even if `each` panics — it waits for every task and unlists the batch.
+        if let Some(listed) = self.shared.list(&batch) {
             for t in &self.pool {
                 t.thread().unpark();
             }
             for slot in &batch.slots {
                 while !slot.done.load(Ordering::Acquire) {
-                    if !batch.help() && !self.shared.help() {
+                    if !listed.entry.help() && !self.shared.help() {
                         std::thread::park();
                     }
                 }
@@ -119,7 +117,7 @@ impl Executor for ThreadMulti {
             }
             drop(listed);
         } else {
-            while batch.help() {}
+            batch.run_alone();
             for slot in &batch.slots {
                 let Some(out) = slot.take() else { break };
                 each(out);
@@ -155,37 +153,63 @@ impl Default for Shared {
     }
 }
 
-/// One place in the table: a listed batch (or null), and how many threads may be looking at it.
-/// A thread counts itself in `users` before it reads `batch`; the caller clears `batch`, then
-/// waits for `users` to drain, so no thread reads a batch that is gone.
+/// One place in the table. It outlives every batch listed in it, so any thread may look at it at
+/// any time.
 #[derive(Default)]
 struct Entry {
+    /// A caller has it.
+    taken: AtomicBool,
+    /// Which batch (upper half: how many were listed here so far) and how many of its tasks are
+    /// untaken (lower half). Taking a task is a compare-and-swap of the whole, so it succeeds only
+    /// while the batch it was read for is the one listed.
+    ticket: AtomicU64,
     batch: AtomicPtr<Header>,
-    users: AtomicUsize,
+}
+
+impl Entry {
+    /// The untaken tasks in a ticket.
+    const LEFT: u64 = u32::MAX as u64;
+
+    /// Takes and runs one task of the batch listed here; `false` when none is left untaken.
+    fn help(&self) -> bool {
+        let mut ticket = self.ticket.load(Ordering::Acquire);
+        loop {
+            let left = ticket & Self::LEFT;
+            if left == 0 {
+                return false;
+            }
+            let batch = self.batch.load(Ordering::Acquire);
+            match self.ticket.compare_exchange_weak(ticket, ticket - 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => {
+                    // SAFETY: the ticket was still the one read before `batch`, so `batch` is the
+                    // batch it counts: `Shared::list` stores the pointer before the ticket, and
+                    // stores another only once every task of this one is done. The task just taken
+                    // is not, which keeps the batch alive.
+                    unsafe { ((*batch).run)(batch, left as usize) };
+                    return true;
+                }
+                Err(now) => ticket = now,
+            }
+        }
+    }
 }
 
 impl Shared {
-    /// Lists `batch` in a free entry. `batch` points at a whole `Batch` (not just its header field),
-    /// so the erased `help` may read the rest of it.
-    fn list(&self, batch: *const Header) -> Option<&Entry> {
-        let p = batch.cast_mut();
-        self.entries.iter().find(|e| e.batch.compare_exchange(ptr::null_mut(), p, Ordering::SeqCst, Ordering::Relaxed).is_ok())
+    /// Lists `batch` in a free entry; `None` when there is none.
+    fn list<'s, 'b, 't, E: Execute<'t>>(&'s self, batch: &'b Batch<'t, E>) -> Option<Listed<'s, 'b, 't, E>> {
+        let tasks = u64::from(u32::try_from(batch.slots.len()).ok()?);
+        let entry = self.entries.iter().find(|e| e.taken.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok())?;
+        // The pointer comes from the whole batch, not just its header, so `run` may reach every field.
+        entry.batch.store(ptr::from_ref(batch).cast::<Header>().cast_mut(), Ordering::Release);
+        // Only who has the entry gives it a new ticket, and the last one has no task left to take.
+        let listed = (entry.ticket.load(Ordering::Relaxed) >> 32).wrapping_add(1);
+        entry.ticket.store(listed << 32 | tasks, Ordering::Release);
+        Some(Listed { shared: self, entry, batch })
     }
 
     /// Takes and runs one task of any listed batch; `false` when none is left untaken.
     fn help(&self) -> bool {
-        self.entries.iter().any(|e| {
-            if e.batch.load(Ordering::Relaxed).is_null() {
-                return false;
-            }
-            e.users.fetch_add(1, Ordering::SeqCst);
-            let p = e.batch.load(Ordering::SeqCst);
-            // SAFETY: counted in `users`, so the batch behind a non-null `p` stays listed and
-            // alive until the count drops (`Listed::drop`).
-            let ran = !p.is_null() && unsafe { ((*p).help)(p) };
-            e.users.fetch_sub(1, Ordering::SeqCst);
-            ran
-        })
+        self.entries.iter().any(Entry::help)
     }
 
     /// A pool thread: helps while there is work, sleeps when there is none, until told to quit.
@@ -198,10 +222,9 @@ impl Shared {
     }
 }
 
-/// A batch while it is listed. Dropped — even while unwinding — it waits for the batch: the
-/// caller takes its own untaken tasks first, then helps any listed batch (or sleeps, until the
-/// last task done wakes it) while its own tasks still run elsewhere; then it unlists the batch
-/// and waits until no thread looks at it.
+/// A batch while it is listed. Dropped — even while unwinding — it waits for the batch's tasks:
+/// the caller takes its own untaken ones first, then helps any listed batch (or sleeps, until the
+/// last task done wakes it) while its own still run elsewhere; then it gives the entry back.
 struct Listed<'s, 'b, 't, E: Execute<'t>> {
     shared: &'s Shared,
     entry: &'s Entry,
@@ -210,23 +233,20 @@ struct Listed<'s, 'b, 't, E: Execute<'t>> {
 
 impl<'t, E: Execute<'t>> Drop for Listed<'_, '_, 't, E> {
     fn drop(&mut self) {
-        while self.batch.help() {}
+        while self.entry.help() {}
         while !self.batch.done() {
             if !self.shared.help() {
                 std::thread::park();
             }
         }
-        self.entry.batch.store(ptr::null_mut(), Ordering::SeqCst);
-        while self.entry.users.load(Ordering::SeqCst) != 0 {
-            core::hint::spin_loop();
-        }
+        self.entry.taken.store(false, Ordering::Release);
     }
 }
 
 /// What the table holds of a batch: how to run one of its tasks, whatever its type.
 struct Header {
-    /// [`Batch::help`] of the batch this header starts.
-    help: unsafe fn(*const Header) -> bool,
+    /// [`Batch::run`] of the batch this header starts.
+    run: unsafe fn(*const Header, usize),
 }
 
 /// One call's tasks, on the caller's stack. `header` comes first, so a `*const Header` from the
@@ -235,8 +255,6 @@ struct Header {
 struct Batch<'t, E: Execute<'t>> {
     header: Header,
     slots: Vec<Slot<'t, E>>,
-    /// The next task to hand out.
-    next: AtomicUsize,
     /// Tasks not done yet.
     pending: AtomicUsize,
     /// Woken when the last task is done (every task, if `ordered`).
@@ -251,32 +269,56 @@ impl<'t, E: Execute<'t>> From<Vec<E>> for Batch<'t, E> {
     fn from(tasks: Vec<E>) -> Self {
         let pending = AtomicUsize::new(tasks.len());
         let slots = tasks.into_iter().map(Slot::from).collect();
-        Self { header: Header { help: Self::help_erased }, slots, next: AtomicUsize::new(0), pending, caller: std::thread::current(), ordered: false, panic: AtomicPtr::new(ptr::null_mut()) }
+        Self { header: Header { run: Self::run }, slots, pending, caller: std::thread::current(), ordered: false, panic: AtomicPtr::new(ptr::null_mut()) }
     }
 }
 
 impl<'t, E: Execute<'t>> Batch<'t, E> {
-    /// [`Batch::help`] reached through the table.
+    /// Runs a task just taken, the first of the last `left`. A panic is kept for the caller; the last
+    /// task done wakes it.
     ///
     /// # Safety
-    /// `h` is the header of a live `Batch<'t, E>`.
-    unsafe fn help_erased(h: *const Header) -> bool {
-        // SAFETY: `#[repr(C)]` with `header` first; the caller vouches it is alive.
-        unsafe { &*h.cast::<Self>() }.help()
+    /// `h` is the header of a live `Batch<'t, E>`, and nobody else has or gets this task.
+    unsafe fn run(h: *const Header, left: usize) {
+        let this = h.cast::<Self>();
+        {
+            // SAFETY: `#[repr(C)]` with `header` first; alive as long as this task is pending.
+            let batch = unsafe { &*this };
+            let slot = &batch.slots[batch.slots.len() - left];
+            if let Err(p) = catch_unwind(AssertUnwindSafe(|| slot.run())) {
+                batch.keep(p);
+            }
+            slot.done.store(true, Ordering::Release);
+            if batch.ordered {
+                batch.caller.unpark();
+            }
+        }
+        // SAFETY: as above. Once `pending` is counted down the batch may be gone, so no reference to
+        // the whole of it is held, and the last task takes the caller's handle out before.
+        unsafe {
+            let pending = &(*this).pending;
+            let mut n = pending.load(Ordering::Acquire);
+            loop {
+                let caller = (n == 1).then(|| (*this).caller.clone());
+                match pending.compare_exchange_weak(n, n - 1, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => {
+                        if let Some(caller) = caller {
+                            caller.unpark();
+                        }
+                        return;
+                    }
+                    Err(now) => n = now,
+                }
+            }
+        }
     }
 
-    /// Takes and runs the next untaken task; `false` when none is left. A panic is kept for the
-    /// caller; the last task done wakes it.
-    fn help(&self) -> bool {
-        let Some(slot) = self.slots.get(self.next.fetch_add(1, Ordering::Relaxed)) else { return false };
-        if let Err(p) = catch_unwind(AssertUnwindSafe(|| slot.run())) {
-            self.keep(p);
+    /// Runs every task on this thread, in order. Only for a batch that is not listed.
+    fn run_alone(&self) {
+        for left in (1..=self.slots.len()).rev() {
+            // SAFETY: not listed, so nobody else takes any of its tasks.
+            unsafe { Self::run(ptr::from_ref(self).cast(), left) };
         }
-        slot.done.store(true, Ordering::Release);
-        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 || self.ordered {
-            self.caller.unpark();
-        }
-        true
     }
 
     fn done(&self) -> bool {
@@ -308,7 +350,7 @@ impl<'t, E: Execute<'t>> Batch<'t, E> {
     }
 }
 
-/// A task until a worker runs it, then its output. `fetch_add` hands each slot to one worker;
+/// A task until a worker runs it, then its output. The ticket hands each slot to one worker;
 /// `done` is set (release) once that worker no longer touches the cell.
 struct Slot<'t, E: Execute<'t>> {
     stage: UnsafeCell<Stage<'t, E>>,
