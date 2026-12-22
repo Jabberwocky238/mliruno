@@ -58,13 +58,13 @@ fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: AbiLoc
             // `addi sp, sp, 0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp
             let s = *sp.get_or_insert_with(|| {
                 let sp_in = e.live_in(Gpr::x(2));
-                e.v(&riscv::Addi { rs1: sp_in, rd: Gpr::x(2), imm: Lo12::Imm(0) })
+                e.v(&riscv::Addi { rs1: sp_in, rd: Gpr::x(2), imm: Lo12::Imm(0), ..Default::default() })
             });
             let offset = Lo12::Imm(off);
             match c {
                 Class::X(_) | Class::H => e.op(&X::store_word(x, s, offset)),
-                Class::F32 => e.op(&riscv::Fsw { data: x, rs1: s, offset }),
-                Class::F64 => e.op(&riscv::Fsd { data: x, rs1: s, offset }),
+                Class::F32 => e.op(&riscv::Fsw { data: x, rs1: s, offset, ..Default::default() }),
+                Class::F64 => e.op(&riscv::Fsd { data: x, rs1: s, offset, ..Default::default() }),
             };
             None
         }

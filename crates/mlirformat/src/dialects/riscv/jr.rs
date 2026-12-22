@@ -20,6 +20,8 @@ pub struct Jr {
     pub rs1: ValueId,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果（`offset` 为 [`Lo12::PcrelLo`] 时才有）
+    pub pair: Option<ValueId>,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
@@ -30,13 +32,13 @@ const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr, rvc: &[Rvc::Jr] };
 
 impl From<Fields> for Jr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, offset: f.offset, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { rs1: f.rs1, offset: f.offset, pair: f.pair, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Jr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, offset: self.offset.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
+        Fields { rs1: self.rs1, offset: self.offset.clone(), pair: self.pair, implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 

@@ -303,7 +303,7 @@ pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, b
             // 常量池：`auipc` + `fld %pcrel_lo`，池里的全局量由选指令 pass 在函数外补上（见 [`F64_POOL`]）
             let name = alloc::format!("{F64_POOL}{:016x}", bits as u64);
             let hi = e.v(&riscv::Auipc { imm: riscv::Hi20::Symbol(riscv::Symbol { name: name.into(), addend: 0 }), ..Default::default() });
-            e.v(&riscv::Fld { rs1: hi, offset: riscv::Lo12::PcrelLo(hi), ..Default::default() })
+            e.v(&riscv::Fld { rs1: hi, offset: riscv::Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
         }
     } else {
         let x = if bits == 0 { e.zero() } else { e.li(bits) };

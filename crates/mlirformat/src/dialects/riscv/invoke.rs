@@ -162,7 +162,7 @@ impl IRPrint for Invoke {
 fn as_call(i: &Invoke) -> Result<Call, Jalr> {
     match i.rn {
         None => Ok(Call { target: i.callee.clone(), implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone() }),
-        Some(rs1) => Err(Jalr { rs1, rd: LR, offset: Lo12::Imm(0), implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone() }),
+        Some(rs1) => Err(Jalr { rs1, rd: LR, offset: Lo12::Imm(0), pair: None, implicit_uses: i.implicit_uses.clone(), implicit_defs: i.implicit_defs.clone() }),
     }
 }
 

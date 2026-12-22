@@ -65,6 +65,8 @@ pub(super) struct Fields {
     pub(super) target: PcRel,
     /// `jalr` / `jr` 的偏移
     pub(super) offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果
+    pub(super) pair: Option<ValueId>,
     /// 隐式读
     pub(super) implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器）
@@ -138,7 +140,7 @@ impl Form {
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = OperationState::default();
         if self.has_base() {
-            s = s.operand(f.rs1).operands(f.offset.pair());
+            s = s.operand(f.rs1).operands(f.pair);
         }
         s = s.operands(f.implicit_uses.iter().copied());
         if self.links() {
@@ -170,7 +172,8 @@ impl Form {
                 return Err(());
             }
             f.rs1 = rs1;
-            f.offset = Lo12::from_op(op, itn, "offset", pair.first().copied())?;
+            f.pair = pair.first().copied();
+            f.offset = Lo12::from_op(op, itn, "offset", f.pair.is_some())?;
         } else {
             f.target = PcRel::from_attrs(op, itn)?;
             if self.pseudo() && !matches!(f.target, PcRel::Symbol(_)) {
@@ -192,10 +195,11 @@ impl Form {
         let mut f = Fields { implicit_uses: implicit, ..Fields::default() };
         if self.has_base() {
             f.rs1 = operands[0];
-            let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
+            let Some(offset) = Lo12::from_ir(symbol, pcrel.is_some(), attrs[0]) else {
                 return p.err("应为 12 位有符号的 `offset`、一个符号或 `pcrel_lo(..)`");
             };
             f.offset = offset;
+            f.pair = pcrel;
         } else {
             if pcrel.is_some() {
                 return p.err(format!("{} 没有 pcrel_lo", self.op));
@@ -226,7 +230,7 @@ impl Form {
         let uses = &f.implicit_uses;
         if self.has_base() {
             let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().collect();
-            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), uses, &attrs, &results)
+            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(f.pair), uses, &attrs, &results)
         } else {
             match &f.target {
                 PcRel::Symbol(s) => ir_print_lo(ssa, p, &[], IrRef::Symbol(s), uses, &[], &results),
@@ -245,7 +249,7 @@ impl Form {
     }
 
     /// 读 `rs` 或 `imm(rs)`
-    fn asm_base(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<(Gpr, Lo12), ParseError> {
+    fn asm_base(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<(Gpr, (Lo12, Option<ValueId>)), ParseError> {
         if Self::at_offset(p) {
             let off = Lo12::asm_parse(ssa, p)?;
             p.expect("(")?;
@@ -253,7 +257,7 @@ impl Form {
             p.expect(")")?;
             Ok((rs, off))
         } else {
-            Ok((asm_gpr(p)?, Lo12::Imm(0)))
+            Ok((asm_gpr(p)?, (Lo12::Imm(0), None)))
         }
     }
 
@@ -293,14 +297,14 @@ impl Form {
             }
             (Kind::Jalr, "jalr") => {
                 let (first, off) = Self::asm_base(ssa, p)?;
-                let (rd, base) = if matches!(off, Lo12::Imm(0)) && p.eat(",") { (first, Self::asm_base(ssa, p)?) } else { (Gpr::RA, (first, off)) };
+                let (rd, base) = if matches!(off.0, Lo12::Imm(0)) && p.eat(",") { (first, Self::asm_base(ssa, p)?) } else { (Gpr::RA, (first, off)) };
                 if rd == Gpr::ZERO {
                     return p.err("jalr zero 是 jr");
                 }
                 f.rd = rd;
                 Some(base)
             }
-            (Kind::Jr, "ret") => Some((Gpr::RA, Lo12::Imm(0))),
+            (Kind::Jr, "ret") => Some((Gpr::RA, (Lo12::Imm(0), None))),
             (Kind::Jr, "jr") => Some(Self::asm_base(ssa, p)?),
             (Kind::Jr, "jalr") => {
                 if asm_gpr(p)? != Gpr::ZERO {
@@ -314,7 +318,7 @@ impl Form {
         p.end_line()?;
         if let Some((rs, off)) = base {
             f.rs1 = p.read_reg(ssa, rs.unit(), rs.into());
-            f.offset = off;
+            (f.offset, f.pair) = off;
         }
         if self.links() {
             p.def_reg(f.rd.def_unit());
@@ -331,7 +335,7 @@ impl Form {
             let rs = name(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
             Ok(match &f.offset {
                 Lo12::Imm(0) => String::from(rs),
-                o => format!("{}({rs})", o.asm(ssa, pr)?),
+                o => format!("{}({rs})", o.asm(ssa, pr, f.pair)?),
             })
         };
         Ok(match self.kind {
@@ -468,7 +472,7 @@ impl Form {
                 let rs = phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
                 let imm = f.offset.field(self.op)?;
                 out.u32_le(bits | enc_i(imm) | rs << 15 | rd << 7);
-                f.offset.fixup(ssa, out, false)?;
+                f.offset.fixup(ssa, out, false, f.pair)?;
             }
         }
         Ok(())

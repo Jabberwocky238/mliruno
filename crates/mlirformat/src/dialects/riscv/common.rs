@@ -46,14 +46,6 @@ pub(super) fn asm_reg<R: Reg>(p: &mut AsmCursor<'_>) -> Result<R, ParseError> {
     R::from_asm(w).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
 }
 
-/// 期待的结果类型：一个 `R` 类寄存器
-pub(super) fn reg_result<R: Reg>(types: &[Ty], itn: &Interners) -> Result<R, ()> {
-    match types {
-        [rd] => R::from_ty(itn.legacy_type(*rd)),
-        _ => Err(()),
-    }
-}
-
 /// 汇编里读一个通用寄存器名
 pub(super) fn asm_gpr(p: &mut AsmCursor<'_>) -> Result<Gpr, ParseError> {
     let w = p.word()?;

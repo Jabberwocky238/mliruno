@@ -16,13 +16,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, ValueId};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, asm_gpr, asm_int, enc_i, gpr_of, gpr_result, imm_i, ir_parse, ir_print_lo, name, phys, rd_of, rs1_of};
+use super::common::{asm_gpr, asm_int, enc_i, gpr_of, imm_i, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
 use super::symbol::Lo12;
 use super::rvc::{self, Ops, Rvc};
-use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 别名
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +54,8 @@ pub(super) struct Fields {
     pub(super) rs1: ValueId,
     pub(super) rd: Gpr,
     pub(super) imm: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果
+    pub(super) pair: Option<ValueId>,
 }
 
 const MASK: u32 = 0x0000_707F;
@@ -77,46 +79,9 @@ impl Form {
         v
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        if let Some(v) = f.imm.pair() {
-            s = s.operand(v);
-        }
-        s.with_attrs(itn, f.imm.attrs("imm"))
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let (rs1, pair) = match *op.operands() {
-            [rs1] => (rs1, None),
-            [rs1, pair] => (rs1, Some(pair)),
-            _ => return Err(()),
-        };
-        let imm = Lo12::from_op(op, itn, "imm", pair)?;
-        Ok(Fields { rs1, rd: gpr_result(op.result_types(), itn)?, imm })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, symbol, pcrel, attrs, results, .. } = ir_parse(ssa, p, 1, &["imm", "c"])?;
-        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
-            return p.err("结果必须是 !riscv.x");
-        };
-        let Some(imm) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
-            return p.err("应为 12 位有符号的 `imm`、一个符号或 `pcrel_lo(..)`");
-        };
-        Ok(Fields { rs1: operands[0], rd, imm })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = f.imm.imm().map(|v| ("imm", v)).into_iter().collect();
-        ir_print_lo(ssa, p, &[f.rs1], f.imm.ir_ref(), &[], &attrs, &[Type::from(f.rd)])
-    }
-
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
-        let (rd, rs1, imm) = if m == self.mnemonic {
+        let (rd, rs1, (imm, pair)) = if m == self.mnemonic {
             let rd = asm_gpr(p)?;
             p.expect(",")?;
             let rs1 = asm_gpr(p)?;
@@ -129,7 +94,7 @@ impl Form {
                 Alias::Imm(n, _) => *n == m,
             });
             match alias {
-                Some(Alias::Nop) => (Gpr::ZERO, Gpr::ZERO, Lo12::Imm(0)),
+                Some(Alias::Nop) => (Gpr::ZERO, Gpr::ZERO, (Lo12::Imm(0), None)),
                 Some(Alias::Li) => {
                     let rd = asm_gpr(p)?;
                     p.expect(",")?;
@@ -137,12 +102,12 @@ impl Form {
                     if !(-2048..2048).contains(&v) {
                         return p.err("li 的立即数超出 12 位（多条指令的 li 不是一个 op）");
                     }
-                    (rd, Gpr::ZERO, Lo12::Imm(v))
+                    (rd, Gpr::ZERO, (Lo12::Imm(v), None))
                 }
                 Some(Alias::Imm(_, v)) => {
                     let rd = asm_gpr(p)?;
                     p.expect(",")?;
-                    (rd, asm_gpr(p)?, Lo12::Imm(*v))
+                    (rd, asm_gpr(p)?, (Lo12::Imm(*v), None))
                 }
                 None => return p.err(format!("不是 {}", self.mnemonic)),
             }
@@ -150,7 +115,7 @@ impl Form {
         p.end_line()?;
         let v = p.read_reg(ssa, rs1.unit(), rs1.into());
         p.def_reg(rd.def_unit());
-        Ok(Fields { rs1: v, rd, imm })
+        Ok(Fields { rs1: v, rd, imm, pair })
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
@@ -166,7 +131,7 @@ impl Form {
                 }
             }
         }
-        Ok(format!("{} {rd}, {}, {}", self.mnemonic, name(rs1, self.op)?, f.imm.asm(ssa, pr)?))
+        Ok(format!("{} {rd}, {}, {}", self.mnemonic, name(rs1, self.op)?, f.imm.asm(ssa, pr, f.pair)?))
     }
 
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
@@ -178,7 +143,7 @@ impl Form {
         let (rd, rs1, imm) = (rd_of(w), rs1_of(w), Lo12::Imm(imm_i(w)));
         let v = p.read_reg(ssa, rs1.unit(), rs1.into());
         p.def_reg(rd.def_unit());
-        Ok(Fields { rs1: v, rd, imm })
+        Ok(Fields { rs1: v, rd, imm, pair: None })
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
@@ -190,6 +155,6 @@ impl Form {
             return Ok(());
         }
         out.u32_le(self.bits() | enc_i(imm) | rs1 << 15 | rd << 7);
-        f.imm.fixup(ssa, out, false)
+        f.imm.fixup(ssa, out, false, f.pair)
     }
 }

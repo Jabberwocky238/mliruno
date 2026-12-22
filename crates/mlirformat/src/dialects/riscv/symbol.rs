@@ -11,11 +11,11 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, Str, ValueId};
+use mlircontext::{Attribute, NamedAttr, Operation, Slot, Str, ValueId};
 
 use super::common::{IrRef, asm_int};
 use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S};
-use crate::{AsmCursor, AsmPrinter, Cursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, Cursor, ImpliesReg, McOut, ParseError, PrintError, PropValue, SsaCfg, Target};
 
 /// 符号 + addend
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -111,8 +111,8 @@ pub enum Lo12 {
     Imm(i64),
     /// `%lo(foo+8)`
     Symbol(Symbol),
-    /// `%pcrel_lo(..)`：配对 `auipc` 的结果值（op 多一个 operand）
-    PcrelLo(ValueId),
+    /// `%pcrel_lo(..)`：配对 `auipc` 的结果值是 op 的另一个字段 `pair`
+    PcrelLo,
 }
 
 impl Default for Lo12 {
@@ -130,20 +130,12 @@ impl Lo12 {
         }
     }
 
-    /// 配对 `auipc` 的结果值（op 的最后一个 operand）
-    pub(super) const fn pair(&self) -> Option<ValueId> {
-        match self {
-            Self::PcrelLo(v) => Some(*v),
-            _ => None,
-        }
-    }
-
     /// IR 文字里 operand 之后的引用
-    pub(super) const fn ir_ref(&self) -> IrRef<'_> {
+    pub(super) fn ir_ref(&self, pair: Option<ValueId>) -> IrRef<'_> {
         match self {
             Self::Imm(_) => IrRef::None,
             Self::Symbol(s) => IrRef::Symbol(s),
-            Self::PcrelLo(v) => IrRef::PcrelLo(*v),
+            Self::PcrelLo => pair.map_or(IrRef::None, IrRef::PcrelLo),
         }
     }
 
@@ -152,42 +144,42 @@ impl Lo12 {
         match self {
             Self::Imm(v) => alloc::vec![NamedAttr::int(imm_name, *v)],
             Self::Symbol(s) => s.attrs(),
-            Self::PcrelLo(_) => Vec::new(),
+            Self::PcrelLo => Vec::new(),
         }
     }
 
-    /// 从 op 取回：`pair` 为多出的那个 operand（有则是 `%pcrel_lo`）
-    pub(super) fn from_op(op: &Operation<'_>, itn: &mlircontext::Interners, imm_name: &str, pair: Option<ValueId>) -> Result<Self, ()> {
+    /// 从 op 取回：`pair` 为有没有多出的那个 operand（有则是 `%pcrel_lo`）
+    pub(super) fn from_op(op: &Operation<'_>, itn: &mlircontext::Interners, imm_name: &str, pair: bool) -> Result<Self, ()> {
         Ok(match (pair, Symbol::from_attrs(op, itn)?) {
-            (Some(v), None) => Self::PcrelLo(v),
-            (None, Some(s)) => Self::Symbol(s),
-            (None, None) => Self::Imm(op.int_attr(itn, imm_name).ok_or(())?),
-            (Some(_), Some(_)) => return Err(()),
+            (true, None) => Self::PcrelLo,
+            (false, Some(s)) => Self::Symbol(s),
+            (false, None) => Self::Imm(op.int_attr(itn, imm_name).ok_or(())?),
+            (true, Some(_)) => return Err(()),
         })
     }
 
     /// IR 文字读出的各部分合成；不合法为 `None`
-    pub(super) fn from_ir(symbol: Option<Symbol>, pcrel: Option<ValueId>, imm: Option<i64>) -> Option<Self> {
+    pub(super) fn from_ir(symbol: Option<Symbol>, pcrel: bool, imm: Option<i64>) -> Option<Self> {
         match (symbol, pcrel, imm) {
-            (Some(s), None, None) => Some(Self::Symbol(s)),
-            (None, Some(v), None) => Some(Self::PcrelLo(v)),
-            (None, None, Some(v)) if (-2048..2048).contains(&v) => Some(Self::Imm(v)),
+            (Some(s), false, None) => Some(Self::Symbol(s)),
+            (None, true, None) => Some(Self::PcrelLo),
+            (None, false, Some(v)) if (-2048..2048).contains(&v) => Some(Self::Imm(v)),
             _ => None,
         }
     }
 
     /// 汇编：数、`%lo(foo+8)` 或 `%pcrel_lo(.Lpcrel_hi0)`（给配对的 `auipc` 要一个指令标签）
-    pub(super) fn asm(&self, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+    pub(super) fn asm(&self, ssa: &SsaCfg<'_>, pr: &AsmPrinter, pair: Option<ValueId>) -> Result<String, PrintError> {
         Ok(match self {
             Self::Imm(v) => format!("{v}"),
             Self::Symbol(s) => format!("%lo({})", s.asm()),
-            Self::PcrelLo(v) => format!("%pcrel_lo({})", pr.insn_label(Self::auipc(ssa, *v)?, "pcrel_hi")),
+            Self::PcrelLo => format!("%pcrel_lo({})", pr.insn_label(Self::auipc(ssa, pair)?, "pcrel_hi")),
         })
     }
 
     /// 配对值的定义 op，须为 `riscv.auipc`
-    fn auipc(ssa: &SsaCfg<'_>, v: ValueId) -> Result<mlircontext::OpId, PrintError> {
-        match ssa.value(v).defining_op() {
+    fn auipc(ssa: &SsaCfg<'_>, pair: Option<ValueId>) -> Result<mlircontext::OpId, PrintError> {
+        match pair.and_then(|v| ssa.value(v).defining_op()) {
             Some(op) if ssa.op(op).is::<super::Auipc>() => Ok(op),
             _ => Err(PrintError::new("%pcrel_lo 配对的值不是 auipc 的结果")),
         }
@@ -203,19 +195,19 @@ impl Lo12 {
     }
 
     /// 登记符号的 fixup（`store`：S 型立即数）；数什么也不做
-    pub(super) fn fixup(&self, ssa: &SsaCfg<'_>, out: &mut McOut, store: bool) -> Result<(), PrintError> {
+    pub(super) fn fixup(&self, ssa: &SsaCfg<'_>, out: &mut McOut, store: bool, pair: Option<ValueId>) -> Result<(), PrintError> {
         match self {
             Self::Imm(_) => {}
             Self::Symbol(s) => out.fixup(0, if store { LO12_S } else { LO12_I }, Target::Symbol(s.name.clone()), s.addend),
-            Self::PcrelLo(v) => out.fixup(0, if store { PCREL_LO12_S } else { PCREL_LO12_I }, Target::Op(Self::auipc(ssa, *v)?), 0),
+            Self::PcrelLo => out.fixup(0, if store { PCREL_LO12_S } else { PCREL_LO12_I }, Target::Op(Self::auipc(ssa, pair)?), 0),
         }
         Ok(())
     }
 
-    /// 汇编里读数、`%lo(..)` 或 `%pcrel_lo(<指令标签>)`（标签须标在一条 `auipc` 上）；数须在 12 位有符号范围内
-    pub(super) fn asm_parse(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    /// 汇编里读数、`%lo(..)` 或 `%pcrel_lo(<指令标签>)`（标签须标在一条 `auipc` 上，一并给出它的结果值）；数须在 12 位有符号范围内
+    pub(super) fn asm_parse(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<(Self, Option<ValueId>), ParseError> {
         if let Some(s) = Symbol::asm_parse_modified(p, "lo")? {
-            return Ok(Self::Symbol(s));
+            return Ok((Self::Symbol(s), None));
         }
         p.ws();
         if p.eat("%pcrel_lo(") {
@@ -224,13 +216,87 @@ impl Lo12 {
             if !ssa.op(op).is::<super::Auipc>() {
                 return p.err("%pcrel_lo 的标签应标在 auipc 上");
             }
-            return Ok(Self::PcrelLo(ssa.op(op).result(0)));
+            return Ok((Self::PcrelLo, Some(ssa.op(op).result(0))));
         }
         let v = asm_int(p)?;
         if !(-2048..2048).contains(&v) {
             return p.err("立即数超出 12 位有符号范围");
         }
-        Ok(Self::Imm(v))
+        Ok((Self::Imm(v), None))
+    }
+
+    /// 基址就是配对的 `auipc` 结果时（选指令时如此）op 的 `pair` 字段：`%pcrel_lo` 为 `base`，其余没有
+    pub fn pair_of(&self, base: ValueId) -> Option<ValueId> {
+        self.implies_reg().then_some(base)
+    }
+}
+
+/// `%pcrel_lo` 时 op 多一个 operand：配对的 `auipc` 的结果（op 宏 `#[dtype(reg = Gpr, when = ..)]`）
+impl ImpliesReg for Lo12 {
+    fn implies_reg(&self) -> bool {
+        matches!(self, Self::PcrelLo)
+    }
+}
+
+/// 一个属性：数存整数，符号存 `@foo`（addend 不为 0 时为 `[@foo, 16]`），`%pcrel_lo` 没有属性。
+/// custom 形式紧跟在 operand 之后，连分隔一起读写：` [offset = 4]`、`, @foo+16`、`, pcrel_lo`（其后是 `(%v)`）
+impl PropValue for Lo12 {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let name = |s: &[Str<'_>]| if let [s] = s { Ok(s.to_string()) } else { Err(()) };
+        Ok(match a {
+            None => Self::PcrelLo,
+            Some(Attribute::SymbolRef(s)) => Self::Symbol(Symbol { name: name(s)?, addend: 0 }),
+            Some(Attribute::Array(v)) => match v.as_slice() {
+                [Attribute::SymbolRef(s), k] => Self::Symbol(Symbol { name: name(s)?, addend: <i64 as PropValue>::from_attr(Some(k), spec)? }),
+                _ => return Err(()),
+            },
+            Some(_) => Self::Imm(<i64 as PropValue>::from_attr(a, spec)?),
+        })
+    }
+
+    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
+        match self {
+            Self::Imm(v) => Some(Attribute::bare_int(*v)),
+            Self::Symbol(s) => {
+                let r = Attribute::SymbolRef(alloc::vec![Str::from(s.name.clone())]);
+                Some(if s.addend == 0 { r } else { Attribute::Array(alloc::vec![r, Attribute::bare_int(s.addend)]) })
+            }
+            Self::PcrelLo => None,
+        }
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
+        if p.eat("[") {
+            p.expect(spec.name)?;
+            p.expect("=")?;
+            let neg = p.eat("-");
+            let v = p.number::<i64>()?;
+            let v = if neg { -v } else { v };
+            p.expect("]")?;
+            return if (-2048..2048).contains(&v) { Ok(Self::Imm(v)) } else { p.err(format!("{v} 超出 12 位有符号范围")) };
+        }
+        p.expect(",")?;
+        if p.eat("pcrel_lo") { Ok(Self::PcrelLo) } else { Symbol::ir_parse(p).map(Self::Symbol) }
+    }
+
+    fn print(&self, spec: &Slot) -> String {
+        match self {
+            Self::Imm(v) => format!(" [{} = {v}]", spec.name),
+            Self::Symbol(s) => format!(", {}", s.ir()),
+            Self::PcrelLo => String::from(", pcrel_lo"),
+        }
+    }
+
+    fn present(&self, _: &Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
+        p.at(b'[') || p.at(b',')
     }
 }
 

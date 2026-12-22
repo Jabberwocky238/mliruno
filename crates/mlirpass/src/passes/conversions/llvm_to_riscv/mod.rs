@@ -423,14 +423,14 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                     let offset = Lo12::Imm(off);
                     let rd = Gpr::default();
                     match c {
-                        Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset }, at()),
-                        Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset }, at()),
-                        Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
-                        Class::H => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
-                        Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset }, at()),
-                        Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset }, at()),
-                        Class::F32 => b.value(&riscv::Flw { rs1: sp, rd: Fpr::default(), offset }, at()),
-                        Class::F64 => b.value(&riscv::Fld { rs1: sp, rd: Fpr::default(), offset }, at()),
+                        Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::H => b.value(&riscv::Lh { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::F32 => b.value(&riscv::Flw { rs1: sp, offset, ..Default::default() }, at()),
+                        Class::F64 => b.value(&riscv::Fld { rs1: sp, offset, ..Default::default() }, at()),
                     }
                 }
             };

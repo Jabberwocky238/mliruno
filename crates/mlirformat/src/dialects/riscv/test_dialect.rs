@@ -443,7 +443,7 @@ fn pcrel_lo() {
     assert_eq!(ssa.region(r).blocks().len(), 1, "指令标签不开块");
     let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
     let addi = ssa.op(ops[1]).get::<Addi>().unwrap();
-    assert_eq!(addi.imm, Lo12::PcrelLo(ssa.op(ops[0]).result(0)));
+    assert_eq!((addi.imm, addi.pair), (Lo12::PcrelLo, Some(ssa.op(ops[0]).result(0))));
 
     let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
         let (bytes, fixups) = ds.print_mc(&ctx, ssa, r, 0, 0).unwrap().into_parts();

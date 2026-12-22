@@ -4,60 +4,44 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::ldst::{Fields, Form};
 use super::reg::Fpr;
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FSQ：存四精度
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.fsq",
+    format = "$data `,` $rs1 `` $offset (`(` $pair^ `)`)? attr-dict `:` type($data) `,` type($rs1) (`,` type($pair)^)? `->` `(` `)`"
+)]
+#[derive(PartialEq)]
 pub struct Fsq {
     /// 存的数据 rs2（浮点寄存器）
+    #[dtype(reg = Fpr)]
     pub data: ValueId,
     /// 基址 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果（`offset` 为 [`Lo12::PcrelLo`] 时才有）
+    #[dtype(reg = Gpr, when = offset)]
+    pub pair: Option<ValueId>,
 }
 
 const FORM: Form = Form { op: "riscv.fsq", mnemonic: "fsq", funct3: 4, store: true, fp: true, rvc: &[] };
 
 impl From<Fields<Fpr>> for Fsq {
     fn from(f: Fields<Fpr>) -> Self {
-        Self { data: f.data, rs1: f.rs1, offset: f.offset }
+        Self { data: f.data, rs1: f.rs1, offset: f.offset, pair: f.pair, ..Self::default() }
     }
 }
 
 impl Fsq {
     fn fields(&self) -> Fields<Fpr> {
-        Fields { data: self.data, rs1: self.rs1, offset: self.offset.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Fsq {
-    const NAME: &str = "fsq";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Fsq {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Fsq {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { data: self.data, rs1: self.rs1, offset: self.offset.clone(), pair: self.pair, ..Fields::default() }
     }
 }
 
@@ -109,7 +93,3 @@ mod tests {
         rejects_asm::<Fsq>(&["fsq fa0, 2048(a1)", "fsq a0, 0(a1)"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Fsq {}
-impl crate::MemAccess for Fsq {}

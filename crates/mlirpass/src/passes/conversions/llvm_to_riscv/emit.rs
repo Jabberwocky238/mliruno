@@ -441,7 +441,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 全局符号的地址（`lla`：`auipc %pcrel_hi` + `addi %pcrel_lo`）
     pub(in crate::passes::conversions) fn lla(&mut self, name: &str) -> ValueId {
         let hi = self.v(&riscv::Auipc { imm: Hi20::Symbol(Symbol { name: name.into(), addend: 0 }), ..Default::default() });
-        self.v(&riscv::Addi { rs1: hi, imm: Lo12::PcrelLo(hi), ..Default::default() })
+        self.v(&riscv::Addi { rs1: hi, imm: Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
     }
 }
 

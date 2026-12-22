@@ -22,6 +22,8 @@ pub struct Jalr {
     pub rd: Gpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果（`offset` 为 [`Lo12::PcrelLo`] 时才有）
+    pub pair: Option<ValueId>,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
@@ -32,13 +34,13 @@ const FORM: Form = Form { op: "riscv.jalr", kind: Kind::Jalr, rvc: &[Rvc::Jalr] 
 
 impl From<Fields> for Jalr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, pair: f.pair, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Jalr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), pair: self.pair, implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 
