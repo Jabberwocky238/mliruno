@@ -1608,6 +1608,36 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         W::li(self, v)
     }
 
+    fn arith_flags(&mut self, a: ValueId, b: Result<ValueId, i64>, sub: bool) -> Option<(ValueId, ValueId)> {
+        let k = match b {
+            Ok(b) => return Some(self.add_flags(a, b, sub)),
+            Err(k) => k,
+        };
+        let (imm12, rd) = (u16::try_from(k.unsigned_abs()).ok().filter(|&i| i < 4096)?, self.xv());
+        // 加负数即减它的相反数：V 相同（C 不同，见 `imm_flags`）
+        let n = if sub == (k >= 0) {
+            self.rw.create(&aarch64::SubsImm { rn: a, rd, imm12, lsl12: false }, self.at)
+        } else {
+            self.rw.create(&aarch64::AddsImm { rn: a, rd, imm12, lsl12: false }, self.at)
+        };
+        let op = self.rw.ssa().op(n);
+        Some((op.result(0), op.result(1)))
+    }
+
+    /// 负立即数要换成反过来的运算，进位就不对了
+    fn imm_flags(k: i64, signed: bool) -> bool {
+        Self::imm_arith(k) && (signed || k >= 0)
+    }
+
+    /// 有符号看 V（`vs`）；无符号加看进位（`hs`）、减看借位（`lo`）
+    fn overflow_cc(signed: bool, sub: bool) -> Option<u8> {
+        Some(match (signed, sub) {
+            (true, _) => 6,
+            (false, false) => Self::cc(ICmpPredicate::Uge),
+            (false, true) => Self::cc(ICmpPredicate::Ult),
+        })
+    }
+
     /// `cmp a, #c`（`c` 放不进立即数时先放进寄存器），返回标志
     fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
         if (0..4096).contains(&c) {

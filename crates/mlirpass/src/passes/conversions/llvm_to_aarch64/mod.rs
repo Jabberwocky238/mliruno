@@ -86,6 +86,7 @@ impl<A: ABI + 'static> InstructionSelect<Aarch64Select<A>> {
         ctrl::register::<A>(&mut rules, x);
         crate::behaviors::register_float(&mut rules, isel::Aarch64 { x });
         crate::behaviors::register_intr(&mut rules, isel::Aarch64 { x });
+        crate::behaviors::register_overflow(&mut rules, isel::Aarch64 { x });
         intr::register(&mut rules, x);
         merge::register(&mut rules, x);
         carry::register(&mut rules, x);
@@ -118,6 +119,7 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
 
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         let region = ssa.op(f).region(0);
+        super::overflow_idiom::recognize(ssa, cx.dialects(), region, false);
         super::llvm_lower::prepare(ssa, region);
         let blocks = ssa.region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };

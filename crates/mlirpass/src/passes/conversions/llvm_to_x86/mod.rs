@@ -59,6 +59,7 @@ impl InstructionSelect<X86Select> {
         ctrl::register(&mut rules);
         crate::behaviors::register_float(&mut rules, isel::X86);
         crate::behaviors::register_intr(&mut rules, isel::X86);
+        crate::behaviors::register_overflow(&mut rules, isel::X86);
         crate::behaviors::register_mem(&mut rules, isel::X86);
         intr::register(&mut rules);
         crate::behaviors::register_rotate(&mut rules, isel::X86);
@@ -85,6 +86,7 @@ impl SelectTarget for X86Select {
 
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         let region = ssa.op(f).region(0);
+        super::overflow_idiom::recognize(ssa, cx.dialects(), region, true);
         super::llvm_lower::prepare(ssa, region);
         // 没有单条指令的 atomicrmw 先展开成 cmpxchg 循环（新块的参数随下面一起换成寄存器类型）
         atomic::expand_rmw(&mut Build::new(ssa, cx.dialects()), region);

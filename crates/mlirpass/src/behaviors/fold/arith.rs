@@ -55,7 +55,7 @@ fn splat(k: &Const<'_>) -> Option<Scalar> {
 }
 
 /// 第 `i` 个操作数是整数常量（标量或 splat）时的值：MLIR 的 `m_ConstantInt`
-fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApInt> {
+pub(super) fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApInt> {
     scalar_at(c, i)?.int()
 }
 

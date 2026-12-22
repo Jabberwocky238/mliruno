@@ -16,6 +16,7 @@ mod float;
 mod mem;
 mod int;
 mod intr;
+mod overflow;
 mod rotate;
 mod wide;
 
@@ -40,6 +41,8 @@ pub(crate) use ctrl::three_way_part;
 
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+pub(crate) use overflow::register as register_overflow;
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use int::{fused_mul, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, split_root, logic_of, from_read, in_logic_tree, not_of};
 
@@ -456,6 +459,18 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn test(&mut self, a: ValueId) -> Self::Flags;
     /// 条件成立为 1，否则 0
     fn setcc(&mut self, flags: Self::Flags, cc: u8) -> ValueId;
+    /// [`ISel::arith_flags`] 收得下的立即数（`signed`：看有符号溢出）
+    fn imm_flags(k: i64, _signed: bool) -> bool {
+        Self::imm_arith(k)
+    }
+    /// `a + b`（`sub` 为减；`b` 是寄存器或 [`ISel::imm_flags`] 的立即数）：结果与标志；没有设标志加减的目标为 `None`
+    fn arith_flags(&mut self, _a: ValueId, _b: Result<ValueId, i64>, _sub: bool) -> Option<(ValueId, Self::Flags)> {
+        None
+    }
+    /// [`ISel::arith_flags`] 的标志上"溢出"的条件码
+    fn overflow_cc(_signed: bool, _sub: bool) -> Option<u8> {
+        None
+    }
     /// 条件成立取 `t`，否则 `f`
     fn select(&mut self, flags: Self::Flags, cc: u8, t: ValueId, f: ValueId) -> ValueId;
     /// 64 位整数比较谓词的条件码

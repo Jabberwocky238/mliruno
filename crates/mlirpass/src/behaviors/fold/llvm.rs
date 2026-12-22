@@ -13,7 +13,7 @@ use mlircontext::{Attribute, Const, Dim, Extended, IntoStatic, OpId, Scalar, Sha
 use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::arith::{binary, bool_scalar, filled, konst, unary};
+use super::arith::{binary, bool_scalar, filled, int_at, konst, unary};
 use super::{Fold, Folded, Materialize};
 
 impl<'a> Fold<'a> for llvm::ConstantOp {
@@ -215,8 +215,14 @@ impl<'a> Fold<'a> for llvm::ShlOp {
     }
 }
 
+/// `x | 0` 是 `x`（JS 的 `x | 0`）；两边都是常量时折叠
 impl<'a> Fold<'a> for llvm::OrOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        for (i, x) in [(1, self.lhs), (0, self.rhs)] {
+            if int_at(c, i).is_some_and(mlircontext::ApInt::is_zero) {
+                return Some(alloc::vec![Folded::Value(x)]);
+            }
+        }
         binary(c, ssa.interners().legacy_type(self.res), |a, b| Some(Scalar::Int(a.int()?.or(b.int()?))))
     }
 }

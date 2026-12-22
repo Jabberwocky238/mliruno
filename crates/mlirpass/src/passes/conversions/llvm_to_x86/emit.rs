@@ -33,6 +33,7 @@ pub(super) const VV: Vreg = Vreg { width: VecWidth::X, num: None, elem: None };
 pub(super) const RSP: u8 = 4;
 
 /// 条件码（`jcc` / `setcc` / `cmovcc` 的低 4 位；最低位取反即逻辑非）
+pub(super) const CC_O: u8 = 0;
 pub(super) const CC_B: u8 = 2;
 pub(super) const CC_AE: u8 = 3;
 pub(super) const CC_E: u8 = 4;
@@ -146,9 +147,10 @@ pub(super) fn imm32(v: i64) -> bool {
     i32::try_from(v).is_ok()
 }
 
-/// `[base + off]`
+/// `[base + off]`。总按 64 位寻址：32 位运算的结果（`mov r32` 做的零扩展）类型是 `r32`，不写明就成了 32 位寻址，
+/// 和在 32 位处截断（`zext(x) + k` 折成 `lea r, [r32 + k]`）
 pub(super) fn at(off: i64) -> Addr {
-    Addr { disp: Disp::Imm(off), ..Addr::default() }
+    Addr { disp: Disp::Imm(off), a64: true, ..Addr::default() }
 }
 
 /// 物理寄存器 `n`（64 位）
@@ -656,6 +658,23 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// `test a, a`
     fn test(&mut self, a: ValueId) -> ValueId {
         self.v(&x86::TestRr { src1: a, src2: a, width: Some(self.width()), ..Default::default() })
+    }
+
+    fn arith_flags(&mut self, a: ValueId, b: Result<ValueId, i64>, sub: bool) -> Option<(ValueId, ValueId)> {
+        let dst = self.rd();
+        let v = match (b, sub) {
+            (Ok(src2), false) => self.v(&x86::AddRr { src1: a, src2, dst, ..Default::default() }),
+            (Ok(src2), true) => self.v(&x86::SubRr { src1: a, src2, dst, ..Default::default() }),
+            (Err(imm), false) => self.v(&x86::AddRi { src1: a, imm, dst, ..Default::default() }),
+            (Err(imm), true) => self.v(&x86::SubRi { src1: a, imm, dst, ..Default::default() }),
+        };
+        let ssa = self.rw.ssa();
+        Some((v, ssa.op(ssa.value(v).defining_op()?).result(1)))
+    }
+
+    /// OF；无符号是 CF
+    fn overflow_cc(signed: bool, _: bool) -> Option<u8> {
+        Some(if signed { CC_O } else { CC_B })
     }
 
     /// 条件成立为 1，否则 0（`setcc` 写进清零的寄存器的低 8 位，再按 64 位读出）

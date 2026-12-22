@@ -63,7 +63,11 @@ mod math_to_funcs;
 mod math_to_libm;
 mod math_to_llvm;
 mod memref_to_llvm;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+mod overflow_idiom;
 mod reconcile;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+mod significant;
 mod request_c_wrappers;
 mod scf_to_cf;
 #[cfg(test)]

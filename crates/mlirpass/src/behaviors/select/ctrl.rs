@@ -102,6 +102,9 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         'a: 's,
     {
         let r = self;
+        if super::overflow::select_branch(e, op, r) {
+            return true;
+        }
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
         // 照 LLVM 拆成两次跳转（[`split_root`]）：或——先判 x，成立直接去真去向，否则进新块判 y；与——x 不成立直接去假去向。
         // 直接出机器码（同 [`branch`] 的拆块写法）：x 的比较在原块里、拆块之前出，y 的比较拆块之后在新块里（原 op 之前）出。
