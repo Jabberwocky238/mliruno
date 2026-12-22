@@ -1,6 +1,6 @@
 [package]
 name = "mlirpass"
-version = "0.20.21"
+version = "0.20.22"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "Apache-2.0"
@@ -12,7 +12,7 @@ dialect-aarch64 = ["mlirformat/dialect-aarch64"]
 dialect-riscv = ["mlirformat/dialect-riscv"]
 
 [dependencies]
-mlirformat = "=0.16.16"
+mlirformat = "=0.16.17"
 mlircontext = "=0.4.10"
 moremath = { version = "=0.2.14", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc

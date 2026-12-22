@@ -13,7 +13,7 @@ members = [
 
 [package]
 name = "mliruno"
-version = "0.3.21"
+version = "0.3.22"
 edition = "2024"
 description = "mliruno 聚合导出包"
 license = "Apache-2.0"
@@ -39,9 +39,9 @@ path = "src/main/uno-ld.rs"
 [dependencies]
 moremath = { version = "=0.2.14", features = ["std"] }
 mlircontext = "=0.4.10"
-mlirformat = "=0.16.16"
-mlirpass = "=0.20.21"
-mlirtarget = "=0.4.16"
+mlirformat = "=0.16.17"
+mlirpass = "=0.20.22"
+mlirtarget = "=0.4.17"
 # uno-opt 的 pass 注册表（名字 → 构造函数）
 functable = "=0.3.1"
 # 命令行工具（src/main/）的参数解析

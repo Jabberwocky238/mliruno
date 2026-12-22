@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.16.16"
+version = "0.16.17"
 dependencies = [
  "functable",
  "mlircontext",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.20.21"
+version = "0.20.22"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.16"
+version = "0.4.17"
 dependencies = [
  "mlircontext",
  "mlirformat",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "clap",
  "functable",
