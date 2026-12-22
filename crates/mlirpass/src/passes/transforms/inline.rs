@@ -531,8 +531,8 @@ fn sccs(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<
 /// 不出指令（或并进别的指令）的 op：内联代价里不计
 fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    if let Some(g) = op.get::<llvm::GEPOp>() {
-        return g.dynamic_indices.is_empty();
+    if let Some(dynamic) = llvm::GEPOp::dynamic_indices_of(ssa, o) {
+        return dynamic.is_empty();
     }
     op.is::<llvm::BitcastOp>()
         || op.is::<llvm::TruncOp>()
@@ -630,12 +630,12 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
         let c = ssa.op(d).get::<llvm::ConstantOp>()?;
         c.value.int_at(&mlircontext::Type::int(128)).map(mlircontext::ApInt::signed)
     };
-    let (Some(c), Some(body)) = (ssa.op(call).get::<llvm::CallOp>(), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
+    let (Some(args), Some(body)) = (llvm::CallOp::callee_operands_of(ssa, call), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
     let Some(&entry) = ssa.region(body).blocks().first() else { return (count_ops(ssa, target), false) };
     let mut known: IdMap<ValueId, i128> = IdMap::default();
     // 指向调用者 alloca 的指针（含其上的 gep）
     let mut local: IdSet<ValueId> = IdSet::default();
-    for (&a, &v) in ssa.block(entry).args().iter().zip(&c.callee_operands) {
+    for (&a, &v) in ssa.block(entry).args().iter().zip(args) {
         if let Some(k) = int_const(v) {
             known.insert(a, k);
         }
@@ -677,16 +677,17 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
             if llvm::LoadOp::addr_of(ssa, o).is_some_and(|a| local.contains(&a)) || llvm::StoreOp::addr_of(ssa, o).is_some_and(|a| local.contains(&a)) {
                 continue;
             }
-            n += ssa.op(o).preorder().count();
+            n += if ssa.op(o).regions().is_empty() { 1 } else { ssa.op(o).preorder().count() };
             // 调用另罚（同 LLVM InlineCost：CallPenalty 25 + 每个实参 InstrCost 5，按我们一条 ≈ LLVM 5 的量纲折成 5 + 实参数）：
             // 内联后被调者里的调用还是调用，代价比一条普通指令高；不罚时带多次调用的被调者显得偏小
-            if let Some(c) = ssa.op(o).get::<llvm::CallOp>() {
-                n += CALL_PENALTY + c.callee_operands.len();
+            if let Some(args) = llvm::CallOp::callee_operands_of(ssa, o) {
+                n += CALL_PENALTY + args.len();
             }
         }
         let Some(t) = ssa.block(b).last_op() else { continue };
-        if let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() {
-            if let Some(k) = value_of(sw.value) {
+        if let Some(x) = llvm::SwitchOp::value_of(ssa, t) {
+            // 值已知时才要各个 case
+            if let (Some(k), Some(sw)) = (value_of(x), ssa.op(t).get::<llvm::SwitchOp>()) {
                 let cases: Vec<i64> = sw.case_values.as_ref().and_then(|a| a.ints()).unwrap_or_default();
                 let dest = cases.iter().position(|&c| i128::from(c) == k).map_or(sw.default_destination, |i| sw.case_destinations[i]);
                 work.push(dest);
@@ -701,7 +702,7 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
         }
         work.extend(ssa.op(t).successors().iter().copied());
     }
-    (n.saturating_sub(c.callee_operands.len() + 1), seen.len() == 1)
+    (n.saturating_sub(args.len() + 1), seen.len() == 1)
 }
 
 impl Inline {

@@ -77,7 +77,8 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn is<T: Op<'a>>(self) -> bool {
         let op = self.id;
-        self.ssa.op(op).name().strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
+        // 先比总长度：一串 `is` 逐个试时，绝大多数在这一步就排除，不比字符串
+        Self::is_named::<T>(self.ssa.op(op).name())
     }
 
     /// 完整 op 名
