@@ -119,3 +119,17 @@ fn store_removed_when_slot_address_does_not_escape() {
     let out = run_asm("add x0, sp, #8\nldr x5, [x0]\nmov x23, x5\nbl g\nstr x19, [sp, #8]\nldr x3, [x20]\nmov x21, x3\nret\n");
     assert!(!out.contains("str x19, [sp, #8]"), "{out}");
 }
+
+/// 正例：多余的读（第二条）的结果又存进另一个槽，从那个槽再读也多余：两条都换成第一条读出的值
+#[test]
+fn chained_redundant_loads() {
+    let out = run_asm("ldr x3, [sp, #8]\nadd x4, x3, #1\nldr x3, [sp, #8]\nstr x3, [sp, #16]\nldr x3, [sp, #16]\nadd x0, x3, x4\nret\n");
+    assert_eq!(out.matches("ldr x").count(), 1, "{out}");
+}
+
+/// 反例：同样的形状，再读之前那个寄存器被改写了，最后一条读要留
+#[test]
+fn chained_load_kept_after_clobber() {
+    let out = run_asm("ldr x3, [sp, #8]\nadd x4, x3, #1\nldr x3, [sp, #8]\nstr x3, [sp, #16]\nbl g\nldr x3, [sp, #16]\nadd x0, x3, #1\nret\n");
+    assert!(out.contains("ldr x3, [sp, #16]"), "{out}");
+}

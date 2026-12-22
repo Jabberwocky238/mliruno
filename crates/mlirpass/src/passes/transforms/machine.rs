@@ -767,6 +767,8 @@ pub(super) fn redundant_slot_loads(
     let mut dead: Vec<(OpId, ValueId)> = Vec::new();
     // 读出的值改用另一个寄存器里的同一个值：（读，那个值）
     let mut forward: Vec<(OpId, ValueId)> = Vec::new();
+    // 要删的读的结果 → 顶替它的值：它再被存进别的槽时，槽里记顶替的那个（记它自己的话，后面的读会换成已经删掉的值）
+    let mut instead: IdMap<ValueId, ValueId> = IdMap::default();
     for (i, &b) in blocks.iter().enumerate() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
@@ -787,6 +789,7 @@ pub(super) fn redundant_slot_loads(
                     if ssa.op(o).operands().len() == 1
                         && let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && phys(ssa.value(v).ty()) == phys(rt) && phys(rt).is_some() && ssa.value(v).ty() == rt) {
                         dead.push((o, v));
+                        instead.insert(r, v);
                         continue;
                     }
                     // 槽里的值此刻还在另一个同种寄存器里：读出的值只在本块、之后被 operand 寄存器可任意换的 op 用（不是绑定的那个），
@@ -809,6 +812,7 @@ pub(super) fn redundant_slot_loads(
                             let clobbered = ops[at + 1..last].iter().any(|&x| roles.is_call(ssa, x) || ssa.op(x).results().iter().any(|&w| physv(ssa, w) == vr));
                             if !clobbered && phys(rt).is_some_and(|rr| dead_at_end(ssa, roles, ops[last], rr, &physv, &saved)) {
                                 forward.push((o, v));
+                                instead.insert(r, v);
                                 continue;
                             }
                         }
@@ -821,7 +825,7 @@ pub(super) fn redundant_slot_loads(
                     if let Some(v) = roles.stored_value(ssa, o)
                         && phys(ssa.value(v).ty()).is_some()
                     {
-                        st.push((k, v));
+                        st.push((k, instead.get(&v).copied().unwrap_or(v)));
                     }
                 }
                 None => addrs.after_write(ssa, dialects.mem_access(ctx, ssa, o).as_deref(), &mut st, &is_sp),
