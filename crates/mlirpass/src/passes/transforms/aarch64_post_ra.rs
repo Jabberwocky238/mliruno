@@ -76,6 +76,7 @@ impl Pass for Aarch64PostRa {
             // 删死的写栈槽（原试验开关 MLIRUNO_EXP_DEADSLOT 转默认）：b1ab5f460 读回可重算值改为就地重算后，那次溢出存栈
             // 再没人读；其它原因的死存（槽复用后值在寄存器里用完）一并删
             machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
+            machine::drop_outgoing_args(ssa, region);
         }
         pair_ldst(ssa, cx.dialects(), op);
         post_index(self.fl, ssa, cx.dialects(), op);

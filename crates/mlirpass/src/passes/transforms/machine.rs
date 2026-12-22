@@ -3,6 +3,7 @@
 //! 寄存器分配、调度与分配前后的机器层 pass 都查这一张表。op 定义只声明事实，分析与改写在各 pass 里。
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -444,6 +445,137 @@ pub(super) fn same_kind(a: &Type<'_>, b: &Type<'_>) -> bool {
     }
 }
 
+/// 由 sp 算出来的地址（分配之后）：偏移大的栈槽用一条或几条 `add` 先算出地址再访存（aarch64 `add x14, sp, #0x4000; add x14, x14, #8;
+/// ldr w0, [x14]`），判断读写哪个槽时要沿这条链认出 sp 加多少
+struct SpAddrs {
+    /// 一定等于 sp 的某个值加常量的：值 → （那个 sp，偏移）
+    known: IdMap<ValueId, (ValueId, i64)>,
+    /// `known` 里除了当访存基址、再加常量之外还有别的用处的（当实参传走、当数据写走）
+    escaped: BTreeSet<ValueId>,
+    /// 由 sp 算出、但认不出偏移，且可能指着溢出槽的：经它的读写可能碰到任何槽
+    vague: BTreeSet<ValueId>,
+    /// 栈上的地址外泄：经别的指针可能读写到帧对象
+    leaks: bool,
+    /// 保存区的起点（帧对象在它之上，溢出槽在它之下）；没有记录、或 sp 不止一个值时为 `None`
+    save: Option<i64>,
+}
+
+impl SpAddrs {
+    /// `sps`：当访存基址用的 sp 值（按值认：aarch64 的 x<31> 也是零寄存器）；`outgoing`：[`outgoing_args`]
+    fn new(ssa: &SsaCfg<'_>, roles: &Roles, dialects: &Dialects, ctx: &Context, sps: &[ValueId], outgoing: Option<(i64, i64)>, is_sp: &impl Fn(&Type<'_>) -> bool) -> Self {
+        let save = outgoing.map(|(_, s)| s).filter(|_| sps.len() == 1);
+        let mut a = Self { known: IdMap::default(), escaped: BTreeSet::new(), vague: BTreeSet::new(), leaks: false, save };
+        // 待看的值与它的（sp，偏移）；偏移认不出为 `None`
+        let mut work: Vec<(ValueId, Option<(ValueId, i64)>)> = sps.iter().map(|&sp| (sp, Some((sp, 0)))).collect();
+        while let Some((v, at)) = work.pop() {
+            let root = sps.contains(&v);
+            for o in ssa.value(v).uses().iter().map(|u| u.op).collect::<Vec<_>>() {
+                let op = ssa.op(o);
+                // 访存都带具体地址的 op 才算访存；地址不特定的（调用的 `ReadsAny` / `WritesAny`）拿到栈地址就是外泄
+                if let Some(acc) = dialects.mem_access(ctx, ssa, o).filter(|acc| !acc.is_empty() && acc.iter().all(|x| x.addr.is_some())) {
+                    // 只作一个 operand、且是地址；`str x0, [x22]` 把栈地址当数据写出去是外泄
+                    if !root && !(op.operands().iter().filter(|&&x| x == v).count() == 1 && acc.iter().any(|x| x.addr == Some(v))) {
+                        a.leaks = true;
+                        a.escaped.insert(v);
+                    }
+                    continue;
+                }
+                if !root && (op.results().is_empty() || roles.is_call(ssa, o)) {
+                    a.leaks = true;
+                    a.escaped.insert(v);
+                    continue;
+                }
+                for &r in op.results() {
+                    if is_sp(ssa.value(r).ty()) || a.known.contains_key(&r) || a.vague.contains(&r) {
+                        continue;
+                    }
+                    let k = if op.results().len() == 1 { roles.sp_offset(ssa, o, v) } else { None };
+                    if let (Some((sp, c)), Some(k)) = (at, k) {
+                        a.known.insert(r, (sp, c + k));
+                        work.push((r, Some((sp, c + k))));
+                        continue;
+                    }
+                    a.leaks = true;
+                    a.escaped.insert(v);
+                    // 帧对象的地址加变址仍在帧对象里，碰不到溢出槽
+                    let object = !root && at.zip(save).is_some_and(|((_, c), s)| c >= s);
+                    if !object {
+                        a.vague.insert(r);
+                        work.push((r, None));
+                    }
+                }
+            }
+        }
+        a
+    }
+
+    /// 访存 `[base + off]` 换成按 sp 算的（sp，偏移）；不是或认不出时为 `None`
+    fn slot(&self, ssa: &SsaCfg<'_>, base: ValueId, off: i64, is_sp: &impl Fn(&Type<'_>) -> bool) -> Option<(ValueId, i64)> {
+        if is_sp(ssa.value(base).ty()) {
+            return Some((base, off));
+        }
+        self.known.get(&base).map(|&(sp, c)| (sp, c + off))
+    }
+
+    /// `base` 是帧对象里的地址（在保存区之上）：经它的变址、不定长访存碰不到溢出槽
+    fn in_object(&self, base: ValueId) -> bool {
+        self.known.get(&base).zip(self.save).is_some_and(|(&(_, c), s)| c >= s)
+    }
+
+    /// 走过一条不是"定长写一个槽"的 op 之后，`st` 里记的哪些槽还作数
+    fn after_write(&self, ssa: &SsaCfg<'_>, acc: Option<&[mlirformat::Access]>, st: &mut Slots, is_sp: &impl Fn(&Type<'_>) -> bool) {
+        // 访存不明的全部作废
+        let Some(acc) = acc else { return st.clear() };
+        for a in acc.iter().filter(|a| a.kind == AccessKind::Write) {
+            // 地址不特定的写（调用、`dc zva` 的 `WritesAny`）、认不出偏移的 sp 派生地址可能落在任何槽上
+            let Some(p) = a.addr.filter(|p| !self.vague.contains(p)) else { return st.clear() };
+            if self.in_object(p) || (self.leaks && self.slot(ssa, p, 0, is_sp).is_none()) {
+                // 只可能写到帧对象（帧对象也直接用 `[sp, #k]` 访问，见选指令的 `address`）：溢出槽照旧作数
+                st.retain(|&((_, off, n), _)| self.save.is_some_and(|s| off + n as i64 <= s));
+            } else if self.slot(ssa, p, 0, is_sp).is_some() {
+                return st.clear();
+            }
+        }
+    }
+}
+
+/// 各块里当访存基址用的 sp 值（终结符不算）
+fn sp_bases(ssa: &SsaCfg<'_>, blocks: &[BlockId], dialects: &Dialects, ctx: &Context, is_sp: &impl Fn(&Type<'_>) -> bool) -> Vec<ValueId> {
+    let mut bases: Vec<ValueId> = Vec::new();
+    for &b in blocks {
+        for o in ssa.block(b).ops() {
+            if ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) {
+                continue;
+            }
+            for a in dialects.mem_access(ctx, ssa, o).unwrap_or_default() {
+                if let Some(p) = a.addr
+                    && is_sp(ssa.value(p).ty())
+                    && !bases.contains(&p)
+                {
+                    bases.push(p);
+                }
+            }
+        }
+    }
+    bases
+}
+
+/// 分配器挂在函数上的 [`OUTGOING_ARGS`]：（出参区的字节数，保存区的起点）
+fn outgoing_args(ssa: &SsaCfg<'_>, region: RegionId) -> Option<(i64, i64)> {
+    let f = ssa.region(region).parent()?;
+    match ssa.op(f).data().attr(ssa.interners(), OUTGOING_ARGS)?.ints()?[..] {
+        [a, b] => Some((a, b)),
+        _ => None,
+    }
+}
+
+/// 删掉 [`OUTGOING_ARGS`]：看栈槽的几步都跑完之后
+pub(super) fn drop_outgoing_args(ssa: &mut SsaCfg<'_>, region: RegionId) {
+    if let Some(f) = ssa.region(region).parent() {
+        ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, OUTGOING_ARGS));
+    }
+}
+
 /// 栈槽（以 `sp` 为基址的固定偏移）里一定装着的值：（基址，偏移，字节数）→ 值
 type Slots = Vec<((ValueId, i64, u64), ValueId)>;
 
@@ -468,17 +600,19 @@ pub(super) fn redundant_slot_stores(
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
+    let addrs = SpAddrs::new(ssa, roles, dialects, ctx, &sp_bases(ssa, &blocks, dialects, ctx, &is_sp), outgoing_args(ssa, region), &is_sp);
     // 一条读写栈槽：（基址，偏移，字节数，读？）
     let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, u64), bool)> {
         let acc = dialects.mem_access(ctx, ssa, o)?;
         let [a] = acc.as_slice() else { return None };
         let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
-        if a.ordered || !is_sp(ssa.value(base).ty()) {
+        if a.ordered {
             return None;
         }
+        let (base, off) = addrs.slot(ssa, base, a.offset, &is_sp)?;
         match a.kind {
-            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, a.offset, *n), true)),
-            AccessKind::Write => Some(((base, a.offset, *n), false)),
+            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, off, *n), true)),
+            AccessKind::Write => Some(((base, off, *n), false)),
             _ => None,
         }
     };
@@ -535,15 +669,7 @@ pub(super) fn redundant_slot_stores(
                     st.retain(|(x, _)| !overlaps(x, &k));
                     st.push((k, v));
                 }
-                None => {
-                    // 其它写：访存不明的全部作废；写别处的不影响栈槽
-                    match dialects.mem_access(ctx, ssa, o) {
-                        None => st.clear(),
-                        // 地址不特定的写（调用、`dc zva` 的 `WritesAny`）可能落在栈上
-                        Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_none_or(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
-                        _ => {}
-                    }
-                }
+                None => addrs.after_write(ssa, dialects.mem_access(ctx, ssa, o).as_deref(), &mut st, &is_sp),
             }
         }
         st
@@ -619,21 +745,23 @@ pub(super) fn redundant_slot_loads(
     saved: impl Fn((RegClass, u8)) -> bool,
 ) {
     let physv = |ssa: &SsaCfg<'_>, v: ValueId| phys(ssa.value(v).ty());
+    let blocks = ssa.region(region).blocks().to_vec();
+    let addrs = SpAddrs::new(ssa, roles, dialects, ctx, &sp_bases(ssa, &blocks, dialects, ctx, &is_sp), outgoing_args(ssa, region), &is_sp);
     let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, u64), bool)> {
         let acc = dialects.mem_access(ctx, ssa, o)?;
         let [a] = acc.as_slice() else { return None };
         let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
-        if a.ordered || !is_sp(ssa.value(base).ty()) {
+        if a.ordered {
             return None;
         }
+        let (base, off) = addrs.slot(ssa, base, a.offset, &is_sp)?;
         match a.kind {
-            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, a.offset, *n), true)),
-            AccessKind::Write => Some(((base, a.offset, *n), false)),
+            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, off, *n), true)),
+            AccessKind::Write => Some(((base, off, *n), false)),
             _ => None,
         }
     };
     let overlaps = |x: &(ValueId, i64, u64), y: &(ValueId, i64, u64)| x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64;
-    let blocks = ssa.region(region).blocks().to_vec();
     // 各块出口状态：（槽，此刻装着槽内容、寄存器还没被改写的值）
     let mut out: Vec<(BlockId, Slots)> = Vec::new();
     let mut dead: Vec<(OpId, ValueId)> = Vec::new();
@@ -696,12 +824,7 @@ pub(super) fn redundant_slot_loads(
                         st.push((k, v));
                     }
                 }
-                None => match dialects.mem_access(ctx, ssa, o) {
-                    None => st.clear(),
-                    // 地址不特定的写（调用、`dc zva` 的 `WritesAny`）可能落在栈上
-                        Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_none_or(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
-                    _ => {}
-                },
+                None => addrs.after_write(ssa, dialects.mem_access(ctx, ssa, o).as_deref(), &mut st, &is_sp),
             }
             // 本 op 写的寄存器：装在里面的值作废
             let defs: Vec<(RegClass, u8)> = ssa.op(o).results().iter().filter_map(|&r| phys(ssa.value(r).ty())).collect();
@@ -729,16 +852,9 @@ pub(super) fn redundant_slot_loads(
 pub(super) const OUTGOING_ARGS: &str = "outgoing_args";
 
 pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &Roles, dialects: &Dialects, ctx: &Context, is_sp: impl Fn(&Type<'_>) -> bool) {
-    // 分配器记下的栈上出参区（读完删掉属性）：调用只读这一段；没有记录时调用照旧算"一切都活跃"
+    // 分配器记下的栈上出参区：调用只读这一段；没有记录时调用照旧算"一切都活跃"
     // （出参区的字节数，保存区的起点）：调用 / 陷入读这两段
-    let outgoing: Option<(i64, i64)> = ssa.region(region).parent().and_then(|f| {
-        let n = ssa.op(f).data().attr(ssa.interners(), OUTGOING_ARGS).and_then(|a| a.ints()).and_then(|v| match v[..] {
-            [a, b] => Some((a, b)),
-            _ => None,
-        });
-        ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, OUTGOING_ARGS));
-        n
-    });
+    let outgoing = outgoing_args(ssa, region);
     // 调用 / 陷入之后活跃的：出参区与保存区（保存区往上到帧顶，取一个足够大的上界）
     let call_reads = |sp: ValueId| -> Vec<(ValueId, i64, i64)> {
         let (n, save) = outgoing.unwrap_or((0, 0));
@@ -753,21 +869,29 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
-    // 访存的基址换成 sp：本身是 sp，或由 sp 加常量得来（帧指针，`derived`）时按 sp 的偏移
-    let to_sp = |ssa: &SsaCfg<'_>, derived: &IdMap<ValueId, (ValueId, i64)>, base: ValueId, off: i64| -> Option<(ValueId, i64)> {
-        if is_sp(ssa.value(base).ty()) {
-            return Some((base, off));
-        }
-        derived.get(&base).map(|&(sp, c)| (sp, c + off))
-    };
-    let slot_of = |ssa: &SsaCfg<'_>, derived: &IdMap<ValueId, (ValueId, i64)>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
+    // 访存用到的 sp 只能有一个值（同一处内存经两个 sp 值、不同偏移访问时按值比对不上）
+    // 终结符不算（x86 的 `ret` 读尾声 `lea rsp, [rsp + n]` 之后那个 sp 上的返回地址；走查里终结符本来就单独处理：
+    // 返回处什么都不活跃）。原来它让 x86 上这一步整个放弃，div32_const 入口把常数存进槽的死写都留着
+    let bases = sp_bases(ssa, &blocks, dialects, ctx, &is_sp);
+    if bases.len() > 1 {
+        return;
+    }
+    // 由 sp 算出的值只当读写的基址用（帧指针 `add x29, sp, #n` 之后只经 `[x29, #-k]` 访存）不算外泄；再被别的 op 用到
+    // （帧对象地址算出来当实参传走）才算，那时经别的基址的读也可能读到帧对象
+    let addrs = SpAddrs::new(ssa, roles, dialects, ctx, &bases, outgoing, &is_sp);
+    let leaks = addrs.leaks;
+    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
         let acc = dialects.mem_access(ctx, ssa, o)?;
         let [a] = acc.as_slice() else { return None };
         let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
         if a.ordered {
             return None;
         }
-        let (base, off) = to_sp(ssa, derived, base, a.offset)?;
+        // 地址外泄了的（帧对象）：写不当死写删
+        if a.kind == AccessKind::Write && addrs.escaped.contains(&base) {
+            return None;
+        }
+        let (base, off) = addrs.slot(ssa, base, a.offset, &is_sp)?;
         match a.kind {
             AccessKind::Read => Some(((base, off, off + *n as i64), true)),
             AccessKind::Write => Some(((base, off, off + *n as i64), false)),
@@ -775,63 +899,6 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         }
     };
     let overlaps = |x: &(ValueId, i64, i64), y: &(ValueId, i64, i64)| x.0 == y.0 && x.1 < y.2 && y.1 < x.2;
-    // 访存用到的 sp 只能有一个值（同一处内存经两个 sp 值、不同偏移访问时按值比对不上）
-    let mut bases: Vec<ValueId> = Vec::new();
-    for &b in &blocks {
-        for o in ssa.block(b).ops() {
-            // 终结符不算（x86 的 `ret` 读尾声 `lea rsp, [rsp + n]` 之后那个 sp 上的返回地址；走查里终结符本来就单独处理：
-            // 返回处什么都不活跃）。原来它让 x86 上这一步整个放弃，div32_const 入口把常数存进槽的死写都留着
-            if ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) {
-                continue;
-            }
-            for a in dialects.mem_access(ctx, ssa, o).unwrap_or_default() {
-                if let Some(p) = a.addr
-                    && is_sp(ssa.value(p).ty())
-                    && !bases.contains(&p)
-                {
-                    bases.push(p);
-                }
-            }
-        }
-    }
-    if bases.len() > 1 {
-        return;
-    }
-    // 栈上的地址外泄（由 sp 算出不是 sp 的值，如帧对象的地址 `add x0, sp, #k`）时，经别的基址的读也可能读到栈槽
-    // 按 sp 那一个值认（类型认不出：aarch64 的 x<31> 也是零寄存器，如 `madd x, y, z, xzr`）
-    // 由 sp 算出的值只当读写的基址用（帧指针 `add x29, sp, #n` 之后只经 `[x29, #-k]` 访存）不算外泄；它（或它自己）再被
-    // 非访存的 op 用到（帧对象地址算出来当实参传走）才算。原来设帧指针本身就算外泄，有帧指针的函数里调用一律"一切都活跃"
-    // 只当基址用、又认得出 sp 加多少（`sp_offset`）的记进 `derived`，经它的访存按 sp 偏移比对；认不出偏移的仍算外泄
-    // 访存都带具体地址的 op 才算访存；地址不特定的（调用的 `ReadsAny` / `WritesAny`）拿到栈地址就是外泄
-    let addressed = |o: OpId| dialects.mem_access(ctx, ssa, o).is_some_and(|acc| !acc.is_empty() && acc.iter().all(|a| a.addr.is_some()));
-    // `r` 在 `o` 里只当地址用：是某处访存的地址，且只作一个 operand（`str x0, [x22]` 把栈地址当数据写出去是外泄）
-    let base_only = |r: ValueId, o: OpId| {
-        addressed(o) && ssa.op(o).operands().iter().filter(|&&x| x == r).count() == 1 && dialects.mem_access(ctx, ssa, o).is_some_and(|acc| acc.iter().any(|a| a.addr == Some(r)))
-    };
-    let mem_only = |r: ValueId| ssa.value(r).uses().iter().all(|u| base_only(r, u.op));
-    let mut derived: IdMap<ValueId, (ValueId, i64)> = IdMap::default();
-    let mut leaks = false;
-    if let Some(&sp) = bases.first() {
-        for &b in &blocks {
-            for o in ssa.block(b).ops() {
-                let op = ssa.op(o);
-                if !op.operands().contains(&sp) || addressed(o) {
-                    continue;
-                }
-                for &r in op.results() {
-                    if is_sp(ssa.value(r).ty()) {
-                        continue;
-                    }
-                    match (mem_only(r), roles.sp_offset(ssa, o, sp)) {
-                        (true, Some(c)) if op.results().len() == 1 => {
-                            derived.insert(r, (sp, c));
-                        }
-                        _ => leaks = true,
-                    }
-                }
-            }
-        }
-    }
     // 一个块从出口走到入口；`dead` 收集死写
     let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut live: Live, dead: &mut Vec<OpId>| -> Live {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -855,7 +922,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             if i + 1 == ops.len() {
                 continue;
             }
-            match slot_of(ssa, &derived, o) {
+            match slot_of(ssa, o) {
                 Some((k, true)) => {
                     if let Some(l) = live.as_mut() {
                         l.push(k);
@@ -881,8 +948,10 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                             if a.kind == AccessKind::Write {
                                 continue;
                             }
-                            let based = a.addr.and_then(|p| to_sp(ssa, &derived, p, a.offset));
+                            let based = a.addr.and_then(|p| addrs.slot(ssa, p, a.offset, &is_sp));
                             match (a.addr, based, &a.size) {
+                                // 由 sp 算出、认不出偏移的地址：可能读到任何一个槽
+                                (Some(p), None, _) if addrs.vague.contains(&p) => live = None,
                                 // 经别的指针读：栈地址外泄时可能读到帧对象（有记录时它们在 call_reads 那一段里），否则读不到栈槽
                                 (Some(_), None, _) => {
                                     if leaks {
@@ -898,6 +967,12 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
                                 (Some(_), Some((p, off)), AccessSize::Fixed(Some(n))) if !a.ordered => {
                                     if let Some(l) = live.as_mut() {
                                         l.push((p, off, off + *n as i64));
+                                    }
+                                }
+                                // 变址、不定长地读帧对象：帧对象都在 call_reads 那一段里
+                                (Some(p), Some((sp, _)), _) if !a.ordered && addrs.in_object(p) => {
+                                    if let Some(l) = live.as_mut() {
+                                        l.extend(call_reads(sp));
                                     }
                                 }
                                 _ => live = None,
@@ -989,6 +1064,11 @@ mod tests {
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra（它调 redundant_slot_stores），再打印回汇编
     fn run(asm: &str) -> String {
+        run_with(asm, None)
+    }
+
+    /// 同 [`run`]；`outgoing`：分配器记的（出参区字节数，保存区起点）
+    fn run_with(asm: &str, outgoing: Option<[i64; 2]>) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
@@ -1000,6 +1080,10 @@ mod tests {
         let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).region(0);
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
+        if let Some(v) = outgoing {
+            let a = mlircontext::NamedAttr { name: super::OUTGOING_ARGS.into(), value: Some(mlircontext::Attribute::dense_array(64, &v)) };
+            ssa.op_mut(f).edit_attrs(|o, itn| o.set_attr(itn, a));
+        }
         PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()
     }
@@ -1024,5 +1108,46 @@ mod tests {
         let out = run("str x0, [sp, #16]\nstr x2, [sp, #16]\nldr x4, [sp, #16]\nstr x5, [sp, #24]\nret\n");
         assert_eq!(out.matches("str ").count(), 1, "{out}");
         assert!(out.contains("x2"), "{out}");
+    }
+
+    /// 远处的槽（32 位读放不下偏移）要两条 `add` 才算出地址：经它读的槽写不能删（j8 JIT 两千多个局部变量的函数曾因此算错）
+    #[test]
+    fn keeps_store_read_through_add_chain() {
+        let out = run_with("str x0, [sp, #16392]\nadd x14, sp, #4, lsl #12\nadd x14, x14, #8\nldr w3, [x14]\nadd x0, x3, #1\nret\n", Some([0, 32768]));
+        assert_eq!(out.matches("str ").count(), 1, "{out}");
+    }
+
+    /// 同样的两条 `add`，读的是另一个槽：照样删
+    #[test]
+    fn drops_store_beside_add_chain_read() {
+        let out = run_with("str x0, [sp, #16400]\nstr x1, [sp, #16392]\nadd x14, sp, #4, lsl #12\nadd x14, x14, #8\nldr w3, [x14]\nadd x0, x3, #1\nret\n", Some([0, 32768]));
+        assert_eq!(out.matches("str ").count(), 1, "{out}");
+        assert!(out.contains("str x1"), "{out}");
+    }
+
+    /// sp 加寄存器，认不出是哪个槽：经它读时哪个槽的写都不能删
+    #[test]
+    fn keeps_stores_when_sp_address_is_unknown() {
+        let out = run_with("str x0, [sp, #16]\nadd x14, sp, x9\nldr x3, [x14]\nadd x0, x3, #1\nret\n", Some([0, 32768]));
+        assert_eq!(out.matches("str ").count(), 1, "{out}");
+    }
+
+    /// 经算出来的地址改写了槽：之后从 sp 读这个槽不能沿用旧值，再写旧值也不是多余的
+    #[test]
+    fn write_through_add_chain_invalidates_slot() {
+        let out = run("str x0, [sp, #16]\nadd x14, sp, #8\nadd x14, x14, #8\nstr x1, [x14]\nldr x0, [sp, #16]\nstr x0, [sp, #24]\nldr x2, [sp, #24]\nret\n");
+        assert!(out.contains("str x1, [sp, #24]"), "{out}");
+    }
+
+    /// 帧对象的地址外泄之后，经别的指针的写可能改到它：之后从 sp 读要重新读；溢出槽（保存区之下）不受影响
+    #[test]
+    fn foreign_write_invalidates_only_frame_objects() {
+        let f = |off: u32| {
+            let asm = alloc::format!("add x9, sp, #64\nstr x9, [x5]\nstr x0, [sp, #{off}]\nstr x1, [x6]\nldr x0, [sp, #{off}]\nadd x0, x0, #1\nret\n");
+            run_with(&asm, Some([0, 48]))
+        };
+        let (object, spill) = (f(64), f(16));
+        assert!(object.contains("ldr x0, [sp, #64]"), "{object}");
+        assert!(!spill.contains("ldr"), "{spill}");
     }
 }

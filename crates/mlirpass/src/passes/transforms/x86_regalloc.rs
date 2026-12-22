@@ -84,6 +84,7 @@ fn post_ra(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, op: OpId, roles: &Roles) {
         super::machine::redundant_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, |_| None);
         super::machine::dead_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp);
         super::machine::redundant_slot_loads(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, phys, &[], |_, _| false, |(c, n)| c == RegClass::Int && matches!(n, 3 | 5 | 12..=15));
+        super::machine::drop_outgoing_args(ssa, region);
     }
 }
 

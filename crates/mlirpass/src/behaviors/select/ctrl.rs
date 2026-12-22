@@ -593,8 +593,8 @@ fn switch_bits<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, 
     let t = e.lshr_var(m, idx);
     let bit = e.and_imm(t, 1);
     let test = e.branch_test(bit);
-    e.cond_jump(test, false, (d, args), default, At::Before(op));
-    e.rw().erase(op);
+    // `default` 不一定是布局上的下一块：由 [`branch`] 决定落空还是另补一条跳转（它也删掉 op）
+    branch(e, op, body, test, (d, args), default, None);
 }
 
 fn ranges<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, v: ValueId, cases: Vec<Case>, rs: Vec<(usize, i64, i64)>, default: Dest) {

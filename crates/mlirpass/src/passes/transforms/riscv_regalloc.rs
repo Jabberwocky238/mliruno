@@ -119,7 +119,8 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         // 分配器给分配后删死写记的出参区（machine::OUTGOING_ARGS）：riscv 不跑那一步，去掉
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
-            ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, super::machine::OUTGOING_ARGS));
+            let Some(&region) = ssa.op(f).regions().first() else { continue };
+            super::machine::drop_outgoing_args(ssa, region);
         }
         Ok(())
     }
