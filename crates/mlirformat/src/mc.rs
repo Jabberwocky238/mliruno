@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, OpId, RegionId, Traits, Type, ValueId};
 
-use crate::dialects::x86::SdmTable;
+use crate::sdm_table::SdmTable;
 use crate::fixup::{McOut, Target};
 use crate::flow::Flow;
 use crate::{At, Dialects, ParseError, PrintError, SsaCfg};
@@ -83,6 +83,7 @@ impl<'s> McCursor<'s> {
     }
 
     /// 当前 op 的 x86 编码表
+    #[cfg(feature = "dialect-x86")]
     pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
         self.sdm.clone()
     }

@@ -263,7 +263,7 @@ impl DivByConstant {
         let k = |b: &mut Build<'_, '_>, vt: &Type<'static>, v: u64| {
             let h_res = b.ssa.interners().legacy_ty(&elem);
             let c = b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, elem.clone()), res: h_res, ..Default::default() }, at);
-            super::loop_vectorize::splat(b, c, vt, at)
+            super::vec_build::splat(b, c, vt, at)
         };
         let shuffle = |b: &mut Build<'_, '_>, v1: ValueId, v2: ValueId, lanes: &[u32], res: &Type<'static>| {
             let mask = Attribute::dense_array(32, &lanes[..]);

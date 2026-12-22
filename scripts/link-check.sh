@@ -26,7 +26,7 @@ for a in $ARCHS; do
 done
 
 # 目标文件，以及自己的链接器链接出的 ours_start_* / ours_musl_*
-(cd "$ROOT" && MLIRTARGET_DUMP="$W" MLIRTARGET_MUSL="$W/musl" cargo test -q -p mlirtarget --release test_link -- --test-threads=1)
+(cd "$ROOT" && MLIRTARGET_DUMP="$W" MLIRTARGET_MUSL="$W/musl" cargo test -q -p mlirtarget --all-features --release test_link -- --test-threads=1)
 chmod +x "$W"/ours_*
 
 for a in $ARCHS; do

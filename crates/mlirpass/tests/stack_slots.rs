@@ -2,6 +2,7 @@
 //!
 //! 反例针对"调用、`dc zva` 声明成 `WritesAny`（地址为 None）"之后旧分析的两个错：地址不特定的写被当成"写别处"，
 //! 不清空栈槽状态；栈地址交给调用 / 当数据写进内存时不算外泄。正例证明修法没有过度保守。
+#![cfg(feature = "dialect-aarch64")]
 
 use mlircontext::{Context, OpId};
 use mlirformat::{dialect, Dialects};

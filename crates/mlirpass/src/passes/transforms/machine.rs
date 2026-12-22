@@ -215,14 +215,28 @@ impl Roles {
 /// 值的类型是定死的寄存器：条件标志（aarch64 `nzcv`、x86 `eflags`）或带编号的物理寄存器。这样的值只在写它之后、
 /// 下一个写同一寄存器的 op 之前有效，不是普通的 SSA 值：定义它的 op 不能合并（CSE）也不能挪动（LICM）
 pub(crate) fn fixed_register(t: &Type<'_>) -> bool {
-    use mlirformat::dialects::{aarch64, riscv, x86};
-    aarch64::Nzcv::try_from(t).is_ok()
-        || x86::Eflags::try_from(t).is_ok()
-        || aarch64::Gpr::try_from(t).is_ok_and(|g| g.num.is_some())
-        || aarch64::Fpr::try_from(t).is_ok_and(|f| f.num.is_some())
-        || x86::Gpr::try_from(t).is_ok_and(|g| g.num.is_some())
-        || riscv::Gpr::try_from(t).is_ok_and(|g| g.num.is_some())
-        || riscv::Fpr::try_from(t).is_ok_and(|f| f.num.is_some())
+    #[cfg(feature = "dialect-aarch64")]
+    {
+        use mlirformat::dialects::aarch64::{Fpr, Gpr, Nzcv};
+        if Nzcv::try_from(t).is_ok() || Gpr::try_from(t).is_ok_and(|g| g.num.is_some()) || Fpr::try_from(t).is_ok_and(|f| f.num.is_some()) {
+            return true;
+        }
+    }
+    #[cfg(feature = "dialect-x86")]
+    {
+        use mlirformat::dialects::x86::{Eflags, Gpr};
+        if Eflags::try_from(t).is_ok() || Gpr::try_from(t).is_ok_and(|g| g.num.is_some()) {
+            return true;
+        }
+    }
+    #[cfg(feature = "dialect-riscv")]
+    {
+        use mlirformat::dialects::riscv::{Fpr, Gpr};
+        if Gpr::try_from(t).is_ok_and(|g| g.num.is_some()) || Fpr::try_from(t).is_ok_and(|f| f.num.is_some()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
@@ -936,7 +950,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-aarch64"))]
 mod tests {
     use mlircontext::{Context, OpId};
     use mlirformat::{dialect, Dialects};

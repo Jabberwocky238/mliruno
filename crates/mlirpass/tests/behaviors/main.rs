@@ -21,6 +21,7 @@ mod rewrite;
 mod speculate;
 mod symbol_table;
 mod terminator;
+#[cfg(feature = "dialect-aarch64")]
 mod widen;
 
 use mlircontext::Context;

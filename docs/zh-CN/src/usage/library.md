@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-mliruno = "=0.3.10"
+mliruno = { version = "=0.3.18", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
 ```
 
 一切都经短名 `mliruno::{context, format, pass, target, moremath}` 访问。

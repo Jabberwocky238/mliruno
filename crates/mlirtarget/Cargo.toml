@@ -5,6 +5,12 @@ edition = "2024"
 description = "mliruno 目标输出：通过 trait 与目标约束把 IR 输出为 ELF / .o / x86 等"
 license = "Apache-2.0"
 
+[features]
+# 架构方言开关，缺省全不开（编译慢，x86 最大）：用到哪个架构就点名哪个
+dialect-x86 = ["mlirformat/dialect-x86"]
+dialect-aarch64 = ["mlirformat/dialect-aarch64"]
+dialect-riscv = ["mlirformat/dialect-riscv"]
+
 [dependencies]
 mlirformat = "=0.16.13"
 mlircontext = "=0.4.8"

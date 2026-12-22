@@ -20,7 +20,8 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
 use crate::passes::conversions::Build;
-use super::loop_vectorize::{splat, vector_ty};
+use super::loop_vectorize::vector_ty;
+use super::vec_build::splat;
 use crate::alias::decompose;
 use crate::behaviors::{ISelTarget, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
@@ -37,17 +38,21 @@ pub struct SlpVectorize {
 
 #[derive(Clone, Copy)]
 enum Target {
+    #[cfg(feature = "dialect-aarch64")]
     Aarch64,
+    #[cfg(feature = "dialect-x86")]
     X86,
 }
 
 impl SlpVectorize {
     /// AArch64（NEON，128 位）
+    #[cfg(feature = "dialect-aarch64")]
     pub fn aarch64() -> Self {
         Self { target: Target::Aarch64, widen: WidenTable::upstream() }
     }
 
     /// x86-64（SSE2，128 位）
+    #[cfg(feature = "dialect-x86")]
     pub fn x86() -> Self {
         Self { target: Target::X86, widen: WidenTable::upstream() }
     }
@@ -77,7 +82,9 @@ impl Pass for SlpVectorize {
             return Ok(());
         }
         match self.target {
+            #[cfg(feature = "dialect-aarch64")]
             Target::Aarch64 => vectorize_func::<crate::passes::conversions::Aarch64>(cx, ssa, op, &self.widen),
+            #[cfg(feature = "dialect-x86")]
             Target::X86 => vectorize_func::<crate::passes::conversions::X86>(cx, ssa, op, &self.widen),
         }
         Ok(())
@@ -794,7 +801,7 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-aarch64"))]
 mod tests {
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};

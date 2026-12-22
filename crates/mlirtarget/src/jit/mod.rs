@@ -17,9 +17,9 @@ mod jit_fn;
 mod segment;
 
 // 测试要真的执行装进去的 aarch64 代码
-#[cfg(all(test, target_arch = "aarch64"))]
+#[cfg(all(test, target_arch = "aarch64", feature = "dialect-aarch64"))]
 mod test_code_cache;
-#[cfg(all(test, target_arch = "aarch64"))]
+#[cfg(all(test, target_arch = "aarch64", feature = "dialect-aarch64"))]
 mod test_jit_engine;
 
 pub use code_block::CodeBlock;

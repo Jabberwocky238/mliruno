@@ -4,6 +4,9 @@
 //! `generic/` 与 `custom/` 中同名文件的块一一对应。解析要求每个 op 都落到已注册的结构体，
 //! 所以只跑全部 op 都属于已注册方言的块；随方言增加逐步扩大。
 
+// 用例里有 x86 方言的块
+#![cfg(feature = "dialect-x86")]
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

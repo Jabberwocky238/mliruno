@@ -2,6 +2,7 @@
 //!
 //! 提出去的值要跨过循环里的调用活着，只能占被调用者保存的寄存器，占满了就把循环携带的值溢出到栈上、每圈存取。
 //! 调用声明了访存（读写任意内存）之后不再算"访存不明"，要按"有不指明地址的写"认出来。正例证明没有调用时照提。
+#![cfg(feature = "dialect-aarch64")]
 
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};

@@ -1,5 +1,6 @@
 //! 方言：一个方言一个文件夹，一个 op 一个文件（见 SPEC 6.6 / 6.7）。
 
+#[cfg(feature = "dialect-aarch64")]
 pub mod aarch64;
 pub mod arm;
 pub mod affine;
@@ -28,8 +29,10 @@ pub mod ml_program;
 pub mod mpi;
 pub mod nvgpu;
 pub mod nvvm;
+#[cfg(feature = "dialect-riscv")]
 pub mod riscv;
 pub mod rocdl;
+#[cfg(feature = "dialect-x86")]
 pub mod x86;
 pub mod xegpu;
 pub mod xevm;

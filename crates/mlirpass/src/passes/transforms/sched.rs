@@ -561,7 +561,7 @@ fn top_in(ssa: &SsaCfg<'_>, op: OpId, index: &IdMap<OpId, usize>) -> OpId {
     ssa.op(op).ancestors().find(|a| index.contains_key(a)).unwrap_or(op)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-aarch64"))]
 mod tests {
     use mlircontext::{Context, OpId};
     use mlirformat::{dialect, Dialects};

@@ -2,10 +2,13 @@
 //!
 //! 查询不到实现的终结符按最坏情况处理：传给后继的是什么不知道，也改不了。
 
+#[cfg(feature = "dialect-aarch64")]
 mod aarch64;
 mod cf;
 mod llvm;
+#[cfg(feature = "dialect-riscv")]
 mod riscv;
+#[cfg(feature = "dialect-x86")]
 mod x86;
 
 use alloc::boxed::Box;
@@ -134,14 +137,23 @@ impl BranchTable {
         t
     }
 
-    /// 机器方言（riscv、aarch64）的跳转：寄存器分配用
+    /// 机器方言（riscv、aarch64、x86，只含编进来的）的跳转：寄存器分配用
     pub(crate) fn machine() -> Self {
         let mut t = Self::default();
-        t.add::<dialects::riscv::J>().add::<dialects::riscv::Fallthrough>().add::<dialects::riscv::Bcond>().add::<dialects::riscv::Invoke>();
-        t.add::<dialects::aarch64::B>().add::<dialects::aarch64::Fallthrough>().add::<dialects::aarch64::BCond>();
-        t.add::<dialects::aarch64::Cbz>().add::<dialects::aarch64::Cbnz>().add::<dialects::aarch64::Invoke>().add::<dialects::aarch64::BrTable>();
-        t.add::<dialects::aarch64::Tbz>().add::<dialects::aarch64::Tbnz>();
-        t.add::<dialects::x86::JmpRel32>().add::<dialects::x86::Fallthrough>().add::<dialects::x86::JccRel32>().add::<dialects::x86::Invoke>();
+        #[cfg(feature = "dialect-riscv")]
+        {
+            t.add::<dialects::riscv::J>().add::<dialects::riscv::Fallthrough>().add::<dialects::riscv::Bcond>().add::<dialects::riscv::Invoke>();
+        }
+        #[cfg(feature = "dialect-aarch64")]
+        {
+            t.add::<dialects::aarch64::B>().add::<dialects::aarch64::Fallthrough>().add::<dialects::aarch64::BCond>();
+            t.add::<dialects::aarch64::Cbz>().add::<dialects::aarch64::Cbnz>().add::<dialects::aarch64::Invoke>().add::<dialects::aarch64::BrTable>();
+            t.add::<dialects::aarch64::Tbz>().add::<dialects::aarch64::Tbnz>();
+        }
+        #[cfg(feature = "dialect-x86")]
+        {
+            t.add::<dialects::x86::JmpRel32>().add::<dialects::x86::Fallthrough>().add::<dialects::x86::JccRel32>().add::<dialects::x86::Invoke>();
+        }
         t
     }
 

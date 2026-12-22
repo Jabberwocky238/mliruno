@@ -7,6 +7,9 @@
 //! - 输出拆成两个正交的 trait（SPEC 8.4）：[`Target`] 是输出什么（[`ElfObject`]、[`Linker`]、[`AsmText`]），
 //!   [`TargetEmitter`] 是输出到哪（[`OsFile`]、[`Memory`]）；模块的输入是 [`Module`]。
 
+// 一个架构方言都没开时，认 invoke / 调用帧信息的几处没有可认的 op
+#![cfg_attr(not(any(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(dead_code, unused_variables))]
+
 extern crate alloc;
 
 mod data;

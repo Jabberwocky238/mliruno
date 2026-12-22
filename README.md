@@ -23,10 +23,40 @@ see [Benchmarks](docs/src/benchmark.md).
 ## Quick start
 
 ```sh
-cargo build --release          # uno-opt, uno-mc, uno-ld, uno-readelf (a first build needs a lot of memory)
+cargo build --release --features dialect-aarch64   # uno-opt, uno-mc, uno-ld, uno-readelf
 uno-opt input.mlir --canonicalize --cse
 echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
 ```
+
+## Target features
+
+**No target dialect is built by default**: they are most of the code (x86 alone has thousands of instructions), so name the
+targets you need. The features exist since 0.3.18.
+
+| feature | what it adds |
+| --- | --- |
+| `dialect-x86` | `x86` dialect (including AVX / AMX ops), `LlvmToX86`, `VectorToAmx`, x86 scheduling and register allocation |
+| `dialect-aarch64` | `aarch64` dialect, `LlvmToAarch64`, aarch64 peephole, scheduling and register allocation |
+| `dialect-riscv` | `riscv` dialect (rv32 and rv64), `LlvmToRiscv`, `ArithToRiscv`, riscv scheduling and register allocation |
+
+```sh
+cargo build --release --features dialect-riscv                  # one target
+cargo build --release --features dialect-x86,dialect-aarch64    # two
+cargo build --release --all-features                            # everything; needs a lot of memory
+```
+
+```toml
+[dependencies]
+mliruno = { version = "=0.3.18", default-features = false, features = ["dialect-riscv"] }   # default-features = false: no mimalloc
+```
+
+- Without any of them you still get all other dialects (`arith`, `llvm`, `arm`, `gpu`, ...), their passes, and `uno-ld` /
+  `uno-readelf` for every architecture.
+- `LoopVectorize` and `SlpVectorize` need `dialect-x86` or `dialect-aarch64`.
+- A missing type or module such as `dialects::x86` or `LlvmToX86`, an unknown pass or an unsupported `--triple` usually means the
+  feature is off.
+- Tests of a target only run with its feature on; use `cargo test --workspace --all-features` for all of them.
+- `mlirformat`, `mlirpass` and `mlirtarget` have the same three features. The rustc backend turns all of them on.
 
 ## Documentation
 

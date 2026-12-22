@@ -9,6 +9,7 @@
 //! 推出基础指令集与 C 扩展；其余扩展用 [`Riscv::isa`] 指定。
 
 use mlirformat::FixupKind;
+#[cfg(feature = "dialect-riscv")]
 use mlirformat::dialects::riscv::RiscvFixups;
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
@@ -81,17 +82,29 @@ pub(super) const RELOCS: &[(FixupKind, u32)] = &[
     (FixupKind::ABS32, 1),         // R_RISCV_32（数据）
     (FixupKind::ABS64, 2),         // R_RISCV_64（数据）
     (FixupKind::PREL32, 57),       // R_RISCV_32_PCREL（数据，`.eh_frame` 的 PC 相对地址）
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::BRANCH, 16),       // R_RISCV_BRANCH
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::JAL, 17),          // R_RISCV_JAL
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::CALL, 19),         // R_RISCV_CALL_PLT
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::GOT_HI20, 20),     // R_RISCV_GOT_HI20
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::PCREL_HI20, 23),   // R_RISCV_PCREL_HI20
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::PCREL_LO12_I, 24), // R_RISCV_PCREL_LO12_I
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::PCREL_LO12_S, 25), // R_RISCV_PCREL_LO12_S
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::HI20, 26),         // R_RISCV_HI20
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::LO12_I, 27),       // R_RISCV_LO12_I
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::LO12_S, 28),       // R_RISCV_LO12_S
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::RVC_BRANCH, 44),   // R_RISCV_RVC_BRANCH
+    #[cfg(feature = "dialect-riscv")]
     (RiscvFixups::RVC_JUMP, 45),     // R_RISCV_RVC_JUMP
 ];
 

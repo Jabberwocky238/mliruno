@@ -30,6 +30,7 @@ mod complex_to_standard;
 mod tosa_to_linalg;
 mod tosa_to_mlprogram;
 mod vector_to_gpu;
+#[cfg(feature = "dialect-x86")]
 mod vector_to_amx;
 mod vector_to_xegpu;
 mod tosa_to_tensor;
@@ -43,8 +44,11 @@ pub(crate) use self::llvm_lower::Ty as LlvmTy;
 pub(crate) use self::llvm_lower::{case_values, case_values_wide, normalize};
 mod instruction_select;
 pub use instruction_select::SelectAs;
+#[cfg(feature = "dialect-aarch64")]
 mod llvm_to_aarch64;
+#[cfg(feature = "dialect-x86")]
 mod llvm_to_x86;
+#[cfg(feature = "dialect-riscv")]
 mod llvm_to_riscv;
 mod arith_emulate_wide_int;
 mod arith_expand;
@@ -94,6 +98,7 @@ pub use xegpu_to_xevm::XegpuToXevm;
 pub use xevm_to_llvm::XevmToLlvm;
 pub use arith_to_amdgpu::ArithToAmdgpu;
 pub use arith_to_llvm::ArithToLlvm;
+#[cfg(feature = "dialect-riscv")]
 pub use llvm_to_riscv::ArithToRiscv;
 pub use cf_to_llvm::CfToLlvm;
 use llvm_const::LlvmConst;
@@ -102,6 +107,7 @@ pub use complex_to_standard::ComplexToStandard;
 pub use tosa_to_linalg::TosaToLinalg;
 pub use tosa_to_mlprogram::TosaToMLProgram;
 pub use vector_to_gpu::VectorToGpu;
+#[cfg(feature = "dialect-x86")]
 pub use vector_to_amx::VectorToAmx;
 pub use vector_to_xegpu::VectorToXeGPU;
 pub use tosa_to_tensor::TosaToTensor;
@@ -109,10 +115,15 @@ pub use convert_to_llvm::ConvertToLlvm;
 pub use expand_strided_metadata::ExpandStridedMetadata;
 pub use func_to_llvm::FuncToLlvm;
 pub use index_to_llvm::IndexToLlvm;
+#[cfg(feature = "dialect-aarch64")]
 pub use llvm_to_aarch64::LlvmToAarch64;
+#[cfg(feature = "dialect-aarch64")]
 pub(crate) use llvm_to_aarch64::Aarch64;
+#[cfg(feature = "dialect-x86")]
 pub use llvm_to_x86::LlvmToX86;
+#[cfg(feature = "dialect-x86")]
 pub(crate) use llvm_to_x86::X86;
+#[cfg(feature = "dialect-riscv")]
 pub use llvm_to_riscv::LlvmToRiscv;
 pub use arith_emulate_wide_int::ArithEmulateWideInt;
 pub use arith_expand::{ArithExpand, ExpandOptions};

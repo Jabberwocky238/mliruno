@@ -11,9 +11,12 @@ mliruno 有三种用法：
 
 ```sh
 git clone <仓库地址> mliruno && cd mliruno
-cargo build --release            # 构建库和四个工具
+cargo build --release --features dialect-aarch64    # 库和四个工具，带一个架构
 ls target/release/{uno-opt,uno-mc,uno-ld,uno-readelf}
 ```
+
+架构方言缺省一个都不编：用 `--features dialect-x86,dialect-aarch64,dialect-riscv` 点名要的，或用 `--all-features` 全要；
+没开特性，就没有那个架构的方言、pass 和 `--triple`。
 
 要求：支持 edition 2024 的较新稳定版 Rust。`mlirformat` 有七千多个 op，构建很占内存；编整个 rustc 后端时峰值 26 GB。
 

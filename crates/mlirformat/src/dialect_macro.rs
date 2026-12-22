@@ -10,7 +10,8 @@
 //! ```
 //!
 //! 分支名是方言结构体去掉 `Dialect` 后缀（`ScfDialect` → `Scf`）。目标方言（`Aarch64` / `Riscv` / `X86`）的
-//! `default()` 本来就带全部 op（含汇编 / 机器码），这里直接给出它。
+//! `default()` 本来就带全部 op（含汇编 / 机器码），这里直接给出它；
+//! 要开对应的特性（`dialect-aarch64` / `dialect-riscv` / `dialect-x86`，缺省不开）。
 
 #[macro_export]
 macro_rules! dialect {

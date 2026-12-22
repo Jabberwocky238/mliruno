@@ -58,6 +58,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 }
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
+use super::vec_build::{int_const, splat};
 use crate::alias::{gep_offset, AliasExp, AliasResult, FuncAlias, LlvmLayout, P64};
 use crate::behaviors::{ISelTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
@@ -107,17 +108,33 @@ enum Mode {
 
 #[derive(Clone, Copy)]
 enum Target {
+    #[cfg(feature = "dialect-aarch64")]
     Aarch64,
+    #[cfg(feature = "dialect-x86")]
     X86,
+}
+
+impl Target {
+    /// 除法按道做标量再拼成向量（见文件头的 [`Mode::Lanes`]）：只有 aarch64 开
+    fn lanediv(&self) -> bool {
+        match self {
+            #[cfg(feature = "dialect-aarch64")]
+            Self::Aarch64 => true,
+            #[cfg(feature = "dialect-x86")]
+            Self::X86 => false,
+        }
+    }
 }
 
 impl LoopVectorize {
     /// AArch64（NEON，128 位）
+    #[cfg(feature = "dialect-aarch64")]
     pub fn aarch64() -> Self {
         Self::new(Target::Aarch64)
     }
 
     /// x86-64（SSE2，128 位）
+    #[cfg(feature = "dialect-x86")]
     pub fn x86() -> Self {
         Self::new(Target::X86)
     }
@@ -130,7 +147,7 @@ impl LoopVectorize {
     fn new(target: Target) -> Self {
         let exp = Exp {
             icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(),
-            lanediv: matches!(target, Target::Aarch64),
+            lanediv: target.lanediv(),
         };
         Self { target, exp, alias: AliasExp::read(), widen: WidenTable::upstream() }
     }
@@ -153,7 +170,9 @@ impl Pass for LoopVectorize {
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
+                #[cfg(feature = "dialect-aarch64")]
                 Target::Aarch64 => vectorize_region::<crate::passes::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
+                #[cfg(feature = "dialect-x86")]
                 Target::X86 => vectorize_region::<crate::passes::conversions::X86>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
             }
         }
@@ -1972,26 +1991,6 @@ pub(super) fn vector_ty(t: &Type<'_>, vf: u64) -> Type<'static> {
     mlirformat::Cursor::fixed_type(&alloc::format!("vector<{vf}x{t}>"))
 }
 
-/// `ty` 型整数常量（按无符号的位给）
-fn int_const(b: &mut Build<'_, '_>, ty: &Type<'static>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, ty.clone()), res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
-}
-
-/// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）
-pub(super) fn splat(b: &mut Build<'_, '_>, s: ValueId, vt: &Type<'static>, at: At) -> ValueId {
-    if crate::alias::fixed_vector(vt).is_none() {
-        return s;
-    }
-    let h_res = b.ssa.interners().legacy_ty(&vt);
-    let p = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
-    let zero = int_const(b, &Type::int(64), 0, at);
-    let h_res = b.ssa.interners().legacy_ty(&vt);
-    let v = b.value(&llvm::InsertElementOp { vector: p, value: s, position: zero, res: h_res, ..Default::default() }, at);
-    let n = lanes_of(vt);
-    let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..n).map(|_| 0).collect() };
-    b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at)
-}
-
 /// 各道都是 `c`（`w` 位）的 `vt` 向量：全 0 用 llvm.mlir.zero，否则铺满
 fn splat_const(b: &mut Build<'_, '_>, ty: &Type<'static>, vt: &Type<'static>, c: u64, w: u32, at: At) -> ValueId {
     if c == 0 && crate::alias::fixed_vector(vt).is_some() {
@@ -2000,11 +1999,6 @@ fn splat_const(b: &mut Build<'_, '_>, ty: &Type<'static>, vt: &Type<'static>, c:
     let x = if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
     let s = int_const(b, ty, x, at);
     splat(b, s, vt, at)
-}
-
-/// `vector<N x T>` 的 N
-fn lanes_of(vt: &Type<'_>) -> u64 {
-    crate::alias::fixed_vector(vt).map_or(1, |(n, _)| n)
 }
 
 /// 指针 `p` 加 `d` 字节
@@ -2032,7 +2026,7 @@ fn byte_gep(b: &mut Build<'_, '_>, p: ValueId, d: i64, at: At) -> ValueId {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-aarch64"))]
 mod tests {
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};

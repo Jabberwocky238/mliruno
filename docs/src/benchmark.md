@@ -211,7 +211,7 @@ Instructions retired (41 MiB input, in 10⁹, multi-threaded; this number depend
 uno-opt:
 
 ```sh
-cargo build --profile dist --bin uno-opt
+cargo build --profile dist --bin uno-opt --all-features
 python3 scripts/bench/bench.py --sizes 200x50,2000x50,10000x80 --repeat 5
 python3 scripts/bench/quality.py target/dist/uno-opt 200x50,2000x50,10000x80
 python3 scripts/bench/fixture_quality.py target/dist/uno-opt

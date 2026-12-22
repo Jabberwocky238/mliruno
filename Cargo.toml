@@ -51,6 +51,11 @@ mimalloc = { version = "=0.1.52", optional = true, default-features = false }
 
 [features]
 default = ["mimalloc"]
+# 架构方言（指令 op、选指令、寄存器分配、调度等）：缺省全不开（编译慢，x86 最大），用到哪个架构就点名哪个，
+# 如 `features = ["dialect-riscv"]`、`cargo build --features dialect-aarch64`
+dialect-x86 = ["mlirformat/dialect-x86", "mlirpass/dialect-x86", "mlirtarget/dialect-x86"]
+dialect-aarch64 = ["mlirformat/dialect-aarch64", "mlirpass/dialect-aarch64", "mlirtarget/dialect-aarch64"]
+dialect-riscv = ["mlirformat/dialect-riscv", "mlirpass/dialect-riscv", "mlirtarget/dialect-riscv"]
 # 只影响命令行工具 uno-opt；把 mliruno 当库用的写 `default-features = false`，不必编它
 mimalloc = ["dep:mimalloc"]
 

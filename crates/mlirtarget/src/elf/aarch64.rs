@@ -1,6 +1,7 @@
 //! AArch64（`EM_AARCH64`）。fixup 名字由 mlirformat 的 aarch64 方言给出；PC 基准是指令起点，r_offset 为指令偏移；`abs64` / `abs32` 用于数据节。
 
 use mlirformat::FixupKind;
+#[cfg(feature = "dialect-aarch64")]
 use mlirformat::dialects::aarch64::Aarch64Fixups;
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
@@ -29,20 +30,35 @@ pub(super) const RELOCS: &[(FixupKind, u32)] = &[
     (FixupKind::ABS64, 257),        // R_AARCH64_ABS64（数据）
     (FixupKind::ABS32, 258),        // R_AARCH64_ABS32（数据）
     (FixupKind::PREL32, 261),       // R_AARCH64_PREL32（数据，`.eh_frame` 的 PC 相对地址）
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::LD_LO19, 273),      // R_AARCH64_LD_PREL_LO19
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::ADR_LO21, 274),     // R_AARCH64_ADR_PREL_LO21
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::ADRP_PAGE21, 275),  // R_AARCH64_ADR_PREL_PG_HI21
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::ADD_LO12, 277),     // R_AARCH64_ADD_ABS_LO12_NC
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::LDST8_LO12, 278),   // R_AARCH64_LDST8_ABS_LO12_NC
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::TEST_BR14, 279),    // R_AARCH64_TSTBR14
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::COND_BR19, 280),    // R_AARCH64_CONDBR19
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::BRANCH26, 282),     // R_AARCH64_JUMP26
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::CALL26, 283),       // R_AARCH64_CALL26
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::LDST16_LO12, 284),  // R_AARCH64_LDST16_ABS_LO12_NC
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::LDST32_LO12, 285),  // R_AARCH64_LDST32_ABS_LO12_NC
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::LDST64_LO12, 286),  // R_AARCH64_LDST64_ABS_LO12_NC
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::LDST128_LO12, 299), // R_AARCH64_LDST128_ABS_LO12_NC
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::TPREL_HI12, 549),    // R_AARCH64_TLSLE_ADD_TPREL_HI12
+    #[cfg(feature = "dialect-aarch64")]
     (Aarch64Fixups::TPREL_LO12_NC, 551), // R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
 ];
 

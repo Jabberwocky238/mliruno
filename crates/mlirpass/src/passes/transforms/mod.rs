@@ -3,6 +3,7 @@
 mod normalize_memrefs;
 mod flatten_memrefs;
 mod fold_tensor_subset_ops;
+#[cfg(feature = "dialect-aarch64")]
 mod aarch64_regalloc;
 mod lower_vector_mask;
 mod vector_multi_reduction;
@@ -61,12 +62,19 @@ pub(crate) use machine::fixed_register;
 mod block_freq;
 mod regalloc;
 mod regalloc_prog;
+#[cfg(feature = "dialect-riscv")]
 mod riscv_pool;
+#[cfg(feature = "dialect-riscv")]
 mod riscv_regalloc;
+#[cfg(feature = "dialect-riscv")]
 mod riscv_sched;
+#[cfg(feature = "dialect-aarch64")]
 mod aarch64_ext_elim;
+#[cfg(feature = "dialect-x86")]
 mod x86_ext_elim;
+#[cfg(feature = "dialect-aarch64")]
 mod aarch64_post_ra;
+#[cfg(feature = "dialect-aarch64")]
 mod aarch64_sched;
 mod sched;
 mod simplify_regions;
@@ -86,14 +94,19 @@ mod symbol_dce;
 #[cfg(test)]
 mod test_simplify_regions;
 mod verifier;
+#[cfg(feature = "dialect-x86")]
 mod x86_regalloc;
+#[cfg(feature = "dialect-x86")]
 mod x86_sched;
 
 pub use normalize_memrefs::NormalizeMemRefs;
 pub use flatten_memrefs::FlattenMemRefs;
 pub use fold_tensor_subset_ops::FoldTensorSubsetOps;
+#[cfg(feature = "dialect-aarch64")]
 pub use aarch64_regalloc::Aarch64RegAlloc;
+#[cfg(feature = "dialect-x86")]
 pub use x86_regalloc::X86RegAlloc;
+#[cfg(feature = "dialect-x86")]
 pub use x86_sched::X86Sched;
 pub use canonicalize::Canonicalize;
 pub use cse::CommonSubexpressionElimination;
@@ -155,12 +168,19 @@ pub use one_shot_bufferize::{EliminateEmptyTensors, OneShotBufferize};
 pub use sccp::Sccp;
 pub use mem2reg::Mem2Reg;
 pub use sroa::Sroa;
+#[cfg(feature = "dialect-riscv")]
 pub use riscv_regalloc::RiscvRegAlloc;
+#[cfg(feature = "dialect-riscv")]
 pub use riscv_sched::RiscvSched;
+#[cfg(feature = "dialect-aarch64")]
 pub use aarch64_ext_elim::Aarch64ExtElim;
+#[cfg(feature = "dialect-aarch64")]
 pub(crate) use aarch64_ext_elim::replaceable as ext_replaceable;
+#[cfg(feature = "dialect-x86")]
 pub use x86_ext_elim::X86ExtElim;
+#[cfg(feature = "dialect-aarch64")]
 pub use aarch64_post_ra::Aarch64PostRa;
+#[cfg(feature = "dialect-aarch64")]
 pub use aarch64_sched::Aarch64Sched;
 pub use simplify_regions::RegionSimplify;
 pub use symbol_dce::SymbolDce;

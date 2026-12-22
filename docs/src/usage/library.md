@@ -4,7 +4,7 @@ Depend on the aggregate crate only:
 
 ```toml
 [dependencies]
-mliruno = "=0.3.10"
+mliruno = { version = "=0.3.18", features = ["dialect-riscv"] }   # name the targets you need; none by default
 ```
 
 Everything is reachable through the short names `mliruno::{context, format, pass, target, moremath}`.

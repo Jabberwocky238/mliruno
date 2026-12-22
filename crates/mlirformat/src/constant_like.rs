@@ -2,7 +2,9 @@
 
 use mlircontext::{ApInt, Attribute, Const, Op, Scalar, Type, ValueId};
 
-use crate::dialects::{arith, index, llvm, x86};
+use crate::dialects::{arith, index, llvm};
+#[cfg(feature = "dialect-x86")]
+use crate::dialects::x86;
 use crate::SsaCfg;
 
 /// 常量 op（`arith.constant`、`llvm.mlir.constant`、`index.constant`、`index.bool.constant`）：值属性
@@ -44,7 +46,11 @@ impl ConstQuery for SsaCfg<'_> {
             return Some(c.value().clone());
         }
         // x86 的立即数伪 op：值是字段里的整数
-        op.get::<x86::ImmOp>().map(|c| Attribute::of_int(i128::from(c.value), self.interners().legacy_type(c.res).clone()))
+        #[cfg(feature = "dialect-x86")]
+        if let Some(c) = op.get::<x86::ImmOp>() {
+            return Some(Attribute::of_int(i128::from(c.value), self.interners().legacy_type(c.res).clone()));
+        }
+        None
     }
 
     fn const_int(&self, v: ValueId) -> Option<ApInt> {

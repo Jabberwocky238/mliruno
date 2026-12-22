@@ -8,7 +8,7 @@ mod riscv;
 mod script;
 mod x86;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv"))]
 mod test_link;
 
 pub use arch::{LinkArch, RelocValue, TlsBlock, TlsGot};

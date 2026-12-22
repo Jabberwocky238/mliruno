@@ -10,11 +10,11 @@ mod riscv;
 mod writer;
 mod x86;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv"))]
 mod test_elf;
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv"))]
 mod test_link;
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv"))]
 mod test_stream;
 
 pub use aarch64::Aarch64;
@@ -28,6 +28,6 @@ pub use reloc_names::reloc_name;
 pub use riscv::Riscv;
 pub use writer::ElfWriter;
 pub(crate) use writer::write_object;
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv"))]
 pub(crate) use test_link::program;
 pub use x86::{I386, X86_64};

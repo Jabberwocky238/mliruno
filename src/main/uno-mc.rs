@@ -11,6 +11,9 @@
 //! 架构由 `--triple` 选（aarch64、riscv64 / riscv32、x86_64、i386 / i686），RISC-V 扩展由 `-mattr=+c,+zbb` 选。
 //! 同 llvm-mc，单横线的长选项（`-triple`、`-filetype=obj`）也认。
 
+// 一个架构方言都没开时没有目标机器可选
+#![cfg_attr(not(any(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code))]
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;

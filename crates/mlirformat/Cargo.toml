@@ -5,6 +5,12 @@ edition = "2024"
 description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 SsaCfg"
 license = "Apache-2.0"
 
+[features]
+# 架构方言开关，缺省全不开（编译慢，x86 最大）：用到哪个架构就点名哪个
+dialect-x86 = []
+dialect-aarch64 = []
+dialect-riscv = []
+
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 mlircontext = "=0.4.8"

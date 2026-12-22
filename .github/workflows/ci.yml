@@ -27,5 +27,7 @@ jobs:
       nextest-args: -E 'not test(=behaviors::fold::test_math::expm1_fold_vec) and not test(=passes::dialects::llvm::memory::tests::small_copies)'
       clippy-args: -A clippy::almost_swapped
       bins: uno-readelf uno-opt uno-mc uno-ld
+      # The target dialects are off by default; the released tools have all of them
+      release-args: --all-features
       rehearse: ${{ inputs.rehearse == true }}
     secrets: inherit

@@ -4,6 +4,7 @@
 //! PC 相对的基准是指令末尾，所以 addend 再减去地址字段到指令末尾的距离；r_offset 是地址字段本身的偏移。
 
 use mlirformat::FixupKind;
+#[cfg(feature = "dialect-x86")]
 use mlirformat::dialects::x86::X86Fixups;
 use super::{ElfArch, ElfReloc};
 use crate::{CallFrame, Reloc, TargetError};
@@ -21,24 +22,37 @@ pub(super) type Row = (FixupKind, u32, u8, bool);
 
 pub(super) const X86_64_RELOCS: &[Row] = &[
     (FixupKind::ABS64, 1, 8, false),   // R_X86_64_64
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::ABS64, 1, 8, false),   // R_X86_64_64
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::REL32, 2, 4, true),    // R_X86_64_PC32
     (FixupKind::PREL32, 2, 4, false),  // R_X86_64_PC32（数据字段本身为基准，`.eh_frame` 用）
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::PLT32, 4, 4, true),    // R_X86_64_PLT32
     (FixupKind::ABS32, 10, 4, false),  // R_X86_64_32
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::ABS32, 10, 4, false),  // R_X86_64_32
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::ABS32S, 11, 4, false), // R_X86_64_32S
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::REL8, 15, 1, true),    // R_X86_64_PC8
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::GOTPCREL, 9, 4, true),       // R_X86_64_GOTPCREL
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::REX_GOTPCRELX, 42, 4, true), // R_X86_64_REX_GOTPCRELX
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::TPOFF32, 23, 4, false),      // R_X86_64_TPOFF32
 ];
 
 pub(super) const I386_RELOCS: &[Row] = &[
     (FixupKind::ABS32, 1, 4, false), // R_386_32
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::ABS32, 1, 4, false), // R_386_32
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::REL32, 2, 4, true),  // R_386_PC32
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::PLT32, 4, 4, true),  // R_386_PLT32
+    #[cfg(feature = "dialect-x86")]
     (X86Fixups::REL8, 23, 1, true),  // R_386_PC8
 ];
 

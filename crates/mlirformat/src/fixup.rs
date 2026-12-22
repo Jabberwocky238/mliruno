@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId};
 
-use crate::dialects::x86::SdmTable;
+use crate::sdm_table::SdmTable;
 use crate::PrintError;
 
 /// fixup 种类：由方言定义编号与含义，与输出格式（ELF / Mach-O / COFF）无关。
@@ -90,6 +90,7 @@ impl<'d> McOut<'d> {
     }
 
     /// 当前 op 的 x86 编码表
+    #[cfg(feature = "dialect-x86")]
     pub(crate) fn sdm(&self) -> Option<Arc<SdmTable>> {
         self.sdm.clone()
     }

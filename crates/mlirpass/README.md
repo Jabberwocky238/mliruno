@@ -14,3 +14,5 @@ transformations of any shape.
 - Contents: upstream-style transforms and conversions, an LLVM-style mid-end for the `llvm` dialect (SROA, GVN, loop passes,
   vectorizers, ...), instruction selection, scheduling and register allocation for aarch64, riscv and x86-64.
 - Executors: the entry point passes any `moremath::Executor` (`ThreadSingle` / `ThreadMulti`).
+
+The x86, aarch64 and riscv instruction selection, scheduling and register allocation are behind the features `dialect-x86`, `dialect-aarch64` and `dialect-riscv`, all off by default.

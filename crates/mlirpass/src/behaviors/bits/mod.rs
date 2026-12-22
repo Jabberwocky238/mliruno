@@ -7,7 +7,9 @@
 //!
 //! 用到它的：机器层的扩展消除（`aarch64-ext-elim`、`x86-ext-elim`，共用 [`BitsTable::eliminate_funcs`]）。
 
+#[cfg(feature = "dialect-aarch64")]
 mod aarch64;
+#[cfg(feature = "dialect-x86")]
 mod x86;
 
 use alloc::boxed::Box;
@@ -152,6 +154,7 @@ pub(crate) struct BitsTable {
 
 impl BitsTable {
     /// aarch64 机器方言（`w` 寄存器 32 位）
+    #[cfg(feature = "dialect-aarch64")]
     pub(crate) fn aarch64() -> Self {
         let mut t = Self::default();
         aarch64::register(&mut t);
@@ -159,6 +162,7 @@ impl BitsTable {
     }
 
     /// x86 机器方言（32 位形式的写清高 32 位）
+    #[cfg(feature = "dialect-x86")]
     pub(crate) fn x86() -> Self {
         let mut t = Self::default();
         x86::register(&mut t);

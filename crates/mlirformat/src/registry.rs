@@ -21,7 +21,7 @@ use functable::{FnSet, FnSetOf, FnTable, Local};
 use mlircontext::IdMap;
 use smallvec::SmallVec;
 
-use crate::dialects::x86::SdmTable;
+use crate::sdm_table::SdmTable;
 
 use crate::mem_access::DeadClass;
 use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, PropsFn, SsaCfg, VerifyMsg};
@@ -327,7 +327,7 @@ struct Entry {
 #[derive(Default)]
 pub struct OpTable {
     table: FnTable<&'static str, Entry>,
-    /// x86 SDM 形式 op 的编码表（[`X86::register_sdm`](crate::dialects::x86::X86::register_sdm) 注册时解析），按 op 名
+    /// x86 SDM 形式 op 的编码表（`X86::register_sdm` 注册时解析），按 op 名
     sdm: HashMap<&'static str, SdmTable>,
 }
 
@@ -361,6 +361,7 @@ impl OpTable {
     }
 
     /// 登记已注册的 `name` 的 x86 编码表
+    #[cfg(feature = "dialect-x86")]
     pub(crate) fn set_sdm(&mut self, name: &'static str, t: SdmTable) {
         self.sdm.insert(name, t);
     }

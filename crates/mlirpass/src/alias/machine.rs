@@ -8,7 +8,9 @@
 use alloc::string::String;
 
 use mlircontext::{Str, ValueId};
+#[cfg(feature = "dialect-aarch64")]
 use mlirformat::dialects::aarch64;
+#[cfg(feature = "dialect-riscv")]
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12};
 use mlirformat::{Def, SsaCfg};
 
@@ -16,32 +18,42 @@ use super::Base;
 
 /// `p = base + k`（常量 `k`）时的（`base`，`k`）
 pub(super) fn derive(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, i64)> {
-    let shift = |k: i64, lsl12: bool| if lsl12 { k.checked_mul(4096) } else { Some(k) };
+    #[cfg(feature = "dialect-riscv")]
     if let Some(a) = ssa.value(p).defining::<riscv::Addi>() {
         return if let Lo12::Imm(k) = a.imm { Some((a.rs1, k)) } else { None };
     }
-    if let Some(a) = ssa.value(p).defining::<aarch64::AddImm>() {
-        return if let aarch64::Lo12::Imm(k) = a.imm { Some((a.rn, shift(k, a.lsl12)?)) } else { None };
+    #[cfg(feature = "dialect-aarch64")]
+    {
+        let shift = |k: i64, lsl12: bool| if lsl12 { k.checked_mul(4096) } else { Some(k) };
+        if let Some(a) = ssa.value(p).defining::<aarch64::AddImm>() {
+            return if let aarch64::Lo12::Imm(k) = a.imm { Some((a.rn, shift(k, a.lsl12)?)) } else { None };
+        }
+        if let Some(s) = ssa.value(p).defining::<aarch64::SubImm>() {
+            return Some((s.rn, shift(-i64::from(s.imm12), s.lsl12)?));
+        }
     }
-    let s = ssa.value(p).defining::<aarch64::SubImm>()?;
-    Some((s.rn, shift(-i64::from(s.imm12), s.lsl12)?))
+    None
 }
 
 /// 机器层的根对象：帧（`sp_in`）或全局量；别的为 `None`
 pub(super) fn root(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Base> {
+    #[cfg(feature = "dialect-riscv")]
     if let Some(a) = ssa.value(p).defining::<riscv::Addi>()
         && let Lo12::PcrelLo(hi) = a.imm
     {
         return root(ssa, hi);
     }
+    #[cfg(feature = "dialect-riscv")]
     if let Some(Hi20::Symbol(s)) = ssa.value(p).defining::<riscv::Auipc>().map(|a| a.imm) {
         return Some(Base::Global(Str::from(String::from(s.name))));
     }
+    #[cfg(feature = "dialect-aarch64")]
     if let Some(a) = ssa.value(p).defining::<aarch64::AddImm>()
         && matches!(a.imm, aarch64::Lo12::Symbol(_))
     {
         return root(ssa, a.rn);
     }
+    #[cfg(feature = "dialect-aarch64")]
     if let Some(aarch64::PcRel::Symbol(s)) = ssa.value(p).defining::<aarch64::Adrp>().map(|a| a.target) {
         return Some(Base::Global(Str::from(String::from(s.name))));
     }
@@ -51,6 +63,13 @@ pub(super) fn root(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Base> {
         return None;
     }
     let ty = |v: ValueId| ssa.value(v).ty();
-    let a64_sp = ssa.block(b).args().iter().copied().find(|&v| aarch64::Gpr::try_from(ty(v)) == Ok(aarch64::Gpr::x(31)));
-    (Gpr::try_from(ty(p)) == Ok(Gpr::x(2)) || a64_sp == Some(p)).then_some(Base::Frame)
+    #[cfg(feature = "dialect-riscv")]
+    if Gpr::try_from(ty(p)) == Ok(Gpr::x(2)) {
+        return Some(Base::Frame);
+    }
+    #[cfg(feature = "dialect-aarch64")]
+    if ssa.block(b).args().iter().copied().find(|&v| aarch64::Gpr::try_from(ty(v)) == Ok(aarch64::Gpr::x(31))) == Some(p) {
+        return Some(Base::Frame);
+    }
+    None
 }

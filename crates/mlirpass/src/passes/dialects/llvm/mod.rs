@@ -24,9 +24,12 @@ mod stack_coloring;
 mod simplify_cfg;
 mod sroa;
 mod switch_table;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 mod loop_vectorize;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 mod slp_vectorize;
 mod tail_call_elim;
+mod vec_build;
 
 pub use add_comdats::AddComdats;
 pub use const_copy_elim::ConstantCopyElim;
@@ -54,6 +57,8 @@ pub use remat_constants::RematerializeConstants;
 pub use stack_coloring::StackColoring;
 pub use sroa::ScalarReplacementOfAggregates;
 pub use switch_table::SwitchToTable;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 pub use loop_vectorize::LoopVectorize;
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 pub use slp_vectorize::SlpVectorize;
 pub use tail_call_elim::TailCallElim;

@@ -22,10 +22,37 @@ aarch64 上产物耗时是 LLVM 的 0.96–0.99 倍，大输入下 `uno-opt` 比
 ## 快速上手
 
 ```sh
-cargo build --release          # uno-opt、uno-mc、uno-ld、uno-readelf（第一次构建很占内存）
+cargo build --release --features dialect-aarch64   # uno-opt、uno-mc、uno-ld、uno-readelf
 uno-opt input.mlir --canonicalize --cse
 echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
 ```
+
+## 架构特性
+
+**架构方言缺省一个都不编**：它们占了代码的大头（光 x86 就有几千条指令），用到哪个架构就点名哪个。0.3.18 起有这些特性。
+
+| 特性 | 加上什么 |
+| --- | --- |
+| `dialect-x86` | `x86` 方言（含 AVX / AMX op）、`LlvmToX86`、`VectorToAmx`，x86 的调度与寄存器分配 |
+| `dialect-aarch64` | `aarch64` 方言、`LlvmToAarch64`，aarch64 的窥孔、调度与寄存器分配 |
+| `dialect-riscv` | `riscv` 方言（rv32 与 rv64）、`LlvmToRiscv`、`ArithToRiscv`，riscv 的调度与寄存器分配 |
+
+```sh
+cargo build --release --features dialect-riscv                  # 只要一个
+cargo build --release --features dialect-x86,dialect-aarch64    # 要两个
+cargo build --release --all-features                            # 全要，很占内存
+```
+
+```toml
+[dependencies]
+mliruno = { version = "=0.3.18", default-features = false, features = ["dialect-riscv"] }   # default-features = false：不带 mimalloc
+```
+
+- 一个都不开时，其余方言（`arith`、`llvm`、`arm`、`gpu` 等）和它们的 pass 都在，`uno-ld`、`uno-readelf` 仍认所有架构。
+- `LoopVectorize`、`SlpVectorize` 要开 `dialect-x86` 或 `dialect-aarch64`。
+- 报找不到 `dialects::x86`、`LlvmToX86` 之类，不认识某个 pass，或不支持某个 `--triple`，多半是没开对应的特性。
+- 某个架构的测试只在开了它的特性时才跑；全跑用 `cargo test --workspace --all-features`。
+- `mlirformat`、`mlirpass`、`mlirtarget` 也各有这三个特性。rustc 后端三个全开。
 
 ## 文档
 

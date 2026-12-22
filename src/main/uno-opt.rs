@@ -11,6 +11,9 @@
 //! 写 `.s`（顶层的 `builtin.module` 先拆平）。如：
 //! `uno-opt x.mlir --target=riscv32 -march=rv32imafdc -mabi=ilp32d -p 'builtin.module(convert-scf-to-cf,convert-arith-to-riscv{march=rv32imafdc abi=ilp32d},riscv-regalloc{march=rv32imafdc})' -c -o x.o`
 
+// 一个架构方言都没开时没有目标机器可选
+#![cfg_attr(not(any(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code))]
+
 use functable::FnTable;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -23,6 +26,7 @@ mod machine;
 
 use machine::Machine;
 
+#[cfg(feature = "dialect-riscv")]
 use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Rv32, Rv64};
 use mliruno::pass::{P32, P64};
 use mliruno::context::{Context, Op, OpId};
@@ -31,9 +35,17 @@ use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, LoopVectorize, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, RiscvSched, Aarch64Sched, X86Sched, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, BufferHoisting, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, LinalgToStandard, ReifyResultShapes, SparseAssembler, SparseBufferRewrite, GenerateRuntimeVerification, BufferDeallocationPipeline, OwnershipBasedBufferDeallocation, ElideReinterpretCast, ArithEmulateWideInt, IntRangeNarrowing, IntRangeOptimizations, UnsignedWhenEquivalent, LegalizeForExport, UseDefaultVisibility, TensorToLinalg, MathToEmitC, ComplexToLibm, BufferizationToMemRef, FoldTensorSubsetOps, FlattenMemRefs, NormalizeMemRefs, ArithToApFloat, MathToApFloat,
+    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, BufferHoisting, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, LinalgToStandard, ReifyResultShapes, SparseAssembler, SparseBufferRewrite, GenerateRuntimeVerification, BufferDeallocationPipeline, OwnershipBasedBufferDeallocation, ElideReinterpretCast, ArithEmulateWideInt, IntRangeNarrowing, IntRangeOptimizations, UnsignedWhenEquivalent, LegalizeForExport, UseDefaultVisibility, TensorToLinalg, MathToEmitC, ComplexToLibm, BufferizationToMemRef, FoldTensorSubsetOps, FlattenMemRefs, NormalizeMemRefs, ArithToApFloat, MathToApFloat,
 };
+#[cfg(feature = "dialect-x86")]
+use mliruno::pass::{LlvmToX86, X86ExtElim, X86RegAlloc, X86Sched};
+#[cfg(feature = "dialect-aarch64")]
+use mliruno::pass::{Aarch64ExtElim, Aarch64Peephole, Aarch64PostRa, Aarch64RegAlloc, Aarch64Sched, LlvmToAarch64};
+#[cfg(feature = "dialect-riscv")]
+use mliruno::pass::{ArithToRiscv, LlvmToRiscv, RiscvRegAlloc, RiscvSched};
+#[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
+use mliruno::pass::LoopVectorize;
 
 const SPLIT_MARKER: &str = "// -----";
 
@@ -110,17 +122,23 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 182] = [
+const PASSES: &[(&str, &str)] = &[
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
     ("mem2reg", "内存槽提升为 SSA 值"),
     ("sroa", "按类型字段拆聚合的内存槽（上游 memory-slot 接口）"),
+    #[cfg(feature = "dialect-aarch64")]
     ("aarch64-sched", "aarch64 指令调度（寄存器分配前、块内表调度；延迟照 LLVM generic = Cortex-A510、读内存 4 拍）"),
+    #[cfg(feature = "dialect-x86")]
     ("x86-sched", "x86 指令调度（寄存器分配前、块内自底向上表调度；延迟照 LLVM x86-64 generic = SandyBridge、读内存 5 拍）"),
+    #[cfg(feature = "dialect-riscv")]
     ("riscv-sched", "riscv 指令调度（寄存器分配前、块内表调度；延迟照 LLVM generic-rv64 = SpacemitX60）"),
+    #[cfg(feature = "dialect-riscv")]
     ("riscv-regalloc", "riscv 寄存器分配（unoalloc）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）、fast（Fastalloc，O0 用）"),
+    #[cfg(feature = "dialect-aarch64")]
     ("aarch64-regalloc", "aarch64 寄存器分配（unoalloc）与栈帧；选项 fast（Fastalloc，O0 用）"),
+    #[cfg(feature = "dialect-x86")]
     ("x86-regalloc", "x86-64 寄存器分配（unoalloc）与栈帧；选项 fast（Fastalloc，O0 用）"),
     ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
     ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
@@ -145,6 +163,7 @@ const PASSES: [(&str, &str); 182] = [
     ("convert-nvgpu-to-nvvm", "nvgpu.truncf / extf → nvvm 打包转换"),
     ("convert-nvvm-to-llvm", "nvvm 中走 PTX 的 op → llvm.inline_asm"),
     ("convert-xegpu-to-xevm", "xegpu → xevm 块读写 / dpas 等（tensor_desc 换成 vector<8xi32> 载荷）"),
+    #[cfg(feature = "dialect-x86")]
     ("convert-vector-to-amx", "VNNI 布局的 vector.contract 换成 x86.amx 瓦片乘（操作数经 transfer_read 来的直接从 memref 装瓦片）"),
     ("arm-sme-vector-legalization", "比一个 SME 瓦片大的可伸缩二维向量拆成多个瓦片（函数签名、外积、transfer 读写）"),
     ("llvm-add-comdats", "linkonce / linkonce_odr 的 llvm.func 加上 comdat（模块里建 @__llvm_comdat）"),
@@ -161,15 +180,20 @@ const PASSES: [(&str, &str); 182] = [
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("llvm-const-copy-elim", "只从常量全局量整块复制来、之后只读的 alloca 换成全局量（同 LLVM isOnlyCopiedFromConstantMemory）"),
     ("llvm-div-by-constant", "常量除数的无符号除法 / 取余改成乘法加移位（≤32 位；同 LLVM BuildUDIV）"),
+    #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
     ("llvm-loop-vectorize", "循环向量化（同 LLVM LoopVectorize 最小子集；v1 只读整数归约）；target=aarch64|x86"),
     ("llvm-switch-to-table", "switch 各去向只给合流块传常量时换成按下标读常量数组（同 LLVM SwitchToLookupTable）"),
     ("llvm-remat-constants", "选指令前把便宜的常量复制到每个用到它的块里（缩短活跃区间）"),
     ("llvm-float-const-pool", "选指令前把目标不能便宜生成的浮点常量放进每函数一个的常量池（选项 target=aarch64|x86）"),
     ("llvm-constraint-elim", "用支配条件推出无符号比较的结果（删越界检查；仿 LLVM ConstraintElimination）"),
     ("llvm-request-c-wrappers", "给每个 func.func 加 llvm.emit_c_interface"),
+    #[cfg(feature = "dialect-riscv")]
     ("convert-llvm-to-riscv", "llvm → riscv 选指令（选项 march=<isa>、xlen=32|64、abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d，abi 缺省按 march 的 F / D）"),
+    #[cfg(feature = "dialect-riscv")]
     ("convert-arith-to-riscv", "arith / index / cf / func / memref → riscv 直接选指令（选项 march、xlen、abi，同 convert-llvm-to-riscv）"),
+    #[cfg(feature = "dialect-aarch64")]
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令（选项 darwin=true：按 Apple arm64 调用约定）"),
+    #[cfg(feature = "dialect-x86")]
     ("convert-llvm-to-x86", "llvm → x86-64 选指令（SysV 调用约定）"),
     ("ensure-debug-info-scope-on-llvm-func", "给 llvm.func 补调试信息作用域（#llvm.di_subprogram 融合进位置；选项 emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）"),
     ("shard-partition", "按 shard.shard 标注把函数改写成单设备上的 SPMD 形式（上游 -shard-partition）"),
@@ -490,9 +514,12 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
     t.insert("llvm-div-by-constant", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(DivByConstant::new()) as Box<dyn Pass>)
     });
+    #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
     t.insert("llvm-loop-vectorize", |_, kv| {
         match kv.as_slice() {
+        #[cfg(feature = "dialect-aarch64")]
         [("target", "aarch64")] | [] => Ok(Box::new(LoopVectorize::aarch64()) as Box<dyn Pass>),
+        #[cfg(feature = "dialect-x86")]
         [("target", "x86")] => Ok(Box::new(LoopVectorize::x86()) as Box<dyn Pass>),
         _ => Err(String::from("llvm-loop-vectorize 只认 target=aarch64|x86")),
     }
@@ -562,27 +589,35 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
             _ => Err(String::from("llvm-sroa 只认选项 ptr-bits=32|64")),
         }
     });
+    #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-sched", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(Aarch64Sched::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-x86")]
     t.insert("x86-sched", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(X86Sched::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-peephole", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(Aarch64Peephole::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-ext-elim", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(Aarch64ExtElim::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-x86")]
     t.insert("x86-ext-elim", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(X86ExtElim::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-post-ra", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(Aarch64PostRa::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-riscv")]
     t.insert("riscv-sched", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(RiscvSched::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-riscv")]
     t.insert("riscv-regalloc", |name, kv| {
         // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
         let (mut pool, mut fpr_spill, mut fast) = (Vec::new(), false, false);
@@ -605,6 +640,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         }
         riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvRegAlloc::<Rv32>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> } else { Box::new(RiscvRegAlloc::<Rv64>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> })
     });
+    #[cfg(feature = "dialect-aarch64")]
     t.insert("aarch64-regalloc", |name, kv| {
         let mut fast = false;
         for &(k, v) in &kv {
@@ -615,6 +651,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         }
         Ok(Box::new(Aarch64RegAlloc::new().fast(fast)) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-x86")]
     t.insert("x86-regalloc", |name, kv| {
         let mut fast = false;
         for &(k, v) in &kv {
@@ -673,6 +710,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
     t.insert("convert-xegpu-to-xevm", |name, kv| {
         xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-x86")]
     t.insert("convert-vector-to-amx", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(mlirpass::VectorToAmx::new()) as Box<dyn Pass>)
     });
@@ -810,16 +848,19 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
     t.insert("llvm-request-c-wrappers", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-riscv")]
     t.insert("convert-llvm-to-riscv", |name, kv| {
         riscv_target(name, &kv).map(|(rv32, abi, fpu)| {
         if rv32 { Box::new(LlvmToRiscv::rv32_with(abi).fpu(fpu)) as Box<dyn Pass> } else { Box::new(LlvmToRiscv::rv64_with(abi).fpu(fpu)) as Box<dyn Pass> }
     })
     });
+    #[cfg(feature = "dialect-riscv")]
     t.insert("convert-arith-to-riscv", |name, kv| {
         riscv_target(name, &kv).map(|(rv32, abi, _)| {
         if rv32 { Box::new(ArithToRiscv::rv32_with(abi)) as Box<dyn Pass> } else { Box::new(ArithToRiscv::rv64_with(abi)) as Box<dyn Pass> }
     })
     });
+    #[cfg(feature = "dialect-aarch64")]
     t.insert("convert-llvm-to-aarch64", |name, kv| {
         let mut darwin = false;
         for (k, v) in kv {
@@ -830,6 +871,7 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
         }
         Ok(if darwin { Box::new(LlvmToAarch64::darwin()) as Box<dyn Pass> } else { Box::new(LlvmToAarch64::new()) })
     });
+    #[cfg(feature = "dialect-x86")]
     t.insert("convert-llvm-to-x86", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>)
     });
@@ -1617,6 +1659,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
 /// - `abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d`：浮点调用约定，缺省按硬件浮点
 ///
 /// 返回（是否 RV32，浮点调用约定，硬件浮点）
+#[cfg(feature = "dialect-riscv")]
 fn riscv_target(name: &str, kv: &[(&str, &str)]) -> Result<(bool, RiscvFloatAbi, RiscvFloatAbi), String> {
     let (mut rv32, mut abi, mut fpu) = (false, None, RiscvFloatAbi::Double);
     for &(k, v) in kv {
@@ -2249,12 +2292,15 @@ fn registered(machine: Option<Machine>) -> Dialects {
     if let Some(m) = machine {
         m.add_dialect(&mut d);
     }
+    #[cfg(feature = "dialect-aarch64")]
     if ns != Some("aarch64") {
         d.add(dialect!(Aarch64));
     }
+    #[cfg(feature = "dialect-riscv")]
     if ns != Some("riscv") {
         d.add(dialect!(Riscv));
     }
+    #[cfg(feature = "dialect-x86")]
     if ns != Some("x86") {
         // 不是目标机器：只读写 IR 文字，不解析编码串
         d.add(mliruno::format::dialects::x86::X86::<mliruno::format::dialects::x86::Bits64>::ir());

@@ -1,5 +1,6 @@
 //! aarch64 选指令里 aarch64 自己的规则（`llvm_to_aarch64/`），连同规则表的延后（`RuleTable::defer`）：链上的 op
 //! 先不转换、由吃掉它的规则一起选。
+#![cfg(feature = "dialect-aarch64")]
 
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};

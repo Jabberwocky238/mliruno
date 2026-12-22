@@ -1,5 +1,6 @@
 //! Apple arm64 调用约定（`LlvmToAarch64::darwin`）：llvm 方言经选指令、寄存器分配写成 ELF，装进 JIT，在本机（macOS arm64）
 //! 与 Rust 编译的宿主函数互相调用：栈上实参按大小紧挨着放、`zeroext` 由调用方 / 被调方零扩展、变参（`snprintf`）全上栈
+#![cfg(feature = "dialect-aarch64")]
 #![cfg(all(target_arch = "aarch64", target_os = "macos"))]
 
 use mliruno::context::Context;

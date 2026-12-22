@@ -7,7 +7,7 @@
 import argparse, os, re, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# 缺省用 dist 构建（cargo build --profile dist --bin uno-opt，带 LTO），没有就用 release
+# 缺省用 dist 构建（cargo build --profile dist --bin uno-opt --all-features，带 LTO），没有就用 release
 OPT = os.environ.get("OPT") or next((p for p in (os.path.join(ROOT, "target/dist/uno-opt"), os.path.join(ROOT, "target/release/uno-opt")) if os.path.exists(p)), "")
 MLIR_OPT = os.path.expanduser("~/llvm-project/build-mlir/bin/mlir-opt")
 GEN = os.path.join(ROOT, "scripts/bench/gen.py")

@@ -1230,3 +1230,13 @@ op 宏去掉 x86 编码串解析，改为注册方言时由 x86 方言自己解�
 - 代价：峰值内存多一到两成，线程越多越多；构建要 C 编译器（mimalloc 是 C 写的），交叉编译得有目标的 C 工具链。
 - 没做：Linux 上没有量编进去的版本（上表是预加载）；musl 静态构建多线程慢近 10 倍的问题（12.25）换了它会不会好，没量；
   `uno-mc` / `uno-ld` / `uno-readelf` 没换（没量过）。按函数的区域分配（少分配，而不是分配得更快）只是设想。
+
+### 12.28 架构方言开关（用户 2026-12-21 定）
+
+- 特性 `dialect-x86`、`dialect-aarch64`、`dialect-riscv`，**缺省全不开**，用到哪个点名哪个（cargo 的特性名不许有冒号，所以不是 `dialect:x86`）。
+  `mlirformat` 定义，`mlirpass`、`mlirtarget`、`mliruno` 同名逐层转发；rustc 后端三个全开。
+- 开关管住：方言本身、选指令、窥孔、扩展消除、调度、寄存器分配、`VectorToAmx`；`LoopVectorize` / `SlpVectorize` 要有 x86 或 aarch64。
+  `arm` 方言（neon / sve / sme 的 IR op）不归它管。
+- 公共代码不许无条件引用这三个方言：引用处加 `#[cfg(feature = "dialect-*")]`，新加架构专属的模块、导出、`uno-opt` 的 pass 同样加。
+- mlirtarget 的 ELF 写出、链接器、`reloc_name` 各架构常在，只有用到方言 fixup 名字的重定位表项随特性走。
+- 改到这些地方，要分别 check：都不开、各开一个、`--all-features`（加 `--tests`）。缺省特性下架构用例不编也不跑。

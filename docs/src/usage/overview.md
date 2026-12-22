@@ -13,9 +13,12 @@ mliruno can be used in three ways:
 
 ```sh
 git clone <repository> mliruno && cd mliruno
-cargo build --release            # builds the library and the four tools
+cargo build --release --features dialect-aarch64    # the library and the four tools, with one target
 ls target/release/{uno-opt,uno-mc,uno-ld,uno-readelf}
 ```
+
+No target dialect is built by default. Name the ones you need with `--features dialect-x86,dialect-aarch64,dialect-riscv`, or use
+`--all-features`; without the feature, that target's dialect, passes and `--triple` are missing.
 
 Requirements: a recent stable Rust toolchain with edition 2024. `mlirformat` defines more than seven thousand ops, so a build needs
 a lot of memory; building the whole rustc backend peaked at 26 GB.

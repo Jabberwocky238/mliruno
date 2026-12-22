@@ -16,3 +16,5 @@ mliruno 的格式层，依赖 `mlircontext` 与 `moremath`。
 - 全部方言都在这里：`mlirformat::dialects::<方言>::<Op>`，一个方言一个文件夹、一个 op 一个文件。
   上游方言（builtin、func、arith、gpu、linalg 等）用 `#[mlir::op]` 定义；aarch64、riscv 的机器指令手写，
   x86 的大多由 `scripts/x86/gen_simd.py` 生成。
+
+x86、aarch64、riscv 的方言由特性 `dialect-x86`、`dialect-aarch64`、`dialect-riscv` 开关，缺省都不开。

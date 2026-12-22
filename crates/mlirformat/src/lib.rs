@@ -28,6 +28,7 @@ mod mc;
 mod fastmath;
 mod prop;
 mod registry;
+mod sdm_table;
 mod ssacfg;
 mod struct_params;
 mod symbol;
@@ -35,7 +36,7 @@ mod table;
 mod text;
 
 // 宏的冒烟测试放在 crate 内：生成代码的 `::mliruno::format` 路径只在本 crate（或依赖 mliruno 的使用方）里可解析
-#[cfg(test)]
+#[cfg(all(test, feature = "dialect-aarch64", feature = "dialect-riscv"))]
 mod test_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};

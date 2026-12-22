@@ -11,10 +11,15 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::dialects::{aarch64, riscv, x86};
+#[cfg(feature = "dialect-aarch64")]
+use mlirformat::dialects::aarch64;
+#[cfg(feature = "dialect-riscv")]
+use mlirformat::dialects::riscv;
+#[cfg(feature = "dialect-x86")]
+use mlirformat::dialects::x86;
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
-use mlirformat::{Exec, Linkage, SsaCfg, Symbol, Target as FixupTarget};
+use mlirformat::{Exec, Linkage, OpRef, SsaCfg, Symbol, Target as FixupTarget};
 
 use crate::data::{DataTable, Global, Init};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
@@ -229,17 +234,10 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
         let o = ssa.op(op);
         let end = starts[k + 1..].iter().map(|&(_, e)| e as u64).find(|&e| e > start as u64).unwrap_or(len);
         // 各目标的 invoke：落地块，与那里的落地标记（personality、是否捕获一切）
-        let unwind = o.get::<aarch64::Invoke>().map(|i| i.unwind).or_else(|| o.get::<x86::Invoke>().map(|i| i.unwind)).or_else(|| o.get::<riscv::Invoke>().map(|i| i.unwind));
-        let landing = if let Some(u) = unwind {
+        let landing = if let Some(u) = unwind_block(&o) {
             any = true;
             let marker = |b: mlircontext::BlockId| {
-                ssa.block(b).ops().find_map(|x| {
-                    let x = ssa.op(x);
-                    x.get::<aarch64::LandingPad>()
-                        .map(|p| (p.personality, p.catch_all))
-                        .or_else(|| x.get::<x86::LandingPad>().map(|p| (p.personality, p.catch_all)))
-                        .or_else(|| x.get::<riscv::LandingPad>().map(|p| (p.personality, p.catch_all)))
-                })
+                ssa.block(b).ops().find_map(|x| landing_pad(&ssa.op(x)))
             };
             // 展开边拆出的中间块（分配器在里面把 x0 / x1 搬进落地块的块参数）没有标记：沿它唯一的后继找到落地块的标记
             let mut b = u;
@@ -258,7 +256,7 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
                 personality.get_or_insert_with(|| p.clone());
             }
             Some((first?, pad.is_some_and(|p| p.1)))
-        } else if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() || o.is::<x86::Call>() || o.is::<x86::CallR64>() || o.is::<riscv::Call>() || o.is::<riscv::Jalr>() {
+        } else if is_call(&o) {
             None
         } else {
             continue;
@@ -268,25 +266,92 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
     Some(Lsda { personality: personality.filter(|_| any)?, sites })
 }
 
+/// 各目标的 `invoke` 展开时去的落地块；不是 `invoke` 为 `None`
+fn unwind_block(o: &OpRef<&SsaCfg<'_>>) -> Option<mlircontext::BlockId> {
+    #[cfg(feature = "dialect-aarch64")]
+    if let Some(i) = o.get::<aarch64::Invoke>() {
+        return Some(i.unwind);
+    }
+    #[cfg(feature = "dialect-x86")]
+    if let Some(i) = o.get::<x86::Invoke>() {
+        return Some(i.unwind);
+    }
+    #[cfg(feature = "dialect-riscv")]
+    if let Some(i) = o.get::<riscv::Invoke>() {
+        return Some(i.unwind);
+    }
+    None
+}
+
+/// 各目标的落地标记：（personality，是否捕获一切）
+fn landing_pad(o: &OpRef<&SsaCfg<'_>>) -> Option<(String, bool)> {
+    #[cfg(feature = "dialect-aarch64")]
+    if let Some(p) = o.get::<aarch64::LandingPad>() {
+        return Some((p.personality, p.catch_all));
+    }
+    #[cfg(feature = "dialect-x86")]
+    if let Some(p) = o.get::<x86::LandingPad>() {
+        return Some((p.personality, p.catch_all));
+    }
+    #[cfg(feature = "dialect-riscv")]
+    if let Some(p) = o.get::<riscv::LandingPad>() {
+        return Some((p.personality, p.catch_all));
+    }
+    None
+}
+
+/// 各目标的调用指令（不含 `invoke`）
+fn is_call(o: &OpRef<&SsaCfg<'_>>) -> bool {
+    #[cfg(feature = "dialect-aarch64")]
+    if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() {
+        return true;
+    }
+    #[cfg(feature = "dialect-x86")]
+    if o.is::<x86::Call>() || o.is::<x86::CallR64>() {
+        return true;
+    }
+    #[cfg(feature = "dialect-riscv")]
+    if o.is::<riscv::Call>() || o.is::<riscv::Jalr>() {
+        return true;
+    }
+    false
+}
+
+/// 各目标的调用帧信息伪 op 换成的规则
+fn cfi_rule(o: &OpRef<&SsaCfg<'_>>) -> Option<Rule> {
+    #[cfg(feature = "dialect-aarch64")]
+    if let Some(c) = o.get::<aarch64::Cfi>() {
+        return Some(match c.kind {
+            aarch64::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(c.offset),
+            aarch64::Cfi::DEF_CFA => Rule::Cfa(c.reg, c.offset),
+            _ => Rule::Offset(c.reg, c.offset),
+        });
+    }
+    #[cfg(feature = "dialect-x86")]
+    if let Some(c) = o.get::<x86::Cfi>() {
+        return Some(match c.kind {
+            x86::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(c.offset),
+            x86::Cfi::DEF_CFA => Rule::Cfa(c.reg, c.offset),
+            _ => Rule::Offset(c.reg, c.offset),
+        });
+    }
+    #[cfg(feature = "dialect-riscv")]
+    if let Some(c) = o.get::<riscv::Cfi>() {
+        return Some(match c.kind {
+            riscv::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(c.offset),
+            riscv::Cfi::DEF_CFA => Rule::Cfa(c.reg, c.offset),
+            _ => Rule::Offset(c.reg, c.offset),
+        });
+    }
+    None
+}
+
 /// 函数里的调用帧信息伪 op（按编码次序，`starts` 为各 op 的偏移）换成 FDE 的行
 fn cfi_rows(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)]) -> Vec<Row> {
     starts
         .iter()
         .filter_map(|&(op, at)| {
-            // 各目标的调用帧信息伪 op 字段相同（种类的编号也相同）
-            let o = ssa.op(op);
-            let (kind, reg, offset) = match (o.get::<aarch64::Cfi>(), o.get::<x86::Cfi>(), o.get::<riscv::Cfi>()) {
-                (Some(c), _, _) => (c.kind, c.reg, c.offset),
-                (_, Some(c), _) => (c.kind, c.reg, c.offset),
-                (_, _, Some(c)) => (c.kind, c.reg, c.offset),
-                _ => return None,
-            };
-            let rule = match kind {
-                aarch64::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(offset),
-                aarch64::Cfi::DEF_CFA => Rule::Cfa(reg, offset),
-                _ => Rule::Offset(reg, offset),
-            };
-            Some(Row { pc: at as u64, rule })
+            Some(Row { pc: at as u64, rule: cfi_rule(&ssa.op(op))? })
         })
         .collect()
 }

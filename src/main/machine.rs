@@ -3,23 +3,37 @@
 
 // 两个工具各用其中一部分（uno-mc 用 `-mattr` 与读汇编，uno-opt 用 `-march`）
 #![allow(dead_code)]
+// 架构按特性 `dialect-*` 编进来：没开全时有的变量、兜底分支用不上
+#![cfg_attr(not(all(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code, unreachable_patterns))]
 
 use mliruno::context::{Context, Op};
 use mliruno::format::dialects::func::FuncOp;
 use mliruno::format::{At, Dialects, Exec, SsaCfg};
+#[cfg(feature = "dialect-aarch64")]
 use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
+#[cfg(feature = "dialect-riscv")]
 use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
+#[cfg(feature = "dialect-x86")]
 use mliruno::format::dialects::x86::{Bits16, Bits32, Bits64, X86};
-use mliruno::target::{Aarch64, ElfWriter, I386, Riscv, X86_64};
+#[cfg(feature = "dialect-aarch64")]
+use mliruno::target::Aarch64;
+#[cfg(feature = "dialect-x86")]
+use mliruno::target::{I386, X86_64};
+use mliruno::target::{ElfWriter, Riscv};
 
-/// 目标机器
+/// 目标机器（只有编进来的架构，见特性 `dialect-*`）
 #[derive(Clone, Copy)]
 pub enum Machine {
+    #[cfg(feature = "dialect-aarch64")]
     Aarch64,
+    #[cfg(feature = "dialect-x86")]
     X86_64,
+    #[cfg(feature = "dialect-x86")]
     I386 { code16: bool },
+    #[cfg(feature = "dialect-riscv")]
     /// `ext`：`-march` 的扩展；`flags`：ELF 的 e_flags（RVC、浮点调用约定）
     Riscv64 { ext: RiscvExt, flags: u32 },
+    #[cfg(feature = "dialect-riscv")]
     Riscv32 { ext: RiscvExt, flags: u32 },
 }
 
@@ -28,7 +42,9 @@ impl Machine {
     pub fn with_riscv_ext(self, ext: RiscvExt) -> Self {
         let rvc = |flags: u32| if ext.c() { flags | Riscv::RVC } else { flags & !Riscv::RVC };
         match self {
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv64 { flags, .. } => Machine::Riscv64 { ext, flags: rvc(flags) },
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv32 { flags, .. } => Machine::Riscv32 { ext, flags: rvc(flags) },
             m => m,
         }
@@ -37,6 +53,7 @@ impl Machine {
     /// 三元组只看架构部分；`march` / `mabi` 只对 RISC-V 有意义（缺省 rv64gc / rv32gc，浮点调用约定按 F / D）
     pub fn new(triple: &str, march: Option<&str>, mabi: Option<&str>) -> Result<Self, String> {
         let arch = triple.split('-').next().unwrap_or("");
+        #[cfg(feature = "dialect-riscv")]
         let riscv = |default: &str| -> Result<(RiscvExt, u32), String> {
             let m = march.unwrap_or(default);
             let ext = RiscvExt::parse(m);
@@ -53,26 +70,34 @@ impl Machine {
             Ok((ext, flags))
         };
         Ok(match arch {
+            #[cfg(feature = "dialect-aarch64")]
             "aarch64" | "arm64" => Machine::Aarch64,
+            #[cfg(feature = "dialect-x86")]
             "x86_64" | "x86-64" | "amd64" => Machine::X86_64,
+            #[cfg(feature = "dialect-x86")]
             "i386" | "i486" | "i586" | "i686" | "x86" => Machine::I386 { code16: triple.ends_with("code16") },
+            #[cfg(feature = "dialect-riscv")]
             "riscv64" => {
                 let (ext, flags) = riscv("rv64gc")?;
                 Machine::Riscv64 { ext, flags }
             }
+            #[cfg(feature = "dialect-riscv")]
             "riscv32" => {
                 let (ext, flags) = riscv("rv32gc")?;
                 Machine::Riscv32 { ext, flags }
             }
-            _ => return Err(format!("不支持的目标 `{triple}`")),
+            _ => return Err(format!("不支持的目标 `{triple}`（或没编进来，见特性 dialect-*）")),
         })
     }
 
     /// 汇编 / 机器指令方言的命名空间
     pub fn ns(self) -> &'static str {
         match self {
+            #[cfg(feature = "dialect-aarch64")]
             Machine::Aarch64 => "aarch64",
+            #[cfg(feature = "dialect-x86")]
             Machine::X86_64 | Machine::I386 { .. } => "x86",
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv64 { .. } | Machine::Riscv32 { .. } => "riscv",
         }
     }
@@ -80,6 +105,7 @@ impl Machine {
     /// 汇编里的行注释符
     pub fn comment(self) -> &'static str {
         match self {
+            #[cfg(feature = "dialect-aarch64")]
             Machine::Aarch64 => "//",
             _ => "#",
         }
@@ -88,11 +114,17 @@ impl Machine {
     /// 登记这台机器的指令方言（只注册启用的扩展）
     pub fn add_dialect(self, d: &mut Dialects) {
         match self {
+            #[cfg(feature = "dialect-aarch64")]
             Machine::Aarch64 => d.add(Aarch64Isa::default()),
+            #[cfg(feature = "dialect-x86")]
             Machine::X86_64 => d.add(X86::<Bits64>::default()),
+            #[cfg(feature = "dialect-x86")]
             Machine::I386 { code16: true } => d.add(X86::<Bits16>::default()),
+            #[cfg(feature = "dialect-x86")]
             Machine::I386 { code16: false } => d.add(X86::<Bits32>::default()),
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv64 { ext, .. } => d.add(ext.dialect::<Rv64>()),
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv32 { ext, .. } => d.add(ext.dialect::<Rv32>()),
         }
     }
@@ -107,7 +139,7 @@ impl Machine {
         for (no, raw) in src.lines().enumerate() {
             let line = raw.split(self.comment()).next().unwrap_or("").trim();
             // aarch64 的 `;` 也是注释（同 llvm-mc 的 Darwin 风格）
-            let line = if matches!(self, Machine::Aarch64) { line.split(';').next().unwrap_or("").trim() } else { line };
+            let line = if self.ns() == "aarch64" { line.split(';').next().unwrap_or("").trim() } else { line };
             if line.is_empty() {
                 continue;
             }
@@ -155,10 +187,15 @@ impl Machine {
     /// 写 ELF 目标文件的写出器
     pub fn writer(self) -> ElfWriter {
         match self {
+            #[cfg(feature = "dialect-aarch64")]
             Machine::Aarch64 => ElfWriter::new(Aarch64::new().into()),
+            #[cfg(feature = "dialect-x86")]
             Machine::X86_64 => ElfWriter::new(X86_64.into()),
+            #[cfg(feature = "dialect-x86")]
             Machine::I386 { .. } => ElfWriter::new(I386.into()),
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv64 { flags, .. } => ElfWriter::new(Riscv::rv64(flags).into()),
+            #[cfg(feature = "dialect-riscv")]
             Machine::Riscv32 { flags, .. } => ElfWriter::new(Riscv::rv32(flags).into()),
         }
     }
@@ -238,6 +275,7 @@ impl RiscvExt {
     }
 
     /// 按扩展注册的 riscv 方言（XLEN 独有的部分由 `X` 定）
+    #[cfg(feature = "dialect-riscv")]
     pub fn dialect<X: Xlen>(self) -> RiscvIsa<X> {
         let mut rv = RiscvIsa::<X>::default();
         if self.c {

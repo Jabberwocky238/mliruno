@@ -142,6 +142,7 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, 
 
 /// `v` 的使用者都把它送进 fp / SIMD 寄存器（结果在 fp / SIMD 寄存器里），或者是结果仍在通用寄存器、再往下 `depth`
 /// 步之内都这样的中间步（`movk` 链等）
+#[cfg(feature = "dialect-aarch64")]
 fn feeds_vector(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> bool {
     use mlirformat::dialects::aarch64::Fpr;
     let uses = ssa.value(v).uses();
@@ -151,6 +152,12 @@ fn feeds_vector(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> bool {
             let &[r] = op.results() else { return false };
             Fpr::try_from(ssa.value(r).ty()).is_ok() || (depth > 0 && op.data().dialect() != "llvm" && feeds_vector(ssa, r, depth - 1))
         })
+}
+
+/// 没编进 aarch64 方言时没有这样的寄存器
+#[cfg(not(feature = "dialect-aarch64"))]
+fn feeds_vector(_: &SsaCfg<'_>, _: ValueId, _: u32) -> bool {
+    false
 }
 
 /// `o` 能提：单个结果、没有 region、声明了不碰内存、不会出错
