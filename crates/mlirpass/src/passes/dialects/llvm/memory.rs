@@ -593,6 +593,74 @@ impl<'a> Rule<'a> for SmallCopyCall {
     }
 }
 
+/// 就地比较的长度上限（字节）：两边各至多两次整数读
+const SMALL_CMP: u64 = 16;
+
+/// `llvm.call @memcmp / @bcmp(a, b, n)`，`n` 是不超过 [`SMALL_CMP`] 的常量、结果只用来和 0 比相等 / 不等（同 LLVM
+/// ExpandMemCmp 的"只判相等"）：两边各读成整数直接比，不调库函数。`n` 不是 1 / 2 / 4 / 8 时读两段，后一段贴着末尾、
+/// 与前一段重叠（3 字节：`i16` 读 0、1；13 字节：`i64` 读 0、5），两段的异或或起来和 0 比。
+/// syn 的 `ident == "fn"`、`starts_with("r#")`：长度先比过，到这里是常量；原来 73 处 `memcmp` 调用里 52 处如此
+struct SmallCompareCall;
+
+impl<'a> Rule<'a> for SmallCompareCall {
+    type Root = llvm::CallOp;
+
+    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        callee_named(ssa, op, |n| n == "memcmp" || n == "bcmp")
+    }
+
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let Some(&[a, b, len]) = alias::libc_args(r, "memcmp").or_else(|| alias::libc_args(r, "bcmp")) else { return false };
+        let Some(n) = ssa.const_u64(len).filter(|&n| (1..=SMALL_CMP).contains(&n)) else { return false };
+        let &[res] = ssa.op(op).results() else { return false };
+        // 用到结果的都是 `icmp eq / ne 结果, 0`：（op，谓词）
+        let mut cmps: Vec<(OpId, llvm::ICmpPredicate)> = Vec::new();
+        for u in ssa.value(res).uses() {
+            let Some(ic) = ssa.op(u.op).get::<llvm::ICmpOp>() else { return false };
+            let other = if ic.lhs == res { ic.rhs } else { ic.lhs };
+            if !matches!(ic.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne) || other == res || ssa.const_u64(other) != Some(0) {
+                return false;
+            }
+            cmps.push((u.op, ic.predicate));
+        }
+        if cmps.is_empty() {
+            return false;
+        }
+        // 一段的宽度：不超过 n 的最大的 1 / 2 / 4 / 8；不够时再读贴着末尾的一段
+        let w = if n >= 8 { 8 } else { 1u64 << n.ilog2() };
+        let ty = Type::int(8 * w as u32);
+        let h_res = ssa.interners().legacy_ty(&ty);
+        let pty = ssa.value(a).ty_id();
+        let one = || Some(Attribute::of_int(1, Type::int(64)));
+        let read = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
+            let addr = if off == 0 {
+                p
+            } else {
+                let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
+                rw.create_value(&g, op)
+            };
+            rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op)
+        };
+        let (x, y) = (read(rw, a, 0), read(rw, b, 0));
+        let (lhs, rhs) = if n == w {
+            (x, y)
+        } else {
+            let (x2, y2) = (read(rw, a, n - w), read(rw, b, n - w));
+            let d1 = rw.create_value(&llvm::XOrOp { lhs: x, rhs: y, res: h_res, ..Default::default() }, op);
+            let d2 = rw.create_value(&llvm::XOrOp { lhs: x2, rhs: y2, res: h_res, ..Default::default() }, op);
+            let d = rw.create_value(&llvm::OrOp { lhs: d1, rhs: d2, res: h_res, ..Default::default() }, op);
+            let zero = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int(0, ty.clone()), res: h_res, ..Default::default() }, op);
+            (d, zero)
+        };
+        for (o, predicate) in cmps {
+            rw.replace_with(o, &llvm::ICmpOp { lhs, rhs, predicate, res: mlircontext::Ty::I1, ..Default::default() });
+        }
+        rw.erase(op);
+        true
+    }
+}
+
 /// 读合并（同 LLVM InstCombine / AggressiveInstCombine 的 load combine）：`or` 树里 N（2 / 4 / 8）个
 /// `zext(load i8 p + k) << 8j`，字节地址连续、同一块里、中间没有写内存的 op：
 /// 移位按地址递增（小端）→ 一次 `load iN`；按地址递减（大端，`from_be_bytes`）→ `load iN` + `llvm.intr.bswap`；结果更宽再 `zext`
@@ -1033,7 +1101,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(MemSwap);
     t.add(LoadFromCopy);
     t.add(HeapWriteOnly);
-    t.add(WriteOnlyAlloca).add(MemcpyForward).add(MemmoveForward(MemcpyForward)).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    t.add(WriteOnlyAlloca).add(MemcpyForward).add(MemmoveForward(MemcpyForward)).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(SmallCompareCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
@@ -1167,6 +1235,42 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
         assert_eq!(f.matches("llvm.store").count(), 2, "{got}");
         assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && f.matches("llvm.intr.memcpy").count() == 1, "{got}");
         assert!(f.contains("llvm.return %arg0"), "{got}");
+    }
+
+    /// 常量长度、只判相等的 `memcmp` / `bcmp`：4 字节一次 `load i32` 直接比；5 字节两段 `i32`（读 0、1）异或再或；
+    /// 结果当数用（返回出去）、长度 17、长度不是常量的不动
+    #[test]
+    fn small_compares() {
+        let f = |name: &str, len: &str, tail: &str| {
+            alloc::format!(
+                r#"module {{
+  llvm.func @memcmp(!llvm.ptr, !llvm.ptr, i64) -> i32
+  llvm.func @bcmp(!llvm.ptr, !llvm.ptr, i64) -> i32
+  llvm.func @f(%a: !llvm.ptr, %b: !llvm.ptr, %n: i64) -> {ret} {{
+    %c4 = llvm.mlir.constant(4 : i64) : i64
+    %c5 = llvm.mlir.constant(5 : i64) : i64
+    %c17 = llvm.mlir.constant(17 : i64) : i64
+    %z = llvm.mlir.constant(0 : i32) : i32
+    %r = llvm.call @{name}(%a, %b, {len}) : (!llvm.ptr, !llvm.ptr, i64) -> i32
+{tail}
+  }}
+}}
+"#,
+                ret = if tail.contains("icmp") { "i1" } else { "i32" }
+            )
+        };
+        let eq = "    %e = llvm.icmp \"eq\" %r, %z : i32\n    llvm.return %e : i1";
+        let ne = "    %e = llvm.icmp \"ne\" %z, %r : i32\n    llvm.return %e : i1";
+        let body = |got: &str| String::from(&got[got.find("@f(").unwrap()..]);
+        let four = body(&run(&f("memcmp", "%c4", eq)));
+        assert!(!four.contains("llvm.call") && four.matches("-> i32").count() == 2 && four.contains("\"eq\"") && !four.contains("llvm.xor"), "{four}");
+        let five = body(&run(&f("bcmp", "%c5", ne)));
+        assert!(!five.contains("llvm.call") && five.matches("-> i32").count() == 4 && five.matches("llvm.xor").count() == 2 && five.contains("llvm.or") && five.contains("\"ne\""), "{five}");
+        assert!(five.matches("llvm.getelementptr").count() == 2 && five.contains("[1]"), "{five}");
+        for (len, tail) in [("%c4", "    llvm.return %r : i32"), ("%c17", eq), ("%n", eq)] {
+            let kept = body(&run(&f("memcmp", len, tail)));
+            assert!(kept.contains("llvm.call @memcmp"), "{kept}");
+        }
     }
 
     /// 四个相邻字节按大端拼成 i32（`u32::from_be_bytes`）→ 一次 `load i32` + `bswap`；小端顺序 → 只有 `load i32`
