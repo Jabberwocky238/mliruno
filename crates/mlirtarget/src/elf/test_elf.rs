@@ -336,3 +336,48 @@ fn comdat_group() {
     }
     assert_eq!(f.sections()[at(".text")].flags & 0x200, 0);
 }
+
+/// `n` 个 `.text` 节各一个函数，最后一个里有一条到第一个的重定位；返回文件与读回的结果
+fn many_sections(n: usize) -> (Vec<u8>, super::ElfFile) {
+    let mut o = Object::new();
+    for i in 0..n {
+        let t = o.add_section(format!(".text.f{i}"), SectionKind::Text, 4);
+        o.append(t, &[0xC0, 0x03, 0x5F, 0xD6], 4, 0);
+        o.define(&format!("f{i}"), t, 0, 4, Binding::Global, SymbolKind::Func);
+        if i + 1 == n {
+            let first = o.symbol("f0");
+            o.add_reloc(t, reloc(0, 4, 0, mlirformat::dialects::aarch64::Aarch64Fixups::CALL26, RelocTarget::Symbol(first), 0));
+        }
+    }
+    let mut out = Memory::new();
+    ElfWriter::new(Aarch64::new()).write(&o, &mut out).unwrap();
+    let bytes = out.into_bytes();
+    let f = super::ElfFile::parse("many.o", bytes.clone()).unwrap();
+    (bytes, f)
+}
+
+/// 节数超过 16 位（j8executor 的一个 CGU 有 11.9 万节）：文件头写 0 / SHN_XINDEX，真值在 0 号节头；符号的节下标经
+/// `.symtab_shndx`，下标恰好等于保留值（0xFFF1 是 SHN_ABS）的也不认错
+#[test]
+fn more_than_65280_sections() {
+    let (d, f) = many_sections(66_000);
+    assert_eq!((rd(&d, 0x3C, 2), rd(&d, 0x3E, 2)), (0, 0xFFFF));
+    assert!(f.sections().len() > 66_000 && f.sections().iter().any(|s| s.name == ".symtab_shndx"));
+    let mut seen = 0;
+    for s in f.symbols().iter().filter(|s| s.name.starts_with('f')) {
+        assert_eq!(f.sections()[s.shndx as usize].name, format!(".text.{}", s.name));
+        seen += 1;
+    }
+    assert_eq!(seen, 66_000);
+    let rel = f.sections().iter().position(|s| s.name == ".rela.text.f65999").unwrap();
+    assert_eq!(f.symbols()[f.rel_table(rel).unwrap()[0].sym as usize].name, "f0");
+}
+
+/// 反例：放得下就照旧，文件头里是真实的节数，不多出 `.symtab_shndx`
+#[test]
+fn few_sections_keep_plain_header() {
+    let (d, f) = many_sections(100);
+    assert_eq!(rd(&d, 0x3C, 2) as usize, f.sections().len());
+    assert_eq!(rd(&d, 0x3E, 2) as usize, f.sections().len() - 1);
+    assert!(!f.sections().iter().any(|s| s.name == ".symtab_shndx"));
+}

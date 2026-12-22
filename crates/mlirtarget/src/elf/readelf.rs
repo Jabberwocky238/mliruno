@@ -454,14 +454,16 @@ fn symbol_vis(v: u8) -> String {
     ["DEFAULT", "INTERNAL", "HIDDEN", "PROTECTED"][usize::from(v & 3)].to_string()
 }
 
-fn symbol_ndx(n: u16) -> String {
-    match n {
-        0 => "UND".to_string(),
+fn symbol_ndx(n: u32) -> String {
+    // 保留值在读入时放到了 32 位的最高处，其余都是真实下标
+    let Some(r) = n.checked_sub(0xffff_0000) else {
+        return if n == 0 { "UND".to_string() } else { n.to_string() };
+    };
+    match r {
         0xfff1 => "ABS".to_string(),
         0xfff2 => "COM".to_string(),
         0xffff => "XIND".to_string(),
-        0xff00..=0xffff => format!("RSV[{n:#x}]"),
-        _ => n.to_string(),
+        _ => format!("RSV[{r:#x}]"),
     }
 }
 

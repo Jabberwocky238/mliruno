@@ -1268,7 +1268,7 @@ impl<'l, A: LinkArch> Session<'l, A> {
             let name = strtab.len() as u64;
             strtab.extend_from_slice(n.as_bytes());
             strtab.push(0);
-            let shndx = sec.map_or(u64::from(SHN_ABS), |o| shndx_of[&o] as u64);
+            let shndx = sec.map_or(u64::from(SHN_ABS as u16), |o| shndx_of[&o] as u64);
             let info = u64::from(STB_GLOBAL << 4 | (kind & 0xF));
             if c64 {
                 le(&mut symtab, name, 4);

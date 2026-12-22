@@ -94,7 +94,7 @@ impl ElfModule {
             } else if shndx == SHN_ABS {
                 return Err(err(format!("符号 `{}`：JIT 还不支持绝对符号", sym.name)));
             } else {
-                place.get(usize::from(shndx)).copied().flatten().map(|(home, off)| (home, off + sym.value))
+                place.get(shndx as usize).copied().flatten().map(|(home, off)| (home, off + sym.value))
             };
             if let Some((home, off)) = at
                 && seen.insert(name.clone())

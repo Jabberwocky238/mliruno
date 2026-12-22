@@ -10,6 +10,9 @@
 //! 节组成员（连同它们的重定位节）带 `SHF_GROUP`。
 //! 符号顺序：空符号、为 `RelocTarget::Here` 生成的标签、映射符号（`ElfArch::mapping_symbol`）、局部符号、全局 / 弱符号；`.symtab` 的 `sh_info`
 //! 是第一个非局部符号的下标。
+//!
+//! 节多到 16 位放不下时（gABI 的扩展编号，同 LLVM `ELFObjectWriter`）：节数、节名表下标存进 0 号节头，符号的节下标存进
+//! `.symtab_shndx`（在 `.symtab` 之后）。
 
 use crate::Arch;
 use std::io::SeekFrom;
@@ -27,6 +30,10 @@ const SHT_RELA: u32 = 4;
 const SHT_NOBITS: u32 = 8;
 const SHT_REL: u32 = 9;
 const SHT_GROUP: u32 = 17;
+const SHT_SYMTAB_SHNDX: u32 = 18;
+/// 从这里起的节下标是保留值，16 位字段里不能直接写
+const SHN_LORESERVE: usize = 0xFF00;
+const SHN_XINDEX: u16 = 0xFFFF;
 const GRP_COMDAT: u32 = 1;
 const SHF_WRITE: u64 = 0x1;
 const SHF_ALLOC: u64 = 0x2;
@@ -114,7 +121,7 @@ impl Strtab {
 struct Sym {
     name: String,
     /// 节头下标（0 为未定义）
-    shndx: u16,
+    shndx: u32,
     value: u64,
     size: u64,
     bind: u8,
@@ -192,10 +199,13 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         // ---- 节头下标 ----
         let n = obj.sections.len();
         let groups = obj.comdats.len();
-        let shndx_of = |i: usize| (1 + groups + i) as u16;
+        let shndx_of = |i: usize| (1 + groups + i) as u32;
         let with_relocs: Vec<usize> = (0..n).filter(|&i| !relocs[i].is_empty()).collect();
         // 第 i 节的重定位节的节头下标
-        let rel_shndx = |i: usize| with_relocs.iter().position(|&j| j == i).map(|k| (1 + groups + n + k) as u32);
+        let mut rel_shndx = vec![None; n];
+        for (k, &i) in with_relocs.iter().enumerate() {
+            rel_shndx[i] = Some((1 + groups + n + k) as u32);
+        }
         let mut grouped = vec![false; n];
         for (_, members) in &obj.comdats {
             for m in members {
@@ -204,8 +214,6 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         }
         let note_idx = 1 + groups + n + with_relocs.len();
         let symtab_idx = note_idx + 1;
-        let strtab_idx = symtab_idx + 1;
-        let shstrtab_idx = strtab_idx + 1;
 
         // ---- 符号：局部在前 ----
         let mut syms = vec![Sym {
@@ -266,6 +274,10 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
                 });
             }
         }
+        // 有符号的节下标放不下：多一节 `.symtab_shndx`
+        let extended = syms.iter().any(|s| s.shndx as usize >= SHN_LORESERVE);
+        let strtab_idx = symtab_idx + 1 + usize::from(extended);
+        let shstrtab_idx = strtab_idx + 1;
         let first_global = syms.iter().position(|s| s.bind != 0 && !s.name.is_empty()).unwrap_or(syms.len()) as u32;
         let target_index = |t: RelocTarget| match t {
             RelocTarget::Symbol(id) => symbol_index[id.index()],
@@ -290,8 +302,8 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
             let mut b = Vec::new();
             enc.u32(&mut b, GRP_COMDAT);
             for m in members {
-                enc.u32(&mut b, u32::from(shndx_of(m.index())));
-                if let Some(r) = rel_shndx(m.index()) {
+                enc.u32(&mut b, shndx_of(m.index()));
+                if let Some(r) = rel_shndx[m.index()] {
                     enc.u32(&mut b, r);
                 }
             }
@@ -386,7 +398,7 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
                 offset,
                 size: b.len() as u64,
                 link: symtab_idx as u32,
-                info: shndx_of(i) as u32,
+                info: shndx_of(i),
                 align: word,
                 entsize,
             });
@@ -407,10 +419,11 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         for s in &syms {
             let name = strtab.add(&s.name);
             let info = s.bind << 4 | s.kind;
+            let shndx = if s.shndx as usize >= SHN_LORESERVE { SHN_XINDEX } else { s.shndx as u16 };
             if enc.c64 {
                 enc.u32(&mut b, name);
                 b.extend_from_slice(&[info, 0]);
-                enc.u16(&mut b, s.shndx);
+                enc.u16(&mut b, shndx);
                 enc.u64(&mut b, s.value);
                 enc.u64(&mut b, s.size);
             } else {
@@ -418,7 +431,7 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
                 enc.u32(&mut b, s.value as u32);
                 enc.u32(&mut b, s.size as u32);
                 b.extend_from_slice(&[info, 0]);
-                enc.u16(&mut b, s.shndx);
+                enc.u16(&mut b, shndx);
             }
         }
         let offset = emit(out, &b, word, &mut pos)?;
@@ -433,6 +446,24 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
             entsize: if enc.c64 { 24 } else { 16 },
             ..Header::default()
         });
+        if extended {
+            // 每个符号一项：放得下的是 0
+            let mut b = Vec::with_capacity(4 * syms.len());
+            for s in &syms {
+                enc.u32(&mut b, if s.shndx as usize >= SHN_LORESERVE { s.shndx } else { 0 });
+            }
+            let offset = emit(out, &b, 4, &mut pos)?;
+            headers.push(Header {
+                name: shstr.add(".symtab_shndx"),
+                kind: SHT_SYMTAB_SHNDX,
+                offset,
+                size: b.len() as u64,
+                link: symtab_idx as u32,
+                align: 4,
+                entsize: 4,
+                ..Header::default()
+            });
+        }
         let offset = emit(out, &strtab.bytes, 1, &mut pos)?;
         headers.push(Header {
             name: shstr.add(".strtab"),
@@ -453,6 +484,19 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
             ..Header::default()
         });
         debug_assert_eq!(headers.len(), shstrtab_idx + 1);
+        // 放不下的节数、节名表下标存进 0 号节头，文件头里写 0 与 SHN_XINDEX
+        let shnum = if headers.len() >= SHN_LORESERVE {
+            headers[0].size = headers.len() as u64;
+            0
+        } else {
+            headers.len() as u16
+        };
+        let shstrndx = if shstrtab_idx >= SHN_LORESERVE {
+            headers[0].link = shstrtab_idx as u32;
+            SHN_XINDEX
+        } else {
+            shstrtab_idx as u16
+        };
 
         // 节头表
         let mut b = Vec::new();
@@ -484,8 +528,8 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         enc.u16(&mut h, 0); // e_phentsize
         enc.u16(&mut h, 0); // e_phnum
         enc.u16(&mut h, if enc.c64 { 64 } else { 40 });
-        enc.u16(&mut h, headers.len() as u16);
-        enc.u16(&mut h, shstrtab_idx as u16);
+        enc.u16(&mut h, shnum);
+        enc.u16(&mut h, shstrndx);
         debug_assert_eq!(h.len() as u64, eh);
         out.seek(SeekFrom::Start(0))?;
         out.write_all(&h)?;

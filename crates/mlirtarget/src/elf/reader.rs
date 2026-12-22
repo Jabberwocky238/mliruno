@@ -16,10 +16,14 @@ pub(crate) const SHT_GROUP: u32 = 17;
 const GRP_COMDAT: u64 = 1;
 pub(crate) const SHF_ALLOC: u64 = 0x2;
 pub(crate) const SHF_TLS: u64 = 0x400;
-pub(crate) const SHN_UNDEF: u16 = 0;
-pub(crate) const SHN_ABS: u16 = 0xFFF1;
-pub(crate) const SHN_COMMON: u16 = 0xFFF2;
-const SHN_XINDEX: u16 = 0xFFFF;
+const SHT_SYMTAB_SHNDX: u32 = 18;
+pub(crate) const SHN_UNDEF: u32 = 0;
+/// 16 位字段里 0xFF00 起是保留值；读进来放到 32 位的最高处，不和扩展编号的真实下标（可以大于 0xFF00）相混
+const SHN_LORESERVE: u32 = 0xFF00;
+const RESERVED: u32 = 0xFFFF_0000;
+pub(crate) const SHN_ABS: u32 = RESERVED | 0xFFF1;
+pub(crate) const SHN_COMMON: u32 = RESERVED | 0xFFF2;
+const SHN_XINDEX: u32 = 0xFFFF;
 pub(crate) const STB_LOCAL: u8 = 0;
 pub(crate) const STB_GLOBAL: u8 = 1;
 pub(crate) const STB_WEAK: u8 = 2;
@@ -92,7 +96,8 @@ pub struct ElfSymbol {
     pub(crate) kind: u8,
     /// `st_other`（低两位是可见性）
     pub(crate) other: u8,
-    pub(crate) shndx: u16,
+    /// 所在节的下标（已按 `.symtab_shndx` 展开），或 `SHN_*`
+    pub(crate) shndx: u32,
 }
 
 /// 外部（docc 的镜像装载检查等）要读的文件头字段
@@ -319,7 +324,7 @@ impl ElfFile {
             if shnum == 0 {
                 shnum = s0.size;
             }
-            if header.shstrndx == u32::from(SHN_XINDEX) {
+            if header.shstrndx == SHN_XINDEX {
                 header.shstrndx = s0.link;
             }
             if phnum == 0xFFFF {
@@ -439,6 +444,8 @@ impl ElfFile {
         let c64 = self.header.class64;
         let ent = if st.entsize != 0 { st.entsize } else if c64 { 24 } else { 16 };
         let r = |at, n| r_at(self, at, n);
+        // 放不下的节下标在另一节里，每个符号 4 字节
+        let extended = self.sections.iter().find(|s| s.kind == SHT_SYMTAB_SHNDX && s.link as usize == table).map(|s| s.offset);
         let mut out = Vec::with_capacity((st.size / ent) as usize);
         for i in 0..st.size / ent {
             let b = st.offset + i * ent;
@@ -447,6 +454,11 @@ impl ElfFile {
             } else {
                 (r(b, 4)?, r(b + 4, 4)?, r(b + 8, 4)?, r(b + 12, 1)?, r(b + 13, 1)?, r(b + 14, 2)?)
             };
+            let shndx = match (shndx as u32, extended) {
+                (SHN_XINDEX, Some(at)) => r(at + 4 * i, 4)? as u32,
+                (n @ SHN_LORESERVE.., _) => RESERVED | n,
+                (n, _) => n,
+            };
             out.push(ElfSymbol {
                 name: cstr(&self.data, strtab + name).map_err(|e| TargetError::new(format!("{}：{e}", self.name)))?,
                 value,
@@ -454,7 +466,7 @@ impl ElfFile {
                 bind: (info >> 4) as u8,
                 kind: (info & 0xF) as u8,
                 other: other as u8,
-                shndx: shndx as u16,
+                shndx,
             });
         }
         Ok(out)
