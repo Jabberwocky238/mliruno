@@ -106,7 +106,7 @@ fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
         for o in copies {
             // 源可能是刚换过的拷贝的结果（换了编号），到这里再读
             let Some(a) = ssa.op(o).get::<aarch64::AddImm>() else { continue };
-            ssa.op_mut(o).rewrite(&aarch64::OrrShift { rn: zero, rm: a.rn, rd: a.rd, shift: 0, amount: 0 }, None).expect("拷贝的结果类型不变");
+            ssa.op_mut(o).rewrite(&aarch64::OrrShift { rn: zero, rm: a.rn, rd: a.rd, shift: 0, amount: 0, ..Default::default() }, None).expect("拷贝的结果类型不变");
         }
     }
 }

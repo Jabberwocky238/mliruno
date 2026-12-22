@@ -473,3 +473,8 @@ pub(super) fn cond_name(c: u8) -> &'static str {
 pub(super) fn read_nzcv<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId) -> ValueId {
     read(ssa, super::reg::NZCV_UNIT, super::reg::Nzcv.into())
 }
+
+/// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
+pub(super) fn unnamed<T>(_: &T, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+    Vec::new()
+}

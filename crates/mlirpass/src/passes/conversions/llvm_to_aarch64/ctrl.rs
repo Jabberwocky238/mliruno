@@ -231,7 +231,7 @@ fn call_args<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], cl
                     Some(sp) => sp,
                     None => {
                         let sp_in = e.sp();
-                        let sp = e.v(&aarch64::AddImm { rn: sp_in, rd: Gpr::x(R31), imm: Lo12::Imm(0), lsl12: false });
+                        let sp = e.v(&aarch64::AddImm { rn: sp_in, rd: Gpr::x(R31), imm: Lo12::Imm(0), lsl12: false, ..Default::default() });
                         cur_sp = Some(sp);
                         sp
                     }
@@ -272,7 +272,7 @@ fn call_results(e: &mut Emit<'_, '_, '_>, call: OpId, rets: &[Class]) -> Vec<Val
 fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: bool) -> ValueId {
     match (cs, zext, sext) {
         ([Class::X(w @ 2..32)], true, _) => e.and_imm(x, (1u64 << w) - 1),
-        ([Class::X(w @ 2..32)], _, true) => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8 }),
+        ([Class::X(w @ 2..32)], _, true) => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8, ..Default::default() }),
         _ => x,
     }
 }

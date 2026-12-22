@@ -684,3 +684,22 @@ fn bitmanip_zicond() {
     ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
 }
+
+/// 条件跳转的条件：保留的 2 / 3 由 verify 报错，合法的通过
+#[test]
+fn branch_condition_checked() {
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new(&ctx);
+    in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, "bne a0, a1, .L\nnop\n.L:\nret\n").unwrap();
+    });
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    assert!(ir.contains("[cond = 1]"), "{ir}");
+    let verify = |ir: &str| {
+        let s = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        ds.verify(&ctx, &s, s.block(s.top()).first_op().unwrap()).is_ok()
+    };
+    assert!(verify(&ir) && verify(&ir.replace("[cond = 1]", "[cond = 7]")));
+    assert!(!verify(&ir.replace("[cond = 1]", "[cond = 2]")) && !verify(&ir.replace("[cond = 1]", "[cond = 8]")));
+}

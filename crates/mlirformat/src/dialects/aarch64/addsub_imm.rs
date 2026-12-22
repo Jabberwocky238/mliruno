@@ -14,16 +14,15 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, Type, ValueId};
 
 use super::branch::ADD_LO12;
-use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, name, phys};
-use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use super::symbol::{Lo12, Symbol};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use super::common::{asm_gpr, asm_lsl12, gpr_read, name, phys};
+use super::reg::{Gpr, NZCV_UNIT, R31};
+use super::symbol::Lo12;
+use crate::{Constraint, VerifyMsg, AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +49,40 @@ pub(super) struct Fields {
 
 const MASK: u32 = 0x7F80_0000;
 
+/// `add` 的立即数在 0..=4095，或是不移位的 `:lo12:` 符号
+pub(super) struct AddImmRange;
+
+impl AddImmRange {
+    fn ok(imm: &Lo12, lsl12: bool) -> Result<(), &'static str> {
+        match imm {
+            Lo12::Imm(v) if !(0..=0xFFF).contains(v) => Err("imm 超出 0..=4095"),
+            Lo12::Symbol(_) if lsl12 => Err(":lo12: 符号不能再移位"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Constraint<(&Lo12, &bool)> for AddImmRange {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (imm, lsl12): (&Lo12, &bool)) -> Result<(), VerifyMsg> {
+        Self::ok(imm, *lsl12).map_err(|e| String::from(e).into())
+    }
+}
+
+/// 立即数在 0..=4095
+pub(super) struct Imm12Range;
+
+impl Imm12Range {
+    fn ok(imm12: u16) -> Result<(), &'static str> {
+        if imm12 > 0xFFF { Err("imm 超出 0..=4095") } else { Ok(()) }
+    }
+}
+
+impl Constraint<(&u16,)> for Imm12Range {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (imm12,): (&u16,)) -> Result<(), VerifyMsg> {
+        Self::ok(*imm12).map_err(|e| String::from(e).into())
+    }
+}
+
 impl Form {
     /// 固定位
     const fn bits(&self) -> u32 {
@@ -72,91 +105,11 @@ impl Form {
 
     /// 编码进 imm12 的数（符号为 0）；不合法时报错
     fn imm12(&self, f: &Fields) -> Result<u32, &'static str> {
-        match &f.imm {
-            &Lo12::Imm(v) if (0..=0xFFF).contains(&v) => Ok(v as u32),
-            Lo12::Imm(_) => Err("imm 超出 0..=4095"),
-            Lo12::Symbol(_) if !self.lo12() => Err("只有 add 能写 :lo12: 符号"),
-            Lo12::Symbol(_) if f.lsl12 => Err(":lo12: 符号不能再移位"),
-            Lo12::Symbol(_) => Ok(0),
+        if matches!(f.imm, Lo12::Symbol(_)) && !self.lo12() {
+            return Err("只有 add 能写 :lo12: 符号");
         }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut attrs = match &f.imm {
-            &Lo12::Imm(v) => vec![NamedAttr::int("imm", v)],
-            Lo12::Symbol(s) => s.attrs(),
-        };
-        if f.lsl12 {
-            attrs.push(flag("lsl12"));
-        }
-        let mut results: Vec<Type<'a>> = vec![f.rd.into()];
-        if self.flags {
-            results.push(Nzcv.into());
-        }
-        OperationState::default().with_attrs(itn, attrs).operand(f.rn).results_ty((results).into_iter().map(|t| itn.legacy_ty(&t)))
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let (&[rn], types) = (op.operands(), op.result_types()) else { return Err(()) };
-        let rd = match (types, self.flags) {
-            ([rd], false) => Gpr::try_from(itn.legacy_type(*rd))?,
-            ([rd, nzcv], true) => {
-                Nzcv::try_from(itn.legacy_type(*nzcv))?;
-                Gpr::try_from(itn.legacy_type(*rd))?
-            }
-            _ => return Err(()),
-        };
-        let imm = match Symbol::from_attrs(op, itn)? {
-            Some(s) => Lo12::Symbol(s),
-            None => Lo12::Imm(op.int_attr(itn, "imm").ok_or(())?),
-        };
-        let f = Fields { rn, rd, imm, lsl12: flag_attr(op, itn, "lsl12")? };
-        self.imm12(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let rn = p.value(ssa)?;
-        p.expect(",")?;
-        let imm = if p.at(b'@') { Lo12::Symbol(Symbol::ir_parse(p)?) } else { Lo12::Imm(p.number()?) };
-        let lsl12 = if p.eat(",") {
-            if !p.eat_kw("lsl") || p.number::<u32>()? != 12 {
-                return p.err("移位只能是 lsl 12");
-            }
-            true
-        } else {
-            false
-        };
-        p.expect(":")?;
-        let rn_ty = p.ty()?;
-        if Gpr::try_from(&rn_ty).is_err() {
-            return p.err("rn 必须是 !aarch64.x / !aarch64.w");
-        }
-        p.typed(ssa, rn, rn_ty);
-        p.expect("->")?;
-        let Ok(rd) = Gpr::try_from(&p.ty()?) else { return p.err("rd 必须是 !aarch64.x / !aarch64.w") };
-        if self.flags {
-            p.expect(",")?;
-            if Nzcv::try_from(&p.ty()?).is_err() {
-                return p.err("第二个结果必须是 !aarch64.nzcv");
-            }
-        }
-        let f = Fields { rn, rd, imm, lsl12 };
-        self.imm12(&f).or_else(|e| p.err(e))?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let shift = if f.lsl12 { ", lsl 12" } else { "" };
-        let nzcv = if self.flags { format!(", {}", Type::from(Nzcv)) } else { String::new() };
-        let imm = match &f.imm {
-            Lo12::Imm(v) => format!("{v}"),
-            Lo12::Symbol(s) => s.ir(),
-        };
-        format!(" {}, {imm}{shift} : {} -> {}{nzcv}", p.value(f.rn), ssa.value(f.rn).ty(), Type::from(f.rd))
+        AddImmRange::ok(&f.imm, f.lsl12)?;
+        Ok(f.imm.imm().unwrap_or(0) as u32)
     }
 
     /// 读入后登记寄存器：读 Rn，写 Rd（与标志）

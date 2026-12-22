@@ -15,14 +15,13 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
+use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{Constraint, VerifyMsg, AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +56,26 @@ fn asm_num(p: &mut AsmCursor<'_>, lo: i64, hi: i64) -> Result<u32, ParseError> {
     Ok(v as u32)
 }
 
+/// `immr` / `imms` 小于位宽
+pub(super) struct FieldRange;
+
+impl FieldRange {
+    fn ok(immr: u8, imms: u8, rd: Gpr) -> Result<(), &'static str> {
+        let w = bits(rd.wide);
+        if u32::from(immr) >= w || u32::from(imms) >= w {
+            Err("immr / imms 超出位宽")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Constraint<(&u8, &u8, &Gpr)> for FieldRange {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (immr, imms, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
+        Self::ok(*immr, *imms, *rd).map_err(|e| String::from(e).into())
+    }
+}
+
 impl Form {
     const fn bits(&self) -> u32 {
         0x1300_0000 | self.opc << 29
@@ -71,66 +90,7 @@ impl Form {
     }
 
     fn check(&self, f: &Fields) -> Result<(), &'static str> {
-        let w = bits(f.rd.wide);
-        if u32::from(f.immr) >= w || u32::from(f.imms) >= w {
-            Err("immr / imms 超出位宽")
-        } else {
-            Ok(())
-        }
-    }
-
-    fn operands(&self, f: &Fields) -> Vec<ValueId> {
-        if self.keeps() { vec![f.rd_in, f.rn] } else { vec![f.rn] }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut st = OperationState::default().with_attrs(itn, vec![NamedAttr::int("immr", f.immr.into()), NamedAttr::int("imms", f.imms.into())]);
-        for v in self.operands(f) {
-            st = st.operand(v);
-        }
-        st.result_ty(itn.legacy_ty(&Type::from(f.rd)))
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let (rd_in, rn) = match (op.operands(), self.keeps()) {
-            (&[old, rn], true) => (old, rn),
-            (&[rn], false) => (ValueId::default(), rn),
-            _ => return Err(()),
-        };
-        let rd = gpr_result(op.result_types(), false, itn)?;
-        let num = |k| op.int_attr(itn, k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
-        let f = Fields {
-            rd_in,
-            rn,
-            rd,
-            immr: num("immr")?,
-            imms: num("imms")?,
-        };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1 + self.keeps() as usize, &["immr", "imms"])?;
-        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
-            return p.err("结果必须是 !aarch64.x / !aarch64.w");
-        };
-        let (Ok(immr), Ok(imms)) = (u8::try_from(attrs[0]), u8::try_from(attrs[1])) else {
-            return p.err("immr / imms 超出位宽");
-        };
-        let (rd_in, rn) = if self.keeps() { (operands[0], operands[1]) } else { (ValueId::default(), operands[0]) };
-        let f = Fields { rd_in, rn, rd, immr, imms };
-        if let Err(e) = self.check(&f) {
-            return p.err(e);
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &self.operands(f), &[("immr", f.immr.into()), ("imms", f.imms.into())], &[Type::from(f.rd)])
+        FieldRange::ok(f.immr, f.imms, f.rd)
     }
 
     /// 读入后登记寄存器：读 Rd 旧值（BFM）与 Rn，写 Rd

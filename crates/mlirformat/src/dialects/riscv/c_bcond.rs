@@ -7,14 +7,14 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, ValueId};
 
-use super::jump::{Fields, Form, Kind};
+use super::jump::{Fields, Form, Kind, ZeroCond};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 压缩的条件跳转
 #[mlir::op(
     "riscv.c_bcond",
     format = "$rs1 ` ` `[` `cond` `=` $cond `]` $dest (`(` $dest_args^ `)`)? `,` $fall (`(` $fall_args^ `)`)? attr-dict `:` type($rs1) (`,` type($dest_args)^)? (`,` type($fall_args)^)? `->` `(` `)`",
-    traits(IsTerminator)
+    traits(IsTerminator, ZeroCond(cond))
 )]
 #[derive(PartialEq)]
 pub struct CBcond {

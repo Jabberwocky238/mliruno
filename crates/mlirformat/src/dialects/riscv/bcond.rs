@@ -7,14 +7,14 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, ValueId};
 
-use super::jump::{Fields, Form, BCOND_MNEMONICS, Kind};
+use super::jump::{Fields, Form, BCOND_MNEMONICS, Kind, BranchCond};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 条件跳转
 #[mlir::op(
     "riscv.bcond",
     format = "$rs1 `,` $rs2 ` ` `[` `cond` `=` $cond `]` $dest (`(` $dest_args^ `)`)? `,` $fall (`(` $fall_args^ `)`)? attr-dict `:` type($rs1) `,` type($rs2) (`,` type($dest_args)^)? (`,` type($fall_args)^)? `->` `(` `)`",
-    traits(IsTerminator)
+    traits(IsTerminator, BranchCond(cond))
 )]
 #[derive(PartialEq)]
 pub struct Bcond {

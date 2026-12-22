@@ -15,14 +15,13 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
-use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::common::{asm_gpr, gpr_read, name, phys};
+use super::reg::{Gpr, NZCV_UNIT, R31};
+use crate::{Constraint, VerifyMsg, AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +58,21 @@ const fn lsl_option(wide: bool) -> u8 {
     if wide { 3 } else { 2 }
 }
 
+/// 扩展方式与移位量在范围内
+pub(super) struct ExtRange;
+
+impl ExtRange {
+    fn ok(option: u8, amount: u8) -> Result<(), &'static str> {
+        if option > 7 || amount > 4 { Err("option / 移位量超出范围") } else { Ok(()) }
+    }
+}
+
+impl Constraint<(&u8, &u8)> for ExtRange {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (option, amount): (&u8, &u8)) -> Result<(), VerifyMsg> {
+        Self::ok(*option, *amount).map_err(|e| String::from(e).into())
+    }
+}
+
 impl Form {
     const fn bits(&self) -> u32 {
         0x0B20_0000 | (self.sub as u32) << 30 | (self.flags as u32) << 29
@@ -74,69 +88,13 @@ impl Form {
     }
 
     fn check(&self, f: &Fields) -> Result<(), &'static str> {
-        if f.option > 7 || f.amount > 4 { Err("option / 移位量超出范围") } else { Ok(()) }
-    }
-
-    fn results<'a>(&self, rd: Gpr) -> Vec<Type<'a>> {
-        let mut r: Vec<Type<'a>> = vec![rd.into()];
-        if self.flags {
-            r.push(Nzcv.into());
-        }
-        r
+        ExtRange::ok(f.option, f.amount)
     }
 
     /// 操作数寄存器：Rn 按 Rd 的位宽读，Rm 的位宽由 option 定
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok((gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, rm_wide(f.rd.wide, f.option), self.op)?))
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().with_attrs(itn, vec![NamedAttr::int("option", f.option.into()), NamedAttr::int("amount", f.amount.into())])
-        .operand(f.rn)
-        .operand(f.rm)
-        .results_ty((self.results(f.rd)).into_iter().map(|t| itn.legacy_ty(&t)))
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn, rm] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), self.flags, itn)?;
-        let num = |k| op.int_attr(itn, k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
-        let f = Fields {
-            rn,
-            rm,
-            rd,
-            option: num("option")?,
-            amount: num("amount")?,
-        };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 2, &["option", "amount"])?;
-        let Ok(rd) = gpr_result(&results, self.flags, ssa.interners()) else { return p.err("结果类型不对") };
-        let (Ok(option), Ok(amount)) = (u8::try_from(attrs[0]), u8::try_from(attrs[1])) else {
-            return p.err("option / amount 超出范围");
-        };
-        let f = Fields {
-            rn: operands[0],
-            rm: operands[1],
-            rd,
-            option,
-            amount,
-        };
-        if let Err(e) = self.check(&f) {
-            return p.err(e);
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn, f.rm], &[("option", f.option.into()), ("amount", f.amount.into())], &self.results(f.rd))
     }
 
     /// 读入后登记寄存器：读 Rn、Rm，写 Rd（与标志）

@@ -13,14 +13,13 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
+use super::common::{asm_gpr, asm_imm_width, gpr_read, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{Constraint, VerifyMsg, AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +43,21 @@ const MASK: u32 = 0x7F80_0000;
 const MOVN: u32 = 0;
 const MOVZ: u32 = 2;
 const MOVK: u32 = 3;
+
+/// `hw` 选的 16 位段在位宽内
+pub(super) struct HwRange;
+
+impl HwRange {
+    fn ok(hw: u8, rd: Gpr) -> Result<(), &'static str> {
+        if hw > 3 || (!rd.wide && hw > 1) { Err("hw 超出位宽") } else { Ok(()) }
+    }
+}
+
+impl Constraint<(&u8, &Gpr)> for HwRange {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (hw, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
+        Self::ok(*hw, *rd).map_err(|e| String::from(e).into())
+    }
+}
 
 impl Form {
     const fn bits(&self) -> u32 {
@@ -74,58 +88,7 @@ impl Form {
     }
 
     fn check(&self, f: &Fields) -> Result<(), &'static str> {
-        if f.hw > 3 || (!f.rd.wide && f.hw > 1) { Err("hw 超出位宽") } else { Ok(()) }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let st = OperationState::default().with_attrs(itn, vec![NamedAttr::int("imm16", f.imm16.into()), NamedAttr::int("hw", f.hw.into())]);
-        let st = if self.keeps() { st.operand(f.rd_in) } else { st };
-        st.result_ty(itn.legacy_ty(&Type::from(f.rd)))
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let rd_in = match (op.operands(), self.keeps()) {
-            (&[v], true) => v,
-            (&[], false) => ValueId::default(),
-            _ => return Err(()),
-        };
-        let rd = gpr_result(op.result_types(), false, itn)?;
-        let f = Fields {
-            rd_in,
-            rd,
-            imm16: u16::try_from(op.int_attr(itn, "imm16").ok_or(())?).map_err(|_| ())?,
-            hw: u8::try_from(op.int_attr(itn, "hw").ok_or(())?).map_err(|_| ())?,
-        };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands: vs, attrs, results } = ir_parse(ssa, p, self.keeps() as usize, &["imm16", "hw"])?;
-        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
-            return p.err("结果必须是 !aarch64.x / !aarch64.w");
-        };
-        let (Ok(imm16), Ok(hw)) = (u16::try_from(attrs[0]), u8::try_from(attrs[1])) else {
-            return p.err("imm16 / hw 超出范围");
-        };
-        let f = Fields {
-            rd_in: vs.first().copied().unwrap_or_default(),
-            rd,
-            imm16,
-            hw,
-        };
-        if let Err(e) = self.check(&f) {
-            return p.err(e);
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let operands: &[ValueId] = if self.keeps() { core::slice::from_ref(&f.rd_in) } else { &[] };
-        ir_print(ssa, p, operands, &[("imm16", f.imm16.into()), ("hw", f.hw.into())], &[Type::from(f.rd)])
+        HwRange::ok(f.hw, f.rd)
     }
 
     /// 读入后登记寄存器

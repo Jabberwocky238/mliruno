@@ -4,21 +4,33 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::addsub_shift::{Fields, Form};
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::addsub_shift::{Fields, Form, ShiftRange};
+use super::reg::{Gpr, Nzcv};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// SUBS (shifted register)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.subs_shift",
+    format = "$rn `,` $rm ` ` `[` `shift` `=` $shift `,` `amount` `=` $amount `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd) `,` type($nzcv)",
+    traits(NoMemoryEffect, ShiftRange(shift, amount, rd)),
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct SubsShift {
     /// 操作数 Rn（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 操作数 Rm（编号 31 为零寄存器），先移位
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
+    /// 条件标志结果
+    #[dtype]
+    pub nzcv: Nzcv,
     /// 移位种类：0 lsl，1 lsr，2 asr
     pub shift: u8,
     /// 移位量
@@ -40,6 +52,7 @@ impl From<Fields> for SubsShift {
             rd: f.rd,
             shift: f.shift,
             amount: f.amount,
+            ..Self::default()
         }
     }
 }
@@ -53,32 +66,6 @@ impl SubsShift {
             shift: self.shift,
             amount: self.amount,
         }
-    }
-}
-
-impl<'a> Op<'a> for SubsShift {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "subs_shift";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for SubsShift {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for SubsShift {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -127,7 +114,3 @@ mod tests {
         rejects_asm::<SubsShift>(&["cmp sp, x1", "subs x0, x1, x2, ror #3"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for SubsShift {}
-impl crate::MemAccess for SubsShift {}

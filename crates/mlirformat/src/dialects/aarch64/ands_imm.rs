@@ -4,19 +4,30 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::logical_imm::{Fields, Form};
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::logical_imm::{Fields, Form, BitMask};
+use super::reg::{Gpr, Nzcv};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// ANDS (immediate)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.ands_imm",
+    format = "$rn ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rn) `->` type($rd) `,` type($nzcv)",
+    traits(NoMemoryEffect, BitMask(imm, rd)),
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct AndsImm {
     /// 操作数 Rn（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
+    /// 条件标志结果
+    #[dtype]
+    pub nzcv: Nzcv,
     /// 位掩码立即数（截到位宽）
     pub imm: u64,
 }
@@ -29,7 +40,7 @@ const FORM: Form = Form {
 
 impl From<Fields> for AndsImm {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, imm: f.imm }
+        Self { rn: f.rn, rd: f.rd, imm: f.imm, ..Self::default() }
     }
 }
 
@@ -40,32 +51,6 @@ impl AndsImm {
             rd: self.rd,
             imm: self.imm,
         }
-    }
-}
-
-impl<'a> Op<'a> for AndsImm {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "ands_imm";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for AndsImm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for AndsImm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -119,7 +104,3 @@ mod tests {
         rejects_asm::<AndsImm>(&["ands sp, x1, #1", "tst x0, #0", "ands x0, x1, #0x1234"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for AndsImm {}
-impl crate::MemAccess for AndsImm {}

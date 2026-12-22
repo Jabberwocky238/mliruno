@@ -551,3 +551,63 @@ fn implicit_operands() {
     let bad = ir.replace("!aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>", "!aarch64.x<30>, !aarch64.x, !aarch64.d<0>");
     assert!(ds.parse(&ctx, &bad, &crate::test_exec()).is_err());
 }
+
+/// 算术、逻辑、位段、宽立即数、取反字节、拼接的 IR 文字：打印成约定的写法，读回后打印、编码都不变；
+/// 跨字段的限制（移位量小于位宽、位掩码可编码 ……）由 verify 查，改坏一处就报错
+#[test]
+fn alu_ir_text() {
+    let src = "add x0, x1, #5\nadd x0, x1, #1, lsl #12\nadds x2, x1, #7\nsub w3, w4, #9\nsubs x5, x6, x7, lsl #3\nadd x0, x1, w2, uxtw #2\n\
+               and x8, x1, #0xff\nands x9, x8, #0xf0\nbic x10, x1, x0, asr #4\nubfx x3, x10, #4, #8\nbfi x3, x10, #4, #8\n\
+               movz x4, #0x12, lsl #16\nmovk x4, #0x34\nrev x5, x4\nextr x6, x5, x4, #7\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new(&ctx);
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
+    });
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    // 值编号不入比对
+    let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) }).collect();
+    for want in [
+        "aarch64.add_imm , 5 : !aarch64.x<1> -> !aarch64.x<0>\n",
+        "aarch64.add_imm , 1, lsl 12 : !aarch64.x<1> -> !aarch64.x<0>\n",
+        "aarch64.adds_imm , 7 : !aarch64.x<1> -> !aarch64.x<2>, !aarch64.nzcv\n",
+        "aarch64.sub_imm , 9 : !aarch64.w<4> -> !aarch64.w<3>\n",
+        "aarch64.subs_shift ,  [shift = 0, amount = 3] : !aarch64.x<6>, !aarch64.x<7> -> !aarch64.x<5>, !aarch64.nzcv\n",
+        " [option = 2, amount = 2] : ",
+        "aarch64.and_imm  [imm = 255] : !aarch64.x<1> -> !aarch64.x<8>\n",
+        "aarch64.ands_imm  [imm = 240] : !aarch64.x<8> -> !aarch64.x<9>, !aarch64.nzcv\n",
+        "aarch64.bic_shift ,  [shift = 2, amount = 4] : ",
+        "aarch64.ubfm  [immr = 4, imms = 11] : !aarch64.x<10> -> !aarch64.x<3>\n",
+        "aarch64.bfm ,  [immr = 60, imms = 7] : !aarch64.x<3>, !aarch64.x<10> -> !aarch64.x<3>\n",
+        "aarch64.movz [imm16 = 18, hw = 1] : -> !aarch64.x<4>\n",
+        "aarch64.movk  [imm16 = 52, hw = 0] : !aarch64.x<4> -> !aarch64.x<4>\n",
+        "aarch64.rev  : !aarch64.x<4> -> !aarch64.x<5>\n",
+        "aarch64.extr ,  [lsb = 7] : !aarch64.x<5>, !aarch64.x<4> -> !aarch64.x<6>\n",
+    ] {
+        assert!(text.contains(want), "没有 {want}{text}");
+    }
+    let verify = |ir: &str| {
+        let s = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        ds.verify(&ctx, &s, s.block(s.top()).first_op().unwrap()).is_ok()
+    };
+    assert!(verify(&ir));
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), mc_bytes(&ds, &ctx, &ssa, r));
+
+    for (good, bad) in [
+        (", 7 :", ", 4096 :"),
+        (", 1, lsl 12", ", 5000, lsl 12"),
+        ("amount = 3]", "amount = 64]"),
+        ("option = 2, amount = 2]", "option = 2, amount = 5]"),
+        ("[imm = 255]", "[imm = 0]"),
+        ("[shift = 2, amount = 4]", "[shift = 4, amount = 4]"),
+        ("imms = 11]", "imms = 64]"),
+        ("hw = 1]", "hw = 4]"),
+        ("[lsb = 7]", "[lsb = 64]"),
+    ] {
+        assert!(ir.contains(good), "{good}\n{ir}");
+        assert!(!verify(&ir.replace(good, bad)), "改成 {bad} 应当报错");
+    }
+}

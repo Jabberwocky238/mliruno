@@ -22,15 +22,15 @@ impl Emit<'_, '_, '_> {
             Some(k) => {
                 let s = if f.left { w - k } else { k };
                 if w == 64 {
-                    return Some(self.v(&aarch64::Extr { rn: x, rm: y, rd: XV, lsb: s as u8 }));
+                    return Some(self.v(&aarch64::Extr { rn: x, rm: y, rd: XV, lsb: s as u8, ..Default::default() }));
                 }
                 if w == 32 {
                     // 32 位 `extr w`（相同操作数即 `ror w`）：一条，结果零扩展，需要时再补符号扩展
-                    let r = self.v(&aarch64::Extr { rn: x, rm: y, rd: WV, lsb: s as u8 });
+                    let r = self.v(&aarch64::Extr { rn: x, rm: y, rd: WV, lsb: s as u8, ..Default::default() });
                     return Some(if f.loose { r } else { self.sext(r, w) });
                 }
                 let lo = self.shl(y, (64 - w) as u8);
-                let r = self.v(&aarch64::Extr { rn: x, rm: lo, rd: XV, lsb: (64 - w + s) as u8 });
+                let r = self.v(&aarch64::Extr { rn: x, rm: lo, rd: XV, lsb: (64 - w + s) as u8, ..Default::default() });
                 Some(if f.loose { r } else { self.sext(r, w) })
             }
             None if f.same && w == 64 => {

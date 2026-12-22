@@ -4,20 +4,28 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::addsub_ext::{Fields, Form};
+use super::addsub_ext::{Fields, Form, ExtRange};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADD (extended register)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.add_ext",
+    format = "$rn `,` $rm ` ` `[` `option` `=` $option `,` `amount` `=` $amount `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
+    traits(NoMemoryEffect, ExtRange(option, amount))
+)]
+#[derive(PartialEq)]
 pub struct AddExt {
     /// 操作数 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 操作数 Rm（编号 31 为零寄存器），先扩展再左移；位宽由 `option` 定
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 扩展方式：0..=7 依次 uxtb/uxth/uxtw/uxtx/sxtb/sxth/sxtw/sxtx
     pub option: u8,
@@ -40,6 +48,7 @@ impl From<Fields> for AddExt {
             rd: f.rd,
             option: f.option,
             amount: f.amount,
+            ..Self::default()
         }
     }
 }
@@ -53,32 +62,6 @@ impl AddExt {
             option: self.option,
             amount: self.amount,
         }
-    }
-}
-
-impl<'a> Op<'a> for AddExt {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "add_ext";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for AddExt {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for AddExt {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -147,7 +130,3 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for AddExt {}
-impl crate::MemAccess for AddExt {}

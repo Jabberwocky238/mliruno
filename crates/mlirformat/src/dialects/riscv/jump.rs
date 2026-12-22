@@ -22,13 +22,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, ValueId};
+use mlircontext::{Context, OpId, BlockId, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
 use super::reg::Gpr;
 use super::rvc::{self, L_B, L_J};
-use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+use crate::{Constraint, VerifyMsg, AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +90,24 @@ fn parse_mnemonic(m: &str) -> Option<(u8, bool, Option<bool>)> {
 
 fn valid_cond(c: i64) -> Option<u8> {
     u8::try_from(c).ok().filter(|c| *c < 8 && CONDS[usize::from(*c)].is_some())
+}
+
+/// `bcond` 的条件：funct3 里不保留的那几个
+pub(super) struct BranchCond;
+
+impl Constraint<(&u8,)> for BranchCond {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+        if valid_cond((*cond).into()).is_some() { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
+    }
+}
+
+/// `c_bcond` 的条件：只有 eq / ne
+pub(super) struct ZeroCond;
+
+impl Constraint<(&u8,)> for ZeroCond {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+        if *cond < 2 { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
+    }
 }
 
 impl Form {

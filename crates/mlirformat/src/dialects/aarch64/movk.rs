@@ -4,18 +4,25 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::movewide::{Fields, Form};
+use super::movewide::{Fields, Form, HwRange};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// MOVK
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.movk",
+    format = "$rd_in ` ` `[` `imm16` `=` $imm16 `,` `hw` `=` $hw `]` attr-dict `:` type($rd_in) `->` type($rd)",
+    traits(NoMemoryEffect, HwRange(hw, rd))
+)]
+#[derive(PartialEq)]
 pub struct Movk {
     /// Rd 的旧值（寄存器与 `rd` 相同）
+    #[dtype(reg = Gpr)]
     pub rd_in: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 写入的 16 位立即数
     pub imm16: u16,
@@ -36,6 +43,7 @@ impl From<Fields> for Movk {
             rd: f.rd,
             imm16: f.imm16,
             hw: f.hw,
+            ..Self::default()
         }
     }
 }
@@ -48,32 +56,6 @@ impl Movk {
             imm16: self.imm16,
             hw: self.hw,
         }
-    }
-}
-
-impl<'a> Op<'a> for Movk {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "movk";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Movk {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Movk {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -122,7 +104,3 @@ mod tests {
         rejects_asm::<Movk>(&["mov x0, #1", "movk x0, #1, lsl #8", "movk w0, #1, lsl #32", "movz x0, #1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Movk {}
-impl crate::MemAccess for Movk {}

@@ -14,11 +14,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
+use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -58,35 +58,6 @@ impl Form {
 
     fn check(&self, rd: Gpr) -> Result<u32, &'static str> {
         self.opcode(rd.wide).ok_or("没有该位宽的形式")
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().operand(f.rn).result_ty(itn.legacy_ty(&Type::from(f.rd)))
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), false, itn)?;
-        self.check(rd).map_err(|_| ())?;
-        Ok(Fields { rn, rd })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, results, .. } = ir_parse(ssa, p, 1, &[])?;
-        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
-            return p.err("结果必须是 !aarch64.x / !aarch64.w");
-        };
-        if let Err(e) = self.check(rd) {
-            return p.err(e);
-        }
-        Ok(Fields { rn: operands[0], rd })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn], &[], &[Type::from(f.rd)])
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {

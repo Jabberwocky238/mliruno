@@ -110,11 +110,11 @@ fn imm_at(rn: ValueId, offset: &Lo12, sp: ValueId) -> Option<i64> {
 fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rd: u8) -> ValueId {
     let u = v as u64;
     let rd = Gpr::x(rd);
-    let mut r = cx.val(c, &aarch64::Movz { rd, imm16: u as u16, hw: 0 });
+    let mut r = cx.val(c, &aarch64::Movz { rd, imm16: u as u16, hw: 0, ..Default::default() });
     for hw in 1..4u8 {
         let h = (u >> (16 * hw)) as u16;
         if h != 0 {
-            r = cx.val(c, &aarch64::Movk { rd_in: r, rd, imm16: h, hw });
+            r = cx.val(c, &aarch64::Movk { rd_in: r, rd, imm16: h, hw, ..Default::default() });
         }
     }
     r
@@ -1202,7 +1202,7 @@ impl Isa for Aarch64 {
             }
             if apply {
                 if v >= 0 {
-                    let a = aarch64::AddImm { rn: to, rd: sb.rd, imm: Lo12::Imm(v), lsl12: false };
+                    let a = aarch64::AddImm { rn: to, rd: sb.rd, imm: Lo12::Imm(v), lsl12: false, ..Default::default() };
                     let mut c = Cursor { at: mlirformat::At::Before(op) };
                     let new = cx.val(&mut c, &a);
                     let old = cx.ssa.op(op).result(0);
@@ -1479,7 +1479,7 @@ impl Isa for Aarch64 {
             return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
         }
         let wide = Gpr::try_from(t).map_or(true, |g| g.wide);
-        cx.val(c, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false })
+        cx.val(c, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false, ..Default::default() })
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
@@ -1586,9 +1586,9 @@ impl Isa for Aarch64 {
             return None;
         }
         Some(if n >= 0 {
-            cx.val(c, &aarch64::AddImm { rn: to, rd, imm: Lo12::Imm(n), lsl12: false })
+            cx.val(c, &aarch64::AddImm { rn: to, rd, imm: Lo12::Imm(n), lsl12: false, ..Default::default() })
         } else {
-            cx.val(c, &aarch64::SubImm { rn: to, rd, imm12: n.unsigned_abs() as u16, lsl12: false })
+            cx.val(c, &aarch64::SubImm { rn: to, rd, imm12: n.unsigned_abs() as u16, lsl12: false, ..Default::default() })
         })
     }
 
@@ -1628,29 +1628,29 @@ impl Isa for Aarch64 {
         let m = v.unsigned_abs();
         if m < 4096 {
             return if v >= 0 {
-                cx.val(c, &aarch64::AddImm { rn: base, rd: rd_g, imm: Lo12::Imm(v), lsl12: false })
+                cx.val(c, &aarch64::AddImm { rn: base, rd: rd_g, imm: Lo12::Imm(v), lsl12: false, ..Default::default() })
             } else {
-                cx.val(c, &aarch64::SubImm { rn: base, rd: rd_g, imm12: m as u16, lsl12: false })
+                cx.val(c, &aarch64::SubImm { rn: base, rd: rd_g, imm12: m as u16, lsl12: false, ..Default::default() })
             };
         }
         if m < 1 << 24 {
             let (hi, lo) = ((m >> 12) as u16, (m & 0xFFF) as u16);
             let mut r = base;
             if v >= 0 {
-                r = cx.val(c, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(hi)), lsl12: true });
+                r = cx.val(c, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(hi)), lsl12: true, ..Default::default() });
                 if lo != 0 {
-                    r = cx.val(c, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(lo)), lsl12: false });
+                    r = cx.val(c, &aarch64::AddImm { rn: r, rd: rd_g, imm: Lo12::Imm(i64::from(lo)), lsl12: false, ..Default::default() });
                 }
             } else {
-                r = cx.val(c, &aarch64::SubImm { rn: r, rd: rd_g, imm12: hi, lsl12: true });
+                r = cx.val(c, &aarch64::SubImm { rn: r, rd: rd_g, imm12: hi, lsl12: true, ..Default::default() });
                 if lo != 0 {
-                    r = cx.val(c, &aarch64::SubImm { rn: r, rd: rd_g, imm12: lo, lsl12: false });
+                    r = cx.val(c, &aarch64::SubImm { rn: r, rd: rd_g, imm12: lo, lsl12: false, ..Default::default() });
                 }
             }
             return r;
         }
         let k = li(cx, c, v, ADDR);
-        cx.val(c, &aarch64::AddExt { rn: base, rm: k, rd: rd_g, option: 3, amount: 0 })
+        cx.val(c, &aarch64::AddExt { rn: base, rm: k, rd: rd_g, option: 3, amount: 0, ..Default::default() })
     }
 
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
