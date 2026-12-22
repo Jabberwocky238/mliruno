@@ -325,7 +325,7 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         for (i, s) in obj.sections.iter().enumerate() {
             let (kind, flags) = match s.kind {
                 SectionKind::Text => (SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR),
-                SectionKind::Data => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE),
+                SectionKind::Data | SectionKind::RelRo => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE),
                 SectionKind::ReadOnly => (SHT_PROGBITS, SHF_ALLOC),
                 SectionKind::Bss => (SHT_NOBITS, SHF_ALLOC | SHF_WRITE),
                 SectionKind::Tdata => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS),

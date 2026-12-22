@@ -53,7 +53,7 @@ use rustc_middle::mono::{CodegenUnit, MonoItemPartitions};
 use rustc_middle::ty::TyCtxt;
 use rustc_session::{CodegenBackendInit, EarlySession, Session};
 use rustc_span::Symbol;
-use rustc_target::spec::Arch;
+use rustc_target::spec::{Arch, RelocModel};
 use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
 
@@ -82,14 +82,14 @@ struct Job<'s> {
 impl Job<'_> {
     /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
     /// `machine`：目标机器与它的方言（整个后端建一次）；只出 `.ll` 时为 `None`
-    fn run(&mut self, machine: Option<(&target::Machine, &Dialects)>, exec: &ThreadMulti, own_sections: bool, optimize: bool) -> Result<(), String> {
+    fn run(&mut self, machine: Option<(&target::Machine, &Dialects)>, exec: &ThreadMulti, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
             let printed = m.print(exec);
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
         if let (Some((machine, dialects)), Some(path)) = (machine, &self.obj) {
-            machine.object(dialects, m, path, exec, own_sections, optimize)?;
+            machine.object(dialects, m, path, exec, own_sections, pic, optimize)?;
         }
         Ok(())
     }
@@ -159,6 +159,8 @@ impl CodegenBackend for MlirunoBackend {
         let dialects = machine.as_ref().map(target::Machine::dialects);
         // 每个函数、每个全局量各自成节（同 rustc 的 `function_sections`：-Zfunction-sections，缺省按目标）
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
+        // 位置无关（同 rustc 的 `-Crelocation-model`，缺省按目标）：带地址的只读数据放 `.data.rel.ro`
+        let pic = !matches!(tcx.sess.relocation_model(), RelocModel::Static);
         // `-Copt-level=0` 走短流水线（见 target::Machine::passes_debug）；1 / 2 / 3 / s / z 都是整条流水线
         let optimize = tcx.sess.opts.optimize != rustc_session::config::OptLevel::No;
         // 整个后端共用的线程池：缺省按 CPU 数；`MLIRUNO_THREADS=n` 指定线程数（对比单 / 多线程的产物与编译时间用）
@@ -218,7 +220,7 @@ impl CodegenBackend for MlirunoBackend {
                             // SAFETY: p 由 `put` 的 Box::into_raw 得来；swap 换成空指针，只有这一个线程拿到它
                             let job = *unsafe { Box::from_raw(p) };
                             if let Some(mut job) = job {
-                                let result = job.run(machine, exec, own_sections, optimize);
+                                let result = job.run(machine, exec, own_sections, pic, optimize);
                                 out.push((job, result));
                             }
                         }

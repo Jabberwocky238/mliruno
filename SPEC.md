@@ -622,6 +622,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
     定义全局数据的 op 经行为 `GlobalData`（按具体 op 实现的 Rust trait，注册表 `DataTable` 归 `ObjectBuilder` 保存，外部可再登记，`Global::new` 等构造方法供外部 crate 用）
     给出 `Global`：名字、绑定、初值（外部声明 / 全零 / 字节 + 其中的地址）、对齐、只读、可选节名。
     只读进 `.rodata`，可写全零进 `.bss`，其余进 `.data`（与 LLVM 一致：常量不进 `.bss`）；数据里的地址成为 `abs64` / `abs32` 重定位。
+    位置无关时（`ObjectBuilder::position_independent`，rustc 后端按 `-Crelocation-model` 开）只读数据里有地址的进 `.data.rel.ro`，静态时仍在 `.rodata`（同 LLVM）。
     已实现 `memref.global`（`dense<..>` 的整数 / index / f16 / bf16 / f32 / f64，十六进制块，splat；对齐缺省为元素大小，超过 16 字节提到 16）
     与 `llvm.mlir.global`（`dense` 初值，或 initializer 里的 constant / addressof / insertvalue 拼成字节与地址重定位）。
     模块里其他 op 报错。
