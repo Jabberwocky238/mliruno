@@ -10,7 +10,7 @@ use mlircontext::ValueId;
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, Round};
 use mlirformat::dialects::llvm::FCmpPredicate;
 
-use crate::behaviors::{FBin, FCond, FISel, FpWidth, ISel as _};
+use crate::behaviors::{FBin, FCond, FISel, FRound, FpWidth, ISel as _};
 use super::emit::{Emit, Width, XV, fv};
 
 fn size(fw: FpWidth) -> FpSize {
@@ -56,6 +56,26 @@ impl<'s, 'a, W: Width> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     fn fneg(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
         self.v(&aarch64::Fneg { rn, rd: fv(size(fw)), ..Default::default() })
+    }
+
+    fn fsqrt(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
+        self.v(&aarch64::Fsqrt { rn, rd: fv(size(fw)), ..Default::default() })
+    }
+
+    fn fround(&mut self, k: FRound, fw: FpWidth, rn: ValueId) -> Option<ValueId> {
+        let round = match k {
+            FRound::Floor => Round::M,
+            FRound::Ceil => Round::P,
+            FRound::Trunc => Round::Z,
+            FRound::Even => Round::N,
+        };
+        Some(self.v(&aarch64::Frint { rn, rd: Fpr { size: size(fw), num: None }, round }))
+    }
+
+    /// `fmin` / `fmax` 就是这个语义
+    fn fminimum(&mut self, max: bool, fw: FpWidth, rn: ValueId, rm: ValueId) -> Option<ValueId> {
+        let rd = fv(size(fw));
+        Some(if max { self.v(&aarch64::Fmax { rn, rm, rd, ..Default::default() }) } else { self.v(&aarch64::Fmin { rn, rm, rd, ..Default::default() }) })
     }
 
     /// 0 直接用零寄存器；8 位浮点立即数能表示的（1.0、0.5、-2.0 一类）一条 `fmov d, #imm`（同 LLVM），不经通用寄存器

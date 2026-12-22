@@ -21,7 +21,7 @@ use crate::passes::conversions::llvm_lower::Ty;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};
-use super::float::{cvt_to_fp, cvt_to_int, fbits_value, fcmp_value};
+use super::float::{MinMax, cvt_to_fp, cvt_to_int, fbits_value, fcmp_value, min_max_value};
 use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
@@ -216,6 +216,17 @@ impl<'s, 'a, X: RvXlen, W: IntForm> FISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
             FpWidth::F64 => self.e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() }),
             FpWidth::F32 => self.e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
         }
+    }
+
+    fn fsqrt(&mut self, fw: FpWidth, rs1: ValueId) -> ValueId {
+        match fw {
+            FpWidth::F64 => self.e.v(&riscv::FsqrtD { rs1, ..Default::default() }),
+            FpWidth::F32 => self.e.v(&riscv::FsqrtS { rs1, ..Default::default() }),
+        }
+    }
+
+    fn fminimum(&mut self, max: bool, fw: FpWidth, a: ValueId, b: ValueId) -> Option<ValueId> {
+        Some(min_max_value(&mut self.e, fw, MinMax::Imum, max, a, b))
     }
 
     /// 同 `float.rs` 的常量（`fmv`；RV32 的 `f64` 经 `fcvt` 或常量池）

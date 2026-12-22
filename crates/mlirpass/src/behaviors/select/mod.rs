@@ -13,6 +13,7 @@ mod asm;
 mod cmp;
 mod ctrl;
 mod float;
+mod fmath;
 mod mem;
 mod int;
 mod intr;
@@ -39,6 +40,7 @@ pub(crate) use wide::{hi_zero, wide_result};
 pub(crate) use cmp::{IntCmp, int_compare, cond_branch_condition};
 pub(crate) use ctrl::three_way_part;
 
+pub(crate) use fmath::FRound;
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
@@ -563,6 +565,15 @@ pub(crate) trait FISel<'s, 'a> {
     fn fcond(p: FCmpPredicate) -> Option<FCond>;
     fn fbin(&mut self, k: FBin, fw: FpWidth, a: ValueId, b: ValueId) -> ValueId;
     fn fneg(&mut self, fw: FpWidth, a: ValueId) -> ValueId;
+    fn fsqrt(&mut self, fw: FpWidth, a: ValueId) -> ValueId;
+    /// 舍入到整数（aarch64 `frint*`）；目标没有时为 `None`（由 `fmath.rs` 展开）
+    fn fround(&mut self, _k: FRound, _fw: FpWidth, _a: ValueId) -> Option<ValueId> {
+        None
+    }
+    /// `llvm.intr.minimum`（`max` 为 `maximum`）；目标没有时为 `None`（由 `fmath.rs` 展开）
+    fn fminimum(&mut self, _max: bool, _fw: FpWidth, _a: ValueId, _b: ValueId) -> Option<ValueId> {
+        None
+    }
     /// 位 `bits` 放进浮点寄存器（`f32` 用低 32 位）
     fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId;
     /// 比较 `a`、`b`，结果是标志

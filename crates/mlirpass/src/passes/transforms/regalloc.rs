@@ -1985,7 +1985,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for b in self.ssa().region(self.region).blocks().to_vec() {
             let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
             for (at, &o) in ops.iter().enumerate() {
-                for (_, k) in roles.tied_def(self.ssa(), o) {
+                if let Some((_, k)) = roles.tied_def(self.ssa(), o) {
                     let Some(&s) = self.ssa().op(o).operands().get(k) else { continue };
                     if !matches!(self.isa.reg_of(self.ssa().value(s).ty()), Some((_, None))) {
                         continue;

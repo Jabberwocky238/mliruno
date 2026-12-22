@@ -205,7 +205,8 @@ fn model() -> Model {
     m.store::<aarch64::StrReg>().store::<aarch64::StrbReg>().store::<aarch64::StrhReg>();
     // 浮点
     m.pure::<aarch64::Fadd>(4).pure::<aarch64::Fsub>(4).pure::<aarch64::Fmul>(4).pure::<aarch64::Fabs>(4).pure::<aarch64::Fneg>(4);
-    m.pure::<aarch64::Fmaxnm>(4).pure::<aarch64::Fminnm>(4).pure::<aarch64::Fdiv>(22);
+    m.pure::<aarch64::Fmaxnm>(4).pure::<aarch64::Fminnm>(4).pure::<aarch64::Fmax>(4).pure::<aarch64::Fmin>(4).pure::<aarch64::Frint>(4);
+    m.pure::<aarch64::Fdiv>(22).pure::<aarch64::Fsqrt>(22);
     m.pure::<aarch64::Fcvt>(4).pure::<aarch64::Cvtf>(4).pure::<aarch64::FcvtInt>(4);
     m.pure::<aarch64::Fcmp>(3).pure::<aarch64::Fcsel>(3).pure::<aarch64::Fmov>(3).pure::<aarch64::FmovToFp>(3).pure::<aarch64::FmovToGp>(3);
     // NEON（128 位）：整数运算 / 比较 / 逻辑 / 最值 / 移位 3 拍；乘、重排（WriteVq 缺省）4 拍；浮点 4 拍

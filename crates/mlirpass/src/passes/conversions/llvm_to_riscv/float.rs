@@ -206,6 +206,13 @@ pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, 
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let v = min_max_value(&mut e, fw, k, max, a, b);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// [`fmin_max`] 的值；`a`、`b` 已在寄存器里
+pub(super) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, k: MinMax, max: bool, a: ValueId, b: ValueId) -> ValueId {
     let (rs1, rs2) = (a, b);
     let m = match (fw, max) {
         (FpWidth::F32, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
@@ -213,7 +220,7 @@ pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, 
         (FpWidth::F64, false) => e.v(&riscv::FminD { rs1, rs2, ..Default::default() }),
         (FpWidth::F64, true) => e.v(&riscv::FmaxD { rs1, rs2, ..Default::default() }),
     };
-    let v = match k {
+    match k {
         MinMax::Num => m,
         MinMax::Imum => {
             let (oa, ob, nan) = if fw == FpWidth::F64 {
@@ -222,11 +229,9 @@ pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, 
                 (e.v(&riscv::FeqS { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqS { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }))
             };
             let ord = e.and(oa, ob);
-            select_value(&mut e, c, ord, m, nan)
+            select_value(e, if fw == FpWidth::F64 { Class::F64 } else { Class::F32 }, ord, m, nan)
         }
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 /// llvm.intr.maxnum
@@ -254,34 +259,6 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let res = rw.ssa().interners().legacy_type(r.res).clone();
         fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, &res)
-    }
-}
-
-/// llvm.intr.maximum
-struct Maximum<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Maximum<X> {
-    type Root = llvm::MaximumOp;
-
-    fn rewrite(&self, r: &llvm::MaximumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().interners().legacy_type(r.res).clone();
-        fmin_max::<X>(rw, op, MinMax::Imum, true, r.a, r.b, &res)
-    }
-}
-
-/// llvm.intr.minimum
-struct Minimum<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Minimum<X> {
-    type Root = llvm::MinimumOp;
-
-    fn rewrite(&self, r: &llvm::MinimumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().interners().legacy_type(r.res).clone();
-        fmin_max::<X>(rw, op, MinMax::Imum, false, r.a, r.b, &res)
     }
 }
 
@@ -318,5 +295,5 @@ pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, b
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     // 浮点的加减乘除、取负、比较、与整数互转、精度转换：公共的 Select（`isel.rs`）；这里只剩公共层没有的
     t.add(Bitcast::<X> { _x: core::marker::PhantomData });
-    t.add(MaxNum::<X> { _x: core::marker::PhantomData }).add(MinNum::<X> { _x: core::marker::PhantomData }).add(Maximum::<X> { _x: core::marker::PhantomData }).add(Minimum::<X> { _x: core::marker::PhantomData });
+    t.add(MaxNum::<X> { _x: core::marker::PhantomData }).add(MinNum::<X> { _x: core::marker::PhantomData });
 }
