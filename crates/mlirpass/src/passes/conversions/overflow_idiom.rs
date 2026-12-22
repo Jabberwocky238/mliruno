@@ -261,6 +261,10 @@ fn extend(b: &mut Build<'_, '_>, arg: ValueId, res: Ty, sign: Sign, at: At) -> V
 fn prune(ssa: &mut SsaCfg<'_>, op: OpId) {
     let mut work = alloc::vec![op];
     while let Some(o) = work.pop() {
+        // 删比较时可能已经连带删了
+        if !ssa.op(o).exists() {
+            continue;
+        }
         let r = ssa.op(o);
         let pure = r.is::<llvm::SExtOp>() || r.is::<llvm::ZExtOp>() || r.is::<llvm::TruncOp>() || r.is::<llvm::ICmpOp>() || r.is::<llvm::AddOp>() || r.is::<llvm::SubOp>() || r.is::<llvm::ShlOp>() || r.is::<llvm::AShrOp>() || r.is::<llvm::LShrOp>() || r.is::<llvm::AndOp>();
         if !pure || r.results().iter().any(|&v| ssa.value(v).has_uses()) {
@@ -344,9 +348,7 @@ fn carry_check(ssa: &mut SsaCfg<'_>, dialects: &Dialects, cmp: OpId, borrow: boo
     let r = ssa.op(c.op).result(0);
     ssa.value_mut(r).replace_all_uses(new.value);
     prune(ssa, cmp);
-    if ssa.op(c.op).exists() {
-        prune(ssa, c.op);
-    }
+    prune(ssa, c.op);
 }
 
 /// 从 `u` 沿唯一前驱往回走几步到得了 `home`：中间没有汇合，`u` 不比 `home` 执行得多

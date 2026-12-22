@@ -243,3 +243,41 @@ fn x86_lea_of_zero_extended_value_is_64_bit() {
     let lea = out.lines().find(|l| l.contains("x86.lea_rm")).unwrap_or_else(|| panic!("{out}"));
     assert!(lea.contains("a64"), "{out}");
 }
+
+/// 宽的和只拿来问溢出（没人取低 32 位）：删比较时连带删掉宽的加减，不能再删一次；反例是和还要返回，加减留着宽的
+#[test]
+fn wide_sum_used_only_by_check() {
+    let ir = |op: &str, ext: &str, check: &str, ret: &str| {
+        format!(
+            "module {{
+  llvm.func @f(%a: i32, %b: i32) -> i64 {{
+  %k = llvm.mlir.constant(4294967295 : i64) : i64
+  %h = llvm.mlir.constant(2147483648 : i64) : i64
+  %z = llvm.mlir.constant(7 : i64) : i64
+  %x = llvm.{ext} %a : i32 to i64
+  %y = llvm.{ext} %b : i32 to i64
+  %s = llvm.{op} %x, %y : i64
+{check}
+  llvm.cond_br %c, ^x, ^n
+^n:
+  llvm.return {ret} : i64
+^x:
+  llvm.return %k : i64
+  }}
+}}
+"
+        )
+    };
+    let unsigned = "  %c = llvm.icmp \"ugt\" %s, %k : i64";
+    let signed = "  %q = llvm.add %s, %h : i64\n  %c = llvm.icmp \"ugt\" %q, %k : i64";
+    for (op, set) in [("add", "aarch64.adds_"), ("sub", "aarch64.subs_")] {
+        for (ext, check) in [("zext", unsigned), ("sext", signed)] {
+            let out = run(LlvmToAarch64::new(), &ir(op, ext, check, "%z"));
+            assert_eq!((count(&out, set), count(&out, "aarch64.b_cond")), (1, 1), "{op} {ext}: {out}");
+            let out = run(LlvmToX86::new(), &ir(op, ext, check, "%z"));
+            assert_eq!((count(&out, "x86.cmp_"), count(&out, "x86.jcc")), (0, 1), "{op} {ext}: {out}");
+            let out = run(LlvmToAarch64::new(), &ir(op, ext, check, "%s"));
+            assert!(!out.contains("aarch64.adds_"), "{op} {ext}: {out}");
+        }
+    }
+}
