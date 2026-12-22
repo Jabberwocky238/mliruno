@@ -1538,6 +1538,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 return None;
             }
         }
+        // 链上各条的结果都放同一个编号的寄存器（[`Self::remat_into`]），所以得同一类：浮点常量池读的链上是整数的表地址，
+        // 重算进 d0 会把表地址写进 x0，那里可能正放着别的值
+        let class = |o: OpId| self.isa.reg_of(ssa.value(ssa.op(o).result(0)).ty()).map(|(c, _)| c);
+        let want = class(d)?;
+        if chain.iter().any(|&o| class(o) != Some(want)) {
+            return None;
+        }
         chain.reverse();
         Some(chain)
     }
