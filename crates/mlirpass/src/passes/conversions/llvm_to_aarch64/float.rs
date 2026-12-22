@@ -69,7 +69,7 @@ impl<'s, 'a, W: Width> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             FRound::Trunc => Round::Z,
             FRound::Even => Round::N,
         };
-        Some(self.v(&aarch64::Frint { rn, rd: Fpr { size: size(fw), num: None }, round }))
+        Some(self.v(&aarch64::Frint { rn, rd: Fpr { size: size(fw), num: None }, round, ..Default::default() }))
     }
 
     /// `fmin` / `fmax` 就是这个语义
@@ -109,17 +109,17 @@ impl<'s, 'a, W: Width> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 不超过 32 位的源读 W（窄的已按约定扩展过，低 32 位就是原值；`uitofp i32` 不再先零扩展，见 `CVTF_W32`）
     fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, rn: ValueId) -> ValueId {
-        self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(fw), num: None }, wide: w > 32, signed })
+        self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(fw), num: None }, wide: w > 32, signed, ..Default::default() })
     }
 
     /// 不超过 32 位的结果用 W 形式（越界饱和到 32 位极值，`as i32` / `as u32` 的语义，见 `SATURATING_FCVT`）
     fn fp_to_int(&mut self, fw: FpWidth, signed: bool, w: u32, rn: ValueId) -> ValueId {
         let rd = if w <= 32 { Gpr { wide: false, num: None } } else { XV };
-        self.v(&aarch64::FcvtInt { rn, rd, from: size(fw), round: Round::Z, signed })
+        self.v(&aarch64::FcvtInt { rn, rd, from: size(fw), round: Round::Z, signed, ..Default::default() })
     }
 
     fn fp_convert(&mut self, to: FpWidth, rn: ValueId) -> ValueId {
-        self.v(&aarch64::Fcvt { rn, rd: Fpr { size: size(to), num: None }, from: size(to.other()) })
+        self.v(&aarch64::Fcvt { rn, rd: Fpr { size: size(to), num: None }, from: size(to.other()), ..Default::default() })
     }
 
     fn fp_to_gp(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
@@ -127,10 +127,10 @@ impl<'s, 'a, W: Width> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             FpWidth::F64 => XV,
             FpWidth::F32 => Gpr { wide: false, num: None },
         };
-        self.v(&aarch64::FmovToGp { rn, rd, from: size(fw) })
+        self.v(&aarch64::FmovToGp { rn, rd, from: size(fw), ..Default::default() })
     }
 
     fn gp_to_fp(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
-        self.v(&aarch64::FmovToFp { rn, rd: Fpr { size: size(fw), num: None }, wide: fw == FpWidth::F64 })
+        self.v(&aarch64::FmovToFp { rn, rd: Fpr { size: size(fw), num: None }, wide: fw == FpWidth::F64, ..Default::default() })
     }
 }

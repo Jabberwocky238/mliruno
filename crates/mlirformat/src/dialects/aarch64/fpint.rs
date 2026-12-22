@@ -17,11 +17,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, Round, asm_fpr, asm_gpr, fname, fphys, fpr_read, gpr_result, ir_parse, ir_print, name, phys};
+use super::common::{Round, asm_fpr, asm_gpr, fname, fphys, fpr_read, name, phys};
 use super::reg::{FpSize, Fpr, Gpr, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg, Cases};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -74,7 +74,7 @@ impl Form {
             return (opcode == FMOV).then_some((Round::default(), false));
         }
         let i = FCVT.iter().position(|&b| b == opcode & !1)?;
-        Some((Round::from_index(i as i128)?, opcode & 1 == 0))
+        Some((Round::from_index(i as i64)?, opcode & 1 == 0))
     }
 
     fn mnemonic(&self, f: &Fields) -> String {
@@ -91,60 +91,9 @@ impl Form {
         Ok(t)
     }
 
-    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
-        let from = ("from", f.from.bits().into());
-        if self.fmov { alloc::vec![from] } else { alloc::vec![("round", f.round.index()), ("signed", f.signed.into()), from] }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut st = OperationState::default().operand(f.rn).result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        st = st.with_attrs(itn, self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)));
-        st
-    }
-
-    /// 由属性值（按 [`Self::attrs`] 的次序）拼出字段
-    fn assemble(&self, rn: ValueId, rd: Gpr, attrs: &[i128]) -> Result<Fields, &'static str> {
-        let (round, signed, from) = match (self.fmov, attrs) {
-            (true, &[from]) => (Round::default(), false, from),
-            (false, &[round, signed, from]) => {
-                let round = Round::from_index(round).ok_or("round 超出范围")?;
-                let signed = match signed {
-                    0 => false,
-                    1 => true,
-                    _ => return Err("signed 只能是 0 / 1"),
-                };
-                (round, signed, from)
-            }
-            _ => return Err("属性个数不对"),
-        };
-        let from = u32::try_from(from).ok().and_then(FpSize::from_bits).ok_or("from 只能是 16 / 32 / 64")?;
-        let f = Fields { rn, rd, from, round, signed };
-        self.check(&f)?;
-        Ok(f)
-    }
-
-    fn attr_names(&self) -> &'static [&'static str] {
-        if self.fmov { &["from"] } else { &["round", "signed", "from"] }
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), false, itn)?;
-        let attrs = self.attr_names().iter().map(|n| op.int_attr(itn, n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
-        self.assemble(rn, rd, &attrs).map_err(|_| ())
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, self.attr_names())?;
-        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else { return p.err("结果必须是 !aarch64.x / w") };
-        self.assemble(operands[0], rd, &attrs).or_else(|e| p.err(e))
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn], &self.attrs(f), &[Type::from(f.rd)])
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     /// 汇编助记符取回（舍入方式，有无符号）

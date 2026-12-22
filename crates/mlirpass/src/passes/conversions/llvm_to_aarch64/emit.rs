@@ -370,11 +370,11 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
     /// 同 LLVM：`fmov d, x`；`cnt v.8b`；`addv b, v.8b`；`fmov w, s`（`addv` 清了其余位，32 位读出即零扩展）
     pub(super) fn popcount(&mut self, a: ValueId) -> ValueId {
-        let d = self.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true });
+        let d = self.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true, ..Default::default() });
         let b8 = VBytes { q: false, num: None };
         let c = self.v(&aarch64::CntV { rn: d, rd: b8, ..Default::default() });
         let s = self.v(&aarch64::AddvB { rn: c, rd: aarch64::FprB { num: None }, ..Default::default() });
-        self.v(&aarch64::FmovToGp { rn: s, rd: Gpr { wide: false, num: None }, from: FpSize::S })
+        self.v(&aarch64::FmovToGp { rn: s, rd: Gpr { wide: false, num: None }, from: FpSize::S, ..Default::default() })
     }
 
     /// `adds` / `subs`（移位寄存器形式，单用户的常量移位并进来）：结果与 NZCV；`hs` 即加的进位、`lo` 即减的借位
@@ -899,7 +899,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     /// 全局符号的地址（`adrp` + `add :lo12:`）
     pub(super) fn addr_of(&mut self, name: &str) -> ValueId {
         let sym = Symbol { name: name.into(), addend: 0 };
-        let hi = self.v(&aarch64::Adrp { rd: XV, target: PcRel::Symbol(sym.clone()) });
+        let hi = self.v(&aarch64::Adrp { rd: XV, target: PcRel::Symbol(sym.clone()), ..Default::default() });
         self.v(&aarch64::AddImm { rn: hi, rd: XV, imm: Lo12::Symbol(sym), lsl12: false, ..Default::default() })
     }
 }

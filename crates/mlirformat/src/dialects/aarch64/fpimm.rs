@@ -14,11 +14,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, NamedAttr};
-
-use super::common::{IrParts, asm_fpr, fname, fphys, fpr_result, ir_parse, ir_print};
+use super::common::{asm_fpr, fname, fphys};
 use super::reg::Fpr;
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -59,34 +57,9 @@ impl Form {
         (MASK as u64, BITS as u64)
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut st = OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        st.push_attr(itn, NamedAttr::int("imm8", f.imm8.into()));
-        st
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.operands().is_empty() {
-            return Err(());
-        }
-        let rd = fpr_result(op.result_types(), itn)?;
-        let imm8 = u8::try_from(op.int_attr(itn, "imm8").ok_or(())?).map_err(|_| ())?;
-        let f = Fields { rd, imm8 };
-        check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { attrs, results, .. } = ir_parse(ssa, p, 0, &["imm8"])?;
-        let Ok(rd) = fpr_result(&results, ssa.interners()) else { return p.err("结果必须是 !aarch64.h / s / d") };
-        let Ok(imm8) = u8::try_from(attrs[0]) else { return p.err("imm8 超出 0..=255") };
-        let f = Fields { rd, imm8 };
-        check(&f).or_else(|e| p.err(e))?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[], &[("imm8", f.imm8.into())], &[Type::from(f.rd)])
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        check(f).map(drop).map_err(String::from)
     }
 
     pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {

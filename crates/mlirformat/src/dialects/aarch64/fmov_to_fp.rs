@@ -4,18 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::intfp::{Fields, Form};
 use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FMOV：通用寄存器按位搬到浮点寄存器
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fmov_to_fp",
+    format = "$rn (`wide` $wide^)? attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect, Fits())
+)]
+#[derive(PartialEq)]
 pub struct FmovToFp {
     /// 源 Rn（通用寄存器，编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d）
+    #[dtype]
     pub rd: Fpr,
     /// 源是 64 位（`x`）
     pub wide: bool,
@@ -25,7 +33,7 @@ const FORM: Form = Form { op: "aarch64.fmov_to_fp", fmov: true };
 
 impl From<Fields> for FmovToFp {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, wide: f.wide }
+        Self { rn: f.rn, rd: f.rd, wide: f.wide, ..Self::default() }
     }
 }
 
@@ -35,29 +43,12 @@ impl FmovToFp {
     }
 }
 
-impl<'a> Op<'a> for FmovToFp {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "fmov_to_fp";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<FmovToFp>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FmovToFp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FmovToFp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for FmovToFp {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -112,7 +103,3 @@ mod tests {
         rejects_asm::<FmovToFp>(&["fmov q0, x1", "fmov d0, sp", "fmov d0, d1", "fmov s0, x1", "fmov d0, w1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for FmovToFp {}
-impl crate::MemAccess for FmovToFp {}

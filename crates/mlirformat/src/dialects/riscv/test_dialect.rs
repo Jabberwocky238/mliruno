@@ -703,3 +703,34 @@ fn branch_condition_checked() {
     assert!(verify(&ir) && verify(&ir.replace("[cond = 1]", "[cond = 7]")));
     assert!(!verify(&ir.replace("[cond = 1]", "[cond = 2]")) && !verify(&ir.replace("[cond = 1]", "[cond = 8]")));
 }
+
+/// 跳转的两组实参都可省、类型都以逗号开头：只有跳转的、只有落空的、两组都有，读回后都归到原来那一组
+#[test]
+fn branch_args_kept_apart() {
+    let ctx = Context::new();
+    let ds = dialects();
+    for (args, types, dest, fall) in [("^bb1, ^bb2(%arg0)", ", !riscv.x<10>", 0, 1), ("^bb1(%arg0), ^bb2", ", !riscv.x<10>", 1, 0), ("^bb1(%arg0), ^bb2(%arg1)", ", !riscv.x<10>, !riscv.x<11>", 1, 1)] {
+        let params = |n, v: &str, x: u8| if n == 1 { alloc::format!("({v}: !riscv.x<{x}>)") } else { String::new() };
+        let ir = alloc::format!(
+            "func.func @f(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>) {{
+  riscv.bcond %arg0, %arg1 [cond = 1] {args} : !riscv.x<10>, !riscv.x<11>{types} -> ()
+^bb1{}:
+  riscv.jr %arg1 [offset = 0] : !riscv.x<11> -> ()
+^bb2{}:
+  riscv.jr %arg1 [offset = 0] : !riscv.x<11> -> ()
+}}
+",
+            params(dest, "%0", 10),
+            params(fall, "%1", if dest == 1 { 11 } else { 10 }),
+        );
+        let ssa = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}
+{ir}"));
+        let entry = ssa.region(func_body(&ssa)).blocks()[0];
+        let b = ssa.op(ssa.block(entry).first_op().unwrap()).get::<Bcond>().unwrap();
+        assert_eq!((b.dest_args.len(), b.fall_args.len()), (dest, fall), "{ir}");
+        let text = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        assert!(text.contains(args) && text.contains(types), "{text}");
+        let back = ds.parse(&ctx, &text, &crate::test_exec()).unwrap();
+        assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), text);
+    }
+}

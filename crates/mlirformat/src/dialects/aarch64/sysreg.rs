@@ -8,22 +8,21 @@
 //! - `NZCV` 进数据流：`mrs x0, nzcv` 读条件标志（operand `!aarch64.nzcv`），`msr nzcv, x1` 写条件标志（结果 `!aarch64.nzcv`）。
 //!   其他系统寄存器不建模，读写当副作用。
 //! - Rt 只能是 x 寄存器，编号 31 为零寄存器。
-//! - IR 文字：` %f [sysreg = 55824] : !aarch64.nzcv -> !aarch64.x<0>`、` %t [sysreg = 58882] : !aarch64.x<3> -> ()`
+//! - IR 文字：` %f [sysreg = 55824] : !aarch64.nzcv -> !aarch64.x<0>`、` %t [sysreg = 58882] : !aarch64.x<3>`（写 `NZCV` 时后接 ` -> !aarch64.nzcv`）
 
 use core::cmp::Ordering;
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use super::sysreg_table::{BY_NAME, FEATURE, READ, SYSREGS, WRITE};
 
-use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId, NamedAttr};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, asm_gpr, gpr_read, ir_parse, ir_print, name, phys, read_nzcv};
+use super::common::{asm_gpr, gpr_read, name, phys, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy)]
@@ -42,7 +41,9 @@ pub(super) struct Fields {
     /// `msr` 写入的值
     pub(super) rt: ValueId,
     /// `mrs nzcv` 读的条件标志
-    pub(super) flags: ValueId,
+    pub(super) flags: Option<ValueId>,
+    /// `msr nzcv` 写出的条件标志
+    pub(super) nzcv: Option<Nzcv>,
     /// 16 位系统寄存器编号
     pub(super) sysreg: u16,
 }
@@ -112,62 +113,13 @@ impl Form {
         Ok(())
     }
 
-    fn operands(&self, f: &Fields) -> Vec<ValueId> {
-        match (self.read, Self::nzcv(f)) {
-            (true, true) => vec![f.flags],
-            (true, false) => Vec::new(),
-            (false, _) => vec![f.rt],
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        let given = if self.read { f.flags.is_some() } else { f.nzcv.is_some() };
+        if given != Self::nzcv(f) {
+            return Err(String::from("只有读写 NZCV 时才带条件标志"));
         }
-    }
-
-    fn results<'a>(&self, f: &Fields) -> Vec<Type<'a>> {
-        match (self.read, Self::nzcv(f)) {
-            (true, _) => vec![f.rd.into()],
-            (false, true) => vec![Nzcv.into()],
-            (false, false) => Vec::new(),
-        }
-    }
-
-    /// 由 operand、编号、结果类型拼出字段
-    fn assemble(&self, operands: &[ValueId], sysreg: i128, results: &[Ty], itn: &Interners) -> Result<Fields, &'static str> {
-        let sysreg = u16::try_from(sysreg).map_err(|_| "系统寄存器编号无效")?;
-        let mut f = Fields { sysreg, ..Fields::default() };
-        let nzcv = Self::nzcv(&f);
-        match (self.read, nzcv, operands, results) {
-            (true, true, &[fl], [t]) => (f.flags, f.rd) = (fl, Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是 !aarch64.x")?),
-            (true, false, [], [t]) => f.rd = Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是 !aarch64.x")?,
-            (false, true, &[rt], [t]) if Nzcv::try_from(itn.legacy_type(*t)).is_ok() => f.rt = rt,
-            (false, false, &[rt], []) => f.rt = rt,
-            _ => return Err("operand / 结果与系统寄存器不符"),
-        }
-        self.check(&f)?;
-        Ok(f)
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState::default().with_attrs(itn, vec![NamedAttr::int("sysreg", f.sysreg.into())]);
-        for v in self.operands(f) {
-            s = s.operand(v);
-        }
-        s.results_ty((self.results(f)).into_iter().map(|t| itn.legacy_ty(&t)))
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        self.assemble(op.operands(), op.int_attr(itn, "sysreg").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        // operand 个数取决于编号：先看有没有 `%`
-        let n = usize::from(p.at(b'%'));
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, n, &["sysreg"])?;
-        self.assemble(&operands, attrs[0], &results, ssa.interners()).or_else(|e| p.err(e))
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &self.operands(f), &[("sysreg", f.sysreg.into())], &self.results(f))
+        self.check(f).map(drop).map_err(String::from)
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -186,7 +138,7 @@ impl Form {
             self.check(&f).or_else(|e| p.err(e))?;
             p.end_line()?;
             if Self::nzcv(&f) {
-                f.flags = read_nzcv(ssa, &mut |ssa, u, t| p.read_reg(ssa, u, t));
+                f.flags = Some(read_nzcv(ssa, &mut |ssa, u, t| p.read_reg(ssa, u, t)));
             }
             p.def_reg(f.rd.def_unit(R31::Zr));
         } else {
@@ -199,6 +151,7 @@ impl Form {
             p.end_line()?;
             f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
             if Self::nzcv(&f) {
+                f.nzcv = Some(Nzcv);
                 p.def_reg(Some(NZCV_UNIT));
             }
         }
@@ -226,12 +179,13 @@ impl Form {
         if self.read {
             f.rd = rt;
             if Self::nzcv(&f) {
-                f.flags = read_nzcv(ssa, &mut |ssa, u, t| p.read_reg(ssa, u, t));
+                f.flags = Some(read_nzcv(ssa, &mut |ssa, u, t| p.read_reg(ssa, u, t)));
             }
             p.def_reg(rt.def_unit(R31::Zr));
         } else {
             f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
             if Self::nzcv(&f) {
+                f.nzcv = Some(Nzcv);
                 p.def_reg(Some(NZCV_UNIT));
             }
         }

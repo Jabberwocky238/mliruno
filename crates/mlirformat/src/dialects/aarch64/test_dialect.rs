@@ -367,7 +367,7 @@ fn nzcv_sysreg() {
     let r = ssa.create_region();
     let ops = ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     let cmp_flags = *ssa.op(ops[0]).data().results().last().unwrap();
-    assert_eq!(ssa.op(ops[1]).get::<Mrs>().unwrap().flags, cmp_flags);
+    assert_eq!(ssa.op(ops[1]).get::<Mrs>().unwrap().flags, Some(cmp_flags));
     let new_flags = ssa.op(ops[2]).result(0);
     assert_eq!(ssa.op(ops[3]).get::<Csinc>().unwrap().flags, new_flags);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
@@ -688,6 +688,74 @@ fn ldst_ir_text() {
         ("[prfop = 19,", "[prfop = 32,"),
         ("+12 : ->", "+13 : ->"),
         ("-4 [prfop = 0]", "-4 [prfop = 32]"),
+    ] {
+        assert!(ir.contains(good), "{good}\n{ir}");
+        assert!(!verify(&ir.replace(good, bad)), "改成 {bad} 应当报错");
+    }
+}
+
+/// 浮点转换、系统寄存器、取地址的 IR 文字：打印成约定的写法，读回后打印、编码都不变；
+/// 宽度组合、舍入方式、条件标志的有无不对由 verify 报错
+#[test]
+fn convert_ir_text() {
+    let src = "adrp x0, foo\nadr x9, #12\nadd x2, x0, :tprel_hi12:bar, lsl #12\nadd x8, x2, :tprel_lo12_nc:bar\n\
+               fcvt d1, s0\nfrintz d2, d1\nscvtf d3, x1\nucvtf s4, w1\nfmov d5, x1\nfmov s6, w1\nfcvtzs x3, d1\nfcvtnu w4, s0\nfmov x5, d1\nfmov d7, #1.0\n\
+               cmp x0, #1\nmrs x6, NZCV\nmsr NZCV, x6\nmrs x7, TPIDR_EL0\nmsr TPIDR_EL0, x7\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new(&ctx);
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
+    });
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    // 值编号不入比对
+    let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '#') }).collect();
+    for want in [
+        "aarch64.adrp @foo : -> !aarch64.x<0>\n",
+        "aarch64.adr +12 : -> !aarch64.x<9>\n",
+        "aarch64.add_tprel , @bar, hi : !aarch64.x<0> -> !aarch64.x<2>\n",
+        "aarch64.add_tprel , @bar : !aarch64.x<2> -> !aarch64.x<8>\n",
+        "aarch64.fcvt  [from = 32] : !aarch64.s<0> -> !aarch64.d<1>\n",
+        "aarch64.frint  [round = z] : ",
+        "aarch64.cvtf  signed wide : !aarch64.x<1> -> !aarch64.d<3>\n",
+        "aarch64.cvtf  : ",
+        "aarch64.fmov_to_fp  wide : ",
+        "aarch64.fmov_to_fp  : ",
+        "aarch64.fcvt_int  signed [round = z, from = 64] : ",
+        "aarch64.fcvt_int  [round = n, from = 32] : ",
+        "aarch64.fmov_to_gp  [from = 64] : ",
+        "aarch64.fmov_imm [imm8 = 112] : -> !aarch64.d<7>\n",
+        "aarch64.mrs  [sysreg = 55824] : !aarch64.nzcv -> !aarch64.x<6>\n",
+        "aarch64.msr  [sysreg = 55824] : !aarch64.x<6> -> !aarch64.nzcv\n",
+        "aarch64.mrs [sysreg = 56962] : -> !aarch64.x<7>\n",
+        "aarch64.msr  [sysreg = 56962] : !aarch64.x<7>\n",
+    ] {
+        assert!(text.contains(want), "没有 {want}{text}");
+    }
+    let verify = |ir: &str| {
+        let s = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        ds.verify(&ctx, &s, s.block(s.top()).first_op().unwrap()).is_ok()
+    };
+    assert!(verify(&ir));
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap();
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    // 重定位里带的 op 编号读回后不同，不比
+    let mc = |s: &SsaCfg<'_>, r| {
+        let (bytes, fixups) = ds.print_mc(&ctx, s, r, 0, 0).unwrap().into_parts();
+        (bytes, fixups.into_iter().map(|f| (f.at, f.kind, f.target, f.addend)).collect::<Vec<_>>())
+    };
+    assert_eq!(mc(&back, func_body(&back)), mc(&ssa, r));
+
+    for (good, bad) in [
+        ("+12 : -> !aarch64.x<9>", "+12 : -> !aarch64.w<9>"),
+        ("+12 : ->", "+1048576 : ->"),
+        ("@bar : !aarch64.x<2> -> !aarch64.x<8>", "@bar : !aarch64.x<2> -> !aarch64.w<8>"),
+        ("[from = 32] : !aarch64.s<0> -> !aarch64.d<1>", "[from = 64] : !aarch64.s<0> -> !aarch64.d<1>"),
+        ("[round = z, from = 64]", "[round = x, from = 64]"),
+        (" wide : !aarch64.x<1> -> !aarch64.d<5>", " : !aarch64.x<1> -> !aarch64.d<5>"),
+        ("[from = 64] : !aarch64.d<1> -> !aarch64.x<5>", "[from = 32] : !aarch64.d<1> -> !aarch64.x<5>"),
+        ("[sysreg = 55824] : !aarch64.nzcv", "[sysreg = 56962] : !aarch64.nzcv"),
+        ("[sysreg = 56962] : !aarch64.x<7>", "[sysreg = 55824] : !aarch64.x<7>"),
     ] {
         assert!(ir.contains(good), "{good}\n{ir}");
         assert!(!verify(&ir.replace(good, bad)), "改成 {bad} 应当报错");

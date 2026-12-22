@@ -4,19 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable, Round};
 use super::fp1src::{Fields, Form};
 use super::reg::Fpr;
-use super::common::Round;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FRINT[NPMZAXI]：舍入到整数值
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.frint",
+    format = "$rn ` ` `[` `round` `=` $round `]` attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect, Fits())
+)]
+#[derive(PartialEq)]
 pub struct Frint {
     /// 源 Rn
+    #[dtype(reg = Fpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d，与源同宽）
+    #[dtype]
     pub rd: Fpr,
     /// 舍入方式
     pub round: Round,
@@ -26,7 +33,7 @@ const FORM: Form = Form { op: "aarch64.frint", mnemonic: "frint", opcode: 0b0010
 
 impl From<Fields> for Frint {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, round: f.round }
+        Self { rn: f.rn, rd: f.rd, round: f.round, ..Self::default() }
     }
 }
 
@@ -36,29 +43,12 @@ impl Frint {
     }
 }
 
-impl<'a> Op<'a> for Frint {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "frint";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<Frint>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Frint {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Frint {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for Frint {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -122,7 +112,3 @@ mod tests {
         rejects_asm::<Frint>(&["frintq d0, d1", "frint d0, d1", "frintz s0, d1", "frintz q0, q1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Frint {}
-impl crate::MemAccess for Frint {}
