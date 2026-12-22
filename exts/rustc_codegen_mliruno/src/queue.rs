@@ -28,7 +28,7 @@ impl<T: Send, R: Send, F: Fn(T) -> R + Sync> Workers<T, R, F> {
         Self { tasks: Slots::new(n), results: Slots::new(n), state: AtomicU64::new(0), limit: limit.clamp(1, u32::MAX as usize) as u64, work }
     }
 
-    /// 放序号 `i` 的任务（一个序号只放一次），线程不够时起一个
+    /// 放序号 `i` 的任务（一个序号只放一次），线程不够时起一个；系统不给线程（地址空间或线程数有限制）时本线程自己做到没有为止
     pub(crate) fn put<'s>(&'s self, s: &'s Scope<'s, '_>, i: usize, t: T)
     where
         T: 's,
@@ -38,8 +38,8 @@ impl<T: Send, R: Send, F: Fn(T) -> R + Sync> Workers<T, R, F> {
         self.tasks.put(i, t);
         let more = |v: u64| if v % TASK < self.limit { v + TASK + 1 } else { v + TASK };
         let before = self.state.update(Ordering::AcqRel, Ordering::Acquire, more);
-        if before % TASK < self.limit {
-            std::thread::Builder::new().stack_size(WORKER_STACK).spawn_scoped(s, || self.run()).expect("起做任务的线程");
+        if before % TASK < self.limit && std::thread::Builder::new().stack_size(WORKER_STACK).spawn_scoped(s, || self.run()).is_err() {
+            self.run();
         }
     }
 

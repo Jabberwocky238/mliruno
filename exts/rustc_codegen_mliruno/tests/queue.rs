@@ -29,7 +29,7 @@ fn the_last_task_is_not_lost() {
             std::thread::scope(|s| {
                 for i in 1..=n {
                     workers.put(s, i, i);
-                    // 错开放任务与线程退出的时刻
+                    // 只为错开放下一个任务与线程退出的时刻，好撞上各种次序；不是在等谁
                     for _ in 0..(round / 5) % 64 {
                         std::hint::spin_loop();
                     }
@@ -38,6 +38,32 @@ fn the_last_task_is_not_lost() {
             assert_eq!(workers.into_results(), (1..=n).map(|i| i * 10).collect::<Vec<_>>(), "上限 {limit}，第 {round} 轮");
         }
     }
+}
+
+/// 系统给不了线程：在限制了地址空间的进程里重跑本用例（一个线程的栈占 256 MiB），分别只起得来几个、一个都起不来
+#[cfg(target_os = "linux")]
+#[test]
+fn without_threads_the_producer_does_the_work() {
+    const LIMITED: &str = "MLIRUNO_TEST_LIMITED";
+    if std::env::var_os(LIMITED).is_none() {
+        for (kib, some) in [(2 << 20, "1"), (200 << 10, "")] {
+            let run = format!("ulimit -v {kib} && exec \"$0\" --exact without_threads_the_producer_does_the_work --nocapture");
+            let out = std::process::Command::new("sh").args(["-c", &run]).arg(std::env::current_exe().unwrap()).env(LIMITED, some).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{kib} KiB：{text}{}", String::from_utf8_lossy(&out.stderr));
+        }
+        return;
+    }
+    let producer = std::thread::current().id();
+    let workers = Workers::new(200, 64, |t: usize| {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        (t, std::thread::current().id())
+    });
+    std::thread::scope(|s| (0..200).for_each(|i| workers.put(s, i, i)));
+    let done = workers.into_results();
+    assert_eq!(done.iter().map(|d| d.0).collect::<Vec<_>>(), (0..200).collect::<Vec<_>>());
+    assert!(done.iter().any(|d| d.1 == producer), "应有线程起不来");
+    assert_eq!(done.iter().any(|d| d.1 != producer), std::env::var(LIMITED).unwrap() == "1", "起得来的照用");
 }
 
 #[test]
