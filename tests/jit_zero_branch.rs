@@ -58,8 +58,8 @@ fn a_zero_test_reads_only_the_bits_of_its_type() {
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
     let body = ssa.region(ssa.op(module).region(0)).blocks()[0];
     let b = ObjectBuilder::new();
-    let obj = ElfObject::new(ElfWriter::new(Machine::new()), &b, Module::new(&ds, &ctx, &ssa, body));
-    let mut jit = JitEngine::new(Machine::new()).unwrap();
+    let obj = ElfObject::new(ElfWriter::new(Machine::default()), &b, Module::new(&ds, &ctx, &ssa, body));
+    let mut jit = JitEngine::new(Machine::default()).unwrap();
     jit.add(&obj, &exec, &|_| None).unwrap();
     for w in WIDTHS {
         for predicate in [EQ, NE] {
