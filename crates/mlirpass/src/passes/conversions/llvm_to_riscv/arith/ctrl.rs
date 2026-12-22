@@ -17,7 +17,8 @@ use mlirformat::dialects::{cf, func, riscv};
 use crate::passes::conversions::Cast;
 use mlirformat::dialects::riscv::RiscvPsabi;
 
-use crate::passes::conversions::llvm_to_riscv::{Class, Emit, call, ret};
+use crate::passes::conversions::llvm_lower::NarrowExt;
+use crate::passes::conversions::llvm_to_riscv::{Class, Emit, Narrow, call_op, ret};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块
@@ -51,7 +52,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
     type Root = func::Return;
 
     fn rewrite(&self, r: &func::Return, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ret(rw, op, self.cc, &r.operands)
+        ret(rw, op, self.cc, &r.operands, NarrowExt::None)
     }
 }
 
@@ -66,7 +67,7 @@ fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>,
     if results.len() > 1 && rets.iter().any(|r| r.len() > 1) {
         return false;
     }
-    let Some(vals) = call(rw, op, cc, target, args, usize::MAX, &rets) else { return false };
+    let Some((vals, _)) = call_op(rw, op, cc, target, args, usize::MAX, &rets, Some(Narrow::default()), None) else { return false };
     if vals.is_empty() {
         rw.erase(op);
     } else if rets.iter().all(|r| r.len() == 1) {

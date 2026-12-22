@@ -17,7 +17,7 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::normalize;
+use crate::passes::conversions::llvm_lower::{NarrowExt, normalize};
 use crate::Rewriter;
 
 /// 寄存器类
@@ -435,6 +435,24 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
                 self.srli(t, (x - w) as u8)
             }
             _ => a,
+        }
+    }
+
+    /// 传出去的 `c` 类值（实参 / 返回值）按 `ext` 扩展到 XLEN：有符号的本来就扩展好了，`i1` 为 0 / 1
+    pub(in crate::passes::conversions) fn widen(&mut self, a: ValueId, c: Class, ext: NarrowExt) -> ValueId {
+        match (c, ext) {
+            (Class::X(w @ 2..), NarrowExt::Zero) => self.zext(a, w),
+            (Class::X(1), NarrowExt::Sign) => self.sext(a, 1),
+            _ => a,
+        }
+    }
+
+    /// 收进来的 `w` 位值换成本地的约定；`ext` 是对方保证做了的扩展（没有时高位不定）
+    pub(in crate::passes::conversions) fn narrow(&mut self, a: ValueId, w: u32, ext: NarrowExt) -> ValueId {
+        match (w, ext) {
+            (1, NarrowExt::Zero) | (2.., NarrowExt::Sign) => a,
+            (1, _) => self.andi(a, 1),
+            _ => self.sext(a, w),
         }
     }
 
