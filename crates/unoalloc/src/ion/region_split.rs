@@ -20,6 +20,8 @@ use crate::{Block, Function, Machine, PReg, ProgPoint, RegClass};
 pub(crate) struct EdgeBundles {
     ends: Vec<[u32; 2]>,
     count: u32,
+    /// 边捆 → 当前 bundle 的局部编号（没碰到的为 `u32::MAX`）；只在 [`localize`](Self::localize) 里用，用完复原
+    local: Vec<u32>,
 }
 
 impl EdgeBundles {
@@ -55,13 +57,32 @@ impl EdgeBundles {
             }
             ends.push(e);
         }
-        Self { ends, count }
+        Self { ends, count, local: vec![u32::MAX; count as usize] }
     }
 
-    /// 块 `b` 的入口捆（`out` 为假）/ 出口捆
-    #[inline]
-    fn of(&self, b: usize, out: bool) -> u32 {
-        self.ends[b][usize::from(out)]
+    /// `blocks` 各块的入口捆 / 出口捆，按碰到的次序重新编号；连同碰到几个捆。求解只看这些捆，工作量随 bundle 活跃的
+    /// 块数走，不随全函数的捆数走
+    fn localize(&mut self, blocks: &[LiveBlock]) -> (Vec<[usize; 2]>, usize) {
+        let mut count = 0u32;
+        let ends = blocks
+            .iter()
+            .map(|lb| {
+                self.ends[lb.block].map(|g| {
+                    let l = &mut self.local[g as usize];
+                    if *l == u32::MAX {
+                        *l = count;
+                        count += 1;
+                    }
+                    *l as usize
+                })
+            })
+            .collect();
+        for lb in blocks {
+            for g in self.ends[lb.block] {
+                self.local[g as usize] = u32::MAX;
+            }
+        }
+        (ends, count as usize)
     }
 }
 
@@ -124,7 +145,17 @@ impl Node {
     }
 }
 
-/// 区域拆分的结果：候选寄存器、代价（块频率加权的存取条数）、各边捆是否放寄存器
+/// 一个 bundle 的求解输入：活跃的各块、它们两端的边捆（局部编号，与 `blocks` 一一对应）
+struct Region {
+    blocks: Vec<LiveBlock>,
+    ends: Vec<[usize; 2]>,
+    /// 局部边捆数
+    count: usize,
+    /// 迭代次数上限（按全函数的边捆数）
+    limit: usize,
+}
+
+/// 区域拆分的结果：候选寄存器、代价（块频率加权的存取条数）、各边捆（局部编号）是否放寄存器
 pub(crate) struct Plan {
     pub(crate) reg: PReg,
     pub(crate) cost: f32,
@@ -194,13 +225,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         found
     }
 
-    /// 对候选寄存器 `preg` 求区域拆分（SpillPlacement）：返回各边捆是否放寄存器与代价；没有一处放寄存器为 `None`
-    fn region_split_plan(&self, blocks: &[LiveBlock], preg: PReg, eb: &EdgeBundles) -> Option<Plan> {
+    /// 对候选寄存器 `preg` 求区域拆分（SpillPlacement）：返回各边捆是否放寄存器与代价；没有一处放寄存器、
+    /// 或代价不会低于 `best` 时为 `None`。`nodes` 是各候选共用的工作区
+    fn region_split_plan(&self, region: &Region, preg: PReg, best: f32, nodes: &mut Vec<Node>) -> Option<Plan> {
         let cfg = &self.ctx.cfginfo;
         let pi = PRegIndex::new(preg.index());
         let freq = |b: usize| self.global_freq(b);
         let threshold = (freq(self.func.entry_block().index()) / 8192.0).max(f32::MIN_POSITIVE);
-        let mut nodes: Vec<Node> = vec![Node::default(); eb.count as usize];
+        nodes.clear();
+        nodes.resize(region.count, Node::default());
         let mut active: Vec<u32> = Vec::new();
         // 激活与否记在节点上（原来 `active.contains` 是平方级），active 里的次序不变
         let activate = |n: u32, active: &mut Vec<u32>, nodes: &mut Vec<Node>| {
@@ -212,8 +245,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         };
         // 约束：有使用的块按干涉定入口 / 出口；穿过的块无干涉加链接、有干涉偏向栈
         let mut static_cost = 0.0f32;
-        let mut cons: Vec<(usize, Border, Border, bool)> = Vec::with_capacity(blocks.len());
-        for lb in blocks {
+        let mut cons: Vec<(Border, Border, bool)> = Vec::with_capacity(region.blocks.len());
+        for (lb, &[ib, ob]) in region.blocks.iter().zip(&region.ends) {
             let b = lb.block;
             let intf = self.block_interference(pi, b);
             let (entry, exit) = (cfg.block_entry[b], cfg.block_exit[b]);
@@ -246,40 +279,42 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                             }
                         }
                         static_cost += ins as f32 * freq(b);
+                        // 总代价只会在它上面加非负项，不会再低于 `best`
+                        if static_cost >= best {
+                            return None;
+                        }
                     }
-                    cons.push((b, e, x, intf.is_some()));
+                    cons.push((e, x, intf.is_some()));
                 }
                 None => {
-                    let (ib, ob) = (eb.of(b, false), eb.of(b, true));
                     match intf {
                         None => {
                             if ib != ob {
-                                activate(ib, &mut active, &mut nodes);
-                                activate(ob, &mut active, &mut nodes);
-                                nodes[ib as usize].add_link(ob, freq(b));
-                                nodes[ob as usize].add_link(ib, freq(b));
+                                activate(ib as u32, &mut active, nodes);
+                                activate(ob as u32, &mut active, nodes);
+                                nodes[ib].add_link(ob as u32, freq(b));
+                                nodes[ob].add_link(ib as u32, freq(b));
                             }
-                            cons.push((b, Border::DontCare, Border::DontCare, false));
+                            cons.push((Border::DontCare, Border::DontCare, false));
                         }
                         Some((fi, li)) => {
                             let e = if fi <= entry { Border::MustSpill } else { Border::PrefSpill };
                             let x = if li >= exit { Border::MustSpill } else { Border::PrefSpill };
-                            cons.push((b, e, x, true));
+                            cons.push((e, x, true));
                         }
                     }
                 }
             }
         }
-        for &(b, e, x, _) in &cons {
+        for ((lb, &[ib, ob]), &(e, x, _)) in region.blocks.iter().zip(&region.ends).zip(&cons) {
+            let b = lb.block;
             if e != Border::DontCare {
-                let n = eb.of(b, false);
-                activate(n, &mut active, &mut nodes);
-                nodes[n as usize].add_bias(freq(b), e);
+                activate(ib as u32, &mut active, nodes);
+                nodes[ib].add_bias(freq(b), e);
             }
             if x != Border::DontCare {
-                let n = eb.of(b, true);
-                activate(n, &mut active, &mut nodes);
-                nodes[n as usize].add_bias(freq(b), x);
+                activate(ob as u32, &mut active, nodes);
+                nodes[ob].add_bias(freq(b), x);
             }
         }
         // 迭代：节点按偏置与邻居的加权和取值，变了就把意见不同的邻居放进待办
@@ -304,17 +339,17 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         };
         let mut todo: Vec<u32> = Vec::new();
         for &n in &active {
-            if update(n as usize, &mut nodes) {
+            if update(n as usize, nodes) {
                 todo.extend(nodes[n as usize].links.iter().map(|l| l.1));
             }
         }
-        let mut limit = eb.count as usize * 10;
+        let mut limit = region.limit;
         while let Some(n) = todo.pop() {
             if limit == 0 {
                 break;
             }
             limit -= 1;
-            if update(n as usize, &mut nodes) {
+            if update(n as usize, nodes) {
                 let v = nodes[n as usize].value;
                 todo.extend(nodes[n as usize].links.iter().filter(|l| nodes[l.1 as usize].value != v).map(|l| l.1));
             }
@@ -326,9 +361,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // 代价（LLVM calcGlobalSplitCost）：有使用的块边界与约束不符的地方各一次存取；穿过的块两端位置不同一次、
         // 两端都在寄存器但块内有干涉两次
         let mut cost = static_cost;
-        // cons 与 blocks 同序一一对应（原来按块号线性找）
-        for (&(b, e, x, intf), lb) in cons.iter().zip(blocks) {
-            let (ri, ro) = (in_reg[eb.of(b, false) as usize], in_reg[eb.of(b, true) as usize]);
+        for ((lb, &[ib, ob]), &(e, x, intf)) in region.blocks.iter().zip(&region.ends).zip(&cons) {
+            let b = lb.block;
+            let (ri, ro) = (in_reg[ib], in_reg[ob]);
             if lb.uses.is_some() {
                 let mut ins = 0u32;
                 if lb.live_in {
@@ -369,11 +404,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if self.ctx.spillsets[self.ctx.bundles[bundle].spillset].splits > 0 {
             return false;
         }
-        let eb = match self.ctx.edge_bundles.take() {
+        let mut eb = match self.ctx.edge_bundles.take() {
             Some(eb) => eb,
             None => EdgeBundles::new(self.func),
         };
         let blocks = self.live_blocks(bundle);
+        let (ends, count) = eb.localize(&blocks);
+        let region = Region { blocks, ends, count, limit: eb.count as usize * 10 };
+        self.ctx.edge_bundles = Some(eb);
+        let mut nodes: Vec<Node> = Vec::new();
         let mut best_cost = self.bundle_use_cost(bundle);
         let mut best: Option<Plan> = None;
         let cands: Vec<PReg> = self.env.preferred(class).into_iter().chain(self.env.non_preferred(class)).collect();
@@ -381,31 +420,27 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             if limit.is_some_and(|l| preg.hw_enc() >= l) {
                 continue;
             }
-            if let Some(p) = self.region_split_plan(&blocks, preg, &eb) {
+            if let Some(p) = self.region_split_plan(&region, preg, best_cost, &mut nodes) {
                 if p.cost < best_cost {
                     best_cost = p.cost;
                     best = Some(p);
                 }
             }
         }
-        let done = match best {
-            Some(plan) => self.apply_region_split(bundle, &plan, &eb),
-            None => false,
-        };
-        self.ctx.edge_bundles = Some(eb);
-        done
+        best.is_some_and(|plan| self.apply_region_split(bundle, &plan, &region))
     }
 
     /// 按求解结果切 bundle（LLVM `splitAroundRegion`）：两侧边界都在寄存器、候选寄存器块内无干涉的块进寄存器段
     /// （原 bundle，提示该寄存器），其余进新 bundle 照常重排；段间的存取由连接搬运生成
-    fn apply_region_split(&mut self, bundle: LiveBundleIndex, plan: &Plan, eb: &EdgeBundles) -> bool {
-        let blocks = self.live_blocks(bundle);
+    fn apply_region_split(&mut self, bundle: LiveBundleIndex, plan: &Plan, region: &Region) -> bool {
         let pi = PRegIndex::new(plan.reg.index());
-        let dest: Vec<(usize, bool)> = blocks
+        let dest: Vec<(usize, bool)> = region
+            .blocks
             .iter()
-            .map(|lb| {
+            .zip(&region.ends)
+            .map(|(lb, &[ib, ob])| {
                 let b = lb.block;
-                let (ib, ob) = (plan.in_reg[eb.of(b, false) as usize], plan.in_reg[eb.of(b, true) as usize]);
+                let (ib, ob) = (plan.in_reg[ib], plan.in_reg[ob]);
                 let sides = (!lb.live_in || ib) && (!lb.live_out || ob);
                 let touches = (lb.live_in && ib) || (lb.live_out && ob) || (!lb.live_in && !lb.live_out);
                 (b, sides && touches && self.block_interference(pi, b).is_none())

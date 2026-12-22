@@ -54,7 +54,7 @@ use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
 use smallvec::SmallVec;
-use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, ValueId};
+use mlircontext::{IdMap, Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, ValueId};
 
 use self::block_data::BlockData;
 use self::links::Links;
@@ -483,6 +483,26 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    /// 把 `bs` 从各自 region 的块表里一起拿掉：每个 region 只扫一遍、只重写一次序号（逐个 [`unlink_block`](Self::unlink_block)
+    /// 是删的块数 × 块表长）
+    fn unlink_blocks(&mut self, bs: &[BlockId]) {
+        let mut from: IdMap<RegionId, usize> = IdMap::default();
+        for &b in bs {
+            let d = self.block_data_mut(b);
+            let i = d.pos as usize;
+            if let Some(r) = d.parent.take() {
+                from.entry(r).and_modify(|f| *f = i.min(*f)).or_insert(i);
+            }
+        }
+        for (r, i) in from {
+            let mut blocks = core::mem::take(&mut self.region_data_mut(r).blocks);
+            // 摘掉的块已没有所属 region
+            blocks.retain(|b| self.block_data(*b).parent.is_some());
+            self.region_data_mut(r).blocks = blocks;
+            self.renumber(r, i);
+        }
+    }
+
     /// 只用来改块表：版本跟着变
     #[inline]
     fn region_data_mut(&mut self, r: RegionId) -> &mut RegionData {
@@ -537,7 +557,9 @@ impl<'a> SsaCfg<'a> {
                 let ops = self.op(o).preorder().collect::<Vec<_>>();
                 self.take_ops(&ops);
             }
-            self.unlink_block(b);
+        }
+        self.unlink_blocks(bs);
+        for &b in bs {
             let bd = self.blocks.take(b).expect("a block");
             assert!(bd.preds.is_empty(), "erasing a block still a successor");
             for v in bd.args {

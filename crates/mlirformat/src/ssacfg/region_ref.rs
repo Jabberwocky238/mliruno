@@ -196,4 +196,26 @@ mod tests {
         ssa.region_mut(tmp).splice(r, 1);
         check(&ssa);
     }
+
+    /// 一批块一起删：可以跨 region、互为后继，剩下的块次序不变、序号等于下标
+    #[test]
+    fn erase_blocks_renumbers_each_region_once() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ctx, &ds);
+        let fs: alloc::vec::Vec<_> = ssa.all_ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
+        let (r, rg) = (ssa.op(fs[0]).region(0), ssa.op(fs[1]).region(0));
+        let bs: alloc::vec::Vec<_> = (0..6).map(|_| ssa.region_mut(r).add_block()).collect();
+        let gs: alloc::vec::Vec<_> = (0..3).map(|_| ssa.region_mut(rg).add_block()).collect();
+        let (entry, g_entry) = (ssa.region(r).blocks()[0], ssa.region(rg).blocks()[0]);
+        ssa.erase_blocks(&[bs[4], gs[0], bs[0], bs[3]]);
+        assert_eq!(ssa.region(r).blocks(), &[entry, bs[1], bs[2], bs[5]]);
+        assert_eq!(ssa.region(rg).blocks(), &[g_entry, gs[1], gs[2]]);
+        for reg in [r, rg] {
+            for (i, &b) in ssa.region(reg).blocks().iter().enumerate() {
+                assert_eq!(ssa.block(b).index(), i, "{b:?}");
+            }
+        }
+        ssa.erase_blocks(&[]);
+        assert_eq!(ssa.region(r).blocks().len(), 4);
+    }
 }

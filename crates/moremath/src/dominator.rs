@@ -5,8 +5,7 @@
 //! ([`Graph`]); a slice of successor lists already is one. What the nodes stand for (basic blocks,
 //! states, …) is none of this module's business.
 //!
-//! [`DomTree::new`] computes the immediate dominators with the Cooper–Harvey–Kennedy iteration over
-//! reverse postorder, then numbers the tree once (preorder / postorder), so that afterwards:
+//! [`DomTree::new`] computes the immediate dominators in one pass with Semi-NCA (Georgiadis), then numbers the tree once (preorder / postorder), so that afterwards:
 //!
 //! * [`DomTree::dominates`] is O(1): two comparisons of those numbers;
 //! * [`DomTree::nearest_common`] walks up by depth, O(depth);
@@ -86,8 +85,30 @@ struct Work {
     pred_off: Vec<usize>,
     pred_idx: Vec<usize>,
     order: Vec<usize>,
+    dfs: Dfs,
+    semi: Semi,
     seen: Vec<bool>,
     stack: Vec<(usize, usize)>,
+}
+
+/// 图的深度优先生成树：先序编号 → 结点、父结点的先序编号（入口的父是它自己）
+#[derive(Clone, Debug, Default)]
+struct Dfs {
+    node: Vec<usize>,
+    parent: Vec<usize>,
+}
+
+/// Semi-NCA 的工作区，都按先序编号
+#[derive(Clone, Debug, Default)]
+struct Semi {
+    /// 半支配点
+    semi: Vec<usize>,
+    /// 路径压缩后的祖先、到它为止的路上最小的半支配点
+    anc: Vec<usize>,
+    low: Vec<usize>,
+    /// 直接支配点
+    dom: Vec<usize>,
+    path: Vec<usize>,
 }
 
 impl DomTree {
@@ -110,50 +131,14 @@ impl DomTree {
         let n = g.len();
         assert!(entry < n, "entry {entry} is not a node (the graph has {n})");
         self.entry = entry;
-        let Work { succ_off, succ_idx, pred_off, pred_idx, order, seen, stack } = &mut self.work;
+        let Work { succ_off, succ_idx, pred_off, pred_idx, order, dfs, semi, seen, stack } = &mut self.work;
         flatten(g, succ_off, succ_idx);
-        reverse_postorder(succ_off, succ_idx, entry, seen, stack, &mut self.rpo);
+        reverse_postorder(succ_off, succ_idx, entry, seen, stack, &mut self.rpo, dfs);
         predecessors(succ_off, succ_idx, pred_off, pred_idx, order);
-        order.clear();
-        order.resize(n, NONE);
-        for (i, &v) in self.rpo.iter().enumerate() {
-            order[v] = i;
-        }
         let idom = &mut self.idom;
         idom.clear();
         idom.resize(n, NONE);
-        idom[entry] = entry;
-        let intersect = |idom: &[usize], mut a: usize, mut b: usize| {
-            while a != b {
-                while order[a] > order[b] {
-                    a = idom[a];
-                }
-                while order[b] > order[a] {
-                    b = idom[b];
-                }
-            }
-            a
-        };
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &v in self.rpo.iter().skip(1) {
-                let mut new = NONE;
-                for &p in &pred_idx[pred_off[v]..pred_off[v + 1]] {
-                    if idom[p] != NONE {
-                        new = if new == NONE {
-                            p
-                        } else {
-                            intersect(idom, p, new)
-                        };
-                    }
-                }
-                if new != idom[v] {
-                    idom[v] = new;
-                    changed = true;
-                }
-            }
-        }
+        semi_nca(pred_off, pred_idx, dfs, order, semi, idom);
         let (start, kids) = (&mut self.start, &mut self.kids);
         start.clear();
         start.resize(n + 1, 0);
@@ -167,7 +152,7 @@ impl DomTree {
         }
         kids.clear();
         kids.resize(start[n], 0);
-        // 各父结点的写入位置借 `order` 存（上面的迭代已用完它）
+        // 各父结点的写入位置借 `order` 存（`semi_nca` 已用完它）
         order.clear();
         order.extend_from_slice(&start[..n]);
         for (v, &d) in idom.iter().enumerate() {
@@ -351,21 +336,81 @@ fn predecessors(succ_off: &[usize], succ_idx: &[usize], off: &mut Vec<usize>, id
     }
 }
 
-/// Reverse postorder of the nodes reachable from `entry` (depth first, successors in order), into `order`.
-fn reverse_postorder(succ_off: &[usize], succ_idx: &[usize], entry: usize, seen: &mut Vec<bool>, stack: &mut Vec<(usize, usize)>, order: &mut Vec<usize>) {
+/// 直接支配点（Semi-NCA）：按先序从大到小求半支配点（带路径压缩），再按先序从小到大沿已求出的支配树上爬到半支配点。
+/// 只要一遍；很多块汇到同一个出口时，逐个前驱爬支配链的迭代法是平方级。`num` 是工作区（结点 → 先序编号）
+fn semi_nca(pred_off: &[usize], pred_idx: &[usize], dfs: &Dfs, num: &mut Vec<usize>, work: &mut Semi, idom: &mut [usize]) {
+    let m = dfs.node.len();
+    num.clear();
+    num.resize(idom.len(), NONE);
+    for (i, &v) in dfs.node.iter().enumerate() {
+        num[v] = i;
+    }
+    let Semi { semi, anc, low, dom, path } = work;
+    for v in [&mut *semi, &mut *anc, &mut *low, &mut *dom] {
+        v.clear();
+        v.extend_from_slice(&dfs.parent);
+    }
+    for w in (1..m).rev() {
+        let v = dfs.node[w];
+        for &p in &pred_idx[pred_off[v]..pred_off[v + 1]] {
+            let p = num[p];
+            if p == NONE {
+                continue;
+            }
+            // 编号大于 `w` 的已求过，取它到树根（编号不大于 `w` 处为止）路上最小的半支配点
+            let s = if p <= w {
+                p
+            } else {
+                let mut x = p;
+                while anc[x] > w {
+                    path.push(x);
+                    x = anc[x];
+                }
+                while let Some(y) = path.pop() {
+                    let a = anc[y];
+                    low[y] = low[y].min(low[a]);
+                    anc[y] = anc[a];
+                }
+                low[p]
+            };
+            semi[w] = semi[w].min(s);
+        }
+        low[w] = semi[w];
+    }
+    for w in 0..m {
+        let mut d = dfs.parent[w];
+        while d > semi[w] {
+            d = dom[d];
+        }
+        dom[w] = d;
+        idom[dfs.node[w]] = dfs.node[d];
+    }
+}
+
+/// Reverse postorder of the nodes reachable from `entry` (depth first, successors in order), into `order`;
+/// the spanning tree of that same walk into `dfs`.
+fn reverse_postorder(succ_off: &[usize], succ_idx: &[usize], entry: usize, seen: &mut Vec<bool>, stack: &mut Vec<(usize, usize)>, order: &mut Vec<usize>, dfs: &mut Dfs) {
     let n = succ_off.len() - 1;
     seen.clear();
     seen.resize(n, false);
     order.clear();
+    dfs.node.clear();
+    dfs.parent.clear();
+    dfs.node.push(entry);
+    dfs.parent.push(0);
+    // 栈里存先序编号
     stack.clear();
-    stack.push((entry, 0));
+    stack.push((0, 0));
     seen[entry] = true;
-    while let Some((v, i)) = stack.pop() {
+    while let Some((k, i)) = stack.pop() {
+        let v = dfs.node[k];
         if let Some(&s) = succ_idx[succ_off[v]..succ_off[v + 1]].get(i) {
-            stack.push((v, i + 1));
+            stack.push((k, i + 1));
             if !seen[s] {
                 seen[s] = true;
-                stack.push((s, 0));
+                stack.push((dfs.node.len(), 0));
+                dfs.node.push(s);
+                dfs.parent.push(k);
             }
         } else {
             order.push(v);
@@ -412,6 +457,48 @@ mod tests {
         assert_eq!(t.depth(3), Some(3));
         assert_eq!(t.reverse_postorder(), &[0, 1, 2, 3]);
         assert_eq!(t.frontiers(&g[..])[2], vec![1]);
+    }
+
+    /// 与定义逐点核对：`a` 支配 `b` ⇔ 去掉 `a` 后入口到不了 `b`。图用固定种子的线性同余数造，含回边、自环、不可达结点
+    #[test]
+    fn matches_definition() {
+        let mut x = 1u64;
+        let mut rand = |k: usize| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) as usize % k
+        };
+        let reach = |g: &[Vec<usize>], cut: usize| {
+            let mut seen = vec![false; g.len()];
+            let mut todo = if cut == 0 { vec![] } else { vec![0] };
+            while let Some(v) = todo.pop() {
+                if !core::mem::replace(&mut seen[v], true) {
+                    todo.extend(g[v].iter().copied().filter(|&s| s != cut));
+                }
+            }
+            seen
+        };
+        let mut t = DomTree::new(&[Vec::new()][..], 0);
+        for _ in 0..400 {
+            let n = 1 + rand(14);
+            let g: Vec<Vec<usize>> = (0..n).map(|_| (0..rand(4)).map(|_| rand(n)).collect()).collect();
+            t.rebuild(&g[..], 0);
+            let all = reach(&g, NONE);
+            for a in 0..n {
+                let without = reach(&g, a);
+                for b in 0..n {
+                    assert_eq!(t.dominates(a, b), all[a] && all[b] && !without[b], "{a} dom {b} in {g:?}");
+                }
+            }
+        }
+    }
+
+    /// 一条长链、每个结点都有边到同一个出口：出口由入口直接支配（逐前驱爬链的做法在这里是平方级）
+    #[test]
+    fn chain_with_shared_exit() {
+        let n = 200_000;
+        let g: Vec<Vec<usize>> = (0..=n).map(|v| if v == n { vec![] } else { vec![n, v + 1] }).collect();
+        let t = DomTree::new(&g[..], 0);
+        assert_eq!((t.idom(n), t.idom(n - 1)), (Some(0), Some(n - 2)));
     }
 
     /// An entry other than 0, and a self loop on it
