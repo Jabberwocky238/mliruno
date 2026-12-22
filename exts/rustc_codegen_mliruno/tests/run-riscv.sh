@@ -15,7 +15,7 @@ musl=${MUSL_RV64:?请把 MUSL_RV64 设为 riscv64 musl 的目录}
 backend=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-names="basic globals arith regs args"
+names="basic globals arith regs args narrow"
 
 # C 驱动在容器里编，带出 libgcc.a
 mkdir -p "$out/m"
@@ -30,8 +30,10 @@ for n in $names; do cp "$here/${n}_driver.c" "$out/"; done
 # O0 时 core 里的前置条件检查会调 panic：带上目标的 libcore（与 compiler_builtins）
 sysroot=$(rustc +nightly --print sysroot)/lib/rustlib/riscv64gc-unknown-linux-gnu/lib
 rlibs="$(ls "$sysroot"/libcore-*.rlib) $(ls "$sysroot"/libcompiler_builtins-*.rlib)"
-link() { "$lld" -static -o "$1" "$musl/crt1.o" "$musl/crti.o" "$2" "$3" "$musl/libc.a" $rlibs "$out/libgcc.a" "$musl/crtn.o"; }
+link() { "$lld" -static -o "$1" "$musl/crt1.o" "$musl/crti.o" "$2" "$3" $(ls "$out/${n}_peer.o" 2>/dev/null) "$musl/libc.a" $rlibs "$out/libgcc.a" "$musl/crtn.o"; }
+# 有 <名字>_peer.rs 的另带一个目标文件：互相调用的另一方，总由普通 rustc 编
 for n in $names; do
+    if [ -f "$here/${n}_peer.rs" ]; then rustc +nightly --target riscv64gc-unknown-linux-gnu --crate-type=lib -Cpanic=abort -O --emit=obj -o "$out/${n}_peer.o" "$here/${n}_peer.rs" 2>/dev/null; fi
     rustc +nightly --target riscv64gc-unknown-linux-gnu --crate-type=lib -Cpanic=abort -O --emit=obj -o "$out/ref_$n.o" "$here/$n.rs" 2>/dev/null
     link "$out/x_ref_$n" "$out/${n}_driver.o" "$out/ref_$n.o"
     for opt in "" -O; do
