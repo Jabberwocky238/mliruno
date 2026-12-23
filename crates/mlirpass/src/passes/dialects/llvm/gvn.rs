@@ -197,7 +197,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 其余用处都是把地址 `a` 存走（捕获点 C）——没有读，槽里的值只有经捕获出去的指针才看得到。把 S 挪到每个 C 前面（照抄 S 补一个写），
     /// 删掉 S。regex epsilon_closure：EARLYESC 把读都转发掉以后，sid 等槽每圈仍存一次，捕获只在拼 panic 参数的冷块。
     /// 要求（每个 C）：S 支配 C（同块时 S 在前）；从 S 往后、不再进 S 所在块、走得到 C 的路上（[`on`]）既不重新定义写入的值（C 处的
-    /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值）。
+    /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值），
+    /// 也走不到任何一个捕获点（含 C 自己）：地址交出去以后槽可能已经被别人改过，在后一个捕获点前补写会冲掉它。
     /// 动了 IR 为真
     fn sink_store(&self, ssa: &mut SsaCfg<'_>, succs: &[Vec<usize>], preds: &[Vec<usize>], tree: &Tree<'_>, a: ValueId) -> bool {
         let mut store: Option<(OpId, llvm::StoreOp)> = None;
@@ -271,7 +272,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     return false;
                 }
             }
-            // 从 C 走不回 S 所在块
+            // 从 C 走不回 S 所在块，也走不到捕获点
+            if caps.iter().any(|&d| d != c && pos(ssa, d) == Some(cb)) {
+                return false;
+            }
             let mut seen = vec![false; n];
             let mut w: Vec<usize> = succs[cb].clone();
             while let Some(b) = w.pop() {
@@ -283,6 +287,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 }
                 seen[b] = true;
                 w.extend(succs[b].iter().copied());
+            }
+            if caps.iter().any(|&d| pos(ssa, d).is_some_and(|b| seen[b])) {
+                return false;
             }
         }
         for &c in &caps {
@@ -1004,6 +1011,33 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         let body: Vec<&&str> = lines[head + 1..].iter().take_while(|l| !l.trim_start().starts_with('^')).collect();
         assert!(!body.iter().any(|l| l.contains("llvm.store")), "{got}");
         assert_eq!(got.matches("llvm.store").count(), 2, "{got}");
+    }
+
+    /// 存下沉的反例与正例。地址先存进 %s 交给 @g（@g 能经它改槽），之后又存一次：在第二处前补写会冲掉 @g 写的值，不挪
+    /// （Rust：`let mut r = 0; (0..n).map(|_| { r = f(); .. }).collect(); println!("{r}")` 打出 0）；捕获点在环里绕回自己也不挪。
+    /// 两处捕获在互斥的分支上时照样挪
+    #[test]
+    fn sink_store_needs_a_first_capture() {
+        let f = |body: &str| {
+            run(&alloc::format!(
+                "llvm.func @g(!llvm.ptr)\nllvm.func @f(%v: i64, %b: i1, %s: !llvm.ptr) {{\n  %c1 = llvm.mlir.constant(1 : i64) : i64\n  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr\n  llvm.store %v, %a : i64, !llvm.ptr\n{body}}}\n"
+            ))
+        };
+        let writes = |out: &str| out.lines().filter(|l| l.contains("llvm.store %arg0,")).count();
+        let cap = "  llvm.store %a, %s : !llvm.ptr, !llvm.ptr\n  llvm.call @g(%s) : (!llvm.ptr) -> ()\n";
+        for body in [
+            alloc::format!("{cap}{cap}  llvm.return\n"),
+            alloc::format!("{cap}  llvm.br ^bb1\n^bb1:\n{cap}  llvm.cond_br %b, ^bb2, ^bb3\n^bb2:\n  llvm.call @g(%s) : (!llvm.ptr) -> ()\n  llvm.br ^bb3\n^bb3:\n  llvm.return\n"),
+            alloc::format!("  llvm.br ^bb1\n^bb1:\n{cap}  llvm.cond_br %b, ^bb1, ^bb2\n^bb2:\n  llvm.return\n"),
+        ] {
+            let out = f(&body);
+            assert_eq!(writes(&out), 1, "{out}");
+            assert!(out.find("llvm.store %arg0,") < out.find("llvm.call"), "{out}");
+            let entry = out.split("^bb1").next().unwrap_or_default();
+            assert!(entry.contains("llvm.store %arg0,"), "{out}");
+        }
+        let out = f(&alloc::format!("  llvm.cond_br %b, ^bb1, ^bb2\n^bb1:\n{cap}  llvm.return\n^bb2:\n  llvm.store %a, %s : !llvm.ptr, !llvm.ptr\n  llvm.return\n"));
+        assert_eq!(writes(&out), 2, "{out}");
     }
 
     /// 同块的两个游标参数：进来时是 p+8 / p+16，回边上是 r+8 / r+16，每条边上都差 8 字节——经 g 的写改不到 r 处，
