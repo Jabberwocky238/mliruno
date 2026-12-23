@@ -10,6 +10,8 @@
 //! - 同 LLVM 按 known bits 判下标必在表内：switch 值无符号的上界 M 已知（`and` 常量、`zext`、`urem` / `lshr` 常量）、case 都非负、
 //!   0..=M 够稠密时，表从 0 排到 M（没有 case 的位置填缺省值），不做越界检查（rustc 的 `match b & 7 { 0.. 6, _ }`）；
 //!   case 的跨度正好占满 switch 值的位宽时（u8 的 3..=255）同样不做越界检查。
+//! - 整体不够稠密、但由几段够稠密的值拼成的（DWARF 常量：标准段 0x01..、厂商段 0x2001.. / 0x3fe1..）：各段拆成各自的
+//!   switch 再换（[`split_runs`]），前面逐段判 `x - 段下界 < 段跨度`；不成段的 case 留在最后的 switch 里。
 //!
 //! 要在模块里加全局量，在模块层跑（各函数依次处理）。
 
@@ -29,6 +31,9 @@ use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// case 值跨度的上限
 const MAX_RANGE: i64 = 256;
+
+/// 稀疏的 switch 里一段至少这么多个 case 才拆出来（拆一段要一次范围判断加一次查表，约十来条指令；留成比较每个 case 六条上下）
+const MIN_RUN: usize = 4;
 
 /// switch 换成查表
 #[derive(Default)]
@@ -100,6 +105,112 @@ fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: Bloc
     Some((t, branches.operands(ssa, sw, k)?))
 }
 
+/// 整体不够稠密的 switch（各去向都只给同一个合流块传常量）里够稠密的各段（跨度 ≤ case 数的两倍、case 不少于 [`MIN_RUN`]）
+/// 拆成各自的 switch，返回这些新 switch（调用者接着把它们换成查表）：
+///
+/// ```text
+/// switch x, ^d [..]   →   cond_br (x - lo1 <u span1), ^t1, ^n1
+///                         ^t1: switch x, ^d [第 1 段的 case]
+///                         ^n1: cond_br (x - lo2 <u span2), ^t2, ^n2
+///                         ..
+///                         ^nk: switch x, ^d [不成段的 case]        （没有剩下的就是 br ^d）
+/// ```
+///
+/// gimli 的 `DwAt::static_string`（281 路，值分布在 0x01..0x8c、0x2001..、0x2101..、0x3fe1.. 等 11 段里）原来整个留成比较树
+fn split_runs<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, branches: &BranchTable, sw: OpId, s: &llvm::SwitchOp, vals: &[i64], tls: &[String]) -> Vec<OpId> {
+    let xty = mlircontext::IntoStatic::into_static(ssa.value(s.value).ty().clone());
+    let (Some(segments), Some(from)) = (s.case_operand_segments.ints(), ssa.op(sw).parent_block()) else { return Vec::new() };
+    let Some(region) = ssa.block(from).parent() else { return Vec::new() };
+    if !matches!(xty, Type::Integer { width, .. } if width <= 64) || segments.len() != vals.len() {
+        return Vec::new();
+    }
+    // 各去向（含 default，除非它是 unreachable）都只给同一个合流块传常量
+    let succs = ssa.op(sw).successors().to_vec();
+    let mut merge: Option<BlockId> = None;
+    for (k, &t) in succs.iter().enumerate() {
+        if k == 0 && unreachable_block(ssa, t) {
+            continue;
+        }
+        match resolve(ssa, branches, sw, k, t) {
+            Some((m, ops)) if merge.is_none_or(|x| x == m) && ops.iter().all(|&v| cell(ssa, v, tls).is_some()) => merge = Some(m),
+            _ => return Vec::new(),
+        }
+    }
+    // 按值排好，从小到大贪心地取段
+    let mut order: Vec<usize> = (0..vals.len()).collect();
+    order.sort_by_key(|&i| vals[i]);
+    let span = |i: usize, j: usize| vals[order[j]].checked_sub(vals[order[i]]).and_then(|d| d.checked_add(1));
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i;
+        while j + 1 < order.len() && span(i, j + 1).is_some_and(|n| n <= MAX_RANGE && n <= 2 * (j + 2 - i) as i64) {
+            j += 1;
+        }
+        if j + 1 - i >= MIN_RUN {
+            runs.push((i, j));
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+    if runs.is_empty() {
+        return Vec::new();
+    }
+    // 各 case 的实参
+    let mut ops: Vec<&[ValueId]> = Vec::with_capacity(vals.len());
+    let mut rest = &s.case_operands[..];
+    for &n in &segments {
+        let (head, tail) = rest.split_at(n as usize);
+        ops.push(head);
+        rest = tail;
+    }
+    // 只含 `picked`（`order` 的下标）这些 case 的 switch
+    let part = |picked: &[usize]| {
+        let ids: Vec<usize> = picked.iter().map(|&k| order[k]).collect();
+        let values: Vec<String> = ids.iter().map(|&c| alloc::string::ToString::to_string(&vals[c])).collect();
+        let body = if values.len() == 1 { format!("<{}>", values[0]) } else { format!("<[{}]>", values.join(", ")) };
+        llvm::SwitchOp {
+            value: s.value,
+            default_operands: s.default_operands.clone(),
+            case_operands: ids.iter().flat_map(|&c| ops[c].iter().copied()).collect(),
+            case_values: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(body), ty: Some(Type::vector(&[ids.len() as i64], &[], xty.clone())) }),
+            case_operand_segments: Attribute::dense_array(32, &ids.iter().map(|&c| ops[c].len() as i32).collect::<Vec<_>>()),
+            default_destination: s.default_destination,
+            case_destinations: ids.iter().map(|&c| s.case_destinations[c]).collect(),
+            ..Default::default()
+        }
+    };
+    let mut taken = alloc::vec![false; order.len()];
+    let mut made = Vec::new();
+    let mut at = At::Before(sw);
+    let i1 = mlirformat::Cursor::fixed_type("i1");
+    for &(i, j) in &runs {
+        taken[i..=j].iter_mut().for_each(|t| *t = true);
+        let (table, next) = (ssa.region_mut(region).add_block(), ssa.region_mut(region).add_block());
+        let mut b = Build::new(ssa, cx.dialects());
+        let h_x = b.ssa.interners().legacy_ty(&xty);
+        let int = |b: &mut Build<'_, '_>, v: i64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, xty.clone()), res: h_x, ..Default::default() }, at);
+        let lo = int(&mut b, vals[order[i]]);
+        let idx = b.value(&llvm::SubOp { lhs: s.value, rhs: lo, res: h_x, ..Default::default() }, at);
+        let n = int(&mut b, span(i, j).expect("取段时算过"));
+        let h_i1 = b.ssa.interners().legacy_ty(&i1);
+        let inside = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: h_i1, ..Default::default() }, at);
+        b.op(&llvm::CondBrOp { condition: inside, true_dest: table, false_dest: next, ..Default::default() }, at);
+        made.push(b.op(&part(&(i..=j).collect::<Vec<_>>()), At::End(table)));
+        at = At::End(next);
+    }
+    let left: Vec<usize> = (0..order.len()).filter(|&k| !taken[k]).collect();
+    let mut b = Build::new(ssa, cx.dialects());
+    if left.is_empty() {
+        b.op(&llvm::BrOp { dest: s.default_destination, dest_operands: s.default_operands.clone(), ..Default::default() }, at);
+    } else {
+        b.op(&part(&left), at);
+    }
+    ssa.op_mut(sw).erase();
+    made
+}
+
 /// 整数值 `v` 无符号的上界（看不出时取位宽的全 1）
 fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
     let w = ssa.value(v).ty().scalar_int_width()?;
@@ -160,8 +271,11 @@ impl Pass for SwitchToTable {
                 Some(Attribute::Str { lit, .. }) => String::from(&*lit),
                 _ => continue,
             };
-            let switches: Vec<OpId> = ssa.op(f).preorder().filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
-            for sw in switches {
+            let mut switches: Vec<OpId> = ssa.op(f).preorder().filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
+            // 稀疏的 switch 拆出的各段接在后面，同样换成查表
+            let mut next = 0;
+            while let Some(&sw) = switches.get(next) {
+                next += 1;
                 let Some(s) = ssa.op(sw).get::<llvm::SwitchOp>() else { continue };
                 let Some(vals) = case_values(&s.case_values) else { continue };
                 if vals.len() < 3 || vals.len() != s.case_destinations.len() {
@@ -182,6 +296,7 @@ impl Pass for SwitchToTable {
                     range = umax(ssa, s.value, 6).expect("上面算过") as i64 + 1;
                 }
                 if range > MAX_RANGE || range > 2 * vals.len() as i64 + i64::from(covered) * 2 {
+                    switches.extend(split_runs(ssa, cx, &branches, sw, &s, &vals, &tls));
                     continue;
                 }
                 // 各去向：后继 0 是 default，之后依次是各 case
@@ -527,5 +642,30 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("llvm.switch") && !got.contains("__switch_table"), "{got}");
+    }
+
+    /// 两段稠密的值（1..=5、0x2001..=0x2004）加一个孤零零的 900：两段各成一张表，900 留在最后的 switch 里
+    #[test]
+    fn sparse_runs_split() {
+        let values = [1, 2, 3, 4, 5, 0x2001, 0x2002, 0x2003, 0x2004, 900];
+        let consts: String = (0..values.len()).map(|k| format!("    %k{k} = llvm.mlir.constant({} : i64) : i64\n", 100 + k)).collect();
+        let cases: String = values.iter().enumerate().map(|(k, v)| format!("      {v}: ^m(%k{k} : i64)")).collect::<Vec<_>>().join(",\n");
+        let src = format!("module {{\n  llvm.func @f(%x: i16) -> i64 {{\n{consts}    %d = llvm.mlir.constant(7 : i64) : i64\n    llvm.switch %x : i16, ^m(%d : i64) [\n{cases}\n    ]\n  ^m(%r: i64):\n    llvm.return %r : i64\n  }}\n}}\n");
+        let got = run(&src);
+        assert!(got.contains("[100, 101, 102, 103, 104]") && got.contains("[105, 106, 107, 108]"), "{got}");
+        assert_eq!(got.matches("llvm.cond_br").count(), 2, "{got}");
+        // 剩下的 switch 只有 900 一路
+        assert_eq!(got.matches("llvm.switch").count(), 1, "{got}");
+        assert!(got.contains("900: ^") && !got.contains("8193: ^"), "{got}");
+    }
+
+    /// 稀疏、也凑不出一段（每段不到 4 个 case）：不动
+    #[test]
+    fn sparse_without_runs_kept() {
+        let values = [1, 2, 3, 500, 501, 502, 9000];
+        let cases: String = values.iter().map(|v| format!("      {v}: ^m(%k : i64)")).collect::<Vec<_>>().join(",\n");
+        let src = format!("module {{\n  llvm.func @f(%x: i16) -> i64 {{\n    %k = llvm.mlir.constant(1 : i64) : i64\n    %d = llvm.mlir.constant(7 : i64) : i64\n    llvm.switch %x : i16, ^m(%d : i64) [\n{cases}\n    ]\n  ^m(%r: i64):\n    llvm.return %r : i64\n  }}\n}}\n");
+        let got = run(&src);
+        assert!(!got.contains("llvm.cond_br") && !got.contains("__switch_table") && got.matches("llvm.switch").count() == 1, "{got}");
     }
 }
