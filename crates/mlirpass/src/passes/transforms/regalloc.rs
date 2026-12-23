@@ -1287,15 +1287,17 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     fn drop_self_copies(&mut self) {
         let roles = self.isa.roles();
+        let mut gone = Vec::new();
         for o in ops(self.ssa(), self.region) {
             let Some(src) = roles.copy_src(self.ssa(), o) else { continue };
             let dst = self.ssa().op(o).result(0);
             let (Some(a), Some(b)) = (self.isa.reg_of(self.ssa().value(src).ty()), self.isa.reg_of(self.ssa().value(dst).ty())) else { continue };
             if a == b && a.1.is_some() && (a.0, a.1) != (RegClass::Int, Some(self.isa.regs(false).sp)) {
                 self.cx.ssa.value_mut(dst).replace_all_uses(src);
-                self.cx.ssa.op_mut(o).erase();
+                gone.push(o);
             }
         }
+        self.cx.ssa.erase_ops(&gone);
     }
 
     /// 入口块里物理寄存器 `class`/`n` 的 live-in（没有就添一个入口块参数；同一寄存器有几个时取第一个）

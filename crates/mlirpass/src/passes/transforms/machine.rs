@@ -754,9 +754,7 @@ pub(super) fn redundant_slot_stores(
     for (i, &b) in blocks.iter().enumerate() {
         let _ = walk(ssa, b, entry(&out, i).unwrap_or_default(), &mut dead);
     }
-    for o in dead {
-        ssa.op_mut(o).erase();
-    }
+    ssa.erase_ops(&dead);
 }
 
 /// 分配后删掉多余的读栈槽：读 `[sp, #k]` 进寄存器 `r` 时，`r` 此刻一定还装着槽 k 的内容（之前从槽 k 读进 `r`，或把 `r` 存进
@@ -854,11 +852,12 @@ pub(super) fn redundant_slot_loads(
         st.retain(|&(_, v)| !phys(ssa.value(v).ty()).is_some_and(|r| scratch.contains(&r)));
         out.push((b, st));
     }
-    for (o, v) in dead.into_iter().chain(forward) {
+    dead.extend(forward);
+    for &(o, v) in &dead {
         let r = ssa.op(o).result(0);
         ssa.value_mut(r).replace_all_uses(v);
-        ssa.op_mut(o).erase();
     }
+    ssa.erase_ops(&dead.into_iter().map(|(o, _)| o).collect::<Vec<_>>());
 }
 
 /// 活跃的字节段（基址，起，止），按起点排好，没有一段包住另一段：同一基址上止点因此也递增，查、加、作废都二分。
@@ -1082,9 +1081,7 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
             let _ = walk(i, exit, &mut dead);
         }
     }
-    for o in dead {
-        ssa.op_mut(o).erase();
-    }
+    ssa.erase_ops(&dead);
 }
 
 #[cfg(all(test, feature = "dialect-aarch64"))]
