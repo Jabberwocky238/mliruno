@@ -110,6 +110,28 @@ fn first_use_from_threads() {
     }
 }
 
+/// 同一个类型重复注册照旧可以，从头登记
+#[test]
+fn registered_twice() {
+    let mut d = X86::<Bits64>::default();
+    let n = d.ops().len();
+    d.register_op::<scalar::Leave64>();
+    d.register_asm::<scalar::Leave64>();
+    d.register_sdm::<scalar::Leave64>();
+    assert_eq!(d.ops().len(), n);
+    let mut ds = Dialects::new();
+    ds.add(d);
+    let leave = ds.kind_of("x86.leave").unwrap();
+    assert!(ds.by_mnemonic("x86", "leave").contains(&leave));
+}
+
+/// 同名的另一个类型不许盖掉前一个
+#[test]
+#[should_panic(expected = "op x86.leave 已由另一个类型注册")]
+fn registered_by_another_type() {
+    X86::<Bits64>::default().register_op::<scalar::Leave32>();
+}
+
 /// 查找表建好之后再加方言：新 op 也查得到
 #[test]
 fn added_after_lookup() {

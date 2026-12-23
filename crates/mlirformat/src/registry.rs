@@ -223,6 +223,8 @@ pub struct OpRecord {
     /// 字节码里的指令编号（`Op::OPCODE`）
     pub opcode: Option<u32>,
     pub ir: IrFns,
+    /// op 结构体的类型名：认出同名的另一个类型
+    type_name: fn() -> &'static str,
 }
 
 impl OpRecord {
@@ -238,6 +240,7 @@ impl OpRecord {
             segs: <T as Op<'static>>::SEGMENTS,
             opcode: <T as Op<'static>>::OPCODE,
             ir: <IrFns as FnSetOf<T>>::OF,
+            type_name: core::any::type_name::<T>,
         }
     }
 
@@ -443,17 +446,21 @@ pub trait Dialect {
         Vec::new()
     }
 
-    /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
+    /// 注册 op 类型 `T`。同一个类型可以重复注册：从头登记，汇编 / 机器码登记一并清掉。
     ///
     /// # Panics
     ///
-    /// `T::DIALECT` 不是本方言时。
+    /// `T::DIALECT` 不是本方言时；同名的 op 已由另一个类型注册时（悄悄盖掉会让前一个永远用不到）。
     fn register_op<T>(&mut self)
     where
         T: for<'a> OpUNO<'a>,
     {
         let r: &'static OpRecord = const { &OpRecord::of::<T>() };
         assert_eq!(r.dialect, Self::NAMESPACE, "op {}.{} 不属于方言 {}", r.dialect, r.name, Self::NAMESPACE);
+        if let Some(old) = self.ops().get(r.name) {
+            let (old, new) = ((old.type_name)(), (r.type_name)());
+            assert_eq!(old, new, "op {}.{} 已由另一个类型注册", r.dialect, r.name);
+        }
         self.ops_mut().table.insert(r.name, Entry { ir: r, asm: None, mc: None });
         self.ops_mut().sdm.remove(r.name);
     }
