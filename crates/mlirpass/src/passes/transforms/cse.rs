@@ -160,16 +160,21 @@ impl Walk<'_> {
             .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
             .collect();
         let tree = DomTree::new(&succs[..], 0);
-        self.dom_walk(ssa, &blocks, &tree, 0, t);
-    }
-
-    fn dom_walk(&mut self, ssa: &mut SsaCfg<'_>, blocks: &[mlircontext::BlockId], tree: &DomTree, i: usize, t: &mut Table) {
-        let m = t.mark();
-        self.block(ssa, blocks[i], t);
-        for &c in tree.children(i) {
-            self.dom_walk(ssa, blocks, tree, c, t);
+        // 树可以很深（一长串块就是一长串父子），待走的块放在堆上；`marks[d]` 是当前路径上深度 `d` 的块进入前的记号，
+        // 走到深度 `d` 的块时，先退掉上一个走完的同深度的块（连同它下面的）登记的
+        let mut marks = Vec::new();
+        let mut todo = vec![0];
+        while let Some(i) = todo.pop() {
+            let d = tree.depth(i).expect("支配树里的块都可达");
+            if let Some(&m) = marks.get(d) {
+                t.undo(m);
+                marks.truncate(d);
+            }
+            marks.push(t.mark());
+            self.block(ssa, blocks[i], t);
+            todo.extend(tree.children(i).iter().rev());
         }
-        t.undo(m);
+        t.undo(marks[0]);
     }
 
     /// 新开一个无写段，得它的编号（从 1 起，各不相同）
@@ -258,7 +263,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use mlircontext::Context;
-    use mlirformat::dialects::{arith, builtin, func};
+    use mlirformat::dialects::{arith, builtin, cf, func};
     use mlirformat::{Dialect, Dialects};
 
     use super::*;
@@ -276,10 +281,14 @@ mod tests {
         a.register_op::<arith::AddI>();
         a.register_op::<arith::AddF>();
         a.register_op::<arith::MulI>();
+        let mut c = cf::CfDialect::default();
+        c.register_op::<cf::Br>();
+        c.register_op::<cf::CondBr>();
         let mut d = Dialects::new();
         d.add(b);
         d.add(f);
         d.add(a);
+        d.add(c);
         let mut ctx = Context::new();
         d.declare_traits(&mut ctx);
         (ctx, d)
@@ -361,6 +370,47 @@ func.func @f() -> i32 {
 ";
         let out = run(PassManager::on("builtin.module").add(CommonSubexpressionElimination::new()), src);
         assert_eq!(out.matches("arith.constant 1").count(), 2, "{out}");
+    }
+
+    /// 沿支配树继承：祖先块算过的合并；兄弟子树各算各的，互相看不见（退回入口时要退掉两层）
+    #[test]
+    fn scopes_follow_the_dominator_tree() {
+        let src = "func.func @f(%a: i32, %c: i1) -> i32 {
+  %0 = arith.addi %a, %a : i32
+  cf.cond_br %c, ^b1, ^b3
+^b1:
+  cf.br ^b2
+^b2:
+  %1 = arith.addi %a, %a : i32
+  %2 = arith.muli %1, %a : i32
+  cf.br ^b4(%2 : i32)
+^b3:
+  %3 = arith.addi %a, %a : i32
+  %4 = arith.muli %3, %a : i32
+  cf.br ^b4(%4 : i32)
+^b4(%x: i32):
+  %5 = arith.muli %0, %a : i32
+  %6 = arith.addi %x, %5 : i32
+  return %6 : i32
+}
+";
+        let out = run(PassManager::on("func.func").add(CommonSubexpressionElimination::new()), src);
+        assert_eq!((out.matches("arith.addi").count(), out.matches("arith.muli").count()), (2, 3), "{out}");
+    }
+
+    /// 一长串块（支配树深度就是块数）：在小栈的线程上也走得完，入口算过的在最后一块仍能合并
+    #[test]
+    #[cfg_attr(miri, ignore = "五万个块，Miri 太慢")]
+    fn deep_dominator_tree_on_a_small_stack() {
+        const N: usize = 50_000;
+        let body: String = (1..=N).map(|i| alloc::format!("  cf.br ^b{i}\n^b{i}:\n")).collect();
+        let src = alloc::format!("func.func @f(%a: i32) -> i32 {{\n  %0 = arith.addi %a, %a : i32\n{body}  %1 = arith.addi %a, %a : i32\n  %2 = arith.muli %0, %1 : i32\n  return %2 : i32\n}}\n");
+        let (ctx, ds) = setup();
+        let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let f = ssa.block(ssa.top()).first_op().unwrap();
+        let cse = || eliminate(&ds, &ctx, &mut ssa, f, &IdSet::default());
+        std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, cse).unwrap().join().unwrap());
+        assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()).matches("arith.addi").count(), 1);
     }
 
     /// 菱形：入口支配全部，两个分支互不支配，汇合点由入口直接支配；入口与不可达的节点没有直接支配者
