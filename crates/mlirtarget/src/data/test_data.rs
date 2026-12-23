@@ -155,3 +155,59 @@ llvm.mlir.global private constant @named() {section = ".mine"} : !llvm.ptr {
     at(&o, "table", ".rodata", SectionKind::ReadOnly);
     assert!(o.sections.iter().all(|s| s.kind != SectionKind::RelRo));
 }
+
+/// 初值是一长串 `insertvalue`（一个元素一环）：在小栈的线程上也算得出来，栈用量不随元素个数变
+#[test]
+#[cfg_attr(miri, ignore = "五万个 op，Miri 太慢")]
+fn long_initializer_on_a_small_stack() {
+    use core::fmt::Write;
+    const N: usize = 50_000;
+    let mut src = std::format!("llvm.mlir.global private constant @a() : !llvm.array<{N} x i32> {{\n  %u = llvm.mlir.undef : !llvm.array<{N} x i32>\n");
+    for i in 0..N {
+        let from = if i == 0 { std::string::String::from("u") } else { std::format!("v{}", i - 1) };
+        writeln!(src, "  %c{i} = llvm.mlir.constant({} : i32) : i32\n  %v{i} = llvm.insertvalue %c{i}, %{from}[{i}] : !llvm.array<{N} x i32>", i * 3).unwrap();
+    }
+    write!(src, "  llvm.return %v{} : !llvm.array<{N} x i32>\n}}\n", N - 1).unwrap();
+    let mut ds = Dialects::new();
+    ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
+    let ctx = Context::new();
+    let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+    let build = || ObjectBuilder::new().build(&functable::SingleThreadExecutor, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let o = std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, build).unwrap().join().unwrap());
+    let want: Vec<u8> = (0..N as u32).flat_map(|i| (i * 3).to_le_bytes()).collect();
+    assert!(o.sections.iter().find(|s| s.name == ".rodata").unwrap().data == want);
+}
+
+/// 链里放进去的值自己也是一条链；同一处写两次，后写的算数；地址按写的次序记
+#[test]
+fn nested_initializer_writes_in_order() {
+    let src = r#"llvm.mlir.global external @x() : i32
+llvm.mlir.global external @y() : i32
+llvm.mlir.global private constant @a() : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)> {
+  %one = llvm.mlir.constant(1 : i32) : i32
+  %two = llvm.mlir.constant(2 : i32) : i32
+  %three = llvm.mlir.constant(3 : i32) : i32
+  %x = llvm.mlir.addressof @x : !llvm.ptr
+  %y = llvm.mlir.addressof @y : !llvm.ptr
+  %i0 = llvm.mlir.undef : !llvm.struct<(i32, ptr)>
+  %i1 = llvm.insertvalue %two, %i0[0] : !llvm.struct<(i32, ptr)>
+  %i2 = llvm.insertvalue %y, %i1[1] : !llvm.struct<(i32, ptr)>
+  %o0 = llvm.mlir.undef : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)>
+  %o1 = llvm.insertvalue %one, %o0[0] : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)>
+  %o2 = llvm.insertvalue %x, %o1[2] : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)>
+  %o3 = llvm.insertvalue %i2, %o2[1] : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)>
+  %o4 = llvm.insertvalue %three, %o3[1, 0] : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)>
+  llvm.return %o4 : !llvm.struct<(i32, struct<(i32, ptr)>, ptr)>
+}
+"#;
+    let mut ds = Dialects::new();
+    ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
+    let ctx = Context::new();
+    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let s = o.sections.iter().find(|s| s.name == ".rodata").unwrap();
+    let mut want = [0u8; 32];
+    (want[0], want[8]) = (1, 3);
+    assert_eq!(s.data, want);
+    assert_eq!(s.relocs.iter().map(|r| r.insn).collect::<Vec<_>>(), [24, 16]);
+}
