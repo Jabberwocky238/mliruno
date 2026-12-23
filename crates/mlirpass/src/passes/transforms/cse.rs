@@ -61,9 +61,10 @@ impl Pass for CommonSubexpressionElimination {
 
 /// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它
 pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
-    let mut w = Walk { effects, ctx, skip, changed: false, runs: 0 };
+    let mut w = Walk { effects, ctx, skip, dead: Vec::new(), graph: false, changed: false, runs: 0 };
     w.regions(ssa, op, &mut Table::default());
-    w.changed
+    ssa.erase_ops(&w.dead);
+    w.changed || !w.dead.is_empty()
 }
 
 /// 分作用域的表：键 → 先出现的 op；`log` 记录插入顺序，退出作用域时撤销
@@ -105,7 +106,11 @@ struct Walk<'t> {
     ctx: &'t Context,
     /// 已经各自处理过的隔离子 op：不再进入
     skip: &'t IdSet<OpId>,
-    /// 删过 op
+    /// 要删的 op，走完一起删：长块里成千上万个用同一个值时，逐个摘掉使用是平方级的
+    dead: Vec<OpId>,
+    /// 在图 region 里：可以先用后定义，删掉使用者会让还没走到的定义变成没人用，所以当场删
+    graph: bool,
+    /// 当场删过 op
     changed: bool,
     /// 已开过的无写段数（见 [`Self::block`]）
     runs: u32,
@@ -114,8 +119,22 @@ struct Walk<'t> {
 impl Walk<'_> {
     /// `op` 的各个 region
     fn regions(&mut self, ssa: &mut SsaCfg<'_>, op: OpId, t: &mut Table) {
+        let outer = self.graph;
+        let has = |t| self.ctx.has_trait(ssa.op(op).data(), t);
+        self.graph = has(Traits::HAS_ONLY_GRAPH_REGION) || outer && !has(Traits::IS_ISOLATED_FROM_ABOVE);
         for r in ssa.op(op).regions().to_vec() {
             self.region(ssa, r, t);
+        }
+        self.graph = outer;
+    }
+
+    /// 删 `o`（见 [`Self::dead`]）
+    fn erase(&mut self, ssa: &mut SsaCfg<'_>, o: OpId) {
+        if self.graph {
+            ssa.op_mut(o).erase();
+            self.changed = true;
+        } else {
+            self.dead.push(o);
         }
     }
 
@@ -168,8 +187,7 @@ impl Walk<'_> {
                 continue;
             }
             if self.effects.trivially_dead(self.ctx, ssa, o) {
-                ssa.op_mut(o).erase();
-                self.changed = true;
+                self.erase(ssa, o);
                 continue;
             }
             let nested = !ssa.op(o).regions().is_empty();
@@ -221,8 +239,7 @@ impl Walk<'_> {
                 for (a, b) in old.into_iter().zip(new) {
                     ssa.value_mut(a).replace_all_uses(b);
                 }
-                ssa.op_mut(o).erase();
-                self.changed = true;
+                self.erase(ssa, o);
             }
             None => t.push(key, o),
         }

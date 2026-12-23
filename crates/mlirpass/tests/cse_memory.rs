@@ -145,3 +145,18 @@ fn long_block_is_not_quadratic() {
     let (a, b) = (best(&short), best(&long));
     assert!(b < a * 20, "200 组 {a:?}，1600 组 {b:?}");
 }
+
+/// 图 region（module 顶层）可以先用后定义：使用者没人用、删掉之后，后面才走到的定义也没人用了，一起删
+#[test]
+fn graph_region_drops_defs_after_dead_users() {
+    let (out, _) = run("module {\n  %1 = arith.addi %0, %0 : i32\n  %0 = arith.constant 7 : i32\n}\n");
+    assert!(!out.contains("arith."), "{out}");
+}
+
+/// 普通 region：走到定义时使用者还在，定义留到下一遍；使用者本身删掉，别的使用者与它们的次序不变
+#[test]
+fn dead_users_leave_the_definition() {
+    let uses: String = (0..40).map(|i| format!("  %d{i} = arith.muli %k, %x : i32\n  %v{i} = memref.load %m[] : memref<i32>\n  memref.store %k, %m[] : memref<i32>\n")).collect();
+    let (out, _) = run(&format!("func.func @f(%m: memref<i32>, %x: i32) -> i32 {{\n  %k = arith.constant 7 : i32\n{uses}  return %k : i32\n}}\n"));
+    assert_eq!((out.matches("arith.constant 7").count(), out.matches("arith.muli").count(), out.matches("memref.load").count(), out.matches("memref.store").count()), (1, 0, 0, 40), "{out}");
+}

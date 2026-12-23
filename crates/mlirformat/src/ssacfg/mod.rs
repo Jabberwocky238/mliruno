@@ -313,11 +313,26 @@ impl<'a> SsaCfg<'a> {
 
     /// Takes away the uses `ops` make (their operands, their successors)
     fn drop_uses(&mut self, ops: &[OpId]) {
+        // 一批里许多 op 用同一个值时，逐个找、逐个前移是平方级的：使用多的值整表筛一遍，次序不变
+        let mut swept: IdSet<ValueId> = IdSet::default();
+        if ops.len() > 1 {
+            let gone: IdSet<OpId> = ops.iter().copied().collect();
+            for &o in ops {
+                for i in 0..self.node(o).op.operands().len() {
+                    let v = self.node(o).op.operands()[i];
+                    if self.value_data(v).uses.len() > 16 && swept.insert(v) {
+                        self.value_data_mut(v).uses.retain(|u| !gone.contains(&u.op));
+                    }
+                }
+            }
+        }
         for &o in ops {
             // 按位置逐个取，不复制操作数 / 后继列表
             for i in 0..self.node(o).op.operands().len() {
                 let v = self.node(o).op.operands()[i];
-                self.unuse(v, Use { op: o, index: i as u32 });
+                if !swept.contains(&v) {
+                    self.unuse(v, Use { op: o, index: i as u32 });
+                }
             }
             for i in 0..self.node(o).op.successors().len() {
                 let b = self.node(o).op.successors()[i];
@@ -332,8 +347,9 @@ impl<'a> SsaCfg<'a> {
 
     fn unuse(&mut self, v: ValueId, u: Use) {
         let uses = &mut self.value_data_mut(v).uses;
-        // 从后往前找：删 op 多半是倒着删（后加的使用在后面），移动的元素也少
-        if let Some(at) = uses.iter().rposition(|x| *x == u) {
+        // 两头一起找：倒着删的在后面，顺着删的（选指令边走边换）在前面
+        let n = uses.len();
+        if let Some(at) = (0..n.div_ceil(2)).find_map(|i| [n - 1 - i, i].into_iter().find(|&k| uses[k] == u)) {
             uses.remove(at);
         }
     }
@@ -995,6 +1011,31 @@ mod tests {
     fn first_add(ssa: &SsaCfg<'_>) -> OpId {
         let f = ssa.block(ssa.top()).first_op().unwrap();
         ssa.op(f).preorder().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap()
+    }
+
+    /// 成批删与逐个删，留下的使用一样、次序也一样
+    #[test]
+    fn erase_ops_keeps_the_order_of_uses() {
+        let body: String = (0..60).map(|i| alloc::format!("  %{i} = arith.addi %arg0, %arg1 : i32\n")).collect();
+        let src = alloc::format!("func.func @f(%arg0: i32, %arg1: i32) -> i32 {{\n{body}  return %arg0 : i32\n}}\n");
+        let left = |batch: bool| {
+            let (ctx, ds) = (Context::new(), dialects());
+            let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+            let f = ssa.block(ssa.top()).first_op().unwrap();
+            let adds: Vec<OpId> = ssa.op(f).preorder().filter(|&o| ssa.op(o).is::<arith::AddI>()).collect();
+            let a = ssa.op(adds[0]).operands()[0];
+            let gone: Vec<OpId> = adds.iter().copied().enumerate().filter(|(i, _)| i % 3 != 1).map(|(_, o)| o).collect();
+            if batch {
+                ssa.erase_ops(&gone);
+            } else {
+                gone.iter().for_each(|&o| ssa.op_mut(o).erase());
+            }
+            let users: Vec<Option<usize>> = ssa.value(a).uses().iter().map(|u| adds.iter().position(|&o| o == u.op)).collect();
+            (users, ds.print(&ctx, &ssa, false, &crate::test_exec()))
+        };
+        let (users, out) = left(true);
+        assert_eq!((users.len(), out.matches("arith.addi").count()), (21, 20));
+        assert_eq!((users, out), left(false));
     }
 
     #[test]
