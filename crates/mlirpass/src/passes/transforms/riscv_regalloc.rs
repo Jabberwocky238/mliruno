@@ -14,12 +14,12 @@
 //! 两个可选项（缺省都关，给 docc 这类常量多、几乎不用浮点的代码）：
 //! - [`RiscvRegAlloc::fpr_spill`]：整数溢出槽放进函数没用到的浮点寄存器（`fmv.w.x` / `fmv.x.w`，RV64 为 `.d`），
 //!   不读写内存；不含调用的函数先用调用者保存的，含调用的只用被调用者保存的（序言里保存）。
-//! - [`RiscvRegAlloc::const_pool`]：模块级常量池，见 `riscv_pool.rs`。
 //!
 //! 另有两个裸机约定的选项（缺省关；docc 的 CCU 标量核两个都开）：
 //! - [`RiscvRegAlloc::single_float`]：只有 F 没有 D：浮点的拷贝、溢出用 `fsgnj.s` / `flw` / `fsw`。
 //! - [`RiscvRegAlloc::caller_saved_only`]：没有被调用者保存的寄存器（`s0`–`s11`、`fs*` 全按调用者保存分配，序言不保存）。
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
@@ -30,8 +30,10 @@ use mlirformat::{At, Exec, SsaCfg};
 use unoalloc::RegClass;
 
 use super::machine::{MachineOp, Roles};
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
+use super::pre_regalloc::PreRegAllocStep;
+use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile};
 use super::riscv_pool;
+use super::target_pass::{Step, finish};
 use crate::passes::RvXlen;
 use crate::{Pass, PassCx, PassError};
 
@@ -88,10 +90,28 @@ impl<X> RiscvRegAlloc<X> {
         self
     }
 
-    /// 模块级常量池的基址寄存器（如 `gp`、`tp` 即 `[3, 4]`；空为不用池）。这些寄存器整个模块里归池用
+    /// 模块级常量池的基址寄存器（如 `gp`、`tp` 即 `[3, 4]`；空为不用池）。这些寄存器整个模块里归池用。拆开的流水线里是 [`RiscvConstPool`](super::RiscvConstPool)
     pub fn const_pool(mut self, bases: &[u8]) -> Self {
         self.pool = bases.to_vec();
         self
+    }
+}
+
+impl<X: RvXlen> Config for RiscvRegAlloc<X> {
+    type Isa = Riscv<X>;
+
+    fn isa(&self) -> Riscv<X> {
+        Riscv::new(self)
+    }
+
+    fn is_fast(&self) -> bool {
+        self.fast
+    }
+
+    fn allocate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, exec: &dyn Exec) -> Result<(), String> {
+        regalloc::run(ssa, cx.dialects(), op, &self.isa(), self.fast, exec)?;
+        relax_branches(ssa, cx.dialects(), op);
+        Ok(())
     }
 }
 
@@ -110,14 +130,8 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         if !self.pool.is_empty() {
             riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
         }
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::<X>::new(self), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
-        relax_branches(ssa, cx.dialects(), op);
-        // 分配器给分配后删死写记的出参区（machine::OUTGOING_ARGS）：riscv 不跑那一步，去掉
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-        for f in funcs {
-            let Some(&region) = ssa.op(f).regions().first() else { continue };
-            super::machine::drop_outgoing_args(ssa, region);
-        }
+        PreRegAllocStep::run(cx, ssa, op, self, exec).and_then(|()| self.allocate(cx, ssa, op, exec)).map_err(|e| PassError::new(self.name(), e))?;
+        finish(ssa, op);
         Ok(())
     }
 }
@@ -130,8 +144,7 @@ const BRANCH_RANGE: i64 = 4096;
 /// 条件跳转的目标可能超出 ±4 KiB 时改成反着跳过一块、那块里 `j` 到目标（±1 MiB）：块的位置按每条 op
 /// [`OP_BYTES`] 估上界，改一条就重新估，直到都放得下
 fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpId) {
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-    for f in funcs {
+    for f in regalloc::funcs(ssa, op) {
         let region = ssa.op(f).region(0);
         loop {
             let blocks = ssa.region(region).blocks().to_vec();
@@ -197,7 +210,7 @@ fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
 }
 
 /// riscv 的发射与 op 角色表
-struct Riscv<X> {
+pub(super) struct Riscv<X> {
     xlen: PhantomData<fn() -> X>,
     /// 出调用帧信息（[`RiscvRegAlloc::unwind_tables`]）
     unwind: bool,

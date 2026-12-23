@@ -397,6 +397,16 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         self.ssa.node_mut(op).op.operands_mut()[i] = v;
     }
 
+    /// Replaces every operand that is `old` with `new`
+    pub fn replace_operand(&mut self, old: ValueId, new: ValueId) {
+        let op = self.id;
+        for i in 0..self.ssa.node(op).op.operands().len() {
+            if self.ssa.node(op).op.operands()[i] == old {
+                self.set_operand(i, new);
+            }
+        }
+    }
+
     /// Sets operand group `g` of `op` to `vs` (the group may change size)
     pub fn set_operand_group(&mut self, g: usize, vs: &[ValueId]) {
         let op = self.id;

@@ -19,10 +19,12 @@ use mlirformat::{Exec, SsaCfg};
 use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile, Tuple, TupleOp};
+use super::pre_regalloc::PreRegAllocStep;
+use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile, Tuple, TupleOp};
+use super::target_pass::{DeadSlotElimStep, Step};
 use crate::{Pass, PassCx, PassError};
 
-/// aarch64 的寄存器分配与栈帧
+/// aarch64 的寄存器分配与栈帧，连同分配前的优化与删死的写栈槽；拆开的见 [`RegAllocOnly`](crate::RegAllocOnly)
 pub struct Aarch64RegAlloc {
     fast: bool,
     unwind: bool,
@@ -59,6 +61,18 @@ impl Aarch64RegAlloc {
     }
 }
 
+impl Config for Aarch64RegAlloc {
+    type Isa = Aarch64;
+
+    fn isa(&self) -> Aarch64 {
+        Aarch64::new().unwind(self.unwind).x18(self.x18)
+    }
+
+    fn is_fast(&self) -> bool {
+        self.fast
+    }
+}
+
 impl Pass for Aarch64RegAlloc {
     fn name(&self) -> &str {
         "aarch64-regalloc"
@@ -70,16 +84,12 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
-        // 删死写栈槽在这里先跑一次：跨调用的死写（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再跑一次，删它前面几步
-        // 新产生的死写。分配器记在函数 op 上的出参区（machine::OUTGOING_ARGS）由 aarch64-post-ra 用完后删
-        let roles = roles();
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-        for f in funcs {
-            let Some(&region) = ssa.op(f).regions().first() else { continue };
-            super::machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((RegClass::Int, Some(31))));
-        }
-        Ok(())
+        // 死写在这里先删一次：跨调用的（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再删它前面几步新产生的，
+        // 记在函数上的出参区也由它用完后删
+        PreRegAllocStep::run(cx, ssa, op, self, exec)
+            .and_then(|()| self.allocate(cx, ssa, op, exec))
+            .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
+            .map_err(|e| PassError::new(self.name(), e))
     }
 }
 
@@ -132,7 +142,7 @@ fn kind_of(t: &Type<'_>) -> DataKind {
 }
 
 /// aarch64 的发射与 op 角色表
-struct Aarch64 {
+pub(super) struct Aarch64 {
     roles: Roles,
     /// 出调用帧信息（[`Aarch64RegAlloc::unwind_tables`]）
     unwind: bool,
@@ -1314,6 +1324,23 @@ impl Isa for Aarch64 {
 
     fn roles(&self) -> &Roles {
         &self.roles
+    }
+
+    fn branch_scratch(&self) -> &[(RegClass, u8)] {
+        &[(RegClass::Int, 16), (RegClass::Int, 17)]
+    }
+
+    fn narrow(&self, t: &Type<'_>) -> Option<(u64, u64)> {
+        if let Ok(g) = Gpr::try_from(t) {
+            return (!g.wide).then_some((4, 8));
+        }
+        match Fpr::try_from(t).ok()?.size {
+            FpSize::B => Some((1, 16)),
+            FpSize::H => Some((2, 16)),
+            FpSize::S => Some((4, 16)),
+            FpSize::D => Some((8, 16)),
+            FpSize::Q => None,
+        }
     }
 
     /// 有 128 位值（`q` / 向量）跨调用活着时不用 v8–v15：AAPCS64 只保证它们的低 64 位跨调用保存，被调者也只需存低 64 位，

@@ -1,11 +1,12 @@
-//! 模块级常量池（[`RiscvRegAlloc::const_pool`](super::RiscvRegAlloc::const_pool) 打开时，寄存器分配之前做），同 riscvc 给 docc 的
-//! `pool` 选项：
+//! `RiscvConstPool`（`riscv-const-pool`）：模块级常量池，跑在分配前优化与分配之前（[`RiscvRegAlloc::const_pool`](super::RiscvRegAlloc::const_pool) 打开时由分配器自己先做），同 riscvc 给 docc 的 `pool` 选项：
 //!
 //! - 要两条及以上指令拼的常量（`lui` + `addi`、RV64 的移位拼法；选指令的 `li`）改成一条 `lw`（RV64 `ld`）从池里取；
 //!   用得多的常量先进池。池是 `.rodata` 里的一个 `memref.global`，每个基址寄存器管它 4 KiB（偏移 −2048 … 2047）。
 //! - 用到池的函数在入口把基址算进基址寄存器（`auipc` + `addi`，指向池 + 2048 + 4096·k）；模块里每个函数在调用模块外
 //!   （或经指针）之后重算一遍，所以模块内基址寄存器总是本模块的池。基址寄存器整个模块归池用（`gp`、`tp` 本来就不分配），
 //!   宿主要保证别的代码不依赖它们。
+
+use core::marker::PhantomData;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -14,11 +15,12 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
-use mlirformat::{At, Cursor as TypeCursor, Dialects, SsaCfg};
+use mlirformat::{At, Cursor as TypeCursor, Dialects, Exec, SsaCfg};
 
-use super::regalloc::{Cursor, Cx};
+use super::regalloc::{Cursor, Cx, funcs};
 
 use crate::passes::RvXlen;
+use crate::{Pass, PassCx, PassError};
 use super::riscv_regalloc::const_of;
 
 /// 池的符号名
@@ -26,9 +28,33 @@ const POOL: &str = "__uno_const_pool";
 /// `auipc` 的结果寄存器（同寄存器分配的预处理，t3）
 const AUIPC: u8 = 28;
 
+/// 把要几条指令拼的常量放进模块级常量池；XLEN 是类型参数
+pub struct RiscvConstPool<X> {
+    xlen: PhantomData<fn() -> X>,
+    bases: Vec<u8>,
+}
+
+impl<X> RiscvConstPool<X> {
+    /// `bases`：基址寄存器（如 `gp`、`tp` 即 `[3, 4]`），整个模块里归池用
+    pub fn new(bases: &[u8]) -> Self {
+        Self { xlen: PhantomData, bases: bases.to_vec() }
+    }
+}
+
+/// 池在模块里、基址寄存器整个模块共用：不按函数跑
+impl<X: RvXlen> Pass for RiscvConstPool<X> {
+    fn name(&self) -> &str {
+        "riscv-const-pool"
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        run::<X>(ssa, cx.dialects(), op, &self.bases).map_err(|e| PassError::new(self.name(), e))
+    }
+}
+
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
 pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
+    let funcs = funcs(ssa, op);
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
     let defined: BTreeSet<String> = funcs.iter().filter_map(|&f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|x| x.sym_name)).collect();

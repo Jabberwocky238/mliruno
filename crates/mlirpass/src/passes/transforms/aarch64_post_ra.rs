@@ -1,23 +1,18 @@
-//! `Aarch64PostRa`（`aarch64-post-ra`）：aarch64 寄存器分配之后的机器层 pass（物理寄存器上）：
-//! 1. 块内复制传播（[`machine::copy_prop`]，同 LLVM `MachineCopyPropagation`）：只改 operand 寄存器可任意换的 op
-//!    （事实表里的 `MachineOp::plain_operands`）；
-//! 2. 多余的写栈槽删掉（[`machine::redundant_slot_stores`]：写进去的值正是槽里一定装着的，如分配在拆分处的原样存回）；
-//! 3. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`；
-//! 4. `ldr [rn]` 后面的 `add rn, rn, #k` 合成后变址 `ldr [rn], #k`。
-//!
-//! 5. 剩下的拷贝 `add rd, rn, #0` 换成 `mov`（[`copies_to_mov`]）。
-//!
-//! 先传播再配对：传播删掉的拷贝可能让两条读写变得相邻。
+//! `Aarch64PostRa`（`aarch64-post-ra`）：aarch64 分配后的整理，先转发、删死的写栈槽（[`PostRaForward`](super::PostRaForward)、
+//! [`DeadSlotElim`](super::DeadSlotElim)：它们删掉的拷贝、读写可能让两条读写变得相邻），再做窥孔（单独的一步是 [`Aarch64PostRaPeephole`]）：
+//! 1. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`；
+//! 2. `ldr [rn]` 后面的 `add rn, rn, #k` 合成后变址 `ldr [rn], #k`；
+//! 3. 剩下的拷贝 `add rd, rn, #0` 换成 `mov`（[`copies_to_mov`]）。
 
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
 use mlirformat::{Exec, SsaCfg};
 
-use super::aarch64_regalloc::{reg_of, roles};
-use super::machine::{self, Roles};
+use super::aarch64_regalloc::{Aarch64RegAlloc, reg_of};
+use super::regalloc::{bodies, funcs};
+use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 寄存器分配之后的机器层整理
@@ -44,37 +39,45 @@ impl Pass for Aarch64PostRa {
         true
     }
 
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        // 转发与删死写只问寄存器表与角色表，分配器的选项不影响
+        let target = Aarch64RegAlloc::new();
+        PostRaForwardStep::run(cx, ssa, op, &target, exec).and_then(|()| DeadSlotElimStep::run(cx, ssa, op, &target, exec)).map_err(|e| PassError::new(self.name(), e))?;
+        finish(ssa, op);
+        Aarch64PostRaPeephole::new().run(cx, ssa, op, exec)
+    }
+}
+
+/// [`Aarch64PostRa`] 里只属于 aarch64 的窥孔，拆开的流水线用
+pub struct Aarch64PostRaPeephole;
+
+impl Default for Aarch64PostRaPeephole {
+    fn default() -> Self {
+        Self
+    }
+}
+
+impl Aarch64PostRaPeephole {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Pass for Aarch64PostRaPeephole {
+    fn name(&self) -> &str {
+        "aarch64-post-ra-peephole"
+    }
+
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        // 事实表（与寄存器分配同一张；表里是 `dyn`，不跨线程，每次现建）
-        let roles: Roles = roles();
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-        for f in funcs {
-            let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31, |(c, n)| match c {
-                // 被调用者保存：x19–x29、d8–d15（v8–v15 只保存低 64 位，按 d 看的值算保存；第二十五轮 libm sincos 的
-                // `fmov d11, d0` 原来按编号只认 19–29，被当成调用者保存、过调用就判死删掉，sin 的结果丢了）
-                unoalloc::RegClass::Int => (19..=29).contains(&n),
-                unoalloc::RegClass::Float => (8..=15).contains(&n),
-                _ => false,
-            });
-        }
-        for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
-            let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp);
-            machine::redundant_slot_loads(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), &[(unoalloc::RegClass::Int, 16), (unoalloc::RegClass::Int, 17)], |ssa, o| roles.plain_operands(ssa, o), |(c, n)| match c {
-                unoalloc::RegClass::Int => (19..=29).contains(&n),
-                unoalloc::RegClass::Float => (8..=15).contains(&n),
-                _ => false,
-            });
-            // 删死的写栈槽：b1ab5f460 读回可重算值改为就地重算后，那次溢出存栈
-            // 再没人读；其它原因的死存（槽复用后值在寄存器里用完）一并删
-            machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
-            machine::drop_outgoing_args(ssa, region);
-        }
-        pair_ldst(ssa, cx.dialects(), op);
-        post_index(ssa, cx.dialects(), op);
-        epilogue_post(ssa, cx.dialects(), op);
-        prologue_pre(ssa, cx.dialects(), op);
+        let blocks: Vec<BlockId> = bodies(ssa, op).into_iter().flat_map(|r| ssa.region(r).blocks().to_vec()).collect();
+        pair_ldst(ssa, cx.dialects(), &blocks);
+        post_index(ssa, cx.dialects(), &blocks);
+        epilogue_post(ssa, cx.dialects(), &blocks);
+        prologue_pre(ssa, cx.dialects(), &blocks);
         copies_to_mov(ssa, op);
         Ok(())
     }
@@ -84,8 +87,7 @@ impl Pass for Aarch64PostRa {
 /// 认拷贝；核心在重命名时消掉 `mov`，`add` 却要占一拍执行
 fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
     let is_31 = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
-    let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-    for f in funcs {
+    for f in funcs(ssa, root) {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let blocks = ssa.region(region).blocks().to_vec();
         let copies: Vec<OpId> = blocks
@@ -113,17 +115,7 @@ fn copies_to_mov(ssa: &mut SsaCfg<'_>, root: OpId) {
 
 /// 分配之后的窥孔：紧挨着的两条同基址、偏移差 8 的 64 位 `ldr` / `str`（不缩放的立即数偏移）合成 `ldp` / `stp`。
 /// 基址是同一个值，所以两条之间它没被改写（分配保证第一条的结果不占基址的寄存器）；`ldp` 的两个结果寄存器须不同
-fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
-    let mut blocks = Vec::new();
-    let mut stack = vec![root];
-    while let Some(o) = stack.pop() {
-        for &r in ssa.op(o).regions() {
-            for &b in ssa.region(r).blocks() {
-                blocks.push(b);
-                stack.extend(ssa.block(b).ops());
-            }
-        }
-    }
+fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
     // 两个数据寄存器都是 64 位：8（32 位的 ldp w 试过，统筹 A/B 叠在 NOROR 上无收益，已删）
     let width = |a: &DataReg, b: &DataReg| match (a, b) {
         (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
@@ -132,7 +124,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
     let fits = |k: i64, sz: i64| k % sz == 0 && (-64 * sz..=63 * sz).contains(&k);
     // 两条 `ldr q` 也配成 `ldp q`（偏移差 16；同 LLVM 展开的 64 字节读）
     let q = |d: &DataReg| matches!(d, DataReg::Fpr(f) if f.size == aarch64::FpSize::Q);
-    for b in blocks {
+    for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let mut i = 0;
         while i + 1 < ops.len() {
@@ -219,19 +211,9 @@ fn access_bytes(kind: aarch64::DataKind) -> i64 {
 /// AArch64LoadStoreOpt）。中间的 op 不读 `rn`（只给这两条用），也不写它（`rn'` 才是它的下一个值）
 /// 尾声 `ldp a, b, [sp]; add sp, sp, #n` 合成后变址的 `ldp a, b, [sp], #n`（同 LLVM 尾声；json 里小函数每次调用多一条）。
 /// 只认 64 位 ldp 偏移 0、紧接着以同一个 sp 为基址加 8 的倍数（≤ 504）且结果在 sp 的 add，ldp 的结果不占 sp
-fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
-    let mut blocks = Vec::new();
-    let mut stack = vec![root];
-    while let Some(o) = stack.pop() {
-        for &r in ssa.op(o).regions() {
-            for &b in ssa.region(r).blocks() {
-                blocks.push(b);
-                stack.extend(ssa.block(b).ops());
-            }
-        }
-    }
+fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
     let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
-    for b in blocks {
+    for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for w in ops.windows(2) {
             let (o, a) = (w[0], w[1]);
@@ -304,19 +286,9 @@ fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: Op
 /// 序言 `sub sp, sp, #n` 紧跟以新 sp 为基址、偏移 0 的 `str x, [sp]` / `stp a, b, [sp]`：合成前变址 `str x, [sp, #-n]!` /
 /// `stp a, b, [sp, #-n]!`（同 LLVM AArch64LoadStoreOpt 合并 sp 更新与存；`str x30, [sp]` 一类小帧每次调用少一条）。
 /// `str` 的 n ≤ 256（9 位有符号），`stp` 的 n ≤ 512、8 的倍数（7 位 × 8）；存的寄存器不是 sp
-fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
-    let mut blocks = Vec::new();
-    let mut stack = vec![root];
-    while let Some(o) = stack.pop() {
-        for &r in ssa.op(o).regions() {
-            for &b in ssa.region(r).blocks() {
-                blocks.push(b);
-                stack.extend(ssa.block(b).ops());
-            }
-        }
-    }
+fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
     let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
-    for b in blocks {
+    for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for w in ops.windows(2) {
             let (a, o) = (w[0], w[1]);
@@ -354,7 +326,7 @@ fn prologue_pre(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpI
     }
 }
 
-fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
     use aarch64::{Ldr, LdpQ};
     type QOff = mlirformat::PairOff<16>;
     /// 合成后变址的取数：`ldr`，或配好的 `ldp q`
@@ -362,16 +334,6 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
     enum Load {
         One(Ldr),
         Pair(LdpQ),
-    }
-    let mut blocks = Vec::new();
-    let mut stack = vec![root];
-    while let Some(o) = stack.pop() {
-        for &r in ssa.op(o).regions() {
-            for &b in ssa.region(r).blocks() {
-                blocks.push(b);
-                stack.extend(ssa.block(b).ops());
-            }
-        }
     }
     let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
     // 中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
@@ -386,7 +348,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
         Load::One(l) => l.rn,
         Load::Pair(p) => p.rn,
     };
-    for b in blocks {
+    for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for (i, &o) in ops.iter().enumerate() {
             if !ssa.op(o).exists() {
@@ -497,21 +459,6 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
             ssa.op_mut(o).erase();
             ssa.op_mut(a).erase();
         }
-    }
-}
-
-/// 只写低几个字节、其余位清零的浮点 / SIMD 寄存器类型的字节数（`b` / `h` / `s` / `d`；`q` 与通用寄存器为 `None`）
-fn narrow_fp(t: &mlircontext::Type<'_>) -> Option<(u64, u64)> {
-    use mlirformat::dialects::aarch64::{FpSize, Fpr};
-    if let Ok(g) = mlirformat::dialects::aarch64::Gpr::try_from(t) {
-        return (!g.wide).then_some((4, 8));
-    }
-    match Fpr::try_from(t).ok()?.size {
-        FpSize::B => Some((1, 16)),
-        FpSize::H => Some((2, 16)),
-        FpSize::S => Some((4, 16)),
-        FpSize::D => Some((8, 16)),
-        FpSize::Q => None,
     }
 }
 

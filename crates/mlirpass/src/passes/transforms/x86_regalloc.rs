@@ -19,10 +19,12 @@ use mlirformat::{Exec, Reg, SsaCfg};
 use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
+use super::pre_regalloc::PreRegAllocStep;
+use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile};
+use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
 use crate::{Pass, PassCx, PassError};
 
-/// x86-64 的寄存器分配与栈帧
+/// x86-64 的寄存器分配与栈帧，连同分配前后的优化；拆开的见 [`RegAllocOnly`](crate::RegAllocOnly)
 pub struct X86RegAlloc {
     fast: bool,
     unwind: bool,
@@ -52,6 +54,18 @@ impl X86RegAlloc {
     }
 }
 
+impl Config for X86RegAlloc {
+    type Isa = X86;
+
+    fn isa(&self) -> X86 {
+        X86 { unwind: self.unwind, ..X86::new() }
+    }
+
+    fn is_fast(&self) -> bool {
+        self.fast
+    }
+}
+
 impl Pass for X86RegAlloc {
     fn name(&self) -> &str {
         "x86-regalloc"
@@ -63,26 +77,13 @@ impl Pass for X86RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let isa = X86 { unwind: self.unwind, ..X86::new() };
-        regalloc::run(ssa, cx.dialects(), op, &isa, self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
-        post_ra(ssa, cx, op, isa.roles());
+        PreRegAllocStep::run(cx, ssa, op, self, exec)
+            .and_then(|()| self.allocate(cx, ssa, op, exec))
+            .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))
+            .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
+            .map_err(|e| PassError::new(self.name(), e))?;
+        finish(ssa, op);
         Ok(())
-    }
-}
-
-/// 分配后清理（同 aarch64-post-ra 的次序，x86 没有单独的分配后 pass）：删死拷贝（跨块看寄存器活跃性）、删多余的写栈槽、
-/// 删多余的读栈槽。x86 的 op 没登记"operand 寄存器可任意换"，复制传播只删拷贝、不改读者
-fn post_ra(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, op: OpId, roles: &Roles) {
-    let phys = |t: &Type<'_>| reg_of(t).and_then(|(c, n)| Some((c, n?)));
-    let is_sp = |t: &Type<'_>| reg_of(t) == Some((RegClass::Int, Some(RSP)));
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-    for f in funcs {
-        let Some(&region) = ssa.op(f).regions().first() else { continue };
-        super::machine::copy_prop(ssa, region, roles, phys, |_, _| false, RSP, |(c, n)| c == RegClass::Int && matches!(n, 3 | 5 | 12..=15));
-        super::machine::redundant_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, |_| None);
-        super::machine::dead_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp);
-        super::machine::redundant_slot_loads(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, phys, &[], |_, _| false, |(c, n)| c == RegClass::Int && matches!(n, 3 | 5 | 12..=15));
-        super::machine::drop_outgoing_args(ssa, region);
     }
 }
 
@@ -166,7 +167,7 @@ fn sp_disp(base: Option<ValueId>, index: Option<ValueId>, addr: &Addr, sp: Value
 }
 
 /// x86 的发射与 op 角色表
-struct X86 {
+pub(super) struct X86 {
     roles: Roles,
     /// 出调用帧信息（[`X86RegAlloc::unwind_tables`]）
     unwind: bool,
@@ -404,7 +405,7 @@ const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 
 impl Isa for X86 {
     /// 可交换的两地址指令（add / and / or / xor / imul 的寄存器形式）：绑定结果的 src1 之后还要用、src2 在本块定义且在这里用完时，
     /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
-    fn prepare(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
+    fn commute(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
         for b in cx.ssa.region(region).blocks().to_vec() {
             // 取反会新建 op：每处理一条都按块里当前的 op 重新取（原来用开头的快照，前一个 cmov 取反新建的 op 不在里面，那里的用处
             // 被当成"之后还要用"，minmax 的第二个 cmov 就没取反）
