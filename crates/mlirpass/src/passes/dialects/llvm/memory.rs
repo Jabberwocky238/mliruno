@@ -666,15 +666,17 @@ impl<'a> Rule<'a> for SmallCompareCall {
 /// 移位按地址递增（小端）→ 一次 `load iN`；按地址递减（大端，`from_be_bytes`）→ `load iN` + `llvm.intr.bswap`；结果更宽再 `zext`
 struct LoadCombine;
 
-/// `or` 树的叶子（只穿过本身没有别处用到的内层 `or`）
-fn or_leaves(ssa: &SsaCfg<'_>, v: ValueId, out: &mut Vec<ValueId>) {
-    match ssa.value(v).defining::<llvm::OrOp>() {
-        Some(o) if ssa.value(v).uses().len() == 1 => {
-            or_leaves(ssa, o.lhs, out);
-            or_leaves(ssa, o.rhs, out);
+/// 根 `r` 的 `or` 树的叶子，从左到右（只穿过本身没有别处用到的内层 `or`）
+fn or_leaves(ssa: &SsaCfg<'_>, r: &llvm::OrOp) -> Vec<ValueId> {
+    let mut out = Vec::new();
+    let mut todo = alloc::vec![r.rhs, r.lhs];
+    while let Some(v) = todo.pop() {
+        match ssa.value(v).defining::<llvm::OrOp>() {
+            Some(o) if ssa.value(v).uses().len() == 1 => todo.extend([o.rhs, o.lhs]),
+            _ => out.push(v),
         }
-        _ => out.push(v),
     }
+    out
 }
 
 /// 叶子 `zext(load i8 p) << s`（`s` 可为 0）：（读的 op，地址基址，偏移，移位）
@@ -762,9 +764,7 @@ impl<'a> Rule<'a> for LoadCombine {
             return false;
         }
         let Some(w) = rw.ssa().interners().legacy_type(r.res).int_width().map(|(w, _)| w) else { return false };
-        let mut leaves = Vec::new();
-        or_leaves(ssa, r.lhs, &mut leaves);
-        or_leaves(ssa, r.rhs, &mut leaves);
+        let leaves = or_leaves(ssa, r);
         let n = leaves.len();
         if !matches!(n, 2 | 4 | 8) || u32::try_from(8 * n).unwrap_or(u32::MAX) > w {
             return false;
@@ -1118,6 +1118,28 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 两万个 `or` 连成一串：在小栈的线程上也走得完（读合并要收整棵 `or` 树的叶子）
+    #[test]
+    #[cfg_attr(miri, ignore = "两万个 op，Miri 太慢")]
+    fn long_or_chain_on_a_small_stack() {
+        let body: String = (1..=20_000).map(|i| alloc::format!("  %v{i} = llvm.or %v{}, %{} : i64\n", i - 1, if i % 2 == 0 { "a" } else { "b" })).collect();
+        let src = alloc::format!("llvm.func @f(%v0: i64, %a: i64, %b: i64) -> i64 {{\n{body}  llvm.return %v20000 : i64\n}}\n");
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let ctx = Context::new();
+        let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let f = ssa.block(ssa.top()).first_op().unwrap();
+        let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
+        let ret = ssa.block(entry).last_op().unwrap();
+        let root = ssa.value(ssa.op(ret).operand(0)).defining::<super::llvm::OrOp>().unwrap();
+        let leaves = std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, || super::or_leaves(&ssa, &root)).unwrap().join().unwrap());
+        // 从左到右：最里面的 %v0 在最前，之后 %b、%a 交替
+        let args = ssa.block(entry).args();
+        assert_eq!(leaves.len(), 20_001);
+        assert!(leaves[0] == args[0] && leaves[1..].iter().enumerate().all(|(i, &v)| v == args[2 - i % 2]));
     }
 
     /// 经两个临时槽的复制链 S → T1 → T2 → D：转发成一次从 S 复制，两个临时槽删掉；两次复制之间写了 S 时不转发
