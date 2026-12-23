@@ -12,8 +12,8 @@ dialect-aarch64 = ["mlirformat/dialect-aarch64"]
 dialect-riscv = ["mlirformat/dialect-riscv"]
 
 [dependencies]
-mlirformat = "=0.16.18"
-mlircontext = "=0.4.11"
+mlirformat = "=0.16.19"
+mlircontext = "=0.4.12"
 moremath = { version = "=0.2.15", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
 unoalloc = { version = "=0.1.4", default-features = false }

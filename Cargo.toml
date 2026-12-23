@@ -38,10 +38,10 @@ path = "src/main/uno-ld.rs"
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
 moremath = { version = "=0.2.15", features = ["alloc"] }
-mlircontext = "=0.4.11"
-mlirformat = "=0.16.18"
+mlircontext = "=0.4.12"
+mlirformat = "=0.16.19"
 mlirpass = "=0.20.24"
-mlirtarget = "=0.4.18"
+mlirtarget = "=0.4.19"
 # uno-opt 的 pass 注册表（名字 → 构造函数）；命令行工具的执行器
 functable = { version = "=0.3.2", features = ["std"] }
 # 命令行工具（src/main/）的参数解析
