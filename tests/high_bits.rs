@@ -234,6 +234,53 @@ fn extended_returns_fill_the_low_word() {
     }
 }
 
+/// 循环移位的方向与位移量对（上面只查高位不影响结果）：常量与可变位移，高位塞垃圾
+#[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
+fn rotates_turn_the_right_way() {
+    let (ds, ctx) = dialects();
+    for w in [8u32, 16, 32, 64] {
+        let mask = u64::MAX >> (64 - w);
+        for (op, left) in [("fshl", true), ("fshr", false)] {
+            for fixed in [Some(1), Some(5), Some(w / 2), Some(w - 1), None] {
+                let amt = fixed.map_or(String::from("%b"), |_| String::from("%k"));
+                let k = fixed.map_or(String::new(), |k| format!("%k = llvm.mlir.constant({k} : i{w}) : i{w}\n"));
+                let ir = format!("module {{\nllvm.func @f(%a: i{w}, %b: i{w}) -> i{w} {{\n{k}%r = llvm.intr.{op}(%a, %a, {amt}) : (i{w}, i{w}, i{w}) -> i{w}\nllvm.return %r : i{w}\n}}\n}}\n");
+                let jit = compile(&ds, &ctx, &ir).unwrap();
+                // SAFETY: 装进去的 f 收两个通用寄存器的实参、从通用寄存器返回
+                let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };
+                for x in [0, 1, 0x8123_4567_89ab_cdef, 0x5555_0000_ffff_8001, u64::MAX] {
+                    for n in [0, 1, 7, w - 1, w, w + 3] {
+                        let turn = fixed.unwrap_or(n) % w;
+                        let (l, a) = (if left { turn } else { (w - turn) % w }, x & mask);
+                        let want = if l == 0 { a } else { ((a << l) | (a >> (w - l))) & mask };
+                        assert_eq!(f(x, u64::from(n)) & mask, want, "{op} i{w}，位移 {fixed:?} / {n}，{x:#x}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 32 位循环移位的结果扩展到 64 位时高半为 0；夹在比较与跳转之间也不影响跳转（x86 的 `rol` / `ror` 改标志位）
+#[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
+fn a_rotate_leaves_the_high_half_and_the_branch_alone() {
+    let (ds, ctx) = dialects();
+    for (amt, k) in [("%k", "%k = llvm.mlir.constant(5 : i32) : i32\n"), ("%b", "")] {
+        let ir = format!("module {{\nllvm.func @f(%a: i32, %b: i32) -> i64 {{\n{k}%c = llvm.icmp \"ult\" %a, %b : i32\n%r = llvm.intr.fshl(%a, %a, {amt}) : (i32, i32, i32) -> i32\n%z = llvm.zext %r : i32 to i64\nllvm.cond_br %c, ^x, ^y\n^x:\nllvm.return %z : i64\n^y:\n%m = llvm.mlir.constant(-1 : i64) : i64\n%n = llvm.xor %z, %m : i64\nllvm.return %n : i64\n}}\n}}\n");
+        let jit = compile(&ds, &ctx, &ir).unwrap();
+        // SAFETY: 装进去的 f 收两个通用寄存器的实参、从通用寄存器返回
+        let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };
+        for a in [0u32, 1, 4, 0x8000_0001, u32::MAX] {
+            for b in [0u32, 1, 5, 31, u32::MAX] {
+                let z = u64::from(a.rotate_left(if amt == "%k" { 5 } else { b % 32 }));
+                assert_eq!(f(u64::from(a) | 0xdead_beef << 32, u64::from(b) | 0x1234_5678 << 32), if a < b { z } else { !z }, "位移 {amt}，{a:#x}、{b:#x}");
+            }
+        }
+    }
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
 fn the_bits_above_a_value_do_not_matter() {
