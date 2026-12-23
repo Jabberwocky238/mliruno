@@ -363,24 +363,19 @@ mod tests {
         assert_eq!(distinct.len(), first.len());
     }
 
-    /// 只有内容不同的字典：个数到八倍，用时不该接近六十四倍（原来都在一条探测链上，每次驻留与链上每个比）
+    /// 只有内容不同的字典，散列值也各不相同：驻留表按散列的高半认、低位找位置，两样都要散得开，否则都挤在一条探测链上，
+    /// 每次驻留与链上每个比（平方级）
     #[test]
     fn many_dicts_do_not_share_a_chain() {
-        let took = |n: i64| {
-            (0..3)
-                .map(|_| {
-                    let itn = crate::Interners::default();
-                    let at = std::time::Instant::now();
-                    for i in 0..n {
-                        itn.legacy_attr_id(&Attribute::Dict(alloc::vec![crate::NamedAttr { name: crate::Str::from("disp"), value: Some(Attribute::Int { value: IntBits::Small(i * 64), ty: Some(Type::int(64)) }) }]));
-                    }
-                    at.elapsed()
-                })
-                .min()
-                .unwrap()
+        use alloc::collections::BTreeSet;
+        use core::hash::{BuildHasher, BuildHasherDefault};
+        let hash = |i: i64| {
+            let value = Some(Attribute::Int { value: IntBits::Small(i * 64), ty: Some(Type::int(64)) });
+            BuildHasherDefault::<crate::IdHasher>::default().hash_one(Attribute::Dict(alloc::vec![crate::NamedAttr { name: crate::Str::from("disp"), value }]))
         };
-        let (a, b) = (took(1000), took(8000));
-        assert!(b < a * 24, "1000 个 {a:?}，8000 个 {b:?}");
+        let tags: BTreeSet<u64> = (0..8000).map(|i| hash(i) >> 32).collect();
+        let slots: BTreeSet<u64> = (0..8000).map(|i| hash(i) & 0x3fff).collect();
+        assert!(tags.len() > 7900 && slots.len() > 4000, "高半 {} 种，位置 {} 个", tags.len(), slots.len());
     }
 
     #[test]
