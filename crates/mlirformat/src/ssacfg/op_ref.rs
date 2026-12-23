@@ -239,15 +239,28 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn preorder(self) -> Preorder<'s, 'a> {
         let op = self.id;
-        Preorder { ssa: self.ssa, stack: alloc::vec![(op, true)] }
+        Preorder { ssa: self.ssa, stack: alloc::vec![(op, true)], inside: 1 }
     }
 
     /// `op` and every op in its regions, each after those inside it
     #[inline]
     pub fn postorder(self) -> Vec<OpId> {
-        let op = self.id;
-        let mut out = Vec::new();
-        self.ssa.post(op, &mut out);
+        self.postorder_skipping(|_| false)
+    }
+
+    /// [`postorder`](Self::postorder), without going into the regions of the ops `skip` picks (they are in the list themselves)
+    pub fn postorder_skipping(self, skip: impl Fn(OpId) -> bool) -> Vec<OpId> {
+        // 外层在前、里面的倒着走，整个翻过来就是后序
+        let (mut out, mut work) = (Vec::new(), alloc::vec![self.id]);
+        while let Some(o) = work.pop() {
+            out.push(o);
+            if !skip(o) {
+                for &b in self.ssa.op(o).regions().iter().flat_map(|&r| self.ssa.region(r).blocks()) {
+                    work.extend(self.ssa.block(b).ops());
+                }
+            }
+        }
+        out.reverse();
         out
     }
 

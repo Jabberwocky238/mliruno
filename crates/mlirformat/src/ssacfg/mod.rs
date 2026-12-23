@@ -26,6 +26,8 @@ mod slab;
 mod ssa_error;
 mod symbol_table;
 mod symbol_tables;
+#[cfg(test)]
+mod test_walk;
 mod value_data;
 mod value_ref;
 mod value_use;
@@ -392,17 +394,6 @@ impl<'a> SsaCfg<'a> {
             Some(n) => f(&mut n.links),
             None => f(self.lent.iter_mut().find(|(o, _)| *o == op).map(|(_, l)| l).unwrap_or_else(|| panic!("no op {op:?}"))),
         }
-    }
-
-    fn post(&self, op: OpId, out: &mut Vec<OpId>) {
-        for &r in self.op(op).regions() {
-            for &b in self.region(r).blocks() {
-                for o in self.block(b).ops() {
-                    self.post(o, out);
-                }
-            }
-        }
-        out.push(op);
     }
 
     // ---- values ----

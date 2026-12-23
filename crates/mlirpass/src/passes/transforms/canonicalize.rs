@@ -157,34 +157,6 @@ impl Pass for Canonicalize {
     }
 }
 
-/// `o` 之下的 op 按前序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
-fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                out.push(c);
-                if !skip.contains(&c) {
-                    preorder_skipping(ssa, c, skip, out);
-                }
-            }
-        }
-    }
-}
-
-/// `o` 之下的 op 按后序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
-fn postorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                if !skip.contains(&c) {
-                    postorder_skipping(ssa, c, skip, out);
-                }
-                out.push(c);
-            }
-        }
-    }
-}
-
 /// 去重的栈；删掉的 op 留空位
 #[derive(Default)]
 struct Worklist {
@@ -285,12 +257,19 @@ impl<'a> Driver<'_, 'a> {
         let mut ops: Vec<OpId> = core::mem::take(&mut self.order);
         ops.clear();
         let top_down = self.pass.top_down;
-        if !top_down {
-            postorder_skipping(ssa, self.root, &self.skip, &mut ops);
-        } else if self.skip.is_empty() {
-            ops.extend(ssa.op(self.root).preorder().skip(1));
+        // 都不含 root 自身；`skip` 里的 op 放进去，但不进入
+        if top_down {
+            let mut walk = ssa.op(self.root).preorder();
+            walk.next();
+            while let Some(o) = walk.next() {
+                ops.push(o);
+                if self.skip.contains(&o) {
+                    walk.skip_regions();
+                }
+            }
         } else {
-            preorder_skipping(ssa, self.root, &self.skip, &mut ops);
+            ops.extend(ssa.op(self.root).postorder_skipping(|o| self.skip.contains(&o)));
+            ops.pop();
         }
         // 工作表一次给足容量：不必从空表一次次翻倍、重哈希
         self.work.reserve(ops.len());

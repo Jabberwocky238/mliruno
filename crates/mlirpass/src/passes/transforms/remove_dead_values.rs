@@ -74,8 +74,9 @@ impl Pass for RemoveDeadValues {
             let mut l = Liveness { ctx, dialects: cx.dialects(), b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
             l.solve(root);
             let mut c = Collect { l: &l, dead: IdSet::default(), list: Cleanup::default() };
-            let mut order = Vec::new();
-            postorder(ssa, root, &mut order);
+            // 不含 root 自身
+            let mut order = ssa.op(root).postorder();
+            order.pop();
             for o in order {
                 c.process(o);
             }
@@ -92,18 +93,6 @@ impl Pass for RemoveDeadValues {
             }
         }
         Ok(())
-    }
-}
-
-/// `o` 之下的 op 按后序（同上游 `walk` 的缺省次序）
-fn postorder(ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<OpId>) {
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                postorder(ssa, c, out);
-                out.push(c);
-            }
-        }
     }
 }
 

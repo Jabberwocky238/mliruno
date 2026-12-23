@@ -143,29 +143,15 @@ impl Dce<'_> {
 
 /// `o` 及其内部（不进入嵌套符号表）的属性里引用的符号路径（MLIR `SymbolTable::getSymbolUses`）
 fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<alloc::string::String>>) {
-    let op = ssa.op(o).data();
-    for (_, v) in op.prop_list(ssa.interners()) {
-        attr_refs(v, out);
-    }
-    for (_, v) in op.attr_list(ssa.interners()) {
-        attr_refs(v, out);
-    }
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for x in ssa.block(b).ops() {
-                if ctx.has_trait(ssa.op(x).data(), Traits::SYMBOL_TABLE) {
-                    // 嵌套符号表本身的属性算，里面的不算
-                    let xo = ssa.op(x).data();
-                    for (_, v) in xo.prop_list(ssa.interners()) {
-                        attr_refs(v, out);
-                    }
-                    for (_, v) in xo.attr_list(ssa.interners()) {
-                        attr_refs(v, out);
-                    }
-                } else {
-                    symbol_uses(ctx, ssa, x, out);
-                }
-            }
+    let mut walk = ssa.op(o).preorder();
+    while let Some(x) = walk.next() {
+        let op = ssa.op(x).data();
+        for (_, v) in op.prop_list(ssa.interners()).chain(op.attr_list(ssa.interners())) {
+            attr_refs(v, out);
+        }
+        // 嵌套符号表本身的属性算，里面的不算
+        if x != o && ctx.has_trait(op, Traits::SYMBOL_TABLE) {
+            walk.skip_regions();
         }
     }
 }
