@@ -61,20 +61,21 @@ impl Pass for CommonSubexpressionElimination {
 
 /// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它
 pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
-    let mut w = Walk { effects, ctx, skip, changed: false };
+    let mut w = Walk { effects, ctx, skip, changed: false, runs: 0 };
     w.regions(ssa, op, &mut Table::default());
     w.changed
 }
 
-/// 分作用域的表：键（op 编号、操作数）→ 先出现的 op；`log` 记录插入顺序，退出作用域时撤销
+/// 分作用域的表：键 → 先出现的 op；`log` 记录插入顺序，退出作用域时撤销
 #[derive(Default)]
 struct Table {
     map: IdMap<Key, SmallVec<[OpId; 1]>>,
     log: Vec<Key>,
 }
 
-/// 表的键：op 编号、属性的散列与操作数（没有属性这一项时，不同的常量全在一个键下逐个比，常量多时是平方级的）。操作数多是一两个，放栈上（编译速度：原来每登记一个 op 分配三次——键、键的副本、候选表）
-type Key = (u32, u64, SmallVec<[ValueId; 4]>);
+/// 表的键：op 编号、所在的无写段（没有副作用的 op 为 0）、属性的散列与操作数。只读的 op 同段才可合并，段号进了键，前面各段的
+/// 相同 op 就不必逐个比、也不必从候选一路走过来找有没有写（同一地址反复读写的长块里那是平方级的）（没有属性这一项时，不同的常量全在一个键下逐个比，常量多时是平方级的）。操作数多是一两个，放栈上（编译速度：原来每登记一个 op 分配三次——键、键的副本、候选表）
+type Key = (u32, u32, u64, SmallVec<[ValueId; 4]>);
 
 impl Table {
     fn mark(&self) -> usize {
@@ -106,6 +107,8 @@ struct Walk<'t> {
     skip: &'t IdSet<OpId>,
     /// 删过 op
     changed: bool,
+    /// 已开过的无写段数（见 [`Self::block`]）
+    runs: u32,
 }
 
 impl Walk<'_> {
@@ -150,7 +153,15 @@ impl Walk<'_> {
         t.undo(m);
     }
 
+    /// 新开一个无写段，得它的编号（从 1 起，各不相同）
+    fn new_run(&mut self) -> u32 {
+        self.runs += 1;
+        self.runs
+    }
+
     fn block(&mut self, ssa: &mut SsaCfg<'_>, b: mlircontext::BlockId, t: &mut Table) {
+        // 当前的无写段：本块里从上一个可能写内存的 op 之后算起。进内层 region 另开，出来仍接着这一段
+        let mut run = self.new_run();
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for o in ops {
             if !ssa.op(o).exists() {
@@ -161,23 +172,30 @@ impl Walk<'_> {
                 self.changed = true;
                 continue;
             }
-            if !ssa.op(o).regions().is_empty() {
-                if self.skip.contains(&o) {
-                    continue;
-                }
+            let nested = !ssa.op(o).regions().is_empty();
+            if nested && !self.skip.contains(&o) {
                 if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
                     self.regions(ssa, o, &mut Table::default());
                 } else {
                     self.regions(ssa, o, t);
                 }
-                continue;
             }
-            self.simplify(ssa, o, t);
+            let effects = self.effects.effects(self.ctx, ssa, o);
+            if !effects.as_ref().is_some_and(|es| es.iter().all(|e| matches!(e.kind, AccessKind::Read | AccessKind::Alloc))) {
+                run = self.new_run();
+            }
+            // 只读缺省内存的才能合并；易变状态（计数器等）的读每次都不同
+            if let Some(es) = effects
+                && !nested
+                && es.iter().all(|e| e.is_memory_read())
+            {
+                self.simplify(ssa, o, t, if es.is_empty() { 0 } else { run });
+            }
         }
     }
 
-    /// 与表里相同的 op 合并，否则登记
-    fn simplify(&mut self, ssa: &mut SsaCfg<'_>, o: OpId, t: &mut Table) {
+    /// 与表里相同的 op 合并，否则登记。`run` 为只读 op 所在的无写段，没有副作用的为 0
+    fn simplify(&mut self, ssa: &mut SsaCfg<'_>, o: OpId, t: &mut Table, run: u32) {
         let op = ssa.op(o).data();
         let Some(kind) = op.kind() else { return };
         if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
@@ -187,22 +205,16 @@ impl Walk<'_> {
         if ssa.op(o).results().iter().any(|&r| super::fixed_register(ssa.value(r).ty())) {
             return;
         }
-        let Some(effects) = self.effects.effects(self.ctx, ssa, o) else { return };
-        // 只读缺省内存的才能合并；易变状态（计数器等）的读每次都不同
-        if effects.iter().any(|e| !e.is_memory_read()) {
-            return;
-        }
-        let read_only = !effects.is_empty();
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）
         let mut operands: SmallVec<[ValueId; 4]> = SmallVec::from_slice(ssa.op(o).operands());
         if self.ctx.has_trait(op, Traits::IS_COMMUTATIVE) {
             operands.sort_unstable();
         }
-        let key = (kind, BuildHasherDefault::<IdHasher>::default().hash_one((op.props(), op.attrs())), operands);
+        let key = (kind, run, BuildHasherDefault::<IdHasher>::default().hash_one((op.props(), op.attrs())), operands);
         let found = t
             .map
             .get(&key)
-            .and_then(|cs| cs.iter().rev().copied().find(|&c| same(ssa, c, o) && (!read_only || self.no_write_between(ssa, c, o))));
+            .and_then(|cs| cs.iter().rev().copied().find(|&c| same(ssa, c, o)));
         match found {
             Some(c) => {
                 let (old, new): (SmallVec<[ValueId; 2]>, SmallVec<[ValueId; 2]>) = (SmallVec::from_slice(ssa.op(o).results()), SmallVec::from_slice(ssa.op(c).results()));
@@ -214,24 +226,6 @@ impl Walk<'_> {
             }
             None => t.push(key, o),
         }
-    }
-
-    /// `a` 与 `b` 在同一块里，`a` 在前，中间的 op 都不写内存
-    fn no_write_between(&self, ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
-        if ssa.op(a).parent_block() != ssa.op(b).parent_block() {
-            return false;
-        }
-        let mut x = ssa.op(a).next();
-        while let Some(o) = x
-            && o != b
-        {
-            match self.effects.effects(self.ctx, ssa, o) {
-                Some(es) if es.iter().all(|e| e.kind == AccessKind::Read || e.kind == AccessKind::Alloc) => {}
-                _ => return false,
-            }
-            x = ssa.op(o).next();
-        }
-        x == Some(b)
     }
 }
 
