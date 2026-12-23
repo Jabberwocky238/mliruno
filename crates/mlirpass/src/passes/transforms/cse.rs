@@ -7,7 +7,9 @@
 //! - 与 MLIR 一样，顺带删掉遇到的 trivially dead 的 op。
 
 
-use mlircontext::{Context, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
+use core::hash::{BuildHasher, BuildHasherDefault};
+
+use mlircontext::{Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use smallvec::SmallVec;
 use mlirformat::{AccessKind, Dialects, Exec, SsaCfg};
 
@@ -71,8 +73,8 @@ struct Table {
     log: Vec<Key>,
 }
 
-/// 表的键：op 编号与操作数。操作数多是一两个，放栈上（编译速度：原来每登记一个 op 分配三次——键、键的副本、候选表）
-type Key = (u32, SmallVec<[ValueId; 4]>);
+/// 表的键：op 编号、属性的散列与操作数（没有属性这一项时，不同的常量全在一个键下逐个比，常量多时是平方级的）。操作数多是一两个，放栈上（编译速度：原来每登记一个 op 分配三次——键、键的副本、候选表）
+type Key = (u32, u64, SmallVec<[ValueId; 4]>);
 
 impl Table {
     fn mark(&self) -> usize {
@@ -196,7 +198,7 @@ impl Walk<'_> {
         if self.ctx.has_trait(op, Traits::IS_COMMUTATIVE) {
             operands.sort_unstable();
         }
-        let key = (kind, operands);
+        let key = (kind, BuildHasherDefault::<IdHasher>::default().hash_one((op.props(), op.attrs())), operands);
         let found = t
             .map
             .get(&key)
@@ -241,6 +243,9 @@ fn same(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
     use mlircontext::Context;
     use mlirformat::dialects::{arith, builtin, func};
     use mlirformat::{Dialect, Dialects};
@@ -258,6 +263,7 @@ mod tests {
         let mut a = arith::ArithDialect::default();
         a.register_op::<arith::Constant>();
         a.register_op::<arith::AddI>();
+        a.register_op::<arith::AddF>();
         a.register_op::<arith::MulI>();
         let mut d = Dialects::new();
         d.add(b);
@@ -299,6 +305,18 @@ mod tests {
 }
 ";
         assert_eq!(run(PassManager::on("func.func").add(CommonSubexpressionElimination::new()), src), want);
+    }
+
+    /// 浮点常量按位比：正负零、位型不同的 NaN 都不合并，位型相同的才合并
+    #[test]
+    fn float_constants_by_bits() {
+        let consts = |vs: &[&str]| {
+            let lines: Vec<String> = vs.iter().enumerate().map(|(i, v)| alloc::format!("  %a{i} = arith.constant {v} : f32\n  %b{i} = arith.addf %arg0, %a{i} : f32\n  call @h(%b{i}) : (f32) -> ()\n")).collect();
+            let out = run(PassManager::new().add(CommonSubexpressionElimination::new()), &alloc::format!("func.func private @h(f32)\nfunc.func @f(%arg0: f32) {{\n{}  return\n}}\n", lines.concat()));
+            out.matches("arith.constant").count()
+        };
+        assert_eq!(consts(&["0.0", "-0.0", "0x7FC00000", "0x7FC00001", "0xFFC00000"]), 5);
+        assert_eq!(consts(&["0.0", "0.0", "-0.0", "-0.0", "0x7FC00001", "0x7FC00001"]), 3);
     }
 
     /// 有副作用的 op 不合并
