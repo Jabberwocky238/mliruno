@@ -1,6 +1,6 @@
 [package]
 name = "moremath"
-version = "0.2.15"
+version = "0.2.16"
 edition = "2024"
 description = "Numbers beyond the standard library: bf16, f16, tf32, u1/u4/i4 -- bit patterns, IEEE rounding and conversions (no_std)"
 license = "Apache-2.0"
