@@ -999,8 +999,8 @@ impl Inline {
                     if ssa.op(o).preorder().skip(1).any(|x| ssa.op(x).is::<llvm::AllocaOp>()) {
                         return None;
                     }
-                    let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
-                    let constant = ssa.value(a.array_size).defining::<llvm::ConstantOp>().is_some();
+                    let Some(n) = llvm::AllocaOp::array_size_of(ssa, o) else { continue };
+                    let constant = ssa.value(n).defining::<llvm::ConstantOp>().is_some();
                     if bi == 0 && constant {
                         allocas.push(oi);
                     } else if !constant {
@@ -1101,7 +1101,7 @@ impl Inline {
             alias_scopes(cx, ssa, call, target, &blocks, &copies, distinct_next);
         }
         // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
-        if let Some(Attribute::Array(extra)) = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.access_groups) {
+        if let Some(Attribute::Array(extra)) = llvm::CallOp::access_groups_of(ssa, call).cloned() {
             for &b in &blocks {
                 for o in ssa.block(b).ops().collect::<Vec<_>>() {
                     append_access_groups(ssa, o, &extra);
@@ -1332,21 +1332,16 @@ fn alias_info(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Option<Attribute<'static>>, 
     // 最常见的读 / 写：按名字认、直接借两个别名域属性、按位置取地址（读的操作数只有地址，写是 [值, 地址]），不 get 出整个结构体
     // （读写的属性多，内联的每个 op 都要查：统筹采样 regex_lite release 的 inline 里 alias_scopes 累计 23%、LoadOp::from_op 6.8%）
     let is_load = op.is::<llvm::LoadOp>();
-    if is_load || op.is::<llvm::StoreOp>() {
+    let is_call = op.is::<llvm::CallOp>();
+    if is_load || is_call || op.is::<llvm::StoreOp>() {
         let d = op.data();
         let scope = |name: &str| d.prop_or_attr(ssa.interners(), name).map(|a| mlircontext::IntoStatic::into_static(a.clone()));
-        let addr = *op.operands().get(if is_load { 0 } else { 1 })?;
-        return Some((scope("alias_scopes"), scope("noalias_scopes"), alloc::vec![addr]));
-    }
-    if let Some(x) = op.get::<llvm::LoadOp>() {
-        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
-    }
-    if let Some(x) = op.get::<llvm::StoreOp>() {
-        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
-    }
-    if let Some(x) = op.get::<llvm::CallOp>() {
-        let ptrs = x.callee_operands.iter().copied().filter(|&v| is_ptr(ssa.value(v).ty())).collect();
-        return Some((x.alias_scopes, x.noalias_scopes, ptrs));
+        let ptrs = if is_call {
+            llvm::CallOp::callee_operands_of(ssa, o)?.iter().copied().filter(|&v| is_ptr(ssa.value(v).ty())).collect()
+        } else {
+            alloc::vec![*op.operands().get(if is_load { 0 } else { 1 })?]
+        };
+        return Some((scope("alias_scopes"), scope("noalias_scopes"), ptrs));
     }
     if let Some(x) = op.get::<llvm::AtomicRMWOp>() {
         return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.ptr]));
@@ -1551,7 +1546,7 @@ fn remap_distinct(text: &str, map: &mut BTreeMap<i64, i64>, next: &mut i64) -> S
 fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, blocks: &[mlircontext::BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
     let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
     // 没有要拷的别名域、没有 noalias 参数、调用自己也没带范围时什么都不用做
-    let call_has = ssa.op(call).get::<llvm::CallOp>().is_some_and(|c| c.alias_scopes.is_some() || c.noalias_scopes.is_some());
+    let call_has = ssa.op(call).is::<llvm::CallOp>() && (llvm::CallOp::alias_scopes_of(ssa, call).is_some() || llvm::CallOp::noalias_scopes_of(ssa, call).is_some());
     let inlined_has = inlined.iter().any(|&o| alias_info(ssa, o).is_some_and(|(sc, na, _)| sc.is_some() || na.is_some()) || ssa.op(o).is::<llvm::NoAliasScopeDeclOp>());
     if !call_has && !inlined_has && !copies.iter().any(|c| c.1) {
         return;

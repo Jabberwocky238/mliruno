@@ -137,16 +137,17 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
             continue;
         }
         let Some(dsts) = uses.iter().map(|u| plain_store_of(ssa, u.op, r)).collect::<Option<Vec<ValueId>>>() else { continue };
-        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
+        let Some(addr) = llvm::LoadOp::addr_of(ssa, lo) else { continue };
         let size = u64::from(width / 8);
-        let Some(vt) = cache.at::<P>(ssa, l.addr, size).or_else(|| dsts.iter().find_map(|&d| cache.at::<P>(ssa, d, size))) else { continue };
+        let Some(vt) = cache.at::<P>(ssa, addr, size).or_else(|| dsts.iter().find_map(|&d| cache.at::<P>(ssa, d, size))) else { continue };
         // 这条读、它写去的那几处的访问类型都变成向量：相关槽的缓存作废
-        for p in core::iter::once(l.addr).chain(dsts.iter().copied()) {
+        for p in core::iter::once(addr).chain(dsts.iter().copied()) {
             if let Some(a) = crate::alias::root_alloca(ssa, crate::alias::decompose(ssa, p).0) {
                 cache.slots.remove(&a);
             }
         }
         let h_res = ssa.interners().legacy_ty(&vt);
+        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
         let new = llvm::LoadOp { res: h_res, ..l };
         ssa.op_mut(lo).update(&new).expect("同一个 op");
     }

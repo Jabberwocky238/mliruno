@@ -70,6 +70,14 @@ pub trait Fold<'a>: Op<'a> {
     /// `consts[i]`：第 i 个操作数是常量时它的值（借自 IR，折出的常量要 `into_static`）。折不动返回 `None`
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>>;
 
+    /// 便宜的预判，不转换出结构体：为假时 [`Self::fold`] 与 [`Self::fold_in_place`] 一定都折不动。默认为真
+    fn may_fold(_ssa: &SsaCfg<'_>, _op: OpId) -> bool
+    where
+        Self: Sized,
+    {
+        true
+    }
+
     /// 原地改写：返回改写后的 op（同名、结果与 region 分组不变），由调用方写回；`fold` 折不动时才问。没有改动返回 `None`
     fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, _consts: &[Option<&Attribute<'a>>]) -> Option<Self>
     where
@@ -118,6 +126,11 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
     }
 
     fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
+        let may = T::may_fold(ssa, op);
+        // 测试里照旧折一遍，断言确实折不动
+        if !may && !cfg!(debug_assertions) {
+            return FoldOutcome::None;
+        }
         let Some(t) = ssa.op(op).get::<T>() else { return FoldOutcome::None };
         let new = {
             let ssa = &*ssa;
@@ -133,6 +146,7 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
                 let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(|c| c.as_deref()).collect();
                 fold_consts(&t, ssa, op, &consts)
             };
+            debug_assert!(may || matches!(r, Ok(None)), "预判折不动，却折动了");
             match r {
                 Err(r) => return FoldOutcome::Replace(r),
                 Ok(new) => new,

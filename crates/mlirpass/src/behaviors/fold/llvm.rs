@@ -154,6 +154,11 @@ impl<'a> Fold<'a> for llvm::ICmpOp {
 
 /// 一个常量 0 下标、类型不变的 `getelementptr` 得基址；常量的动态下标原地挪进 `rawConstantIndices`（MLIR `GEPOp::fold`）
 impl<'a> Fold<'a> for llvm::GEPOp {
+    /// 有动态下标（可能是常量），或唯一的下标是 0
+    fn may_fold(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        ssa.op(op).operands().len() > 1 || llvm::GEPOp::raw_constant_indices_of(ssa, op).and_then(|r| r.ints()).is_some_and(|r| r[..] == [0])
+    }
+
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, consts: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let raw = self.raw_constant_indices.ints()?;
         if ssa.value(self.base).ty_id() != self.res || raw.len() != 1 {

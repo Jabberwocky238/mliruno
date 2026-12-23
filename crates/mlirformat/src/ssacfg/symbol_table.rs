@@ -25,7 +25,7 @@ pub trait SymbolOp {
 impl<T: Symbol + for<'a> Op<'a>> SymbolOp for Typed<T> {
     #[inline]
     fn name(&self, op: OpRef<&SsaCfg<'_>>) -> Option<String> {
-        op.get::<T>().map(|t| String::from(t.name()))
+        T::name_at(op.read_ssa(), op.id())
     }
 
     #[inline]
@@ -35,7 +35,7 @@ impl<T: Symbol + for<'a> Op<'a>> SymbolOp for Typed<T> {
 
     #[inline]
     fn linkage(&self, op: OpRef<&SsaCfg<'_>>) -> Option<Linkage> {
-        op.get::<T>().map(|t| t.linkage())
+        T::linkage_at(op.read_ssa(), op.id())
     }
 }
 

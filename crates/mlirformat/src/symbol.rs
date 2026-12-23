@@ -1,5 +1,10 @@
 //! [`Symbol`]：带符号的 op（`func.func`、`llvm.func`、`memref.global` 等）各自实现，从自己的字段给出符号名、可见性与链接属性
 
+use alloc::string::String;
+
+use mlircontext::{Op, OpId};
+
+use crate::ssacfg::SsaCfg;
 use crate::mlir;
 
 /// 符号 op：符号名、符号表里的可见性、链接属性。由 op 结构体从自己的字段返回，不按属性名在 `Operation` 上查
@@ -12,6 +17,22 @@ pub trait Symbol {
 
     /// 链接属性：llvm 方言取自己的 `linkage`，其余按各自语义给缺省值
     fn linkage(&self) -> Linkage;
+
+    /// 直接从 `op` 读符号名；不是这种 op 时为 `None`。属性多的 op 改写它，不必转出整个结构体
+    fn name_at(ssa: &SsaCfg<'_>, op: OpId) -> Option<String>
+    where
+        Self: Sized + for<'a> Op<'a>,
+    {
+        ssa.op(op).get::<Self>().map(|t| String::from(t.name()))
+    }
+
+    /// 直接从 `op` 读链接属性，同 [`Self::name_at`]
+    fn linkage_at(ssa: &SsaCfg<'_>, op: OpId) -> Option<Linkage>
+    where
+        Self: Sized + for<'a> Op<'a>,
+    {
+        ssa.op(op).get::<Self>().map(|t| t.linkage())
+    }
 }
 
 // [`SymbolVisibility`]：符号在符号表里的可见性（MLIR 的 `sym_visibility`）

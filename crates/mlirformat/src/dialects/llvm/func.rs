@@ -216,6 +216,10 @@ fn vscale_bounds(a: &Attribute<'_>) -> Option<(i64, i64)> {
     Some((num("minRange")?, num("maxRange")?))
 }
 
+fn linkage_word(a: Option<&mlircontext::Attribute<'_>>) -> crate::Linkage {
+    a.and_then(|a| super::common::dialect_word(a, "llvm.linkage")).and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+}
+
 /// 符号：链接属性取 `linkage` 字段（缺省 `external`）
 impl crate::Symbol for LLVMFuncOp {
     #[inline]
@@ -236,6 +240,17 @@ impl crate::Symbol for LLVMFuncOp {
 
     #[inline]
     fn linkage(&self) -> crate::Linkage {
-        self.linkage.as_ref().and_then(|a| super::common::dialect_word(a, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word)).unwrap_or(crate::Linkage::External)
+        linkage_word(self.linkage.as_ref())
+    }
+
+    fn name_at(ssa: &crate::SsaCfg<'_>, op: mlircontext::OpId) -> Option<String> {
+        Self::sym_name_of(ssa, op).map(|a| match a {
+            mlircontext::Attribute::Str { lit, .. } => String::from(&**lit),
+            _ => String::new(),
+        })
+    }
+
+    fn linkage_at(ssa: &crate::SsaCfg<'_>, op: mlircontext::OpId) -> Option<crate::Linkage> {
+        ssa.op(op).is::<Self>().then(|| linkage_word(Self::linkage_of(ssa, op)))
     }
 }
