@@ -4,17 +4,24 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
+use super::common::{Checked, Encodable};
 use super::pcaddr::{Fields, Form};
 use super::reg::Gpr;
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADRP
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.adrp",
+    format = "$target attr-dict `:` `->` type($rd)",
+    traits(NoMemoryEffect, Fits())
+)]
+#[derive(PartialEq)]
 pub struct Adrp {
     /// 结果寄存器（只能是 x，编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 目标：符号或已知字节偏移
     pub target: PcRel,
@@ -24,7 +31,7 @@ const FORM: Form = Form { op: "aarch64.adrp", mnemonic: "adrp", page: true };
 
 impl From<Fields> for Adrp {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, target: f.target }
+        Self { rd: f.rd, target: f.target, ..Self::default() }
     }
 }
 
@@ -34,29 +41,12 @@ impl Adrp {
     }
 }
 
-impl<'a> Op<'a> for Adrp {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "adrp";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<Adrp>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Adrp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Adrp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for Adrp {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -108,7 +98,3 @@ mod tests {
         rejects_asm::<Adrp>(&["adrp x0, #4095", "adrp x0, #4294967296", "adrp w0, foo"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Adrp {}
-impl crate::MemAccess for Adrp {}

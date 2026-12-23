@@ -17,7 +17,7 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::normalize;
+use crate::passes::conversions::llvm_lower::{NarrowExt, normalize};
 use crate::Rewriter;
 
 /// 寄存器类
@@ -384,7 +384,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 浮点寄存器拷贝（`fmv.s` / `fmv.d`），结果为 `rd`
     pub(in crate::passes::conversions) fn fmv_to(&mut self, a: ValueId, rd: Fpr, double: bool) -> ValueId {
-        if double { self.v(&riscv::FsgnjD { rs1: a, rs2: a, rd }) } else { self.v(&riscv::FsgnjS { rs1: a, rs2: a, rd }) }
+        if double { self.v(&riscv::FsgnjD { rs1: a, rs2: a, rd, ..Default::default() }) } else { self.v(&riscv::FsgnjS { rs1: a, rs2: a, rd, ..Default::default() }) }
     }
 
     /// 常量放进寄存器（同 LLVM `RISCVMatInt` 的基本序列：`addi` / `lui`+`addiw` / 递归 + `slli` + `addi`）
@@ -438,10 +438,28 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         }
     }
 
+    /// 传出去的 `c` 类值（实参 / 返回值）按 `ext` 扩展到 XLEN：有符号的本来就扩展好了，`i1` 为 0 / 1
+    pub(in crate::passes::conversions) fn widen(&mut self, a: ValueId, c: Class, ext: NarrowExt) -> ValueId {
+        match (c, ext) {
+            (Class::X(w @ 2..), NarrowExt::Zero) => self.zext(a, w),
+            (Class::X(1), NarrowExt::Sign) => self.sext(a, 1),
+            _ => a,
+        }
+    }
+
+    /// 收进来的 `w` 位值换成本地的约定；`ext` 是对方保证做了的扩展（没有时高位不定）
+    pub(in crate::passes::conversions) fn narrow(&mut self, a: ValueId, w: u32, ext: NarrowExt) -> ValueId {
+        match (w, ext) {
+            (1, NarrowExt::Zero) | (2.., NarrowExt::Sign) => a,
+            (1, _) => self.andi(a, 1),
+            _ => self.sext(a, w),
+        }
+    }
+
     /// 全局符号的地址（`lla`：`auipc %pcrel_hi` + `addi %pcrel_lo`）
     pub(in crate::passes::conversions) fn lla(&mut self, name: &str) -> ValueId {
         let hi = self.v(&riscv::Auipc { imm: Hi20::Symbol(Symbol { name: name.into(), addend: 0 }), ..Default::default() });
-        self.v(&riscv::Addi { rs1: hi, imm: Lo12::PcrelLo(hi), ..Default::default() })
+        self.v(&riscv::Addi { rs1: hi, imm: Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
     }
 }
 

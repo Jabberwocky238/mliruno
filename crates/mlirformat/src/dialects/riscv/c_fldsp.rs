@@ -4,19 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::cform::{Fields, Form};
 use super::reg::{AnyReg, Fpr};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.FLDSP：以 sp 为基址取双精度，`fld rd, imm(sp)`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_fldsp",
+    format = "$rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rs1) `->` type($rd)",
+    traits(CustomMemAccess)
+)]
+#[derive(PartialEq)]
 pub struct CFldsp {
     /// 基址 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的浮点寄存器
+    #[dtype]
     pub rd: Fpr,
     /// 偏移
     pub imm: i64,
@@ -26,38 +33,13 @@ const FORM: Form = Form { op: "riscv.c_fldsp", rvc: Rvc::Fldsp };
 
 impl From<Fields> for CFldsp {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: match f.rd { Some(AnyReg::F(r)) => r, _ => Fpr::default() }, imm: f.imm }
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: match f.rd { Some(AnyReg::F(r)) => r, _ => Fpr::default() }, imm: f.imm, ..Self::default() }
     }
 }
 
 impl CFldsp {
     fn fields(&self) -> Fields {
         Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::F(self.rd)), imm: self.imm }
-    }
-}
-
-impl<'a> Op<'a> for CFldsp {
-    const NAME: &str = "c_fldsp";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CFldsp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CFldsp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -100,9 +82,6 @@ mod tests {
         check_c::<CFldsp>(&[("c.fldsp fa0, 16(sp)", &[0x42, 0x25])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CFldsp {}
 /// 读 rs1 + imm 处 8 字节
 impl crate::MemAccess for CFldsp {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);

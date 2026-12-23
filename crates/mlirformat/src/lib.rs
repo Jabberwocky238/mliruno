@@ -64,8 +64,8 @@ pub use symbol::{Linkage, Symbol, SymbolVisibility};
 pub use table::{Entry, Table, Typed};
 pub use text::{Cursor, PrintFlags, Printer, parse_attr, parse_type};
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
 #[cfg(test)]
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

@@ -109,7 +109,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
             } else {
                 continue;
             };
-            if !roles.tied_defs(ssa, d).is_empty() || roles.is_call(ssa, d) {
+            if roles.tied_def(ssa, d).is_some() || roles.is_call(ssa, d) {
                 continue;
             }
             let touches = |x: OpId| {
@@ -160,7 +160,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 }
                 // 传过去的值在本块定义（或本块是拆边放的、在唯一前驱里定义），定义到本块末尾之间没人碰那个寄存器
                 let Some(d) = ssa.value(v).defining_op() else { continue };
-                if !roles.tied_defs(ssa, d).is_empty() || roles.is_call(ssa, d) {
+                if roles.tied_def(ssa, d).is_some() || roles.is_call(ssa, d) {
                     continue;
                 }
                 let path: Vec<OpId> = if let Some(j) = ops.iter().position(|&x| x == d) {
@@ -406,7 +406,7 @@ impl Prog {
                     ins.slots.push(Slot::Use(i, vr));
                 }
                 // 读改写：（第几个结果，交给 unoalloc 的第几个 operand）
-                let tied: Vec<(usize, usize)> = roles.tied_defs(ssa, o).into_iter().filter_map(|(r, t)| at_operand.get(&t).map(|&k| (r, k))).collect();
+                let tied: Vec<(usize, usize)> = roles.tied_def(ssa, o).into_iter().filter_map(|(r, t)| at_operand.get(&t).map(|&k| (r, k))).collect();
                 let mut fixed_defs = PRegSet::empty();
                 for (i, &v) in r.results().iter().enumerate() {
                     let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };

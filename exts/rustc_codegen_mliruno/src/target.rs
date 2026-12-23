@@ -19,7 +19,7 @@ use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::{Dialects, SsaCfg};
-use mliruno::moremath::ThreadMulti;
+use functable::MultiThreadExecutor;
 use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64Peephole, X86ExtElim, Aarch64PostRa, Aarch64RegAlloc, X86Sched, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
@@ -319,7 +319,7 @@ impl Machine {
     /// 时只写含这个子串（如函数名）的模块；`MLIRUNO_DUMP_PASSES=<序号,..>` 时只写这几步（大模块逐步全打很慢）。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
     /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
     /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
-    fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, path: &Path, exec: &ThreadMulti, optimize: bool) -> Result<(), mliruno::pass::PassError> {
+    fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, path: &Path, exec: &MultiThreadExecutor, optimize: bool) -> Result<(), mliruno::pass::PassError> {
         let cx = PassCx::new(ctx, dialects);
         let dir = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from);
         let skip: Vec<String> = std::env::var("MLIRUNO_SKIP_PASS").map(|s| s.split(',').map(|x| String::from(x.trim())).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
@@ -359,9 +359,10 @@ impl Machine {
 
     /// 一个 CGU 直接建好的模块（R39，不再经文本）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
     /// `own_sections`：每个函数、每个全局量各自成节（rustc 的 `function_sections`），链接时 `--gc-sections` 才删得掉没用到的；
+    /// `pic`：位置无关（`-Crelocation-model` 不是 static），带地址的只读数据放 `.data.rel.ro`；
     /// `optimize`：`-Copt-level` 不是 0（是 0 时走短流水线，见 [`Self::passes_debug`]）
     /// `dialects`：[`Self::dialects`]，整个后端共用一份
-    pub(crate) fn object(&self, dialects: &Dialects, m: ModuleIr<'_>, path: &Path, exec: &ThreadMulti, own_sections: bool, optimize: bool) -> Result<(), String> {
+    pub(crate) fn object(&self, dialects: &Dialects, m: ModuleIr<'_>, path: &Path, exec: &MultiThreadExecutor, own_sections: bool, pic: bool, optimize: bool) -> Result<(), String> {
         let ModuleIr { mut ctx, mut ssa, module, .. } = m;
         // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表登记 trait、补上编号，pass 才查得到 trait
         dialects.declare_traits(&mut ctx);
@@ -388,7 +389,7 @@ impl Machine {
         let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
         let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
         // 最内层环头对齐由各架构照 LLVM 给出（mlirtarget ElfArch::loop_align）
-        let builder = ObjectBuilder::new().function_sections(own_sections);
+        let builder = ObjectBuilder::new().function_sections(own_sections).position_independent(pic);
         let target = ElfObject::new(self.writer(), &builder, Module::new(dialects, &ctx, &ssa, body));
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         target.emit(&mut out, exec).map_err(|e| e.to_string())

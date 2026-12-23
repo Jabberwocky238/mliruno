@@ -5,13 +5,18 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{BlockId, Context, ValueId};
 
 use super::jump::{Fields, Form, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// J：无条件跳到块
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.j",
+    format = "$dest (`(` $dest_args^ `)`)? attr-dict `:` (type($dest_args)^)? `->` `(` `)`",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct J {
     /// 跳转目标
     pub dest: BlockId,
@@ -23,40 +28,13 @@ const FORM: Form = Form { op: "riscv.j", kind: Kind::J };
 
 impl From<Fields> for J {
     fn from(f: Fields) -> Self {
-        Self { dest: f.dest, dest_args: f.dest_args }
+        Self { dest: f.dest, dest_args: f.dest_args, ..Self::default() }
     }
 }
 
 impl J {
     fn fields(&self) -> Fields {
         Fields { dest: self.dest, dest_args: self.dest_args.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for J {
-    const NAME: &str = "j";
-    const DIALECT: &str = "riscv";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for J {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for J {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -87,7 +65,3 @@ impl MCPrint for J {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for J {}
-impl crate::MemAccess for J {}

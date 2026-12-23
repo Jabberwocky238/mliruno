@@ -12,13 +12,11 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Interners, Operation, OperationState, Type};
-
 use super::branch::{ADR_LO21, ADRP_PAGE21};
 use super::common::{asm_gpr, name, phys};
 use super::reg::{Gpr, R31};
 use super::symbol::PcRel;
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy)]
@@ -73,32 +71,9 @@ impl Form {
         Ok(())
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().with_attrs(itn, f.target.attrs()).result_ty(itn.legacy_ty(&Type::from(f.rd)))
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.operands().is_empty() || !op.successors().is_empty() {
-            return Err(());
-        }
-        let [t] = op.result_types() else { return Err(()) };
-        let f = Fields { rd: Gpr::try_from(itn.legacy_type(*t))?, target: PcRel::from_attrs(op, itn)? };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let target = PcRel::ir_parse(p)?;
-        p.expect(":")?;
-        p.expect("->")?;
-        let Ok(rd) = Gpr::try_from(&p.ty()?) else { return p.err("结果必须是 !aarch64.x") };
-        let f = Fields { rd, target };
-        self.check(&f).or_else(|e| p.err(e))?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        format!(" {} : -> {}", f.target.ir(), Type::from(f.rd))
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -149,4 +124,3 @@ impl Form {
         Ok(())
     }
 }
-

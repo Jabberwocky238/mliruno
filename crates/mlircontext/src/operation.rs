@@ -261,13 +261,8 @@ impl<'a> Operation<'a> {
 
     /// 可丢弃属性里名为 `name` 的（unit 属性得 `Attribute::Unit`）；同 [`prop`](Self::prop)
     pub fn attr<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
-        let attrs = self.attrs();
-        if attrs.is_empty() {
-            return None;
-        }
-        // 名字没驻留过，就一定没有这个属性
-        let s = itn.find_sym(name)?;
-        attrs.iter().find(|a| a.0 == s).map(|a| itn.legacy_attr(a.1))
+        // 一个 op 只有几个，比名字比先查名字的编号快（那要算散列、探表）
+        self.attrs().iter().find(|a| itn.sym_str(a.0) == name).map(|a| itn.legacy_attr(a.1))
     }
 
     /// 整数可丢弃属性 `name` 的值（放得进 `i64` 时）

@@ -11,12 +11,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId, NamedAttr};
+use mlircontext::{Type, ValueId};
 
-use super::common::{IrParts, ir_parse, ir_print, reg_of, reg_phys};
+use super::common::{reg_of, reg_phys};
 use super::reg::{AnyReg, Fpr, Gpr, Reg};
 use super::rvc::{Ops, Rvc, Shape};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 一种压缩形式的 op
 #[derive(Debug, Clone, Copy)]
@@ -78,51 +78,6 @@ impl Form {
     /// 源 `s` 是浮点寄存器（浮点存数的数据）
     fn fp_src(&self, s: Src) -> bool {
         s == Src::Rs2 && self.rvc.fp_data()
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState::default().operands(f.srcs.iter().copied());
-        if let Some(r) = f.rd {
-            s = s.result_ty(itn.legacy_ty(&Type::from(r)));
-        }
-        let attrs = if self.rvc.has_imm() { alloc::vec![NamedAttr::int("imm", f.imm)] } else { Vec::new() };
-        s.with_attrs(itn, attrs)
-    }
-
-    /// 结果类型读回寄存器（须与本形式的类一致）
-    fn rd_of(&self, types: &[Ty], itn: &Interners) -> Result<Option<AnyReg>, ()> {
-        match (self.rd(), types) {
-            (Rd::None, []) => Ok(None),
-            (Rd::X, [t]) => Gpr::try_from(itn.legacy_type(*t)).map(|g| Some(AnyReg::X(g))),
-            (Rd::F, [t]) => Fpr::try_from(itn.legacy_type(*t)).map(|r| Some(AnyReg::F(r))),
-            _ => Err(()),
-        }
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || op.operands().len() != self.srcs().len() {
-            return Err(());
-        }
-        let imm = if self.rvc.has_imm() { op.int_attr(itn, "imm").ok_or(())? } else { 0 };
-        Ok(Fields { srcs: op.operands().to_vec(), rd: self.rd_of(op.result_types(), itn)?, imm })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let names: &[&str] = if self.rvc.has_imm() { &["imm"] } else { &[] };
-        let IrParts { operands, attrs, results, .. } = ir_parse(ssa, p, self.srcs().len(), names)?;
-        let Ok(rd) = self.rd_of(&results, ssa.interners()) else { return p.err("结果的个数或寄存器类不对") };
-        let imm = match (self.rvc.has_imm(), attrs.first().copied().flatten()) {
-            (false, _) => 0,
-            (true, Some(v)) => v,
-            (true, None) => return p.err("应为立即数 `imm`"),
-        };
-        Ok(Fields { srcs: operands, rd, imm })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = if self.rvc.has_imm() { alloc::vec![("imm", f.imm)] } else { Vec::new() };
-        let results: Vec<Type<'_>> = f.rd.map(Type::from).into_iter().collect();
-        ir_print(ssa, p, &f.srcs, None, &attrs, &results)
     }
 
     /// 字段换成编码用的物理编号

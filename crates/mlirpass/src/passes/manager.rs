@@ -12,7 +12,7 @@ use crate::{Pass, PassCx, PassError};
 ///
 /// ```ignore
 /// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(CommonSubexpressionElimination));
-/// pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+/// pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 /// ```
 pub struct PassManager {
     anchor: Option<String>,
@@ -369,7 +369,7 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
     use mlirformat::{Dialect, Dialects};
-    use moremath::{ThreadMulti, ThreadSingle};
+    use functable::{MultiThreadExecutor, SingleThreadExecutor};
 
     use super::*;
 
@@ -443,7 +443,7 @@ func.func @h() -> i32 {
         let ctx = Context::new();
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
-        for exec in [&ThreadSingle as &dyn Exec, &ThreadMulti::default()] {
+        for exec in [&SingleThreadExecutor as &dyn Exec, &MultiThreadExecutor::default()] {
             let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
             pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
             assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), WANT, "threads = {}", exec.threads());

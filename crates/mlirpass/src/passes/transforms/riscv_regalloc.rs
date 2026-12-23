@@ -150,7 +150,7 @@ fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpI
             let Some((i, t, bc)) = far else { break };
             let hop = ssa.region_mut(region).insert_block(i + 1);
             let mut cx = Cx::new(ssa, dialects);
-            cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new() });
+            cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new(), ..Default::default() });
             let flipped = riscv::Bcond { cond: bc.cond ^ 1, dest: bc.fall, dest_args: bc.fall_args.clone(), fall: hop, fall_args: Vec::new(), ..bc };
             // 同一个 op 换属性与后继，不会失败
             let _ = ssa.op_mut(t).update(&flipped);
@@ -189,7 +189,7 @@ const AUIPC: u8 = 28;
 fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
     let lo = (v << 52) >> 52;
     let hi = ((v - lo) >> 12) & 0xF_FFFF;
-    let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi) });
+    let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi), ..Default::default() });
     if lo != 0 {
         r = cx.val(c, &X::add_imm_word(r, Gpr::x(ADDR), Lo12::Imm(lo)));
     }
@@ -234,9 +234,7 @@ impl<X: RvXlen> Riscv<X> {
 
 /// `addi rd, rs, 0` 是拷贝；`addi` 的立即数是相对 sp 的偏移
 impl<'a> MachineOp<'a> for riscv::Addi {
-    fn copy_src(&self) -> Option<ValueId> {
-        matches!(self.imm, Lo12::Imm(0)).then_some(self.rs1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| matches!(op.imm, Lo12::Imm(0)).then_some(op.rs1));
 
     fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
         imm(&self.imm)
@@ -245,9 +243,7 @@ impl<'a> MachineOp<'a> for riscv::Addi {
 
 /// `fsgnj.d rd, rs, rs` 是拷贝
 impl<'a> MachineOp<'a> for riscv::FsgnjD {
-    fn copy_src(&self) -> Option<ValueId> {
-        (self.rs1 == self.rs2).then_some(self.rs1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.rs1 == op.rs2).then_some(op.rs1));
 }
 
 /// `add sp, k`（`k` 是常量）
@@ -259,35 +255,35 @@ impl<'a> MachineOp<'a> for riscv::Add {
 
 /// 调用并终结本块：正常返回落空到第 0 个后继
 impl<'a> MachineOp<'a> for riscv::Invoke {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Call {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Jalr {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Jr {
-    fn is_ret(&self) -> bool {
+    fn is_ret() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for riscv::Bcond {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(1)
     }
 
@@ -302,7 +298,7 @@ impl<'a> MachineOp<'a> for riscv::Bcond {
 }
 
 impl<'a> MachineOp<'a> for riscv::Fallthrough {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
@@ -393,9 +389,7 @@ impl<'a> MachineOp<'a> for riscv::Fsw {
 
 /// `fsgnj.s rd, rs, rs` 是拷贝
 impl<'a> MachineOp<'a> for riscv::FsgnjS {
-    fn copy_src(&self) -> Option<ValueId> {
-        (self.rs1 == self.rs2).then_some(self.rs1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.rs1 == op.rs2).then_some(op.rs1));
 }
 
 impl<'a> MachineOp<'a> for riscv::Fsd {
@@ -476,7 +470,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
             users.dedup();
             for u in users {
                 let mut c = Cursor { at: At::Before(u) };
-                let nv = cx.val(&mut c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: op.imm.clone() });
+                let nv = cx.val(&mut c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: op.imm.clone(), ..Default::default() });
                 cx.ssa.value_mut(v).replace_uses_if(nv, |x| x.op == u);
             }
             cx.ssa.op_mut(a).erase();
@@ -485,17 +479,17 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
         match reg_of(cx.ssa.value(src).ty()) {
-            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst) }),
-            Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst) }),
-            _ => cx.val(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0) }),
+            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
+            _ => cx.val(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0), ..Default::default() }),
         }
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(ty) {
-            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
-            Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
+            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
             _ => cx.val(c, &X::load_word(base, Gpr::x(rd), Lo12::Imm(off))),
         }
     }
@@ -503,26 +497,26 @@ impl<X: RvXlen> Isa for Riscv<X> {
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(cx.ssa.value(v).ty()) {
-            Some((RegClass::Float, _)) if self.single => cx.put(c, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off) }),
-            Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off) }),
+            Some((RegClass::Float, _)) if self.single => cx.put(c, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
             _ => cx.put(c, &X::store_word(v, base, Lo12::Imm(off))),
         };
     }
 
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
         if fits12(v) {
-            cx.val(c, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v) })
+            cx.val(c, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v), ..Default::default() })
         } else {
             let k = li::<X>(cx, c, v);
-            cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd) })
+            cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd), ..Default::default() })
         }
     }
 
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {
         if fall {
-            cx.put(c, &riscv::Fallthrough { dest, dest_args: Vec::new() });
+            cx.put(c, &riscv::Fallthrough { dest, dest_args: Vec::new(), ..Default::default() });
         } else {
-            cx.put(c, &riscv::J { dest, dest_args: Vec::new() });
+            cx.put(c, &riscv::J { dest, dest_args: Vec::new(), ..Default::default() });
         }
     }
 
@@ -555,10 +549,10 @@ pub(super) fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
         return Some(i64::from((h << 12) as i32));
     }
     if let Some(a) = ssa.op(o).get::<riscv::Slli>() {
-        return Some(const_of(ssa, a.rs1)? << a.shamt);
+        return Some(const_of(ssa, a.rs1)? << a.shamt.0);
     }
     if let Some(a) = ssa.op(o).get::<riscv::SlliRv32>() {
-        return Some(i64::from((const_of(ssa, a.rs1)? << a.shamt) as i32));
+        return Some(i64::from((const_of(ssa, a.rs1)? << a.shamt.0) as i32));
     }
     None
 }

@@ -21,7 +21,7 @@ fn run_asm(asm: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &exec).unwrap();
     let region = func_region(&ssa);
     ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
@@ -34,7 +34,7 @@ fn run_ir(ir: &str) -> String {
     let ds = dialects();
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let region = func_region(&ssa);
@@ -96,7 +96,7 @@ fn store_kept_when_slot_address_escapes_to_call() {
   func.func @f(%arg0: !aarch64.x<31>, %arg1: !aarch64.x<19>, %arg2: !aarch64.x<20>) {
     %0 = aarch64.add_imm %arg0, 8 : !aarch64.x<31> -> !aarch64.x<0>
     %1 = aarch64.bl @g implicit(%0) : !aarch64.x<0> -> !aarch64.x<30>
-    aarch64.str %arg1, %arg0 [size = 64, offset = 8] : !aarch64.x<19>, !aarch64.x<31> -> ()
+    aarch64.str %arg1, %arg0 [kind = x, offset = 8] : !aarch64.x<19>, !aarch64.x<31> -> ()
     %2 = aarch64.ldr %arg2 [offset = 0] : !aarch64.x<20> -> !aarch64.x<3>
     aarch64.ret %1 implicit(%2) : !aarch64.x<30>, !aarch64.x<3>
   }

@@ -4,18 +4,25 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::onesrc::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// REV：字节反转
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.rev",
+    format = "$rn attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct Rev {
     /// 操作数 Rn（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
 }
 
@@ -28,39 +35,13 @@ const FORM: Form = Form {
 
 impl From<Fields> for Rev {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd }
+        Self { rn: f.rn, rd: f.rd, ..Self::default() }
     }
 }
 
 impl Rev {
     fn fields(&self) -> Fields {
         Fields { rn: self.rn, rd: self.rd }
-    }
-}
-
-impl<'a> Op<'a> for Rev {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "rev";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Rev {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Rev {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -109,7 +90,3 @@ mod tests {
         rejects_asm::<Rev>(&["rev sp, x1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Rev {}
-impl crate::MemAccess for Rev {}

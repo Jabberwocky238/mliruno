@@ -3,7 +3,7 @@
 这一部分逐层介绍 mliruno。crate 之间严格分层：
 
 ```text
-            moremath            数值类型、执行器
+            moremath            数值类型、支配树
                │
            mlircontext          Context、Operation、Op/TypeTrait/AttrTrait、id、原始类型/属性
                │

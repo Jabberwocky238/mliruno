@@ -103,3 +103,55 @@ llvm.mlir.global linkonce_odr @o(dense<5> : tensor<1xi32>) : !llvm.array<1 x i32
     assert_eq!(groups, [("w", ".data.w"), ("o", ".data.o")]);
     assert_eq!(sym(&o, "w").section, Some(o.section(".data.w").unwrap()));
 }
+
+/// 指针表与虚表这类带地址的只读数据：位置无关时进 `.data.rel.ro`，没有地址的只读数据仍在 `.rodata`；
+/// 缺省（静态）时都在 `.rodata`；可写的、指定了节名的不受影响
+#[test]
+fn relocated_constants() {
+    use mlirformat::dialects::llvm::LlvmDialect;
+    let src = r#"llvm.mlir.global private constant @plain(dense<[1, 2, 3, 4]> : tensor<4xi32>) : !llvm.array<4 x i32>
+llvm.mlir.global external @ext() : i32
+llvm.mlir.global private constant @table() : !llvm.array<2 x !llvm.ptr> {
+  %0 = llvm.mlir.zero : !llvm.array<2 x !llvm.ptr>
+  %1 = llvm.mlir.addressof @ext : !llvm.ptr
+  %2 = llvm.insertvalue %1, %0[1] : !llvm.array<2 x !llvm.ptr>
+  llvm.return %2 : !llvm.array<2 x !llvm.ptr>
+}
+llvm.mlir.global private constant @nulls() : !llvm.array<2 x !llvm.ptr> {
+  %0 = llvm.mlir.zero : !llvm.array<2 x !llvm.ptr>
+  llvm.return %0 : !llvm.array<2 x !llvm.ptr>
+}
+llvm.mlir.global private @writable() : !llvm.ptr {
+  %1 = llvm.mlir.addressof @ext : !llvm.ptr
+  llvm.return %1 : !llvm.ptr
+}
+llvm.mlir.global private constant @named() {section = ".mine"} : !llvm.ptr {
+  %1 = llvm.mlir.addressof @ext : !llvm.ptr
+  llvm.return %1 : !llvm.ptr
+}
+"#;
+    let mut ds = Dialects::new();
+    ds.add(LlvmDialect::all());
+    let ctx = Context::new();
+    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let make = |b: ObjectBuilder| b.build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let at = |o: &crate::Object, n: &str, want: &str, kind| {
+        assert!(sym(o, n).section.is_some() && sym(o, n).section == o.section(want), "{n} 应在 {want}");
+        assert_eq!(o.sections.iter().find(|s| s.name == want).unwrap().kind, kind, "{n}");
+    };
+
+    let o = make(ObjectBuilder::new().position_independent(true));
+    at(&o, "table", ".data.rel.ro", SectionKind::RelRo);
+    at(&o, "plain", ".rodata", SectionKind::ReadOnly);
+    at(&o, "nulls", ".rodata", SectionKind::ReadOnly);
+    at(&o, "writable", ".data", SectionKind::Data);
+    assert_eq!(sym(&o, "named").section, o.section(".mine"));
+
+    let o = make(ObjectBuilder::new().position_independent(true).function_sections(true));
+    at(&o, "table", ".data.rel.ro.table", SectionKind::RelRo);
+    at(&o, "plain", ".rodata.plain", SectionKind::ReadOnly);
+
+    let o = make(ObjectBuilder::new());
+    at(&o, "table", ".rodata", SectionKind::ReadOnly);
+    assert!(o.sections.iter().all(|s| s.kind != SectionKind::RelRo));
+}

@@ -4,19 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::cform::{Fields, Form};
 use super::reg::{AnyReg, Gpr};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.ADDIW：低 32 位加立即数，`addiw rd, rd, imm`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_addiw",
+    format = "$rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rs1) `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct CAddiw {
     /// 源寄存器 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 立即数
     pub imm: i64,
@@ -34,39 +41,13 @@ fn gpr(r: Option<AnyReg>) -> Gpr {
 
 impl From<Fields> for CAddiw {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: gpr(f.rd), imm: f.imm }
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: gpr(f.rd), imm: f.imm, ..Self::default() }
     }
 }
 
 impl CAddiw {
     fn fields(&self) -> Fields {
         Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(self.rd)), imm: self.imm }
-    }
-}
-
-impl<'a> Op<'a> for CAddiw {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "c_addiw";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CAddiw {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CAddiw {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -109,7 +90,3 @@ mod tests {
         check_c::<CAddiw>(&[("c.addiw a0, -1", &[0x7D, 0x35])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CAddiw {}
-impl crate::MemAccess for CAddiw {}

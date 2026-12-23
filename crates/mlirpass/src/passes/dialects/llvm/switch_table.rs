@@ -4,9 +4,12 @@
 //! - 去向：合流块本身，或只有一条 `llvm.br ^合流(常量..)`、前驱都是这个 switch 的块；全部去向（含 default）汇到同一个合流块；
 //! - case 至少 3 个，case 值的跨度 ≤ 256 且 ≤ case 数的两倍（够稠密）；default 是只有 `llvm.unreachable` 的块时没有缺省值；
 //! - 每个合流参数一张表（`private constant` 全局量，跨度内没有 case 的位置填缺省值）；各去向传的同一个常量不建表；
+//! - 常量除整数、浮点外也认地址（`llvm.mlir.addressof`，不含线程局部量）与空指针：这一列的表是指针数组，初值写在 initializer
+//!   区域里（rustc 的 `match n { 0 => "X0", 1 => "X1", .. }`：一列串的地址、一列长度）；`undef` / `poison` 的格子随便填；
 //!   有缺省值时下标越界先钳到 0 再读（不越界读），读出的值再按越界选缺省值；
 //! - 同 LLVM 按 known bits 判下标必在表内：switch 值无符号的上界 M 已知（`and` 常量、`zext`、`urem` / `lshr` 常量）、case 都非负、
-//!   0..=M 够稠密时，表从 0 排到 M（没有 case 的位置填缺省值），不做越界检查（rustc 的 `match b & 7 { 0.. 6, _ }`）。
+//!   0..=M 够稠密时，表从 0 排到 M（没有 case 的位置填缺省值），不做越界检查（rustc 的 `match b & 7 { 0.. 6, _ }`）；
+//!   case 的跨度正好占满 switch 值的位宽时（u8 的 3..=255）同样不做越界检查。
 //!
 //! 要在模块里加全局量，在模块层跑（各函数依次处理）。
 
@@ -16,6 +19,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, BlockId, Extended, OpId, Scalar, Str, Type, ValueId};
 use mlirformat::ConstQuery;
+use mlirformat::dialects::llvm::LlvmType as _;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -46,6 +50,41 @@ fn literal(ssa: &SsaCfg<'_>, v: ValueId) -> Option<String> {
         Attribute::Bool(b) => Some(String::from(if *b { "1" } else { "0" })),
         _ => None,
     }
+}
+
+/// 表里的一格
+#[derive(Clone, PartialEq)]
+enum Cell {
+    /// 整数或浮点的字面量
+    Lit(String),
+    /// 全局量或函数的地址（`llvm.mlir.addressof` 的符号）
+    Addr(Attribute<'static>),
+    /// 空指针
+    Null,
+    /// `undef` / `poison`：填什么都行
+    Any,
+}
+
+/// 值 `v` 能放进表里时是哪种格子；`tls` 是模块里线程局部量的名字（它们的地址不是常量）
+fn cell(ssa: &SsaCfg<'_>, v: ValueId, tls: &[String]) -> Option<Cell> {
+    let d = ssa.value(v);
+    if d.defining::<llvm::UndefOp>().is_some() || d.defining::<llvm::PoisonOp>().is_some() {
+        return Some(Cell::Any);
+    }
+    match d.ty().llvm_ptr_space() {
+        None => return literal(ssa, v).map(Cell::Lit),
+        Some(0) => {}
+        // 表的元素是 0 号地址空间的指针，别的地址空间类型对不上
+        Some(_) => return None,
+    }
+    if d.defining::<llvm::ZeroOp>().is_some() {
+        return Some(Cell::Null);
+    }
+    let a = d.defining::<llvm::AddressOfOp>()?;
+    let Attribute::SymbolRef(path) = &a.global_name else { return None };
+    let name = path.last()?;
+    let name = name.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(name);
+    (!tls.iter().any(|t| t == name)).then(|| Cell::Addr(mlircontext::IntoStatic::into_static(a.global_name.clone())))
 }
 
 /// 去向 `t`（switch 的第 `k` 个后继）：最终的合流块与传给它的值
@@ -109,7 +148,13 @@ impl Pass for SwitchToTable {
         }
         let branches = BranchTable::upstream();
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
-        let mut taken: Vec<String> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>().map(|g| g.sym_name)).collect();
+        let (mut taken, mut tls): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for g in ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>()) {
+            if g.thread_local_ {
+                tls.push(g.sym_name.clone());
+            }
+            taken.push(g.sym_name);
+        }
         for f in funcs {
             let fname = match ssa.op(f).get::<llvm::LLVMFuncOp>().map(|x| x.sym_name) {
                 Some(Attribute::Str { lit, .. }) => String::from(&*lit),
@@ -153,7 +198,7 @@ impl Pass for SwitchToTable {
                         continue;
                     }
                     match resolve(ssa, &branches, sw, k, t) {
-                        Some((m, ops)) if merge.is_none_or(|x| x == m) && ops.iter().all(|&v| literal(ssa, v).is_some()) => {
+                        Some((m, ops)) if merge.is_none_or(|x| x == m) && ops.iter().all(|&v| cell(ssa, v, &tls).is_some()) => {
                             merge = Some(m);
                             rows.push(ops);
                         }
@@ -172,7 +217,9 @@ impl Pass for SwitchToTable {
                 let x = s.value;
                 // 跨度要在 switch 值的位宽里写得下（越界比较的常量）
                 let Type::Integer { width, .. } = *ssa.value(x).ty() else { continue };
-                if !covered && width < 63 && range >= 1i64 << width {
+                // 跨度正好是整个位宽（u8 的 3..=255 按有符号看是 -128..=127）：减去下界后每个值都落在表内，不用越界检查
+                let full = width < 63 && range == 1i64 << width;
+                if !covered && !full && width < 63 && range >= 1i64 << width {
                     continue;
                 }
                 let at = At::Before(sw);
@@ -185,7 +232,7 @@ impl Pass for SwitchToTable {
                     let c = int(&mut b, lo, &xty);
                     b.value(&llvm::SubOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&xty), ..Default::default() }, at)
                 };
-                let (inb, safe) = if has_default && !covered {
+                let (inb, safe) = if has_default && !covered && !full {
                     let n = int(&mut b, range, &xty);
                     let i1 = mlirformat::Cursor::fixed_type("i1");
                     let h_res = b.ssa.interners().legacy_ty(&i1);
@@ -201,16 +248,23 @@ impl Pass for SwitchToTable {
                 let safe = if width < 64 { b.value(&llvm::ZExtOp { arg: safe, res: h_res, ..Default::default() }, at) } else { safe };
                 let mut outs = Vec::new();
                 for (j, ty) in tys.iter().enumerate() {
-                    let lit = |v: ValueId| literal(b.ssa, v).expect("上面查过是常量");
-                    let def = has_default.then(|| rows[0][j]);
-                    let mut table: Vec<String> = (0..range).map(|_| def.map_or_else(|| lit(rows[1][j]), lit)).collect();
+                    // 各去向在这一列的格子：`cells[0]` 是缺省的（没有缺省值时算“随便”）
+                    let cells: Vec<Cell> = rows.iter().map(|r| r.get(j).map_or(Cell::Any, |&v| cell(b.ssa, v, &tls).expect("上面查过是常量"))).collect();
+                    // “随便”的格子填成这一列头一个定下来的值；整列都随便时原样传
+                    let Some(first) = cells.iter().position(|c| *c != Cell::Any) else {
+                        outs.push(rows[1][j]);
+                        continue;
+                    };
+                    let fill = |c: &Cell| if *c == Cell::Any { cells[first].clone() } else { c.clone() };
+                    let def = (has_default && cells[0] != Cell::Any).then(|| rows[0][j]);
+                    let hole = fill(&cells[usize::from(!has_default)]);
+                    let mut table: Vec<Cell> = (0..range).map(|_| hole.clone()).collect();
                     for (i, &v) in vals.iter().enumerate() {
-                        table[(v - lo) as usize] = lit(rows[i + 1][j]);
+                        table[(v - lo) as usize] = fill(&cells[i + 1]);
                     }
                     // 各去向都是同一个常量：不建表
-                    let all_same = table.iter().all(|t| *t == table[0]) && def.is_none_or(|d| lit(d) == table[0]);
-                    if all_same {
-                        outs.push(rows[1][j]);
+                    if table.iter().all(|t| *t == table[0]) && (!has_default || hole == table[0]) {
+                        outs.push(rows[first][j]);
                         continue;
                     }
                     let mut name = format!("__switch_table.{fname}");
@@ -220,22 +274,39 @@ impl Pass for SwitchToTable {
                         name = format!("__switch_table.{fname}.{k}");
                     }
                     taken.push(name.clone());
+                    let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr");
+                    let lits: Option<Vec<String>> = table.iter().map(|c| if let Cell::Lit(s) = c { Some(s.clone()) } else { None }).collect();
                     // 表的元素压成装得下所有值的最窄整数（同 LLVM SwitchLookupTable 收窄元素类型）：取数 ldrb / ldrh、下标不用 ×8，
-                    // 读出后零 / 符号扩展回原类型
-                    let (ety, ext) = narrow_table(ty, &table);
+                    // 读出后零 / 符号扩展回原类型；指针表不收窄
+                    let (ety, ext) = lits.as_deref().map_or((ptr.clone(), None), |l| narrow_table(ty, l));
                     let gty = mlirformat::Cursor::fixed_type(&format!("!llvm.array<{range} x {ety}>"));
-                    let data = mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"));
-                    b.op(
+                    let value = lits.map(|l| Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", l.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"))) });
+                    let by_region = value.is_none();
+                    let global = b.op(
                         &llvm::GlobalOp {
-                            global_type: gty,
+                            global_type: gty.clone(),
                             constant: true,
                             sym_name: name.clone(),
                             linkage: Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
-                            value: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", table.join(", "))), ty: Some(data) }),
+                            value,
                             ..Default::default()
                         },
                         At::Before(f),
                     );
+                    // 指针表：初值在 initializer 区域里从全 0 起逐格插入，空指针的格子就是 0
+                    if by_region {
+                        let r = b.ssa.op(global).region(0);
+                        let end = At::End(b.ssa.region_mut(r).add_block());
+                        let h_gty = b.ssa.interners().legacy_ty(&gty);
+                        let h_ptr = b.ssa.interners().legacy_ty(&ptr);
+                        let mut acc = b.value(&llvm::ZeroOp { res: h_gty, ..Default::default() }, end);
+                        for (i, c) in table.iter().enumerate() {
+                            let Cell::Addr(sym) = c else { continue };
+                            let a = b.value(&llvm::AddressOfOp { global_name: sym.clone(), res: h_ptr, ..Default::default() }, end);
+                            acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position: Attribute::dense_array(64, &[i as i64]), res: h_gty, ..Default::default() }, end);
+                        }
+                        b.op(&llvm::ReturnOp { arg: alloc::vec![acc], ..Default::default() }, end);
+                    }
                     let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr");
                     let h_res = b.ssa.interners().legacy_ty(&ptr);
                     let g = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
@@ -346,5 +417,115 @@ mod tests {
         // 值都装得下 u8：表压成 i8，读出后零扩展
         assert!(got.contains("!llvm.array<8 x i8>") && got.contains("llvm.zext"), "{got}");
         assert!(!got.contains("llvm.icmp") && !got.contains("llvm.select"), "{got}");
+    }
+
+    /// `match n { 0 => Some("X0"), .., _ => None }`：一列串的地址（缺省是空指针）、一列长度（缺省是 poison）
+    #[test]
+    fn pointer_column() {
+        let src = r#"module {
+  llvm.mlir.global internal constant @a(dense<[88, 48]> : tensor<2xi8>) : !llvm.array<2 x i8>
+  llvm.mlir.global internal constant @b(dense<[88, 49]> : tensor<2xi8>) : !llvm.array<2 x i8>
+  llvm.mlir.global internal constant @c(dense<[88, 49, 48]> : tensor<3xi8>) : !llvm.array<3 x i8>
+  llvm.func @f(%x: i16) -> !llvm.ptr {
+    %pa = llvm.mlir.addressof @a : !llvm.ptr
+    %pb = llvm.mlir.addressof @b : !llvm.ptr
+    %pc = llvm.mlir.addressof @c : !llvm.ptr
+    %k2 = llvm.mlir.constant(2 : i64) : i64
+    %k3 = llvm.mlir.constant(3 : i64) : i64
+    %any = llvm.mlir.poison : i64
+    %null = llvm.mlir.zero : !llvm.ptr
+    llvm.switch %x : i16, ^m(%null, %any : !llvm.ptr, i64) [
+      0: ^m(%pa, %k2 : !llvm.ptr, i64),
+      1: ^m(%pb, %k2 : !llvm.ptr, i64),
+      2: ^m(%pc, %k3 : !llvm.ptr, i64),
+      4: ^m(%pa, %k2 : !llvm.ptr, i64)
+    ]
+  ^m(%p: !llvm.ptr, %n: i64):
+    %q = llvm.getelementptr %p[%n] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+    llvm.return %q : !llvm.ptr
+  }
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch"), "{got}");
+        // 指针表：5 格，3 号（没有 case）是空指针，不插入
+        assert!(got.contains("@__switch_table.f()") && got.contains(": !llvm.array<5 x !llvm.ptr> {"), "{got}");
+        assert_eq!(got.matches("llvm.insertvalue").count(), 4, "{got}");
+        assert!(got.contains("llvm.mlir.zero : !llvm.array<5 x !llvm.ptr>") && !got.contains("llvm.mlir.undef"), "没填的格子要是空指针：{got}");
+        // 长度表：缺省是 poison，空位随便填，读出后不用再选
+        assert!(got.contains("[2, 2, 3, 2, 2]"), "{got}");
+        assert_eq!(got.matches("llvm.select").count(), 2, "下标钳位一次、指针选空一次：{got}");
+    }
+
+    /// 线程局部量的地址不是常量：不换
+    #[test]
+    fn thread_local_address_kept() {
+        let src = r#"module {
+  llvm.mlir.global internal thread_local @t(0 : i32) : i32
+  llvm.mlir.global internal @g(0 : i32) : i32
+  llvm.func @f(%x: i8) -> !llvm.ptr {
+    %pt = llvm.mlir.addressof @t : !llvm.ptr
+    %pg = llvm.mlir.addressof @g : !llvm.ptr
+    %null = llvm.mlir.zero : !llvm.ptr
+    llvm.switch %x : i8, ^m(%null : !llvm.ptr) [
+      0: ^m(%pg : !llvm.ptr),
+      1: ^m(%pt : !llvm.ptr),
+      2: ^m(%pg : !llvm.ptr)
+    ]
+  ^m(%p: !llvm.ptr):
+    llvm.return %p : !llvm.ptr
+  }
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.switch") && !got.contains("__switch_table"), "{got}");
+    }
+
+    /// u8 的 case 占满 0..=255 的大半（按有符号看跨度正好 256）：减去下界后必在表内，不做越界检查，没有 case 的位置填缺省值
+    #[test]
+    fn full_width_no_check() {
+        let cases: String = (3..=255u32).filter(|v| v % 5 != 0).map(|v| format!("      {}: ^m(%k{} : i32),\n", v as u8 as i8, v % 7)).collect();
+        let consts: String = (0..7).map(|k| format!("    %k{k} = llvm.mlir.constant({} : i32) : i32\n", k + 10)).collect();
+        let src = format!("module {{\n  llvm.func @f(%x: i8) -> i32 {{\n{consts}    %d = llvm.mlir.constant(99 : i32) : i32\n    llvm.switch %x : i8, ^m(%d : i32) [\n{}\n    ]\n  ^m(%r: i32):\n    llvm.return %r : i32\n  }}\n}}\n", cases.trim_end_matches(",\n"));
+        let got = run(&src);
+        assert!(!got.contains("llvm.switch") && got.contains("!llvm.array<256 x i8>"), "{got}");
+        assert!(!got.contains("llvm.icmp") && !got.contains("llvm.select"), "{got}");
+        // 表从 -128 起：-128（= 128，128 % 7 = 2）在第 0 格，0（没有 case）在第 128 格
+        assert!(got.contains("<[12, 13, 99,"), "{got}");
+    }
+
+    /// 跨度差一格没占满位宽（i8 的 -128..=126，跨度 255）：127 不在表内，越界检查要留着
+    #[test]
+    fn almost_full_width_checked() {
+        let cases: String = (-128..=126i32).filter(|v| v % 5 != 0 || *v == -128 || *v == 126).map(|v| format!("      {v}: ^m(%k{} : i32),\n", v.rem_euclid(7))).collect();
+        let consts: String = (0..7).map(|k| format!("    %k{k} = llvm.mlir.constant({} : i32) : i32\n", k + 10)).collect();
+        let src = format!("module {{\n  llvm.func @f(%x: i8) -> i32 {{\n{consts}    %d = llvm.mlir.constant(99 : i32) : i32\n    llvm.switch %x : i8, ^m(%d : i32) [\n{}\n    ]\n  ^m(%r: i32):\n    llvm.return %r : i32\n  }}\n}}\n", cases.trim_end_matches(",\n"));
+        let got = run(&src);
+        assert!(!got.contains("llvm.switch") && got.contains("!llvm.array<255 x i8>"), "{got}");
+        assert!(got.contains("llvm.icmp \"ult\"") && got.matches("llvm.select").count() == 2, "下标钳位一次、越界选缺省一次：{got}");
+    }
+
+    /// 1 号地址空间的指针：表的元素类型对不上，不换
+    #[test]
+    fn other_address_space_kept() {
+        let src = r#"module {
+  llvm.mlir.global internal @g(0 : i32) {addr_space = 1 : i32} : i32
+  llvm.mlir.global internal @h(0 : i32) {addr_space = 1 : i32} : i32
+  llvm.func @f(%x: i8) -> !llvm.ptr<1> {
+    %pg = llvm.mlir.addressof @g : !llvm.ptr<1>
+    %ph = llvm.mlir.addressof @h : !llvm.ptr<1>
+    %null = llvm.mlir.zero : !llvm.ptr<1>
+    llvm.switch %x : i8, ^m(%null : !llvm.ptr<1>) [
+      0: ^m(%pg : !llvm.ptr<1>),
+      1: ^m(%ph : !llvm.ptr<1>),
+      2: ^m(%pg : !llvm.ptr<1>)
+    ]
+  ^m(%p: !llvm.ptr<1>):
+    llvm.return %p : !llvm.ptr<1>
+  }
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.switch") && !got.contains("__switch_table"), "{got}");
     }
 }

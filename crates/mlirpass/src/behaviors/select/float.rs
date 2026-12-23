@@ -66,6 +66,17 @@ pub(crate) fn fcmp_flags<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, c: &llvm::FCmpO
     Some(e.fcmp(fw, a, b))
 }
 
+/// `a`、`b`（已在寄存器里）按谓词 `p` 比较的 0 / 1
+pub(super) fn fcmp_value<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, p: FCmpPredicate, fw: FpWidth, a: ValueId, b: ValueId) -> ValueId {
+    let Some(c) = E::fcond(p) else { return e.li(i64::from(p == FCmpPredicate::True)) };
+    let (a, b) = if c.swap { (b, a) } else { (a, b) };
+    let flags = e.fcmp(fw, a, b);
+    let x = e.setcc(flags, c.cc);
+    let Some(c2) = c.second else { return x };
+    let y = e.setcc(flags, c2);
+    if c.and { e.and(x, y) } else { e.or(x, y) }
+}
+
 /// 四则运算
 fn fbinary<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     let Some(fw) = FpWidth::of(res) else { return false };
@@ -147,16 +158,10 @@ impl<'a> Select<'a> for llvm::FCmpOp {
         }
         let v = match cond {
             None => e.li(i64::from(r.predicate == FCmpPredicate::True)),
-            Some(c) => {
-                let Some(flags) = fcmp_flags(e, r, c.swap) else { return false };
-                let x = e.setcc(flags, c.cc);
-                match c.second {
-                    None => x,
-                    Some(c2) => {
-                        let y = e.setcc(flags, c2);
-                        if c.and { e.and(x, y) } else { e.or(x, y) }
-                    }
-                }
+            Some(_) => {
+                let Some(fw) = FpWidth::of(e.rw().ssa().value(r.lhs).ty()) else { return false };
+                let (Some(a), Some(b)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
+                fcmp_value(e, r.predicate, fw, a, b)
             }
         };
         e.replace(op, &[v]);
@@ -551,4 +556,5 @@ pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::SIToFPOp>::new(target)).add(SelectRule::<T, llvm::UIToFPOp>::new(target));
     t.add(SelectRule::<T, llvm::FPToSIOp>::new(target)).add(SelectRule::<T, llvm::FPToUIOp>::new(target));
     t.add(SelectRule::<T, llvm::FPExtOp>::new(target)).add(SelectRule::<T, llvm::FPTruncOp>::new(target)).add(SelectRule::<T, llvm::BitcastOp>::new(target));
+    super::fmath::register(t, target);
 }

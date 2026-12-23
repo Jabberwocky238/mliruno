@@ -138,7 +138,7 @@ const SAMPLE2: &str = r#"module {
 const WANT: &str = r#"module {
   func.func @f(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>, %arg2: !riscv.x<12>, %arg3: !riscv.x<1>, %arg4: !riscv.x<0>) {
     %0 = riscv.addi %arg0 [imm = 0] : !riscv.x<10> -> !riscv.x
-    %1 = riscv.addi %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
+    %1 = riscv.addiw %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
     %2 = riscv.addi %arg2 [imm = 0] : !riscv.x<12> -> !riscv.x
     %3 = riscv.addi %0 [imm = 5] : !riscv.x -> !riscv.x
     %4 = riscv.mul %3, %1 : !riscv.x, !riscv.x -> !riscv.x
@@ -159,60 +159,61 @@ const WANT: &str = r#"module {
 const WANT2: &str = r#"module {
   func.func @g(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>, %arg2: !riscv.f<10>, %arg3: !riscv.f<11>, %arg4: !riscv.x<12>, %arg5: !riscv.x<0>, %arg6: !riscv.x<1>) {
     %0 = riscv.addi %arg0 [imm = 0] : !riscv.x<10> -> !riscv.x
-    %1 = riscv.addi %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
-    %2 = riscv.fsgnj_d %arg2, %arg2 : !riscv.f<10>, !riscv.f<10> -> !riscv.f
-    %3 = riscv.fsgnj_d %arg3, %arg3 : !riscv.f<11>, !riscv.f<11> -> !riscv.f
-    %4 = riscv.addi %arg4 [imm = 0] : !riscv.x<12> -> !riscv.x
-    %5 = riscv.div %0, %0 : !riscv.x, !riscv.x -> !riscv.x
-    %6 = riscv.rem %0, %0 : !riscv.x, !riscv.x -> !riscv.x
-    %7 = riscv.xor %0, %0 : !riscv.x, !riscv.x -> !riscv.x
-    %8 = riscv.slt %7, %arg5 : !riscv.x, !riscv.x<0> -> !riscv.x
-    %9 = riscv.sltu %arg5, %6 : !riscv.x<0>, !riscv.x -> !riscv.x
-    %10 = riscv.xori %8 [imm = 1] : !riscv.x -> !riscv.x
-    %11 = riscv.and %9, %10 : !riscv.x, !riscv.x -> !riscv.x
-    %12 = riscv.add %5, %11 : !riscv.x, !riscv.x -> !riscv.x
-    %13 = riscv.andi %1 [imm = 255] : !riscv.x -> !riscv.x
-    %14 = riscv.sltu %12, %13 : !riscv.x, !riscv.x -> !riscv.x
-    riscv.bcond %14, %arg5 [cond = 1] ^bb2(%13), ^bb1 : !riscv.x, !riscv.x<0>, !riscv.x -> ()
+    %1 = riscv.slli_rv32 %arg1 [shamt = 24] : !riscv.x<11> -> !riscv.x
+    %2 = riscv.srai_rv32 %1 [shamt = 24] : !riscv.x -> !riscv.x
+    %3 = riscv.fsgnj_d %arg2, %arg2 : !riscv.f<10>, !riscv.f<10> -> !riscv.f
+    %4 = riscv.fsgnj_d %arg3, %arg3 : !riscv.f<11>, !riscv.f<11> -> !riscv.f
+    %5 = riscv.addi %arg4 [imm = 0] : !riscv.x<12> -> !riscv.x
+    %6 = riscv.div %0, %0 : !riscv.x, !riscv.x -> !riscv.x
+    %7 = riscv.rem %0, %0 : !riscv.x, !riscv.x -> !riscv.x
+    %8 = riscv.xor %0, %0 : !riscv.x, !riscv.x -> !riscv.x
+    %9 = riscv.slt %8, %arg5 : !riscv.x, !riscv.x<0> -> !riscv.x
+    %10 = riscv.sltu %arg5, %7 : !riscv.x<0>, !riscv.x -> !riscv.x
+    %11 = riscv.xori %9 [imm = 1] : !riscv.x -> !riscv.x
+    %12 = riscv.and %10, %11 : !riscv.x, !riscv.x -> !riscv.x
+    %13 = riscv.add %6, %12 : !riscv.x, !riscv.x -> !riscv.x
+    %14 = riscv.andi %2 [imm = 255] : !riscv.x -> !riscv.x
+    %15 = riscv.sltu %13, %14 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.bcond %15, %arg5 [cond = 1] ^bb2(%14), ^bb1 : !riscv.x, !riscv.x<0>, !riscv.x -> ()
   ^bb1:  // pred: ^bb0
-    riscv.fallthrough ^bb2(%12) : !riscv.x -> ()
-  ^bb2(%15: !riscv.x):  // 2 preds: ^bb0, ^bb1
-    %16 = riscv.fmax_d %2, %3 : !riscv.f, !riscv.f -> !riscv.f
-    %17 = riscv.feq_d %2, %2 : !riscv.f, !riscv.f -> !riscv.x
+    riscv.fallthrough ^bb2(%13) : !riscv.x -> ()
+  ^bb2(%16: !riscv.x):  // 2 preds: ^bb0, ^bb1
+    %17 = riscv.fmax_d %3, %4 : !riscv.f, !riscv.f -> !riscv.f
     %18 = riscv.feq_d %3, %3 : !riscv.f, !riscv.f -> !riscv.x
-    %19 = riscv.fadd_d %2, %3 : !riscv.f, !riscv.f -> !riscv.f
-    %20 = riscv.and %17, %18 : !riscv.x, !riscv.x -> !riscv.x
-    riscv.bcond %20, %arg5 [cond = 1] ^bb4(%16), ^bb3 : !riscv.x, !riscv.x<0>, !riscv.f -> ()
+    %19 = riscv.feq_d %4, %4 : !riscv.f, !riscv.f -> !riscv.x
+    %20 = riscv.fadd_d %3, %4 : !riscv.f, !riscv.f -> !riscv.f
+    %21 = riscv.and %18, %19 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.bcond %21, %arg5 [cond = 1] ^bb4(%17), ^bb3 : !riscv.x, !riscv.x<0>, !riscv.f -> ()
   ^bb3:  // pred: ^bb2
-    riscv.fallthrough ^bb4(%19) : !riscv.f -> ()
-  ^bb4(%21: !riscv.f):  // 2 preds: ^bb2, ^bb3
-    %22 = riscv.flt_d %2, %3 : !riscv.f, !riscv.f -> !riscv.x
-    riscv.bcond %22, %arg5 [cond = 1] ^bb6(%21), ^bb5 : !riscv.x, !riscv.x<0>, !riscv.f -> ()
+    riscv.fallthrough ^bb4(%20) : !riscv.f -> ()
+  ^bb4(%22: !riscv.f):  // 2 preds: ^bb2, ^bb3
+    %23 = riscv.flt_d %3, %4 : !riscv.f, !riscv.f -> !riscv.x
+    riscv.bcond %23, %arg5 [cond = 1] ^bb6(%22), ^bb5 : !riscv.x, !riscv.x<0>, !riscv.f -> ()
   ^bb5:  // pred: ^bb4
-    riscv.fallthrough ^bb6(%3) : !riscv.f -> ()
-  ^bb6(%23: !riscv.f):  // 2 preds: ^bb4, ^bb5
-    %24 = riscv.lui [imm = 262656] : -> !riscv.x
-    %25 = riscv.fmv_w_x %24 : !riscv.x -> !riscv.f
-    %26 = riscv.fcvt_d_s %25 : !riscv.f -> !riscv.f
-    %27 = riscv.fadd_d %23, %26 : !riscv.f, !riscv.f -> !riscv.f
-    %28 = riscv.add %4, %4 : !riscv.x, !riscv.x -> !riscv.x
-    %29 = riscv.add %15, %28 : !riscv.x, !riscv.x -> !riscv.x
-    %30 = riscv.addi %arg5 [imm = 3] : !riscv.x<0> -> !riscv.x
-    riscv.bcond %29, %30 [cond = 0] ^bb9, ^bb7 : !riscv.x, !riscv.x -> ()
+    riscv.fallthrough ^bb6(%4) : !riscv.f -> ()
+  ^bb6(%24: !riscv.f):  // 2 preds: ^bb4, ^bb5
+    %25 = riscv.lui [imm = 262656] : -> !riscv.x
+    %26 = riscv.fmv_w_x %25 : !riscv.x -> !riscv.f
+    %27 = riscv.fcvt_d_s %26 : !riscv.f -> !riscv.f
+    %28 = riscv.fadd_d %24, %27 : !riscv.f, !riscv.f -> !riscv.f
+    %29 = riscv.add %5, %5 : !riscv.x, !riscv.x -> !riscv.x
+    %30 = riscv.add %16, %29 : !riscv.x, !riscv.x -> !riscv.x
+    %31 = riscv.addi %arg5 [imm = 3] : !riscv.x<0> -> !riscv.x
+    riscv.bcond %30, %31 [cond = 0] ^bb9, ^bb7 : !riscv.x, !riscv.x -> ()
   ^bb7:  // pred: ^bb6
     riscv.fallthrough ^bb8 : -> ()
   ^bb8:  // pred: ^bb7
-    %31 = riscv.addi %29 [imm = 0] : !riscv.x -> !riscv.x<10>
-    %32 = riscv.fsgnj_d %27, %27 : !riscv.f, !riscv.f -> !riscv.f<10>
-    riscv.jr %arg6 implicit(%31, %32) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
+    %32 = riscv.addi %30 [imm = 0] : !riscv.x -> !riscv.x<10>
+    %33 = riscv.fsgnj_d %28, %28 : !riscv.f, !riscv.f -> !riscv.f<10>
+    riscv.jr %arg6 implicit(%32, %33) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
   ^bb9:  // pred: ^bb6
-    riscv.bcond %22, %arg5 [cond = 1] ^bb11, ^bb10 : !riscv.x, !riscv.x<0> -> ()
+    riscv.bcond %23, %arg5 [cond = 1] ^bb11, ^bb10 : !riscv.x, !riscv.x<0> -> ()
   ^bb10:  // pred: ^bb9
     riscv.ebreak : -> ()
   ^bb11:  // pred: ^bb9
-    %33 = riscv.addi %0 [imm = 0] : !riscv.x -> !riscv.x<10>
-    %34 = riscv.fsgnj_d %2, %2 : !riscv.f, !riscv.f -> !riscv.f<10>
-    riscv.jr %arg6 implicit(%33, %34) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
+    %34 = riscv.addi %0 [imm = 0] : !riscv.x -> !riscv.x<10>
+    %35 = riscv.fsgnj_d %3, %3 : !riscv.f, !riscv.f -> !riscv.f<10>
+    riscv.jr %arg6 implicit(%34, %35) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
   }
 }
 "#;

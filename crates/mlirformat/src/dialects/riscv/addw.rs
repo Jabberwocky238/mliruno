@@ -4,75 +4,45 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::rtype::{Fields, Form};
 use super::reg::Gpr;
+use super::rtype::Form;
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADDW：低 32 位加，结果符号扩展
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.addw",
+    format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct Addw {
     /// 源寄存器 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 源寄存器 rs2
+    #[dtype(reg = Gpr)]
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 
 const FORM: Form = Form { op: "riscv.addw", mnemonic: "addw", aliases: &[], funct7: 0x0, funct3: 0, word: true, rvc: &[Rvc::Addw] };
 
-impl From<Fields> for Addw {
-    fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd }
-    }
-}
-
-impl Addw {
-    fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd }
-    }
-}
-
-impl<'a> Op<'a> for Addw {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "addw";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Addw {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Addw {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
 impl<'a> AsmParse<'a> for Addw {
     const MNEMONICS: &'static [&'static str] = &["addw"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl AsmPrint for Addw {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
+        FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
     }
 }
 
@@ -80,13 +50,13 @@ impl<'a> MCParse<'a> for Addw {
     const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
+        FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
     }
 }
 
 impl MCPrint for Addw {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+        FORM.mc_print(self.rs1, self.rs2, self.rd, ssa, out)
     }
 }
 
@@ -116,7 +86,3 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Addw {}
-impl crate::MemAccess for Addw {}

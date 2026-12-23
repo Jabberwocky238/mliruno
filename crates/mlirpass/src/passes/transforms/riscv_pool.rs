@@ -79,7 +79,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
         if let Some(j) = near[k] {
             let d = v - cands[j].2;
             let mut c = Cursor { at: At::Before(o) };
-            let x = cx.val(&mut c, &riscv::Addi { rs1: held[j], rd: Gpr::default(), imm: Lo12::Imm(d) });
+            let x = cx.val(&mut c, &riscv::Addi { rs1: held[j], imm: Lo12::Imm(d), ..Default::default() });
             cx.ssa.value_mut(r).replace_all_uses(x);
             erase_chain(cx.ssa, o);
             held[k] = x;
@@ -228,6 +228,6 @@ fn erase_chain(ssa: &mut SsaCfg<'_>, o: OpId) {
 /// 第 `k` 个基址寄存器 `b` = 池 + 2048 + 4096·k
 fn load_base(cx: &mut Cx<'_, '_>, c: &mut Cursor, k: usize, b: u8) -> ValueId {
     let addend = 2048 + 4096 * k as i64;
-    let hi = cx.val(c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: Hi20::Symbol(Symbol { name: POOL.into(), addend }) });
-    cx.val(c, &riscv::Addi { rs1: hi, rd: Gpr::x(b), imm: Lo12::PcrelLo(hi) })
+    let hi = cx.val(c, &riscv::Auipc { rd: Gpr::x(AUIPC), imm: Hi20::Symbol(Symbol { name: POOL.into(), addend }), ..Default::default() });
+    cx.val(c, &riscv::Addi { rs1: hi, rd: Gpr::x(b), imm: Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
 }

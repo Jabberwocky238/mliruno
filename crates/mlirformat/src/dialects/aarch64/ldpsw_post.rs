@@ -4,24 +4,34 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::ldst_imm::Variant;
-use super::ldst_pair::PairMode;
-use super::ldst_pair::{Fields, Form};
+use super::ldst_pair::{PairMode, Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// LDPSW（后变址）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.ldpsw_post",
+    format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($rt2) `,` type($wb)",
+    traits(CustomMemAccess, Fits()),
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct LdpswPost {
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 第一个取到的 Rt 的寄存器
+    #[dtype]
     pub rt: Gpr,
     /// 第二个取到的 Rt2 的寄存器
+    #[dtype]
     pub rt2: Gpr,
     /// 回写后基址的寄存器（与 Rn 同一寄存器）
+    #[dtype]
     pub wb: Gpr,
     /// 字节偏移
     pub offset: i64,
@@ -43,6 +53,7 @@ impl From<Fields> for LdpswPost {
             rt2: f.rt2,
             wb: f.wb,
             offset: f.offset,
+            ..Self::default()
         }
     }
 }
@@ -60,28 +71,12 @@ impl LdpswPost {
     }
 }
 
-impl<'a> Op<'a> for LdpswPost {
-    const NAME: &str = "ldpsw_post";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<LdpswPost>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for LdpswPost {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for LdpswPost {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for LdpswPost {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -136,9 +131,6 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for LdpswPost {}
 impl crate::MemAccess for LdpswPost {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

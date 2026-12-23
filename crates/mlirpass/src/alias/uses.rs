@@ -61,8 +61,7 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     // （统筹采样 regex_lite release：uses_of 里 LoadOp / StoreOp::from_op 约 140 样本，大半是复制别名域等属性）
     let is_load = op.is::<llvm::LoadOp>();
     if is_load || op.is::<llvm::StoreOp>() {
-        let slots = if is_load { <llvm::LoadOp as mlircontext::Op>::SLOTS } else { <llvm::StoreOp as mlircontext::Op>::SLOTS };
-        if let Some(volatile) = ordered_flag(op.data(), ssa.interners(), slots) {
+        if let Some(volatile) = ordered_flag(op.data(), ssa.interners(), if is_load { LOAD_FLAGS } else { STORE_FLAGS }) {
             if is_load {
                 return UseKind::Load { ty: mlircontext::IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile };
             }
@@ -107,7 +106,11 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     if let Some(m) = op.get::<llvm::MemsetOp>() {
         return if m.dst == v && m.val != v { UseKind::Set { val: Err(m.val), len: m.len, volatile: volatile(&m.is_volatile), call: false } } else { UseKind::Other };
     }
-    if let Some(c) = op.get::<llvm::CallOp>() {
+    // 只有调用这三个库函数时才要整个结构体（带的属性多，转一次很贵）
+    let libc = |a: &Attribute<'_>| matches!(a, Attribute::SymbolRef(p) if matches!(&p[..], [n] if matches!(&**n, "memcpy" | "memmove" | "memset")));
+    if llvm::CallOp::callee_of(ssa, o).is_some_and(libc)
+        && let Some(c) = op.get::<llvm::CallOp>()
+    {
         for (name, moved) in [("memcpy", false), ("memmove", true)] {
             if let Some(&[d, s, n]) = libc_args(&c, name) {
                 return copy(d, s, n, false, moved, used());
@@ -125,13 +128,47 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     UseKind::Other
 }
 
-/// 读 / 写 op 是 volatile 或原子（同 get 出结构体后的 `volatile_ || ordering.is_some()`）：按槽位表只读出这两个字段；
-/// 槽位表里找不到这两个字段或读不出时为 `None`（调用方退回 get）
-fn ordered_flag(d: &mlircontext::Operation<'_>, itn: &mlircontext::Interners, slots: &[mlircontext::Slot]) -> Option<bool> {
-    let vs = slots.iter().find(|s| s.name == "volatile_")?;
-    let os = slots.iter().find(|s| s.name == "ordering")?;
-    let vol = <bool as mlirformat::PropValue>::from_attr(d.prop_or_attr(itn, vs.name), vs).ok()?;
-    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(d.prop_or_attr(itn, os.name), os).ok()?;
+/// 一个 property：（槽位表里的下标，properties 里的序号）
+type PropSlot = (usize, usize);
+
+/// 读、写 op 的 `volatile_` 与 `ordering`（编译期从槽位表算好，用时不按名字找）
+const LOAD_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::LoadOp as mlircontext::Op<'static>>::SLOTS);
+const STORE_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::StoreOp as mlircontext::Op<'static>>::SLOTS);
+
+const fn flag_slots(slots: &'static [mlircontext::Slot]) -> (&'static [mlircontext::Slot], PropSlot, PropSlot) {
+    (slots, prop_slot(slots, "volatile_"), prop_slot(slots, "ordering"))
+}
+
+/// 名为 `name` 的 property；没有时编译不过
+const fn prop_slot(slots: &[mlircontext::Slot], name: &str) -> PropSlot {
+    let (mut i, mut k) = (0, 0);
+    while i < slots.len() {
+        if slots[i].part.is_none() {
+            if same(slots[i].name.as_bytes(), name.as_bytes()) {
+                return (i, k);
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    panic!("槽位表里没有这个 property")
+}
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i == a.len() && i == b.len()
+}
+
+/// 读 / 写 op 是 volatile 或原子（同 get 出结构体后的 `volatile_ || ordering.is_some()`）：按序号只读出这两个字段；
+/// 读不出时为 `None`（调用方退回 get）
+fn ordered_flag(d: &mlircontext::Operation<'_>, itn: &mlircontext::Interners, (slots, vol, ord): (&[mlircontext::Slot], PropSlot, PropSlot)) -> Option<bool> {
+    // property 缺席时看同名的可丢弃属性（多数 op 没有可丢弃属性）
+    let read = |(i, k): PropSlot| d.prop_at(k).map(|a| itn.legacy_attr(a)).or_else(|| if d.attrs().is_empty() { None } else { d.attr(itn, slots[i].name) });
+    let vol = <bool as mlirformat::PropValue>::from_attr(read(vol), &slots[vol.0]).ok()?;
+    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(read(ord), &slots[ord.0]).ok()?;
     Some(vol || ord.is_some())
 }
 

@@ -4,62 +4,46 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::itype::{Fields, Form, Alias};
 use super::reg::Gpr;
 use super::symbol::Lo12;
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ANDI：与立即数
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.andi",
+    format = "$rs1 `` $imm (`(` $pair^ `)`)? attr-dict `:` type($rs1) (`,` type($pair)^)? `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct Andi {
     /// 源寄存器 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 12 位有符号立即数，或 `%lo(..)` 符号
     pub imm: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果（`imm` 为 [`Lo12::PcrelLo`] 时才有）
+    #[dtype(reg = Gpr, when = imm)]
+    pub pair: Option<ValueId>,
 }
 
 const FORM: Form = Form { op: "riscv.andi", mnemonic: "andi", aliases: &[Alias::Imm("zext.b", 255)], funct3: 7, word: false, rvc: &[Rvc::Andi] };
 
 impl From<Fields> for Andi {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, imm: f.imm }
+        Self { rs1: f.rs1, rd: f.rd, imm: f.imm, pair: f.pair, ..Self::default() }
     }
 }
 
 impl Andi {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone() }
-    }
-}
-
-impl<'a> Op<'a> for Andi {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "andi";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Andi {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Andi {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone(), pair: self.pair }
     }
 }
 
@@ -121,7 +105,3 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Andi {}
-impl crate::MemAccess for Andi {}

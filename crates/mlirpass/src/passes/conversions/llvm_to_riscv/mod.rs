@@ -50,7 +50,7 @@ pub(super) use self::emit::wide;
 use self::float::F64_POOL;
 
 // 与源方言无关的选指令部件，`arith_to_riscv` 共用
-pub(super) use self::ctrl::{call, ret};
+pub(super) use self::ctrl::{Narrow, call_op, ret};
 pub(super) use self::wide::{
     Bit, Shift, add as wide_add, bitwise as wide_bitwise, constant as wide_constant, divide as wide_divide, extend as wide_extend, fp_to_int as wide_fp_to_int, icmp as wide_icmp,
     int_to_fp as wide_int_to_fp, mul as wide_mul, select as wide_select, shift as wide_shift, sub as wide_sub, truncate as wide_truncate,
@@ -60,7 +60,7 @@ pub(super) use self::mem::frame_object;
 pub(super) use self::float::{MinMax, fcmp, fmin_max};
 pub(super) use self::int::{Bin, int_op, min_max_value};
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use super::llvm_lower::Ty;
+use super::llvm_lower::{NarrowExt, Ty};
 use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
@@ -212,11 +212,20 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg
     let blocks = ssa.region(region).blocks().to_vec();
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
     let sig = llvm_sig_of::<X>(ssa, f);
+    // 各参数由调用方做了的扩展（聚合参数按叶子摊开，没有）
+    let attrs = ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|f| f.arg_attrs);
+    let mut ext = Vec::new();
+    for (i, &a) in ssa.block(entry).args().iter().enumerate() {
+        match agg::leaves_of::<X>(ssa.value(a).ty()) {
+            Some(leaves) => ext.resize(ext.len() + leaves.len(), NarrowExt::None),
+            None => ext.push(NarrowExt::of(attrs.as_ref(), i)),
+        }
+    }
     let mut b = Build::new(ssa, cx.dialects());
     if agg::flatten_entry::<X>(&mut b, entry).is_none() {
         return Err(PassError::new(pass, "聚合参数拆不开"));
     }
-    let hidden = entry_args(pass, cx, &mut b, entry, cc, sig.as_ref())?;
+    let hidden = entry_args(pass, cx, &mut b, entry, cc, sig.as_ref(), &ext)?;
     for &blk in rest {
         for a in b.ssa.block(blk).args().to_vec() {
             let ty = b.ty(a);
@@ -302,8 +311,9 @@ pub(super) const fn is_aggregate(t: &Ty) -> bool {
 
 /// 入口块参数按调用约定（[`ABI::args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回原类型给还没转换的
 /// 使用者）；放在栈上的从进入时的 `sp` 起读出。两倍 XLEN 宽的整数占两个位置（低半、高半）、RV32 按整数传的
-/// `f64` 也占两个：第一个位置在寄存器里时用原参数，其余在寄存器里的各添一个参数。整个在栈上的参数删掉
-fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: RiscvPsabi<X>, sig: Option<&Sig>) -> Result<Option<ValueId>, PassError> {
+/// `f64` 也占两个：第一个位置在寄存器里时用原参数，其余在寄存器里的各添一个参数。整个在栈上的参数删掉。
+/// 比 XLEN 窄的整数除非调用方保证（`ext`）已符号扩展，都重新符号扩展（`i1` 取最低位）：LLVM 编的调用方不保证高位
+fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: RiscvPsabi<X>, sig: Option<&Sig>, ext: &[NarrowExt]) -> Result<Option<ValueId>, PassError> {
     let xlen = X::BITS;
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len() + 1);
@@ -396,7 +406,17 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                 }
                 AbiLoc::Gpr(r) => {
                     let x = reg_arg(b, Gpr::x(r).into());
-                    b.value(&riscv::Addi { rs1: x, imm: Lo12::Imm(0), ..Default::default() }, at())
+                    match (c, ext[i]) {
+                        (Class::X(1), NarrowExt::None | NarrowExt::Sign) => b.value(&riscv::Andi { rs1: x, imm: Lo12::Imm(1), ..Default::default() }, at()),
+                        (Class::X(32), NarrowExt::None | NarrowExt::Zero) if xlen > 32 => b.value(&riscv::Addiw { rs1: x, imm: Lo12::Imm(0), ..Default::default() }, at()),
+                        (Class::X(w @ 2..32), NarrowExt::None | NarrowExt::Zero) => {
+                            let sh = (xlen - w) as u8;
+                            let t = b.value(&X::slli(x, Gpr::default(), sh), at());
+                            reads = b.ssa.value(t).defining_op();
+                            b.value(&X::srai(t, Gpr::default(), sh), at())
+                        }
+                        _ => b.value(&riscv::Addi { rs1: x, imm: Lo12::Imm(0), ..Default::default() }, at()),
+                    }
                 }
                 // 半精度：取出 NaN-boxing 的低 16 位，符号扩展
                 AbiLoc::Fpr(r) if c == Class::H => {
@@ -410,9 +430,9 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                 AbiLoc::Fpr(r) => {
                     let x = reg_arg(b, Fpr::f(r).into());
                     if c == Class::F64 {
-                        b.value(&riscv::FsgnjD { rs1: x, rs2: x, rd: Fpr::default() }, at())
+                        b.value(&riscv::FsgnjD { rs1: x, rs2: x, ..Default::default() }, at())
                     } else {
-                        b.value(&riscv::FsgnjS { rs1: x, rs2: x, rd: Fpr::default() }, at())
+                        b.value(&riscv::FsgnjS { rs1: x, rs2: x, ..Default::default() }, at())
                     }
                 }
                 AbiLoc::Stack(off) => {
@@ -423,14 +443,17 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                     let offset = Lo12::Imm(off);
                     let rd = Gpr::default();
                     match c {
-                        Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset }, at()),
-                        Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset }, at()),
-                        Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
-                        Class::H => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
-                        Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset }, at()),
-                        Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset }, at()),
-                        Class::F32 => b.value(&riscv::Flw { rs1: sp, rd: Fpr::default(), offset }, at()),
-                        Class::F64 => b.value(&riscv::Fld { rs1: sp, rd: Fpr::default(), offset }, at()),
+                        Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::H => b.value(&riscv::Lh { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::X(1) => {
+                            let x = b.value(&riscv::Lbu { rs1: sp, rd, offset, ..Default::default() }, at());
+                            if ext[i] == NarrowExt::Zero { x } else { b.value(&riscv::Andi { rs1: x, imm: Lo12::Imm(1), ..Default::default() }, at()) }
+                        }
+                        Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset, ..Default::default() }, at()),
+                        Class::F32 => b.value(&riscv::Flw { rs1: sp, offset, ..Default::default() }, at()),
+                        Class::F64 => b.value(&riscv::Fld { rs1: sp, offset, ..Default::default() }, at()),
                     }
                 }
             };

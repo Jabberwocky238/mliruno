@@ -39,7 +39,7 @@ pub(super) fn derive(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, i64)> {
 pub(super) fn root(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Base> {
     #[cfg(feature = "dialect-riscv")]
     if let Some(a) = ssa.value(p).defining::<riscv::Addi>()
-        && let Lo12::PcrelLo(hi) = a.imm
+        && let (Lo12::PcrelLo, Some(hi)) = (a.imm, a.pair)
     {
         return root(ssa, hi);
     }

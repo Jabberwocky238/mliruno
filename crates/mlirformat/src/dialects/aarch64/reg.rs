@@ -11,7 +11,7 @@ use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
-use crate::{Cursor, McBits, ParseError, PropValue, Reg};
+use crate::{Cursor, McBits, ParseError, PropValue, Reg, Cases};
 use mlircontext::Slot;
 
 /// 零寄存器的单元（读到时作为常量 0 的 live-in）
@@ -311,36 +311,8 @@ pub enum DataKind {
 }
 
 impl DataKind {
-    /// 访问字节数的 log2（`q` 为 4）
-    pub(super) const fn scale(self) -> u32 {
-        match self {
-            Self::W => 2,
-            Self::X => 3,
-            Self::Fp(FpSize::B) => 0,
-            Self::Fp(FpSize::H) => 1,
-            Self::Fp(FpSize::S) => 2,
-            Self::Fp(FpSize::D) => 3,
-            Self::Fp(FpSize::Q) => 4,
-        }
-    }
-
-    /// 位数
-    pub(super) const fn bits(self) -> u32 {
-        8 << self.scale()
-    }
-
     pub(super) const fn is_fp(self) -> bool {
         matches!(self, Self::Fp(_))
-    }
-
-    /// 由（是否浮点，位数）取回
-    pub(super) fn from_bits(fp: bool, bits: u32) -> Option<Self> {
-        match (fp, bits) {
-            (false, 32) => Some(Self::W),
-            (false, 64) => Some(Self::X),
-            (false, _) => None,
-            (true, b) => FpSize::from_bits(b).map(Self::Fp),
-        }
     }
 }
 
@@ -980,5 +952,60 @@ mod tests {
         assert_eq!(Fpr::from_asm("d32"), None);
         assert_eq!(Fpr::from_asm("x1"), None);
         assert_eq!(FpSize::from_ftype(2), None);
+    }
+}
+
+/// 数据种类写成汇编里寄存器名的首字母
+impl Cases for DataKind {
+    const CASES: &'static [(&'static str, i64)] = &[("w", 0), ("x", 1), ("b", 2), ("h", 3), ("s", 4), ("d", 5), ("q", 6)];
+
+    fn index(self) -> i64 {
+        match self {
+            Self::W => 0,
+            Self::X => 1,
+            Self::Fp(size) => 2 + size as i64,
+        }
+    }
+
+    fn from_index(i: i64) -> Option<Self> {
+        match i {
+            0 => Some(Self::W),
+            1 => Some(Self::X),
+            _ => FP_SIZES.get(usize::try_from(i - 2).ok()?).map(|e| Self::Fp(e.0)),
+        }
+    }
+}
+
+impl Reg for DataReg {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        DataReg::asm_name(self)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        DataReg::from_asm(s)
+    }
+
+    fn num(&self) -> Option<u32> {
+        DataReg::num(self).map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self::with(self.kind(), Some(n as u8)))
+    }
+
+    fn unit(&self) -> u32 {
+        DataReg::unit(self)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        DataReg::def_unit(self)
     }
 }

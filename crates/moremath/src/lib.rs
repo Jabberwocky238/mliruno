@@ -2,8 +2,6 @@
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
-#[cfg(feature = "std")]
-extern crate std;
 
 mod bfloat;
 mod cost;
@@ -13,10 +11,6 @@ mod error;
 mod half;
 mod narrow;
 mod tensorfloat;
-#[cfg(feature = "std")]
-mod thread_multi;
-#[cfg(feature = "alloc")]
-mod thread_single;
 mod trans;
 mod transform;
 
@@ -28,10 +22,6 @@ pub use half::f16;
 pub use moremath_macros::{bit, pack, pick};
 pub use narrow::{i4, u1, u4};
 pub use tensorfloat::tf32;
-#[cfg(feature = "std")]
-pub use thread_multi::ThreadMulti;
-#[cfg(feature = "alloc")]
-pub use thread_single::ThreadSingle;
 pub use trans::Quant;
 pub use transform::{FromWith, IntoWith, TryFromWith, TryIntoWith};
 

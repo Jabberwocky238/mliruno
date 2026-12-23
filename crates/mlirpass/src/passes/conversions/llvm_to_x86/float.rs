@@ -23,12 +23,12 @@ impl<W: IntForm> Emit<'_, '_, '_, W> {
         self.v(&x86::MovqRg { src1: z, dst: VV, ..Default::default() })
     }
 
-    /// `cvtsi2s?`（64 位有符号源）
+    /// `cvtsi2s?`（64 位有符号源）。宽度要写明：源可能是零扩展出来的 32 位寄存器，按 32 位转 `u32` 的 2^31 以上得负数
     fn cvt_from(&mut self, fw: FpWidth, src2: ValueId) -> ValueId {
-        let src1 = self.fzero();
+        let (src1, width) = (self.fzero(), Some(x86::OpWidth::W64));
         match fw {
-            FpWidth::F64 => self.v(&x86::Cvtsi2sdRr { src1, src2, dst: VV, ..Default::default() }),
-            FpWidth::F32 => self.v(&x86::Cvtsi2ssRr { src1, src2, dst: VV, ..Default::default() }),
+            FpWidth::F64 => self.v(&x86::Cvtsi2sdRr { src1, src2, width, dst: VV, ..Default::default() }),
+            FpWidth::F32 => self.v(&x86::Cvtsi2ssRr { src1, src2, width, dst: VV, ..Default::default() }),
         }
     }
 
@@ -116,6 +116,13 @@ impl<'s, 'a, W: IntForm> FISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         };
         let m = self.fbits(fw, sign);
         self.v(&x86::XorpsRr { src1: a, src2: m, dst: VV, ..Default::default() })
+    }
+
+    fn fsqrt(&mut self, fw: FpWidth, a: ValueId) -> ValueId {
+        match fw {
+            FpWidth::F64 => self.v(&x86::SqrtsdRr { src1: a, src2: a, dst: VV, ..Default::default() }),
+            FpWidth::F32 => self.v(&x86::SqrtssRr { src1: a, src2: a, dst: VV, ..Default::default() }),
+        }
     }
 
     fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {

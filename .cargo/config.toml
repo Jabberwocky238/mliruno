@@ -1,9 +1,9 @@
-# 工作区全局默认：线程数 18
+# 工作区全局默认的线程数
 # - RUST_TEST_THREADS：测试框架同时跑的用例数
-# - MOREMATH_THREADS：ThreadMulti::default() 的工作线程数（编译期读入；各 crate 的 test_exec() 都用它）
+# - FUNCTABLE_THREADS：MultiThreadExecutor::default() 的工作线程数（编译期读入；各 crate 的 test_exec()、rustc 后端都用它）
 [env]
 RUST_TEST_THREADS = "18"
-MOREMATH_THREADS = "18"
+FUNCTABLE_THREADS = "32"
 
 [build]
 # 下游 crate 复用上游已单态化的泛型实例（release 缺省不共享）。mlirformat 预实例化了常用的 x86 / riscv 方言

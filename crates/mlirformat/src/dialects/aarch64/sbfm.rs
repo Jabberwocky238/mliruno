@@ -4,18 +4,25 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::bitfield::{Fields, Form};
+use super::bitfield::{Fields, Form, FieldRange};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// SBFM
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.sbfm",
+    format = "$rn ` ` `[` `immr` `=` $immr `,` `imms` `=` $imms `]` attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect, FieldRange(immr, imms, rd))
+)]
+#[derive(PartialEq)]
 pub struct Sbfm {
     /// 操作数 Rn（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 循环右移量
     pub immr: u8,
@@ -36,6 +43,7 @@ impl From<Fields> for Sbfm {
             rd: f.rd,
             immr: f.immr,
             imms: f.imms,
+            ..Self::default()
         }
     }
 }
@@ -49,32 +57,6 @@ impl Sbfm {
             imms: self.imms,
             ..Fields::default()
         }
-    }
-}
-
-impl<'a> Op<'a> for Sbfm {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "sbfm";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Sbfm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Sbfm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -140,7 +122,3 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Sbfm {}
-impl crate::MemAccess for Sbfm {}

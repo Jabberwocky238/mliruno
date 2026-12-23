@@ -4,60 +4,45 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::ldst::{Fields, Form};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// LWU：取字，零扩展
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.lwu",
+    format = "$rs1 `` $offset (`(` $pair^ `)`)? attr-dict `:` type($rs1) (`,` type($pair)^)? `->` type($rd)",
+    traits(CustomMemAccess)
+)]
+#[derive(PartialEq)]
 pub struct Lwu {
     /// 基址 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果（`offset` 为 [`Lo12::PcrelLo`] 时才有）
+    #[dtype(reg = Gpr, when = offset)]
+    pub pair: Option<ValueId>,
 }
 
 const FORM: Form = Form { op: "riscv.lwu", mnemonic: "lwu", funct3: 6, store: false, fp: false, rvc: &[] };
 
 impl From<Fields> for Lwu {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, pair: f.pair, ..Self::default() }
     }
 }
 
 impl Lwu {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Lwu {
-    const NAME: &str = "lwu";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Lwu {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Lwu {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), pair: self.pair, ..Fields::default() }
     }
 }
 
@@ -107,9 +92,6 @@ mod tests {
         rejects_asm::<Lwu>(&["lwu a0, 2048(a1)", "lwu a0, a1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Lwu {}
 impl crate::MemAccess for Lwu {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

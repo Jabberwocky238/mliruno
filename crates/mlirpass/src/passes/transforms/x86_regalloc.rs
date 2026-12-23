@@ -192,24 +192,18 @@ impl X86 {
 
 /// `mov r64, r64` 是拷贝（8 / 16 位的合并旧值，不算）
 impl<'a> MachineOp<'a> for x86::MovRr {
-    fn copy_src(&self) -> Option<ValueId> {
-        (self.old.is_none() && self.rd.size == Size::Q).then_some(self.src)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.old.is_none() && op.rd.size == Size::Q).then_some(op.src));
 }
 
 /// `movaps` 是拷贝
 /// 装立即数（`mov r, imm` / `movabs`）：可在用处重做（同 aarch64 的 movz / movn）。写 8 / 16 位、要并入旧值的不算。
 /// 原来 x86 没有可重做的常量：bitcount 里 `mov rsi, 0` 溢出到栈再逐个读出，movabs 掩码跨调用占被调用者保存寄存器
 impl<'a> MachineOp<'a> for x86::MovRi {
-    fn remat(&self) -> bool {
-        self.old.is_none()
-    }
+    const REMAT: Option<fn(&Self) -> bool> = Some(|op| op.old.is_none());
 }
 
 impl<'a> MachineOp<'a> for x86::MovapsRr {
-    fn copy_src(&self) -> Option<ValueId> {
-        Some(self.src1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src1));
 }
 
 /// `lea rd, [sp + k]`
@@ -221,24 +215,24 @@ impl<'a> MachineOp<'a> for x86::LeaRm {
 
 /// 调用并终结本块：正常返回落空到第 0 个后继
 impl<'a> MachineOp<'a> for x86::Invoke {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::Call {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 }
 
 /// 间接调用：`rsp` 操作数是"压返回地址"的隐式读，不占出参区（偏移 -8：出参区大小按 `偏移 + 8` 算）
 impl<'a> MachineOp<'a> for x86::CallR64 {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 
@@ -248,13 +242,13 @@ impl<'a> MachineOp<'a> for x86::CallR64 {
 }
 
 impl<'a> MachineOp<'a> for x86::Ret {
-    fn is_ret(&self) -> bool {
+    fn is_ret() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for x86::JccRel32 {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(1)
     }
 
@@ -269,7 +263,7 @@ impl<'a> MachineOp<'a> for x86::JccRel32 {
 }
 
 impl<'a> MachineOp<'a> for x86::Fallthrough {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
@@ -281,9 +275,7 @@ impl<'a> MachineOp<'a> for x86::MovRm {
 }
 
 impl<'a> MachineOp<'a> for x86::MovMr {
-    fn stored_value(&self) -> Option<ValueId> {
-        Some(self.src)
-    }
+    const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src));
 
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
@@ -367,7 +359,7 @@ macro_rules! two_address {
     ($($t:ident),* $(,)?) => {
         $(
             impl<'a> MachineOp<'a> for x86::$t {
-                fn tied(&self) -> Option<usize> {
+                fn tied() -> Option<usize> {
                     Some(0)
                 }
             }

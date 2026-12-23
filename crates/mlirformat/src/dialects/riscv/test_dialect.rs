@@ -277,7 +277,7 @@ fn fp_atomic() {
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
-    assert!(ir.contains("riscv.lr_d %") && ir.contains("[aq = 1] : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
+    assert!(ir.contains("riscv.lr_d %") && ir.contains(" aq : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
     let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
@@ -384,6 +384,48 @@ fn compressed() {
     assert!(ds.print_mc(&ctx, &f, fr, 0, 0).is_err());
 }
 
+/// 压缩指令与移位、原子指令的 IR 文字：打印成约定的写法，读回后打印、编码都不变；缺立即数、移位量超界、开关写错的读不进来
+#[test]
+fn compressed_ir_text() {
+    let src = "c.nop\nc.li a0, -3\nc.lui a1, 5\nc.addi a0, 1\nc.add a0, a1\nc.mv a2, a0\nc.lw a3, 4(a2)\nc.sw a3, 8(a2)\n\
+               c.fld fa0, 8(a2)\nc.fsd fa0, 16(a2)\nc.jalr a2\nslli a4, a3, 33\nlr.w.aqrl a5, (a4)\namoor.d.rl a5, a5, (a4)\n";
+    let ctx = Context::new();
+    let ds = dialects_c();
+    let mut ssa = SsaCfg::new(&ctx);
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
+    });
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    // 值编号不入比对
+    let text: String = ir.split('%').enumerate().map(|(i, t)| if i == 0 { t } else { t.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) }).collect();
+    for want in [
+        "riscv.c_nop\n",
+        "riscv.c_li [imm = -3] : -> !riscv.x<10>\n",
+        "riscv.c_lui [imm = 5] : -> !riscv.x<11>\n",
+        "riscv.c_addi  [imm = 1] : !riscv.x<10> -> !riscv.x<10>\n",
+        "riscv.c_add ,  : !riscv.x<10>, !riscv.x<11> -> !riscv.x<10>\n",
+        "riscv.c_mv  : !riscv.x<10> -> !riscv.x<12>\n",
+        "riscv.c_lw  [imm = 4] : !riscv.x<12> -> !riscv.x<13>\n",
+        "riscv.c_sw ,  [imm = 8] : !riscv.x<13>, !riscv.x<12> -> ()\n",
+        "riscv.c_fld  [imm = 8] : !riscv.x<12> -> !riscv.f<10>\n",
+        "riscv.c_fsd ,  [imm = 16] : !riscv.f<10>, !riscv.x<12> -> ()\n",
+        "riscv.c_jalr  : !riscv.x<12> -> !riscv.x<1>\n",
+        "riscv.slli  [shamt = 33] : !riscv.x<13> -> !riscv.x<14>\n",
+        "riscv.lr_w  aq rl : !riscv.x<14> -> !riscv.x<15>\n",
+        "riscv.amoor_d ,  rl : !riscv.x<15>, !riscv.x<14> -> !riscv.x<15>\n",
+    ] {
+        assert!(text.contains(want), "没有 {want}{text}");
+    }
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), mc_bytes(&ds, &ctx, &ssa, r));
+
+    for (good, bad) in [(" [imm = -3]", ""), ("[shamt = 33]", "[shamt = 64]"), (" aq rl :", " rl aq :")] {
+        assert!(ir.contains(good), "{ir}");
+        assert!(ds.parse(&ctx, &ir.replace(good, bad), &crate::test_exec()).is_err(), "`{bad}` 不该读进来");
+    }
+}
+
 /// `%pcrel_lo` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 auipc 的结果值；
 /// fixup 目标换算成 auipc 的偏移（mlirtarget 在那里生成局部标签）。
 /// 参考：llvm-mc -mattr=+m,-relax -filetype=obj（重定位 PCREL_LO12_I/S 指向 .Lpcrel_hiN = auipc 所在偏移）
@@ -401,7 +443,7 @@ fn pcrel_lo() {
     assert_eq!(ssa.region(r).blocks().len(), 1, "指令标签不开块");
     let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
     let addi = ssa.op(ops[1]).get::<Addi>().unwrap();
-    assert_eq!(addi.imm, Lo12::PcrelLo(ssa.op(ops[0]).result(0)));
+    assert_eq!((addi.imm, addi.pair), (Lo12::PcrelLo, Some(ssa.op(ops[0]).result(0))));
 
     let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
         let (bytes, fixups) = ds.print_mc(&ctx, ssa, r, 0, 0).unwrap().into_parts();
@@ -460,6 +502,7 @@ fn implicit_operands() {
         target: Symbol { name: "foo".into(), addend: 0 },
         implicit_uses: alloc::vec![a0],
         implicit_defs: alloc::vec![AnyReg::X(Gpr::x(10)), AnyReg::F(Fpr::f(10))],
+        ..Call::default()
     };
     let c = ssa.create("riscv.call", call.state(ssa.interners()));
     ssa.op_mut(c).insert(At::Before(ops[1]));
@@ -640,4 +683,54 @@ fn bitmanip_zicond() {
     let mr = m.create_region();
     ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
+}
+
+/// 条件跳转的条件：保留的 2 / 3 由 verify 报错，合法的通过
+#[test]
+fn branch_condition_checked() {
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new(&ctx);
+    in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, "bne a0, a1, .L\nnop\n.L:\nret\n").unwrap();
+    });
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    assert!(ir.contains("[cond = 1]"), "{ir}");
+    let verify = |ir: &str| {
+        let s = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+        ds.verify(&ctx, &s, s.block(s.top()).first_op().unwrap()).is_ok()
+    };
+    assert!(verify(&ir) && verify(&ir.replace("[cond = 1]", "[cond = 7]")));
+    assert!(!verify(&ir.replace("[cond = 1]", "[cond = 2]")) && !verify(&ir.replace("[cond = 1]", "[cond = 8]")));
+}
+
+/// 跳转的两组实参都可省、类型都以逗号开头：只有跳转的、只有落空的、两组都有，读回后都归到原来那一组
+#[test]
+fn branch_args_kept_apart() {
+    let ctx = Context::new();
+    let ds = dialects();
+    for (args, types, dest, fall) in [("^bb1, ^bb2(%arg0)", ", !riscv.x<10>", 0, 1), ("^bb1(%arg0), ^bb2", ", !riscv.x<10>", 1, 0), ("^bb1(%arg0), ^bb2(%arg1)", ", !riscv.x<10>, !riscv.x<11>", 1, 1)] {
+        let params = |n, v: &str, x: u8| if n == 1 { alloc::format!("({v}: !riscv.x<{x}>)") } else { String::new() };
+        let ir = alloc::format!(
+            "func.func @f(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>) {{
+  riscv.bcond %arg0, %arg1 [cond = 1] {args} : !riscv.x<10>, !riscv.x<11>{types} -> ()
+^bb1{}:
+  riscv.jr %arg1 [offset = 0] : !riscv.x<11> -> ()
+^bb2{}:
+  riscv.jr %arg1 [offset = 0] : !riscv.x<11> -> ()
+}}
+",
+            params(dest, "%0", 10),
+            params(fall, "%1", if dest == 1 { 11 } else { 10 }),
+        );
+        let ssa = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}
+{ir}"));
+        let entry = ssa.region(func_body(&ssa)).blocks()[0];
+        let b = ssa.op(ssa.block(entry).first_op().unwrap()).get::<Bcond>().unwrap();
+        assert_eq!((b.dest_args.len(), b.fall_args.len()), (dest, fall), "{ir}");
+        let text = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        assert!(text.contains(args) && text.contains(types), "{text}");
+        let back = ds.parse(&ctx, &text, &crate::test_exec()).unwrap();
+        assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), text);
+    }
 }

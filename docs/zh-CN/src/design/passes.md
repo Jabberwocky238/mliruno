@@ -17,7 +17,7 @@ pub trait Pass: Send + Sync {
 ```
 
 - `PassCx` 是只读环境：`cx.ctx()` 与 `cx.dialects()`。
-- `Exec`（在 `mlirformat`）是任意 `moremath::Executor` 可 `dyn` 的一面（`Executor` 的方法是泛型的，不能 `dyn`）。
+- `Exec`（在 `mlirformat`）是任意 `functable::Executor` 可 `dyn` 的一面（`Executor` 的方法是泛型的，不能 `dyn`）。
   并行工作经 `exec.split(|s| { s.spawn(..); .. })`，用法同 `std::thread::scope`：任务可以借用调用方的东西，
   `split` 返回时全部完成；任务里还可以再 `split`（嵌套并行）。每个 op 每个 pass 一次虚调用，相对 pass 本身的工作量可以忽略。
 - pass 在一个 op 及其内部运行。锚点与 op 对不上是错误，不会静默跳过。
@@ -28,7 +28,7 @@ pub trait Pass: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
 - `PassManager::on(anchor)` 对每个名为 `anchor` 的顶层 op 依次运行各 pass。`nest(anchor, inner)` 对当前 op 的

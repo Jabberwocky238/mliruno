@@ -155,17 +155,17 @@ impl<'a> Rule<'a> for Pmull64 {
         let d = Fpr { size: FpSize::D, num: None };
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
-        let a = e.v(&aarch64::FmovToFp { rn: a, rd: d, wide: true });
-        let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true });
+        let a = e.v(&aarch64::FmovToFp { rn: a, rd: d, wide: true, ..Default::default() });
+        let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true, ..Default::default() });
         let p = e.v(&aarch64::Pmull { rn: a, rm: b, rd: aarch64::V1q::default(), ..Default::default() });
         // LLVM 的签名是 `<16 x i8>`（向量放一个 q 寄存器）；`i128` 的放一对 x
         if !r.results.first().is_some_and(|&t| super::emit::is_wide(e.rw.ssa().interners().legacy_type(t))) {
             Cast::replace(e.rw, op, &[p]);
             return true;
         }
-        let lo = e.v(&aarch64::FmovToGp { rn: p, rd: XV, from: FpSize::D });
+        let lo = e.v(&aarch64::FmovToGp { rn: p, rd: XV, from: FpSize::D, ..Default::default() });
         let hi = e.v(&aarch64::ExtV { rn: p, rm: p, imm: mlirformat::UImm::<4>(8), rd: aarch64::VBytes::Q, ..Default::default() });
-        let hi = e.v(&aarch64::FmovToGp { rn: hi, rd: XV, from: FpSize::D });
+        let hi = e.v(&aarch64::FmovToGp { rn: hi, rd: XV, from: FpSize::D, ..Default::default() });
         Cast::replace_many(e.rw, op, &[lo, hi]);
         true
     }
@@ -191,7 +191,7 @@ impl<'a> Rule<'a> for Unary {
             "llvm.aarch64.neon.uaddlv.i32.v16i8" | "llvm.aarch64.neon.uaddlv.i32.v8i8" => {
                 let Some(rn) = e.get(a) else { return false };
                 let s = e.v(&aarch64::UaddlvB { rn, rd: aarch64::FprH { num: None }, ..Default::default() });
-                e.v(&aarch64::FmovToGp { rn: s, rd, from: FpSize::S })
+                e.v(&aarch64::FmovToGp { rn: s, rd, from: FpSize::S, ..Default::default() })
             }
             _ => return false,
         };

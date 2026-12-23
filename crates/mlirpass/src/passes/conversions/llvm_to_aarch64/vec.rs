@@ -76,7 +76,7 @@ fn splat_bits(lane: u32, v: u128) -> u128 {
 /// 通用寄存器 `x` 的低 64 位（`wide`）或低 32 位放进向量寄存器的第 0 道，其余清零
 fn to_vec(e: &mut Emit<'_, '_, '_>, x: ValueId, wide: bool) -> ValueId {
     let size = if wide { FpSize::D } else { FpSize::S };
-    e.v(&aarch64::FmovToFp { rn: x, rd: Fpr { size, num: None }, wide })
+    e.v(&aarch64::FmovToFp { rn: x, rd: Fpr { size, num: None }, wide, ..Default::default() })
 }
 
 /// `zip1`：两个源低半的各道交错
@@ -259,9 +259,9 @@ fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: b
         return t;
     }
     let x = if lane == 64 {
-        e.v(&aarch64::FmovToGp { rn: t, rd: XV, from: FpSize::D })
+        e.v(&aarch64::FmovToGp { rn: t, rd: XV, from: FpSize::D, ..Default::default() })
     } else {
-        let w = e.v(&aarch64::FmovToGp { rn: t, rd: WV, from: FpSize::S });
+        let w = e.v(&aarch64::FmovToGp { rn: t, rd: WV, from: FpSize::S, ..Default::default() });
         w
     };
     if mask { e.and_imm(x, 1) } else { x }
@@ -1083,9 +1083,9 @@ impl<'a> Rule<'a> for VBitcastShort {
         let v = if in_d(ty) && in_d(&res) {
             a
         } else if short(ty) && i64_(&res) {
-            e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D })
+            e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D, ..Default::default() })
         } else if i64_(ty) && short(&res) {
-            e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true })
+            e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true, ..Default::default() })
         } else {
             return false;
         };
@@ -1112,7 +1112,7 @@ impl<'a> Rule<'a> for VBitcastWide {
             let Some(p) = e.parts(r.arg) else { return false };
             let [lo, hi] = p[..] else { return false };
             // `fmov d, x` 把低 64 位放进去、高位清零，再插高 64 位
-            let a = e.v(&aarch64::FmovToFp { rn: lo, rd: Fpr { size: FpSize::D, num: None }, wide: true });
+            let a = e.v(&aarch64::FmovToFp { rn: lo, rd: Fpr { size: FpSize::D, num: None }, wide: true, ..Default::default() });
             let b = insert(&mut e, a, hi, 64, false, false, 1);
             Cast::replace(e.rw, op, &[b]);
             return true;

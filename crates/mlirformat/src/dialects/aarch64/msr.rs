@@ -4,56 +4,51 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::sysreg::{Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::Nzcv;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// MSR (register)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.msr",
+    format = "$rt ` ` `[` `sysreg` `=` $sysreg `]` attr-dict `:` type($rt) (`->` type($nzcv)^)?",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct Msr {
     /// 写入的值（x，编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rt: ValueId,
     /// 16 位系统寄存器编号（op0:op1:CRn:CRm:op2）
     pub sysreg: u16,
+    /// 写 `NZCV` 时新的条件标志
+    #[dtype]
+    pub nzcv: Option<Nzcv>,
 }
 
 const FORM: Form = Form { op: "aarch64.msr", mnemonic: "msr", read: false };
 
 impl From<Fields> for Msr {
     fn from(f: Fields) -> Self {
-        Self { rt: f.rt, sysreg: f.sysreg }
+        Self { rt: f.rt, sysreg: f.sysreg, nzcv: f.nzcv, ..Self::default() }
     }
 }
 
 impl Msr {
     fn fields(&self) -> Fields {
-        Fields { rt: self.rt, sysreg: self.sysreg, ..Fields::default() }
+        Fields { rt: self.rt, sysreg: self.sysreg, nzcv: self.nzcv, ..Fields::default() }
     }
 }
 
-impl<'a> Op<'a> for Msr {
-    const NAME: &str = "msr";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<Msr>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Msr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Msr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for Msr {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -120,9 +115,6 @@ mod tests {
         rejects_asm::<Msr>(&["msr nzcv, w1", "msr foo, x1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Msr {}
 impl crate::MemAccess for Msr {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

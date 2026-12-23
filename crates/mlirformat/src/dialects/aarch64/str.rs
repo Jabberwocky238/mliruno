@@ -4,22 +4,29 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::ldst_imm::{Fields, Form};
-use super::ldst_imm::{Access, Mode};
+use super::common::{Checked, Encodable};
+use super::ldst_imm::{Fields, Form, Access, Mode};
 use super::reg::{DataKind, FpSize};
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// STR（偏移）：存数
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.str",
+    format = "$data `,` $rn ` ` `[` `kind` `=` $kind `,` `offset` `=` $offset `]` (`unscaled` $unscaled^)? attr-dict `:` type($data) `,` type($rn) `->` `(` `)`",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct Str {
     /// 存入的数据（读宽由本 op 定）
+    #[dtype(reg = DataReg)]
     pub data: ValueId,
     /// 数据寄存器的种类与宽度
     pub kind: DataKind,
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 字节偏移，或 `:lo12:` 符号
     pub offset: Lo12,
@@ -31,7 +38,7 @@ const FORM: Form = Form { op: "aarch64.str", mnemonic: "str", unscaled: "stur", 
 
 impl From<Fields> for Str {
     fn from(f: Fields) -> Self {
-        Self { data: f.data, kind: f.kind, rn: f.rn, offset: f.offset, unscaled: f.unscaled }
+        Self { data: f.data, kind: f.kind, rn: f.rn, offset: f.offset, unscaled: f.unscaled, ..Self::default() }
     }
 }
 
@@ -41,28 +48,12 @@ impl Str {
     }
 }
 
-impl<'a> Op<'a> for Str {
-    const NAME: &str = "str";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<Str>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Str {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Str {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for Str {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -122,9 +113,6 @@ mod tests {
         rejects_asm::<Str>(&["str x0, [x1, #-257]", "str x0, [w1]", "str x0, [x1, #8]!", "stur x0, [x1, #256]", "stur x0, [x1], #1", "stur x0, [x1, :lo12:foo]", "str x0, [x1, :lo12:]", "str d0, [x1, #257]", "str q0, [x1, #65536]", "stur q0, [x1, #256]"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Str {}
 impl crate::MemAccess for Str {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

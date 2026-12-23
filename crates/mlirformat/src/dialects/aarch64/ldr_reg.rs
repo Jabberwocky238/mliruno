@@ -4,21 +4,30 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::ldst_imm::Variant;
 use super::ldst_reg::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// LDR（寄存器偏移）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.ldr_reg",
+    format = "$rn `,` $rm ` ` `[` `option` `=` $option `]` (`shift` $shift^)? attr-dict `:` type($rn) `,` type($rm) `->` type($rt)",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct LdrReg {
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 偏移 Rm（编号 31 为零寄存器），按 option 以 W 或 X 读
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 取到的 Rt 的寄存器（W/X；编号 31 为零寄存器）
+    #[dtype]
     pub rt: Gpr,
     /// 扩展方式：2 uxtw、3 lsl、6 sxtw、7 sxtx
     pub option: u8,
@@ -41,6 +50,7 @@ impl From<Fields> for LdrReg {
             rt: f.rt,
             option: f.option,
             shift: f.shift,
+            ..Self::default()
         }
     }
 }
@@ -58,28 +68,12 @@ impl LdrReg {
     }
 }
 
-impl<'a> Op<'a> for LdrReg {
-    const NAME: &str = "ldr_reg";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<LdrReg>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for LdrReg {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for LdrReg {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for LdrReg {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -128,9 +122,6 @@ mod tests {
         rejects_asm::<LdrReg>(&["ldr x0, [x1, x2, uxtx #0]", "ldr x0, [x1, w2]", "ldr x0, [x1, x2, lsl #5]", "ldr x0, [w1, x2]"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for LdrReg {}
 impl crate::MemAccess for LdrReg {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

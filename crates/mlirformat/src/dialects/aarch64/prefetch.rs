@@ -10,22 +10,20 @@
 //! - 只读 Rn（编号 31 为 SP）、Rm，不写寄存器。
 //! - 偏移形式是一个 op（同 `ldst_imm.rs`）：缩放 / 不缩放按偏移自动选，`unscaled` 只在偏移也能缩放却用了 `prfum` 时为真；
 //!   偏移可为 `:lo12:` 符号（缩放编码，fixup `ldst64_lo12`）。
-//! - IR 文字：` %n [prfop = 0, offset = 8] : !aarch64.x<1> -> ()`（符号 ` %n, @foo [prfop = 0] : ..`，强制不缩放加 `unscaled = 1`）；
-//!   ` %n, %m [prfop = 0, option = 3, shift = 1] : .. -> ()`
+//! - IR 文字：` %n [prfop = 0, offset = 8] : !aarch64.x<1> -> ()`（符号写 `offset = @foo`，强制不缩放加 `unscaled`）；
+//!   ` %n, %m [prfop = 0, option = 3] shift : .. -> ()`
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, ValueId, NamedAttr};
+use mlircontext::ValueId;
 
 use super::branch::ldst_lo12;
-use super::common::{IrOpt, asm_gpr, gpr_read, ir_parse_opt, ir_print_sym, name, phys};
+use super::common::{asm_gpr, gpr_read, name, phys};
 use super::ldst_imm::{AddrLo12, asm_addr_lo12};
 use super::reg::{Gpr, R31};
-use super::symbol::{Lo12, Symbol};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use super::symbol::Lo12;
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 寻址形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,8 +113,6 @@ fn fits_imm9(off: i64) -> bool {
     (-256..256).contains(&off)
 }
 
-const NAMES: [&str; 5] = ["prfop", "offset", "unscaled", "option", "shift"];
-
 impl Form {
     /// 第 `i` 个判定表项：偏移形式 0 缩放、1 不缩放；寄存器偏移只有 0
     pub(super) const fn pattern(&self, i: usize) -> (u64, u64) {
@@ -148,96 +144,9 @@ impl Form {
         }
     }
 
-    fn operands(&self, f: &Fields) -> Vec<ValueId> {
-        if self.mode == Mode::Reg { vec![f.rn, f.rm] } else { vec![f.rn] }
-    }
-
-    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
-        let mut a = vec![("prfop", f.prfop.into())];
-        if self.mode == Mode::Reg {
-            a.push(("option", f.option.into()));
-            a.push(("shift", f.shift.into()));
-            return a;
-        }
-        if let Lo12::Imm(o) = f.offset {
-            a.push(("offset", o.into()));
-        }
-        if f.unscaled {
-            a.push(("unscaled", 1));
-        }
-        a
-    }
-
-    /// 由 operand、符号与属性（次序同 [`NAMES`]）拼出字段
-    fn assemble(&self, operands: &[ValueId], symbol: Option<Symbol>, a: &[Option<i128>]) -> Result<Fields, &'static str> {
-        let prfop = a[0].and_then(|v| u8::try_from(v).ok()).ok_or("缺少 prfop 或无效")?;
-        let flag = |v: Option<i128>, what: &'static str| match v {
-            None | Some(0) => Ok(false),
-            Some(1) => Ok(true),
-            Some(_) => Err(what),
-        };
-        let f = match (self.mode, operands) {
-            (Mode::Reg, &[rn, rm]) => {
-                if symbol.is_some() || a[1].is_some() || a[2].is_some() {
-                    return Err("寄存器偏移只有 prfop、option、shift");
-                }
-                let option = a[3].and_then(|v| u8::try_from(v).ok()).ok_or("缺少 option 或无效")?;
-                Fields { rn, rm, prfop, option, shift: flag(a[4], "shift 只能是 0 / 1")?, ..Fields::default() }
-            }
-            (Mode::Offset, &[rn]) => {
-                if a[3].is_some() || a[4].is_some() {
-                    return Err("偏移形式没有 option、shift");
-                }
-                let offset = match (symbol, a[1]) {
-                    (Some(s), None) => Lo12::Symbol(s),
-                    (None, Some(o)) => Lo12::Imm(i64::try_from(o).map_err(|_| "偏移无效")?),
-                    (None, None) => return Err("缺少 offset"),
-                    (Some(_), Some(_)) => return Err("符号与 offset 只能有一个"),
-                };
-                Fields { rn, prfop, offset, unscaled: flag(a[2], "unscaled 只能是 1（或省略）")?, ..Fields::default() }
-            }
-            _ => return Err("operand 个数不对"),
-        };
-        self.check(&f)?;
-        Ok(f)
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut attrs: Vec<_> = self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)).collect();
-        if let Lo12::Symbol(s) = &f.offset {
-            attrs.extend(s.attrs());
-        }
-        let mut s = OperationState::default().with_attrs(itn, attrs);
-        for v in self.operands(f) {
-            s = s.operand(v);
-        }
-        s
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.results().is_empty() {
-            return Err(());
-        }
-        let mut a = [None; 5];
-        for (i, k) in NAMES.iter().enumerate() {
-            if op.attr(itn, k).is_some() {
-                a[i] = Some(i128::from(op.int_attr(itn, k).ok_or(())?));
-            }
-        }
-        self.assemble(op.operands(), Symbol::from_attrs(op, itn)?, &a).map_err(|_| ())
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let n = if self.mode == Mode::Reg { 2 } else { 1 };
-        let IrOpt { operands, symbol, attrs, results } = ir_parse_opt(ssa, p, n, &NAMES)?;
-        if !results.is_empty() {
-            return p.err("没有结果");
-        }
-        self.assemble(&operands, symbol, &attrs).or_else(|e| p.err(e))
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print_sym(ssa, p, &self.operands(f), f.offset.symbol(), &self.attrs(f), &[])
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     /// 寄存器偏移 `[Xn|SP, Rm{, extend {#3}}]`（`prfop,` 已读）

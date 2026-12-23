@@ -109,7 +109,7 @@ pub(super) fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
                 c
             };
             let rd = ssa.op(s).get::<SubImm>().map(|x| x.rd).unwrap_or_default();
-            let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, mlirformat::At::Before(at));
+            let n = dialects.create_op(ssa, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12, ..Default::default() }, mlirformat::At::Before(at));
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             let (sv, cf) = (ssa.op(s).result(0), ssa.op(c).result(1));
             ssa.value_mut(sv).replace_all_uses(v);
@@ -148,7 +148,7 @@ pub(super) fn and_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &ml
             if x.rd.num.is_some() || x.rd.wide != cmp.rd.wide || ops[i + 1..j].iter().any(|&o| writes_flags(ssa, o)) {
                 continue;
             }
-            let n = dialects.create_op(ssa, &AndsImm { rn: x.rn, rd: x.rd, imm: x.imm }, mlirformat::At::Before(d));
+            let n = dialects.create_op(ssa, &AndsImm { rn: x.rn, rd: x.rd, imm: x.imm, ..Default::default() }, mlirformat::At::Before(d));
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             ssa.value_mut(r).replace_all_uses(v);
             ssa.value_mut(flags).replace_all_uses(f);
@@ -224,9 +224,9 @@ pub(super) fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects
                 continue;
             }
             let n = if sub {
-                dialects.create_op(ssa, &SubsImm { rn: a, rd, imm12: k, lsl12: false }, mlirformat::At::Before(c))
+                dialects.create_op(ssa, &SubsImm { rn: a, rd, imm12: k, lsl12: false, ..Default::default() }, mlirformat::At::Before(c))
             } else {
-                dialects.create_op(ssa, &AddsImm { rn: a, rd, imm12: k, lsl12: false }, mlirformat::At::Before(c))
+                dialects.create_op(ssa, &AddsImm { rn: a, rd, imm12: k, lsl12: false, ..Default::default() }, mlirformat::At::Before(c))
             };
             let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
             ssa.value_mut(r).replace_all_uses(v);

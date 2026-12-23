@@ -29,7 +29,7 @@ pub(super) fn foldable_base<X: RvXlen>(e: &Emit<'_, '_, '_, X>, rs1: ValueId) ->
 /// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去（见 [`foldable_base`]）
 pub(super) fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, Lo12) {
     match e.rw.ssa().value(v).defining::<riscv::Addi>() {
-        Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() && foldable_base(e, a.rs1) => (a.rs1, a.imm),
+        Some(a) if (matches!(a.imm, Lo12::Imm(_)) || a.pair == Some(a.rs1)) && a.rd.num.is_none() && foldable_base(e, a.rs1) => (a.rs1, a.imm),
         _ => (v, Lo12::Imm(0)),
     }
 }
@@ -53,7 +53,7 @@ pub(super) fn fences(o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, l
 /// 一条 `fence pred, succ`
 pub(super) fn fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, f: Option<(u8, u8)>) {
     if let Some((pred, succ)) = f {
-        e.op(&riscv::Fence { pred, succ });
+        e.op(&riscv::Fence { pred: mlirformat::UImm(pred.into()), succ: mlirformat::UImm(succ.into()), ..Default::default() });
     }
 }
 
@@ -136,13 +136,13 @@ pub(super) fn store_scalar<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, t: &Ty, xs: &
     for (i, &data) in xs.iter().enumerate() {
         let (rs1, offset) = based(e, base, off + i as u64 * step);
         match t {
-            Ty::F32 => e.op(&riscv::Fsw { data, rs1, offset }),
-            Ty::F64 => e.op(&riscv::Fsd { data, rs1, offset }),
+            Ty::F32 => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),
+            Ty::F64 => e.op(&riscv::Fsd { data, rs1, offset, ..Default::default() }),
             _ => match if xs.len() == 2 { step } else { t.size() } {
-                1 => e.op(&riscv::Sb { data, rs1, offset }),
-                2 => e.op(&riscv::Sh { data, rs1, offset }),
-                4 => e.op(&riscv::Sw { data, rs1, offset }),
-                8 => e.op(&riscv::Sd { data, rs1, offset }),
+                1 => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
+                2 => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
+                4 => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
+                8 => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
                 _ => return None,
             },
         };
@@ -161,12 +161,12 @@ pub(super) fn load_scalar<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, t: &Ty, base: 
         out.push(match t {
             Ty::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
             Ty::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
-            Ty::Int(1) => e.v(&riscv::Lbu { rs1, offset, rd }),
+            Ty::Int(1) => e.v(&riscv::Lbu { rs1, offset, rd, ..Default::default() }),
             _ => match if n == 2 { step } else { t.size() } {
-                1 => e.v(&riscv::Lb { rs1, offset, rd }),
-                2 => e.v(&riscv::Lh { rs1, offset, rd }),
-                4 => e.v(&riscv::Lw { rs1, offset, rd }),
-                8 => e.v(&riscv::Ld { rs1, offset, rd }),
+                1 => e.v(&riscv::Lb { rs1, offset, rd, ..Default::default() }),
+                2 => e.v(&riscv::Lh { rs1, offset, rd, ..Default::default() }),
+                4 => e.v(&riscv::Lw { rs1, offset, rd, ..Default::default() }),
+                8 => e.v(&riscv::Ld { rs1, offset, rd, ..Default::default() }),
                 _ => return None,
             },
         });
@@ -189,26 +189,28 @@ pub(super) fn mem_kind<X: RvXlen>(t: &mlircontext::Type<'_>) -> Option<Class> {
 
 /// 读（窄整数按约定符号扩展，`i1` 零扩展）
 pub(super) fn mem_load<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: Class, (rs1, offset): (ValueId, Lo12)) -> ValueId {
+    let pair = offset.pair_of(rs1);
     match c {
-        Class::X(1) => e.v(&riscv::Lbu { rs1, offset, ..Default::default() }),
-        Class::X(8) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
-        Class::X(16) | Class::H => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
-        Class::X(32) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
-        Class::X(_) => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
-        Class::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
-        Class::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
+        Class::X(1) => e.v(&riscv::Lbu { rs1, offset, pair, ..Default::default() }),
+        Class::X(8) => e.v(&riscv::Lb { rs1, offset, pair, ..Default::default() }),
+        Class::X(16) | Class::H => e.v(&riscv::Lh { rs1, offset, pair, ..Default::default() }),
+        Class::X(32) => e.v(&riscv::Lw { rs1, offset, pair, ..Default::default() }),
+        Class::X(_) => e.v(&riscv::Ld { rs1, offset, pair, ..Default::default() }),
+        Class::F32 => e.v(&riscv::Flw { rs1, offset, pair, ..Default::default() }),
+        Class::F64 => e.v(&riscv::Fld { rs1, offset, pair, ..Default::default() }),
     }
 }
 
 /// 写
 pub(super) fn mem_store<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: Class, (rs1, offset): (ValueId, Lo12), data: ValueId) {
+    let pair = offset.pair_of(rs1);
     match c {
-        Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
-        Class::X(16) | Class::H => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
-        Class::X(32) => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
-        Class::X(_) => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
-        Class::F32 => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),
-        Class::F64 => e.op(&riscv::Fsd { data, rs1, offset, ..Default::default() }),
+        Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, pair, ..Default::default() }),
+        Class::X(16) | Class::H => e.op(&riscv::Sh { data, rs1, offset, pair, ..Default::default() }),
+        Class::X(32) => e.op(&riscv::Sw { data, rs1, offset, pair, ..Default::default() }),
+        Class::X(_) => e.op(&riscv::Sd { data, rs1, offset, pair, ..Default::default() }),
+        Class::F32 => e.op(&riscv::Fsw { data, rs1, offset, pair, ..Default::default() }),
+        Class::F64 => e.op(&riscv::Fsd { data, rs1, offset, pair, ..Default::default() }),
     };
 }
 

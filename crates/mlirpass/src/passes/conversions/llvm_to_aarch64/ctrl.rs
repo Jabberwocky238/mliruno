@@ -7,12 +7,12 @@
 //! - `switch`：逐个分支值 `cmp` + `b.eq`，每次比较后拆出一块接着比，最后跳到缺省目标。
 //! - 调用约定（AAPCS64）：整数 / 指针实参依次放 `x0`–`x7`，浮点放 `v0`–`v7`（`s` / `d`），用完的依次放栈上
 //!   （每个 8 字节）；返回值在 `x0` / `v0`（两个标量的结构体按字段放 `x0`/`x1`、`v0`/`v1`）。窄整数的实参与返回值
-//!   高位不定（与 RISC-V 不同），收到时按值的约定扩展。`i128` 占一对从偶数编号起的 `x`；带 `llvm.sret` 的首个实参
+//!   高位不定（与 RISC-V 不同），收到时按值的约定扩展；带 `llvm.zeroext` / `llvm.signext` 的由产生它的一方扩展到
+//!   32 位（同 LLVM：它编的另一方当成已扩展的来用）。`i128` 占一对从偶数编号起的 `x`；带 `llvm.sret` 的首个实参
 //!   （放结果的地址）在 `x8`。放进物理寄存器的拷贝作
 //!   调用 / 返回指令的隐式读，返回值寄存器作调用的隐式写（同 LLVM MIR）。聚合不做（规则不匹配）。
 //! - Apple arm64（[`DarwinArm64`]）与 AAPCS64 的不同：栈上的实参按自身大小对齐、紧挨着放（不是每个 8 字节）；
-//!   变参一律放栈上（每个 8 字节，`i128` 16 字节）；带 `llvm.zeroext` 的窄整数实参 / 返回值由调用方 / 被调方零扩展
-//!   到 32 位（`signext` 的本来就按约定符号扩展了）。`x18` 保留不分配两边都一样（见寄存器分配）。
+//!   变参一律放栈上（每个 8 字节，`i128` 16 字节）。`x18` 保留不分配两边都一样（见寄存器分配）。
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,41 +23,12 @@ use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::{Ty, struct_fields, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, has_attr, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 返回地址寄存器
 const LR: u8 = 30;
-
-/// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个带属性 `name`
-pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
-    let Some(Attribute::Array(dicts)) = attrs else { return false };
-    matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
-}
-
-/// 返回值的窄整数由被调方扩展到 32 位（[`ABI::EXTENDS_NARROW`] 的约定）：（`zeroext`，`signext`），按 `op`（`llvm.return`）所在
-/// 函数的 `res_attrs`
-fn ret_ext<A: ABI>(rw: &Rewriter<'_, '_>, op: OpId) -> (bool, bool) {
-    if !A::EXTENDS_NARROW {
-        return (false, false);
-    }
-    let f = rw.ssa().op(op).parent_op();
-    let attrs = f.and_then(|f| rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).and_then(|f| f.res_attrs);
-    (has_attr(attrs.as_ref(), 0, "llvm.zeroext"), has_attr(attrs.as_ref(), 0, "llvm.signext"))
-}
-
-/// 实参（`xs[i]` 各部分，类 `classes[i]`）就位前由调用方做的扩展：[`ABI::EXTENDS_NARROW`] 的约定下带 `llvm.zeroext` /
-/// `llvm.signext` 的窄整数扩展到 32 位
-fn extend_args<A: ABI>(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>) {
-    if !A::EXTENDS_NARROW {
-        return;
-    }
-    for (i, (x, cs)) in xs.iter_mut().zip(classes).enumerate() {
-        let at = |v: &[bool]| v.get(i).copied().unwrap_or(false);
-        x[0] = ext32(e, x[0], &cs[..], at(&conv.zext), at(&conv.sext));
-    }
-}
 
 /// 各值的各部分换成调用约定的分类
 fn abi_classes(vals: &[Vec<Class>]) -> Vec<Vec<AbiClass>> {
@@ -73,21 +44,18 @@ pub(super) struct Conv<A> {
     pub(super) sret: bool,
     /// 变参调用：固定参数的个数（下标不小于它的是变参）
     pub(super) fixed: Option<usize>,
-    /// 各实参是否带 `llvm.zeroext`（Apple arm64 下由调用方零扩展；缺的当没有）
-    pub(super) zext: Vec<bool>,
-    /// 各实参是否带 `llvm.signext`（Apple arm64 下由调用方符号扩展到 32 位；高位不定义的约定下才要指令）
-    pub(super) sext: Vec<bool>,
+    /// 各实参由调用方做的扩展（缺的当没有）
+    ext: Vec<NarrowExt>,
 }
 
 impl<A: ABI> Conv<A> {
-    /// 按参数属性 `attrs`（`arg_attrs`，`n` 个实参）定 `sret` / `zext`
+    /// 按参数属性 `attrs`（`arg_attrs`，`n` 个实参）定 `sret` 与各实参的扩展
     pub(super) fn of_attrs(attrs: Option<&Attribute<'_>>, n: usize) -> Self {
         Self {
             abi: core::marker::PhantomData,
             sret: has_attr(attrs, 0, "llvm.sret"),
             fixed: None,
-            zext: (0..n).map(|i| has_attr(attrs, i, "llvm.zeroext")).collect(),
-            sext: (0..n).map(|i| has_attr(attrs, i, "llvm.signext")).collect(),
+            ext: NarrowExt::all(attrs, n),
         }
     }
 
@@ -146,7 +114,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (zext, sext) = ret_ext::<A>(rw, op);
+        let ext = NarrowExt::of_return(rw.ssa(), op);
         let mut e = Emit::new(rw, op);
         let mut implicit = Vec::new();
         match r.arg[..] {
@@ -167,7 +135,7 @@ impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
                     let Some(p) = e.parts(f) else { return false };
                     xs.extend(p);
                 }
-                xs[0] = ext32(&mut e, xs[0], &cs, zext, sext);
+                xs[0] = ext32(&mut e, xs[0], &cs, ext);
                 if xs.len() != regs.len() {
                     return false;
                 }
@@ -216,7 +184,9 @@ pub(super) fn emit_call_regs<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, callee:
 fn call_args<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], conv: &Conv<A>) -> Vec<ValueId> {
     let locs = conv.assign(classes);
     let mut xs: Vec<Vec<ValueId>> = xs.to_vec();
-    extend_args(e, &mut xs, classes, conv);
+    for ((x, cs), &ext) in xs.iter_mut().zip(classes).zip(&conv.ext) {
+        x[0] = ext32(e, x[0], cs, ext);
+    }
     let xs: Vec<ValueId> = xs.concat();
     let classes: Vec<Class> = classes.concat();
     let locs: Vec<AbiLoc> = locs.concat();
@@ -231,7 +201,7 @@ fn call_args<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], cl
                     Some(sp) => sp,
                     None => {
                         let sp_in = e.sp();
-                        let sp = e.v(&aarch64::AddImm { rn: sp_in, rd: Gpr::x(R31), imm: Lo12::Imm(0), lsl12: false });
+                        let sp = e.v(&aarch64::AddImm { rn: sp_in, rd: Gpr::x(R31), imm: Lo12::Imm(0), lsl12: false, ..Default::default() });
                         cur_sp = Some(sp);
                         sp
                     }
@@ -239,11 +209,11 @@ fn call_args<A: ABI + 'static>(e: &mut Emit<'_, '_, '_>, xs: &[Vec<ValueId>], cl
                 // 按值的大小存（AAPCS64 每个占 8 字节，被调方按大小读；Apple arm64 紧挨着放）
                 let (rn, offset, unscaled) = (sp, Lo12::Imm(off), false);
                 match c {
-                    Class::X(w) if w <= 8 => e.op(&aarch64::Strb { data: x, kind: DataKind::W, rn, offset, unscaled }),
-                    Class::X(w) if w <= 16 => e.op(&aarch64::Strh { data: x, kind: DataKind::W, rn, offset, unscaled }),
-                    Class::X(w) if w <= 32 => e.op(&aarch64::Str { data: x, kind: DataKind::W, rn, offset, unscaled }),
-                    Class::X(_) => e.op(&aarch64::Str { data: x, kind: DataKind::X, rn, offset, unscaled }),
-                    Class::F32 | Class::F64 | Class::V { .. } => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp_reg().expect("浮点")), rn, offset, unscaled }),
+                    Class::X(w) if w <= 8 => e.op(&aarch64::Strb { data: x, rn, offset, unscaled, ..Default::default() }),
+                    Class::X(w) if w <= 16 => e.op(&aarch64::Strh { data: x, rn, offset, unscaled, ..Default::default() }),
+                    Class::X(w) if w <= 32 => e.op(&aarch64::Str { data: x, kind: DataKind::W, rn, offset, unscaled, ..Default::default() }),
+                    Class::X(_) => e.op(&aarch64::Str { data: x, kind: DataKind::X, rn, offset, unscaled, ..Default::default() }),
+                    Class::F32 | Class::F64 | Class::V { .. } => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp_reg().expect("浮点")), rn, offset, unscaled, ..Default::default() }),
                 };
             }
             AbiLoc::Gpr(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),
@@ -268,11 +238,11 @@ fn call_results(e: &mut Emit<'_, '_, '_>, call: OpId, rets: &[Class]) -> Vec<Val
     vals
 }
 
-/// Apple arm64 的窄整数实参 / 返回值（类 `cs` 只有一个 2..32 位的整数时）按 `zeroext` / `signext` 扩展到 32 位
-fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: bool) -> ValueId {
-    match (cs, zext, sext) {
-        ([Class::X(w @ 2..32)], true, _) => e.and_imm(x, (1u64 << w) - 1),
-        ([Class::X(w @ 2..32)], _, true) => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8 }),
+/// 窄整数实参 / 返回值（类 `cs` 只有一个整数时）按 `ext` 扩展到 32 位（`i1` 本来就是 0 / 1）
+fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], ext: NarrowExt) -> ValueId {
+    match (cs, ext) {
+        ([Class::X(w @ 2..32)], NarrowExt::Zero) => e.and_imm(x, (1u64 << w) - 1),
+        ([Class::X(w @ 1..32)], NarrowExt::Sign) => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8, ..Default::default() }),
         _ => x,
     }
 }

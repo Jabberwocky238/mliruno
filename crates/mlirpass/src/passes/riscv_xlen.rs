@@ -62,15 +62,15 @@ impl RvXlen for Rv32 {
     const PAIR_SUFFIX: &str = "di";
 
     fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SlliRv32 {
-        riscv::SlliRv32 { rs1, rd, shamt }
+        riscv::SlliRv32 { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SrliRv32 {
-        riscv::SrliRv32 { rs1, rd, shamt }
+        riscv::SrliRv32 { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SraiRv32 {
-        riscv::SraiRv32 { rs1, rd, shamt }
+        riscv::SraiRv32 { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     type LoadWord = riscv::Lw;
@@ -78,11 +78,11 @@ impl RvXlen for Rv32 {
     const FMV_D: bool = false;
 
     fn load_word(rs1: ValueId, rd: Gpr, offset: Lo12) -> riscv::Lw {
-        riscv::Lw { rs1, rd, offset }
+        riscv::Lw { rs1, rd, offset, ..Default::default() }
     }
 
     fn store_word(data: ValueId, rs1: ValueId, offset: Lo12) -> riscv::Sw {
-        riscv::Sw { data, rs1, offset }
+        riscv::Sw { data, rs1, offset, ..Default::default() }
     }
 
     fn li_value(k: i64) -> i64 {
@@ -95,7 +95,7 @@ impl RvXlen for Rv32 {
     type MvToGp = riscv::FmvXW;
 
     fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> riscv::Addi {
-        riscv::Addi { rs1, rd, imm }
+        riscv::Addi { rs1, rd, imm, ..Default::default() }
     }
 
     fn mv_to_fp(rs1: ValueId, rd: Fpr) -> riscv::FmvWX {
@@ -116,15 +116,15 @@ impl RvXlen for Rv64 {
     const PAIR_SUFFIX: &str = "ti";
 
     fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Slli {
-        riscv::Slli { rs1, rd, shamt }
+        riscv::Slli { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Srli {
-        riscv::Srli { rs1, rd, shamt }
+        riscv::Srli { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Srai {
-        riscv::Srai { rs1, rd, shamt }
+        riscv::Srai { rs1, rd, shamt: mlirformat::UImm(shamt.into()), ..Default::default() }
     }
 
     type LoadWord = riscv::Ld;
@@ -132,11 +132,11 @@ impl RvXlen for Rv64 {
     const FMV_D: bool = true;
 
     fn load_word(rs1: ValueId, rd: Gpr, offset: Lo12) -> riscv::Ld {
-        riscv::Ld { rs1, rd, offset }
+        riscv::Ld { rs1, rd, offset, ..Default::default() }
     }
 
     fn store_word(data: ValueId, rs1: ValueId, offset: Lo12) -> riscv::Sd {
-        riscv::Sd { data, rs1, offset }
+        riscv::Sd { data, rs1, offset, ..Default::default() }
     }
 
     fn li_value(k: i64) -> i64 {
@@ -149,7 +149,7 @@ impl RvXlen for Rv64 {
     type MvToGp = riscv::FmvXD;
 
     fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> riscv::Addiw {
-        riscv::Addiw { rs1, rd, imm }
+        riscv::Addiw { rs1, rd, imm, ..Default::default() }
     }
 
     fn mv_to_fp(rs1: ValueId, rd: Fpr) -> riscv::FmvDX {

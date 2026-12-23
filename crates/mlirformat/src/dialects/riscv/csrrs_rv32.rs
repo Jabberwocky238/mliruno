@@ -4,24 +4,33 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::csr::Csr;
-use super::reg::Gpr;
+use super::reg::{Frm, Gpr};
 use super::zicsr::{Alias, Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// CSRRS：读出旧值并置位 rs1 中为 1 的位
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.csrrs_rv32",
+    format = "$rs1 ` ` `[` `csr` `=` $csr `]` attr-dict `:` type($rs1) `->` type($rd) (`,` type($frm)^)?",
+    traits(CustomMemAccess),
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct CsrrsRv32 {
     /// 源寄存器 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器（读出的旧值）
+    #[dtype]
     pub rd: Gpr,
     /// 控制状态寄存器
     pub csr: Csr,
     /// 隐式写 `frm`（写 `frm` / `fcsr` 时；多一个 `!riscv.frm` 结果，见 `zicsr.rs`）
-    pub frm: bool,
+    #[dtype]
+    pub frm: Option<Frm>,
 }
 
 const FORM: Form = Form {
@@ -46,38 +55,13 @@ const FORM: Form = Form {
 
 impl From<Fields> for CsrrsRv32 {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, csr: f.csr, frm: f.frm }
+        Self { rs1: f.rs1, rd: f.rd, csr: f.csr, frm: f.frm.then_some(Frm), ..Self::default() }
     }
 }
 
 impl CsrrsRv32 {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, csr: self.csr, frm: self.frm, ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for CsrrsRv32 {
-    const NAME: &str = "csrrs_rv32";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CsrrsRv32 {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CsrrsRv32 {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { rs1: self.rs1, rd: self.rd, csr: self.csr, frm: self.frm.is_some(), ..Fields::default() }
     }
 }
 
@@ -131,16 +115,13 @@ mod tests {
         rejects_asm::<CsrrsRv32>(&["rdcycleh"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CsrrsRv32 {}
 /// CSR 读写算易变状态（计数器每次读都不同；其余 CSR 也可能被别处改写）：总读；rs1 不是 `zero`（或带 `frm`）时还置位写
 impl crate::MemAccess for CsrrsRv32 {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
     fn mem_access(&self, ssa: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         let mut out = alloc::vec![crate::Access::read_any(crate::AccessResource::Volatile)];
-        if Gpr::try_from(ssa.value(self.rs1).ty()).ok() != Some(Gpr::ZERO) || self.frm {
+        if Gpr::try_from(ssa.value(self.rs1).ty()).ok() != Some(Gpr::ZERO) || self.frm.is_some() {
             out.push(crate::Access::write_any(crate::AccessResource::Volatile));
         }
         Some(out)

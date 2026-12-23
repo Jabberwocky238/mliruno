@@ -4,19 +4,27 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::sysreg::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// MRS
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.mrs",
+    format = "($flags^)? ` ` `[` `sysreg` `=` $sysreg `]` attr-dict `:` (type($flags)^)? `->` type($rd)",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct Mrs {
     /// 结果寄存器（x，编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 读 `NZCV` 时的条件标志（其他系统寄存器不用）
-    pub flags: ValueId,
+    #[dtype(reg = Nzcv, when = sysreg)]
+    pub flags: Option<ValueId>,
     /// 16 位系统寄存器编号（op0:op1:CRn:CRm:op2）
     pub sysreg: u16,
 }
@@ -25,7 +33,7 @@ const FORM: Form = Form { op: "aarch64.mrs", mnemonic: "mrs", read: true };
 
 impl From<Fields> for Mrs {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, flags: f.flags, sysreg: f.sysreg }
+        Self { rd: f.rd, flags: f.flags, sysreg: f.sysreg, ..Self::default() }
     }
 }
 
@@ -35,28 +43,12 @@ impl Mrs {
     }
 }
 
-impl<'a> Op<'a> for Mrs {
-    const NAME: &str = "mrs";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<Mrs>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Mrs {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Mrs {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for Mrs {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -116,9 +108,6 @@ mod tests {
         rejects_asm::<Mrs>(&["mrs w0, nzcv", "mrs x0, foo", "mrs x0, s4_0_c0_c0_0"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Mrs {}
 impl crate::MemAccess for Mrs {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

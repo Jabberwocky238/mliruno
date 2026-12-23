@@ -21,7 +21,7 @@ use mlirformat::{At, Reg};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::{Ty, struct_fields, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
 use crate::passes::conversions::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};
@@ -101,10 +101,8 @@ impl<'a> Rule<'a> for Return {
                 if xs.len() != regs.len() {
                     return false;
                 }
-                let f = e.rw.ssa().op(op).parent_op();
-                let attrs = f.and_then(|f| e.rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).and_then(|f| f.res_attrs);
-                let k = ext_attrs(attrs.as_ref(), 1)[0];
-                xs[0] = ext32(&mut e, xs[0], &cs, k);
+                let ext = NarrowExt::of_return(e.rw.ssa(), op);
+                xs[0] = ext32(&mut e, xs[0], &cs, ext);
                 for (x, r) in xs.into_iter().zip(&regs) {
                     implicit.push(copy_to(&mut e, x, r));
                 }
@@ -117,28 +115,17 @@ impl<'a> Rule<'a> for Return {
     }
 }
 
-/// 第 `i` 个参数（或结果）的属性字典里有 `name`
-fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
-    let Some(Attribute::Array(dicts)) = attrs else { return false };
-    matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
-}
-
-/// 各参数的（`llvm.zeroext`，`llvm.signext`）
-fn ext_attrs(attrs: Option<&Attribute<'_>>, n: usize) -> Vec<(bool, bool)> {
-    (0..n).map(|i| (has_attr(attrs, i, "llvm.zeroext"), has_attr(attrs, i, "llvm.signext"))).collect()
-}
-
-/// 带 `llvm.zeroext` / `llvm.signext` 的窄整数（类 `cs`）扩展到 32 位
-fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], (zext, sext): (bool, bool)) -> ValueId {
-    match (cs, zext, sext) {
-        ([Class::X(w @ 1..32)], true, _) => e.w32().zext(x, *w),
-        ([Class::X(w @ 2..32)], _, true) => e.sext(x, *w),
+/// 窄整数（类 `cs`）按 `ext` 扩展到 32 位（`i1` 本来就是 0 / 1）
+fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], ext: NarrowExt) -> ValueId {
+    match (cs, ext) {
+        ([Class::X(w @ 2..32)], NarrowExt::Zero) => e.w32().zext(x, *w),
+        ([Class::X(w @ 1..32)], NarrowExt::Sign) => e.sext(x, *w),
         _ => x,
     }
 }
 
 /// 实参 `xs`（类 `classes`）按属性 `ext` 扩展到 32 位
-fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], ext: &[(bool, bool)]) {
+fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], ext: &[NarrowExt]) {
     for ((x, cs), &k) in xs.iter_mut().zip(classes).zip(ext) {
         x[0] = ext32(e, x[0], cs, k);
     }
@@ -146,7 +133,7 @@ fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec
 
 /// 按 SysV 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`call`，
 /// 返回值（类 `rets`）拷回虚拟寄存器。`fixed`：变参调用的固定参数个数。实参类型不认识时为 `None`（什么也没生成）
-pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], ext: &[(bool, bool)], fixed: Option<usize>, rets: &[Class]) -> Option<Vec<ValueId>> {
+pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: Option<usize>, rets: &[Class]) -> Option<Vec<ValueId>> {
     let ret_regs = ret_regs(rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
@@ -234,8 +221,8 @@ struct CallShape {
     groups: Vec<Vec<Class>>,
     /// 结果是结构体（只被 `extractvalue` 用）
     is_struct: bool,
-    /// 各实参的（`llvm.zeroext`，`llvm.signext`）
-    ext: Vec<(bool, bool)>,
+    /// 各实参由调用方做的扩展
+    ext: Vec<NarrowExt>,
 }
 
 impl CallShape {
@@ -271,7 +258,7 @@ impl CallShape {
                 (Err(f), rest.to_vec())
             }
         };
-        let ext = ext_attrs(arg_attrs, args.len());
+        let ext = NarrowExt::all(arg_attrs, args.len());
         Some(Self { target, args, fixed, groups, is_struct, ext })
     }
 
@@ -539,7 +526,12 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     let sp = *sp.get_or_insert_with(|| { let h_ty = b.ssa.interners().legacy_ty(&mlircontext::Type::from(phys(RSP))); b.ssa.block_mut(entry).add_arg(h_ty, None) });
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
-                        Class::X(1 | 8) => b.value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
+                        // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
+                        Class::X(1) => {
+                            let x = b.value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos());
+                            b.value(&x86::AndRi { src1: x, imm: 1, dst: XV, ..Default::default() }, pos())
+                        }
+                        Class::X(8) => b.value(&x86::MovzxRm { base, index, addr, msize: 1, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
                         Class::X(16) => b.value(&x86::MovzxRm { base, index, addr, msize: 2, width: x86::OpWidth::W32, dst: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
                         Class::X(32) => b.value(&x86::MovRm { base, addr, rd: Gpr { size: Size::D, num: None }, ..Default::default() }, pos()),
                         Class::X(_) => b.value(&x86::MovRm { base, addr, rd: XV, ..Default::default() }, pos()),

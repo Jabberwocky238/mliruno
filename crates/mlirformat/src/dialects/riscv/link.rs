@@ -25,14 +25,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Part, Type, ValueId};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, IrRef, asm_gpr, enc_i, gpr_of, imm_i, ir_parse, ir_print_lo, name, phys, rd_of, rs1_of};
+use super::common::{asm_gpr, enc_i, gpr_of, imm_i, name, phys, rd_of, rs1_of};
 use super::fixups::{CALL, JAL, RVC_JUMP, check_offset, dec_j, enc_j};
 use super::reg::{AnyReg, Gpr};
 use super::rvc::{self, L_J, Ops, Rvc};
 use super::symbol::{Lo12, PcRel, Symbol};
-use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +65,8 @@ pub(super) struct Fields {
     pub(super) target: PcRel,
     /// `jalr` / `jr` 的偏移
     pub(super) offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果
+    pub(super) pair: Option<ValueId>,
     /// 隐式读
     pub(super) implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器）
@@ -127,112 +129,8 @@ impl Form {
         if self.links() { phys(f.rd, self.op).map(|n| n as u8) } else { Ok(0) }
     }
 
-    const fn has_base(&self) -> bool {
-        matches!(self.kind, Kind::Jalr | Kind::Jr)
-    }
-
     const fn links(&self) -> bool {
         !matches!(self.kind, Kind::Jr | Kind::Tail)
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState::default();
-        if self.has_base() {
-            s = s.operand(f.rs1).operands(f.offset.pair());
-        }
-        s = s.operands(f.implicit_uses.iter().copied());
-        if self.links() {
-            s = s.result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        }
-        s = s.results_ty((f.implicit_defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)));
-        let attrs = if self.has_base() {
-            f.offset.attrs("offset")
-        } else {
-            f.target.attrs()
-        };
-        s.with_attrs(itn, attrs)
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let mut f = Fields::default();
-        let (uses, defs) = (usize::from(self.has_base()) * 2, usize::from(self.links()));
-        if op.group_sizes(Part::Operands).len() != uses + 1 || op.group_sizes(Part::Results).len() != defs + 1 {
-            return Err(());
-        }
-        f.implicit_uses = op.operand_group(uses).to_vec();
-        f.implicit_defs = op.result_types()[op.group_range(Part::Results, defs)].iter().map(|&t| phys_reg(itn.legacy_type(t))).collect::<Result<_, _>>()?;
-        if self.has_base() {
-            let (&[rs1], pair) = (op.operand_group(0), op.operand_group(1)) else { return Err(()) };
-            if pair.len() > 1 {
-                return Err(());
-            }
-            f.rs1 = rs1;
-            f.offset = Lo12::from_op(op, itn, "offset", pair.first().copied())?;
-        } else {
-            f.target = PcRel::from_attrs(op, itn)?;
-            if self.pseudo() && !matches!(f.target, PcRel::Symbol(_)) {
-                return Err(());
-            }
-        }
-        if self.links() {
-            let r = op.group_range(Part::Results, 0);
-            if r.len() != 1 {
-                return Err(());
-            }
-            f.rd = Gpr::try_from(itn.legacy_type(op.result_types()[r.start]))?;
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, symbol, pcrel, implicit, attrs, results } = ir_parse(ssa, p, usize::from(self.has_base()), &["offset"])?;
-        let mut f = Fields { implicit_uses: implicit, ..Fields::default() };
-        if self.has_base() {
-            f.rs1 = operands[0];
-            let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
-                return p.err("应为 12 位有符号的 `offset`、一个符号或 `pcrel_lo(..)`");
-            };
-            f.offset = offset;
-        } else {
-            if pcrel.is_some() {
-                return p.err(format!("{} 没有 pcrel_lo", self.op));
-            }
-            f.target = match (symbol, attrs[0]) {
-                (Some(s), None) => PcRel::Symbol(s),
-                (None, Some(v)) if matches!(self.kind, Kind::Jal | Kind::CJal) => PcRel::Offset(v),
-                _ => return p.err(if self.pseudo() { "应为一个符号" } else { "应为 `offset` 或一个符号" }),
-            };
-        }
-        let itn = ssa.interners();
-        let mut rest = results.as_slice();
-        if self.links() {
-            let Some((Ok(rd), tail)) = rest.split_first().map(|(&t, tail)| (Gpr::try_from(itn.legacy_type(t)), tail)) else { return p.err("结果必须是 !riscv.x") };
-            f.rd = rd;
-            rest = tail;
-        }
-        let Ok(defs) = rest.iter().map(|&t| phys_reg(itn.legacy_type(t))).collect::<Result<Vec<_>, _>>() else {
-            return p.err("隐式写的结果须为物理寄存器");
-        };
-        f.implicit_defs = defs;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut results: Vec<Type<'_>> = if self.links() { alloc::vec![f.rd.into()] } else { Vec::new() };
-        results.extend(f.implicit_defs.iter().map(|&r| Type::from(r)));
-        let uses = &f.implicit_uses;
-        if self.has_base() {
-            let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().collect();
-            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), uses, &attrs, &results)
-        } else {
-            match &f.target {
-                PcRel::Symbol(s) => ir_print_lo(ssa, p, &[], IrRef::Symbol(s), uses, &[], &results),
-                PcRel::Offset(o) => ir_print_lo(ssa, p, &[], IrRef::None, uses, &[("offset", *o)], &results),
-            }
-        }
     }
 
     /// 汇编里下一个操作数是偏移（数或 `%lo`）而不是寄存器
@@ -245,7 +143,7 @@ impl Form {
     }
 
     /// 读 `rs` 或 `imm(rs)`
-    fn asm_base(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<(Gpr, Lo12), ParseError> {
+    fn asm_base(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<(Gpr, (Lo12, Option<ValueId>)), ParseError> {
         if Self::at_offset(p) {
             let off = Lo12::asm_parse(ssa, p)?;
             p.expect("(")?;
@@ -253,7 +151,7 @@ impl Form {
             p.expect(")")?;
             Ok((rs, off))
         } else {
-            Ok((asm_gpr(p)?, Lo12::Imm(0)))
+            Ok((asm_gpr(p)?, (Lo12::Imm(0), None)))
         }
     }
 
@@ -293,14 +191,14 @@ impl Form {
             }
             (Kind::Jalr, "jalr") => {
                 let (first, off) = Self::asm_base(ssa, p)?;
-                let (rd, base) = if matches!(off, Lo12::Imm(0)) && p.eat(",") { (first, Self::asm_base(ssa, p)?) } else { (Gpr::RA, (first, off)) };
+                let (rd, base) = if matches!(off.0, Lo12::Imm(0)) && p.eat(",") { (first, Self::asm_base(ssa, p)?) } else { (Gpr::RA, (first, off)) };
                 if rd == Gpr::ZERO {
                     return p.err("jalr zero 是 jr");
                 }
                 f.rd = rd;
                 Some(base)
             }
-            (Kind::Jr, "ret") => Some((Gpr::RA, Lo12::Imm(0))),
+            (Kind::Jr, "ret") => Some((Gpr::RA, (Lo12::Imm(0), None))),
             (Kind::Jr, "jr") => Some(Self::asm_base(ssa, p)?),
             (Kind::Jr, "jalr") => {
                 if asm_gpr(p)? != Gpr::ZERO {
@@ -314,7 +212,7 @@ impl Form {
         p.end_line()?;
         if let Some((rs, off)) = base {
             f.rs1 = p.read_reg(ssa, rs.unit(), rs.into());
-            f.offset = off;
+            (f.offset, f.pair) = off;
         }
         if self.links() {
             p.def_reg(f.rd.def_unit());
@@ -331,7 +229,7 @@ impl Form {
             let rs = name(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
             Ok(match &f.offset {
                 Lo12::Imm(0) => String::from(rs),
-                o => format!("{}({rs})", o.asm(ssa, pr)?),
+                o => format!("{}({rs})", o.asm(ssa, pr, f.pair)?),
             })
         };
         Ok(match self.kind {
@@ -343,6 +241,14 @@ impl Form {
             Kind::Jr if gpr_of(ssa, f.rs1, self.op)? == Gpr::RA && f.offset == Lo12::Imm(0) => String::from("ret"),
             Kind::Jr => format!("jr {}", base(f)?),
         })
+    }
+
+    /// `call` / `tail` 的目标：须是有名字的符号
+    fn symbol<'f>(&self, f: &'f Fields) -> Result<&'f Symbol, PrintError> {
+        match &f.target {
+            PcRel::Symbol(s) if !s.name.is_empty() => Ok(s),
+            _ => Err(PrintError::new(format!("{}: 目标应为符号", self.op))),
+        }
     }
 
     fn jal_target(&self, f: &Fields) -> Result<String, PrintError> {
@@ -418,13 +324,13 @@ impl Form {
                 if f.rd != Gpr::RA {
                     return Err(PrintError::new(format!("{}: 链接寄存器只能是 ra", self.op)));
                 }
-                let PcRel::Symbol(s) = &f.target else { return Err(PrintError::new(format!("{}: 目标应为符号", self.op))) };
+                let s = self.symbol(f)?;
                 out.u32_le(AUIPC_RA);
                 out.u32_le(JALR_RA);
                 out.fixup(0, CALL, Target::Symbol(s.name.clone()), s.addend);
             }
             Kind::Tail => {
-                let PcRel::Symbol(s) = &f.target else { return Err(PrintError::new(format!("{}: 目标应为符号", self.op))) };
+                let s = self.symbol(f)?;
                 out.u32_le(AUIPC_T1);
                 out.u32_le(JR_T1);
                 out.fixup(0, CALL, Target::Symbol(s.name.clone()), s.addend);
@@ -468,19 +374,9 @@ impl Form {
                 let rs = phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
                 let imm = f.offset.field(self.op)?;
                 out.u32_le(bits | enc_i(imm) | rs << 15 | rd << 7);
-                f.offset.fixup(ssa, out, false)?;
+                f.offset.fixup(ssa, out, false, f.pair)?;
             }
         }
         Ok(())
     }
-}
-
-/// 隐式写的类型：须为物理寄存器
-fn phys_reg(t: &Type<'_>) -> Result<AnyReg, ()> {
-    let r = AnyReg::try_from(t)?;
-    let num = match r {
-        AnyReg::X(g) => g.num,
-        AnyReg::F(f) => f.num,
-    };
-    num.map(|_| r).ok_or(())
 }

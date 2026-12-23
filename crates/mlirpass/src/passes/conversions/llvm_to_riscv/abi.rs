@@ -196,7 +196,7 @@ fn scratch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>) -> ValueId {
 /// RV32：`f64` 的位搬进一对整数寄存器（低半，高半）：经栈上的临时槽
 pub(in crate::passes::conversions) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, ValueId) {
     let a = scratch(e);
-    e.op(&riscv::Fsd { data: v, rs1: a, offset: Lo12::Imm(0) });
+    e.op(&riscv::Fsd { data: v, rs1: a, offset: Lo12::Imm(0), ..Default::default() });
     let lo = e.v(&riscv::Lw { rs1: a, offset: Lo12::Imm(0), ..Default::default() });
     let hi = e.v(&riscv::Lw { rs1: a, offset: Lo12::Imm(4), ..Default::default() });
     (lo, hi)
@@ -205,7 +205,7 @@ pub(in crate::passes::conversions) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_
 /// RV32：一对整数寄存器（低半，高半）的位拼成 `f64`：经栈上的临时槽
 pub(in crate::passes::conversions) fn pair_to_f64<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, lo: ValueId, hi: ValueId) -> ValueId {
     let a = scratch(e);
-    e.op(&riscv::Sw { data: lo, rs1: a, offset: Lo12::Imm(0) });
-    e.op(&riscv::Sw { data: hi, rs1: a, offset: Lo12::Imm(4) });
+    e.op(&riscv::Sw { data: lo, rs1: a, offset: Lo12::Imm(0), ..Default::default() });
+    e.op(&riscv::Sw { data: hi, rs1: a, offset: Lo12::Imm(4), ..Default::default() });
     e.v(&riscv::Fld { rs1: a, offset: Lo12::Imm(0), ..Default::default() })
 }

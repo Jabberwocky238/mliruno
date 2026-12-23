@@ -4,7 +4,7 @@
 //! - 并行：[`PassManager::nest`] 让内层管线跑在某类子 op 上；这些子 op 各自借出（`SsaCfg::lend`）成独立的 IR，
 //!   交给执行器并行处理，完成后归还（`unlend`），id 不变。被嵌套的 op 必须与外界隔离（没有 operand / result /
 //!   successor，内部不引用外部的值），同 MLIR 的 `IsolatedFromAbove`。
-//! - 执行器：入口传任意 `functable::Executor`（moremath 的 `ThreadSingle` / `ThreadMulti`），库内经 `mlirformat::Exec` 以 dyn 形式传递。
+//! - 执行器：入口传任意 `functable::Executor`（如它的 `SingleThreadExecutor` / `MultiThreadExecutor`），库内经 `mlirformat::Exec` 以 dyn 形式传递。
 
 // 选指令、寄存器分配、调度的公共部分按三个架构的需要写，少编几个架构时有些就没人用；三个都开时照常检查
 #![cfg_attr(not(all(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(dead_code, unused_imports, unused_mut, unused_variables))]
@@ -47,8 +47,8 @@ const _: () = {
     sync::<mlirformat::Dialects>();
 };
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
 #[cfg(test)]
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

@@ -4,56 +4,39 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::cform::{Fields, Form};
 use super::reg::{AnyReg, Gpr};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.JALR：间接调用，`jalr ra, 0(rs1)`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_jalr",
+    format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)"
+)]
+#[derive(PartialEq)]
 pub struct CJalr {
     /// 被调用的地址所在的寄存器（结果是 ra）
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
+    /// 结果：返回地址，固定是 ra
+    #[dtype]
+    pub rd: Gpr,
 }
 
 const FORM: Form = Form { op: "riscv.c_jalr", rvc: Rvc::Jalr };
 
 impl From<Fields> for CJalr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default() }
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: Gpr::RA, ..Self::default() }
     }
 }
 
 impl CJalr {
     fn fields(&self) -> Fields {
-        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(Gpr::RA)), imm: 0 }
-    }
-}
-
-impl<'a> Op<'a> for CJalr {
-    const NAME: &str = "c_jalr";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CJalr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CJalr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(self.rd)), imm: 0 }
     }
 }
 
@@ -96,7 +79,3 @@ mod tests {
         check_c::<CJalr>(&[("c.jalr a1", &[0x82, 0x95])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CJalr {}
-impl crate::MemAccess for CJalr {}

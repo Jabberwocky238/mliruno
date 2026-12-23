@@ -2,7 +2,7 @@
 //! - 每个有函数体的 `func.func` 是一个任务（SPEC 8.1 按函数切），用 `print_mc` 编码；执行器并行跑，结果按函数顺序
 //!   放进 `.text`（[`ObjectBuilder::build`] 放进内存，流式写出时直接写进文件）。函数成为函数符号；只有声明的成为
 //!   未定义符号；`sym_visibility = "private"` 的是局部符号。指向符号的 fixup 成为重定位。
-//! - 定义全局数据的 op（行为 [`GlobalData`](crate::GlobalData)，查构建器保存的 [`DataTable`]）进 `.data` / `.rodata` / `.bss`
+//! - 定义全局数据的 op（行为 [`GlobalData`](crate::GlobalData)，查构建器保存的 [`DataTable`]）进 `.data` / `.rodata` / `.data.rel.ro` / `.bss`
 //!   或指定的节，成为对象符号；数据里的地址成为 `abs64` / `abs32` 重定位。
 //! - 其他 op 报错。
 
@@ -32,12 +32,14 @@ pub struct ObjectBuilder {
     /// 每个函数、每个全局量各自成节（`.text.<名字>`、`.rodata.<名字>` ……，同 `-ffunction-sections -fdata-sections`），
     /// 链接时 `--gc-sections` 才能按符号删掉没用到的
     own_sections: bool,
+    /// 位置无关：带重定位的只读数据放 `.data.rel.ro`（见 [`ObjectBuilder::position_independent`]）
+    pic: bool,
 }
 
 impl Default for ObjectBuilder {
     /// 登记了上游方言全部实现
     fn default() -> Self {
-        Self { data: DataTable::upstream(), own_sections: false }
+        Self { data: DataTable::upstream(), own_sections: false, pic: false }
     }
 }
 
@@ -69,6 +71,14 @@ impl ObjectBuilder {
     /// 每个函数、每个全局量各自成节（见字段说明）；缺省不分
     pub fn function_sections(mut self, on: bool) -> Self {
         self.own_sections = on;
+        self
+    }
+
+    /// 目标文件要链接成位置无关的（PIE、共享库）：只读数据里有地址的（虚表、指针表）放 `.data.rel.ro`，没有地址的仍在
+    /// `.rodata`（同 LLVM 的 `getKindForGlobal`：重定位模式不是 static 时）。地址要装载时才填，放在 `.rodata` 里链接器会报
+    /// `recompile with -fPIC` 或留下 TEXTREL。缺省关：静态链接、裸机的链接脚本往往只认 `.rodata`
+    pub fn position_independent(mut self, on: bool) -> Self {
+        self.pic = on;
         self
     }
 
@@ -157,7 +167,7 @@ impl ObjectBuilder {
                     funcs.push(f);
                 }
             } else if let Some(g) = self.data.global(ssa, op, layout) {
-                global(g?, obj, layout, self.own_sections);
+                global(g?, obj, layout, self.own_sections, self.pic);
             } else if let Some(a) = ssa.op(op).get::<AliasOp>() {
                 aliases.push((String::from(a.name()), alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{}：初值不是一个符号的地址", a.name())))?, Binding::of(a.linkage())));
             } else {
@@ -293,7 +303,7 @@ fn landing_pad(o: &OpRef<&SsaCfg<'_>>) -> Option<(String, bool)> {
     }
     #[cfg(feature = "dialect-riscv")]
     if let Some(p) = o.get::<riscv::LandingPad>() {
-        return Some((p.personality, p.catch_all));
+        return Some((p.personality.name, p.catch_all));
     }
     None
 }
@@ -375,7 +385,7 @@ fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mu
     Ok((!e.cfi.is_empty()).then(|| Frame { symbol, size: e.bytes.len() as u64, rows: e.cfi, lsda: e.lsda }))
 }
 
-fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
+fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool, pic: bool) {
     let (kind, default_name) = match (&g.init, g.read_only) {
         (Init::External, _) => {
             let id = obj.symbol(&g.name);
@@ -386,6 +396,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
         }
         (Init::Zero(_), _) if g.thread_local => (SectionKind::Tbss, ".tbss"),
         (Init::Bytes { .. }, _) if g.thread_local => (SectionKind::Tdata, ".tdata"),
+        (Init::Bytes { relocs, .. }, true) if pic && !relocs.is_empty() => (SectionKind::RelRo, ".data.rel.ro"),
         (_, true) => (SectionKind::ReadOnly, ".rodata"),
         (Init::Zero(_), false) => (SectionKind::Bss, ".bss"),
         (Init::Bytes { .. }, false) => (SectionKind::Data, ".data"),
@@ -408,7 +419,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
         Init::Bytes { bytes, relocs } => {
             // 只读常量数组按缓存行对齐，64–512 字节的对齐到不小于它的 2 的幂（这样
             // 一定不跨 4K 页；xxh3 的 192 字节 secret 跨页时每个 stripe 有一次跨页读，慢 1.9 倍），更大的只到 64
-            let align = if kind == SectionKind::ReadOnly && bytes.len() >= 64 {
+            let align = if matches!(kind, SectionKind::ReadOnly | SectionKind::RelRo) && bytes.len() >= 64 {
                 let n = bytes.len() as u64;
                 g.align.max(if n <= 512 { n.next_power_of_two() } else { 64 })
             } else {

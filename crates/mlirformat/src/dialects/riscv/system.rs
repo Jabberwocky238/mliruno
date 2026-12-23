@@ -14,11 +14,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, NamedAttr};
-
-use super::common::{IrParts, ir_parse, ir_print};
 use super::rvc::{self, Ops, Rvc};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -79,43 +76,6 @@ impl Form {
 
     fn cands(&self) -> Vec<(Rvc, Ops)> {
         self.rvc.iter().map(|&r| (r, Ops::default())).collect()
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let attrs = if self.fence { alloc::vec![NamedAttr::int("pred", f.pred.into()), NamedAttr::int("succ", f.succ.into())] } else { Vec::new() };
-        OperationState::default().with_attrs(itn, attrs)
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.operands().is_empty() || !op.results().is_empty() {
-            return Err(());
-        }
-        if !self.fence {
-            return Ok(Fields::default());
-        }
-        let get = |k| u8::try_from(op.int_attr(itn, k).ok_or(())?).ok().filter(|v| *v < 16).ok_or(());
-        Ok(Fields { pred: get("pred")?, succ: get("succ")? })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let names: &[&str] = if self.fence { &["pred", "succ"] } else { &[] };
-        let IrParts { attrs, results, .. } = ir_parse(ssa, p, 0, names)?;
-        if !results.is_empty() {
-            return p.err("没有结果");
-        }
-        if !self.fence {
-            return Ok(Fields::default());
-        }
-        let get = |v: Option<i64>| v.and_then(|v| u8::try_from(v).ok()).filter(|v| *v < 16);
-        match (get(attrs[0]), get(attrs[1])) {
-            (Some(pred), Some(succ)) => Ok(Fields { pred, succ }),
-            _ => p.err("应为 `pred`、`succ`（0..16）"),
-        }
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = if self.fence { alloc::vec![("pred", f.pred.into()), ("succ", f.succ.into())] } else { Vec::new() };
-        ir_print(ssa, p, &[], None, &attrs, &[])
     }
 
     pub(super) fn asm_parse(&self, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {

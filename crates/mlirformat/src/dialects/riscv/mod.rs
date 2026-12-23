@@ -720,7 +720,7 @@ pub use or::Or;
 pub use orc_b::OrcB;
 pub use ori::Ori;
 pub use psabi::{FloatAbi, RiscvPsabi};
-pub use reg::{AnyReg, Fpr, Frm, Gpr};
+pub use reg::{AnyReg, Fpr, Frm, Gpr, Ra};
 pub use orn::Orn;
 pub use rev8::Rev8;
 pub use rev8_rv32::Rev8Rv32;

@@ -13,12 +13,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{asm_gpr, asm_int, gpr_of, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
 use super::rvc::{self, Ops, Rvc};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -32,14 +32,6 @@ pub(super) struct Form {
     pub(super) rv32: bool,
     /// 压缩形式（`slli` → `c.slli`，`srli` / `srai` → `c.srli` / `c.srai`；移位量不为 0）
     pub(super) rvc: &'static [Rvc],
-}
-
-/// 各成员共有的字段
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Fields {
-    pub(super) rs1: ValueId,
-    pub(super) rd: Gpr,
-    pub(super) shamt: u8,
 }
 
 impl Form {
@@ -64,38 +56,7 @@ impl Form {
         self.rvc.iter().map(|&r| (r, Ops { rd, rs1, rs2: 0, imm: i64::from(shamt) })).collect()
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        let attrs = alloc::vec![NamedAttr::int("shamt", f.shamt.into())];
-        s.with_attrs(itn, attrs)
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rs1] = op.operands() else { return Err(()) };
-        let shamt = u8::try_from(op.int_attr(itn, "shamt").ok_or(())?).ok().filter(|s| *s < self.limit()).ok_or(())?;
-        Ok(Fields { rs1, rd: gpr_result(op.result_types(), itn)?, shamt })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results, .. } = ir_parse(ssa, p, 1, &["shamt"])?;
-        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
-            return p.err("结果必须是 !riscv.x");
-        };
-        let Some(shamt) = attrs[0].and_then(|s| u8::try_from(s).ok()).filter(|s| *s < self.limit()) else {
-            return p.err("应为移位量 `shamt`（小于位宽）");
-        };
-        Ok(Fields { rs1: operands[0], rd, shamt })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = core::iter::once(("shamt", f.shamt.into())).collect();
-        ir_print(ssa, p, &[f.rs1], None, &attrs, &[Type::from(f.rd)])
-    }
-
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
         let m = p.word()?;
         if m != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
@@ -111,15 +72,15 @@ impl Form {
         p.end_line()?;
         let v = p.read_reg(ssa, rs1.unit(), rs1.into());
         p.def_reg(rd.def_unit());
-        Ok(Fields { rs1: v, rd, shamt })
+        Ok((v, rd, shamt))
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
-        let rs1 = gpr_of(ssa, f.rs1, self.op)?;
-        Ok(format!("{} {}, {}, {}", self.mnemonic, name(f.rd, self.op)?, name(rs1, self.op)?, f.shamt))
+    pub(super) fn asm_print(&self, rs1: ValueId, rd: Gpr, shamt: u32, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+        let rs1 = gpr_of(ssa, rs1, self.op)?;
+        Ok(format!("{} {}, {}, {shamt}", self.mnemonic, name(rd, self.op)?, name(rs1, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & self.mask() != self.bits() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
@@ -128,17 +89,17 @@ impl Form {
         let (rd, rs1, shamt) = (rd_of(w), rs1_of(w), ((w >> 20) & u32::from(self.limit() - 1)) as u8);
         let v = p.read_reg(ssa, rs1.unit(), rs1.into());
         p.def_reg(rd.def_unit());
-        Ok(Fields { rs1: v, rd, shamt })
+        Ok((v, rd, shamt))
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        if f.shamt >= self.limit() {
-            return Err(PrintError::new(format!("{}: 移位量 {} 超出位宽", self.op, f.shamt)));
+    pub(super) fn mc_print(&self, rs1: ValueId, rd: Gpr, shamt: u32, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        if shamt >= u32::from(self.limit()) {
+            return Err(PrintError::new(format!("{}: 移位量 {shamt} 超出位宽", self.op)));
         }
-        let (rd, rs1) = (phys(f.rd, self.op)?, phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?);
-        match rvc::choose(out, &self.cands(rd as u8, rs1 as u8, f.shamt)) {
+        let (rd, rs1) = (phys(rd, self.op)?, phys(gpr_of(ssa, rs1, self.op)?, self.op)?);
+        match rvc::choose(out, &self.cands(rd as u8, rs1 as u8, shamt as u8)) {
             Some(h) => out.u16_le(h),
-            None => out.u32_le(self.bits() | u32::from(f.shamt) << 20 | rs1 << 15 | rd << 7),
+            None => out.u32_le(self.bits() | shamt << 20 | rs1 << 15 | rd << 7),
         }
         Ok(())
     }

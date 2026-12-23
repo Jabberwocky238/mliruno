@@ -20,16 +20,15 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Interners, Operation, OperationState, Part, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, BlockId, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
 use super::reg::Gpr;
 use super::rvc::{self, L_B, L_J};
-use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{Constraint, VerifyMsg, AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +92,24 @@ fn valid_cond(c: i64) -> Option<u8> {
     u8::try_from(c).ok().filter(|c| *c < 8 && CONDS[usize::from(*c)].is_some())
 }
 
+/// `bcond` 的条件：funct3 里不保留的那几个
+pub(super) struct BranchCond;
+
+impl Constraint<(&u8,)> for BranchCond {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+        if valid_cond((*cond).into()).is_some() { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
+    }
+}
+
+/// `c_bcond` 的条件：只有 eq / ne
+pub(super) struct ZeroCond;
+
+impl Constraint<(&u8,)> for ZeroCond {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+        if *cond < 2 { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
+    }
+}
+
 impl Form {
     /// （掩码，固定位）
     const fn mask_bits(&self) -> (u32, u32) {
@@ -112,139 +129,6 @@ impl Form {
 
     const fn conditional(&self) -> bool {
         matches!(self.kind, Kind::Bcond | Kind::CBcond)
-    }
-
-    /// 源寄存器个数
-    const fn srcs(&self) -> usize {
-        match self.kind {
-            Kind::Bcond => 2,
-            Kind::CBcond => 1,
-            _ => 0,
-        }
-    }
-
-    /// 条件是否有效
-    fn cond_ok(&self, c: i64) -> Option<u8> {
-        if self.kind == Kind::CBcond { u8::try_from(c).ok().filter(|c| *c < 2) } else { valid_cond(c) }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState::default();
-        if self.conditional() {
-            s = s.with_attrs(itn, vec![NamedAttr::int("cond", f.cond.into())]).operand(f.rs1);
-        }
-        if self.srcs() == 2 {
-            s = s.operand(f.rs2);
-        }
-        s = s.operands(f.dest_args.iter().copied()).successor(f.dest);
-        if self.conditional() {
-            s = s.operands(f.fall_args.iter().copied()).successor(f.fall);
-        }
-        s
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.results().is_empty() {
-            return Err(());
-        }
-        let n = if self.conditional() { 2 } else { 1 };
-        let src = self.srcs();
-        if op.group_sizes(Part::Operands).len() != src + n || op.successors().len() != n {
-            return Err(());
-        }
-        let mut f = Fields::default();
-        if self.conditional() {
-            let &[rs1] = op.operand_group(0) else { return Err(()) };
-            f.rs1 = rs1;
-            if src == 2 {
-                let &[rs2] = op.operand_group(1) else { return Err(()) };
-                f.rs2 = rs2;
-            }
-            f.cond = self.cond_ok(op.int_attr(itn, "cond").ok_or(())?).ok_or(())?;
-        }
-        f.dest = op.successors()[0];
-        f.dest_args = op.operand_group(src).to_vec();
-        if self.conditional() {
-            f.fall = op.successors()[1];
-            f.fall_args = op.operand_group(src + 1).to_vec();
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let mut f = Fields::default();
-        let mut values = Vec::new();
-        if self.conditional() {
-            f.rs1 = p.value(ssa)?;
-            values.push(f.rs1);
-            if self.srcs() == 2 {
-                p.expect(",")?;
-                f.rs2 = p.value(ssa)?;
-                values.push(f.rs2);
-            }
-            p.expect("[")?;
-            if !p.eat_kw("cond") {
-                return p.err("应为属性 `cond`");
-            }
-            p.expect("=")?;
-            let c = p.number::<i64>()?;
-            let Some(c) = self.cond_ok(c) else { return p.err("条件无效") };
-            f.cond = c;
-            p.expect("]")?;
-        }
-        let n = if self.conditional() { 2 } else { 1 };
-        for i in 0..n {
-            if i > 0 {
-                p.expect(",")?;
-            }
-            let (b, args) = p.successor_args(ssa)?;
-            values.extend_from_slice(&args);
-            if i == 0 {
-                (f.dest, f.dest_args) = (b, args);
-            } else {
-                (f.fall, f.fall_args) = (b, args);
-            }
-        }
-        p.expect(":")?;
-        for (i, &v) in values.iter().enumerate() {
-            if i > 0 {
-                p.expect(",")?;
-            }
-            let t = p.ty()?;
-            p.typed(ssa, v, t);
-        }
-        p.expect("->")?;
-        p.expect("(")?;
-        p.expect(")")?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = String::new();
-        let mut values = Vec::new();
-        if self.srcs() == 2 {
-            out.push_str(&format!(" {}, {} [cond = {}]", p.value(f.rs1), p.value(f.rs2), f.cond));
-            values.extend([f.rs1, f.rs2]);
-        } else if self.conditional() {
-            out.push_str(&format!(" {} [cond = {}]", p.value(f.rs1), f.cond));
-            values.push(f.rs1);
-        }
-        let mut succ = vec![(f.dest, &f.dest_args)];
-        if self.conditional() {
-            succ.push((f.fall, &f.fall_args));
-        }
-        for (i, (b, args)) in succ.into_iter().enumerate() {
-            out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&p.successor_args(b, args));
-            values.extend_from_slice(args);
-        }
-        out.push_str(" :");
-        for (i, v) in values.iter().enumerate() {
-            out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&format!("{}", ssa.value(*v).ty()));
-        }
-        out.push_str(" -> ()");
-        out
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
