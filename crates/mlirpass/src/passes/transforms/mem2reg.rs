@@ -281,18 +281,20 @@ impl Mem2Reg {
         true
     }
 
-    /// 地址别名 `v` 的使用者都可删（别名的别名递归），收进 `out`（使用者在前）；有别的用法为 `None`
+    /// 地址别名 `v` 的使用者都可删（别名的别名也算），收进 `out`（使用者在前）；有别的用法为 `None`
     fn forwards(&self, ssa: &SsaCfg<'_>, v: ValueId, out: &mut Vec<OpId>) -> Option<()> {
-        for u in ssa.value(v).uses() {
-            match self.promote.access(ssa, u.op, v)? {
-                Access::Discard => out.push(u.op),
-                Access::Forward(r) => {
-                    self.forwards(ssa, r, out)?;
-                    out.push(u.op);
-                }
+        // 别名可以一个接一个很长：先按定义在前收，末尾倒过来
+        let from = out.len();
+        let mut todo: Vec<(OpId, ValueId)> = ssa.value(v).uses().iter().map(|u| (u.op, v)).collect();
+        while let Some((op, v)) = todo.pop() {
+            match self.promote.access(ssa, op, v)? {
+                Access::Discard => {}
+                Access::Forward(r) => todo.extend(ssa.value(r).uses().iter().map(|u| (u.op, r))),
                 Access::Load(_) | Access::Store(_) | Access::Read => return None,
             }
+            out.push(op);
         }
+        out[from..].reverse();
         Some(())
     }
 
@@ -702,6 +704,23 @@ mod tests {
 }
 ";
         assert_eq!(run(src), want);
+    }
+
+    /// 槽的地址经两万个下标为 0 的 `getelementptr` 一个接一个地传：都没有别的用处，在小栈的线程上也全删掉，槽照样提升
+    #[test]
+    #[cfg_attr(miri, ignore = "两万个 op，Miri 太慢")]
+    fn long_alias_chain_on_a_small_stack() {
+        let body: alloc::string::String = (1..=20_000).map(|i| alloc::format!("  %p{i} = llvm.getelementptr %p{}[0] : (!llvm.ptr) -> !llvm.ptr, i8\n", i - 1)).collect();
+        let src = alloc::format!("llvm.func @f(%x: i64, %n: i64) -> i64 {{\n  %p0 = llvm.alloca %n x i64 : (i64) -> !llvm.ptr\n  llvm.store %x, %p0 : i64, !llvm.ptr\n{body}  %y = llvm.load %p0 : !llvm.ptr -> i64\n  llvm.return %y : i64\n}}\n").replace("%n x", "%c1 x").replace("-> i64 {\n", "-> i64 {\n  %c1 = llvm.mlir.constant(1 : i64) : i64\n");
+        let mut ds = Dialects::new();
+        ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &functable::SingleThreadExecutor).unwrap();
+        std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
+        let out = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        assert!(!out.contains("getelementptr") && !out.contains("alloca") && out.contains("llvm.return %arg0"), "{}", &out[..out.len().min(400)]);
     }
 
     /// 没写过就读：读到初值 `ub.poison`（建在入口块开头）
