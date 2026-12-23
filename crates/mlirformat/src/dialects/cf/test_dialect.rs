@@ -193,3 +193,25 @@ fn successor_operands_and_attrs() {
 "#,
     );
 }
+
+/// 字段读取与 `from_op` 在两个任意个的分组上：自带的分组并成一组后按分段属性重新分，读到的不变；没有分段属性、
+/// 剩下的 3 个值又不能平分给两组时读不到，不会读到别的字段的值
+#[test]
+fn field_readers_follow_the_segments() {
+    let (ctx, d) = (Context::new(), dialects());
+    let src = "module {\n  func.func @f(%arg0: i1, %arg1: i32, %arg2: i64) {\n    cf.cond_br %arg0, ^bb1(%arg1, %arg2 : i32, i64), ^bb2(%arg2 : i64)\n  ^bb1(%0: i32, %1: i64):\n    return\n  ^bb2(%2: i64):\n    return\n  }\n}\n";
+    let mut ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let module = ssa.block(ssa.top()).ops().next().expect("module");
+    let br = ssa.op(module).preorder().find(|&o| ssa.op(o).name() == "cf.cond_br").expect("cf.cond_br");
+    let v = ssa.op(br).operands().to_vec();
+    let read = |ssa: &crate::SsaCfg<'_>| (cf::CondBr::condition_of(ssa, br), cf::CondBr::true_dest_operands_of(ssa, br).map(<[_]>::to_vec), cf::CondBr::false_dest_operands_of(ssa, br).map(<[_]>::to_vec));
+    let expected = (Some(v[0]), Some(v[1..3].to_vec()), Some(v[3..].to_vec()));
+    assert_eq!(read(&ssa), expected);
+    ssa.op_mut(br).edit_attrs(|o, _| o.set_group_sizes(mlircontext::Part::Operands, [4]));
+    assert_eq!(read(&ssa), expected);
+    let whole: cf::CondBr = ssa.op(br).get().expect("cf.cond_br");
+    assert_eq!((Some(whole.condition), Some(whole.true_dest_operands), Some(whole.false_dest_operands)), expected);
+    ssa.op_mut(br).edit_attrs(|o, _| o.props_mut().fill(None));
+    assert_eq!(read(&ssa), (None, None, None));
+    assert!(ssa.op(br).get::<cf::CondBr>().is_none());
+}

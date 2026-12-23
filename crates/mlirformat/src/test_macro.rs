@@ -305,3 +305,45 @@ fn affine_set_matches_parse() {
     let a = Attribute::from(&s);
     assert_eq!(AffineSet::try_from(&a), Ok(s));
 }
+
+/// 把 `op` 的 operand 分组并成一组：字段读取与 `from_op` 只能按槽位表和分段属性重新分
+fn ungroup_operands(ir: &mut crate::SsaCfg<'_>, op: mlircontext::OpId) {
+    ir.op_mut(op).edit_attrs(|o, _| {
+        let n = u32::try_from(o.operands().len()).expect("operand 个数");
+        o.set_group_sizes(mlircontext::Part::Operands, [n]);
+    });
+}
+
+/// `<字段>_of`：恰一个、可缺、任意个、开关、原样存的属性，各读到这个字段，与转出整个结构体一致；分组并掉后照样读对
+#[test]
+fn field_readers_read_the_field() {
+    let (d, ctx) = (dialects(), Context::new());
+    let src = "%0 = t.arg : !aarch64.x<0>\n%1 = t.arg : !aarch64.nzcv\n%2 = t.fsel %0 dyn implicit(%1) : !aarch64.x<0>, !aarch64.nzcv -> !aarch64.x<2>\n%3 = t.fsel %0 : !aarch64.x<0> -> !aarch64.x<2>\n%4 = t.arg : i32\n%5 = t.addi %4, %4 overflow<nsw> : i32\nt.ret %2, %3 : !aarch64.x<2>, !aarch64.x<2>\n";
+    let mut ir = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let ops: Vec<_> = ir.block(ir.top()).ops().collect();
+    let v: Vec<ValueId> = ops[..6].iter().map(|&o| ir.op(o).result(0)).collect();
+    for grouped in [true, false] {
+        assert_eq!((Fsel::rn_of(&ir, ops[2]), Fsel::flags_of(&ir, ops[2]), Fsel::dynamic_of(&ir, ops[2])), (Some(v[0]), Some(Some(v[1])), Some(true)), "grouped: {grouped}");
+        assert_eq!((Fsel::rn_of(&ir, ops[3]), Fsel::flags_of(&ir, ops[3]), Fsel::dynamic_of(&ir, ops[3])), (Some(v[0]), Some(None), Some(false)), "grouped: {grouped}");
+        let whole: Fsel = ir.op(ops[2]).get().expect("t.fsel");
+        assert_eq!((whole.rn, whole.flags, whole.dynamic), (v[0], Some(v[1]), true), "grouped: {grouped}");
+        ungroup_operands(&mut ir, ops[2]);
+        ungroup_operands(&mut ir, ops[3]);
+    }
+    assert_eq!((AddI::lhs_of(&ir, ops[5]), AddI::rhs_of(&ir, ops[5])), (Some(v[4]), Some(v[4])));
+    assert_eq!(AddI::overflow_flags_of(&ir, ops[5]).map(|a| format!("{a}")).as_deref(), Some("#t.overflow<nsw>"));
+    assert_eq!(Ret::operands_of(&ir, ops[6]), Some(&v[2..4]));
+}
+
+/// 反例：op 不是这一种时什么都读不到，哪怕个数正好
+#[test]
+fn field_readers_refuse_another_op() {
+    let (d, ctx) = (dialects(), Context::new());
+    let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.cmpi slt, %0, %0 : i32\nt.ret %0 : i32\n", &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let ops: Vec<_> = ir.block(ir.top()).ops().collect();
+    assert_eq!((AddI::lhs_of(&ir, ops[1]), AddI::rhs_of(&ir, ops[1])), (None, None));
+    assert_eq!(AddI::overflow_flags_of(&ir, ops[1]), None);
+    assert_eq!((Fsel::flags_of(&ir, ops[1]), Fsel::dynamic_of(&ir, ops[1])), (None, None));
+    assert_eq!(Ret::operands_of(&ir, ops[1]), None);
+    assert_eq!(Neg::x_of(&ir, ops[2]), None);
+}
