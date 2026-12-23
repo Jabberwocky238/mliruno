@@ -279,6 +279,19 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             conflicts.iter().map(|&b| (b, self.ctx.bundles[b].allocation.as_reg().unwrap())).collect();
         evict.sort_unstable_by_key(|e| e.0);
         evict.dedup_by_key(|e| e.0);
+        // 让出的寄存器上还有不参与换位的段挡着，就一定换不成：先看清再动手。占着提示寄存器的常是活得很长的值（上下文指针），
+        // 每次都整段摘下、放不下再整段插回，长直线代码里是平方级的
+        let freed = alloc.as_reg().unwrap();
+        let stays = |b: LiveBundleIndex| b != bundle && evict.binary_search_by_key(&b, |e| e.0).is_err();
+        let hopeless = evict.iter().any(|&(b, _)| self.blocked(b, freed, stays));
+        #[cfg(test)]
+        {
+            self.ctx.swaps.0 += usize::from(hopeless);
+        }
+        // 测试里照旧整套试一遍，末尾断言确实换不成
+        if hopeless && !cfg!(test) {
+            return alloc;
+        }
         let mut tmp = LiveBundleVec::new();
         self.unassign_bundle(bundle);
         for &(b, _) in &evict {
@@ -287,7 +300,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let ok = matches!(self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(hint.index()), None, &mut tmp), AllocRegResult::Allocated(_));
         let mut placed = 0;
         if ok {
-            let freed = alloc.as_reg().unwrap();
             // 只去本段让出的寄存器：纯交换，寄存器的占用不变，不挤占后面的段（允许去别的空闲寄存器时，第二十六轮 regex
             // search 的字节串基址 %9 因此找不到寄存器、又溢出到栈上，栈读 36.4 → 47.8M）
             let cands: SmallVec<[PReg; 1]> = smallvec![freed];
@@ -326,7 +338,24 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             return alloc;
         }
         trace!(" -> took hint {:?} by evicting {:?}", hint, conflicts);
+        debug_assert!(!hopeless, "预判放不下，却换成了");
+        #[cfg(test)]
+        {
+            self.ctx.swaps.1 += 1;
+        }
         Allocation::reg(hint)
+    }
+
+    /// 寄存器 `reg` 上有固定占用、或有 `stays` 认定的段与 `bundle` 相交（碰到第一处就返回）
+    fn blocked(&self, bundle: LiveBundleIndex, reg: PReg, stays: impl Fn(LiveBundleIndex) -> bool) -> bool {
+        self.env.units(reg).into_iter().any(|unit| {
+            let taken = &self.ctx.pregs[unit.index()].allocations.btree;
+            self.ctx.bundles[bundle].ranges.iter().any(|entry| {
+                // 键按“相交即相等”比较，取到的就是与这一段相交的全部占用
+                let key = LiveRangeKey::from_range(&entry.range);
+                taken.range(key..=key).any(|(_, lr)| !lr.is_valid() || stays(self.ctx.ranges[*lr].bundle))
+            })
+        })
     }
 
     pub fn maximum_spill_weight_in_bundle_set(&self, bundles: &[LiveBundleIndex]) -> u32 {
