@@ -17,7 +17,9 @@
 
 
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type};
+use core::hash::{BuildHasher, BuildHasherDefault};
+
+use mlircontext::{Attribute, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Type};
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::cse::eliminate;
@@ -235,16 +237,16 @@ impl Worklist {
     }
 }
 
-/// 本轮登记的常量：按所在入口块分桶（值、类型、常量 op，保持登记次序），另记全部已登记的常量 op
+/// 本轮登记的常量：按所在入口块与值、类型的散列分桶（只按块分时，常量上万就是平方级地逐个比），另记全部已登记的常量 op
 #[derive(Default)]
 struct Known<'a> {
-    by_block: IdMap<BlockId, Vec<(Attribute<'a>, Type<'a>, OpId)>>,
+    by_value: IdMap<(BlockId, u64), Vec<(Attribute<'a>, Type<'a>, OpId)>>,
     ops: IdSet<OpId>,
 }
 
 impl Known<'_> {
     fn clear(&mut self) {
-        self.by_block.clear();
+        self.by_value.clear();
         self.ops.clear();
     }
 }
@@ -381,15 +383,14 @@ impl<'a> Driver<'_, 'a> {
             return true;
         };
         // 先借用常量值与已登记的比；重复的直接合并，只有新常量才复制一份登记（之后要改 IR，不能再借）
-        let found = {
+        let (key, found) = {
             let Some(a) = self.pass.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
                 return true;
             };
             let ty = ssa.value(ssa.op(o).result(0)).ty();
-            match self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)) {
-                Some(c) => Ok(c.2),
-                None => Err((a.into_owned(), ty.clone())),
-            }
+            let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&*a, ty)));
+            let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)).map(|c| c.2);
+            (key, found.ok_or_else(|| (a.into_owned(), ty.clone())))
         };
         let (a, ty) = match found {
             Ok(keep) => {
@@ -417,7 +418,7 @@ impl<'a> Driver<'_, 'a> {
             self.touched = true;
         }
         self.known.ops.insert(o);
-        self.known.by_block.entry(block).or_default().push((a, ty, o));
+        self.known.by_value.entry(key).or_default().push((a, ty, o));
         true
     }
 
