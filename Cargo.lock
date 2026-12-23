@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "mlirpass"
-version = "0.20.24"
+version = "0.20.25"
 dependencies = [
  "functable",
  "libm",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "mlirtarget"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "functable",
  "mlircontext",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "mliruno"
-version = "0.3.24"
+version = "0.3.25"
 dependencies = [
  "clap",
  "functable",

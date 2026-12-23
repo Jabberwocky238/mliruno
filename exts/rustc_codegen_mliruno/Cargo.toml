@@ -19,7 +19,7 @@ name = "queue"
 
 [dependencies]
 # 后端是 dylib，分配器跟 rustc 走：不要根包缺省开的 mimalloc
-mliruno = { version = "=0.3.24", default-features = false, features = ["dialect-x86", "dialect-aarch64", "dialect-riscv"] }
+mliruno = { version = "=0.3.25", default-features = false, features = ["dialect-x86", "dialect-aarch64", "dialect-riscv"] }
 functable = { version = "=0.3.2", features = ["std"] }
 
 [workspace]
