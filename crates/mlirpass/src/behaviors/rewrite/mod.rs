@@ -44,6 +44,8 @@ mod test_cf;
 #[cfg(test)]
 mod test_complex;
 #[cfg(test)]
+mod test_dom;
+#[cfg(test)]
 mod test_scf;
 #[cfg(test)]
 mod test_tensor;
@@ -123,16 +125,12 @@ pub(crate) struct Trace {
     pub(crate) replaced: Vec<(ValueId, ValueId)>,
 }
 
-/// 某个 region 的支配关系（块按 region 里的次序编号，只看从入口走得到的块）：先序区间 `[pre, post)`，a 支配 b ⇔
-/// `pre[a] <= pre[b] < post[a]`；不可达的块 `pre` 为 `usize::MAX`。`reach` 是从入口走得到的块数。
+/// 某个 region 的支配关系（块按 region 里的次序编号，只看从入口走得到的块）。
 /// `version` 记下算的时候 IR 的控制流版本，复用前比一下（见 [`DomMemo::get`]）
 #[derive(Debug, Clone)]
 pub(crate) struct DomFacts {
     pub(crate) region: RegionId,
     pub(crate) index: mlircontext::IdMap<BlockId, usize>,
-    pub(crate) pre: Vec<usize>,
-    pub(crate) post: Vec<usize>,
-    pub(crate) reach: usize,
     blocks: Vec<BlockId>,
     /// 算的时候 IR 的控制流版本（[`SsaCfg::cfg_version`]）：版本没变就照样对
     version: u64,
@@ -142,8 +140,8 @@ pub(crate) struct DomFacts {
     succ_idx: Vec<usize>,
     pred_off: Vec<usize>,
     pred_idx: Vec<usize>,
-    /// 求先序区间用的栈（重算时复用）
-    stack: Vec<(usize, bool)>,
+    /// 排前驱时各块的写入位置（重算时复用）
+    fill: Vec<usize>,
     /// 支配树（重算时原地 `rebuild`，缓冲区复用）
     dom: Option<moremath::DomTree>,
     /// 按序号：是循环头（见 [`Self::loop_header`]）
@@ -162,16 +160,13 @@ impl DomFacts {
         Self {
             region: r,
             index: mlircontext::IdMap::default(),
-            pre: Vec::new(),
-            post: Vec::new(),
-            reach: 0,
             blocks: Vec::new(),
             version: u64::MAX,
             succ_off: Vec::new(),
             succ_idx: Vec::new(),
             pred_off: Vec::new(),
             pred_idx: Vec::new(),
-            stack: Vec::new(),
+            fill: Vec::new(),
             dom: None,
             loop_heads: Vec::new(),
             #[cfg(debug_assertions)]
@@ -184,7 +179,7 @@ impl DomFacts {
     /// 在自己的缓冲区上重算 region `r` 的支配关系（各 `Vec` 清空保容量，不整个丢掉重建）：块按 region 里的次序编号，
     /// 后继取各块终结符的后继。region 没有块时为假（此时内容作废，版本记成永不命中）
     fn rebuild(&mut self, ssa: &SsaCfg<'_>, r: RegionId) -> bool {
-        let Self { region, index, pre, post, reach, blocks, version, succ_off, succ_idx, pred_off, pred_idx, stack, dom, loop_heads, .. } = self;
+        let Self { region, index, blocks, version, succ_off, succ_idx, pred_off, pred_idx, fill, dom, loop_heads, .. } = self;
         *region = r;
         *version = u64::MAX;
         blocks.clear();
@@ -220,33 +215,10 @@ impl DomFacts {
             succ_off.push(succ_idx.len());
         }
         let g = Flat { off: succ_off, idx: succ_idx };
-        let dom: &moremath::DomTree = match dom {
-            Some(d) => {
-                d.rebuild(&g, 0);
-                d
-            }
-            None => dom.insert(moremath::DomTree::new(&g, 0)),
-        };
-        pre.clear();
-        pre.resize(n, usize::MAX);
-        post.clear();
-        post.resize(n, 0);
-        let mut t = 0;
-        stack.clear();
-        stack.push((0usize, false));
-        while let Some((v, done)) = stack.pop() {
-            if done {
-                post[v] = t;
-                continue;
-            }
-            pre[v] = t;
-            t += 1;
-            stack.push((v, true));
-            for &c in dom.children(v).iter().rev() {
-                stack.push((c, false));
-            }
+        match dom {
+            Some(d) => d.rebuild(&g, 0),
+            None => *dom = Some(moremath::DomTree::new(&g, 0)),
         }
-        *reach = t;
         // 前驱：按目标计数再按前驱序号依次放（同原来逐个 push 的次序）
         pred_off.clear();
         pred_off.resize(n + 1, 0);
@@ -258,13 +230,12 @@ impl DomFacts {
         }
         pred_idx.clear();
         pred_idx.resize(succ_idx.len(), 0);
-        stack.clear();
-        // 借栈当各目标的写入位置
-        stack.extend(pred_off[..n].iter().map(|&o| (o, false)));
+        fill.clear();
+        fill.extend_from_slice(&pred_off[..n]);
         for v in 0..n {
             for &x in &succ_idx[succ_off[v]..succ_off[v + 1]] {
-                pred_idx[stack[x].0] = v;
-                stack[x].0 += 1;
+                pred_idx[fill[x]] = v;
+                fill[x] += 1;
             }
         }
         loop_heads.clear();
@@ -301,14 +272,13 @@ impl DomFacts {
             return !preds.is_empty();
         }
         // 不经过 b 从入口走得到的块 = 可达块去掉 b 的支配子树（b 不可达时就是全部可达块）
-        let b_reach = self.pre[bi] != usize::MAX;
-        let size = self.reach - if b_reach { self.post[bi] - self.pre[bi] } else { 0 };
-        if size > Self::LOOP_WALK {
+        let Some(dom) = &self.dom else { return false };
+        if dom.reverse_postorder().len() - dom.subtree_len(bi) > Self::LOOP_WALK {
             return true;
         }
         let in_walk = |p: &BlockId| {
             let Some(&pi) = self.index.get(p) else { return false };
-            self.pre[pi] != usize::MAX && !(b_reach && self.pre[bi] <= self.pre[pi] && self.pre[pi] < self.post[bi])
+            dom.reachable(pi) && !dom.dominates(bi, pi)
         };
         preds.iter().any(|p| !in_walk(p))
     }
@@ -355,7 +325,7 @@ impl DomFacts {
     /// `a` 支配 `b`（两块都从入口走得到）；不在这个 region 的块为假
     pub(crate) fn dominates(&self, a: BlockId, b: BlockId) -> bool {
         let (Some(&x), Some(&y)) = (self.index.get(&a), self.index.get(&b)) else { return false };
-        self.pre[x] != usize::MAX && self.pre[y] != usize::MAX && self.pre[x] <= self.pre[y] && self.pre[y] < self.post[x]
+        self.dom.as_ref().is_some_and(|d| d.dominates(x, y))
     }
 }
 

@@ -117,29 +117,13 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             }
         }
         let dom = DomTree::new(&succs[..], 0);
-        // 支配树先序区间：a 支配 b ⇔ pre[a] <= pre[b] < post[a]
         let n = blocks.len();
-        let (mut pre, mut post) = (vec![usize::MAX; n], vec![0; n]);
-        let mut t = 0;
-        let mut stack = vec![(0usize, false)];
-        while let Some((v, done)) = stack.pop() {
-            if done {
-                post[v] = t;
-                continue;
-            }
-            pre[v] = t;
-            t += 1;
-            stack.push((v, true));
-            for &c in dom.children(v).iter().rev() {
-                stack.push((c, false));
-            }
-        }
         let tidx = self.bidx.clone();
-        let tree = Tree { blocks: &blocks, idx: &tidx, pre, post };
+        let tree = Tree { blocks: &blocks, idx: &tidx, dom: &dom };
 
         // 1. 分支条件传播
         for b in 0..n {
-            if tree.pre[b] == usize::MAX || preds[b].len() != 1 || b == 0 {
+            if !dom.reachable(b) || preds[b].len() != 1 || b == 0 {
                 continue;
             }
             self.propagate(ssa, &tree, preds[b][0], b);
@@ -863,13 +847,12 @@ impl PhiMemo {
     }
 }
 
-/// 支配树（先序区间）
+/// 支配树，连同块与序号的对应
 struct Tree<'b> {
     blocks: &'b [BlockId],
     /// 块 → 序号（[`Func::bidx`]）
     idx: &'b mlircontext::IdMap<BlockId, usize>,
-    pre: Vec<usize>,
-    post: Vec<usize>,
+    dom: &'b DomTree,
 }
 
 impl Tree<'_> {
@@ -878,7 +861,7 @@ impl Tree<'_> {
     }
 
     fn dominates(&self, a: usize, b: usize) -> bool {
-        self.pre[a] != usize::MAX && self.pre[b] != usize::MAX && self.pre[a] <= self.pre[b] && self.pre[b] < self.post[a]
+        self.dom.dominates(a, b)
     }
 }
 
@@ -970,6 +953,37 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(GlobalValueNumbering::<crate::alias::P64>::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 从入口走不到的块：谁也不支配它，条件的值不往里传；它自己的分支也不往下传。走得到的块照常传
+    #[test]
+    fn unreachable_blocks_get_no_conditions() {
+        let src = "llvm.func @g(i1)
+llvm.func @f(%c: i1) {
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.call @g(%c) : (i1) -> ()
+  llvm.br ^bb2
+^bb2:
+  llvm.return
+^bb3:
+  llvm.call @g(%c) : (i1) -> ()
+  llvm.cond_br %c, ^bb4, ^bb2
+^bb4:
+  llvm.call @g(%c) : (i1) -> ()
+  llvm.br ^bb2
+}
+";
+        // 只跑 GVN：InstCombine 会把走不到的块整个删掉
+        let mut ds = Dialects::new();
+        ds.add(builtin::BuiltinDialect::all());
+        ds.add(llvm::LlvmDialect::all());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<crate::alias::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
     }
 
     /// 存下沉：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
