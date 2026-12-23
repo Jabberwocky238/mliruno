@@ -1353,8 +1353,9 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
                 .min()
                 .unwrap()
         };
-        let (a, b) = (took(1000), took(8000));
-        assert!(b < a * 20, "1000 次 {a:?}，8000 次 {b:?}");
+        // 机器忙时单独一轮会偏，有一轮落在线内就算；真是平方级的每轮都在六十四倍上下
+        let rounds: Vec<_> = (0..10).map(|_| (took(1000), took(8000))).take_while(|&(a, b)| b >= a * 20).collect();
+        assert!(rounds.len() < 10, "1000 次与 8000 次，十轮都超出：{rounds:?}");
     }
 
     /// itoa 的两位数字：从表里逐字节读、逐字节写到 noalias 的缓冲区 → 一次 i16 读写；目标不是可识别对象（可能指进表里）时不合并

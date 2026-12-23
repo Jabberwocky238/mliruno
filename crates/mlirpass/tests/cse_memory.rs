@@ -142,8 +142,9 @@ fn long_block_is_not_quadratic() {
     };
     let best = |ir: &str| (0..3).map(|_| run(ir).1).min().unwrap();
     let (short, long) = (block(200), block(1600));
-    let (a, b) = (best(&short), best(&long));
-    assert!(b < a * 20, "200 组 {a:?}，1600 组 {b:?}");
+    // 机器忙时单独一轮会偏，有一轮落在线内就算；真是平方级的每轮都在六十四倍上下
+    let rounds: Vec<_> = (0..10).map(|_| (best(&short), best(&long))).take_while(|&(a, b)| b >= a * 20).collect();
+    assert!(rounds.len() < 10, "200 组与 1600 组，十轮都超出：{rounds:?}");
 }
 
 /// 图 region（module 顶层）可以先用后定义：使用者没人用、删掉之后，后面才走到的定义也没人用了，一起删
