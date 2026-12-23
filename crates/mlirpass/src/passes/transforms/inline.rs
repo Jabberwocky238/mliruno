@@ -694,7 +694,7 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
                 work.push(dest);
                 continue;
             }
-            n += switch_cost(sw.case_destinations.len());
+            n += switch_cost(ssa.op(t).successors().len().saturating_sub(1));
         } else if let Some(cond) = llvm::CondBrOp::condition_of(ssa, t) {
             if let Some(taken) = cond_of(cond) {
                 let dest = if taken { llvm::CondBrOp::true_dest_of(ssa, t) } else { llvm::CondBrOp::false_dest_of(ssa, t) };
