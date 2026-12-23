@@ -20,6 +20,7 @@ mod exec;
 mod fixup;
 mod flow;
 mod function;
+mod generated;
 mod ir;
 mod mem_access;
 mod location;
@@ -55,6 +56,8 @@ pub use mlirformat_macros as mlir;
 // 不直接写 `::mlircontext` / `::mliruno`（用户 12-16）。只列宏实际用到的
 #[doc(hidden)]
 pub use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Signature, Slot, SlotArity, Str, Traits, Ty, Type, ValueId};
+#[doc(hidden)]
+pub use generated::{attr_slot, group_slot};
 pub use prop::{Cases, OverflowFlags, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, PairOff, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};

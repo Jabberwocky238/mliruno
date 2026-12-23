@@ -1024,12 +1024,12 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
         .iter()
         .filter(|f| !matches!(f.role, Role::TypeVar))
         .map(|f| {
-            let part = match &f.role {
-                Role::Operand { .. } => quote!(::core::option::Option::Some(#root::Part::Operands)),
-                Role::Result { .. } => quote!(::core::option::Option::Some(#root::Part::Results)),
-                Role::Successor => quote!(::core::option::Option::Some(#root::Part::Successors)),
-                Role::Region => quote!(::core::option::Option::Some(#root::Part::Regions)),
-                _ => quote!(::core::option::Option::None),
+            let group = match &f.role {
+                Role::Operand { .. } => Some(quote!(Operands)),
+                Role::Result { .. } => Some(quote!(Results)),
+                Role::Successor => Some(quote!(Successors)),
+                Role::Region => Some(quote!(Regions)),
+                _ => None,
             };
             let rust = last_segment(arity_of(&f.ty).1).unwrap_or_default();
             // 属性槽：`Option<..>` 与单元属性（`bool`）可缺，其余恰一个；分组槽按字段本身的个数
@@ -1045,9 +1045,20 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
                 Role::Prop { dialect, default, int, dense, symbol, .. } => (dialect, default, int, dense, *symbol),
                 _ => (&none, &none, &none, &none, false),
             };
+            let name = &f.name;
+            // 绝大多数字段只有名字、个数、类型：写成一行调用，不展开成十几行的字面量
+            if !symbol && [dialect, default, int, dense].iter().all(|x| x.is_none()) {
+                return match group {
+                    Some(part) => quote!(#root::group_slot(#root::Part::#part, #name, #arity, #rust)),
+                    None => quote!(#root::attr_slot(#name, #arity, #rust)),
+                };
+            }
+            let part = match group {
+                Some(part) => quote!(::core::option::Option::Some(#root::Part::#part)),
+                None => quote!(::core::option::Option::None),
+            };
             let body = opt(&default_body(dialect, default));
             let (dialect, default, int, dense) = (opt(dialect), opt(default), opt(int), opt(dense));
-            let name = &f.name;
             quote! {
                 #root::Slot {
                     part: #part,
