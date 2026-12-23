@@ -57,7 +57,7 @@ pub use mlirformat_macros as mlir;
 #[doc(hidden)]
 pub use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Signature, Slot, SlotArity, Str, Traits, Ty, Type, ValueId};
 #[doc(hidden)]
-pub use generated::{attr_slot, group_slot};
+pub use generated::{attr_slot, field_groups, group_slot};
 pub use prop::{Cases, OverflowFlags, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, PairOff, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
