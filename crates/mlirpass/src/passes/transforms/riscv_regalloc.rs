@@ -142,7 +142,7 @@ const OP_BYTES: i64 = 8;
 const BRANCH_RANGE: i64 = 4096;
 
 /// 条件跳转的目标可能超出 ±4 KiB 时改成反着跳过一块、那块里 `j` 到目标（±1 MiB）：块的位置按每条 op
-/// [`OP_BYTES`] 估上界，改一条就重新估，直到都放得下
+/// [`OP_BYTES`] 估上界，把超出的都改掉再重新估，直到都放得下（改了只会让别的更远，所以改哪些与次序无关）
 fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpId) {
     for f in regalloc::funcs(ssa, op) {
         let region = ssa.op(f).region(0);
@@ -154,19 +154,28 @@ fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpI
                 start.insert(b, at);
                 at += OP_BYTES * ssa.block(b).ops().count() as i64;
             }
-            let far = blocks.iter().enumerate().find_map(|(i, &b)| {
-                let t = ssa.block(b).ops().last()?;
-                let bc = ssa.op(t).get::<riscv::Bcond>()?;
-                let here = start[&b] + OP_BYTES * (ssa.block(b).ops().count() as i64 - 1);
-                ((start[&bc.dest] - here).abs() >= BRANCH_RANGE - OP_BYTES).then_some((i, t, bc))
-            });
-            let Some((i, t, bc)) = far else { break };
-            let hop = ssa.region_mut(region).insert_block(i + 1);
-            let mut cx = Cx::new(ssa, dialects);
-            cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new(), ..Default::default() });
-            let flipped = riscv::Bcond { cond: bc.cond ^ 1, dest: bc.fall, dest_args: bc.fall_args.clone(), fall: hop, fall_args: Vec::new(), ..bc };
-            // 同一个 op 换属性与后继，不会失败
-            let _ = ssa.op_mut(t).update(&flipped);
+            let far: Vec<(usize, OpId, riscv::Bcond)> = blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &b)| {
+                    let t = ssa.block(b).last_op()?;
+                    let bc = ssa.op(t).get::<riscv::Bcond>()?;
+                    let here = start[&b] + OP_BYTES * (ssa.block(b).ops().count() as i64 - 1);
+                    ((start[&bc.dest] - here).abs() >= BRANCH_RANGE - OP_BYTES).then_some((i, t, bc))
+                })
+                .collect();
+            if far.is_empty() {
+                break;
+            }
+            // 从后往前插块，前面的下标不变
+            for (i, t, bc) in far.into_iter().rev() {
+                let hop = ssa.region_mut(region).insert_block(i + 1);
+                let mut cx = Cx::new(ssa, dialects);
+                cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new(), ..Default::default() });
+                let flipped = riscv::Bcond { cond: bc.cond ^ 1, dest: bc.fall, dest_args: bc.fall_args.clone(), fall: hop, fall_args: Vec::new(), ..bc };
+                // 同一个 op 换属性与后继，不会失败
+                let _ = ssa.op_mut(t).update(&flipped);
+            }
         }
     }
 }
