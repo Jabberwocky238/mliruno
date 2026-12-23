@@ -26,7 +26,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
 use crate::passes::conversions::{Build, LlvmTy};
-use crate::alias::{uses_of, LlvmLayout, UseKind, P64, PtrWidth};
+use crate::alias::{ordered, plain_store_of, uses_of, LlvmLayout, UseKind, P64, PtrWidth};
 use crate::{Pass, PassCx, PassError};
 
 /// 一个分区最多这么多字节（再大的 `alloca` 不拆：按字节记覆盖情况）
@@ -127,21 +127,17 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
     let mut cache = VectorUses::default();
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
-        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
-        let Type::Integer { width, .. } = *ssa.interners().legacy_type(l.res) else { continue };
-        if width % 8 != 0 || width < 64 || l.volatile_ || l.ordering.is_some() {
+        let r = ssa.op(lo).result(0);
+        let Type::Integer { width, .. } = *ssa.value(r).ty() else { continue };
+        if width % 8 != 0 || width < 64 || ordered(ssa, lo) != Some(false) {
             continue;
         }
-        let r = ssa.op(lo).result(0);
         let uses = ssa.value(r).uses();
         if uses.is_empty() {
             continue;
         }
-        let stores: Option<Vec<ValueId>> = uses
-            .iter()
-            .map(|u| ssa.op(u.op).get::<llvm::StoreOp>().filter(|st| st.value == r && st.addr != r && !st.volatile_ && st.ordering.is_none()).map(|st| st.addr))
-            .collect();
-        let Some(dsts) = stores else { continue };
+        let Some(dsts) = uses.iter().map(|u| plain_store_of(ssa, u.op, r)).collect::<Option<Vec<ValueId>>>() else { continue };
+        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
         let size = u64::from(width / 8);
         let Some(vt) = cache.at::<P>(ssa, l.addr, size).or_else(|| dsts.iter().find_map(|&d| cache.at::<P>(ssa, d, size))) else { continue };
         // 这条读、它写去的那几处的访问类型都变成向量：相关槽的缓存作废
@@ -194,19 +190,18 @@ impl VectorUses {
 fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
-        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
-        let Type::Integer { width, .. } = *ssa.interners().legacy_type(l.res) else { continue };
-        if width < min || width % 8 != 0 || l.volatile_ || l.ordering.is_some() {
+        let r = ssa.op(lo).result(0);
+        let Type::Integer { width, .. } = *ssa.value(r).ty() else { continue };
+        if width < min || width % 8 != 0 || ordered(ssa, lo) != Some(false) {
             continue;
         }
-        let r = ssa.op(lo).result(0);
         let [u] = ssa.value(r).uses() else { continue };
         let so = u.op;
-        let Some(st) = ssa.op(so).get::<llvm::StoreOp>() else { continue };
-        if st.value != r || st.addr == r || st.volatile_ || st.ordering.is_some() || ssa.op(so).parent_block() != ssa.op(lo).parent_block() {
+        let (Some(from), Some(to)) = (llvm::LoadOp::addr_of(ssa, lo), plain_store_of(ssa, so, r)) else { continue };
+        if ssa.op(so).parent_block() != ssa.op(lo).parent_block() {
             continue;
         }
-        let (src, dst) = (crate::alias::root_alloca(ssa, l.addr), crate::alias::root_alloca(ssa, st.addr));
+        let (src, dst) = (crate::alias::root_alloca(ssa, from), crate::alias::root_alloca(ssa, to));
         if !src.is_some_and(|a| has_narrower(ssa, a, width)) && !dst.is_some_and(|a| has_narrower(ssa, a, width)) {
             continue;
         }
@@ -217,7 +212,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         }
         // 窄于 128 位：只在这次读写覆盖的那一段里本身有更窄的读写时拆（同 LLVM：读写横跨已有分区的边界才预拆）。槽上别处有
         // 窄读写不算——a87：rem_pio2_large +222、miniz decompress +127，8 字节的整块搬运被切成两个 i32
-        if width < 128 && !narrower_within(ssa, l.addr, width) && !narrower_within(ssa, st.addr, width) {
+        if width < 128 && !narrower_within(ssa, from, width) && !narrower_within(ssa, to, width) {
             continue;
         }
         let both = src.is_some() && dst.is_some();
@@ -238,8 +233,8 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
             let other_slot = name == "llvm.store"
                 && src.is_some()
                 && dst.is_some()
-                && x.get::<llvm::StoreOp>().is_some_and(|w| {
-                    let r = crate::alias::root_alloca(ssa, w.addr);
+                && llvm::StoreOp::addr_of(ssa, o).is_some_and(|w| {
+                    let r = crate::alias::root_alloca(ssa, w);
                     r.is_some() && r != src && r != dst
                 });
             if (name == "llvm.store" && !other_slot) || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
@@ -256,7 +251,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
                     dst_touch = true;
                 }
             }
-            if x.get::<llvm::LoadOp>().is_some_and(|l| in_root(l.addr, dst)) {
+            if llvm::LoadOp::addr_of(ssa, o).is_some_and(|p| in_root(p, dst)) {
                 dst_touch = true;
             }
             at = x.next();
@@ -265,7 +260,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
             continue;
         }
         let late = |v: ValueId| ssa.value(v).defining_op().filter(|&d| ssa.op(d).parent_block() == ssa.op(lo).parent_block() && ssa.op(lo).is_before(d));
-        let addr_def = late(st.addr);
+        let addr_def = late(to);
         // 目的地址在读之后才算、但它是操作数都在读之前就有的 `getelementptr`（b64 decode 的 `gep %arg0[8]`：sret 槽里
         // Err 的位置）：挪到读之前再把复制放在读处
         let movable_gep = addr_def.filter(|&d| ssa.op(d).is::<llvm::GEPOp>() && ssa.op(d).operands().iter().all(|&v| late(v).is_none()));
@@ -283,9 +278,9 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         let mut b = Build::new(ssa, cx.dialects());
         let n = int64(&mut b, i64::from(width / 8), place);
         if both {
-            b.op(&llvm::MemcpyOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
+            b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
         } else {
-            b.op(&llvm::MemmoveOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
+            b.op(&llvm::MemmoveOp { dst: to, src: from, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
         }
         ssa.op_mut(so).erase();
         ssa.op_mut(lo).erase();
@@ -367,8 +362,7 @@ fn low_bit(x: u64) -> u64 {
 
 /// `getelementptr` 带 `inbounds` 与 `nuw`：结果不出所在的分配、只比基址高（下标不是常量也到不了基址之前）
 fn gep_nuw_inbounds(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    let Some(g) = ssa.op(o).get::<llvm::GEPOp>() else { return false };
-    let bits = g.no_wrap_flags.as_ref().and_then(Attribute::as_i64).unwrap_or(0);
+    let bits = llvm::GEPOp::no_wrap_flags_of(ssa, o).and_then(Attribute::as_i64).unwrap_or(0);
     // 位：inbounds_flag = 1、nusw = 2、nuw = 4
     bits & 1 != 0 && bits & 4 != 0
 }
@@ -437,7 +431,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 UseKind::Lifetime => marks.push(o),
                 UseKind::Gep => {
                     // 下标要是常量（偏移算得出）；不是常量时要 `inbounds nuw`，从基址到槽尾整段留在内存
-                    if crate::alias::gep_offset(ssa, &ssa.op(o).get::<llvm::GEPOp>()?, &layout).is_some() {
+                    if crate::alias::gep_offset_of(ssa, o, &layout).is_some() {
                         geps.push(o);
                     } else {
                         if !gep_nuw_inbounds(ssa, o) {
@@ -475,9 +469,8 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     accs.push(Access::Set { op: o, off: at(len)?, len, val });
                 }
                 UseKind::Other if u.ptr == slot => {
-                    let c = ssa.op(o).get::<llvm::CallOp>()?;
-                    let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
-                    if at.is_empty() || !at.iter().all(|&i| crate::alias::arg_has(&c.arg_attrs, i, "llvm.nocapture")) {
+                    let at: Vec<usize> = llvm::CallOp::callee_operands_of(ssa, o)?.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
+                    if at.is_empty() || !at.iter().all(|&i| crate::alias::arg_has(llvm::CallOp::arg_attrs_of(ssa, o), i, "llvm.nocapture")) {
                         return None;
                     }
                     if !accs.iter().any(|a| matches!(a, Access::Call { op } if *op == o)) {
@@ -629,12 +622,11 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
 
     /// 拆 `alloca`；动了 IR 为真
     fn split(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, alloca: OpId) -> bool {
-        let Some(a) = ssa.op(alloca).get::<llvm::AllocaOp>() else { return false };
-        if a.inalloca {
+        if llvm::AllocaOp::inalloca_of(ssa, alloca) != Some(false) {
             return false;
         }
-        let Attribute::Type(elem) = &a.elem_type else { return false };
-        let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::alias::size_align(&LlvmLayout::<P>::new(), elem)) else { return false };
+        let (Some(Attribute::Type(elem)), Some(count)) = (llvm::AllocaOp::elem_type_of(ssa, alloca), llvm::AllocaOp::array_size_of(ssa, alloca)) else { return false };
+        let (Some(n), Some((esize, ealign))) = (ssa.const_int(count), crate::alias::size_align(&LlvmLayout::<P>::new(), elem)) else { return false };
         let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(esize)) else { return false };
         if size == 0 || size > MAX_BYTES {
             return false;
@@ -661,7 +653,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             }
         }
 
-        let orig_align = align_of(&a.alignment).unwrap_or(ealign);
+        let orig_align = llvm::AllocaOp::alignment_of(ssa, alloca).and_then(Attribute::as_i64).map(|x| x as u64).unwrap_or(ealign);
         let ptr_ty = ssa.value(slot).ty_id();
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
@@ -824,7 +816,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             // 原槽留给调用
             return true;
         }
-        let size_def = b.ssa.op(alloca).get::<llvm::AllocaOp>().map(|x| x.array_size);
+        let size_def = llvm::AllocaOp::array_size_of(b.ssa, alloca);
         b.ssa.op_mut(alloca).erase();
         if let Some(c) = size_def.and_then(|v| (!b.ssa.value(v).has_uses()).then(|| b.ssa.value(v).defining_op()).flatten()) {
             b.ssa.op_mut(c).erase();

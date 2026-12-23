@@ -32,7 +32,7 @@ mod machine;
 mod reach;
 mod uses;
 
-pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
+pub(crate) use uses::{libc_args, ordered, plain_store_of, root_alloca, uses_of, PtrUse, UseKind};
 
 pub(crate) use effects::MemEffects;
 pub(crate) use reach::{clobbers, reaching, same_gep, Clobber};
@@ -143,7 +143,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
-                let Some(al) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
+                let Some(elem) = llvm::AllocaOp::elem_type_of(ssa, o) else { continue };
                 let a = ssa.op(o).result(0);
                 if escapes(ssa, a) {
                     escaped.insert(a);
@@ -151,22 +151,22 @@ impl<P: PtrWidth> FuncAlias<P> {
                         passed.insert(a);
                     }
                 }
-                let elem = match &al.elem_type {
+                let elem = match elem {
                     Attribute::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
                     _ => None,
                 };
-                if let (Some(e), Some(n)) = (elem, ssa.const_int(al.array_size).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
+                if let (Some(e), Some(n)) = (elem, llvm::AllocaOp::array_size_of(ssa, o).and_then(|n| ssa.const_int(n)).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
                     deref.push((a, e.saturating_mul(n)));
                 }
             }
         }
         let mut noalias = IdSet::default();
-        if let Some(f) = ssa.op(func).get::<llvm::LLVMFuncOp>() {
+        if let Some(attrs) = llvm::LLVMFuncOp::arg_attrs_of(ssa, func) {
             for (i, &a) in args.iter().enumerate() {
-                if arg_has(&f.arg_attrs, i, "llvm.noalias") && !escapes(ssa, a) {
+                if arg_has(Some(attrs), i, "llvm.noalias") && !escapes(ssa, a) {
                     noalias.insert(a);
                 }
-                if let Some(n) = arg_int(&f.arg_attrs, i, "llvm.dereferenceable") {
+                if let Some(n) = arg_int(Some(attrs), i, "llvm.dereferenceable") {
                     deref.push((a, n));
                 }
             }
@@ -453,9 +453,9 @@ fn only_passed(ssa: &SsaCfg<'_>, a: ValueId, through_args: bool) -> bool {
             if !matches!(u.kind, UseKind::Other) {
                 continue;
             }
-            if let Some(c) = ssa.op(u.op).get::<llvm::CallOp>() {
-                let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
-                if !at.is_empty() && at.iter().all(|&i| arg_has(&c.arg_attrs, i, "llvm.nocapture")) {
+            if let Some(args) = llvm::CallOp::callee_operands_of(ssa, u.op) {
+                let at: Vec<usize> = args.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
+                if !at.is_empty() && at.iter().all(|&i| arg_has(llvm::CallOp::arg_attrs_of(ssa, u.op), i, "llvm.nocapture")) {
                     continue;
                 }
                 return false;
@@ -545,14 +545,14 @@ fn derived_from(ssa: &SsaCfg<'_>, mut v: ValueId, roots: &[ValueId]) -> bool {
 }
 
 /// 第 `i` 个参数有属性 `name`
-pub(crate) fn arg_has(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> bool {
+pub(crate) fn arg_has(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
     let Some(Attribute::Array(all)) = attrs else { return false };
     let Some(Attribute::Dict(d)) = all.get(i) else { return false };
     d.iter().any(|n| &*n.name == name)
 }
 
 /// 第 `i` 个参数的整数属性 `name`
-fn arg_int(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> Option<u64> {
+fn arg_int(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> Option<u64> {
     let Some(Attribute::Array(all)) = attrs else { return None };
     let Some(Attribute::Dict(d)) = all.get(i) else { return None };
     match d.iter().find(|n| &*n.name == name)?.value.as_ref()? {

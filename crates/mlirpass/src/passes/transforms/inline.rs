@@ -797,7 +797,7 @@ impl Inline {
             let Some(new_ops) = self.inline_call(cx, ssa, call, target, &mut st.distinct_next) else { continue };
             st.changed(source);
             // 被调者带 personality（里面有落地块 / resume）、调用者没有：调用者取被调者的（同 LLVM 内联的要求）
-            if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), ssa.op(target).get::<llvm::LLVMFuncOp>().and_then(|x| x.personality)) {
+            if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), llvm::LLVMFuncOp::personality_of(ssa, target).cloned()) {
                 if f.personality.is_none() {
                     f.personality = Some(p);
                     ssa.op_mut(source).update(&f).expect("同名 op 写回");
@@ -844,7 +844,7 @@ impl Inline {
             return false;
         }
         // 展开：两边的 personality 不同不内联（同 LLVM；调用者没有的内联后取被调者的，见 inline_scc）
-        let personality = |f: OpId| ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.personality);
+        let personality = |f: OpId| llvm::LLVMFuncOp::personality_of(ssa, f);
         if let (Some(a), Some(b)) = (personality(source), personality(target)) {
             if a != b {
                 return false;

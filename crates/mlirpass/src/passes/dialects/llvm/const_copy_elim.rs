@@ -96,8 +96,8 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     let mut table: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
     let mut funcs: BTreeSet<String> = BTreeSet::new();
     for &o in all {
-        if let Some(f) = ssa.op(o).get::<llvm::LLVMFuncOp>() {
-            if let Attribute::Str { lit, .. } = &f.sym_name {
+        if let Some(name) = llvm::LLVMFuncOp::sym_name_of(ssa, o) {
+            if let Attribute::Str { lit, .. } = name {
                 funcs.insert(String::from(&**lit));
             }
         } else if let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() {
@@ -112,16 +112,20 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     }
     // 读：地址 = addressof @g + 常量偏移，读一个指针
     for &o in all {
-        let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
-        if ld.volatile_ || !is_llvm_ptr(ssa.interners().legacy_type(ld.res)) || ld.ordering.is_some_and(|x| x != llvm::AtomicOrdering::NotAtomic) {
+        let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { continue };
+        let res = ssa.op(o).result(0);
+        if !is_llvm_ptr(ssa.value(res).ty()) {
             continue;
         }
-        let (base, off) = decompose(ssa, ld.addr);
+        let (base, off) = decompose(ssa, addr);
         let Some(g) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
         let Some(f) = table.get(&g).and_then(|fs| fs.iter().find(|(x, _)| *x == off)).map(|(_, f)| f.clone()) else { continue };
-        let a = llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]), res: ssa.interners().legacy_ty(&ssa.interners().legacy_type(ld.res)), ..Default::default() };
+        if ssa.op(o).get::<llvm::LoadOp>().is_none_or(|l| l.volatile_ || l.ordering.is_some_and(|x| x != llvm::AtomicOrdering::NotAtomic)) {
+            continue;
+        }
+        let a = llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]), res: ssa.value(res).ty_id(), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&a, At::Before(o));
-        ssa.value_mut(ssa.op(o).result(0)).replace_all_uses(new);
+        ssa.value_mut(res).replace_all_uses(new);
         ssa.op_mut(o).erase();
     }
     // 间接调用：第一个被调者操作数是 addressof 一个函数
@@ -129,13 +133,12 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
         if !ssa.op(o).exists() {
             continue;
         }
-        let Some(c) = ssa.op(o).get::<llvm::CallOp>() else { continue };
-        if c.callee.is_some() || c.var_callee_type.is_some() {
+        let Some(&[fp, ..]) = llvm::CallOp::callee_operands_of(ssa, o) else { continue };
+        if llvm::CallOp::callee_of(ssa, o).is_some() || llvm::CallOp::var_callee_type_of(ssa, o).is_some() {
             continue;
         }
-        let Some(&fp) = c.callee_operands.first() else { continue };
         let Some(f) = ssa.value(fp).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)).filter(|f| funcs.contains(f)) else { continue };
-        let mut d = c.clone();
+        let Some(mut d) = ssa.op(o).get::<llvm::CallOp>() else { continue };
         d.callee = Some(Attribute::SymbolRef(alloc::vec![mlircontext::Str::from(f)]));
         d.callee_operands.remove(0);
         let new = Build::new(ssa, cx.dialects()).op(&d, At::Before(o));

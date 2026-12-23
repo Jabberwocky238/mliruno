@@ -73,20 +73,20 @@ fn captured(ssa: &SsaCfg<'_>, v: ValueId, known: &HashMap<String, Vec<bool>>) ->
                 return true;
             }
             let op = ssa.op(u.op);
-            if let Some(l) = op.get::<llvm::LoadOp>() {
-                if l.addr == p {
+            if let Some(addr) = llvm::LoadOp::addr_of(ssa, u.op) {
+                if addr == p {
                     continue;
                 }
                 return true;
             }
-            if let Some(s) = op.get::<llvm::StoreOp>() {
-                if s.addr == p && s.value != p {
+            if let Some(addr) = llvm::StoreOp::addr_of(ssa, u.op) {
+                if addr == p && llvm::StoreOp::value_of(ssa, u.op) != Some(p) {
                     continue;
                 }
                 return true;
             }
-            if let Some(g) = op.get::<llvm::GEPOp>() {
-                if g.base == p {
+            if let Some(base) = llvm::GEPOp::base_of(ssa, u.op) {
+                if base == p {
                     work.push(op.result(0));
                     continue;
                 }
@@ -99,11 +99,11 @@ fn captured(ssa: &SsaCfg<'_>, v: ValueId, known: &HashMap<String, Vec<bool>>) ->
             if ["llvm.intr.memcpy", "llvm.intr.memmove", "llvm.intr.memset", "llvm.intr.lifetime.start", "llvm.intr.lifetime.end"].contains(&name) {
                 continue;
             }
-            if let Some(c) = op.get::<llvm::CallOp>() {
-                let Some(callee) = c.callee.as_ref().and_then(symbol) else { return true };
+            if let Some(args) = llvm::CallOp::callee_operands_of(ssa, u.op) {
+                let Some(callee) = llvm::CallOp::callee_of(ssa, u.op).and_then(symbol) else { return true };
                 let Some(flags) = known.get(&callee) else { return true };
-                let ok = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == p).all(|(i, _)| flags.get(i).copied().unwrap_or(false));
-                if ok && c.callee_operands.contains(&p) {
+                let ok = args.iter().enumerate().filter(|&(_, &x)| x == p).all(|(i, _)| flags.get(i).copied().unwrap_or(false));
+                if ok && args.contains(&p) {
                     continue;
                 }
                 return true;
@@ -172,13 +172,13 @@ impl Pass for FunctionAttrs {
         for f in all_funcs {
             let calls: Vec<OpId> = ssa.op(f).preorder().filter(|&c| ssa.op(c).is::<llvm::CallOp>()).collect();
             for c in calls {
-                let Some(mut call) = ssa.op(c).get::<llvm::CallOp>() else { continue };
-                let Some(callee) = call.callee.as_ref().and_then(symbol) else { continue };
+                let Some(callee) = llvm::CallOp::callee_of(ssa, c).and_then(symbol) else { continue };
                 let Some(flags) = known.get(&callee) else { continue };
-                let n = call.callee_operands.len();
+                let n = llvm::CallOp::callee_operands_of(ssa, c).map_or(0, <[_]>::len);
                 if !flags.iter().take(n).any(|&b| b) {
                     continue;
                 }
+                let Some(mut call) = ssa.op(c).get::<llvm::CallOp>() else { continue };
                 let mut all: Vec<Attribute<'static>> = match call.arg_attrs.take() {
                     Some(Attribute::Array(a)) => a,
                     _ => Vec::new(),

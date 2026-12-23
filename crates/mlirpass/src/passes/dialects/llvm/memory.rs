@@ -439,7 +439,7 @@ fn noalias_unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
     let mlirformat::Def::Arg(b, i) = ssa.value(a).def() else { return false };
     let Some(f) = ssa.block(b).parent().and_then(|r| ssa.region(r).parent()) else { return false };
     let Some(func) = ssa.op(f).get::<llvm::LLVMFuncOp>() else { return false };
-    if !alias::arg_has(&func.arg_attrs, i as usize, "llvm.noalias") {
+    if !alias::arg_has(func.arg_attrs.as_ref(), i as usize, "llvm.noalias") {
         return false;
     }
     unescaped(ssa, a)
