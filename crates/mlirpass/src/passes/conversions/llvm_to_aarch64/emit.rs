@@ -343,12 +343,33 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// 已转换的值 `v` 已知落在 `[0, 返回值]` 里：`and` 低位掩码、`ubfm` 零扩展 / 取位段、`sbfm` 符号扩展（源已知非负且装得下）、`movz` 常量
-    pub(super) fn known_max(&self, v: ValueId) -> Option<u64> {
+    pub(super) fn known_max(&self, mut v: ValueId) -> Option<u64> {
         let ssa = self.rw.ssa();
-        let val = ssa.value(v);
-        if let Some(a) = val.defining::<aarch64::AndImm>() {
-            return Some(a.imm.min(self.known_max(a.rn).unwrap_or(u64::MAX)));
-        }
+        // 顺着源往上走：源的上界 `m` 不超过 `fits` 时，`v` 的上界是 `m.min(cap)`；超过、或源没有上界时是 `other`
+        let (mut fits, mut cap, mut other) = (u64::MAX, u64::MAX, None);
+        let max = loop {
+            let val = ssa.value(v);
+            if let Some(a) = val.defining::<aarch64::AndImm>() {
+                if a.imm <= fits {
+                    cap = cap.min(a.imm);
+                    (fits, other) = (u64::MAX, Some(cap));
+                }
+                v = a.rn;
+            } else if let Some(s) = val.defining::<aarch64::Sbfm>()
+                && s.immr == 0
+            {
+                fits = fits.min((1 << s.imms) - 1);
+                v = s.rn;
+            } else {
+                break self.own_max(v);
+            }
+        };
+        max.filter(|&m| m <= fits).map(|m| m.min(cap)).or(other)
+    }
+
+    /// 只看定义 `v` 的那条指令就知道的上界（见 [`Self::known_max`]）
+    fn own_max(&self, v: ValueId) -> Option<u64> {
+        let val = self.rw.ssa().value(v);
         if let Some(m) = val.defining::<aarch64::Movz>() {
             return Some(u64::from(m.imm16) << (16 * u32::from(m.hw)));
         }
@@ -358,12 +379,6 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             let width = if u.imms >= u.immr { u32::from(u.imms - u.immr) + 1 } else { (u32::from(u.imms) + 1 + (bits - u32::from(u.immr))).min(bits) };
             let by_width = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
             return Some(by_width);
-        }
-        if let Some(s) = val.defining::<aarch64::Sbfm>()
-            && s.immr == 0
-        {
-            let m = self.known_max(s.rn)?;
-            return (m < 1u64 << s.imms).then_some(m);
         }
         None
     }

@@ -166,12 +166,21 @@ fn is_dup(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
 
 /// `v`（已转换）是各道相同的常量 `k` 铺满的（`dup v.T, w` 的源是常量：还没转的 llvm 常量，或 `movz`）
 fn dup_const(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u64> {
+    // 常量铺满的按位与（Rust 的向量移位先把移位量与上道宽 - 1）：各个源的值与起来
+    let (mut todo, mut k) = (alloc::vec![v], u64::MAX);
+    while let Some(v) = todo.pop() {
+        match e.rw.ssa().value(v).defining::<aarch64::AndV>() {
+            Some(a) => todo.extend([a.rm, a.rn]),
+            None => k &= dup_one(e, v)?,
+        }
+    }
+    Some(k)
+}
+
+/// [`dup_const`] 的一个源，不是按位与
+fn dup_one(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u64> {
     let ssa = e.rw.ssa();
     let val = ssa.value(v);
-    // 两个常量铺满的按位与（Rust 的向量移位先把移位量与上道宽 - 1）
-    if let Some(a) = val.defining::<aarch64::AndV>() {
-        return Some(dup_const(e, a.rn)? & dup_const(e, a.rm)?);
-    }
     // `movi`（splat 里一条装出的小常量）：各道的值
     if let Some(m) = val.defining::<aarch64::MoviB>() {
         return Some(u64::from(m.imm.0));
