@@ -369,7 +369,7 @@ impl JumpThreading {
                         kept.push(u.op);
                         continue;
                     };
-                    let v = up.value_in(ssa, ub, 0);
+                    let v = up.value_in(ssa, ub);
                     replace_in(ssa, u.op, x, v);
                     if v == x {
                         kept.push(u.op);
@@ -430,7 +430,7 @@ impl JumpThreading {
                     kept.push(u.op);
                     continue;
                 };
-                let v = up.value_in(ssa, ub, 0);
+                let v = up.value_in(ssa, ub);
                 replace_in(ssa, u.op, x, v);
                 if v == x {
                     kept.push(u.op);
@@ -470,55 +470,27 @@ struct Updater<'u> {
     poison: Option<ValueId>,
 }
 
-/// 沿前驱递归的深度上限（再深就当作到达原值，不该出现：原来的用处都由 B 支配）
-const MAX_DEPTH: u32 = 512;
-
 impl Updater<'_> {
-    /// 块 `q` 末尾的值
-    fn value_out(&mut self, ssa: &mut SsaCfg<'_>, q: usize, depth: u32) -> ValueId {
+    /// 块 `q` 末尾的值，是两个定义之一时
+    fn defined(&self, q: usize) -> Option<ValueId> {
         if q == self.b {
-            self.x
-        } else if q == self.nb {
-            self.xc
+            Some(self.x)
         } else {
-            self.value_in(ssa, q, depth + 1)
+            (q == self.nb).then_some(self.xc)
         }
     }
 
-    /// 块 `u` 入口的值：一个前驱时取它末尾的值；多个前驱时加块参数接各前驱末尾的值（先登记再递归，环上不重复加）
-    fn value_in(&mut self, ssa: &mut SsaCfg<'_>, u: usize, depth: u32) -> ValueId {
-        if let Some(&v) = self.memo.get(&u) {
-            return v;
-        }
-        let preds = self.cfg.preds[u].clone();
-        if depth > MAX_DEPTH {
-            return self.x;
-        }
-        if preds.is_empty() {
-            // 走到函数入口还没碰到 B / 复制块：这条路上两个定义都到不了（原来的用处由 B 支配，这条路走不到用处），
-            // 给 poison。原来返回 B 里的原值：B 被穿成不可达后，入口进循环头那条边上传的是它，可达块用着不可达块的
-            // 块参数（regex-syntax StrSearcher::next_match debug 构建，erase_unreachable_blocks 报错）
-            if let Some(p) = self.poison {
-                return p;
-            }
-            let ty = ssa.value(self.x).ty_id();
-            let entry = self.cfg.blocks[0];
-            let p = Build::new(ssa, self.cx.dialects()).value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
-            self.poison = Some(p);
-            return p;
-        }
-        if let [q] = preds.as_slice() {
-            let v = self.value_out(ssa, *q, depth);
-            self.memo.insert(u, v);
-            return v;
-        }
-        let ub = self.cfg.blocks[u];
-        let ty = ssa.value(self.x).ty_id();
-        let a = ssa.block_mut(ub).add_arg(ty, None);
-        self.memo.insert(u, a);
-        for q in preds {
-            let v = self.value_out(ssa, q, depth);
-            let qb = self.cfg.blocks[q];
+    /// 块 `u` 入口的值；多个前驱汇合的块加块参数，接各前驱末尾的值
+    fn value_in(&mut self, ssa: &mut SsaCfg<'_>, u: usize) -> ValueId {
+        // 还没接上值的入边（汇合块，前驱），后进先出
+        let mut edges = Vec::new();
+        let value = self.reaching(ssa, u, &mut edges);
+        while let Some((u, q)) = edges.pop() {
+            let v = match self.defined(q) {
+                Some(v) => v,
+                None => self.reaching(ssa, q, &mut edges),
+            };
+            let (ub, qb) = (self.cfg.blocks[u], self.cfg.blocks[q]);
             let Some(term) = ssa.block(qb).last_op() else { continue };
             let Some(h) = self.branches.get(ssa.op(term).data().name()) else { continue };
             let slots: Vec<usize> = ssa.op(term).successors().iter().enumerate().filter(|&(_, &x)| x == ub).map(|(i, _)| i).collect();
@@ -528,7 +500,53 @@ impl Updater<'_> {
                 h.set_operands(ssa, term, i, ins);
             }
         }
-        a
+        value
+    }
+
+    /// 到达块 `u` 入口的值：只有一个前驱就往上走，直到碰到定义、已知的块、函数入口或汇合块。汇合块在这里加块参数
+    /// （先登记，环上不重复加），它的各条入边放进 `edges`
+    fn reaching(&mut self, ssa: &mut SsaCfg<'_>, mut u: usize, edges: &mut Vec<(usize, usize)>) -> ValueId {
+        let cfg = self.cfg;
+        let mut passed = Vec::new();
+        let v = loop {
+            if let Some(&v) = self.memo.get(&u) {
+                break v;
+            }
+            match cfg.preds[u].as_slice() {
+                [] => break self.poison(ssa),
+                &[q] => {
+                    passed.push(u);
+                    // 走过的块比函数里的还多：在一个从入口走不到的环里绕圈，给哪个值都行
+                    if let Some(v) = self.defined(q).or_else(|| (passed.len() > cfg.blocks.len()).then_some(self.x)) {
+                        break v;
+                    }
+                    u = q;
+                }
+                preds => {
+                    let ty = ssa.value(self.x).ty_id();
+                    let a = ssa.block_mut(cfg.blocks[u]).add_arg(ty, None);
+                    self.memo.insert(u, a);
+                    edges.extend(preds.iter().rev().map(|&q| (u, q)));
+                    break a;
+                }
+            }
+        };
+        self.memo.extend(passed.into_iter().map(|u| (u, v)));
+        v
+    }
+
+    /// 走到函数入口还没碰到 B / 复制块：这条路上两个定义都到不了（原来的用处由 B 支配，这条路走不到用处），
+    /// 给 poison。原来返回 B 里的原值：B 被穿成不可达后，入口进循环头那条边上传的是它，可达块用着不可达块的
+    /// 块参数（regex-syntax StrSearcher::next_match debug 构建，erase_unreachable_blocks 报错）
+    fn poison(&mut self, ssa: &mut SsaCfg<'_>) -> ValueId {
+        if let Some(p) = self.poison {
+            return p;
+        }
+        let ty = ssa.value(self.x).ty_id();
+        let entry = self.cfg.blocks[0];
+        let p = Build::new(ssa, self.cx.dialects()).value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
+        self.poison = Some(p);
+        p
     }
 }
 
@@ -550,6 +568,51 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 用处离定义很远（中间几百上千个块）：穿过去之后照样在 Ok 的后继加块参数接载荷，用处不再指着合流块自己的参数
+    #[test]
+    fn use_far_below_the_threaded_block() {
+        for n in [3, 600, 20_000] {
+            let chain: alloc::string::String = (0..n).map(|i| alloc::format!("  llvm.br ^c{i}\n^c{i}:\n")).collect();
+            let src = alloc::format!(
+                r#"llvm.func @use(i32)
+llvm.func @err()
+llvm.func @f(%c: i1, %x: i32, %d: i32, %y: i32) {{
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.br ^bb3(%z, %x : i32, i32)
+^bb2:
+  llvm.br ^bb3(%d, %y : i32, i32)
+^bb3(%k: i32, %v: i32):
+  %ok = llvm.icmp "eq" %k, %z : i32
+  llvm.cond_br %ok, ^bb4, ^bb5
+^bb4:
+{chain}  llvm.call @use(%v) : (i32) -> ()
+  llvm.return
+^bb5:
+  llvm.call @err() : () -> ()
+  llvm.return
+}}
+"#
+            );
+            let mut ds = Dialects::new();
+            ds.add(builtin::BuiltinDialect::all());
+            ds.add(llvm::LlvmDialect::all());
+            let mut ctx = Context::new();
+            ds.declare_traits(&mut ctx);
+            let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+            let pass = || PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &functable::SingleThreadExecutor).unwrap();
+            std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, pass).unwrap().join().unwrap());
+            let f = ssa.block(ssa.top()).ops().last().unwrap();
+            let blocks = ssa.region(ssa.op(f).regions()[0]).blocks().to_vec();
+            let call = blocks.iter().flat_map(|&b| ssa.block(b).ops()).find(|&o| ssa.op(o).is::<llvm::CallOp>() && ssa.op(o).operands().len() == 1).unwrap();
+            let arg = ssa.op(call).operand(0);
+            let mlirformat::Def::Arg(at, _) = ssa.value(arg).def() else { panic!("{n}：载荷不是块参数") };
+            // 接载荷的块：有两条入边，终结符是无条件跳转（合流块 ^bb3 的是条件跳转）
+            assert!(ssa.block(at).preds().len() == 2 && ssa.op(ssa.block(at).last_op().unwrap()).successors().len() == 1, "{n}：用处仍指着合流块的参数");
+        }
     }
 
     /// Result 式的合流：一支传常量判别值 0（Ok），合流后按判别值判；那一支直接走到 Ok 的后继，载荷由后继的新块参数接
