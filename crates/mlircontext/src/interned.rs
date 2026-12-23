@@ -138,15 +138,16 @@ impl Hash for Type<'_> {
 impl Eq for Type<'_> {}
 
 /// S5 过渡：属性先以结构化 [`Attribute`] 驻留（`Interners::legacy_attr`）。数值按位入哈希（浮点存的是位，NaN 按位
-/// 相等，与 `PartialEq` 一致）；数组各项都入哈希；嵌套的字典 / 扩展的参数只按个数与名字入哈希，碰撞再按结构比。
+/// 相等，与 `PartialEq` 一致）；数组、字典、扩展的参数各项都入哈希。
 ///
 /// 数组原来也只按个数：长度相同的数组全在同一条探测链上，每次驻留都要与链上每一个逐项比。内联给读写接别名域
 /// （`alias_scopes` / `noalias_scopes`，同长度的列表成千上万）时这是平方级的：rustc 后端编 syn，`inline` 单线程
-/// 5.1 s 里 4.1 s 在这里的 `legacy_attr_id`（采样）。编号按存入的先后给，与哈希无关，产物不变
+/// 5.1 s 里 4.1 s 在这里的 `legacy_attr_id`（采样）。编号按存入的先后给，与哈希无关，产物不变。
+/// 字典同理：x86 地址属性 `{scale, disp}` 只有位移不同，长直线代码里上万个挤在一条链上
 impl Hash for Attribute<'_> {
     fn hash<H: Hasher>(&self, h: &mut H) {
         if let Attribute::Extended { ext, ty } = self {
-            return ext_hash(h, &ext.name, ext.body.as_deref(), ext.params.len(), ty.as_ref());
+            return ext_hash(h, &ext.name, ext.body.as_deref(), &ext.params, ty.as_ref());
         }
         core::mem::discriminant(self).hash(h);
         match self {
@@ -177,7 +178,7 @@ impl Hash for Attribute<'_> {
             Attribute::Dict(d) => {
                 d.len().hash(h);
                 for n in d {
-                    n.name.hash(h);
+                    (&n.name, &n.value).hash(h);
                 }
             }
             Attribute::SymbolRef(s) => s.hash(h),
@@ -190,7 +191,7 @@ impl Hash for Attribute<'_> {
 
 /// 扩展属性（`#ns.name<..>`）的哈希：[`Attribute`] 的 `Hash` 与按名字和体直接查表的 `Interners::ext_attr_id` 共用，
 /// 两边因此一定同哈希
-pub(crate) fn ext_hash<H: Hasher>(h: &mut H, name: &str, body: Option<&str>, params: usize, ty: Option<&Type<'_>>) {
+pub(crate) fn ext_hash<H: Hasher>(h: &mut H, name: &str, body: Option<&str>, params: &[Attribute<'_>], ty: Option<&Type<'_>>) {
     (0x45u8, name, body, params, ty).hash(h)
 }
 
@@ -202,7 +203,7 @@ pub(crate) struct ExtKey<'k> {
 
 impl Hash for ExtKey<'_> {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        ext_hash(h, self.name, Some(self.body), 0, None)
+        ext_hash(h, self.name, Some(self.body), &[], None)
     }
 }
 
@@ -342,6 +343,44 @@ mod tests {
         let typed = Attribute::Extended { ext: Box::new(crate::Extended { name: crate::Str::from("llvm.overflow"), body: Some(crate::Str::from("<nsw>")), params: alloc::vec::Vec::new() }), ty: Some(Type::I1) };
         assert_ne!(itn.legacy_attr_id(&typed), a);
         assert_eq!(itn.ext_attr_id("llvm.overflow", "<nsw>"), a);
+    }
+
+    /// 内容进散列之后：相等的（含浮点按位相等的 NaN、嵌在字典与扩展参数里的）仍是同一个句柄，位型不同的（0 与 -0、
+    /// 两种 NaN）各是各的
+    #[test]
+    fn nested_values_keep_identity() {
+        let float = |bits: u128| Attribute::Float { value: FloatBits::of_bits(FloatKind::F64, bits).unwrap(), ty: Some(Type::Float(FloatKind::F64)) };
+        let dict = |v: Attribute<'static>| Attribute::Dict(alloc::vec![crate::NamedAttr { name: crate::Str::from("k"), value: Some(v) }, crate::NamedAttr { name: crate::Str::from("unit"), value: None }]);
+        let ext = |v: Attribute<'static>| Attribute::Extended { ext: Box::new(crate::Extended { name: crate::Str::from("t.p"), body: None, params: alloc::vec![v] }), ty: None };
+        let bits = [0, 1 << 63, 0x7ff8_0000_0000_0000, 0x7ff8_0000_0000_0001];
+        let itn = crate::Interners::default();
+        let all = || bits.iter().flat_map(|&b| [float(b), dict(float(b)), dict(dict(float(b))), ext(float(b)), ext(dict(float(b)))]).map(|a| itn.legacy_attr_id(&a)).collect::<alloc::vec::Vec<_>>();
+        let first = all();
+        assert_eq!(all(), first);
+        let mut distinct = first.iter().map(|a| a.index()).collect::<alloc::vec::Vec<_>>();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), first.len());
+    }
+
+    /// 只有内容不同的字典：个数到八倍，用时不该接近六十四倍（原来都在一条探测链上，每次驻留与链上每个比）
+    #[test]
+    fn many_dicts_do_not_share_a_chain() {
+        let took = |n: i64| {
+            (0..3)
+                .map(|_| {
+                    let itn = crate::Interners::default();
+                    let at = std::time::Instant::now();
+                    for i in 0..n {
+                        itn.legacy_attr_id(&Attribute::Dict(alloc::vec![crate::NamedAttr { name: crate::Str::from("disp"), value: Some(Attribute::Int { value: IntBits::Small(i * 64), ty: Some(Type::int(64)) }) }]));
+                    }
+                    at.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (a, b) = (took(1000), took(8000));
+        assert!(b < a * 24, "1000 个 {a:?}，8000 个 {b:?}");
     }
 
     #[test]
