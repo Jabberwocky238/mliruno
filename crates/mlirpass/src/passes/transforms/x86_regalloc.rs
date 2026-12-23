@@ -12,8 +12,9 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
-use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, IdMap, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlirformat::{Exec, Reg, SsaCfg};
 use unoalloc::{Bits, RegClass};
@@ -407,14 +408,21 @@ impl Isa for X86 {
     /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
     fn commute(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
         for b in cx.ssa.region(region).blocks().to_vec() {
-            // 取反会新建 op：每处理一条都按块里当前的 op 重新取（原来用开头的快照，前一个 cmov 取反新建的 op 不在里面，那里的用处
-            // 被当成"之后还要用"，minmax 的第二个 cmov 就没取反）
-            let mut at = 0;
-            loop {
-                let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
-                let Some(&o) = ops.get(at) else { break };
-                at += 1;
-                let at = at - 1;
+            let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
+            // 各 op 在块里的次序。中途新建的 op 不在里面：它们都建在正处理的那条之前，不算"之后"
+            let order: IdMap<OpId, usize> = ops.iter().enumerate().map(|(k, &o)| (o, k)).collect();
+            // 各值在本块里最后一次使用、别的块里有没有用处，问到时求一次：下面的改写只在同一条里对调操作数、把用处换给建在
+            // 原处的新 op，不改变"之后还用不用"（上万处使用的值，每条都从头找是平方级的）
+            let last: RefCell<IdMap<ValueId, (Option<usize>, bool)>> = RefCell::default();
+            let last_use = |ssa: &SsaCfg<'_>, v: ValueId| {
+                *last.borrow_mut().entry(v).or_insert_with(|| {
+                    let uses = ssa.value(v).uses();
+                    (uses.iter().filter_map(|u| order.get(&u.op).copied()).max(), uses.iter().any(|u| ssa.op(u.op).parent_block() != Some(b)))
+                })
+            };
+            for (at, &o) in ops.iter().enumerate() {
+                let later_here = |ssa: &SsaCfg<'_>, v: ValueId| last_use(ssa, v).0.is_some_and(|k| k > at);
+                let later = |ssa: &SsaCfg<'_>, v: ValueId| last_use(ssa, v).1 || later_here(ssa, v);
                 // `and r, imm` 的结果没人用、只用它的标志（选指令把 `and` 后的 `cmp 0` 省掉、直接读 `and` 的标志）：换成 `test r, imm`
                 // ——and 两地址会破坏 r，r 之后还要用就得先拷（kern::ops::minmax 奇偶测试 `mov x3, x11; and x3, 1; cmovne`）；
                 // 标志一样（ZF / SF / PF 按结果，CF = OF = 0）
@@ -441,11 +449,8 @@ impl Isa for X86 {
                     && s1 != s2
                     && cx.ssa.op(o).name().starts_with("x86.cmov")
                 {
-                    let later = |v: ValueId| {
-                        cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
-                    };
-                    let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
-                    if later(s1) && local && !later(s2) && let Some(n) = invert_cmov(cx, o) {
+                    let local = cx.ssa.value(s2).block() == Some(b);
+                    if later(cx.ssa, s1) && local && !later(cx.ssa, s2) && let Some(n) = invert_cmov(cx, o) {
                         let old = cx.ssa.op(o).result(0);
                         cx.ssa.value_mut(old).replace_all_uses(n);
                         cx.ssa.op_mut(o).erase();
@@ -480,25 +485,21 @@ impl Isa for X86 {
                 if !commutes || s1 == s2 {
                     continue;
                 }
-                let later = |v: ValueId| {
-                    cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
-                };
                 // 在这里用完：本块里先定义（或就是本块的块参数，如环里的累加器）、之后没人用
-                let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
+                let local = cx.ssa.value(s2).block() == Some(b);
                 // 两边都在这里用完时，让本块的块参数（环里的累加器）当被绑定的源，结果和它同一个寄存器回环头（同 LLVM
                 // TwoAddressInstruction::isProfitableToCommute 偏向与结果去处同寄存器的源）：kern::ops::add64 尾环原来
                 // `add r10, rax; mov rax, r10`
                 // 累加器是环头的块参数、add 常在环体块里：本块以无条件跳转把结果传回 s2 所在块、恰在 s2 的位置（回边重新定义 s2，
                 // s2 在本块末已死，即便环出口还用它），且 s2 在本块后面不再用
                 let res = cx.ssa.op(o).result(0);
-                let later_here = |v: ValueId| cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_some_and(|j| j > at));
-                let back = ops.last().and_then(|&t| {
+                let back = cx.ssa.block(b).last_op().and_then(|t| {
                     let t = cx.ssa.op(t);
                     t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args.clone())).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args.clone())))
                 });
                 let carried = back.is_some_and(|(d, args)| args.iter().position(|&a| a == res).is_some_and(|k| cx.ssa.block(d).args().get(k) == Some(&s2)));
-                let acc = !later(s1) && !later_here(s2) && carried;
-                if (later(s1) && local && !later(s2)) || acc {
+                let acc = !later(cx.ssa, s1) && !later_here(cx.ssa, s2) && carried;
+                if (later(cx.ssa, s1) && local && !later(cx.ssa, s2)) || acc {
                     cx.ssa.op_mut(o).set_operand(0, s2);
                     cx.ssa.op_mut(o).set_operand(1, s1);
                 }

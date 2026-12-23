@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
@@ -222,13 +222,13 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
             }
         }
     }
-    let across = live_across_call(ssa, region, isa);
+    let mut across = AcrossCall::new(ssa, region, roles);
     let clobbered = regs.clobbered_by_call();
     votes
         .into_iter()
         .filter_map(|(v, l)| {
             let pick = l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0;
-            if !(clobbered.contains(pick) && across.contains(&v)) {
+            if !(clobbered.contains(pick) && across.contains(v)) {
                 return Some((v, pick));
             }
             // 选出的被调用破坏、值又活过调用：退回定义它的寄存器（入口那段留在传进来的寄存器里，到第一次调用前不用搬；同 LLVM
@@ -239,71 +239,98 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
         .collect()
 }
 
-/// 活过某次调用的虚拟寄存器值（调用之后还要用、不是调用自己的结果）：按块做 SSA 值的后向活跃性（终结符的 operand 含传给
-/// 后继的实参，块参数是块入口的定义），再在各块里从块末往回走到每个调用
-fn live_across_call<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I) -> BTreeSet<ValueId> {
-    let roles = isa.roles();
-    let blocks = ssa.region(region).blocks().to_vec();
-    let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-    let virt = |v: ValueId| isa.reg_of(ssa.value(v).ty()).is_some_and(|(_, n)| n.is_none());
-    let succs: Vec<Vec<usize>> = blocks
-        .iter()
-        .map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
-        .collect();
-    // 块内：向上暴露的使用、定义
-    let mut gen_: Vec<BTreeSet<ValueId>> = Vec::with_capacity(blocks.len());
-    let mut kill: Vec<BTreeSet<ValueId>> = Vec::with_capacity(blocks.len());
-    for &b in &blocks {
-        let (mut g, mut k) = (BTreeSet::new(), BTreeSet::new());
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        for &o in ops.iter().rev() {
-            for &r in ssa.op(o).results() {
-                g.remove(&r);
-                k.insert(r);
-            }
-            g.extend(ssa.op(o).operands().iter().copied().filter(|&v| virt(v)));
-        }
-        for &a in ssa.block(b).args() {
-            g.remove(&a);
-            k.insert(a);
-        }
-        gen_.push(g);
-        kill.push(k);
-    }
-    let mut live_in: Vec<BTreeSet<ValueId>> = gen_.clone();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for i in (0..blocks.len()).rev() {
-            let mut add: Vec<ValueId> = Vec::new();
-            for &s in &succs[i] {
-                for &v in &live_in[s] {
-                    if !kill[i].contains(&v) && !live_in[i].contains(&v) {
-                        add.push(v);
-                    }
+/// 各 op 在自己块里的次序、各块里调用的次序。之后只插、只删不是调用的 op 时照样能用（原有的 op 先后不变）
+pub(super) struct CallSites {
+    /// 从 1 起（0 是块入口，块参数在那里定义）
+    at: IdMap<OpId, u32>,
+    /// 由小到大；没有调用的块不在里面
+    calls: IdMap<BlockId, Vec<u32>>,
+}
+
+impl CallSites {
+    pub(super) fn new(ssa: &SsaCfg<'_>, blocks: &[BlockId], roles: &Roles) -> Self {
+        let mut x = Self { at: IdMap::default(), calls: IdMap::default() };
+        for &b in blocks {
+            for (k, o) in (1..).zip(ssa.block(b).ops()) {
+                x.at.insert(o, k);
+                if roles.is_call(ssa, o) {
+                    x.calls.entry(b).or_default().push(k);
                 }
             }
-            if !add.is_empty() {
-                live_in[i].extend(add);
-                changed = true;
+        }
+        x
+    }
+
+    pub(super) fn at(&self, o: OpId) -> u32 {
+        self.at[&o]
+    }
+
+    /// 一个调用都没有
+    pub(super) fn is_empty(&self) -> bool {
+        self.calls.is_empty()
+    }
+
+    /// 块 `b` 里有调用
+    pub(super) fn any_in(&self, b: BlockId) -> bool {
+        self.calls.contains_key(&b)
+    }
+
+    /// 块 `b` 里次序在 `from` 与 `to` 之间（两头都不含）有调用
+    pub(super) fn between(&self, b: BlockId, from: u32, to: u32) -> bool {
+        self.calls.get(&b).is_some_and(|c| c.get(c.partition_point(|&k| k <= from)).is_some_and(|&k| k < to))
+    }
+}
+
+/// 问一个值是否活过某次调用（调用之后还要用、不是调用自己的结果）：从各使用处沿前驱往回走到定义，看路上有没有调用。
+/// 只走问到的值活跃的块；对整个函数求活跃集合要反复扫到不动点，长的直线代码里块数、集合大小、轮数一起涨，是立方级
+struct AcrossCall<'s, 'a> {
+    ssa: &'s SsaCfg<'a>,
+    sites: CallSites,
+    /// 各块最近一次是为第几个值走到的
+    seen: IdMap<BlockId, u32>,
+    round: u32,
+    todo: Vec<BlockId>,
+}
+
+impl<'s, 'a> AcrossCall<'s, 'a> {
+    fn new(ssa: &'s SsaCfg<'a>, region: RegionId, roles: &Roles) -> Self {
+        Self { ssa, sites: CallSites::new(ssa, ssa.region(region).blocks(), roles), seen: IdMap::default(), round: 0, todo: Vec::new() }
+    }
+
+    fn contains(&mut self, v: ValueId) -> bool {
+        if self.sites.calls.is_empty() {
+            return false;
+        }
+        let ssa = self.ssa;
+        let v = ssa.value(v);
+        let (home, def) = (v.block(), v.defining_op().map_or(0, |o| self.sites.at(o)));
+        self.round += 1;
+        self.todo.clear();
+        for u in v.uses() {
+            let Some(b) = ssa.op(u.op).parent_block() else { continue };
+            let here = home == Some(b);
+            if self.sites.between(b, if here { def } else { 0 }, self.sites.at(u.op)) {
+                return true;
+            }
+            if !here {
+                self.todo.extend(ssa.block(b).preds().iter().filter_map(|p| ssa.op(p.op).parent_block()));
             }
         }
-    }
-    let mut across = BTreeSet::new();
-    for (i, &b) in blocks.iter().enumerate() {
-        let mut live: BTreeSet<ValueId> = succs[i].iter().flat_map(|&s| live_in[s].iter().copied()).collect();
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        for &o in ops.iter().rev() {
-            for r in ssa.op(o).results() {
-                live.remove(r);
+        // 走到的块：值在它的出口还活着
+        while let Some(b) = self.todo.pop() {
+            if self.seen.insert(b, self.round) == Some(self.round) {
+                continue;
             }
-            if roles.is_call(ssa, o) {
-                across.extend(live.iter().copied());
+            let here = home == Some(b);
+            if self.sites.between(b, if here { def } else { 0 }, u32::MAX) {
+                return true;
             }
-            live.extend(ssa.op(o).operands().iter().copied().filter(|&v| virt(v)));
+            if !here {
+                self.todo.extend(ssa.block(b).preds().iter().filter_map(|p| ssa.op(p.op).parent_block()));
+            }
         }
+        false
     }
-    across
 }
 
 /// 交给 unoalloc 的函数
@@ -622,5 +649,114 @@ impl Function for Prog {
 
     fn block_freq(&self, block: Block) -> f32 {
         self.freq.get(block.index()).copied().unwrap_or(1.0)
+    }
+}
+
+#[cfg(all(test, feature = "dialect-aarch64"))]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::dialects::{aarch64, func::FuncOp};
+    use mlirformat::{Dialects, dialect};
+
+    use super::super::aarch64_regalloc;
+    use super::*;
+
+    const CALL: &str = "%c = aarch64.bl @g implicit(%arg0) : !aarch64.x<0> -> !aarch64.x<30>";
+    const RET: &str = "aarch64.ret %arg1 : !aarch64.x<30>";
+
+    /// 函数体 `body` 里活过调用的值：`add_imm %arg0, k` 的结果记成 `k`，第 i 块第 j 个参数记成 `-(10 * i + j)`
+    fn across(body: &str) -> Vec<i64> {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(aarch64::Aarch64::default());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let text = body.replace("CALL", CALL).replace("RET", RET);
+        let text = format!("module {{\n  func.func private @f(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<30>) {{\n{text}\n  }}\n}}\n");
+        let ssa = ds.parse(&ctx, &text, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let top = ssa.block(ssa.top()).ops().next().unwrap();
+        let f = ssa.op(top).preorder().find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();
+        let region = ssa.op(f).region(0);
+        let mut x = AcrossCall::new(&ssa, region, &aarch64_regalloc::roles());
+        let mut out = Vec::new();
+        for (i, &b) in (0i64..).zip(ssa.region(region).blocks()) {
+            out.extend((0i64..).zip(ssa.block(b).args()).filter(|&(_, &a)| i > 0 && x.contains(a)).map(|(j, _)| -(10 * i + j)));
+            out.extend(ssa.block(b).ops().filter_map(|o| ssa.op(o).get::<aarch64::AddImm>().and_then(|a| if let aarch64::Lo12::Imm(k) = a.imm { Some((o, i64::from(k))) } else { None })).filter(|&(o, _)| x.contains(ssa.op(o).result(0))).map(|(_, k)| k));
+        }
+        out
+    }
+
+    /// 同一块里：定义、调用、使用依次才算；使用在调用之前、定义在调用之后、使用者就是调用本身都不算
+    #[test]
+    fn order_within_a_block() {
+        let body = "%1 = aarch64.add_imm %arg0, 1 : !aarch64.x<0> -> !aarch64.x
+    %2 = aarch64.add_imm %arg0, 2 : !aarch64.x<0> -> !aarch64.x
+    %5 = aarch64.add_imm %arg0, 5 : !aarch64.x<0> -> !aarch64.x
+    %u = aarch64.add_shift %2, %2 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    %c = aarch64.blr %5 implicit(%arg0) : !aarch64.x, !aarch64.x<0> -> !aarch64.x<30>
+    %3 = aarch64.add_imm %arg0, 3 : !aarch64.x<0> -> !aarch64.x
+    %w = aarch64.add_shift %1, %3 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    RET";
+        assert_eq!(across(body), [1]);
+    }
+
+    /// 没有调用：都不算
+    #[test]
+    fn no_call() {
+        let body = "%1 = aarch64.add_imm %arg0, 1 : !aarch64.x<0> -> !aarch64.x
+    aarch64.b ^bb1
+  ^bb1:
+    %w = aarch64.add_shift %1, %1 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    RET";
+        assert_eq!(across(body), [0i64; 0]);
+    }
+
+    /// 调用只在菱形的一边：汇合之后还用的算，只在没有调用的那边用的不算
+    #[test]
+    fn call_on_one_path() {
+        let body = "%1 = aarch64.add_imm %arg0, 1 : !aarch64.x<0> -> !aarch64.x
+    %2 = aarch64.add_imm %arg0, 2 : !aarch64.x<0> -> !aarch64.x
+    aarch64.cbnz %1 wide, ^bb1, ^bb2 : !aarch64.x
+  ^bb1:
+    CALL
+    aarch64.b ^bb3
+  ^bb2:
+    %u = aarch64.add_shift %2, %2 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    aarch64.b ^bb3
+  ^bb3:
+    %w = aarch64.add_shift %1, %1 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    RET";
+        assert_eq!(across(body), [1]);
+    }
+
+    /// 循环：环外定义、环里在调用之前用的，绕回来时已活过调用；当跳转实参传出去的到跳转为止，块参数从块入口算起
+    #[test]
+    fn around_a_loop() {
+        let body = "%1 = aarch64.add_imm %arg0, 1 : !aarch64.x<0> -> !aarch64.x
+    %2 = aarch64.add_imm %arg0, 2 : !aarch64.x<0> -> !aarch64.x
+    aarch64.b ^bb1(%2, %2 : !aarch64.x, !aarch64.x)
+  ^bb1(%p: !aarch64.x, %q: !aarch64.x):
+    %u = aarch64.add_shift %1, %p [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    CALL
+    %3 = aarch64.add_imm %arg0, 3 : !aarch64.x<0> -> !aarch64.x
+    aarch64.cbnz %q wide, ^bb1(%3, %q : !aarch64.x, !aarch64.x), ^bb2 : !aarch64.x
+  ^bb2:
+    RET";
+        assert_eq!(across(body), [1, -11]);
+    }
+
+    /// `invoke` 既是调用又是终结符：后继里还用的算，传给后继当实参的只到调用为止，不算
+    #[test]
+    fn invoke_is_a_call_and_a_branch() {
+        let body = "%1 = aarch64.add_imm %arg0, 1 : !aarch64.x<0> -> !aarch64.x
+    %2 = aarch64.add_imm %arg0, 2 : !aarch64.x<0> -> !aarch64.x
+    %c = aarch64.invoke @g implicit(%arg0) to ^bb1(%2) unwind ^bb2 : !aarch64.x<0>, !aarch64.x -> !aarch64.x<30>
+  ^bb1(%p: !aarch64.x):
+    %w = aarch64.add_shift %1, %p [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x
+    RET
+  ^bb2:
+    RET";
+        assert_eq!(across(body), [1]);
     }
 }

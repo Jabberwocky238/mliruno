@@ -15,6 +15,7 @@ use mlirformat::{At, Exec, Mapping, SsaCfg};
 use unoalloc::RegClass;
 
 use super::machine::{LiveBlocks, live_blocks};
+use super::regalloc_prog::CallSites;
 use super::regalloc::{Config, Cursor, Cx, Isa, bodies, natural_loops, ops, sp_class, split_edges};
 use super::simplify_regions::erase_unreachable_blocks;
 use super::target_pass::{Step, TargetPass};
@@ -37,10 +38,7 @@ impl Step for PreRegAllocStep {
 
 /// 判“调用之后”用的整函数事实（见 [`Pre::call_facts`]）
 struct CallFacts {
-    /// 含调用的块
-    with_call: IdSet<BlockId>,
-    /// 所在块里自己或后面还有调用的 op
-    then_call: BTreeSet<OpId>,
+    sites: CallSites,
     /// 含调用的循环里的块（[`Pre::call_loops`]）
     hot: BTreeSet<BlockId>,
 }
@@ -64,7 +62,7 @@ impl CallFacts {
         if a.home != home {
             *a = AfterCall { home, ..AfterCall::default() };
         }
-        a.always = self.then_call.contains(&d) || home.is_some_and(|h| self.hot.contains(&h));
+        a.always = home.is_some_and(|h| self.sites.between(h, self.sites.at(d), u32::MAX) || self.hot.contains(&h));
     }
 }
 
@@ -478,7 +476,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         let roles = self.isa.roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let calls = self.call_facts(&blocks);
-        if calls.with_call.is_empty() {
+        if calls.sites.is_empty() {
             return;
         }
         let defs: Vec<OpId> = blocks
@@ -570,7 +568,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         for d in roots {
             let v = self.ssa().op(d).result(0);
             // 函数里没有调用：都不用重做，只删没人用的
-            if calls.with_call.is_empty() {
+            if calls.sites.is_empty() {
                 if !self.ssa().value(v).has_uses() {
                     self.erase_chain(d);
                 }
@@ -589,35 +587,32 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             // 任何调用走到"判，环外提出去的常量——bench::main 的 % 44 魔数、表地址——被放回环里每圈重装）
             calls.after(&mut after, d, home);
             let mut ends: BTreeMap<BlockId, ValueId> = BTreeMap::new();
-            // 改到哪块只动哪块里的用处，所以使用者取一次就够
-            let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
-            for b in self.user_blocks(&users, &index) {
-                // 块入口时 `v` 能不能直接用：本块（`d` 之后才有）或从不经过调用
-                let mut cur = if Some(b) == home || self.after_call(&calls, &mut after, b) { None } else { Some(v) };
-                if cur.is_none()
-                    && Some(b) != home
-                    && let [p] = self.ssa().block(b).preds()[..]
-                    && let Some(&x) = self.ssa().op(p.op).parent_block().and_then(|p| ends.get(&p))
-                {
-                    cur = Some(x);
+            // 使用者按（块在函数里的次序，块里的次序）排；改到哪块只动哪块里的用处，所以取一次就够。只看使用者与调用的位置，
+            // 不逐条走整块：常量上万、都在同一个大块里时那样是平方级的
+            let mut users: Vec<(usize, u32, OpId)> =
+                self.ssa().value(v).uses().iter().filter_map(|u| Some((*index.get(&self.ssa().op(u.op).parent_block()?)?, calls.sites.at(u.op), u.op))).collect();
+            users.sort_unstable();
+            users.dedup();
+            for users in users.chunk_by(|x, y| x.0 == y.0) {
+                let b = blocks[users[0].0];
+                // 到 `from` 为止 `cur` 能直接用：本块（`d` 之后才有）、从不经过调用，或唯一前驱的块尾装着
+                let (mut cur, mut from) = if Some(b) == home {
+                    (Some(v), calls.sites.at(d))
+                } else if self.after_call(&calls, &mut after, b) {
+                    (if let [p] = self.ssa().block(b).preds()[..] { self.ssa().op(p.op).parent_block().and_then(|p| ends.get(&p).copied()) } else { None }, 0)
+                } else {
+                    (Some(v), 0)
+                };
+                for &(_, at, o) in users {
+                    let now = match cur.filter(|_| !calls.sites.between(b, from, at)) {
+                        Some(x) => x,
+                        None => self.remat_before(d, o),
+                    };
+                    self.cx.ssa.op_mut(o).replace_operand(v, now);
+                    // 使用者自己是调用时，之后就不能再用了
+                    (cur, from) = (Some(now).filter(|_| !roles.is_call(self.ssa(), o)), at);
                 }
-                for o in self.ssa().block(b).ops().collect::<Vec<_>>() {
-                    if o == d {
-                        cur = Some(v);
-                        continue;
-                    }
-                    if users.contains(&o) {
-                        let now = match cur {
-                            Some(x) => x,
-                            None => *cur.insert(self.remat_before(d, o)),
-                        };
-                        self.cx.ssa.op_mut(o).replace_operand(v, now);
-                    }
-                    if roles.is_call(self.ssa(), o) {
-                        cur = None;
-                    }
-                }
-                ends.extend(cur.map(|x| (b, x)));
+                ends.extend(cur.filter(|_| !calls.sites.between(b, from, u32::MAX)).map(|x| (b, x)));
             }
             if !self.ssa().value(v).has_uses() {
                 self.erase_chain(d);
@@ -628,19 +623,9 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
     /// 判“调用之后”用的整函数事实。重做（[`Self::remat`]、[`Self::remat_offsets`]）只插、只删不是调用也不是块尾的 op，
     /// 这几样在它们的循环里不变
     fn call_facts(&self, blocks: &[BlockId]) -> CallFacts {
-        let roles = self.isa.roles();
-        let ssa = self.ssa();
-        let mut r = CallFacts { with_call: IdSet::default(), then_call: BTreeSet::new(), hot: BTreeSet::new() };
-        for &b in blocks {
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let Some(last) = ops.iter().rposition(|&o| roles.is_call(ssa, o)) else { continue };
-            r.with_call.insert(b);
-            r.then_call.extend(ops[..=last].iter().copied());
-        }
-        if !r.with_call.is_empty() {
-            r.hot = self.call_loops(blocks);
-        }
-        r
+        let sites = CallSites::new(self.ssa(), blocks, self.isa.roles());
+        let hot = if sites.is_empty() { BTreeSet::new() } else { self.call_loops(blocks) };
+        CallFacts { sites, hot }
     }
 
     /// 块 `b` 的入口是不是在定义的"调用之后"：从定义往后、先经过一个调用（它所在块里它之后的调用，或从那里能走到的含调用的块）
@@ -667,7 +652,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
             if Some(p) == a.home || a.clean.contains(&p) || next.contains_key(&p) {
                 continue;
             }
-            if calls.with_call.contains(&p) || a.crossed.contains(&p) {
+            if calls.sites.any_in(p) || a.crossed.contains(&p) {
                 let mut q = to;
                 while a.crossed.insert(q) && q != b {
                     q = next[&q];
@@ -975,6 +960,7 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
         // `movi v4.4s, #1` 后各 `mov v21.16b, v4.16b; mov v21.s[0], w8`，LLVM 是各自 `movi v21.4s, #1` 再 ins
         for b in self.ssa().region(self.region).blocks().to_vec() {
             let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            let order: IdMap<OpId, usize> = ops.iter().enumerate().map(|(k, &o)| (o, k)).collect();
             for (at, &o) in ops.iter().enumerate() {
                 if let Some((_, k)) = roles.tied_def(self.ssa(), o) {
                     let Some(&s) = self.ssa().op(o).operands().get(k) else { continue };
@@ -983,8 +969,8 @@ impl<I: Isa> Pre<'_, '_, '_, I> {
                     }
                     let Some(d) = self.ssa().value(s).defining_op() else { continue };
                     // 这里之后还要用（别的块里、或本块里在它之后）才需要拷贝；是最后一次用就不必重装
-                    let later = self.ssa().value(s).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at));
-                    if !self.one_op_const(d) || !later {
+                    let later = || self.ssa().value(s).uses().iter().any(|u| u.op != o && order.get(&u.op).is_none_or(|&j| j > at));
+                    if !self.one_op_const(d) || !later() {
                         continue;
                     }
                     let x = self.remat_before(d, o);
