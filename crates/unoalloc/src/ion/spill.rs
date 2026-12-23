@@ -45,8 +45,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             for preg in RegTraversalIter::new(self.env, class, None, hint, bundle.index(), limit) {
                 trace!("trying bundle {:?} to preg {:?}", bundle, preg);
                 let preg_idx = PRegIndex::new(preg.index());
+                // 这里只认 `Allocated`，有一个冲突就分不到：代价上限给 0，碰到第一个权重大于 0 的冲突就返回，不必收齐全部冲突
                 if let AllocRegResult::Allocated(_) =
-                    self.try_to_allocate_bundle_to_reg(bundle, preg_idx, None, &mut scratch)
+                    self.try_to_allocate_bundle_to_reg(bundle, preg_idx, Some(0), &mut scratch)
                 {
                     success = true;
                     break;

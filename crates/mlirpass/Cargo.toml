@@ -16,7 +16,7 @@ mlirformat = "=0.16.18"
 mlircontext = "=0.4.11"
 moremath = { version = "=0.2.15", features = ["alloc"] }
 # 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
-unoalloc = { version = "=0.1.3", default-features = false }
+unoalloc = { version = "=0.1.4", default-features = false }
 # 数学函数的常量折叠：纯 Rust，结果不随主机的 C 库变
 libm = { version = "0.2.16", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
