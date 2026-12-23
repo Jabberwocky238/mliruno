@@ -61,6 +61,70 @@ fn registered() {
     assert!(cands.contains(&ri) && cands.contains(&mi), "{cands:?}");
 }
 
+/// 编码串都写得对（第一次用到才解析，平时只会碰到用得着的那些），三种模式都查
+#[test]
+fn every_encoding_parses() {
+    fn check<M: sdm::X86Mode>() {
+        let mut ds = Dialects::new();
+        ds.add(X86::<M>::default());
+        // 没有固定编码的伪 op，由代码直接给出字节
+        let mut pseudo = ["asm_blob", "cfi", "fallthrough", "imm", "invoke", "landing_pad", "lea_tpoff"].to_vec();
+        let mut n = 0;
+        for k in (0u32..).take_while(|&k| ds.op(k).is_some()) {
+            // 取表就是解析，写错在这里报错退出；判定模式常量为空的机器码 op 除了伪 op 都得有编码串，一个不漏
+            if ds.sdm(k).is_some() {
+                n += 1;
+            } else if ds.mc(k).is_some_and(|m| m.patterns.is_empty()) {
+                let name = ds.op(k).unwrap().name;
+                let at = pseudo.iter().position(|p| *p == name);
+                pseudo.remove(at.unwrap_or_else(|| panic!("{name} 没有编码串")));
+            }
+        }
+        assert!(pseudo.is_empty(), "{pseudo:?}");
+        assert!(n > 4000, "只查到 {n} 条");
+    }
+    check::<Bits64>();
+    check::<Bits32>();
+    check::<Bits16>();
+}
+
+/// 几个线程同时第一次读汇编、编码、反汇编：查找表与编码表抢着建，结果都对
+#[test]
+fn first_use_from_threads() {
+    for _ in 0..3 {
+        let ds = dialects();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let ctx = Context::new();
+                    let mut ssa = SsaCfg::new(&ctx);
+                    let (r, back) = (ssa.create_region(), ssa.create_region());
+                    ds.parse_asm("x86", &ctx, &mut ssa, r, "add rax, rcx\nmov r12d, 5").unwrap();
+                    let bytes = mc_bytes(&ds, &ctx, &ssa, r);
+                    assert_eq!(bytes, [0x48, 0x01, 0xC8, 0x41, 0xBC, 5, 0, 0, 0]);
+                    ds.parse_mc("x86", &ctx, &mut ssa, back, &bytes).unwrap();
+                    assert_eq!(mc_bytes(&ds, &ctx, &ssa, back), bytes);
+                });
+            }
+        });
+    }
+}
+
+/// 查找表建好之后再加方言：新 op 也查得到
+#[test]
+fn added_after_lookup() {
+    let mut ds = Dialects::new();
+    let mut some = X86::<Bits64>::default();
+    some.ops_mut().retain(|n| n != "add_ri");
+    ds.add(some);
+    assert!(!ds.by_mnemonic("x86", "add").is_empty());
+    assert!(ds.kind_of("x86.add_ri").is_none());
+    ds.add(X86::<Bits64>::default());
+    let ri = ds.kind_of("x86.add_ri").unwrap();
+    assert!(ds.by_mnemonic("x86", "add").contains(&ri));
+    assert!(ds.by_word("x86", u64::from_le_bytes([0x48, 0x83, 0xC0, 0x01, 0, 0, 0, 0])).any(|k| k == ri));
+}
+
 /// 汇编 → SsaCfg → 机器码（与 llvm-mc 逐字节一致）/ 汇编 / IR 文字 → 读回
 #[test]
 fn round_trip() {

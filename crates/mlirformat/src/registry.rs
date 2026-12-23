@@ -21,7 +21,8 @@ use functable::{FnSet, FnSetOf, FnTable, Local};
 use mlircontext::IdMap;
 use smallvec::SmallVec;
 
-use crate::sdm_table::SdmTable;
+use crate::lazy::Lazy;
+use crate::sdm_table::{SdmSrc, SdmTable};
 
 use crate::mem_access::DeadClass;
 use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, PropsFn, SsaCfg, VerifyMsg};
@@ -327,8 +328,8 @@ struct Entry {
 #[derive(Default)]
 pub struct OpTable {
     table: FnTable<&'static str, Entry>,
-    /// x86 SDM 形式 op 的编码表（`X86::register_sdm` 注册时解析），按 op 名
-    sdm: HashMap<&'static str, SdmTable>,
+    /// x86 SDM 形式 op 的编码串（`X86::register_sdm` 登记），按 op 名
+    sdm: HashMap<&'static str, SdmSrc>,
 }
 
 impl OpTable {
@@ -360,10 +361,10 @@ impl OpTable {
         self.sdm.retain(|k, _| keep(k));
     }
 
-    /// 登记已注册的 `name` 的 x86 编码表
+    /// 登记已注册的 `name` 的 x86 编码串
     #[cfg(feature = "dialect-x86")]
-    pub(crate) fn set_sdm(&mut self, name: &'static str, t: SdmTable) {
-        self.sdm.insert(name, t);
+    pub(crate) fn set_sdm(&mut self, name: &'static str, s: SdmSrc) {
+        self.sdm.insert(name, s);
     }
 
     /// 改已注册的 `name` 的记录（位置不变）
@@ -568,11 +569,6 @@ impl Decoder {
         }
     }
 
-    /// 全部模式
-    fn patterns(&self) -> impl Iterator<Item = (u64, u64, u32)> + '_ {
-        self.nodes.iter().filter_map(|n| if let Node::Leaf(v) = n { Some(v) } else { None }).flatten().copied()
-    }
-
     /// 与 `word` 匹配的 op，按优先次序
     fn candidates(&self, word: u64) -> impl Iterator<Item = u32> + '_ {
         self.leaf(word).iter().filter(move |&&(mask, bits, _)| word & mask == bits).map(|&(_, _, kind)| kind)
@@ -611,11 +607,18 @@ impl McPrefixes {
     }
 }
 
+/// 助记符 ⇒ 候选 op（注册次序）
+type Mnemonics = HashMap<Box<str>, SmallVec<[u32; 4]>>;
+
 /// 一个方言的汇编 / 机器码查找表
 #[derive(Debug, Default)]
 struct Machine {
-    mnemonics: HashMap<Box<str>, SmallVec<[u32; 4]>>,
-    decoder: Decoder,
+    /// 有汇编 / 机器码读写的 op 的编号，注册次序：下面两张表由它们建
+    kinds: Vec<u32>,
+    /// 第一次读汇编时建
+    mnemonics: Lazy<Mnemonics>,
+    /// 第一次读机器码时建
+    decoder: Lazy<Decoder>,
     fixups: Option<Box<dyn Fixups>>,
     /// [`Dialect::mode`]
     mode: u32,
@@ -645,8 +648,8 @@ pub struct Dialects {
     machines: HashMap<&'static str, Machine>,
     /// 插件方言 ⇒ 宿主机器（[`Dialect::machine`]；不在表里的方言自成一台）
     homes: HashMap<&'static str, &'static str>,
-    /// x86 SDM 形式 op 的编码表，按编号（读写时设到游标 / 打印器上）
-    sdm: HashMap<u32, Arc<SdmTable>>,
+    /// x86 SDM 形式 op 的编码串与第一次用到时解析好的编码表，按编号（读写时设到游标 / 打印器上）
+    sdm: IdMap<u32, (SdmSrc, Lazy<Arc<SdmTable>>)>,
 }
 
 impl core::fmt::Debug for Dialects {
@@ -670,7 +673,6 @@ impl Dialects {
         self.aliases.extend_from_slice(D::aliases());
         self.buffers.extend_from_slice(D::buffer_types());
         let mut table = core::mem::take(d.ops_mut());
-        let mut patterns = Vec::new();
         let fixups = d.fixups();
         let home = D::machine();
         if home != D::NAMESPACE {
@@ -688,32 +690,51 @@ impl Dialects {
         }
         for (_, _, &e) in table.table.iter() {
             let kind = Self::insert(&mut self.ops, &mut self.index, e);
-            // x86 SDM 形式的 op：助记符、判定模式在注册时解析的编码表里（常量为空）
-            let sdm = table.sdm.remove(e.ir.name).map(Arc::new);
-            if let Some(asm) = e.asm {
-                let own = sdm.iter().flat_map(|t| t.mnemonics.iter().map(String::as_str));
-                for m in asm.mnemonics.iter().copied().chain(own) {
-                    machine.mnemonics.entry(Box::from(m)).or_default().push(kind);
-                }
+            if e.asm.is_some() || e.mc.is_some() {
+                machine.kinds.push(kind);
             }
-            if let Some(mc) = e.mc {
-                let own = sdm.iter().flat_map(|t| t.patterns.iter());
-                patterns.extend(mc.patterns.iter().chain(own).map(|&(mask, bits)| (mask, bits, kind)));
-            }
-            match sdm {
-                Some(t) => {
-                    self.sdm.insert(kind, t);
+            match table.sdm.remove(e.ir.name) {
+                Some(src) => {
+                    self.sdm.insert(kind, (src, Lazy::default()));
                 }
                 None => {
                     self.sdm.remove(&kind);
                 }
             }
         }
-        if !patterns.is_empty() {
-            // 同一方言多次加入时连同旧的模式一起重建
-            patterns.extend(machine.decoder.patterns());
-            machine.decoder = Decoder::build(&patterns);
-        }
+        // 已经建过的表不含这次加入的 op
+        machine.mnemonics = Lazy::default();
+        machine.decoder = Lazy::default();
+    }
+
+    /// 方言 `ns` 的助记符表。x86 SDM 形式的 op 的助记符在编码表里（常量为空）
+    fn mnemonics(&self, ns: &str) -> Option<&Mnemonics> {
+        let machine = self.machines.get(ns)?;
+        Some(machine.mnemonics.get_or(|| {
+            let mut all = Mnemonics::new();
+            for &kind in &machine.kinds {
+                let Some(asm) = self.asm(kind) else { continue };
+                let own = self.sdm_table(kind);
+                for m in asm.mnemonics.iter().copied().chain(own.iter().flat_map(|t| t.mnemonics.iter().map(String::as_str))) {
+                    all.entry(Box::from(m)).or_default().push(kind);
+                }
+            }
+            all
+        }))
+    }
+
+    /// 方言 `ns` 的判定表。x86 SDM 形式的 op 的判定模式在编码表里（常量为空）
+    fn decoder(&self, ns: &str) -> Option<&Decoder> {
+        let machine = self.machines.get(ns)?;
+        Some(machine.decoder.get_or(|| {
+            let mut patterns = Vec::new();
+            for &kind in &machine.kinds {
+                let Some(mc) = self.mc(kind) else { continue };
+                let own = self.sdm_table(kind);
+                patterns.extend(mc.patterns.iter().chain(own.iter().flat_map(|t| t.patterns.iter())).map(|&(mask, bits)| (mask, bits, kind)));
+            }
+            Decoder::build(&patterns)
+        }))
     }
 
     /// 各方言给出的别名规则（打印时照此取别名）
@@ -866,7 +887,12 @@ impl Dialects {
 
     /// 编号 `kind` 的 x86 编码表（SDM 形式的 op；读写时设到游标 / 打印器上）
     pub(crate) fn sdm(&self, kind: u32) -> Option<Arc<SdmTable>> {
-        self.sdm.get(&kind).cloned()
+        self.sdm_table(kind).cloned()
+    }
+
+    fn sdm_table(&self, kind: u32) -> Option<&Arc<SdmTable>> {
+        let (src, table) = self.sdm.get(&kind)?;
+        Some(table.get_or(|| Arc::new(src.parse().unwrap_or_else(|e| panic!("{e}")))))
     }
 
     /// 方言 `ns`（的宿主）一条空操作指令的机器码（[`Dialect::mc_nop`]）；没有时为空
@@ -901,7 +927,7 @@ impl Dialects {
     }
 
     pub fn by_mnemonic(&self, ns: &str, m: &str) -> &[u32] {
-        self.machines.get(ns).and_then(|t| t.mnemonics.get(m)).map_or(&[], |v| v.as_slice())
+        self.mnemonics(ns).and_then(|t| t.get(m)).map_or(&[], |v| v.as_slice())
     }
 
     /// 方言 `ns` 查判定表用的字（去掉可跳过的前缀，见 [`Dialect::mc_prefixes`]）
@@ -911,7 +937,7 @@ impl Dialects {
 
     /// 方言 `ns` 中与机器码字 `word`（开头至多 8 字节的小端值）匹配的 op，按优先次序
     pub fn by_word(&self, ns: &str, word: u64) -> impl Iterator<Item = u32> + '_ {
-        self.machines.get(ns).into_iter().flat_map(move |t| t.decoder.candidates(word))
+        self.decoder(ns).into_iter().flat_map(move |t| t.candidates(word))
     }
 }
 
@@ -939,7 +965,8 @@ mod tests {
         assert_eq!(d.candidates(0x0050_0513).collect::<Vec<_>>(), [4]);
         assert_eq!(d.candidates(0x0001).collect::<Vec<_>>(), [102, 100]);
         assert_eq!(d.candidates(0x4501).collect::<Vec<_>>(), [101]);
-        assert_eq!(d.patterns().count(), pats.len());
+        let kept: usize = d.nodes.iter().map(|n| if let Node::Leaf(v) = n { v.len() } else { 0 }).sum();
+        assert_eq!(kept, pats.len());
         assert_eq!(Decoder::default().candidates(0).count(), 0);
     }
 }

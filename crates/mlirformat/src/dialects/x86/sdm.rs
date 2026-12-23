@@ -598,7 +598,7 @@ pub(super) struct Decoded {
 
 /// 读入时跟踪寄存器（汇编与机器码两种游标）
 pub(super) trait Track {
-    /// 当前 op 的编码表（注册时解析、分派时设上）
+    /// 当前 op 的编码表（第一次用到时解析、分派时设上）
     fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable>;
     fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId;
     fn def_reg(&mut self, unit: Option<u32>);
@@ -1984,7 +1984,7 @@ mod tests {
     }
 }
 
-/// 带 `op_en` 的 op 的编码串：op 宏原样给出（不在编译期解析），注册时 [`X86::register_sdm`](super::X86::register_sdm) 解析一次
+/// 带 `op_en` 的 op 的编码串：op 宏原样给出（不在编译期解析），[`X86::register_sdm`](super::X86::register_sdm) 登记，第一次用到时解析
 pub(super) trait SdmSource {
     const SDM_SRC: SdmSrc;
 }
@@ -1992,28 +1992,28 @@ pub(super) trait SdmSource {
 const NO_TABLE: &str = "x86 编码表没有设上：SDM 形式的 op 须经注册的方言读写（分派时设表），且方言要带编解码（X86::default()，不是 X86::ir()）";
 
 impl AsmPrinter {
-    /// 当前 op 的编码表（注册时解析、分派时设上）
+    /// 当前 op 的编码表（第一次用到时解析、分派时设上）
     pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
         self.sdm().expect(NO_TABLE)
     }
 }
 
 impl AsmCursor<'_> {
-    /// 当前 op 的编码表（注册时解析、分派时设上）
+    /// 当前 op 的编码表（第一次用到时解析、分派时设上）
     pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
         self.sdm().expect(NO_TABLE)
     }
 }
 
 impl McCursor<'_> {
-    /// 当前 op 的编码表（注册时解析、分派时设上）
+    /// 当前 op 的编码表（第一次用到时解析、分派时设上）
     pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
         self.sdm().expect(NO_TABLE)
     }
 }
 
 impl McOut<'_> {
-    /// 当前 op 的编码表（注册时解析、分派时设上）
+    /// 当前 op 的编码表（第一次用到时解析、分派时设上）
     pub(super) fn sdm_rows(&self) -> alloc::sync::Arc<SdmTable> {
         self.sdm().expect(NO_TABLE)
     }
@@ -2030,7 +2030,7 @@ impl<'a, T: SdmInsn<'a>> SdmOp<'a> for T {
     }
 }
 
-// 机器码读写：按编码表解码 / 编码，字段转换由 op 的 SdmOp 给出。判定模式在编码表里（注册时算好），常量为空
+// 机器码读写：按编码表解码 / 编码，字段转换由 op 的 SdmOp 给出。判定模式在编码表里，常量为空
 impl<'a, T: SdmOp<'a>> MCParse<'a> for T {
     const MATCH: &'static [(u64, u64)] = &[];
 
@@ -2050,7 +2050,7 @@ impl<T: for<'a> SdmOp<'a>> MCPrint for T {
     }
 }
 
-// 汇编读写（带 Instruction 列的 op）：助记符在编码表里（注册时算好），常量为空
+// 汇编读写（带 Instruction 列的 op）：助记符在编码表里，常量为空
 impl<'a, T: SdmInsn<'a>> AsmParse<'a> for T {
     const MNEMONICS: &'static [&'static str] = &[];
 

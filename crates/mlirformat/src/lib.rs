@@ -29,6 +29,7 @@ mod fastmath;
 mod prop;
 mod registry;
 mod sdm_table;
+mod lazy;
 mod ssacfg;
 mod struct_params;
 mod symbol;
