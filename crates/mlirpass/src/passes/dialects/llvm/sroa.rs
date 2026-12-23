@@ -82,49 +82,15 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
     }
 }
 
-/// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
-fn narrower_within(ssa: &SsaCfg<'_>, p: ValueId, bits: u32) -> bool {
-    let Some(root) = crate::alias::root_alloca(ssa, p) else { return false };
-    let (_, off) = crate::alias::decompose(ssa, p);
-    let end = off + i64::from(bits / 8);
-    uses_of(ssa, ssa.op(root).result(0), &LlvmLayout::<P64>::new()).iter().any(|u| {
-        let (UseKind::Load { ty, .. } | UseKind::Store { ty, .. }) = &u.kind else { return false };
-        let Some(at) = u.off else { return false };
-        let Some(n) = type_size::<P64>(ty) else { return false };
-        n * 8 < u64::from(bits) && at >= off && at + n as i64 <= end
-    })
-}
-
-/// 槽 `alloca`（经 gep）上的读写都是整数（没有向量 / 浮点 / 指针）
-fn int_only(ssa: &SsaCfg<'_>, alloca: OpId) -> bool {
-    uses_of(ssa, ssa.op(alloca).result(0), &LlvmLayout::<P64>::new()).iter().all(|u| match &u.kind {
-        UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => matches!(ty, Type::Integer { .. }),
-        _ => true,
-    })
-}
-
-/// 槽 `alloca`（经 gep）上有没有比 `bits` 位窄的读写
-fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
-    let width = |t: &Type<'_>| match t {
-        Type::Integer { width, .. } => Some(*width),
-        Type::Float(_) => Some(64),
-        _ => None,
-    };
-    uses_of(ssa, ssa.op(alloca).result(0), &LlvmLayout::<P64>::new()).iter().any(|u| match &u.kind {
-        UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => width(ty).is_some_and(|w| w < bits),
-        _ => false,
-    })
-}
-
 /// 只当拷贝用的整数读（结果只作 store 写入的值）改成槽上同宽的向量类型：rustc 后端把 16 字节的 NEON 值
 /// （uint64x2_t 等）按 i128 读出写进别的槽，槽里别处按向量读写——同一个分区里向量与 i128 混着，分区定不了类型
 /// （选指令没有 i128 ⇄ 向量的 bitcast），槽就提升不了（xxh3 的 accumulate_512_neon 里 22 个 16 字节槽）。拷贝的值
 /// 用什么类型都一样，换成向量后两边的槽都只剩向量读写
 ///
-/// 每个槽上的向量读写按槽缓存（[`VectorUses`]）：原来每条读都对它的槽 `uses_of` 一遍，槽上访问多时是读数 × 用处数
+/// 每个槽上的读写按槽缓存（[`SlotUses`]）：原来每条读都对它的槽 `uses_of` 一遍，槽上访问多时是读数 × 用处数
 /// （hir-ty 的 intern::symbol::prefill 8.8 万 op，SROA 一个函数 96 s，采样里 vector_at → uses_of 占三分之一）
 fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
-    let mut cache = VectorUses::default();
+    let mut cache = SlotUses::default();
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let r = ssa.op(lo).result(0);
@@ -139,7 +105,7 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
         let Some(dsts) = uses.iter().map(|u| plain_store_of(ssa, u.op, r)).collect::<Option<Vec<ValueId>>>() else { continue };
         let Some(addr) = llvm::LoadOp::addr_of(ssa, lo) else { continue };
         let size = u64::from(width / 8);
-        let Some(vt) = cache.at::<P>(ssa, addr, size).or_else(|| dsts.iter().find_map(|&d| cache.at::<P>(ssa, d, size))) else { continue };
+        let Some(vt) = cache.vector_at::<P>(ssa, addr, size).or_else(|| dsts.iter().find_map(|&d| cache.vector_at::<P>(ssa, d, size))) else { continue };
         // 这条读、它写去的那几处的访问类型都变成向量：相关槽的缓存作废
         for p in core::iter::once(addr).chain(dsts.iter().copied()) {
             if let Some(a) = crate::alias::root_alloca(ssa, crate::alias::decompose(ssa, p).0) {
@@ -153,31 +119,59 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
     }
 }
 
-/// 槽 → 它上面的向量读写（相对槽的偏移、类型、字节数），按 `uses_of` 的次序；[`vector_at`] 的缓存版
+/// 槽上的一次读写：相对槽的偏移、类型、字节数
+type SlotUse = (Option<i64>, Type<'static>, Option<u64>);
+
+/// 槽 → 它上面的读写，按 `uses_of` 的次序。读写变了的槽由改的人从 `slots` 里删掉
 #[derive(Default)]
-struct VectorUses {
-    slots: mlircontext::IdMap<OpId, Vec<(Option<i64>, Type<'static>, Option<u64>)>>,
+struct SlotUses {
+    slots: mlircontext::IdMap<OpId, Vec<SlotUse>>,
 }
 
-impl VectorUses {
-    /// 同 [`vector_at`]
-    fn at<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
-        let (base, off) = crate::alias::decompose(ssa, p);
-        let root = crate::alias::root_alloca(ssa, base)?;
-        let l = LlvmLayout::<P>::new();
-        let list = self.slots.entry(root).or_insert_with(|| {
-            uses_of(ssa, ssa.op(root).result(0), &l)
+impl SlotUses {
+    fn of<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, slot: OpId) -> &[SlotUse] {
+        self.slots.entry(slot).or_insert_with(|| {
+            let l = LlvmLayout::<P>::new();
+            uses_of(ssa, ssa.op(slot).result(0), &l)
                 .into_iter()
                 .filter_map(|u| match u.kind {
-                    UseKind::Load { ty, .. } | UseKind::Store { ty, .. } if crate::alias::fixed_vector(&ty).is_some() => {
+                    UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => {
                         let n = crate::alias::size_of(&l, &ty);
                         Some((u.off, ty, n))
                     }
                     _ => None,
                 })
                 .collect()
-        });
-        list.iter().find(|(o, _, n)| *o == Some(off) && *n == Some(size)).map(|(_, t, _)| t.clone())
+        })
+    }
+
+    /// 地址 `p` 处 `size` 字节的向量读写用的类型
+    fn vector_at<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
+        let (base, off) = crate::alias::decompose(ssa, p);
+        let root = crate::alias::root_alloca(ssa, base)?;
+        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && crate::alias::fixed_vector(t).is_some()).map(|(_, t, _)| t.clone())
+    }
+
+    /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
+    fn narrower_within(&mut self, ssa: &SsaCfg<'_>, p: ValueId, bits: u32) -> bool {
+        let Some(root) = crate::alias::root_alloca(ssa, p) else { return false };
+        let (_, off) = crate::alias::decompose(ssa, p);
+        let end = off + i64::from(bits / 8);
+        self.of::<P64>(ssa, root).iter().any(|(at, _, n)| matches!((at, n), (Some(at), Some(n)) if n * 8 < u64::from(bits) && *at >= off && at + *n as i64 <= end))
+    }
+
+    /// 槽 `slot` 上的读写都是整数（没有向量 / 浮点 / 指针）
+    fn int_only(&mut self, ssa: &SsaCfg<'_>, slot: OpId) -> bool {
+        self.of::<P64>(ssa, slot).iter().all(|(_, t, _)| matches!(t, Type::Integer { .. }))
+    }
+
+    /// 槽 `slot` 上有没有比 `bits` 位窄的读写
+    fn has_narrower(&mut self, ssa: &SsaCfg<'_>, slot: OpId, bits: u32) -> bool {
+        self.of::<P64>(ssa, slot).iter().any(|(_, t, _)| match t {
+            Type::Integer { width, .. } => *width < bits,
+            Type::Float(_) => 64 < bits,
+            _ => false,
+        })
     }
 }
 
@@ -189,6 +183,7 @@ impl VectorUses {
 /// `min`：拆的最小位宽。sha1_smol 的 u32x4 按调用约定以两个 i64 传，内联后
 /// `store (load i64 %arg0), %slot` 一次写两个字，0..8 并成一个分区、整个槽按 i64 加宽，每轮多出取高半 / extr
 fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
+    let mut cache = SlotUses::default();
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let r = ssa.op(lo).result(0);
@@ -203,17 +198,17 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
             continue;
         }
         let (src, dst) = (crate::alias::root_alloca(ssa, from), crate::alias::root_alloca(ssa, to));
-        if !src.is_some_and(|a| has_narrower(ssa, a, width)) && !dst.is_some_and(|a| has_narrower(ssa, a, width)) {
+        if ![src, dst].into_iter().flatten().any(|a| cache.has_narrower(ssa, a, width)) {
             continue;
         }
         // 窄于 128 位（PRESPLIT64）：两边的槽都只有整数读写。zmij 的 write_exp_float_simd_32 先整块写 vector<16xi8> 再读前
         // 8 字节，原来整个槽升成向量；换成部分复制后升不成，带着向量元素类型的 alloca 留到选指令（`llvm.alloca` 没能转换）
-        if width < 128 && [src, dst].into_iter().flatten().any(|a| !int_only(ssa, a)) {
+        if width < 128 && [src, dst].into_iter().flatten().any(|a| !cache.int_only(ssa, a)) {
             continue;
         }
         // 窄于 128 位：只在这次读写覆盖的那一段里本身有更窄的读写时拆（同 LLVM：读写横跨已有分区的边界才预拆）。槽上别处有
         // 窄读写不算——a87：rem_pio2_large +222、miniz decompress +127，8 字节的整块搬运被切成两个 i32
-        if width < 128 && !narrower_within(ssa, from, width) && !narrower_within(ssa, to, width) {
+        if width < 128 && !cache.narrower_within(ssa, from, width) && !cache.narrower_within(ssa, to, width) {
             continue;
         }
         let both = src.is_some() && dst.is_some();
@@ -285,6 +280,10 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         }
         ssa.op_mut(so).erase();
         ssa.op_mut(lo).erase();
+        // 两边的槽各少了一次读写
+        for a in [src, dst].into_iter().flatten() {
+            cache.slots.remove(&a);
+        }
     }
 }
 
@@ -1242,6 +1241,43 @@ llvm.func @f(%a: i64, %b: i64, %q: !llvm.ptr) {
 
     /// hex 的 try_fold：Result 临时量整块读出、lifetime.start 目的槽、写进目的槽（两边都有按字段的读写）——复制放在写处，预拆分照做，
     /// 两个槽都能按字段拆开（8895a58b2 一律放读处时被目的槽的 lifetime.start 挡住）
+    #[test]
+    fn presplit_sees_uses_after_rewrite() {
+        // 第一对（i64，%b → %a）因为 %b 上有 i32 写而换成复制；之后 %a 上只剩 i128 读，第二对（%a → %q）不该再换：
+        // 若还用第一对时列的 %a 的读写（里面有那次 i64 写），就会误以为有更窄的
+        let src = |narrow: &str| {
+            alloc::format!(
+                "llvm.func @f(%q: !llvm.ptr, %x: i32) {{
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x !llvm.array<16 x i8> : (i64) -> !llvm.ptr
+  %b = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.store %x, %b : i32, !llvm.ptr
+{narrow}  %v = llvm.load %b : !llvm.ptr -> i64
+  llvm.store %v, %a : i64, !llvm.ptr
+  %w = llvm.load %a : !llvm.ptr -> i128
+  llvm.store %w, %q : i128, !llvm.ptr
+  llvm.return
+}}
+"
+            )
+        };
+        let copies = |src: &str| {
+            let mut ds = Dialects::new();
+            ds.add(dialect!(Builtin));
+            ds.add(dialect!(Llvm));
+            let mut ctx = Context::new();
+            ds.declare_traits(&mut ctx);
+            let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+            let f = ssa.block(ssa.top()).first_op().unwrap();
+            presplit(PassCx::new(&ctx, &ds), &mut ssa, f, 64);
+            let out = ds.print(&ctx, &ssa, false, &crate::test_exec());
+            (out.matches("llvm.intr.memcpy").count(), out.matches("llvm.intr.memmove").count(), out.matches("i128").count() > 0)
+        };
+        assert_eq!(copies(&src("")), (1, 0, true));
+        // 正例：%a 上另有 i32 写，第二对照样换
+        assert_eq!(copies(&src("  llvm.store %x, %a : i32, !llvm.ptr\n")), (1, 1, false));
+    }
+
     #[test]
     fn presplit_after_dst_lifetime_start() {
         let src = r#"llvm.func @f(%t: i32, %v: i8) -> i8 {
