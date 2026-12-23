@@ -904,22 +904,20 @@ impl<'a> Rule<'a> for StoreForward {
         }
         let n = (w / 8) as i64;
         let (base, lo) = alias::decompose(ssa, r.addr);
-        let Some(b) = ssa.op(op).parent_block() else { return false };
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        let Some(at) = ops.iter().position(|&o| o == op) else { return false };
         // 从读往前找：（字节偏移，宽度字节数，值）
         let mut parts: Vec<(i64, i64, ValueId)> = Vec::new();
         let mut covered = 0u64;
         let full = (1u64 << n) - 1;
-        for &o in ops[..at].iter().rev() {
+        for o in core::iter::successors(ssa.op(op).prev(), |&o| ssa.op(o).prev()) {
             if covered == full {
                 break;
             }
             let x = ssa.op(o);
-            if let Some(st) = x.get::<llvm::StoreOp>() {
-                let (sb, so) = alias::decompose(ssa, st.addr);
-                let Some(k) = ssa.value(st.value).ty().int_width().map(|(k, _)| k).filter(|&k| k % 8 == 0 && k <= 64) else { return false };
-                if sb != base || st.volatile_ {
+            if x.is::<llvm::StoreOp>() {
+                let &[value, addr] = x.operands() else { return false };
+                let (sb, so) = alias::decompose(ssa, addr);
+                let Some(k) = ssa.value(value).ty().int_width().map(|(k, _)| k).filter(|&k| k % 8 == 0 && k <= 64) else { return false };
+                if sb != base || x.get::<llvm::StoreOp>().is_none_or(|st| st.volatile_) {
                     return false;
                 }
                 let (off, len) = (so - lo, i64::from(k / 8));
@@ -939,7 +937,7 @@ impl<'a> Rule<'a> for StoreForward {
                     continue;
                 }
                 covered |= bits;
-                parts.push((off, len, st.value));
+                parts.push((off, len, value));
                 continue;
             }
             let name = x.name();
@@ -1316,6 +1314,25 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
 "#;
         let out = run(src);
         assert!(!out.contains("llvm.store") && !out.contains("-> i8") && out.contains("-> i32"), "{out}");
+    }
+
+    /// 一个块里许多次调用与读：个数到八倍，用时不该接近六十四倍（原来每条读都先把整个块收成表）
+    #[test]
+    fn many_loads_in_one_block() {
+        let took = |n: usize| {
+            let body: alloc::string::String = (0..n).map(|i| alloc::format!("  %v{i} = llvm.load %p : !llvm.ptr -> i32\n  llvm.call @g(%v{i}) : (i32) -> ()\n")).collect();
+            let src = alloc::format!("llvm.func @g(i32)\nllvm.func @f(%p: !llvm.ptr) {{\n{body}  llvm.return\n}}\n");
+            (0..3)
+                .map(|_| {
+                    let at = std::time::Instant::now();
+                    assert_eq!(run(&src).matches("llvm.load").count(), n);
+                    at.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (a, b) = (took(1000), took(8000));
+        assert!(b < a * 20, "1000 次 {a:?}，8000 次 {b:?}");
     }
 
     /// itoa 的两位数字：从表里逐字节读、逐字节写到 noalias 的缓冲区 → 一次 i16 读写；目标不是可识别对象（可能指进表里）时不合并
