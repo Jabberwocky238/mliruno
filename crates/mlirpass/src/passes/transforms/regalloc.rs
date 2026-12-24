@@ -922,6 +922,21 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         }
                     }
                 }
+                // 同一寄存器在 `u` 里的定义可以是另一个宽度（`w1` 对 `x1`：`&str` 的长度一路从字节零扩展来、一路是 64 位立即数）。
+                // 返回只是隐式读寄存器，照样改读；拷贝的 operand 带宽度，改不了，这个前驱就不复制，留着跳转
+                let mut seen: BTreeSet<ValueId> = BTreeSet::new();
+                let narrow = body.iter().any(|&o| {
+                    let hit = self.ssa().op(o).operands().iter().any(|&v| {
+                        !seen.contains(&v)
+                            && matches!(self.isa.reg_of(self.ssa().value(v).ty()), Some((cl, Some(n)))
+                                if last.get(&(cl, n)).is_some_and(|&w| w != v && self.ssa().value(w).ty_id() != self.ssa().value(v).ty_id()))
+                    });
+                    seen.extend(self.ssa().op(o).results().iter().copied());
+                    hit
+                });
+                if narrow {
+                    continue;
+                }
                 let mut map = Mapping::new();
                 let mut made: BTreeSet<ValueId> = BTreeSet::new();
                 for &o in &ops {
@@ -934,7 +949,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         if let Some((cl, Some(n))) = self.isa.reg_of(self.ssa().value(v).ty())
                             && let Some(&w) = last.get(&(cl, n))
                             && w != v
-                            && self.ssa().value(w).ty_id() == self.ssa().value(v).ty_id()
                         {
                             self.cx.ssa.op_mut(c).set_operand(k, w);
                         }
