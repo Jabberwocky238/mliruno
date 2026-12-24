@@ -3,7 +3,8 @@
 //!
 //! LLVM 里常量不是指令，选指令（SelectionDAG）按块就地物化；这里的常量是 op，经 CSE / LICM 后多半集中在函数入口，
 //! 活跃区间跨过整个函数，寄存器不够时溢出到栈上、在循环里反复读回。按块复制后每份只活在本块里。
-//! 作为分支实参传给后继块参数的，算在分支所在的块。使用在不含常量所在块的循环里时，副本退到循环外（循环头的直接支配者），
+//! 作为分支实参传给后继块参数的，算在分支所在的块；`llvm.switch` 的例外：带常量实参的边先拆出一个只有一条跳转的块
+//! （[`split_switch_edges`]），常量落在那个块里，只在走到这一路时才物化。使用在不含常量所在块的循环里时，副本退到循环外（循环头的直接支配者），
 //! 不在循环里每圈重算（相当于 LLVM 的 MachineLICM 把物化提出循环）。只用在本块的不动；复制后原来的没人用了就删掉。
 //! 浮点常量池的读（[`pool_load`]）同样按块复制。
 //! 一个循环要提出去的常量超过 [`HOIST_LIMIT`] 个时，64 位以内的整数常量不提、就地复制到用处（同 LLVM：MachineLICM 看
@@ -13,9 +14,11 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{IdMap, OpId, Traits};
+use mlircontext::{Attribute, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Mapping, SsaCfg};
+
+use crate::passes::conversions::Build;
 
 use super::loops::{loops, nest, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
@@ -56,6 +59,60 @@ impl Default for RematerializeConstants {
 fn cheap(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(c.value, mlircontext::Attribute::Int { .. } | mlircontext::Attribute::Float { .. } | mlircontext::Attribute::Bool(_))) || pool_load(ssa, o)
+}
+
+/// `llvm.switch` 带常量实参的边拆开：新块里只有一条 `llvm.br ^去向(实参..)`，switch 改去新块、不带实参；去向与实参都相同的边
+/// 共用一个新块（之后选指令按“同一去向”合并区间 / 位测试的照旧）。
+///
+/// 常量原来算在 switch 所在的块：各路的常量在分支之前全部物化，活过整棵比较树。gimli 的 `DwAt::static_string`
+/// （281 路，各传一个串的地址和长度）入口先做 281 对 adrp / add，寄存器占满后 switch 的值溢出到栈上、每次比较前读回
+/// （14136 字节；LLVM 4768）。拆开后常量由下面的按块复制落到新块里，只在走到这一路时物化
+fn split_switch_edges<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, r: RegionId) {
+    let switches: Vec<OpId> = ssa.region(r).blocks().iter().filter_map(|&b| ssa.block(b).last_op()).filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
+    for sw in switches {
+        let Some(mut s) = ssa.op(sw).get::<llvm::SwitchOp>() else { continue };
+        let Some(segments) = s.case_operand_segments.ints() else { continue };
+        if segments.len() != s.case_destinations.len() {
+            continue;
+        }
+        // 各边：（去向，实参）；第 0 条是 default
+        let mut edges: Vec<(BlockId, Vec<ValueId>)> = alloc::vec![(s.default_destination, core::mem::take(&mut s.default_operands))];
+        let mut rest = &s.case_operands[..];
+        for (&d, &n) in s.case_destinations.iter().zip(&segments) {
+            let (head, tail) = rest.split_at(n as usize);
+            edges.push((d, head.to_vec()));
+            rest = tail;
+        }
+        let constant = |ssa: &SsaCfg<'_>, v: ValueId| ssa.value(v).defining_op().is_some_and(|o| cheap(ssa, o));
+        if !edges.iter().any(|(_, ops)| ops.iter().any(|&v| constant(ssa, v))) {
+            continue;
+        }
+        let mut pads: Vec<((BlockId, Vec<ValueId>), BlockId)> = Vec::new();
+        for e in &mut edges {
+            if !e.1.iter().any(|&v| constant(ssa, v)) {
+                continue;
+            }
+            let pad = match pads.iter().find(|(x, _)| x == e) {
+                Some(&(_, b)) => b,
+                None => {
+                    let b = ssa.region_mut(r).add_block();
+                    Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: e.0, dest_operands: e.1.clone(), ..Default::default() }, At::End(b));
+                    pads.push((e.clone(), b));
+                    b
+                }
+            };
+            *e = (pad, Vec::new());
+        }
+        let mut edges = edges.into_iter();
+        let (dest, ops) = edges.next().expect("第 0 条是 default");
+        (s.default_destination, s.default_operands) = (dest, ops);
+        let (dests, ops): (Vec<BlockId>, Vec<Vec<ValueId>>) = edges.unzip();
+        s.case_operand_segments = Attribute::dense_array(32, &ops.iter().map(|o| o.len() as i32).collect::<Vec<_>>());
+        s.case_destinations = dests;
+        s.case_operands = ops.concat();
+        Build::new(ssa, cx.dialects()).op(&s, At::Before(sw));
+        ssa.op_mut(sw).erase();
+    }
 }
 
 /// 读浮点常量池（`llvm-float-const-pool` 的 `load (gep @__fp_pool.*[常量])`）：池是只读常量，读可以随处复制
@@ -102,6 +159,7 @@ impl Pass for RematerializeConstants {
             return run_each(self, cx, ssa, children, exec);
         }
         for r in ssa.op(op).regions().to_vec() {
+            split_switch_edges(ssa, cx, r);
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
             let lps = loops(&cfg);
             let (inner, parent) = nest(&cfg, &lps);
@@ -344,5 +402,35 @@ mod tests {
         let got = run(src);
         let body = &got[got.find("^bb2:").expect("循环体")..got.find("^bb3:").expect("出口")];
         assert!(body.matches("llvm.mlir.constant(500").count() == 10, "{got}");
+    }
+
+    /// switch 各路传的常量：带常量的边各拆出一个块，常量落在块里；去向与实参都相同的两路共用一个，不带常量的边不动
+    #[test]
+    fn switch_edge_constants() {
+        let src = r#"llvm.mlir.global internal constant @a(0 : i8) : i8
+llvm.mlir.global internal constant @b(0 : i8) : i8
+llvm.func @f(%x: i32, %p: !llvm.ptr) -> !llvm.ptr {
+  %pa = llvm.mlir.addressof @a : !llvm.ptr
+  %pb = llvm.mlir.addressof @b : !llvm.ptr
+  %null = llvm.mlir.zero : !llvm.ptr
+  llvm.switch %x : i32, ^m(%null : !llvm.ptr) [
+    1: ^m(%pa : !llvm.ptr),
+    5: ^m(%pb : !llvm.ptr),
+    9: ^m(%pa : !llvm.ptr),
+    70: ^m(%p : !llvm.ptr)
+  ]
+^m(%r: !llvm.ptr):
+  llvm.return %r : !llvm.ptr
+}
+"#;
+        let got = run(src);
+        let entry = &got[got.find("llvm.func @f").expect("f")..got.find("llvm.switch").expect("switch")];
+        assert!(!entry.contains("llvm.mlir.addressof") && !entry.contains("llvm.mlir.zero"), "{got}");
+        // 三个新块（空指针、@a、@b），各一份常量和一条跳转
+        assert_eq!(got.matches("llvm.mlir.addressof").count(), 2, "{got}");
+        assert_eq!(got.matches("llvm.br ^").count(), 3, "{got}");
+        // 传参数 %p 的那一路不拆：switch 上只剩这一路带实参
+        let sw = &got[got.find("llvm.switch").expect("switch")..got.find(']').expect("]")];
+        assert_eq!(sw.matches(" : !llvm.ptr)").count(), 1, "{got}");
     }
 }
