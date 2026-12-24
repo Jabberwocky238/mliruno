@@ -71,4 +71,7 @@ let f = jit.function("f");                                 // 借用引擎
 - 每个函数都经一个入口桩调用，换一个函数只要改一个槽。
 - 机器码不必来自 ELF 目标文件：用字节、符号和 `CodeReloc`（种类是 ELF 类型号）拼一个 `CodeBlock` 交给 `CodeCache::install`；
   一批一起装用 `install_module`，查符号、填重定位是并行的。
+- 猜错后退出编译出的代码：守卫跳到冷块，冷块把活着的值写进调用方给的缓冲区，再返回出口编号。都是普通的 op，不需要栈映射。
+  `CodeCache::add_exit` 记下各值的位置和类型；怎么重建帧由你定。
+- 代码可以依赖你自己编号的前提（`DependsOn::Premise`）：`invalidate` 之后，新的调用不再进依赖它的代码；已经在执行的照常跑完。
 - 在 macOS arm64 与 Linux x86-64 上测过。还没有分层编译。

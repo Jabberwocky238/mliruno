@@ -207,12 +207,12 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   结构化的 op 结构体服务于后续的 mlirpass。
 - `Dialect` trait 在 mlirformat（用户 2026-12-06 定，与原 `DialectRegistry` 合并）：带 `NAMESPACE`，提供 `register_op` / `lookup`。
 - **注册表是函数指针表，不用 `dyn`**：
-  - 通用设施在 moremath `function_pointer.rs`：`FnSet`、`FnSetOf<T>`（关联常量 `OF` 为类型 `T` 填好，编译期算好，无全局变量）、`FnTable<K, V>`（保持插入次序、位置编号稳定）。
+  - 通用设施在 functable：`FnSet`、`FnSetOf<T>`（关联常量 `OF` 为类型 `T` 填好，编译期算好，无全局变量）、`FnTable<K, V>`（保持插入次序、位置编号稳定）。
   - 每个 op 一条编译期造好的静态记录 `OpRecord`：`Op` 的常量存成字段，要按类型执行的代码是函数指针组 `IrFns`；汇编 / 机器码是可选的 `AsmFns` / `McFns`。
     没有自定义的钩子填 `None`，不为它单态化包装（12.23 的 X2）。
   - 注册仍是运行时动态的：`register_op::<T>()` 只把 `const { &OpRecord::of::<T>() }` 挂进表，不拼字符串、不分配。按需注册（riscv 扩展、x86 模式）照此。
   - 键是 `(DIALECT, NAME)`，**op 编号（kind）就是位置编号**。op 结构体本身不存进表，只在 pass 需要字段时经 `from_op` 取出。
-  - 这是注册表的读写派发；pass / pattern / interface 的行为派发仍用类型列表静态派发，不用函数指针表。
+  - 这是注册表的读写派发；pass / pattern / interface 的行为派发见第 11 节。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SsaCfg` 中存放的是无类型的 operation。
@@ -736,15 +736,16 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 
 - 对标：HotSpot / GraalVM / V8 TurboFan 是**为动态 / 托管语言做的自适应虚拟机**，大部分性能来自"画像 → 猜测 → 激进优化 → 猜错退回（deopt）"。
   mliruno 的前端是 rustc（静态类型、已单态化），能猜的东西少，猜测与退回的收益大致相当于 PGO。所以先对标 **LLVM ORC / wasmtime** 加分层编译，
-  HotSpot / TurboFan 那一层只在接动态语言前端时做。
+  猜错退回只做与语言无关的部分（出口与自定义前提，8.5.4）；HotSpot / TurboFan 的其余部分只在接动态语言前端时做。
 - 阶段：
 
 | 阶段 | 内容 | 对标 |
 |---|---|---|
 | 0 | 整个模块一次编完，ELF `.o` 写进 `Memory` 再装入；aarch64 宿主；跑通 mlir-runner 类测试 | MLIR ExecutionEngine |
-| 1 | 直接产出内存镜像的 `Target`（不经 ELF 序列化）；按函数懒编译 + 调用桩；moremath 后台并行编译；代码缓存（8.5.2）；宿主集成（8.5.3） | LLVM ORC lazy、wasmtime |
+| 1 | 直接产出内存镜像的 `Target`（不经 ELF 序列化）；按函数懒编译 + 调用桩；后台并行编译（functable）；代码缓存（8.5.2）；宿主集成（8.5.3） | LLVM ORC lazy、wasmtime |
 | 2 | 分层：O0 + Fastalloc（12.5）为基线层，插调用 / 回边计数；热函数后台以 O2 重编、换入口；旧代码按 8.5.2 失效、回收 | HotSpot C1→C2、V8 Sparkplug→TurboFan |
-| 3 | 画像进 IR、猜测守卫、退回元数据（帧状态穿过所有 pass 与寄存器分配；分配器不给栈映射，需自己补）、OSR、安全点 / GC 栈映射、内联缓存；Truffle 式部分求值（sccp + inline + canonicalize 已有雏形） | HotSpot C2、Graal、TurboFan |
+| 出口与前提 | 守卫失败把活值写进缓冲区、返回出口编号；使用者自定义的前提（8.5.4）。不依赖阶段 2 | Graal FrameState / Assumptions 中与语言无关的部分 |
+| 3 | 画像进 IR、OSR、安全点 / GC 栈映射（分配器不给，需自己补）、内联缓存；Truffle 式部分求值（sccp + inline + canonicalize 已有雏形） | HotSpot C2、Graal、TurboFan |
 
   阶段 3 **只在有动态语言前端时做**，是否做由用户定，现不排。
 
@@ -761,7 +762,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
   - W^X：Linux 用**双映射**（同一物理页映射为可写和可执行两个地址，写入不用来回 `mprotect`，别的线程照常执行）；
     Apple Silicon 用 `MAP_JIT` + 每线程 `pthread_jit_write_protect_np`。写完必须刷指令缓存（aarch64 `sys_icache_invalidate` / `__clear_cache`；
     RISC-V 要让所有核心都刷，`fence.i` 只管本核）。
-  - **无锁并行装入**：编译任务（moremath `split`）只在普通内存里产出"可重定位的代码块"（字节 + fixup + 元数据）；
+  - **无锁并行装入**：编译任务（functable `scope` / `execute`）只在普通内存里产出"可重定位的代码块"（字节 + fixup + 元数据）；
     由持有 `&mut CodeCache` 的线程统一分配、复制、填重定位、刷缓存、发布（同 V8：后台编译、主线程装入）。这样不需要锁，守第 3 节。
 - **回收**
   - 什么时候：函数被更高层的版本替换、模块卸载、代码失效、缓存满了要淘汰冷的基线代码（同 HotSpot 的 code cache flushing）。
@@ -773,14 +774,14 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
     还回空闲表，整块空了就归还系统（`madvise` / `munmap`）。
   - 碎片：代码里有绝对地址和返回地址，**不能移动、不压缩**；靠分段与大小分级缓解。
 - **失效**
-  - 原因：被调函数重编（换层）、符号重定义（REPL 式重定义）、外部符号重绑定、（阶段 3）猜测前提被打破。
+  - 原因：被调函数重编（换层）、符号重定义（REPL 式重定义）、外部符号重绑定、使用者的猜测前提被打破。
   - 机制：函数间调用先一律经**间接槽**（每个函数一个入口槽，类似 PLT / GOT）；失效 = 改写一个槽，指向新代码或"解析 / 编译"桩，不改指令。
     以后热路径改成直接 `bl` 时，要记"谁调用了谁"的依赖表（同 HotSpot nmethod dependencies、Graal Assumptions），失效时改写所有调用点；
     运行中改指令要守各架构的交叉修改代码规则（aarch64 只能原子改 `B` / `BL` / `NOP` 等），所以优先改数据槽。
   - 状态机（同 HotSpot）：`Live` → `NotEntrant`（入口槽改指解析桩，新调用不再进来）→ `Retired`（没有执行中的了）→ `Freed`。
-  - 依赖记录：`Dependency { code, on }`，`on` 为符号地址、被调函数的版本、（阶段 3）猜测守卫；某个前提变化时，把依赖它的代码全部转为 `NotEntrant`。
+  - 依赖记录：`Dependency { code, on }`，`on` 为符号地址、被调函数的版本、使用者编号的前提（8.5.4）；某个前提变化时，把依赖它的代码全部转为 `NotEntrant`。
 - **已实现（阶段 1）**：`CodeCache`（`jit/code_cache.rs`）与 `CodeBlock` / `CodeReloc` / `CodeTier` / `CodeState` / `Dependency` /
-  `DependsOn` / `Freed` / `JitFn`。
+  `DependsOn` / `Exit` / `ExitValue` / `ExitType` / `Freed` / `JitFn`。
   - 可执行内存在 `jit/exec_memory.rs`（mlirtarget 里 `unsafe` 只在这个文件）：macOS `MAP_JIT` + `pthread_jit_write_protect_np`，Linux memfd 双映射，
     写完刷指令缓存（aarch64 `dc cvau` / `ic ivau`，RISC-V `riscv_flush_icache` 全核，x86 不刷）；数据区（普通读写）与代码区在同一次预留的一整块地址里、紧跟其后，放数据对象、GOT 槽与 `.eh_frame`。
   - 缺省 128MiB = 桩 8MiB + 基线 56MiB + 优化 64MiB，数据区 64MiB（`CodeCache::with_sizes` 可改）；段内顺序分配 + 大小分级空闲表（`jit/segment.rs`）。
@@ -806,7 +807,24 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 - 展开信息：JIT 代码的 `.eh_frame` 注册给运行时（`__register_frame`），否则 Rust 的 panic 展开与栈回溯穿不过 JIT 代码。
 - 性能分析：写 `/tmp/perf-<pid>.map`（perf）；调试器接口受第 3 节限制（8.5.2"冲突"）。
 - 调用约定：本机 macOS arm64 与现用的 Linux AAPCS64 不同（变参全上栈、x18 保留、窄整数参数由调用方扩展等），用 Apple arm64 约定（12.12）；
-  x86 宿主未接（12.11）。
+  Linux x86-64 用 SysV。
+
+#### 8.5.4 出口与前提：猜错后退回
+
+编译出的代码可以假定某件事成立。守卫当场查得出的，用出口；编译时成立、以后可能不成立的，用前提。帧怎么重建、退回哪个解释器、
+前提编号代表什么，都归使用者；语言语义不进 mliruno。
+
+- **守卫与冷块**用现有的 op 写：条件（如 `llvm.intr.sadd.with.overflow` 的溢出标志）经 `llvm.cond_br` 跳到冷块；冷块把活着的值
+  `llvm.store` 进调用方给的缓冲区，再返回出口编号。活值是冷块里普通的操作数，各 pass 与寄存器分配照常处理，不需要栈映射。
+  缓冲区的布局、怎样把"正常返回"和出口编号分开，由使用者定。
+- **出口表**：每个代码块一张，`CodeCache::add_exit(块, Exit)` 加，`CodeCache::exit(块, 编号)` 查。`Exit` 是编号加各活值在缓冲区里的
+  位置和机器类型（`ExitValue` / `ExitType`）；编号由使用者定，同一块里不重复（重复时报错）。块释放前都查得到：已失效的代码可能还在执行，也会从出口出来。
+- **前提**：`DependsOn::Premise(编号)`，编号由使用者定（形状、类型版本、全局变量版本等）。失效走 8.5.2 的流程：`invalidate` 把依赖它的块全部转为
+  `NotEntrant`，再由使用者 `retire` / `collect`。
+  - 失效只拦新的调用。已经在执行的旧代码会照常往下跑：它调出去的函数如果可能让前提失效，返回后要自己加守卫，从出口退出。
+  - `invalidate` 只管已经登记的依赖。在别处编译的代码，装入前由使用者确认前提仍成立。
+- 用例：根包 `tests/jit_exit.rs`（加法溢出、循环中途退出、前提失效；macOS aarch64、Linux x86-64 本机执行，
+  Linux riscv64 在 qemu-user 里执行）与 `crates/mlirtarget/tests/code_cache.rs`。
 
 ## 9. moremath
 
@@ -846,7 +864,14 @@ moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库�
 - 自由函数：重复的、跨文件用的一律收成方法；只在一个文件里用的私有辅助函数保留。mlirformat 不导出自由函数。
 - **顶替，不新增**：新机制落地的同一提交删掉旧实现，不留两条路。行为只有一份答案：同一个问题不许各处各写一份。
 - **算子功能的归属**见 12.17.4-1″；目标差异用类型参数见 12.20.2。
-- 不开"视图"口子（见 6.4）；pass 层不用函数指针表派发、op 集合静态列出。
+- 不开"视图"口子（见 6.4）。
+- **分发按类型，不按字符串**：按 op、类型、种类选行为时用 op 类型、枚举、泛型或 trait，不写 `match` 名字、`name == ".."`、`starts_with`。
+  读外部文本的入口可以认字符串，但只在入口转一次成类型或编号。做法按情况选，表用 functable 现成的：
+  - 分支少，或编译期已知：枚举 `match`、泛型、trait；
+  - 编号小而连续：每支一个类型用 `switch!`，每支一个函数或一项数据用 `JumpTable`（在 `const` 里建）；
+  - 按 op 选行为：登记成表，用 op 编号取；
+  - 不同类型放一个列表：`#[vtable]` + `Obj`。
+- **改动的门槛**：代码质量类的改动（去重、整理）不许明显变慢；改分发方式以实测变快为准，没变快不提交。分发规则管新写的代码，已有的只改热的。
 - 不用锁（见第 3 节）；不用 `'static` 能解决就不用；不用全局变量。
 - 没有 `pub mod`（方言层例外，见 6.6）；`pub` 取最小一级；`macro_rules!` 不套属性宏 / 函数式过程宏。
 - 不设试验开关：新做法直接写成唯一的路径，全部改动作为一个整体测；不好就改对或撤掉，不留开关。`scripts/quality/migration_check.py` 的 V6 数读取点，须为 0。
@@ -902,7 +927,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 ### 12.5 寄存器分配
 
 - 分配器是 `unoalloc`（fork 自 regalloc2 0.15.2，魔改只在这里）：`Ion` 为缺省，`Fastalloc` 为 pass 选项 `fast`。目标是通用分配器：
-  寄存器个数、长度、类型都动态，描述走 trait；接到 moremath 并行的方向已定，还没做。
+  寄存器个数、长度、类型都动态，描述走 trait；接到 functable 并行的方向已定，还没做。
 - O0 也用 Ion：2026-12-11 实测（sort O0 复制 200 份、约 3.6 万个函数，只跑寄存器分配），Fastalloc 墙钟 2.94–2.97 s，不比 Ion 的 2.82–2.90 s 快，产物多 63%。
   分配之后改 IR（建溢出读写、克隆类型）的开销抵掉了它的优势。
   2026-12-16 在 debug 短流水线上重测（9839ce9a6，已撤）：单 crate 编译合计 7.32 → 7.63 s，debug 产物慢一倍（对 LLVM 0.50 → 1.03）。
@@ -911,8 +936,11 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 ### 12.6 JIT
 
-- 已有：代码缓存（8.5.2）、`JitEngine`（把任意 `Target` 写进 `Memory` 再装入），本机 aarch64 真实执行，Apple arm64 调用约定（12.12）。
-- 待做：uno-runner（对应 mlir-runner）与运行时函数、宿主集成（8.5.3）、直接产出内存镜像的 `Target`、x86 宿主。
+- 已有：代码缓存（8.5.2）、`JitEngine`（把任意 `Target` 写进 `Memory` 再装入）、出口与自定义前提（8.5.4），macOS aarch64 与 Linux x86-64 本机执行，Apple arm64 调用约定（12.12）。
+- 待做：uno-runner（对应 mlir-runner）与运行时函数、宿主集成（8.5.3）、直接产出内存镜像的 `Target`。
+- 待做：选指令前的排块（`llvm_lower.rs` 的 `layout_blocks`）只把以 `llvm.unreachable` 结尾的块当冷块，不看分支权重。出口的冷块因此夹在热路中间，
+  快路每次都要跳过它。复现：`llvm.cond_br %溢出 weights([1, 2000]), ^exit, ^done`，两个后继都以 `llvm.return` 结尾，`^exit` 仍排在 `^done` 前，
+  加不加权重产物都一样（三种 64 位架构）。改它会变动所有前端的产物，要单独跑分。
 - 阶段 2 起与第 3 节冲突（8.5.2"冲突"），动手前要用户定。
 
 ### 12.9 测试与回归

@@ -78,4 +78,9 @@ let f = jit.function("f");                                 // borrows the engine
 - Every function is called through an entry stub, so replacing a function means changing one slot.
 - Machine code need not come from an ELF object: build a `CodeBlock` (bytes, symbols, `CodeReloc`s with ELF type numbers) and pass it
   to `CodeCache::install`, or a whole batch to `install_module`, which looks up symbols and applies relocations in parallel.
+- Leaving compiled code when a guess is wrong: a guard branches to a cold block that stores the live values into a buffer the caller
+  passes in and returns an exit number. These are ordinary ops, so no stack maps are needed. `CodeCache::add_exit` records where each
+  value is and its type; rebuilding the frame is up to you.
+- Code can depend on a premise you number yourself (`DependsOn::Premise`): `invalidate` makes all code that depends on it
+  unreachable for new calls. Calls already running continue.
 - Tested on macOS arm64 and Linux x86-64. There is no tiering yet.

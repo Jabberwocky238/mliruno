@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 
 use functable::MultiThreadExecutor;
 use machine::{ABS64, call, call_got, call_got_own, foreign, load, load_got, load_got_local, native, no_host, plus_one, ret};
-use mlirtarget::{CodeBlock, CodeCache, CodeReloc, CodeState, CodeTier, Dependency, DependsOn};
+use mlirtarget::{CodeBlock, CodeCache, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Exit, ExitType, ExitValue};
 
 extern "C" fn host_seven() -> i32 {
     7
@@ -99,6 +99,67 @@ fn lazy_reserve_and_invalidate() {
     assert_eq!(c.invalidate(&x, r_addr), vec![f]);
     assert_eq!(c.state(f), Some(CodeState::NotEntrant));
     assert_eq!(call(stub), 0xFFFF);
+}
+
+/// 自定义前提失效：依赖它的都不再进得去（经别的代码调也一样），不相关的照常；之后走现有的退役、回收
+#[test]
+fn premise_invalidates_only_its_dependents() {
+    let mut c = CodeCache::new(native()).unwrap();
+    let slow = c.install(CodeTier::Baseline, &ret("slow", 500), &no_host).unwrap();
+    let slow = c.range(slow).unwrap().0;
+    let mut add = |name: &str, n, on: &[u64]| {
+        let id = c.install(CodeTier::Optimized, &ret(name, n), &no_host).unwrap();
+        on.iter().for_each(|&p| c.add_dependency(Dependency::new(id, DependsOn::Premise(p))));
+        id
+    };
+    let (a, b, other, free) = (add("a", 1, &[7]), add("b", 2, &[7, 8]), add("other", 3, &[8]), add("free", 4, &[]));
+    let caller = c.install(CodeTier::Optimized, &plus_one("caller", "a"), &no_host).unwrap();
+    assert_eq!(run(&c, "caller"), 2);
+
+    // 没人依赖的编号，以及编号相同的别种前提：都不影响
+    assert!(c.invalidate(&DependsOn::Premise(9), slow).is_empty());
+    assert!(c.invalidate(&DependsOn::Symbol("7".into()), slow).is_empty());
+    assert_eq!((run(&c, "a"), run(&c, "b")), (1, 2));
+
+    assert_eq!(c.invalidate(&DependsOn::Premise(7), slow), [a, b]);
+    assert_eq!((run(&c, "a"), run(&c, "b"), run(&c, "caller")), (500, 500, 501));
+    assert_eq!((run(&c, "other"), run(&c, "free")), (3, 4));
+    assert_eq!([a, b, other, free, caller].map(|id| c.state(id).unwrap()), [CodeState::NotEntrant, CodeState::NotEntrant, CodeState::Live, CodeState::Live, CodeState::Live]);
+
+    // 换上不依赖它的新版本；旧的退役、释放后，前提再失效也碰不到新的
+    c.install(CodeTier::Optimized, &ret("a", 10), &no_host).unwrap();
+    c.retire(a);
+    c.retire(b);
+    assert_eq!(c.collect().len(), 2);
+    assert!(c.invalidate(&DependsOn::Premise(7), slow).is_empty());
+    assert_eq!((run(&c, "a"), run(&c, "caller"), run(&c, "other")), (10, 11, 3));
+}
+
+/// 出口表随代码块：同一编号各块各有自己的，失效、退役后还查得到，释放后没有
+#[test]
+fn exits_live_as_long_as_their_code() {
+    let mut c = CodeCache::new(native()).unwrap();
+    let a = c.install(CodeTier::Baseline, &ret("a", 1), &no_host).unwrap();
+    let b = c.install(CodeTier::Baseline, &ret("b", 2), &no_host).unwrap();
+    let d = c.install_data(&i32_object("d", 3), &no_host).unwrap();
+    let one = Exit::new(1).value(ExitValue::new(0, ExitType::Int(64))).value(ExitValue::new(8, ExitType::Float(64)));
+    c.add_exit(a, one.clone()).unwrap();
+    c.add_exit(a, Exit::new(2)).unwrap();
+    c.add_exit(b, Exit::new(1)).unwrap();
+    assert!(c.add_exit(a, Exit::new(1)).is_err(), "编号重复");
+    assert!(c.add_exit(d, Exit::new(1)).is_err(), "数据块没有出口");
+    assert_eq!(c.exit(a, 1), Some(&one), "报错时不改原来的");
+    assert_eq!((c.exit(a, 3), c.exit(b, 2), c.exit(d, 1)), (None, None, None));
+    assert!(c.exit(b, 1).unwrap().values().is_empty());
+
+    c.install(CodeTier::Baseline, &ret("a", 5), &no_host).unwrap();
+    assert_eq!((c.state(a), c.exit(a, 1)), (Some(CodeState::NotEntrant), Some(&one)));
+    c.retire(a);
+    assert_eq!(c.exit(a, 1), Some(&one));
+    c.collect();
+    assert_eq!(c.exit(a, 1), None);
+    assert!(c.add_exit(a, Exit::new(1)).is_err(), "已释放");
+    assert!(c.exit(b, 1).is_some());
 }
 
 #[test]

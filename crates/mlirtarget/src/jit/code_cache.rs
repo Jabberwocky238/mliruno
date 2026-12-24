@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map};
 
 use functable::{Executor, MultiThreadExecutor, SingleThreadExecutor};
 
@@ -12,7 +12,7 @@ use super::host::Host;
 use super::names::Names;
 use super::segment::Segment;
 use super::symbols::{Found, Slot, Symbols};
-use super::{CodeBlock, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitFn};
+use super::{CodeBlock, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Exit, Freed, JitFn};
 use crate::{Arch, LinkArch, RelocValue, TargetError};
 
 /// 各区的缺省大小：桩 8MiB、基线 56MiB、优化 64MiB（合计 128MiB，都在 aarch64 `bl` 的 ±128MiB 内），数据 64MiB
@@ -76,6 +76,8 @@ struct Entry {
     objects: Vec<String>,
     /// `.eh_frame` 在数据区里的偏移与字节数
     eh: Option<(usize, usize)>,
+    /// 出口编号 → 出口
+    exits: HashMap<u32, Exit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,7 +242,7 @@ impl<A: LinkArch> CodeCache<A> {
         for (i, (&(region, at, size), block)) in placed.blocks.iter().zip(code.iter().chain(data)).enumerate() {
             let id = CodeId(self.entries.len() as u32);
             let base = self.base(region) + at as u64;
-            let mut e = Entry { region, at, size, state: CodeState::Live, functions: Vec::new(), objects: Vec::new(), eh: placed.ehs.get(i).copied().flatten() };
+            let mut e = Entry { region, at, size, state: CodeState::Live, functions: Vec::new(), objects: Vec::new(), eh: placed.ehs.get(i).copied().flatten(), exits: HashMap::new() };
             if region == Region::Data {
                 for (name, off) in &block.symbols {
                     self.table.objects.insert(name.clone(), (base + off, id));
@@ -458,7 +460,25 @@ impl<A: LinkArch> CodeCache<A> {
         self.entries[id.0 as usize].state = CodeState::NotEntrant;
     }
 
-    /// 记一条依赖
+    /// 给代码块 `id` 的出口表加一个出口。编号在这块里已有、或 `id` 不是还没释放的代码块时报错，表不变
+    pub fn add_exit(&mut self, id: CodeId, exit: Exit) -> Result<(), TargetError> {
+        let e = self.entries.get_mut(id.0 as usize).filter(|e| e.region != Region::Data && e.state != CodeState::Freed);
+        let e = e.ok_or_else(|| TargetError::new(format!("JIT：{id:?} 不是装着的代码块，不能加出口")))?;
+        match e.exits.entry(exit.number) {
+            hash_map::Entry::Occupied(_) => Err(TargetError::new(format!("JIT：{id:?} 已有编号为 {} 的出口", exit.number))),
+            hash_map::Entry::Vacant(v) => {
+                v.insert(exit);
+                Ok(())
+            }
+        }
+    }
+
+    /// 代码块 `id` 的 `number` 号出口。块释放前都查得到：失效、退役的代码可能还在跑，也会从出口出来
+    pub fn exit(&self, id: CodeId, number: u32) -> Option<&Exit> {
+        self.entries.get(id.0 as usize)?.exits.get(&number)
+    }
+
+    /// 记一条依赖。只管此后的失效：在别处编译的代码，装入前由使用者确认前提仍成立
     pub fn add_dependency(&mut self, d: Dependency) {
         self.deps.entry(d.on).or_default().push(d.code);
     }
@@ -535,6 +555,7 @@ impl<A: LinkArch> CodeCache<A> {
             e.state = CodeState::Freed;
             e.functions = Vec::new();
             e.objects = Vec::new();
+            e.exits = HashMap::new();
             freed.push(Freed { id, addr, len, eh_frame });
         }
         dirty.flush(&self.mem);

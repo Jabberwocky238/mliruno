@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use super::CodeReloc;
 
-/// 可重定位的代码（或数据）块（数据块也用它，只是不带 `.eh_frame`）：编译任务（moremath `split`）只在普通内存里产出它，再由持有
+/// 可重定位的代码（或数据）块（数据块也用它，只是不带 `.eh_frame`）：编译任务（functable `scope` / `execute`）只在普通内存里产出它，再由持有
 /// `&mut CodeCache` 的线程统一装入（SPEC 8.5.2 无锁并行装入）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodeBlock {
