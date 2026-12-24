@@ -283,6 +283,17 @@ fn failed_install_leaves_no_got() {
     assert_eq!(run(&c, "a"), 7);
 }
 
+/// 装入失败后用同一个宿主地址再装：失败那次建的 GOT 槽还没写过内容，不能当成现成的用
+#[test]
+fn failed_install_leaves_no_unwritten_got() {
+    let mut c = CodeCache::new(native()).unwrap();
+    let seven = 7i32;
+    let host = |n: &str| (n == "d").then_some(&raw const seven as u64);
+    assert!(c.install_module(CodeTier::Baseline, &[load_got("a", "d"), plus_one("b", "missing")], &[], &host, &threads(1)).is_err());
+    c.install(CodeTier::Baseline, &load_got("a", "d"), &host).unwrap();
+    assert_eq!(run(&c, "a"), 7);
+}
+
 /// 几个线程同时建缓存：代码区与数据区总在够得着的距离内
 #[test]
 fn caches_created_concurrently() {
