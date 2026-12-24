@@ -17,8 +17,9 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use moremath::DomTree;
 use crate::behaviors::Access;
@@ -62,7 +63,7 @@ impl Pass for Mem2Reg {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 各 region 的控制流只算一次，各槽共用（提升只加块参数、改分支实参，不改块与后继）
         let mut cfgs = Cfgs::new();
         loop {
@@ -717,7 +718,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &functable::SingleThreadExecutor).unwrap();
+        let go = || PassManager::on("llvm.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::one_thread()).unwrap();
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
         let out = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(!out.contains("getelementptr") && !out.contains("alloca") && out.contains("llvm.return %arg0"), "{}", &out[..out.len().min(400)]);

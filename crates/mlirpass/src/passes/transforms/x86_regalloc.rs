@@ -14,9 +14,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IdMap, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
-use mlirformat::{Exec, Reg, SsaCfg};
+use mlirformat::{Reg, SsaCfg};
 use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
@@ -77,7 +78,7 @@ impl Pass for X86RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         PreRegAllocStep::run(cx, ssa, op, self, exec)
             .and_then(|()| self.allocate(cx, ssa, op, exec))
             .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))

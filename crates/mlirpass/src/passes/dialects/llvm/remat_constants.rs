@@ -12,9 +12,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{IdMap, OpId, Traits};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use super::loops::{loops, nest, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
@@ -94,7 +95,7 @@ impl Pass for RematerializeConstants {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);

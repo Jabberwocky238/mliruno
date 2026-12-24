@@ -18,6 +18,7 @@ mod pattern;
 mod reduction;
 mod vectorizer;
 
+use functable::MultiThreadExecutor;
 use analysis::Analysis;
 use cursor::Cursor;
 use deps::Deps;
@@ -32,7 +33,7 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -73,7 +74,7 @@ impl Pass for AffineVectorize {
         "affine-super-vectorize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !self.fastest.is_empty() && self.fastest.len() != self.sizes.len() {
             return Err(PassError::new(self.name(), "Fastest varying pattern specified with different size than the vector size."));
         }

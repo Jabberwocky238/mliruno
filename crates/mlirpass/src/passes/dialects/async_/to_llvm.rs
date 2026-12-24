@@ -14,9 +14,10 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FunctionType, IntoStatic, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, async_, builtin, func, llvm};
-use mlirformat::{At, Cursor, Exec, SsaCfg, SymbolOp, Table};
+use mlirformat::{At, Cursor, SsaCfg, SymbolOp, Table};
 
 use super::to_runtime::module_body;
 use crate::passes::conversions::{Build, LlvmTypes};
@@ -453,7 +454,7 @@ impl Pass for ConvertAsyncToLlvm {
         "convert-async-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let c = Conv { cx, module: root, body, types: LlvmTypes::default() };
         c.declare_api(ssa);

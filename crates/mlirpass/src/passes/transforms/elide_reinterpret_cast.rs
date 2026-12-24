@@ -7,13 +7,14 @@
 //!
 //! 同上游（一次 partial conversion）：按先序访问各 op，只改写一次，不折叠、不删死代码。
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineMap, ApInt, Attribute, Const, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::Ofr;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -40,7 +41,7 @@ impl Pass for ElideReinterpretCast {
         "memref-elide-reinterpret-cast"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::CopyOp>() || ssa.op(o).is::<memref::LoadOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {

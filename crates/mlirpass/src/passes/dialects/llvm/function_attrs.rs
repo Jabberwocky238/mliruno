@@ -15,9 +15,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, NamedAttr, OpId, Str, Traits, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::alias::is_llvm_ptr;
 use crate::{Pass, PassCx, PassError};
@@ -123,7 +124,7 @@ impl Pass for FunctionAttrs {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };

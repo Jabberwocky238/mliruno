@@ -11,9 +11,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, NamedAttr, OpId, Str, Ty, ValueId};
 use mlirformat::dialects::{arith, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -49,7 +50,7 @@ impl Pass for ParallelForToNestedFors {
         "scf-parallel-for-to-nested-fors"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
         for op in work {
             let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
@@ -94,7 +95,7 @@ impl Pass for ForallToForLoop {
         "scf-forall-to-for"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ForallOp>()).collect();
         for op in work {
             let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };
@@ -113,7 +114,7 @@ impl Pass for ForallToParallelLoop {
         "scf-forall-to-parallel"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ForallOp>()).collect();
         for op in work {
             let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };

@@ -16,9 +16,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{IntoStatic, OpId, Ty, Type};
 use mlirformat::dialects::{arith, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RegionSimplify, Rewriter, Rule, RuleTable};
@@ -49,7 +50,7 @@ impl Pass for ForToWhileLoop {
         "scf-for-to-while"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

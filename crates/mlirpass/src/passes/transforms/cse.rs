@@ -9,9 +9,10 @@
 
 use core::hash::{BuildHasher, BuildHasherDefault};
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Context, IdHasher, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use smallvec::SmallVec;
-use mlirformat::{AccessKind, Dialects, Exec, SsaCfg};
+use mlirformat::{AccessKind, Dialects, SsaCfg};
 
 use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
@@ -37,7 +38,7 @@ impl Pass for CommonSubexpressionElimination {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出并行处理：进入隔离的 op 本来就换新表，互不影响；
         // 之后这里的遍历仍按原顺序判断它们是否 trivially dead，但不再进入
         // 单线程也同样先逐个借出处理（不看线程数），任何线程数产物逐字节相同
@@ -52,7 +53,7 @@ impl Pass for CommonSubexpressionElimination {
     }
 
     /// 成组按函数跑完各函数之后：模块顶层再消除一遍，不进入各函数（顶层没人用的常量等）
-    fn run_top<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run_top<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let skip: IdSet<OpId> = isolated_children(cx.ctx(), ssa, op).into_iter().collect();
         eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
         Ok(())

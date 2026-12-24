@@ -29,7 +29,7 @@ What the quantity means is the implementer's business.
 
 ## Running tasks and function-pointer tables
 
-Both live in [`functable`](https://crates.io/crates/functable): `Execute` / `Executor` with `SingleThreadExecutor` and `MultiThreadExecutor` (its `std` feature; formerly `moremath::ThreadSingle` / `ThreadMulti`), and `FnSet` / `FnSetOf` / `FnTable`, `switch!`, jump tables.
+Both live in [`functable`](https://crates.io/crates/functable): `Executable` / `Executor` with `SingleThreadExecutor` and `MultiThreadExecutor` (its `std` feature; formerly `moremath::ThreadSingle` / `ThreadMulti`), and `FnSet` / `FnSetOf` / `FnTable`, `switch!`, jump tables.
 
 ## Bits and small syntax
 

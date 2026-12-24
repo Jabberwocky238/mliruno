@@ -6,9 +6,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::aarch64_regalloc::{Aarch64RegAlloc, reg_of};
 use super::regalloc::{bodies, funcs};
@@ -39,7 +40,7 @@ impl Pass for Aarch64PostRa {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 转发与删死写只问寄存器表与角色表，分配器的选项不影响
         let target = Aarch64RegAlloc::new();
         PostRaForwardStep::run(cx, ssa, op, &target, exec).and_then(|()| DeadSlotElimStep::run(cx, ssa, op, &target, exec)).map_err(|e| PassError::new(self.name(), e))?;
@@ -72,7 +73,7 @@ impl Pass for Aarch64PostRaPeephole {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let blocks: Vec<BlockId> = bodies(ssa, op).into_iter().flat_map(|r| ssa.region(r).blocks().to_vec()).collect();
         pair_ldst(ssa, cx.dialects(), &blocks);
         post_index(ssa, cx.dialects(), &blocks);

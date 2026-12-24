@@ -21,9 +21,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::behaviors::ViewTypes;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -52,7 +53,7 @@ impl Pass for ExpandRealloc {
         "expand-realloc"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<memref::ReallocOp>()).collect();
         for op in work {
             let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };

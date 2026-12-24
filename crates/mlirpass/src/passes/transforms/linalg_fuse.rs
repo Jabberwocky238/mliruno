@@ -17,9 +17,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Const, Dim, MemRefType, Op as _, OpId, RegionId, ShapedType, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, linalg, tensor};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use super::Canonicalize;
 use super::linalg_morph::maps_attr;
@@ -59,7 +60,7 @@ impl Pass for LinalgFuseElementwise {
         "linalg-fuse-elementwise-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

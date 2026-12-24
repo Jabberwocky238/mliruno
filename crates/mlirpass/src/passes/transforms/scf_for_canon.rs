@@ -12,9 +12,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineMap, Attribute, OpId, Ty, ValueId};
 use mlirformat::dialects::{affine, memref, scf, tensor};
-use mlirformat::{Def, Exec, SsaCfg};
+use mlirformat::{Def, SsaCfg};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
@@ -45,7 +46,7 @@ impl Pass for ScfForLoopCanonicalization {
         "scf-for-loop-canonicalization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

@@ -34,13 +34,11 @@
 
 - 整个 mliruno 是**并行计算优先**的架构。
 - 性能要求：单线程不要求比谁快；**多线程必须快于所有编译器**。
-- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构
-  （`functable::Execute` 为一个任务，`functable::Executor` 执行一批任务并按任务顺序返回结果；
-  执行器有单线程 `SingleThreadExecutor` 与线程池 `MultiThreadExecutor` 两种实现）。
-- 兼容方式：所有解析、翻译、pass 的接口都接收执行器参数 `&dyn Exec`（mlirformat 定义，任意 `functable::Executor` 自动实现，见 7.1），
-  库内不自行选择执行器。直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
-- 只有入口（如命令行工具的 `main`）才选择具体的 `SingleThreadExecutor` / `MultiThreadExecutor`。
-- 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `&dyn Exec`（见 6.2）。
+- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `&functable::MultiThreadExecutor`，
+  直接传具体类型，不另做封装；直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。
+- 只有入口（如命令行工具的 `main`）才建执行器，一路传下去；只要一个线程就 `MultiThreadExecutor::from(NonZeroUsize::MIN)`，它不起池线程。
+- 池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
+- 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收执行器（见 6.2）。
 - 全仓库使用 **std**（moremath、unoalloc 自身可以不带 std 编译，别处不要求）。
 - **禁止使用锁**（`Mutex`、`RwLock`、`Condvar`）；并发共享只用原子量，且尽可能少用。现有的：`SsaCfg` 的 id 段计数器、驻留表（12.24.4）、rustc 后端的任务分派。
 - **库不读环境变量来决定行为**。例外只有诊断，在建 pass 时读一次（计时、逐 pass 写 IR，见 12.18.1）。
@@ -103,7 +101,7 @@ impl<T: IRParse + IRPrint> IR for T {}
 
 签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context`。
 格式 trait **不带 `Executor` 泛型**，以便做成 `dyn`（打印 trait 可直接 `dyn`；解析是构造函数，标 `where Self: Sized`）。
-并行放在 `SsaCfg` 层的入口函数（`Dialects::parse` / `Dialects::print`）：它接收 `&dyn Exec`（见 7.1），把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
+并行放在 `SsaCfg` 层的入口函数（`Dialects::parse` / `Dialects::print`）：它接收执行器（见 7.1），把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
 
 IR 文字模式（用户 2026-12-06 定：传 `ctx` + `ssa` + 游标）：
 
@@ -538,29 +536,24 @@ mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的�
 pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }          // 只能跑在这个完整名字的 op 上，如 "func.func"
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError>;
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError>;
 }
-// mlirformat::Exec：执行器的 dyn 形式（解析、打印、pass 共用）
-pub trait Exec: Sync { fn threads(&self) -> usize; fn split_dyn<'t>(&self, f: &mut dyn FnMut(&mut Split<'t>)); }
-impl<E: functable::Executor + Sync> Exec for E { .. }   // 任意执行器自动可用
-impl dyn Exec + '_ { pub fn split<'t, F: FnOnce(&mut Split<'t>)>(&self, f: F); }   // 直接用这个
-
-exec.split(|s| for p in parts.iter_mut() { s.spawn(move || work(p)) });   // 同 thread::scope：返回时全部完成
+exec.scope(|s| for p in parts.iter_mut() { s.execute(move || work(p), None); });   // 同 thread::scope：返回时全部完成
 
 let pm = PassManager::on("func.func").add(Canonicalize).add(CommonSubexpressionElimination::new());   // 或 PassManager::new().nest("func.func", ..)
 pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
-- `Executor` 的方法是泛型的，不能 dyn；解析、打印与 pass 之间改传 `&dyn Exec`（定义在 mlirformat），入口仍只选 `SingleThreadExecutor` / `MultiThreadExecutor`。
-- 并行一律经 `split`（同 `functable::Executor::split`，作用如 `std::thread::scope`）：闭包里 `s.spawn(..)` 拆出任务，任务可借用调用方的东西，
-  `split` 返回时全部完成；拆出的任务由空闲线程领走，任务里还可以再 `split`（嵌套并行）。每个 op 每个 pass 一次虚调用，相对 pass 本身的工作量可忽略。
+- 并行一律经 `scope`（`functable::Executor::scope`，作用如 `std::thread::scope`）：闭包里 `s.execute(任务, None)` 加任务，任务可借用调用方的东西，
+  加入后随时可能开始跑，`scope` 返回时全部完成；任务里还可以再 `scope`（嵌套并行）。结果写进各任务自己的格子，返回后按次序取，
+  任何线程数产物都相同。某个任务 panic 时其余的照样跑完，再在 `scope` 处抛出。
 - `PassCx`：只读环境，`Context` 与 `Dialects`。`PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
 - `PassManager` 按顺序在同一个 op 上跑各 pass；pass 的锚点与当前 op 对不上时报错，不静默跳过。
 - `nest(anchor, inner)`：对当前 op 的**直接子 op** 中名为 `anchor` 的每一个运行 `inner`。入口 `run` 把顶层块看作根，
   对其中符合本管线锚点的每个 op 运行。
 - 并行方式：这些 op 各自 `SsaCfg::lend` 借出成独立的 IR，交给执行器并行处理，完成后 `unlend` 归还，id 不变。
   被并行处理的 op 必须与外界隔离（没有 operand / result / successor，内部不引用外部的值，同 MLIR 的 `IsolatedFromAbove`），
-  否则报错。只有一个 op 或执行器单线程时不借出，原地依次运行（借出 / 归还有 O(函数大小) 的开销）。
+  否则报错。只有一个 op 时不借出，原地运行（借出 / 归还有 O(函数大小) 的开销）；借不借与线程数无关，任何线程数产物相同。
 - 成批借出（12.25）：一批 op 的"能不能借出"与遍历只读父 IR，分给各线程同时做（`SsaCfg::lend_plan`）；搬进子 IR 也由各线程同时做
   （`SsaCfg::lend_many`，子 IR 先按次序建好，段号与依次借出相同，产物逐字节不变）。这批 op 有重复或互相包含时退回依次借出。
 
@@ -606,10 +599,10 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - mlirtarget 只做**容器层**：节 / 段布局、符号表、重定位、文件头、模块头、文件组织等指令之上的结构。
 - 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。
 - 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
-- 依赖 moremath 新增的**按顺序回调 / 流式执行接口**（见第 9 节），做到编完一块写一块，不必把整个输出留在内存。
-- 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（moremath 的概念，见第 9 节）。
-- 已实现（ELF）：`ElfObject`（8.4）——`.text` 紧跟文件头，各函数经 `Exec::execute_ordered` 并行编码，
-  编好一个按顺序写一个；数据节、重定位、符号表、节头表写在后面，最后回头改写文件头；REL 格式的 addend 回头 seek 改进 `.text`。
+- 分批并行、按顺序写出：编完一批写一批，不必把整个输出留在内存。
+- 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（见第 9 节）。
+- 已实现（ELF）：`ElfObject`（8.4）——`.text` 紧跟文件头，各函数分批并行编码（一批是线程数的若干倍），
+  一批编好按顺序写出再编下一批；数据节、重定位、符号表、节头表写在后面，最后回头改写文件头；REL 格式的 addend 回头 seek 改进 `.text`。
   输出与先建 `Object` 再 `write` 逐字节相同（单元测试 `test_stream`）。
 
 ### 8.2 目标文件（用户 2026-12-06 定；已实现 ELF）
@@ -702,7 +695,7 @@ mlirtarget 的输出拆成两个正交的 trait：**输出什么**与**输出到
   - 已有：ELF 目标文件（`ElfObject`）、ELF 可执行文件（`Linker`）、汇编 `.s`（`AsmText`）；
   - 以后的 `.ll`、EmitC、Mach-O / COFF、SPIR-V 二进制等（12.4、12.14），都并列成新的 `Target`。
   `Target` 只负责把 IR（或已建好的 `Object`）按自己的格式写进一个 `TargetEmitter`，不关心写到文件还是内存；
-  仍守 8.1：只做容器，单条指令的编码交给 op 的 `MCPrint` / `AsmPrint`，接收 `&dyn Exec`，按函数并行、流式写出。
+  仍守 8.1：只做容器，单条指令的编码交给 op 的 `MCPrint` / `AsmPrint`，接收执行器，按函数并行、流式写出。
 - `TargetEmitter`：**输出器**，即产物写到哪。可 `dyn`，提供顺序写入与回头改写（seek，见 8.1）。两种实现：
   - `OsFile`：写到操作系统文件（命令行工具与 rustc 后端写出的 `.o`）。
   - `Memory`：写到进程内存，产物留在内存里供调用方取用；**JIT（8.5）经 `Memory` 拿到产物**，不落盘。
@@ -715,7 +708,7 @@ pub trait TargetEmitter: Write + Seek {}                 // 可 dyn
 pub struct OsFile { .. }    // OsFile::create(path)；内部带缓冲
 pub struct Memory { .. }    // Memory::new()；bytes() / into_bytes()
 // mlirtarget/src/target/：target.rs、module.rs、asm_text.rs
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }  // 可 dyn
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }  // 可 dyn
 pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输入（原 module.rs 私有的 Input）
 ```
 
@@ -723,9 +716,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
     `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`）、`AsmText<'i, 'a>`（`.s`：`AsmText::new(Module)`）。
     两个生命周期同 `Module`：`SsaCfg<'a>` 对 `'a` 不变，不能并成一个。
   - `ElfWriter::write(obj, &mut dyn TargetEmitter)` 仍公开（写已建好的 `Object`）；流式写出只经 `ElfObject`；
-    `ObjectBuilder::build(exec: &dyn Exec, Module, &Layout)`。`Exec::execute_ordered` 的 dyn 形式把任务结果擦成 `Box<dyn Any + Send>`，
-    所以结果类型要 `'static`（不用锁、不用 unsafe）。
-  - 执行器一律 `&dyn Exec`（第 3 节）。
+    `ObjectBuilder::build(exec: &MultiThreadExecutor, Module, &Layout)`。
 
 ### 8.5 JIT（用户 2026-12-09 定）
 
@@ -815,11 +806,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 ## 9. moremath
 
 moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
-以及全仓库共用的支配树 `DomTree`。执行器与函数指针表（6.3）在 functable：`SingleThreadExecutor` / `MultiThreadExecutor` 实现 `Executor`。
-- `Executor::split(|s| s.spawn(..))`——作用域式拆任务（同 `thread::scope`），任务可借用调用方、可嵌套再拆，返回时全部完成；
-  `Exec`（7.1）是它的 dyn 形式。
-- `Executor::execute_ordered(tasks, each)`：按顺序回调 / 流式执行，任务并行、结果按任务顺序逐个交给回调（缺省实现先收集再回调；`SingleThreadExecutor` 跑一个回调一个；`MultiThreadExecutor` 每个槽位
-  一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。
+以及全仓库共用的支配树 `DomTree`。执行器 `MultiThreadExecutor`（用法见 7.1）与函数指针表（6.3）在 functable。
 
 ## 10. 命令行工具与 rustc 后端
 

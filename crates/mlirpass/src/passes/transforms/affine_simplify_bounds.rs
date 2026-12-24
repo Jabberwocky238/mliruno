@@ -13,6 +13,7 @@
 //! 展开时看穿 `arith.constant`、`arith.muli`，以及结果只是乘积的 `affine.apply`；别的 `affine.apply` 按（map, 操作数）比。上游另有化简 `affine.for` 上下界 map
 //! 的规则（要用值的上下界比较），这里没做。
 
+use functable::MultiThreadExecutor;
 use mlirformat::At;
 use crate::consts::IrBuild;
 use alloc::string::{String, ToString};
@@ -22,7 +23,7 @@ use alloc::vec::Vec;
 use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Ty, ValueId};
 use mlirformat::Def;
 use mlirformat::dialects::{affine, arith};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
@@ -54,7 +55,7 @@ impl Pass for AffineSimplifyWithBounds {
         "affine-simplify-with-bounds"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

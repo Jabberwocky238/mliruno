@@ -4,9 +4,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -20,7 +21,7 @@ impl Pass for MemRefExpand {
         "memref-expand"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let reshapes: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).is::<memref::ReshapeOp>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for r in reshapes {

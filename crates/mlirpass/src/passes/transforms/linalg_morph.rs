@@ -20,9 +20,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, Extended, NamedAttr, Op, OperationState, OpId, RegionId, Str, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::linalg;
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use super::Canonicalize;
 use super::linalg_generalize::{GeneralizeTable, generalize};
@@ -68,7 +69,7 @@ impl Pass for LinalgMorph {
         self.name
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let d = self.dirs;
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).name().starts_with("linalg.")).collect();
         for op in work {

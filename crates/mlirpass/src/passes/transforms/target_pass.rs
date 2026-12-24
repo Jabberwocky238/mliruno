@@ -6,8 +6,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use core::marker::PhantomData;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{OpId, Type};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::machine::{Accesses, copy_prop, dead_slot_stores, drop_outgoing_args, redundant_slot_loads, redundant_slot_stores};
 use super::regalloc::{Config, Isa, bodies, sp_class};
@@ -17,10 +18,10 @@ use crate::{Pass, PassCx, PassError};
 pub(super) trait Step: 'static {
     const NAME: &str;
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, exec: &dyn Exec) -> Result<(), String>;
+    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, exec: &MultiThreadExecutor) -> Result<(), String>;
 }
 
-type Run = dyn Fn(PassCx<'_>, &mut SsaCfg<'_>, OpId, &dyn Exec) -> Result<(), String> + Send + Sync;
+type Run = dyn Fn(PassCx<'_>, &mut SsaCfg<'_>, OpId, &MultiThreadExecutor) -> Result<(), String> + Send + Sync;
 
 /// 步骤 `K` 用在某个目标上；目标收在闭包里，类型不带目标
 pub struct TargetPass<K> {
@@ -43,7 +44,7 @@ impl<K: Step> Pass for TargetPass<K> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         (self.run)(cx, ssa, op, exec).map_err(|e| PassError::new(K::NAME, e))
     }
 }
@@ -57,7 +58,7 @@ pub struct RegAllocStep;
 impl Step for RegAllocStep {
     const NAME: &str = "regalloc-only";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, exec: &dyn Exec) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, exec: &MultiThreadExecutor) -> Result<(), String> {
         target.allocate(cx, ssa, op, exec)
     }
 }
@@ -78,7 +79,7 @@ pub struct DeadSlotElimStep;
 impl Step for DeadSlotElimStep {
     const NAME: &str = "dead-slot-elim";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &dyn Exec) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
         let isa = &target.isa();
         for region in bodies(ssa, op) {
             let accesses = Accesses::new(ssa, region, cx, |t| isa.reg_of(t) == sp_class(isa));
@@ -97,7 +98,7 @@ pub struct PostRaForwardStep;
 impl Step for PostRaForwardStep {
     const NAME: &str = "post-ra-forward";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &dyn Exec) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
         let isa = &target.isa();
         let (roles, regs) = (isa.roles(), isa.regs(true));
         let phys = |t: &Type<'_>| isa.reg_of(t).and_then(|(c, n)| Some((c, n?)));

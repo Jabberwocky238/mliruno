@@ -7,9 +7,10 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{index, llvm};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -44,7 +45,7 @@ impl Pass for IndexToLlvm {
         "convert-index-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

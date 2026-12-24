@@ -8,8 +8,9 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{OpId, RegionId};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::block_dominance::BlockDominance;
 use crate::alias::MemEffects;
@@ -61,7 +62,7 @@ impl Pass for ControlFlowSink {
         "control-flow-sink"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 上游 walk 是后序
         for op in ssa.op(root).postorder() {
             if !self.behaviors.region().regions_at_most_once(ssa, op) {

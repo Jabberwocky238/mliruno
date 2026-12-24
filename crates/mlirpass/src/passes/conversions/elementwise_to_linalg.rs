@@ -7,6 +7,7 @@
 //! - 输出：每个结果取第一个类型相同的操作数；没有就按第一个操作数的形状建 `tensor.empty`（动态维用 `tensor.dim` 取）。
 //! - 体：把原 op 克隆一份，操作数换成块参数、结果类型换成元素类型（属性原样带上），再 `linalg.yield`。
 
+use functable::MultiThreadExecutor;
 use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::vec;
@@ -14,7 +15,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{AffineMap, Attribute, Dim, Extended, OpId, ShapedKind, Str, Traits, Ty, Type};
 use mlirformat::dialects::{linalg, tensor};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -64,7 +65,7 @@ impl Pass for ElementwiseToLinalg {
         "convert-elementwise-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| matches(&cx, ssa, o)).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {

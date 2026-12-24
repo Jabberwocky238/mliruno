@@ -20,10 +20,11 @@ use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::{Build, LlvmTy};
 use crate::alias::{ordered, plain_store_of, uses_of, LlvmLayout, UseKind, P64, PtrWidth};
@@ -63,7 +64,7 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
             retype_copies::<P>(ssa, op);
             presplit(cx, ssa, op, 64);

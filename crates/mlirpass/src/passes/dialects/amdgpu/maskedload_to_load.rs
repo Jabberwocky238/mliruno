@@ -10,9 +10,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Dim, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, scf, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::behaviors::strides_and_offset;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -48,7 +49,7 @@ impl Pass for AmdgpuMaskedloadToLoad {
         "amdgpu-maskedload-to-load"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

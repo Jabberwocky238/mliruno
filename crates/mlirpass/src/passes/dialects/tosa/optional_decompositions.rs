@@ -5,9 +5,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::tosa;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::behaviors::{tosa_const_shape, tosa_equalize_ranks, tosa_storage};
 use crate::passes::Canonicalize;
@@ -38,7 +39,7 @@ impl Pass for TosaOptionalDecompositions {
         "tosa-optional-decompositions"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

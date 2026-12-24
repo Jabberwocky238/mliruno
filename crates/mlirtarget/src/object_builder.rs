@@ -6,6 +6,7 @@
 //!   或指定的节，成为对象符号；数据里的地址成为 `abs64` / `abs32` 重定位。
 //! - 其他 op 报错。
 
+use functable::{Executor, MultiThreadExecutor};
 use mlirformat::FixupKind;
 use alloc::format;
 use alloc::string::String;
@@ -19,7 +20,7 @@ use mlirformat::dialects::riscv;
 use mlirformat::dialects::x86;
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
-use mlirformat::{Exec, Linkage, OpRef, SsaCfg, Symbol, Target as FixupTarget};
+use mlirformat::{Linkage, OpRef, SsaCfg, Symbol, Target as FixupTarget};
 
 use crate::data::{DataTable, Global, Init};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
@@ -93,7 +94,7 @@ impl ObjectBuilder {
     }
 
     /// 把模块里的函数与全局数据编码成目标文件；函数由 `exec` 并行编码
-    pub fn build(&self, exec: &dyn Exec, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
+    pub fn build(&self, exec: &MultiThreadExecutor, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
         let layout = &self.code_layout(layout);
         let mut obj = Object::new();
         let text = obj.add_section(".text", SectionKind::Text, layout.code_align);
@@ -110,7 +111,7 @@ impl ObjectBuilder {
     /// 各自成节时每个函数的 `.text.<名字>` 在文件里一个接一个
     pub(crate) fn stream(
         &self,
-        exec: &dyn Exec,
+        exec: &MultiThreadExecutor,
         input: Module<'_, '_>,
         layout: &Layout,
         text_offset: u64,
@@ -142,7 +143,7 @@ impl ObjectBuilder {
     /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（参数：函数名、字节；返回放进的节与偏移）放好
     fn fill(
         &self,
-        exec: &dyn Exec,
+        exec: &MultiThreadExecutor,
         input: Module<'_, '_>,
         layout: &Layout,
         obj: &mut Object,
@@ -174,20 +175,18 @@ impl ObjectBuilder {
                 return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).data().name())));
             }
         }
-        let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f, layout.loop_align as usize, layout.loop_max_pad as usize)).collect();
-        let mut first_err = None;
         let mut frames = Vec::new();
-        exec.execute_ordered(tasks, |r| {
-            if first_err.is_some() {
-                return;
+        // 一批编好、按次序放进去再编下一批：编好没放的只有一批
+        for funcs in funcs.chunks(exec.threads() * BATCH) {
+            let mut codes: Vec<_> = funcs.iter().map(|_| None).collect();
+            exec.scope(|s| {
+                for (f, code) in funcs.iter().zip(&mut codes) {
+                    s.execute(move || *code = Some(encode(input, f, layout.loop_align as usize, layout.loop_max_pad as usize)), None);
+                }
+            });
+            for code in codes.into_iter().flatten() {
+                frames.extend(put(obj, code?, layout, &mut place)?);
             }
-            match r.and_then(|e| put(obj, e, layout, &mut place)) {
-                Ok(f) => frames.extend(f),
-                Err(e) => first_err = Some(e),
-            }
-        });
-        if let Some(e) = first_err {
-            return Err(e);
         }
         if let Some(cf) = &layout.unwind {
             unwind::eh_frame(obj, layout, cf, &frames);
@@ -211,6 +210,9 @@ fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
         Some(String::from(s.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(s)))
     })
 }
+
+/// 一批编多少个函数：每个线程这么多
+pub(crate) const BATCH: usize = 32;
 
 /// 编码一个函数（在任务里跑）
 fn encode(input: Module<'_, '_>, f: &FuncOp, loop_align: usize, loop_max_pad: usize) -> Result<Encoded, TargetError> {

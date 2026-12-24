@@ -2,13 +2,14 @@
 //! 缓冲，读写最内维的下标与次内维的若干位异或，打散到不同 bank，避免冲突。读写只能是 `memref.load/store`、
 //! `vector.load/store`、`nvgpu.ldmatrix`（读）、`nvgpu.device_async_copy`（写）；有 `memref.subview` 时不做。
 
+use functable::MultiThreadExecutor;
 use mlircontext::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::alias::MemEffects;
 use mlirformat::AccessKind;
@@ -197,7 +198,7 @@ impl Pass for NvgpuOptimizeSharedMemory {
         "nvgpu-optimize-shared-memory"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ssa.interners().legacy_type(a.memref))).map(|_| ssa.op(o).result(0))).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for m in allocs {

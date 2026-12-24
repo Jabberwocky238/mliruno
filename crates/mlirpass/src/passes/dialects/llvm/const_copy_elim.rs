@@ -20,10 +20,11 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 
@@ -248,7 +249,7 @@ impl Pass for ConstantCopyElim {
         "llvm-const-copy-elim"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }

@@ -24,9 +24,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 use unoalloc::RegClass;
 
 use super::machine::{MachineOp, Roles};
@@ -108,7 +109,7 @@ impl<X: RvXlen> Config for RiscvRegAlloc<X> {
         self.fast
     }
 
-    fn allocate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, exec: &dyn Exec) -> Result<(), String> {
+    fn allocate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
         regalloc::run(ssa, cx.dialects(), op, &self.isa(), self.fast, exec)?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
@@ -126,7 +127,7 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         self.pool.is_empty()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !self.pool.is_empty() {
             riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
         }

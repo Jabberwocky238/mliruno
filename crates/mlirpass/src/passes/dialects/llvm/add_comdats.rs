@@ -7,9 +7,10 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Str};
 use mlirformat::dialects::llvm::{self, Comdat};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -51,7 +52,7 @@ impl Pass for AddComdats {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
         let funcs: Vec<OpId> = ssa

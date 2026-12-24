@@ -11,10 +11,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FunctionType, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::sparse_tensor::{FieldKind, SparseEncoding};
 use mlirformat::dialects::{func, sparse_tensor};
-use mlirformat::{At, Exec, SsaCfg, SymbolVisibility};
+use mlirformat::{At, SsaCfg, SymbolVisibility};
 
 use crate::passes::conversions::Build;
 use super::{encoding, field_shape};
@@ -62,7 +63,7 @@ impl Pass for SparseAssembler {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
         let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         let mut b = Build::new(ssa, cx.dialects());

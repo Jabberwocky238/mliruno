@@ -19,8 +19,9 @@ use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
-use mlirformat::{At, Dialects, Exec, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlirformat::{At, Dialects, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::symbol_dce::attr_refs;
 use crate::alias::MemEffects;
@@ -58,7 +59,7 @@ impl Pass for Sccp {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let lat = {
             let mut s = Solver { ctx, b: &self.behaviors, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default(), symbols: Table::symbols(), tables: SymbolTables::new() };

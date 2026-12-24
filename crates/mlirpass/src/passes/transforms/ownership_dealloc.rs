@@ -22,10 +22,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, OpId, RegionId, ShapedKind, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
 use crate::alias::MemEffects;
@@ -56,7 +57,7 @@ impl Pass for OwnershipBasedBufferDeallocation {
         "ownership-based-buffer-deallocation"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for f in funcs {
@@ -99,7 +100,7 @@ impl Pass for BufferDeallocationPipeline {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         ExpandRealloc::new(false).run(cx, ssa, op, exec)?;
         Canonicalize::new().run(cx, ssa, op, exec)?;
         OwnershipBasedBufferDeallocation::new(self.private_dynamic).run(cx, ssa, op, exec)?;

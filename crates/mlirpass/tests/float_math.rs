@@ -2,10 +2,18 @@
 //! 通用寄存器的调 C 库。
 #![cfg(all(feature = "dialect-aarch64", feature = "dialect-x86", feature = "dialect-riscv"))]
 
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::dialects::{aarch64::Aarch64, func::FuncOp, riscv, x86::X86};
 use mlirformat::{Dialect, Dialects, dialect};
 use mlirpass::{Aarch64Sched, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, RiscvSched, X86ExtElim, X86RegAlloc, X86Sched};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 /// 选指令再调度：产出的 op 没在调度表里登记就报错
 fn select(target: impl Dialect + 'static, pass: impl Pass + 'static, sched: impl Pass + 'static, ir: &str) -> String {
@@ -15,7 +23,7 @@ fn select(target: impl Dialect + 'static, pass: impl Pass + 'static, sched: impl
     ds.add(target);
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = functable::SingleThreadExecutor;
+    let exec = one_thread();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(pass).add(sched).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
@@ -104,7 +112,7 @@ fn x86_asm(ir: &str) -> String {
     ds.add(<X86>::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = functable::SingleThreadExecutor;
+    let exec = one_thread();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86Sched::new()).add(X86RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let f = ssa.block(ssa.top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>()).unwrap();

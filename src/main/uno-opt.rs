@@ -14,7 +14,9 @@
 // 一个架构方言都没开时没有目标机器可选
 #![cfg_attr(not(any(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code))]
 
-use functable::FnTable;
+use core::num::NonZeroUsize;
+
+use functable::{FnTable, MultiThreadExecutor};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -31,8 +33,7 @@ use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Rv32, Rv64};
 use mliruno::pass::{P32, P64};
 use mliruno::context::{Context, Op, OpId};
 use mliruno::format::dialects::builtin;
-use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
-use functable::{MultiThreadExecutor, SingleThreadExecutor};
+use mliruno::format::{dialect, At, Dialects, PrintFlags, SsaCfg};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
@@ -1839,7 +1840,7 @@ impl Pass for Boxed {
         self.0.needs_symbol_table()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut mliruno::format::SsaCfg<'a>, op: mliruno::context::OpId, exec: &dyn Exec) -> Result<(), mliruno::pass::PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut mliruno::format::SsaCfg<'a>, op: mliruno::context::OpId, exec: &MultiThreadExecutor) -> Result<(), mliruno::pass::PassError> {
         self.0.run(cx, ssa, op, exec)
     }
 }
@@ -1989,7 +1990,7 @@ impl From<String> for Failure {
 }
 
 /// 处理一段输入，返回打印结果
-fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src: &str) -> Result<Vec<u8>, Failure> {
+fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, src: &str) -> Result<Vec<u8>, Failure> {
     let t = std::time::Instant::now();
     let report = |what: &str, t: std::time::Instant| {
         if o.timing {
@@ -2089,7 +2090,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
 }
 
 /// 管线跑完的 IR 写成机器码：顶层的 `builtin.module` 先拆平，再经 `ElfObject`（`.o`）或 `AsmText`（`.s`）写进内存
-fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
+fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
     flatten_modules(ssa);
     let module = Module::new(dialects, ctx, ssa, ssa.top());
     let mut out = Memory::new();
@@ -2155,13 +2156,7 @@ fn run(o: &Options) -> Result<(), String> {
     build_pipeline(o)?;
 
     // 入口选择执行器（SPEC 第 3 节）
-    let multi;
-    let exec: &dyn Exec = if o.single_thread {
-        &SingleThreadExecutor
-    } else {
-        multi = MultiThreadExecutor::default();
-        &multi
-    };
+    let exec = &if o.single_thread { MultiThreadExecutor::from(NonZeroUsize::MIN) } else { MultiThreadExecutor::default() };
 
     let mut out: Vec<u8> = Vec::new();
     let mut failed = Vec::new();

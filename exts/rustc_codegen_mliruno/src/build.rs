@@ -38,7 +38,7 @@ impl<'a> ModuleIr<'a> {
     }
 
     /// `--emit=llvm-ir`：按 custom 形式打印整个模块（同原来读入文本再打印的 `validate`）
-    pub(crate) fn print(&mut self, exec: &dyn mliruno::format::Exec) -> String {
+    pub(crate) fn print(&mut self, exec: &functable::MultiThreadExecutor) -> String {
         let mut dialects = Dialects::new();
         dialects.add(BuiltinDialect::all());
         dialects.add(LlvmDialect::all());

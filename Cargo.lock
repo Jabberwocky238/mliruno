@@ -137,9 +137,9 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "functable"
-version = "0.3.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ede3a9b0f27a361871c023ea0fbd25c58dcd4f75a94011cba7cc37abc9c4423"
+checksum = "83a90ca6e9f6aed94368758df2c3d2a8424670ea001d281ffee1dd156279fb65"
 dependencies = [
  "functable-macros",
 ]

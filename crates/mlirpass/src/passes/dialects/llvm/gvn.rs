@@ -22,10 +22,11 @@ use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{Access, At, Exec, SsaCfg};
+use mlirformat::{Access, At, SsaCfg};
 
 use crate::passes::conversions::{Build, case_values};
 use moremath::DomTree;
@@ -62,7 +63,7 @@ impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             // 模块一类：各函数分别处理（可并行）

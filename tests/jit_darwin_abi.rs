@@ -3,15 +3,22 @@
 #![cfg(feature = "dialect-aarch64")]
 #![cfg(all(target_arch = "aarch64", target_os = "macos"))]
 
+use std::num::NonZeroUsize;
+
 use mliruno::context::Context;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::aarch64::Aarch64 as Isa;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
-use functable::SingleThreadExecutor;
+use functable::MultiThreadExecutor;
 use mliruno::pass::{Aarch64RegAlloc, LlvmToAarch64, PassCx, PassManager};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 /// 9 个以上整数实参：后 4 个在栈上（Apple：偏移 0、2、4、8）
 const IR: &str = r#"module {
@@ -85,7 +92,7 @@ fn darwin_calls() {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = SingleThreadExecutor;
+    let exec = one_thread();
     let mut ssa = ds.parse(&ctx, IR, &exec).unwrap();
     PassManager::new().add(LlvmToAarch64::darwin()).add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let top = ssa.top();

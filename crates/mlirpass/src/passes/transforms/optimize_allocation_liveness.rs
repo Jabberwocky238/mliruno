@@ -7,9 +7,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::buffer_loop_hoisting::Hoisting;
 use crate::alias::MemEffects;
@@ -32,7 +33,7 @@ impl Pass for OptimizeAllocationLiveness {
         "optimize-allocation-liveness"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 上游锚定 func.func；这里对 `op` 里（含自身）的每个有函数体的函数各做一遍
         let funcs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())).collect();
         for f in funcs {

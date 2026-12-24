@@ -51,7 +51,7 @@ mliruno = { version = "=0.3.26", features = ["dialect-riscv"] }   # 用到哪个
 
 - **不要绕开 op 宏。** 从结构体建 op（`Default` + 字段赋值），由宏生成的 `Op::state` 排布 operand；永远不要手拼 `Operation`。
 - **trait 是位，行为是表。** 有 / 无的性质用 `traits(..)`；"怎么做"写成行为实现，登记进需要它的 pass。
-- **接收执行器，从不自己选。** 你的 pass 收到 `&dyn Exec`；只有你的 `main` 选 `SingleThreadExecutor` 或 `MultiThreadExecutor`。
+- **接收执行器，从不自己选。** 你的 pass 收到 `&MultiThreadExecutor`；只有你的 `main` 建它，并决定线程数。
 - **不用锁、不用全局变量。** pass 会在不同 op 上并发运行。
 - **一个 op 一个文件，逐个写出。** 不要用 `macro_rules!` 包装 `#[mlir::op]`。用脚本按模板生成文件没问题。
 

@@ -9,9 +9,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use super::common::{fixed_dims, tile_offsets};
 use crate::passes::Canonicalize;
@@ -51,7 +52,7 @@ impl Pass for XeGPUVectorLinearize {
         "xegpu-vector-linearize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lower.run(cx, ssa, op, exec)?;
         self.unroll.run(cx, ssa, op, exec)?;
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();

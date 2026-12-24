@@ -29,9 +29,10 @@ mod wmma;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, NamedAttr, OpId, Str};
 use mlirformat::dialects::{func, gpu};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{AmdgpuToRocdl, ConvertToLlvm, Lowering, LlvmTypes, ReconcileUnrealizedCasts};
 use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, RuleTable};
@@ -91,7 +92,7 @@ impl Lower {
 
     /// `root` 里的每个 `gpu.module` 转到 `v`
     #[allow(clippy::too_many_arguments)]
-    fn run<'a>(&self, pass: &str, v: Vendor, runtime: Runtime, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, pass: &str, v: Vendor, runtime: Runtime, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let modules: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<gpu::GPUModuleOp>()).collect();
         let types = self.types(v);
         // 先贪心改写（同上游 `populateGpuRewritePatterns` + `applyPatternsGreedily`：展开 global_id，顺带折叠、合并常量）
@@ -189,7 +190,7 @@ impl Pass for GpuToRocdl {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.opts.run(self.name(), Vendor::Rocdl(self.chipset), self.runtime, cx, ssa, root, exec)
     }
 }
@@ -233,7 +234,7 @@ impl Pass for GpuToNvvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.opts.run(self.name(), Vendor::Nvvm, Runtime::Unknown, cx, ssa, root, exec)
     }
 }
@@ -276,7 +277,7 @@ impl Pass for MathToXevm {
         "convert-math-to-xevm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         math::lower_native(cx, ssa, root, self.arith);
         if self.ocl {
             let types = LlvmTypes::new(0).data_layout(ssa, root);

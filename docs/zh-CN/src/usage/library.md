@@ -42,9 +42,9 @@ dialects.add(arith);
 ## 2. 选执行器（只在这里）
 
 ```rust
-use functable::{MultiThreadExecutor, SingleThreadExecutor};
+use functable::MultiThreadExecutor;
 
-let exec = MultiThreadExecutor::default();   // 或 &SingleThreadExecutor
+let exec = MultiThreadExecutor::default();   // 只要一个线程：MultiThreadExecutor::from(NonZeroUsize::MIN)
 ```
 
 库从不自己选执行器。在入口选一个，往下传。

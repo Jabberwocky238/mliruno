@@ -28,7 +28,7 @@ assert_eq!(transquant!(1.0f64 + 1e-9, f64 to bf16 with TowardZero to u16), 0x3f8
 
 ## 执行任务与函数指针表
 
-都在 [`functable`](https://crates.io/crates/functable)：`Execute` / `Executor`，执行器 `SingleThreadExecutor` 与 `MultiThreadExecutor`（要开它的 `std`；原来的 `moremath::ThreadSingle` / `ThreadMulti`）；以及 `FnSet` / `FnSetOf` / `FnTable`、`switch!`、跳转表。
+都在 [`functable`](https://crates.io/crates/functable)：`Executable` / `Executor`，执行器 `SingleThreadExecutor` 与 `MultiThreadExecutor`（要开它的 `std`；原来的 `moremath::ThreadSingle` / `ThreadMulti`）；以及 `FnSet` / `FnSetOf` / `FnTable`、`switch!`、跳转表。
 
 ## 位与小语法
 

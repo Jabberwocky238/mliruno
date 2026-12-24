@@ -16,9 +16,10 @@ mod transfer;
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, xegpu};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
 use crate::passes::memref_view::StridedMetadata;
@@ -64,7 +65,7 @@ impl Pass for VectorToXeGPU {
         "convert-vector-to-xegpu"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         slm::promote_allocas(cx, ssa, op);
         self.driver.run(cx, ssa, op, exec)
     }

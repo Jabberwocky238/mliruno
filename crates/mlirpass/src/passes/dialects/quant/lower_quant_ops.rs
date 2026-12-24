@@ -11,10 +11,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, Extended, IntoStatic, OpId, Scalar, ShapedKind, Str, Ty, Type, ValueId};
 use mlirformat::dialects::quant::{QuantParams, UniformQuantized};
 use mlirformat::dialects::{arith, linalg, quant, shape, tensor};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -40,7 +41,7 @@ impl Pass for LowerQuantOps {
         "lower-quant-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<quant::QuantizeCastOp>() || ssa.op(o).is::<quant::DequantizeCastOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {

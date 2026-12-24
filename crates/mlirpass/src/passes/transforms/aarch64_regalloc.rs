@@ -13,9 +13,10 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
@@ -83,7 +84,7 @@ impl Pass for Aarch64RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 死写在这里先删一次：跨调用的（溢出后读回改成重算的常量）这时就能删；aarch64-post-ra 再删它前面几步新产生的，
         // 记在函数上的出参区也由它用完后删
         PreRegAllocStep::run(cx, ssa, op, self, exec)

@@ -13,6 +13,7 @@ mod delinearize;
 mod linearize;
 mod unroll;
 
+use functable::MultiThreadExecutor;
 use as_affine_delinearize::DelinearizeAsAffine;
 use as_affine_linearize::LinearizeAsAffine;
 use builder::IndexBuilder;
@@ -21,7 +22,7 @@ use linearize::LowerLinearize;
 use unroll::VectorUnroll;
 
 use mlircontext::OpId;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{Canonicalize, LoopInvariantCodeMotion};
 use crate::{Pass, PassCx, PassError, RuleTable};
@@ -63,7 +64,7 @@ impl Pass for AffineExpandIndexOps {
         if self.as_affine { "affine-expand-index-ops-as-affine" } else { "affine-expand-index-ops" }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

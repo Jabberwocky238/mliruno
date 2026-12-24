@@ -14,9 +14,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, BlockId, Const, Extended, FunctionType, NamedAttr, OpId, Scalar, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -101,7 +102,7 @@ impl Pass for MathToFuncs {
         "convert-math-to-funcs"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(&r) = ssa.op(root).regions().first() else { return Ok(()) };
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
         let ops: Vec<(OpId, Kind, String, FunctionType<'static>)> =

@@ -4,8 +4,9 @@ A pass is a struct implementing `Pass`. It runs on one op (and everything nested
 called on several ops **at the same time** from different threads — hence `Send + Sync` and `&self`.
 
 ```rust
+use functable::MultiThreadExecutor;
 use mliruno::context::OpId;
-use mliruno::format::{Exec, SsaCfg};
+use mliruno::format::SsaCfg;
 use mliruno::pass::{Pass, PassCx, PassError};
 
 pub struct CountOps;
@@ -15,7 +16,7 @@ impl Pass for CountOps {
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None: any op
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec)
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor)
         -> Result<(), PassError>
     {
         let n = ssa.op(op).preorder().count();
@@ -47,15 +48,15 @@ per call and needs no synchronisation.
 
 ## Parallelism inside a pass
 
-`exec` lets a pass split its own work with `split`, which works like `std::thread::scope`: tasks
-spawned inside the closure may borrow from the caller, and `split` returns when all of them are done.
-Idle threads pick tasks up; a task may call `split` again (nested parallelism).
+`exec` lets a pass split its own work with `scope`, which works like `std::thread::scope`: tasks
+added inside the closure may borrow from the caller, and `scope` returns when all of them are done.
+Idle threads pick tasks up; a task may call `scope` again (nested parallelism).
 
 ```rust
 let mut parts: Vec<_> = /* independent pieces, e.g. lent-out sub-ops */;
-exec.split(|s| {
+exec.scope(|s| {
     for p in parts.iter_mut() {
-        s.spawn(move || work(p));
+        s.execute(move || work(p), None);
     }
 });
 ```

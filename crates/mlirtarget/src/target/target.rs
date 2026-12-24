@@ -1,6 +1,6 @@
 //! 输出类型的 trait
 
-use mlirformat::Exec;
+use functable::MultiThreadExecutor;
 
 use crate::{TargetEmitter, TargetError};
 
@@ -8,5 +8,5 @@ use crate::{TargetEmitter, TargetError};
 ///
 /// 只做容器（SPEC 8.1）：单条指令的编码交给 op 的 `MCPrint` / `AsmPrint`；`exec` 按函数并行，编好一块按顺序写一块。
 pub trait Target {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>;
+    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>;
 }

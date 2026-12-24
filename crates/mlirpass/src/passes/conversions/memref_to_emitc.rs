@@ -10,10 +10,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{emitc, memref};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::emitc_lower::{EmitcTypes, emitc_type, size_t};
 use super::{Build, Cast, Lowering};
@@ -88,7 +89,7 @@ impl Pass for MemRefToEmitC {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)?;
         Self::add_includes(cx, ssa, op, self.lower_to_cpp);
         Ok(())

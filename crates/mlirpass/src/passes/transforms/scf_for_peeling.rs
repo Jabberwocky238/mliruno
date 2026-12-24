@@ -10,9 +10,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, NamedAttr, OpId, Str, Ty, ValueId};
 use mlirformat::dialects::{affine, scf};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{MapComposer, Ofr};
@@ -50,7 +51,7 @@ impl Pass for ForLoopPeeling {
         "scf-for-loop-peeling"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)?;
         // 删掉标记
         for o in ssa.op(root).preorder().collect::<Vec<_>>() {

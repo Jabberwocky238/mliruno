@@ -1,9 +1,10 @@
 //! `UbToLlvm`：ub 方言 → llvm 方言（对应 MLIR 的 `-convert-ub-to-llvm`）：`ub.poison` → `llvm.mlir.poison`（类型按
 //! [`LlvmTypes`] 转），`ub.unreachable` → `llvm.unreachable`。任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
+use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{llvm, ub};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -38,7 +39,7 @@ impl Pass for UbToLlvm {
         "convert-ub-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

@@ -15,6 +15,4 @@ dialect-riscv = ["mlirformat/dialect-riscv"]
 mlirformat = "=0.16.20"
 mlircontext = "=0.4.13"
 moremath = { version = "=0.2.16", features = ["alloc"] }
-
-[dev-dependencies]
-functable = { version = "=0.3.2", features = ["std"] }
+functable = { version = "=0.4.0", features = ["std"] }

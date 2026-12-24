@@ -20,7 +20,4 @@ unoalloc = { version = "=0.1.4", default-features = false }
 # 数学函数的常量折叠：纯 Rust，结果不随主机的 C 库变
 libm = { version = "0.2.16", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
-
-[dev-dependencies]
-# 测试里用线程池 MultiThreadExecutor
-functable = { version = "=0.3.2", features = ["std"] }
+functable = { version = "=0.4.0", features = ["std"] }

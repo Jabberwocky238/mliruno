@@ -1,10 +1,9 @@
 //! `PassManager`：按顺序运行一串 pass；嵌套的管线按 op 并行。
 
+use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{Context, Op, OpId, Traits};
 use mlirformat::dialects::builtin;
 use mlirformat::{At, LendPlan, SsaCfg, SsaError};
-
-use mlirformat::Exec;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -71,7 +70,7 @@ impl PassManager {
     }
 
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
-    pub fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &dyn Exec) -> Result<(), PassError> {
+    pub fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let top = ssa.top();
         if self.anchor.is_none() && self.needs_symbol_table() && ssa.block(top).ops().any(|o| !cx.ctx().has_trait(ssa.op(o).data(), Traits::SYMBOL_TABLE)) {
             return self.run_in_implicit_module(cx, ssa, exec);
@@ -81,7 +80,7 @@ impl PassManager {
     }
 
     /// 顶层的 op 临时套进一个 `builtin.module`（mlir-opt 的隐式 module），在它上面跑本管线，再把 op 放回顶层
-    fn run_in_implicit_module<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run_in_implicit_module<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let top = ssa.top();
         let module = builtin::ModuleOp::default();
         let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op<'a>>::DIALECT, <builtin::ModuleOp as Op<'a>>::NAME);
@@ -100,7 +99,7 @@ impl PassManager {
     }
 
     /// 在 `op` 上依次跑各个 pass（查锚点）；`op` 是模块时，相邻的按函数的 pass（[`Pass::per_function`]）成组按函数并行
-    fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let mut i = 0;
         while i < self.passes.len() {
@@ -181,7 +180,7 @@ impl Pass for Group<'_> {
 
     /// 依次跑；某个 pass 把函数换成了新 op（如选指令把 `llvm.func` 换成 `func.func`）时，后面的跑在新 op 上（按位置找：原来的
     /// 前一个之后、块首），删掉了（如删掉声明）时后面的不跑
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut op = op;
         for p in self.0 {
             let (block, prev, next) = (ssa.op(op).parent_block(), ssa.op(op).prev(), ssa.op(op).next());
@@ -220,7 +219,7 @@ impl Pass for PassManager {
         self.passes.iter().any(|p| p.reads_outer_symbols())
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.run_on(cx, ssa, op, exec)
     }
 }
@@ -248,7 +247,7 @@ impl Pass for Nest {
         "nest"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut ops = Vec::new();
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
@@ -259,12 +258,12 @@ impl Pass for Nest {
     }
 }
 
-/// 在每个 `ops` 上运行 `pass`：只有一个 op 或执行器单线程时原地依次运行；否则各自借出成独立的 IR 并行运行，再归还。
+/// 在每个 `ops` 上运行 `pass`：只有一个 op（或 pass 要看外面的符号）时原地依次运行；否则各自借出成独立的 IR 并行运行，再归还。
 ///
 /// 分批借出（每批是线程数的若干倍）：同一时刻只有少数 op 在子 IR 中（父 IR 的槽位不释放，全部一次借出会让内存翻倍）。
 /// 借出、归还要独占父 IR，只能一个线程做：每一轮里并行跑这一批的同时，另一个任务归还上一批、借出下一批，
 /// 借还不占关键路径
-pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, ops: Vec<OpId>, exec: &dyn Exec) -> Result<(), PassError> {
+pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, ops: Vec<OpId>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
     // 单线程也照样借出（只是不并行）：原地跑与借出跑的编号次序不同，后面按编号排序的地方产物会分叉；借出与否只看 op，
     // 不看线程数，任何线程数产物逐字节相同
     if ops.len() <= 1 || pass.reads_outer_symbols() {
@@ -279,17 +278,18 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
         let upcoming = chunks.get(k + 1).copied();
         {
             let (parent, done, next) = (&mut *ssa, &mut prev, &mut next);
-            exec.split(|s| {
-                for ((op, child), out) in cur.iter_mut().zip(results.iter_mut()) {
-                    let op = *op;
-                    s.spawn(move || *out = pass.run(cx, child, op, exec));
-                }
-                s.spawn(move || {
+            exec.scope(|s| {
+                // 借还只能一个线程依次做，是这一轮里最长的一件：最先加（先加的先被领走），免得别的都做完了还在等它
+                s.execute(move || {
                     give_back(parent, core::mem::take(done));
                     if let Some(c) = upcoming {
                         *next = lend_all(pass, parent, c, exec);
                     }
-                });
+                }, None);
+                for ((op, child), out) in cur.iter_mut().zip(results.iter_mut()) {
+                    let op = *op;
+                    s.execute(move || *out = pass.run(cx, child, op, exec), None);
+                }
             });
         }
         prev = core::mem::replace(&mut cur, Vec::new());
@@ -331,18 +331,18 @@ type Lent<'a> = Vec<(OpId, SsaCfg<'a>)>;
 ///
 /// 能不能借出的检查与遍历只读父 IR，分给各线程同时做（[`SsaCfg::lend_plan`]）；把 op 搬进子 IR 也由各线程同时做
 /// （[`SsaCfg::lend_many`]）。编译速度：原来整个借出都在一个线程上，30000 个函数时占 pass 阶段墙钟的六成（量过）
-fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId], exec: &dyn Exec) -> Result<Lent<'a>, PassError> {
+fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId], exec: &MultiThreadExecutor) -> Result<Lent<'a>, PassError> {
     let mut plans: Vec<Option<Result<LendPlan, SsaError>>> = ops.iter().map(|_| None).collect();
     {
         let shared = &*ssa;
         let group = ops.len().div_ceil(exec.threads() * 4).max(1);
-        exec.split(|s| {
+        exec.scope(|s| {
             for (ops, outs) in ops.chunks(group).zip(plans.chunks_mut(group)) {
-                s.spawn(move || {
+                s.execute(move || {
                     for (&op, out) in ops.iter().zip(outs) {
                         *out = Some(shared.lend_plan(op));
                     }
-                });
+                }, None);
             }
         });
     }
@@ -369,7 +369,7 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
     use mlirformat::{Dialect, Dialects};
-    use functable::{MultiThreadExecutor, SingleThreadExecutor};
+    use core::num::NonZeroUsize;
 
     use super::*;
 
@@ -385,7 +385,7 @@ mod tests {
             Some("func.func")
         }
 
-        fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
             let dead: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<arith::Constant>() && !ssa.value(ssa.op(o).result(0)).has_uses()).collect();
             for o in dead {
                 ssa.op_mut(o).erase();
@@ -443,10 +443,43 @@ func.func @h() -> i32 {
         let ctx = Context::new();
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
-        for exec in [&SingleThreadExecutor as &dyn Exec, &MultiThreadExecutor::default()] {
+        for exec in &[MultiThreadExecutor::from(NonZeroUsize::MIN), MultiThreadExecutor::default()] {
             let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
             pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
             assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), WANT, "threads = {}", exec.threads());
+        }
+    }
+
+    /// 一个函数上的 pass panic：别的函数照样跑完，然后在调用处抛出那个 panic
+    #[test]
+    fn panic_in_a_task_reaches_the_caller() {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        struct Trap<'n>(&'n AtomicUsize);
+        impl Pass for Trap<'_> {
+            fn name(&self) -> &str {
+                "trap"
+            }
+
+            fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+                assert!(ssa.op(op).get::<func::FuncOp>().is_some_and(|f| &*f.sym_name != "f"), "在 @f 上出错");
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+        }
+        let ctx = Context::new();
+        let ds = dialects();
+        for threads in [1, 4] {
+            let exec = MultiThreadExecutor::from(NonZeroUsize::new(threads).unwrap());
+            let mut ssa = ds.parse(&ctx, SRC, &exec).unwrap();
+            let ran = AtomicUsize::new(0);
+            let ops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+            let run = core::panic::AssertUnwindSafe(|| run_each(&Trap(&ran), PassCx::new(&ctx, &ds), &mut ssa, ops, &exec));
+            let panic = std::panic::catch_unwind(run).unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"在 @f 上出错"), "threads = {threads}");
+            assert_eq!(ran.into_inner(), 2, "threads = {threads}");
+            // 执行器还能接着用
+            let again = ds.parse(&ctx, SRC, &exec).unwrap();
+            assert_eq!(ds.print(&ctx, &again, false, &exec), SRC, "threads = {threads}");
         }
     }
 

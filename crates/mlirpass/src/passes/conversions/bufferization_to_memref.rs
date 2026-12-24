@@ -11,9 +11,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::transforms::LowerDeallocations;
 use crate::{Behaviors, BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
@@ -40,7 +41,7 @@ impl Pass for BufferizationToMemRef {
         "convert-bufferization-to-memref"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
         if !ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(op).is::<func::FuncOp>() {
             return Err(fail(String::from("root operation must be a builtin.module or a function")).at(op));

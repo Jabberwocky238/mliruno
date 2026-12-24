@@ -2,7 +2,9 @@
 #![cfg(any(all(feature = "dialect-x86", target_arch = "x86_64"), all(feature = "dialect-aarch64", target_arch = "aarch64")))]
 #![cfg_attr(miri, allow(unused))]
 
-use functable::SingleThreadExecutor;
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mliruno::context::Context;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::{builtin::BuiltinDialect, func::FuncDialect, llvm::LlvmDialect};
@@ -13,6 +15,11 @@ use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 use mliruno::{format::dialects::aarch64::Aarch64 as Isa, pass::{Aarch64RegAlloc as Alloc, LlvmToAarch64 as Select}, target::Aarch64 as Arch};
 #[cfg(target_arch = "x86_64")]
 use mliruno::{format::dialects::x86::X86 as Isa, pass::{LlvmToX86 as Select, X86RegAlloc as Alloc}, target::X86_64 as Arch};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 #[cfg(target_arch = "aarch64")]
 fn arch() -> Arch {
@@ -60,15 +67,15 @@ fn run(ir: &str, optimize: bool, args: [u64; 4]) -> u64 {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let mut ssa = ds.parse(&ctx, ir, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{e}"));
+    let mut ssa = ds.parse(&ctx, ir, &one_thread()).unwrap_or_else(|e| panic!("{e}"));
     let pm = if optimize { PassManager::new().add(JumpThreading::new()) } else { PassManager::new() };
-    pm.add(Select::new()).add(Alloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{e}"));
+    pm.add(Select::new()).add(Alloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{e}"));
     let m = ssa.block(ssa.top()).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
     let body = ssa.region(ssa.op(m).region(0)).blocks()[0];
     let b = ObjectBuilder::new();
     let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
     let mut jit = JitEngine::new(arch()).unwrap();
-    jit.add(&obj, &SingleThreadExecutor, &|_: &str| None).unwrap();
+    jit.add(&obj, &one_thread(), &|_: &str| None).unwrap();
     // SAFETY: 装进去的 f 收四个 i64、返回 i64
     let f = unsafe { core::mem::transmute::<usize, extern "C" fn(u64, u64, u64, u64) -> u64>(jit.function("f").unwrap().addr() as usize) };
     let [c, x, d, y] = args;

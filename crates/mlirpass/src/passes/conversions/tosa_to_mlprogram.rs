@@ -10,9 +10,10 @@
 use alloc::string::String;
 use alloc::vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Str};
 use mlirformat::dialects::{ml_program, tosa};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -41,7 +42,7 @@ impl Pass for TosaToMLProgram {
         "tosa-to-mlprogram"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

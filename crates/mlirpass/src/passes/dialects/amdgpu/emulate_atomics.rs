@@ -12,9 +12,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FloatKind, OpId, Signedness, Type, ValueId};
 use mlirformat::dialects::{amdgpu, arith, cf, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Chipset;
 use crate::passes::conversions::Build;
@@ -56,7 +57,7 @@ impl Pass for AmdgpuEmulateAtomics {
         "amdgpu-emulate-atomics"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {

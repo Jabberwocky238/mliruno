@@ -6,9 +6,10 @@
 
 use alloc::string::String;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, NamedAttr, OpId, Str};
 use mlirformat::dialects::builtin;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -32,7 +33,7 @@ impl Pass for SetLlvmModuleDataLayout {
         "set-llvm-module-datalayout"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if let Some(bad) = self.layout.split('-').filter(|_| !self.layout.is_empty()).find(|s| !SPEC_HEADS.iter().any(|h| s.starts_with(h))) {
             return Err(PassError::new(self.name(), alloc::format!("数据布局里不认识的一段：`{bad}`")).at(root));
         }

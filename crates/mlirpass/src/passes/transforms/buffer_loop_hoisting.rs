@@ -11,9 +11,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, Traits, ValueId};
 use mlirformat::dialects::memref;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::block_dominance::BlockDominance;
 use crate::{Behaviors, BranchCx, Pass, PassCx, PassError};
@@ -51,7 +52,7 @@ impl Pass for BufferHoisting {
         "buffer-hoisting"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         hoist(cx, ssa, op, &self.behaviors, Mode::Dominate);
         Ok(())
     }
@@ -92,7 +93,7 @@ impl Pass for BufferLoopHoisting {
     }
 
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         hoist(cx, ssa, op, &self.behaviors, Mode::Loop);
         Ok(())
     }

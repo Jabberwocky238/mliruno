@@ -15,9 +15,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, Extended, FloatKind, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{builtin, llvm};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 use crate::behaviors::FpWidth;
@@ -84,7 +85,7 @@ impl Pass for FloatConstantPool {
         "llvm-float-const-pool"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }

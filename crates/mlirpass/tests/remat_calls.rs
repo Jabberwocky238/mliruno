@@ -1,10 +1,17 @@
 //! 常量重做（分配前）：同一块里多次使用的常量，每过一次调用重装一次，两次调用之间的各处用处共用一份；没有调用时只有原来那一份。
 #![cfg(feature = "dialect-aarch64")]
 
-use functable::SingleThreadExecutor;
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::{Dialects, dialect};
 use mlirpass::{Aarch64RegAlloc, PassCx, PassManager};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 const CALL: &str = "    %c = aarch64.bl @g implicit(%arg0) : !aarch64.x<0> -> !aarch64.x<30>\n";
 
@@ -27,9 +34,9 @@ fn loads(body: &[&str]) -> usize {
         }
     }
     text += &format!("    %r = aarch64.add_imm %s{n}, 0 : !aarch64.x -> !aarch64.x<0>\n    aarch64.ret %arg1 implicit(%r) : !aarch64.x<30>, !aarch64.x<0>\n  }}\n}}\n");
-    let mut ssa = ds.parse(&ctx, &text, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    PassManager::new().add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    let out = ds.print(&ctx, &ssa, false, &SingleThreadExecutor);
+    let mut ssa = ds.parse(&ctx, &text, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    PassManager::new().add(Aarch64RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let out = ds.print(&ctx, &ssa, false, &one_thread());
     out.matches("aarch64.movz").count()
 }
 

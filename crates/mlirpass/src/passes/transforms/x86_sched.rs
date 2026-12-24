@@ -6,8 +6,9 @@
 //! 调用、跳转、返回、原子读改写、fence、内联汇编、落地块是屏障。标志位（eflags）不参与分配，按唯一资源排序。
 //! 选指令会产出的 op 逐个登记；没登记的报错（同 aarch64 / riscv）。
 
+use functable::MultiThreadExecutor;
 use mlirformat::dialects::x86;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use mlircontext::{OpId, Type};
 use unoalloc::RegClass;
 
@@ -40,7 +41,7 @@ impl Pass for X86Sched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
 }

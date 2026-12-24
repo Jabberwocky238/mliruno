@@ -9,8 +9,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::OpId;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, FuncToLlvm, IndexToLlvm, LlvmTypes, MathToLlvm, MemRefToLlvm, NvvmToLlvm, UbToLlvm, VectorToLlvm, VectorToLlvmOptions};
 use crate::{Pass, PassCx, PassError};
@@ -85,7 +86,7 @@ impl Pass for ConvertToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for d in self.dialects(ssa, op) {
             if let Some(p) = self.lowering(d) {
                 p.run(cx, ssa, op, exec)?;

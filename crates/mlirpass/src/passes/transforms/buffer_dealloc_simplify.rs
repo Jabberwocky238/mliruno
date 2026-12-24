@@ -4,8 +4,9 @@
 
 use alloc::sync::Arc;
 
+use functable::MultiThreadExecutor;
 use mlircontext::OpId;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::behaviors::BufferOrigin;
@@ -33,7 +34,7 @@ impl Pass for BufferDeallocationSimplification {
         "buffer-deallocation-simplification"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let origin = Arc::new(BufferOrigin::new(ssa, &self.behaviors, op));
         let mut driver = Canonicalize::new();
         let rules = driver.rules_mut();

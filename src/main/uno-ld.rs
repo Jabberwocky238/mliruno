@@ -8,7 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use functable::SingleThreadExecutor;
+use core::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mliruno::target::{Aarch64, I386, Linker, OsFile, Riscv, Target, X86_64};
 
 const HELP: &str = "用法：uno-ld [选项] <输入...>
@@ -207,7 +209,7 @@ fn run(o: &Options) -> Result<(), String> {
         linker.script(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let mut out = OsFile::create(&o.output).map_err(|e| format!("写 {} 失败：{e}", o.output.display()))?;
-    linker.emit(&mut out, &SingleThreadExecutor).map_err(|e| format!("链接失败：{e}"))?;
+    linker.emit(&mut out, &MultiThreadExecutor::from(NonZeroUsize::MIN)).map_err(|e| format!("链接失败：{e}"))?;
     drop(out);
     #[cfg(unix)]
     {

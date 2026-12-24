@@ -8,9 +8,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{FloatKind, Attribute, Extended, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{arith, llvm, nvgpu, nvvm, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::{Build, LlvmTypes};
 use crate::{Pass, PassCx, PassError};
@@ -32,7 +33,7 @@ impl Pass for NvgpuToNvvm {
         "convert-nvgpu-to-nvvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| matches!(ssa.op(o).name(), "nvgpu.truncf" | "nvgpu.extf")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         let t = self.types;

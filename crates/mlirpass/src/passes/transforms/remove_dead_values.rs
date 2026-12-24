@@ -23,9 +23,10 @@
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
 use mlirformat::dialects::{func, ub};
-use mlirformat::{Dialects, Exec, SsaCfg};
+use mlirformat::{Dialects, SsaCfg};
 
 use super::sccp::Reach;
 use super::Sccp;
@@ -67,7 +68,7 @@ impl Pass for RemoveDeadValues {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let reach = self.sccp.reach(ctx, ssa, root);
         let list = {

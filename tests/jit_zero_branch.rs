@@ -2,7 +2,9 @@
 #![cfg(any(all(feature = "dialect-aarch64", target_arch = "aarch64"), all(feature = "dialect-x86", target_arch = "x86_64")))]
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use functable::SingleThreadExecutor;
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mliruno::context::Context;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::builtin::BuiltinDialect;
@@ -14,6 +16,12 @@ use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 use mliruno::{format::dialects::aarch64::Aarch64 as Isa, pass::{Aarch64RegAlloc as RegAlloc, LlvmToAarch64 as Select}, target::Aarch64 as Machine};
 #[cfg(target_arch = "x86_64")]
 use mliruno::{format::dialects::x86::{Bits64, X86}, pass::{LlvmToX86 as Select, X86RegAlloc as RegAlloc}, target::X86_64 as Machine};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
+
 #[cfg(target_arch = "x86_64")]
 type Isa = X86<Bits64>;
 
@@ -51,7 +59,7 @@ fn a_zero_test_reads_only_the_bits_of_its_type() {
     ds.add(LlvmDialect::all());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = SingleThreadExecutor;
+    let exec = one_thread();
     let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();
     PassManager::new().add(Select::new()).add(RegAlloc::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     let top = ssa.top();

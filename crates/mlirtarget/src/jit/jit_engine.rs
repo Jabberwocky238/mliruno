@@ -3,8 +3,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlirformat::Exec;
-
+use functable::MultiThreadExecutor;
 use super::elf_module::ElfModule;
 use super::{CodeCache, CodeId, CodeTier, JitFn};
 use crate::{Arch, LinkArch, Memory, Target, TargetError};
@@ -31,7 +30,7 @@ impl<A: LinkArch> JitEngine<A> {
     }
 
     /// 把 `target`（产出 ELF 可重定位目标文件的 `Target`）写进内存再装入；返回装入的块
-    pub fn add(&mut self, target: &dyn Target, exec: &dyn Exec, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<CodeId>, TargetError> {
+    pub fn add(&mut self, target: &dyn Target, exec: &MultiThreadExecutor, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<CodeId>, TargetError> {
         let mut mem = Memory::new();
         target.emit(&mut mem, exec)?;
         self.add_elf("<jit>", mem.into_bytes(), resolve)

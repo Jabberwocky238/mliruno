@@ -38,3 +38,9 @@ pub use target::{AsmText, Module, Target};
 fn test_exec() -> functable::MultiThreadExecutor {
     functable::MultiThreadExecutor::default()
 }
+
+/// 只用调用线程的执行器
+#[cfg(test)]
+fn one_thread() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::from(core::num::NonZeroUsize::MIN)
+}

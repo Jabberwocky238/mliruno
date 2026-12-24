@@ -15,9 +15,10 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{OpId, Str};
 use mlirformat::dialects::llvm;
-use mlirformat::{Exec, Location, SsaCfg};
+use mlirformat::{Location, SsaCfg};
 
 use crate::{Pass, PassCx, PassError};
 
@@ -128,7 +129,7 @@ impl Pass for DiScopeForLlvmFunc {
         "ensure-debug-info-scope-on-llvm-func"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let module_loc = loc_of(ssa, op);
         let mut distinct = next_distinct(ssa, op);
         let cu = match module_loc.fused_with("#llvm.di_compile_unit<") {

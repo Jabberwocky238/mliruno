@@ -12,10 +12,11 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
-use mlirformat::{At, Cursor as TypeCursor, Dialects, Exec, SsaCfg};
+use mlirformat::{At, Cursor as TypeCursor, Dialects, SsaCfg};
 
 use super::regalloc::{Cursor, Cx, funcs};
 
@@ -47,7 +48,7 @@ impl<X: RvXlen> Pass for RiscvConstPool<X> {
         "riscv-const-pool"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         run::<X>(ssa, cx.dialects(), op, &self.bases).map_err(|e| PassError::new(self.name(), e))
     }
 }

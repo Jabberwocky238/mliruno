@@ -16,8 +16,5 @@ smallvec = { version = "1.15", features = ["union", "const_generics"] }
 mlircontext = "=0.4.13"
 mlirformat-macros = "=0.16.13"
 moremath = { version = "=0.2.16", features = ["alloc"] }
-functable = "=0.3.2"
+functable = { version = "=0.4.0", features = ["std"] }
 
-[dev-dependencies]
-# 测试里用线程池 MultiThreadExecutor
-functable = { version = "=0.3.2", features = ["std"] }

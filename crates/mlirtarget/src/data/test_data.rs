@@ -172,7 +172,7 @@ fn long_initializer_on_a_small_stack() {
     ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
     let ctx = Context::new();
     let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-    let build = || ObjectBuilder::new().build(&functable::SingleThreadExecutor, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let build = || ObjectBuilder::new().build(&crate::one_thread(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
     let o = std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, build).unwrap().join().unwrap());
     let want: Vec<u8> = (0..N as u32).flat_map(|i| (i * 3).to_le_bytes()).collect();
     assert!(o.sections.iter().find(|s| s.name == ".rodata").unwrap().data == want);

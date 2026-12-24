@@ -6,9 +6,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Op as _, OpId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::linalg_generalize::{GeneralizeTable, maps_of};
 use super::linalg_morph::{maps_attr, move_body, place, replace};
@@ -39,7 +40,7 @@ impl Pass for LinalgFoldIntoElementwise {
         "linalg-fold-into-elementwise"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Elementwise>()).collect();
         for op in work {
             // 折完的新 op 可能还能再折（生产者的输入又是 transpose / broadcast 的结果）

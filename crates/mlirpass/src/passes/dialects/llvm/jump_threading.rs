@@ -13,10 +13,11 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::conversions::Build;
 
@@ -168,7 +169,7 @@ impl Pass for JumpThreading {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -603,7 +604,7 @@ llvm.func @f(%c: i1, %x: i32, %d: i32, %y: i32) {{
             let mut ctx = Context::new();
             ds.declare_traits(&mut ctx);
             let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
-            let pass = || PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &functable::SingleThreadExecutor).unwrap();
+            let pass = || PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::one_thread()).unwrap();
             std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, pass).unwrap().join().unwrap());
             let f = ssa.block(ssa.top()).ops().last().unwrap();
             let blocks = ssa.region(ssa.op(f).regions()[0]).blocks().to_vec();

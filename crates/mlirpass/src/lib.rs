@@ -4,7 +4,7 @@
 //! - 并行：[`PassManager::nest`] 让内层管线跑在某类子 op 上；这些子 op 各自借出（`SsaCfg::lend`）成独立的 IR，
 //!   交给执行器并行处理，完成后归还（`unlend`），id 不变。被嵌套的 op 必须与外界隔离（没有 operand / result /
 //!   successor，内部不引用外部的值），同 MLIR 的 `IsolatedFromAbove`。
-//! - 执行器：入口传任意 `functable::Executor`（如它的 `SingleThreadExecutor` / `MultiThreadExecutor`），库内经 `mlirformat::Exec` 以 dyn 形式传递。
+//! - 执行器：入口建一个 `functable::MultiThreadExecutor`（只要一个线程就 `from(NonZeroUsize::MIN)`），一路传下去；库内不自己建。
 
 // 选指令、寄存器分配、调度的公共部分按三个架构的需要写，少编几个架构时有些就没人用；三个都开时照常检查
 #![cfg_attr(not(all(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(dead_code, unused_imports, unused_mut, unused_variables))]
@@ -51,4 +51,10 @@ const _: () = {
 #[cfg(test)]
 fn test_exec() -> functable::MultiThreadExecutor {
     functable::MultiThreadExecutor::default()
+}
+
+/// 只用调用线程的执行器
+#[cfg(test)]
+fn one_thread() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::from(core::num::NonZeroUsize::MIN)
 }

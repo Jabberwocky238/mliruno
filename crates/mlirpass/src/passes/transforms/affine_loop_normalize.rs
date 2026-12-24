@@ -9,9 +9,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::affine;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::affine_loop_unroll::promote_if_single_iteration;
 use crate::passes::affine_apply::MapComposer;
@@ -136,7 +137,7 @@ impl Pass for AffineLoopNormalize {
         "affine-loop-normalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 上游 walk 是后序：内层先
         for lp in ssa.op(root).postorder() {
             if let Some(p) = ssa.op(lp).get::<affine::ParallelOp>() {

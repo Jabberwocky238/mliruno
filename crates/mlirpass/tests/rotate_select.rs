@@ -1,9 +1,17 @@
 //! 循环移位（两个操作数相同的 `fshl` / `fshr`）在 x86 上选成一条 `rol` / `ror`。
 #![cfg(feature = "dialect-x86")]
 
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{LlvmToX86, PassCx, PassManager};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 /// 选完指令后 `rol` / `ror` 与 `or` 各几条
 fn select(op: &str, w: u32, second: &str, fixed: bool) -> (usize, usize) {
@@ -13,7 +21,7 @@ fn select(op: &str, w: u32, second: &str, fixed: bool) -> (usize, usize) {
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = functable::SingleThreadExecutor;
+    let exec = one_thread();
     let (k, n) = if fixed { (format!("%k = llvm.mlir.constant(5 : i{w}) : i{w}\n"), "%k") } else { (String::new(), "%n") };
     let ir = format!("module {{\nllvm.func @f(%a: i{w}, %b: i{w}, %n: i{w}) -> i{w} {{\n{k}%r = llvm.intr.{op}(%a, {second}, {n}) : (i{w}, i{w}, i{w}) -> i{w}\nllvm.return %r : i{w}\n}}\n}}\n");
     let mut ssa = ds.parse(&ctx, &ir, &exec).unwrap();

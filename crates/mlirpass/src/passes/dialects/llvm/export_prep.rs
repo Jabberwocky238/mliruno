@@ -8,9 +8,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, Traits};
 use mlirformat::dialects::llvm::{self, Visibility};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -31,7 +32,7 @@ impl Pass for UseDefaultVisibility {
         "llvm-use-default-visibility"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.visibility == Visibility::Default {
             return Ok(());
         }
@@ -89,7 +90,7 @@ impl Pass for LegalizeForExport {
         "llvm-legalize-for-export"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 终结符、要改的后继位置、新的中转块
         let mut plan: Vec<(OpId, usize, BlockId)> = Vec::new();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();

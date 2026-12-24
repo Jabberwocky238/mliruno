@@ -1,9 +1,10 @@
 //! `EmptyTensorToAllocTensor`：`tensor.empty` 换成 `bufferization.alloc_tensor`（MLIR 的 `-empty-tensor-to-alloc-tensor`）。
 //! 同上游用贪心驱动（`applyPatternsGreedily`：自底向上，顺带折叠、删死代码）跑这一条规则。
 
+use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{bufferization, tensor};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -34,7 +35,7 @@ impl Pass for EmptyTensorToAllocTensor {
         "empty-tensor-to-alloc-tensor"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

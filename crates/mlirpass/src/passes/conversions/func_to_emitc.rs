@@ -12,9 +12,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Extended, FunctionType, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, emitc, func};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Build;
 use super::emitc_lower::{EmitcTypes, emitc_type};
@@ -58,7 +59,7 @@ impl Pass for FuncToEmitC {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let old_casts: mlircontext::IdSet<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
         let mut b = Build::new(ssa, cx.dialects());
         let funcs: Vec<OpId> = b.ssa.op(op).preorder().filter(|&o| b.ssa.op(o).is::<func::FuncOp>()).collect();

@@ -25,9 +25,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Extended, NamedAttr, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{builtin, gpu, llvm};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::{Build, LlvmTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, RuleTable};
@@ -47,7 +48,7 @@ impl Pass for XevmToLlvm {
         "convert-xevm-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let types = LlvmTypes::new(0).data_layout(ssa, root);
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut b = Build::new(ssa, cx.dialects());

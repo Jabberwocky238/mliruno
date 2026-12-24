@@ -11,9 +11,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Dim, Extended, OpId, Scalar, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, tensor, tosa};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Lowering;
 use super::tosa_to_tensor::{const_shape, dim, groups_attr};
@@ -44,7 +45,7 @@ impl Pass for TosaToLinalg {
         "tosa-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

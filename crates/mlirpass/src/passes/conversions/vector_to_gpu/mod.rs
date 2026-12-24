@@ -14,9 +14,10 @@ mod wmma;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, scf, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::passes::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -48,7 +49,7 @@ impl Pass for VectorToGpu {
         "convert-vector-to-gpu"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.prepare.run(cx, ssa, op, exec)?;
         let ops = slice::ops_to_convert(cx, ssa, op, self.use_nvgpu);
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

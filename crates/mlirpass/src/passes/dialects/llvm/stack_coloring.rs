@@ -15,9 +15,10 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, IdMap, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, ConstQuery, Exec, SsaCfg};
+use mlirformat::{At, ConstQuery, SsaCfg};
 
 use crate::alias::{is_llvm_ptr, LlvmLayout, PtrWidth, P64};
 use crate::{Pass, PassCx, PassError};
@@ -47,7 +48,7 @@ impl<P: PtrWidth> Pass for StackColoring<P> {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
         let layout = LlvmLayout::<P>::new();
         for f in funcs {

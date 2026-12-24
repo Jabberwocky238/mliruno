@@ -16,7 +16,6 @@ pub mod dialects;
 // 便利宏 dialect!(Scf)（#[macro_export]，路径 mlirformat::dialect!）
 mod dialect_macro;
 mod error;
-mod exec;
 mod fixup;
 mod flow;
 mod function;
@@ -45,7 +44,6 @@ pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 pub use constant_like::{ConstQuery, ConstantLike};
 pub use constraint::*;
 pub use error::{ParseError, PrintError};
-pub use exec::Exec;
 pub use fastmath::FastMathFlags;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, PropsFn, ResultNamesFn, ShadowArgsFn, VerifyFn};

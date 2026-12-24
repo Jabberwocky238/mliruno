@@ -7,7 +7,7 @@ Two traits split the work. A `Target` is *what* to write — `ElfObject`, `Linke
 `OsFile` or `Memory`. Any target works with any emitter; the JIT writes an object into `Memory` and loads it from there.
 
 ```rust
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }
 pub trait TargetEmitter: Write + Seek {}
 ```
 
@@ -17,9 +17,8 @@ pub trait TargetEmitter: Write + Seek {}
   encodes instructions.
 - `mlirtarget` handles everything above instructions: section and segment layout, symbol tables,
   relocations, file and module headers.
-- Output is **streamed** and cooperates with the executor: each function is one task; finished
-  functions are written in order with `Executor::execute_ordered` while later ones are still being
-  encoded. Emitters can seek: a placeholder header is written first and patched at the end.
+- Output is **streamed** and cooperates with the executor: each function is one task; they are
+  encoded in batches, and each batch is written in order before the next one starts. Emitters can seek: a placeholder header is written first and patched at the end.
 
 ## Object files
 

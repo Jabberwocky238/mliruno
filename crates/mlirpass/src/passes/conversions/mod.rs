@@ -81,9 +81,10 @@ mod vector_to_llvm;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{Attribute, BlockId, Extended, FloatKind, IntoStatic, MemRefType, Op, OpId, ShapedKind, ShapedType, Str, TensorType, Traits, Type, ValueId, VectorType};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::{At, Def, Dialects, Exec, SsaCfg};
+use mlirformat::{At, Def, Dialects, SsaCfg};
 
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
@@ -857,7 +858,7 @@ impl Lowering {
 
     /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错。
     /// 不合法的 op（目标方言以外的）先试折叠（[`fold_first`]）
-    pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         Split::run(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
             // 转换前已有的 cast（用户写的）不动
             let before = casts_before(ssa, root, skip);
@@ -964,16 +965,16 @@ pub(super) type WorkWith<'f, 'a, T> = dyn Fn(&mut SsaCfg<'a>, OpId, &[OpId], Vec
 
 /// 转换的任务拆分：`root` 的直接子 op 中隔离的（`IsIsolatedFromAbove`，如 `func.func`）各自借出成独立的 IR，
 /// 一个子 op 一个任务交给 `exec` 并行（子 op 里还有隔离的 op 就再拆）；全部归还后，再在原地处理剩下的部分
-/// （隔离子 op 本身与它们之外的 op）。执行器单线程或可拆的不到两个时不借出，原地一次做完。
+/// （隔离子 op 本身与它们之外的 op）。可拆的不到两个时不借出，原地一次做完。
 pub(super) struct Split;
 
 impl Split {
-    pub(super) fn run<'a>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec, work: &Work<'_, 'a>) -> Result<(), PassError> {
+    pub(super) fn run<'a>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor, work: &Work<'_, 'a>) -> Result<(), PassError> {
         Self::run_with(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], _: Vec<()>| work(ssa, root, skip))
     }
 
     /// 同 [`Split::run`]，各任务有产出：子任务的产出交给外层任务，外层的产出返回
-    pub(super) fn run_with<'a, T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec, work: &WorkWith<'_, 'a, T>) -> Result<T, PassError> {
+    pub(super) fn run_with<'a, T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor, work: &WorkWith<'_, 'a, T>) -> Result<T, PassError> {
         let mut units = Vec::new();
         for &r in ssa.op(root).regions() {
             for &b in ssa.region(r).blocks() {
@@ -991,10 +992,10 @@ impl Split {
             }
         }
         let mut results: Vec<Option<Result<T, PassError>>> = (0..lent.len()).map(|_| None).collect();
-        exec.split(|s| {
+        exec.scope(|s| {
             for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
                 let op = *op;
-                s.spawn(move || *out = Some(Self::run_with(pass, cx, child, op, exec, work)));
+                s.execute(move || *out = Some(Self::run_with(pass, cx, child, op, exec, work)), None);
             }
         });
         let done: Vec<OpId> = lent.iter().map(|(op, _)| *op).collect();

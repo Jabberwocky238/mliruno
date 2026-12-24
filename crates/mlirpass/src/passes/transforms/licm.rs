@@ -13,8 +13,9 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -70,7 +71,7 @@ impl Pass for LoopInvariantCodeMotion {
         "loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         // 后序：内层先于外层
         let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !self.loop_regions(ssa, o).is_empty()).collect();

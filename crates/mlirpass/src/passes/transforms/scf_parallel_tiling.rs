@@ -9,6 +9,7 @@
 //!
 //! 常量都现建，不复用已有的（同上游 `arith::ConstantIndexOp::create`）。块大小为 0 时报错。
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use crate::consts::IrBuild;
 use alloc::vec;
@@ -16,7 +17,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, ValueId};
 use mlirformat::dialects::{affine, arith, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -76,7 +77,7 @@ impl Pass for ScfParallelLoopTiling {
         "scf-parallel-loop-tiling"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.tile_sizes.contains(&0) {
             return Err(PassError::new(self.name(), "tile size cannot be 0"));
         }

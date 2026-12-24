@@ -19,8 +19,9 @@
 
 use core::hash::{BuildHasher, BuildHasherDefault};
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Type};
-use mlirformat::{At, Dialects, Exec, SsaCfg};
+use mlirformat::{At, Dialects, SsaCfg};
 
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
@@ -118,7 +119,7 @@ impl Pass for Canonicalize {
         "canonicalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
         // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
         // 单线程也同样逐个借出、各自一个驱动（各自的迭代预算），不看线程数：任何线程数产物逐字节相同

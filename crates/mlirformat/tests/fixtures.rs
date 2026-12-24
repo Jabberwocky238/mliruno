@@ -11,9 +11,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use functable::Executor;
 use mlircontext::Context;
 use mlirformat::dialects::{affine, arith, arm, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector, x86};
-use mlirformat::{Dialect, Dialects, Exec as _};
+use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
 

@@ -7,7 +7,7 @@ Mach-O、COFF、DWARF、EmitC、SPIR-V、PIE、动态链接还没有。
 两者任意组合；JIT 就是把目标文件写进 `Memory`，再从那里装载。
 
 ```rust
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }
 pub trait TargetEmitter: Write + Seek {}
 ```
 
@@ -15,8 +15,8 @@ pub trait TargetEmitter: Write + Seek {}
 
 - 单条指令的编码完全由 op 自己的 `MCPrint` / `AsmPrint` 负责。`mlirtarget` 从不编码指令。
 - `mlirtarget` 负责指令之上的一切：节和段的布局、符号表、重定位、文件头和模块头。
-- 输出是**流式**的，并与执行器配合：每个函数一个任务；用 `Executor::execute_ordered` 在后面的函数还在编码时，
-  按顺序写出已完成的函数。输出端可以回头改写：先写占位的文件头，最后回头修正。
+- 输出是**流式**的，并与执行器配合：每个函数一个任务，分批编码，
+  一批编好按顺序写出，再编下一批。输出端可以回头改写：先写占位的文件头，最后回头修正。
 
 ## 目标文件
 

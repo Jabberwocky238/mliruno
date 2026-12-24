@@ -11,15 +11,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
 use smallvec::SmallVec;
 
-use crate::{Dialects, Exec, Location, SsaCfg};
+use crate::{Dialects, Location, SsaCfg};
 
 impl Dialects {
     /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。其余选项见 [`print_with`](Self::print_with)
-    pub fn print(&self, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
+    pub fn print(&self, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &MultiThreadExecutor) -> String {
         self.print_with(ctx, ssa, &PrintFlags { generic, ..PrintFlags::default() }, exec)
     }
 
@@ -28,7 +29,7 @@ impl Dialects {
     /// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
     ///
     /// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
-    pub fn print_with(&self, ctx: &Context, ssa: &SsaCfg<'_>, flags: &PrintFlags<'_>, exec: &dyn Exec) -> String {
+    pub fn print_with(&self, ctx: &Context, ssa: &SsaCfg<'_>, flags: &PrintFlags<'_>, exec: &MultiThreadExecutor) -> String {
         let generic = flags.generic;
         let par = exec.threads() > 1;
         let names = Names::new(self, ssa, generic, par && !generic, flags.nameloc_as_prefix);
@@ -52,7 +53,7 @@ impl Dialects {
 
     /// 单独打印一个 op（不带缩进与换行；region 只写 `{...}`，属性与类型不用别名）：值名同整体打印时的名字
     /// （MLIR `Operation::print` 配 `OpPrintingFlags::skipRegions`）
-    pub fn op_text(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, exec: &dyn Exec) -> String {
+    pub fn op_text(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, exec: &MultiThreadExecutor) -> String {
         let names = Names::new(self, ssa, false, false, false);
         let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: true };
         let mut out = String::new();
@@ -61,7 +62,7 @@ impl Dialects {
     }
 
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
-    pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &dyn Exec) -> Vec<String> {
+    pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &MultiThreadExecutor) -> Vec<String> {
         let names = Names::new(self, ssa, false, false, false);
         let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: false };
         values.iter().map(|&v| p.value(v)).collect()
@@ -229,7 +230,7 @@ fn aliased_spans_in(rules: &[(&'static str, &'static str)], text: &str, from: us
 }
 
 /// 同 [`aliased_spans`]；输出大且执行器多线程时在换行处切段并行扫描，再按顺序拼接
-fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &dyn Exec) -> Vec<(usize, usize, &'static str, bool)> {
+fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &MultiThreadExecutor) -> Vec<(usize, usize, &'static str, bool)> {
     const MIN: usize = 1 << 20;
     let threads = exec.threads();
     if threads <= 1 || text.len() < MIN || rules.is_empty() {
@@ -248,10 +249,10 @@ fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &
         }
     }
     let mut parts: Vec<Vec<(usize, usize, &'static str, bool)>> = starts.iter().map(|_| Vec::new()).collect();
-    exec.split(|s| {
+    exec.scope(|s| {
         for (k, part) in parts.iter_mut().enumerate() {
             let (from, to) = (starts[k], starts.get(k + 1).copied().unwrap_or(text.len()));
-            s.spawn(move || *part = aliased_spans_in(rules, text, from, to));
+            s.execute(move || *part = aliased_spans_in(rules, text, from, to), None);
         }
     });
     parts.concat()
@@ -262,7 +263,7 @@ fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &
 ///
 /// 打印位置时（正文里有 [`LOC_START`]..[`LOC_END`] 标记的 op 位置），位置连同其中嵌套的位置也取别名（`#loc`、`#loc1`、..），
 /// 与属性别名一起排序；位置别名与只在位置里用到的属性别名推迟到末尾定义（同 mlir-opt 推迟打印的别名）。
-fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec) -> String {
+fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &MultiThreadExecutor) -> String {
     let spans = aliased_spans_par(rules, &body, exec);
     let has_locs = body.contains(LOC_START);
     // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
@@ -911,7 +912,7 @@ pub struct Printer<'p> {
     generic: bool,
     /// 当前 op 的 region 中 op 的默认方言
     ns: &'p str,
-    exec: &'p dyn Exec,
+    exec: &'p MultiThreadExecutor,
     /// 还可以分段并行：只在最外面一层并行，任务里的打印器为 `false`
     par: bool,
     /// 打印位置（[`PrintFlags::debuginfo`]）
@@ -1139,15 +1140,15 @@ impl<'p> Printer<'p> {
         // 段数取线程数的若干倍，让各段耗时不均时也能摊平
         let chunk = ops.len().div_ceil(threads * 8).max(1);
         let mut parts: Vec<String> = ops.chunks(chunk).map(|_| String::new()).collect();
-        self.exec.split(|s| {
+        self.exec.scope(|s| {
             for (os, part) in ops.chunks(chunk).zip(parts.iter_mut()) {
-                s.spawn(move || {
+                s.execute(move || {
                     let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, serial.names.nameloc, os, seed));
                     let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
                     for &o in os {
                         p.op_into(ctx, ssa, o, part);
                     }
-                });
+                }, None);
             }
         });
         out.reserve(parts.iter().map(String::len).sum());

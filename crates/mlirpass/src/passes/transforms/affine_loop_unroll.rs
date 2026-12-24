@@ -9,9 +9,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, func};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
 use crate::passes::conversions::Build;
@@ -86,7 +87,7 @@ impl Pass for AffineLoopUnroll {
         "affine-loop-unroll"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !(self.factor > 0 || self.factor == -1) {
             return Err(PassError::new(self.name(), "Invalid option: 'unroll-factor' should be greater than 0 or equal to -1"));
         }

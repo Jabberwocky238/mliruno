@@ -4,7 +4,9 @@
 #![cfg(any(all(feature = "dialect-x86", target_arch = "x86_64"), all(feature = "dialect-aarch64", target_arch = "aarch64")))]
 #![cfg_attr(miri, allow(unused))]
 
-use functable::SingleThreadExecutor;
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mliruno::context::Context;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::{builtin::BuiltinDialect, func::FuncDialect, llvm::LlvmDialect};
@@ -15,6 +17,11 @@ use mliruno::target::{ElfObject, ElfWriter, JitEngine, Module, ObjectBuilder};
 use mliruno::{format::dialects::aarch64::Aarch64 as Isa, pass::{Aarch64RegAlloc as Alloc, LlvmToAarch64 as Select}, target::Aarch64 as Arch};
 #[cfg(target_arch = "x86_64")]
 use mliruno::{format::dialects::x86::X86 as Isa, pass::{LlvmToX86 as Select, X86RegAlloc as Alloc}, target::X86_64 as Arch};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 #[cfg(target_arch = "aarch64")]
 fn arch() -> Arch {
@@ -181,8 +188,8 @@ fn dialects() -> (Dialects, Context) {
 
 /// 模块 `ir` 编好装进 JIT；选不了指令时给出原因
 fn compile(ds: &Dialects, ctx: &Context, ir: &str) -> Result<JitEngine, String> {
-    let mut ssa = ds.parse(ctx, ir, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    PassManager::new().add(Select::new()).add(Alloc::new()).run(PassCx::new(ctx, ds), &mut ssa, &SingleThreadExecutor).map_err(|e| e.to_string())?;
+    let mut ssa = ds.parse(ctx, ir, &one_thread()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    PassManager::new().add(Select::new()).add(Alloc::new()).run(PassCx::new(ctx, ds), &mut ssa, &one_thread()).map_err(|e| e.to_string())?;
     let m = ssa.block(ssa.top()).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
     let body = ssa.region(ssa.op(m).region(0)).blocks()[0];
     let b = ObjectBuilder::new();
@@ -193,7 +200,7 @@ fn compile(ds: &Dialects, ctx: &Context, ir: &str) -> Result<JitEngine, String> 
         "sext_arg" => Some(sext_arg as *const () as u64),
         _ => None,
     };
-    jit.add(&obj, &SingleThreadExecutor, &resolve).unwrap();
+    jit.add(&obj, &one_thread(), &resolve).unwrap();
     Ok(jit)
 }
 

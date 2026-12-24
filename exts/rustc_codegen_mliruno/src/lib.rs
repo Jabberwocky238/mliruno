@@ -33,15 +33,14 @@ mod fnbuild;
 mod function;
 mod globals;
 mod module;
-mod queue;
 mod target;
 
 use crate::build::ModuleIr;
-use crate::queue::Workers;
 
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use rustc_codegen_ssa::back::write::produce_final_output_artifacts;
 use rustc_codegen_ssa::traits::CodegenBackend;
@@ -50,7 +49,7 @@ use rustc_data_structures::marker::IntoDynSyncSend;
 use rustc_data_structures::sync::par_for_each_in;
 use rustc_data_structures::unord::UnordSet;
 use rustc_middle::dep_graph::IncrCompSession;
-use rustc_middle::mono::{CodegenUnit, MonoItemPartitions};
+use rustc_middle::mono::MonoItemPartitions;
 use rustc_middle::ty::TyCtxt;
 use rustc_session::{CodegenBackendInit, EarlySession, Session};
 use rustc_span::Symbol;
@@ -170,37 +169,52 @@ impl CodegenBackend for MlirunoBackend {
             kind,
             module: Some(module),
         };
-        // 本线程（rustc 多线程模式下是 rustc 的线程池）用 `TyCtxt` 逐个生成 CGU，生成一个就交出一个；同时最多 `exec.threads()` 个
-        // 线程取走去做 pass → 发射（不碰 `TyCtxt`，内部用同一个池），两边重叠。结果按 CGU 的序号排
+        // 本线程（rustc 多线程模式下是 rustc 的线程池）用 `TyCtxt` 逐个生成 CGU，生成一个就加进 `exec` 的 scope，池里的线程随即取走
+        // 去做 pass → 发射（不碰 `TyCtxt`，内部的并行也用同一个池），两边重叠。结果写进各 CGU 自己的格子。
+        // 最后一个 CGU 由生成它的线程就地做：在 scope 里等的线程不领别的 scope 的任务，全交给池的话，剩下的 CGU 内部再拆，本线程也只能
+        // 干等（只有一个 CGU、两个线程时就成了单线程，编译慢四成）
         let allocator_kind = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx).filter(|_| machine.is_some());
-        let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
         let on = machine.as_ref().zip(dialects.as_ref());
-        let workers = Workers::new(units.len() + usize::from(allocator_kind.is_some()), exec.threads(), |mut job: Job<'static>| {
-            let result = job.run(on, &exec, own_sections, pic, optimize);
-            (job, result)
-        });
-        std::thread::scope(|s| {
-            // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
-            let put = IntoDynSyncSend(|idx: usize, job| workers.put(s, idx, job));
-            // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
-            let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
-            par_for_each_in(&units[..], |&(idx, cgu)| {
-                // 整个捕获：只捕获 `.0` 就丢了包装上的 DynSync
-                let put = &put;
-                if let Some(m) = module::codegen_cgu(tcx, cgu.name(), unwind) {
-                    (put.0)(idx, job(cgu.name().to_string(), ModuleKind::Regular, m));
+        // 每个 CGU 一格，最后一格是分配器垫片的；没有东西要出的空着
+        let mut done: Vec<Option<(Job<'static>, Result<(), String>)>> = (0..=codegen_units.len()).map(|_| None).collect();
+        exec.scope(|s| {
+            let exec = &exec;
+            let put = IntoDynSyncSend(|out, mut job: Job<'static>, here: bool| {
+                let task = move || {
+                    let result = job.run(on, exec, own_sections, pic, optimize);
+                    _ = Option::insert(out, (job, result));
+                };
+                if here {
+                    task();
+                } else {
+                    s.execute(task, None);
                 }
             });
+            let (shim, outs) = done.split_last_mut().expect("至少有垫片的一格");
             if let Some(kind) = allocator_kind {
                 // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
                 let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
                 let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-                (put.0)(units.len(), job(name, ModuleKind::Allocator, allocator::module_ir(tcx, &methods)));
+                (put.0)(shim, job(name, ModuleKind::Allocator, allocator::module_ir(tcx, &methods)), false);
             }
+            // `par_for_each_in` 只给共享借用，各格子经原子指针交出去：谁换到非空的，格子就归谁
+            let units: Vec<_> = codegen_units.iter().zip(outs).enumerate().map(|(i, (cgu, out))| (i + 1 == codegen_units.len(), cgu, IntoDynSyncSend(AtomicPtr::new(out)))).collect();
+            // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
+            let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
+            // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
+            par_for_each_in(&units[..], |(last, cgu, out)| {
+                // 整个捕获：只捕获 `.0` 就丢了包装上的 DynSync
+                let put = &put;
+                if let Some(m) = module::codegen_cgu(tcx, cgu.name(), unwind) {
+                    // SAFETY: 指针由 `done` 里这一格的独占借用得来，`done` 比 scope 活得长；swap 换成空指针，只有这一次拿得到它
+                    let out = unsafe { out.0.swap(core::ptr::null_mut(), Ordering::Relaxed).as_mut() };
+                    (put.0)(out.expect("一个 CGU 只生成一次"), job(cgu.name().to_string(), ModuleKind::Regular, m), *last);
+                }
+            });
         });
         let mut modules = Vec::new();
         let mut allocator_module = None;
-        for (Job { name, kind, ir, obj, .. }, result) in workers.into_results() {
+        for (Job { name, kind, ir, obj, .. }, result) in done.into_iter().flatten() {
             // 出错时的 IR 由发射端写在目标文件旁的 `.failed.mlir`（见 Machine::object）
             if let Err(e) = result {
                 tcx.dcx().fatal(format!("mliruno: `{name}`: {e}"));

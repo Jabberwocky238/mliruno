@@ -13,9 +13,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, Const, IdSet, OpId, Scalar, Traits, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use super::{Canonicalize, Sccp};
 use crate::behaviors::{ConstantIntRanges, IntRangeTable, IntRanges};
@@ -70,7 +71,7 @@ impl Pass for IntRangeOptimizations {
         "int-range-optimizations"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
@@ -261,7 +262,7 @@ impl Pass for IntRangeNarrowing {
         "arith-int-range-narrowing"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let mut order = ssa.op(op).postorder();
         order.retain(|&o| o != op);
@@ -442,7 +443,7 @@ impl Pass for UnsignedWhenEquivalent {
         "arith-unsigned-when-equivalent"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ranges = analyze(&self.behaviors, &self.ranges, cx, ssa, op);
         let ops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

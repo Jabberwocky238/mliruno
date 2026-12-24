@@ -13,6 +13,6 @@ transformations of any shape.
 - Behaviors (`Fold`, `Branch`, `Select`, ...) are traits implemented per op struct and dispatched statically.
 - Contents: upstream-style transforms and conversions, an LLVM-style mid-end for the `llvm` dialect (SROA, GVN, loop passes,
   vectorizers, ...), instruction selection, scheduling and register allocation for aarch64, riscv and x86-64.
-- Executors: the entry point passes any `functable::Executor` (`SingleThreadExecutor` / `MultiThreadExecutor`).
+- Executors: the entry point makes one `functable::MultiThreadExecutor` and passes it down.
 
 The x86, aarch64 and riscv instruction selection, scheduling and register allocation are behind the features `dialect-x86`, `dialect-aarch64` and `dialect-riscv`, all off by default.

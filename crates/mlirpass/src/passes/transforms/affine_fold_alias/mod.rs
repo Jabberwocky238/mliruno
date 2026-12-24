@@ -4,11 +4,12 @@
 mod load;
 mod store;
 
+use functable::MultiThreadExecutor;
 use load::LoadOfAlias;
 use store::StoreOfAlias;
 
 use mlircontext::OpId;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
@@ -38,7 +39,7 @@ impl Pass for AffineFoldMemRefAliasOps {
         "affine-fold-memref-alias-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, root, exec)
     }
 }

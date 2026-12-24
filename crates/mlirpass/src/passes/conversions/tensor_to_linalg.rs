@@ -4,13 +4,14 @@
 //! 同上游的 partial conversion：改写前先折叠 `tensor.pad`，常量的上下填充量挪进静态属性；结果的动态维是
 //! 源维长加上下填充量（`arith.addi` 建出就折叠：加 0 消去、常量换到右边）。
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, Const, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::Ofr;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -37,7 +38,7 @@ impl Pass for TensorToLinalg {
         "convert-tensor-to-linalg"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let pads: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for p in pads {

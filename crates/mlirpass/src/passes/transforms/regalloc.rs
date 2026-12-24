@@ -29,9 +29,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{BlockId, FunctionType, IdMap, IdSet, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Dialects, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
 use crate::passes::dialects::{Cfg, loops};
@@ -359,7 +360,7 @@ pub(super) trait Config: Send + Sync {
     /// 用 Fastalloc（见 [`run`]）
     fn is_fast(&self) -> bool;
     /// 只分配、建栈帧
-    fn allocate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, exec: &dyn Exec) -> Result<(), String> {
+    fn allocate(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), String> {
         run(ssa, cx.dialects(), op, &self.isa(), self.is_fast(), exec)
     }
 }
@@ -384,7 +385,7 @@ pub(super) fn bodies(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
 /// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
 /// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
-pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &dyn Exec) -> Result<(), String> {
+pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &MultiThreadExecutor) -> Result<(), String> {
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
     let funcs = funcs(ssa, op);
@@ -393,12 +394,16 @@ pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, i
         let r = ssa.op(f).region(0);
         pending.push(Func::new(ssa, dialects, r, isa, &branches).prepare(algorithm)?);
     }
-    let mut outs = Vec::with_capacity(pending.len());
-    exec.execute_ordered(pending.iter().map(|(_, job)| move || job.allocate()).collect(), |o| outs.push(o));
+    let mut outs: Vec<_> = pending.iter().map(|_| None).collect();
+    exec.scope(|s| {
+        for ((_, job), out) in pending.iter().zip(&mut outs) {
+            s.execute(move || *out = Some(job.allocate()), None);
+        }
+    });
     // 诊断（MLIRUNO_COALESCE_STATS，不改产物）：每个函数分配前块参数与实参合并的计数 [合上, 重叠, 约束, 复杂度]（unoalloc
     // `Output::coalesce`），往 stderr 打一行
     let stats = std::env::var_os("MLIRUNO_COALESCE_STATS").is_some();
-    for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs) {
+    for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs.into_iter().flatten()) {
         if stats && let Ok(o) = &out {
             let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name.to_string()).unwrap_or_default();
             let [m, ov, c, cx, ov_from, ov_to, group, sibling] = o.coalesce;

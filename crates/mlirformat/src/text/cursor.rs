@@ -13,12 +13,13 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{Attribute, IdMap, IntoStatic, BlockId, Dim, Extended, FloatKind, FunctionType, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 use smallvec::SmallVec;
 
 use mlircontext::{Context, OperationState};
 
-use crate::{At, Def, Dialects, Exec, ParseError, Resource, SsaCfg};
+use crate::{At, Def, Dialects, ParseError, Resource, SsaCfg};
 
 type R<T> = Result<T, ParseError>;
 
@@ -45,7 +46,7 @@ impl Dialects {
     ///
     /// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
     /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
-    pub fn parse<'a>(&self, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
+    pub fn parse<'a>(&self, ctx: &Context, src: &'a str, exec: &MultiThreadExecutor) -> Result<SsaCfg<'a>, ParseError> {
         let mut ssa = SsaCfg::new(&ctx);
         // 文本大时按长度预留 op 表、值表（每个 op 至少十几个字节）：一次分配到位，不倍增
         if src.len() >= RESERVE_FROM {
@@ -1197,7 +1198,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     }
 
     /// 并行读入跳过的 region：分成若干段，每段读进一个 fork 出的 IR，再按顺序并回来接到各自的 op 上
-    fn read_deferred(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, deferred: Vec<Deferred<'s, 'a>>, exec: &dyn Exec) -> R<()> {
+    fn read_deferred(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, deferred: Vec<Deferred<'s, 'a>>, exec: &MultiThreadExecutor) -> R<()> {
         let (dialects, src, aliases) = (self.dialects, self.src, &self.aliases);
         let chunk = deferred.len().div_ceil(exec.threads() * 4).max(1);
         let mut groups: Vec<Vec<Deferred<'s, 'a>>> = Vec::new();
@@ -1213,9 +1214,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
         // 30000 个函数时 `Row::put` 里的扩容与搬动合计占解析阶段 CPU 的两成多（采样）
         let starts: Vec<usize> = groups.iter().map(|g| g[0].start).collect();
         let spans: Vec<usize> = starts.iter().enumerate().map(|(k, &at)| starts.get(k + 1).copied().unwrap_or(src.len()).saturating_sub(at)).collect();
-        exec.split(|s| {
+        exec.scope(|s| {
             for (((group, mut fork), out), span) in groups.into_iter().zip(forks).zip(outs.iter_mut()).zip(spans) {
-                s.spawn(move || {
+                s.execute(move || {
                     fork.reserve(span / BYTES_PER_OP, span / BYTES_PER_OP);
                     let mut done = Vec::with_capacity(group.len());
                     for d in group {
@@ -1229,7 +1230,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                         }
                     }
                     *out = Some(Ok((fork, done)));
-                });
+                }, None);
             }
         });
         let top = ssa.top();

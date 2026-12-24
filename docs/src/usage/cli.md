@@ -12,7 +12,7 @@ uno-opt input.mlir --pass-pipeline='builtin.module(func.func(canonicalize,cse))'
 uno-opt input.mlir --canonicalize="region-simplify=aggressive"
 uno-opt input.mlir --mlir-print-op-generic           # print in generic form
 uno-opt input.mlir --split-input-file                # process each `// -----` chunk separately
-uno-opt input.mlir --mlir-disable-threading          # use SingleThreadExecutor (default: thread pool)
+uno-opt input.mlir --mlir-disable-threading          # run on the calling thread only (default: thread pool)
 uno-opt input.mlir --mlir-timing                     # per-phase timings on stderr
 cat input.mlir | uno-opt - -o out.mlir
 ```

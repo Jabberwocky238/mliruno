@@ -8,19 +8,16 @@ edition = "2024"
 description = "rustc codegen backend that lowers MIR to mliruno IR"
 license = "Apache-2.0"
 publish = false
+# tests/ 里是 run*.sh 用本后端编的例子，不是测试目标
 autotests = false
 
 [lib]
 crate-type = ["dylib"]
 
-# tests/ 里其余的是 run*.sh 用本后端编的例子，不是测试目标
-[[test]]
-name = "queue"
-
 [dependencies]
 # 后端是 dylib，分配器跟 rustc 走：不要根包缺省开的 mimalloc
 mliruno = { version = "=0.3.26", default-features = false, features = ["dialect-x86", "dialect-aarch64", "dialect-riscv"] }
-functable = { version = "=0.3.2", features = ["std"] }
+functable = { version = "=0.4.0", features = ["std"] }
 
 [workspace]
 

@@ -10,8 +10,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 use unoalloc::RegClass;
 
 use super::machine::{LiveBlocks, live_blocks};
@@ -30,7 +31,7 @@ pub struct PreRegAllocStep;
 impl Step for PreRegAllocStep {
     const NAME: &str = "pre-regalloc";
 
-    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &dyn Exec) -> Result<(), String> {
+    fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, target: &impl Config, _exec: &MultiThreadExecutor) -> Result<(), String> {
         let (isa, branches) = (&target.isa(), &BranchTable::machine());
         bodies(ssa, op).into_iter().try_for_each(|region| Pre { cx: Cx::new(ssa, cx.dialects()), isa, branches, region }.run())
     }

@@ -55,6 +55,7 @@ use core::fmt;
 use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
+use functable::Executor;
 use smallvec::SmallVec;
 use mlircontext::{IdMap, Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, ValueId};
 
@@ -746,7 +747,7 @@ impl<'a> SsaCfg<'a> {
     /// # Panics
     ///
     /// 同 [`lend_planned`](Self::lend_planned)
-    pub fn lend_many(&mut self, plans: Vec<LendPlan>, exec: &dyn crate::Exec) -> Vec<SsaCfg<'a>> {
+    pub fn lend_many(&mut self, plans: Vec<LendPlan>, exec: &functable::MultiThreadExecutor) -> Vec<SsaCfg<'a>> {
         if plans.len() <= 1 || exec.threads() <= 1 || !self.apart(&plans) {
             return plans.into_iter().map(|p| self.lend_planned(p)).collect();
         }
@@ -756,15 +757,15 @@ impl<'a> SsaCfg<'a> {
             let (ops, values, blocks, regions) = (raw::RawSlab::new(&mut self.ops), raw::RawSlab::new(&mut self.values), raw::RawSlab::new(&mut self.blocks), raw::RawSlab::new(&mut self.regions));
             let (ops, values, blocks, regions) = (&ops, &values, &blocks, &regions);
             let group = work.len().div_ceil(exec.threads() * 4).max(1);
-            exec.split(|s| {
+            exec.scope(|s| {
                 for part in work.chunks_mut(group) {
-                    s.spawn(move || {
+                    s.execute(move || {
                         for (plan, child, links) in part {
                             // `apart` 查过这批 op 互不相同、互不包含，所以各 `plan` 的项互不重叠；万一重叠，后取的取不到（panic），
                             // 不会两个线程碰同一项（见 `RawSlab`）
                             *links = Self::fill(child, plan, ops, values, blocks, regions);
                         }
-                    });
+                    }, None);
                 }
             });
         }
@@ -1168,7 +1169,7 @@ mod tests {
             let ops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
             let mut kids: Vec<SsaCfg<'_>> = if many {
                 let plans: Vec<LendPlan> = ops.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect();
-                ssa.lend_many(plans, &exec as &dyn crate::Exec)
+                ssa.lend_many(plans, &exec as &functable::MultiThreadExecutor)
             } else {
                 ops.iter().map(|&o| ssa.lend(o).unwrap()).collect()
             };
@@ -1248,7 +1249,7 @@ mod tests {
             let exec = &exec;
             std::panic::catch_unwind(core::panic::AssertUnwindSafe(move || {
                 if many {
-                    let _ = ssa.lend_many(plans, exec as &dyn crate::Exec);
+                    let _ = ssa.lend_many(plans, exec as &functable::MultiThreadExecutor);
                 } else {
                     for p in plans {
                         let _ = ssa.lend_planned(p);
@@ -1272,7 +1273,7 @@ mod tests {
         let fns: Vec<OpId> = mods.iter().flat_map(|&m| ssa.region(ssa.op(m).regions()[0]).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect::<Vec<_>>()).collect();
         assert_eq!(fns.len(), 4);
         let plans: Vec<LendPlan> = fns.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect();
-        let kids = ssa.lend_many(plans, &exec as &dyn crate::Exec);
+        let kids = ssa.lend_many(plans, &exec as &functable::MultiThreadExecutor);
         assert_eq!(kids.len(), 4);
         for c in kids {
             ssa.unlend(c).unwrap();

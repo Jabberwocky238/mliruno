@@ -19,11 +19,12 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::StructParams;
-use mlirformat::{Exec, Mapping, SsaCfg, Use};
+use mlirformat::{Mapping, SsaCfg, Use};
 
 use crate::passes::conversions::Build;
 
@@ -96,7 +97,7 @@ impl Pass for LoopUnroll {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -319,7 +320,7 @@ fn pointer_counted(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init:
 
 impl LoopUnroll {
     /// 展开 region `r` 里一个可展开的循环（里层先）；展开了返回真
-    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>, exec: &dyn Exec) -> bool {
+    fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             if rejected.contains(&cfg.blocks[l.header]) {
@@ -333,7 +334,7 @@ impl LoopUnroll {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn try_unroll(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>, exec: &dyn Exec) -> bool {
+    fn try_unroll(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, rejected: &mut IdSet<BlockId>, exec: &MultiThreadExecutor) -> bool {
         let [latch] = l.latches[..] else { return false };
         let Some(entering) = l.entering(cfg) else { return false };
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
@@ -397,7 +398,7 @@ impl LoopUnroll {
 
     /// 在函数的副本上展开、跑 instcombine：不比原来大
     #[allow(clippy::too_many_arguments)]
-    fn folds(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64, exec: &dyn Exec) -> bool {
+    fn folds(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, cfg: &Cfg, l: &Loop, latch: usize, iters: u64, exec: &MultiThreadExecutor) -> bool {
         let Some(ri) = ssa.op(func).regions().iter().position(|&x| x == r) else { return false };
         let before = ssa.op(func).preorder().count();
         let mut map = Mapping::new();

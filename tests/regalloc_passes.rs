@@ -2,11 +2,18 @@
 //! 正确；分配器自己当 pass 跑（老写法）等于按那个目标的次序把几步写全。本机的架构装进 JIT 真跑，与 Rust 算的比；三个架构都查编得出完整的汇编（没有虚拟寄存器）。
 #![cfg(all(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv"))]
 
-use functable::SingleThreadExecutor;
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mliruno::context::Context;
 use mliruno::format::dialects::{aarch64::Aarch64, builtin::BuiltinDialect, func::{FuncDialect, FuncOp}, llvm::LlvmDialect, riscv::{Riscv, Rv64}, x86::X86};
 use mliruno::format::{Dialect, Dialects};
 use mliruno::pass::{Aarch64RegAlloc, DeadSlotElim, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Pass, PassCx, PassManager, PostRaForward, PreRegAlloc, RegAllocOnly, RiscvRegAlloc, X86RegAlloc};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 /// 循环里有调用（许多值跨调用活着，要溢出）、栈上传进来与传出去的实参、局部数组、两条指令才装得出的常量
 const IR: &str = r#"module {
@@ -112,8 +119,8 @@ fn asm(target: impl Dialect + 'static, passes: fn(&str) -> PassManager) -> Vec<S
     MODES
         .iter()
         .map(|mode| {
-            let mut ssa = ds.parse(&ctx, IR, &SingleThreadExecutor).unwrap();
-            passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{mode}: {e}"));
+            let mut ssa = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{mode}: {e}"));
             let f = ssa.block(ssa.top()).ops().flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).find(|&o| ssa.op(o).is::<FuncOp>() && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).unwrap();
             ds.print_asm(&ctx, &ssa, ssa.op(f).region(0)).unwrap_or_else(|e| panic!("{mode}: {e}"))
         })
@@ -179,14 +186,14 @@ mod run {
     fn same_result_in_every_mode() {
         let (ds, ctx) = dialects(<Isa>::default());
         for mode in MODES {
-            let mut ssa = ds.parse(&ctx, IR, &SingleThreadExecutor).unwrap();
-            passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &SingleThreadExecutor).unwrap_or_else(|e| panic!("{mode}: {e}"));
+            let mut ssa = ds.parse(&ctx, IR, &one_thread()).unwrap();
+            passes(mode).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap_or_else(|e| panic!("{mode}: {e}"));
             let module = ssa.block(ssa.top()).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
             let body = ssa.region(ssa.op(module).region(0)).blocks()[0];
             let b = ObjectBuilder::new();
             let obj = ElfObject::new(ElfWriter::new(arch()), &b, Module::new(&ds, &ctx, &ssa, body));
             let mut jit = JitEngine::new(arch()).unwrap();
-            jit.add(&obj, &SingleThreadExecutor, &|n: &str| (n == "host").then_some(host as *const () as u64)).unwrap();
+            jit.add(&obj, &one_thread(), &|n: &str| (n == "host").then_some(host as *const () as u64)).unwrap();
             // SAFETY: 装进去的 f 就是这个签名
             let f = unsafe { core::mem::transmute::<usize, F>(jit.function("f").unwrap().addr() as usize) };
             for x in [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [-1, i64::MAX, 0, i64::MIN, 77, -5, 1 << 40, 3, -9, 65537]] {

@@ -43,9 +43,9 @@ dialects.add(arith);
 ## 2. Choose an executor (only here)
 
 ```rust
-use functable::{MultiThreadExecutor, SingleThreadExecutor};
+use functable::MultiThreadExecutor;
 
-let exec = MultiThreadExecutor::default();   // or &SingleThreadExecutor
+let exec = MultiThreadExecutor::default();   // one thread: MultiThreadExecutor::from(NonZeroUsize::MIN)
 ```
 
 The library never picks an executor itself. Pick one at your entry point and pass it down.

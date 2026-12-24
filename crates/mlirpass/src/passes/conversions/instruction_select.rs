@@ -15,9 +15,10 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use smallvec::SmallVec;
 
 use super::llvm_lower::header;
@@ -163,7 +164,7 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
         self.target.per_function()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.target.is_func(ssa, op) {
             return self.one(cx, ssa, op, exec);
         }
@@ -175,7 +176,7 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
 
 impl<T: SelectTarget> InstructionSelect<T> {
     /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
         self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
         let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
@@ -230,7 +231,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     /// 收尾：目标的成对转换、[`ReconcileUnrealizedCasts`]、删死指令
-    fn finish(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn finish(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.target.join(ssa, root);
         ReconcileUnrealizedCasts::new().run(cx, ssa, root, exec)?;
         dead_code(ssa, root, |name| self.target.removable(name));
