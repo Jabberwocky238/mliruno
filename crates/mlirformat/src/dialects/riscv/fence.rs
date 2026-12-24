@@ -4,56 +4,35 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
 use super::system::{Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{UImm, AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FENCE：访存屏障
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.fence",
+    format = "` ` `[` `pred` `=` $pred `,` `succ` `=` $succ `]` attr-dict `:` `->` `(` `)`"
+)]
+#[derive(PartialEq)]
 pub struct Fence {
     /// 之前的访问种类（i o r w 四位）
-    pub pred: u8,
+    pub pred: UImm<4>,
     /// 之后的访问种类（i o r w 四位）
-    pub succ: u8,
+    pub succ: UImm<4>,
 }
 
 const FORM: Form = Form { op: "riscv.fence", mnemonic: "fence", bits: 0x0F, fence: true, rvc: &[] };
 
 impl From<Fields> for Fence {
     fn from(f: Fields) -> Self {
-        Self { pred: f.pred, succ: f.succ }
+        Self { pred: UImm(f.pred.into()), succ: UImm(f.succ.into()), ..Self::default() }
     }
 }
 
 impl Fence {
     fn fields(&self) -> Fields {
-        Fields { pred: self.pred, succ: self.succ }
-    }
-}
-
-impl<'a> Op<'a> for Fence {
-    const NAME: &str = "fence";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Fence {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Fence {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { pred: self.pred.0 as u8, succ: self.succ.0 as u8 }
     }
 }
 
@@ -108,7 +87,3 @@ mod tests {
         rejects_asm::<Fence>(&["fence wr, r", "fence x, r", "fence rw"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Fence {}
-impl crate::MemAccess for Fence {}

@@ -7,13 +7,13 @@
 实现 `Target`。输入放进结构体，`emit` 只管写：
 
 ```rust
-use mliruno::format::Exec;
+use functable::MultiThreadExecutor;
 use mliruno::target::{Module, Target, TargetEmitter, TargetError};
 
 pub struct MyFormat<'i, 'a> { module: Module<'i, 'a> }
 
 impl Target for MyFormat<'_, '_> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError> {
+    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
         // 接收执行器，把各函数编码成有序任务，完成一个写一个，
         // 最后回头修正文件头
         todo!()
@@ -27,7 +27,7 @@ impl Target for MyFormat<'_, '_> {
 MyFormat { module }.emit(&mut OsFile::create("out.bin")?, &exec)?;
 ```
 
-可以照着 `mlirtarget/src/elf/` 里的 `ElfObject` 写：它对各函数调 `Exec::execute_ordered`，一个函数和它前面的都编好了就立刻写出。
+可以照着 `mlirtarget/src/elf/` 里的 `ElfObject` 写：它分批并行编码各函数，一批编好按顺序写出，再编下一批。
 
 ## 新的目标文件架构
 

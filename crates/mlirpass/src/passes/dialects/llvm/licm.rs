@@ -17,10 +17,11 @@
 use core::marker::PhantomData;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Context, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
+use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, SsaCfg};
 
 use crate::passes::conversions::Build;
 
@@ -56,7 +57,7 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);

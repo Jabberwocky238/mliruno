@@ -13,9 +13,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, IntoStatic, OpId, ShapedKind, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::behaviors::{strides_and_offset, ViewTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -46,7 +47,7 @@ impl Pass for VectorToAmx {
         "convert-vector-to-amx"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

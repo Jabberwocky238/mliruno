@@ -10,9 +10,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, OpId, ShapedKind, Type};
 use mlirformat::dialects::func;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -38,7 +39,7 @@ impl Pass for NormalizeMemRefs {
         "normalize-memrefs"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         // 被调用到的函数名
         let used: Vec<String> = all

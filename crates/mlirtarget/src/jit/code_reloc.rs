@@ -14,3 +14,10 @@ pub struct CodeReloc {
     pub(crate) symbol: String,
     pub(crate) addend: i64,
 }
+
+impl CodeReloc {
+    /// 块内 `offset` 处有一条 ELF 类型号为 `r_type` 的重定位，指向 `symbol + addend`
+    pub fn new(offset: u64, r_type: u32, symbol: impl Into<String>, addend: i64) -> Self {
+        Self { offset, r_type, symbol: symbol.into(), addend }
+    }
+}

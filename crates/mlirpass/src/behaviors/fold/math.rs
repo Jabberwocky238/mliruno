@@ -1,7 +1,8 @@
 //! math 方言的折叠与常量物化（MLIR `MathOps.cpp`）。
 //!
-//! 超越函数只对 f32 / f64 折叠，直接调用 C 库的 libm（与 MLIR 相同的实现，结果逐位一致；Rust 标准库的
-//! `acosh` 等不是 libm 的实现，`erf` 也没有）。取整、绝对值、`copysign` 对所有能表示的格式精确地算。
+//! 超越函数只对 f32 / f64 折叠，用纯 Rust 的 `libm` crate 算，不碰主机的 C 库：各家 libm 末位不同（glibc 2.39 的
+//! `expm1f(1)` 比正确舍入的值小一个末位），同一份 IR 在不同机器上会折出不同的常量。f32 在 f64 里算好再舍入一次。
+//! 取整、绝对值、`copysign` 对所有能表示的格式精确地算。
 
 use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, OpId, Scalar, Type};
 use mlirformat::SsaCfg;
@@ -12,89 +13,32 @@ use alloc::vec::Vec;
 use super::arith::{attr, binary, bool_scalar, filled, konst, min_normal, poisoned, unary};
 use super::{Fold,  Folded};
 
-/// C 库的 libm
-mod libm {
-    unsafe extern "C" {
-        pub(super) safe fn acos(x: f64) -> f64;
-        pub(super) safe fn acosf(x: f32) -> f32;
-        pub(super) safe fn acosh(x: f64) -> f64;
-        pub(super) safe fn acoshf(x: f32) -> f32;
-        pub(super) safe fn asin(x: f64) -> f64;
-        pub(super) safe fn asinf(x: f32) -> f32;
-        pub(super) safe fn asinh(x: f64) -> f64;
-        pub(super) safe fn asinhf(x: f32) -> f32;
-        pub(super) safe fn atan(x: f64) -> f64;
-        pub(super) safe fn atan2(x: f64, y: f64) -> f64;
-        pub(super) safe fn atan2f(x: f32, y: f32) -> f32;
-        pub(super) safe fn atanf(x: f32) -> f32;
-        pub(super) safe fn atanh(x: f64) -> f64;
-        pub(super) safe fn atanhf(x: f32) -> f32;
-        pub(super) safe fn cbrt(x: f64) -> f64;
-        pub(super) safe fn cbrtf(x: f32) -> f32;
-        pub(super) safe fn cos(x: f64) -> f64;
-        pub(super) safe fn cosf(x: f32) -> f32;
-        pub(super) safe fn cosh(x: f64) -> f64;
-        pub(super) safe fn coshf(x: f32) -> f32;
-        pub(super) safe fn erf(x: f64) -> f64;
-        pub(super) safe fn erfc(x: f64) -> f64;
-        pub(super) safe fn erfcf(x: f32) -> f32;
-        pub(super) safe fn erff(x: f32) -> f32;
-        pub(super) safe fn exp(x: f64) -> f64;
-        pub(super) safe fn exp2(x: f64) -> f64;
-        pub(super) safe fn exp2f(x: f32) -> f32;
-        pub(super) safe fn expf(x: f32) -> f32;
-        pub(super) safe fn expm1(x: f64) -> f64;
-        pub(super) safe fn expm1f(x: f32) -> f32;
-        pub(super) safe fn log(x: f64) -> f64;
-        pub(super) safe fn log10(x: f64) -> f64;
-        pub(super) safe fn log10f(x: f32) -> f32;
-        pub(super) safe fn log1p(x: f64) -> f64;
-        pub(super) safe fn log1pf(x: f32) -> f32;
-        pub(super) safe fn log2(x: f64) -> f64;
-        pub(super) safe fn log2f(x: f32) -> f32;
-        pub(super) safe fn logf(x: f32) -> f32;
-        pub(super) safe fn pow(x: f64, y: f64) -> f64;
-        pub(super) safe fn powf(x: f32, y: f32) -> f32;
-        pub(super) safe fn round(x: f64) -> f64;
-        pub(super) safe fn roundf(x: f32) -> f32;
-        pub(super) safe fn sin(x: f64) -> f64;
-        pub(super) safe fn sinf(x: f32) -> f32;
-        pub(super) safe fn sinh(x: f64) -> f64;
-        pub(super) safe fn sinhf(x: f32) -> f32;
-        pub(super) safe fn sqrt(x: f64) -> f64;
-        pub(super) safe fn sqrtf(x: f32) -> f32;
-        pub(super) safe fn tan(x: f64) -> f64;
-        pub(super) safe fn tanf(x: f32) -> f32;
-        pub(super) safe fn tanh(x: f64) -> f64;
-        pub(super) safe fn tanhf(x: f32) -> f32;
-        pub(super) safe fn trunc(x: f64) -> f64;
-        pub(super) safe fn truncf(x: f32) -> f32;
-    }
-}
-
 /// f32 / f64 的一元 libm 函数；`skip` 成立的输入不折叠
-fn libm1(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f64_fn: impl Fn(f64) -> f64, f32_fn: impl Fn(f32) -> f32, skip: impl Fn(ApFloat) -> bool) -> Option<Vec<Folded>> {
+fn libm1(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl Fn(f64) -> f64, skip: impl Fn(ApFloat) -> bool) -> Option<Vec<Folded>> {
     unary(c, out, |s| {
         let x = s.float()?;
         if skip(x) {
             return None;
         }
-        Some(Scalar::Float(match x.kind {
-            FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, f64_fn(x.to_f64()))?,
-            FloatKind::F32 => from_f32(f32_fn(x.to_f64() as f32)),
-            _ => return None}))
+        Some(Scalar::Float(rounded(x.kind, f(x.to_f64()))?))
     })
 }
 
 /// f32 / f64 的二元 libm 函数
-fn libm2(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f64_fn: impl Fn(f64, f64) -> f64, f32_fn: impl Fn(f32, f32) -> f32) -> Option<Vec<Folded>> {
+fn libm2(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl Fn(f64, f64) -> f64) -> Option<Vec<Folded>> {
     binary(c, out, |a, b| {
         let (x, y) = (a.float()?, b.float()?);
-        Some(Scalar::Float(match x.kind {
-            FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, f64_fn(x.to_f64(), y.to_f64()))?,
-            FloatKind::F32 => from_f32(f32_fn(x.to_f64() as f32, y.to_f64() as f32)),
-            _ => return None}))
+        Some(Scalar::Float(rounded(x.kind, f(x.to_f64(), y.to_f64()))?))
     })
+}
+
+/// f64 里算出的结果放回 f32 / f64；别的格式不折
+fn rounded(kind: FloatKind, x: f64) -> Option<ApFloat> {
+    match kind {
+        FloatKind::F64 => ApFloat::from_f64(kind, x),
+        FloatKind::F32 => Some(from_f32(x as f32)),
+        _ => None,
+    }
 }
 
 /// f32 原样（保留 NaN 的位）
@@ -123,152 +67,152 @@ fn exact(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: fn(f64) -> f64) -
 
 impl<'a> Fold<'a> for math::AcosOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::acos, libm::acosf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::acos, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AcoshOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::acosh, libm::acoshf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::acosh, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AsinOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::asin, libm::asinf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::asin, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AsinhOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::asinh, libm::asinhf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::asinh, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AtanOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::atan, libm::atanf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::atan, never)
     }
 }
 
 impl<'a> Fold<'a> for math::AtanhOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::atanh, libm::atanhf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::atanh, never)
     }
 }
 
 impl<'a> Fold<'a> for math::CbrtOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::cbrt, libm::cbrtf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::cbrt, never)
     }
 }
 
 impl<'a> Fold<'a> for math::CosOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::cos, libm::cosf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::cos, never)
     }
 }
 
 impl<'a> Fold<'a> for math::CoshOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::cosh, libm::coshf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::cosh, never)
     }
 }
 
 impl<'a> Fold<'a> for math::SinOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::sin, libm::sinf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::sin, never)
     }
 }
 
 impl<'a> Fold<'a> for math::SinhOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::sinh, libm::sinhf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::sinh, never)
     }
 }
 
 impl<'a> Fold<'a> for math::ErfOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::erf, libm::erff, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::erf, never)
     }
 }
 
 impl<'a> Fold<'a> for math::ErfcOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::erfc, libm::erfcf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::erfc, never)
     }
 }
 
 impl<'a> Fold<'a> for math::LogOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::log, libm::logf, negative)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::Log2Op {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::log2, libm::log2f, negative)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log2, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::Log10Op {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::log10, libm::log10f, negative)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log10, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::SqrtOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::sqrt, libm::sqrtf, negative)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::sqrt, negative)
     }
 }
 
 impl<'a> Fold<'a> for math::ExpOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::exp, libm::expf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::exp, never)
     }
 }
 
 impl<'a> Fold<'a> for math::Exp2Op {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::exp2, libm::exp2f, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::exp2, never)
     }
 }
 
 impl<'a> Fold<'a> for math::ExpM1Op {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::expm1, libm::expm1f, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::expm1, never)
     }
 }
 
 impl<'a> Fold<'a> for math::TanOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::tan, libm::tanf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::tan, never)
     }
 }
 
 impl<'a> Fold<'a> for math::TanhOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::tanh, libm::tanhf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::tanh, never)
     }
 }
 
 impl<'a> Fold<'a> for math::RoundOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::round, libm::roundf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::round, never)
     }
 }
 
 impl<'a> Fold<'a> for math::TruncOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::trunc, libm::truncf, never)
+        libm1(c, ssa.interners().legacy_type(self.result), libm::trunc, never)
     }
 }
 
 impl<'a> Fold<'a> for math::Log1pOp {
     /// 1 + x 是负数时不折（在 x 的格式里算）
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), libm::log1p, libm::log1pf, |x| match x.kind {
+        libm1(c, ssa.interners().legacy_type(self.result), libm::log1p, |x| match x.kind {
             FloatKind::F32 => (x.to_f64() as f32 + 1.0).is_sign_negative(),
             _ => (x.to_f64() + 1.0).is_sign_negative()})
     }
@@ -277,13 +221,17 @@ impl<'a> Fold<'a> for math::Log1pOp {
 impl<'a> Fold<'a> for math::RsqrtOp {
     /// 1 / sqrt(x)，除法在 x 的格式里做；负数不折
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm1(c, ssa.interners().legacy_type(self.result), |x| 1.0 / libm::sqrt(x), |x| 1.0 / libm::sqrtf(x), negative)
+        unary(c, ssa.interners().legacy_type(self.result), |s| {
+            let x = s.float().filter(|x| !negative(*x))?;
+            let root = rounded(x.kind, libm::sqrt(x.to_f64()))?;
+            Some(Scalar::Float(rounded(x.kind, 1.0 / root.to_f64())?))
+        })
     }
 }
 
 impl<'a> Fold<'a> for math::PowFOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        libm2(c, ssa.interners().legacy_type(self.result), libm::pow, libm::powf)
+        libm2(c, ssa.interners().legacy_type(self.result), libm::pow)
     }
 }
 
@@ -304,18 +252,15 @@ impl<'a> Fold<'a> for math::Atan2Op {
             if x.is_zero() && y.is_zero() {
                 return Some(Scalar::Float(ApFloat::nan(x.kind)));
             }
-            Some(Scalar::Float(match x.kind {
-                FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, libm::atan2(x.to_f64(), y.to_f64()))?,
-                FloatKind::F32 => from_f32(libm::atan2f(x.to_f64() as f32, y.to_f64() as f32)),
-                _ => return None}))
+            Some(Scalar::Float(rounded(x.kind, libm::atan2(x.to_f64(), y.to_f64()))?))
         })
     }
 }
 
 impl<'a> Fold<'a> for math::SincosOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let mut sin = libm1(c, ssa.interners().legacy_type(self.sin), libm::sin, libm::sinf, never)?;
-        let cos = libm1(c, ssa.interners().legacy_type(self.cos), libm::cos, libm::cosf, never)?;
+        let mut sin = libm1(c, ssa.interners().legacy_type(self.sin), libm::sin, never)?;
+        let cos = libm1(c, ssa.interners().legacy_type(self.cos), libm::cos, never)?;
         sin.extend(cos);
         Some(sin)
     }
@@ -433,7 +378,7 @@ impl<'a> Fold<'a> for math::IPowIOp {
 }
 
 impl<'a> Fold<'a> for math::FPowIOp {
-    /// 指数能精确地表示成底数的格式时，用 pow / powf 算（只 f32 / f64）
+    /// 指数能精确地表示成底数的格式时，用 pow 算（只 f32 / f64）
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if let Some(p) = poisoned(c, 2) {
             return Some(p);
@@ -448,10 +393,7 @@ impl<'a> Fold<'a> for math::FPowIOp {
             if e as i128 != n || ApFloat::from_f64(x.kind, e)?.to_f64() != e {
                 return None;
             }
-            Some(Scalar::Float(match x.kind {
-                FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, libm::pow(x.to_f64(), e))?,
-                FloatKind::F32 => from_f32(libm::powf(x.to_f64() as f32, e as f32)),
-                _ => return None}))
+            Some(Scalar::Float(rounded(x.kind, libm::pow(x.to_f64(), e))?))
         };
         let values = if a.is_splat() && b.is_splat() {
             alloc::vec![f(a.values[0], b.values[0])?]

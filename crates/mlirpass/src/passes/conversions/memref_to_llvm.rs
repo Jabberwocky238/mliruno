@@ -28,10 +28,11 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, Extended, IntoStatic, MemRefType, OpId, Scalar, ShapedType, Str, TensorType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::{At, Exec, OverflowFlags, SsaCfg};
+use mlirformat::{At, OverflowFlags, SsaCfg};
 
 use super::positions;
 use super::{Build, LlvmTypes, Split};
@@ -92,7 +93,7 @@ impl Pass for MemRefToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
         // `index` 位宽没指定时取数据布局里的（同 MLIR `dataLayoutAnalysis.getAtOrAbove(op)`）
         let this = Self { types: self.types.data_layout(ssa, op), ..*self };

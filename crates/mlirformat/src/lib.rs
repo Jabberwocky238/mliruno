@@ -16,10 +16,10 @@ pub mod dialects;
 // 便利宏 dialect!(Scf)（#[macro_export]，路径 mlirformat::dialect!）
 mod dialect_macro;
 mod error;
-mod exec;
 mod fixup;
 mod flow;
 mod function;
+mod generated;
 mod ir;
 mod mem_access;
 mod location;
@@ -29,6 +29,7 @@ mod fastmath;
 mod prop;
 mod registry;
 mod sdm_table;
+mod lazy;
 mod ssacfg;
 mod struct_params;
 mod symbol;
@@ -43,7 +44,6 @@ pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 pub use constant_like::{ConstQuery, ConstantLike};
 pub use constraint::*;
 pub use error::{ParseError, PrintError};
-pub use exec::Exec;
 pub use fastmath::FastMathFlags;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, PropsFn, ResultNamesFn, ShadowArgsFn, VerifyFn};
@@ -54,6 +54,8 @@ pub use mlirformat_macros as mlir;
 // 不直接写 `::mlircontext` / `::mliruno`（用户 12-16）。只列宏实际用到的
 #[doc(hidden)]
 pub use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Signature, Slot, SlotArity, Str, Traits, Ty, Type, ValueId};
+#[doc(hidden)]
+pub use generated::{OperandField, attr_field, attr_slot, field_groups, flag_field, group_slot};
 pub use prop::{Cases, OverflowFlags, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, PairOff, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
@@ -64,8 +66,8 @@ pub use symbol::{Linkage, Symbol, SymbolVisibility};
 pub use table::{Entry, Table, Typed};
 pub use text::{Cursor, PrintFlags, Printer, parse_attr, parse_type};
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
 #[cfg(test)]
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

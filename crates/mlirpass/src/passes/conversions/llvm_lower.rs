@@ -15,7 +15,47 @@ use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, IntoStatic, OpId,
 use mlirformat::dialects::{func, llvm};
 use mlirformat::{At, SsaCfg};
 
-use crate::{PassCx, Rewriter};
+use crate::PassCx;
+
+/// 窄整数过调用边界时由产生它的一方（实参是调用方，返回值是被调方）做的扩展：参数属性 `llvm.zeroext` / `llvm.signext`。
+/// LLVM 在每个目标上都按它扩展，它编的另一方也就当成已扩展的来用
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum NarrowExt {
+    #[default]
+    None,
+    Zero,
+    Sign,
+}
+
+impl NarrowExt {
+    /// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个的
+    pub(super) fn of(attrs: Option<&Attribute<'_>>, i: usize) -> Self {
+        if has_attr(attrs, i, "llvm.zeroext") {
+            Self::Zero
+        } else if has_attr(attrs, i, "llvm.signext") {
+            Self::Sign
+        } else {
+            Self::None
+        }
+    }
+
+    /// 前 `n` 个参数的
+    pub(super) fn all(attrs: Option<&Attribute<'_>>, n: usize) -> Vec<Self> {
+        (0..n).map(|i| Self::of(attrs, i)).collect()
+    }
+
+    /// `llvm.return`（`op`）所在函数的返回值的
+    pub(super) fn of_return(ssa: &SsaCfg<'_>, op: OpId) -> Self {
+        let f = ssa.op(op).parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>());
+        Self::of(f.and_then(|f| f.res_attrs).as_ref(), 0)
+    }
+}
+
+/// 参数属性 `attrs` 里第 `i` 个带属性 `name`
+pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
+    let Some(Attribute::Array(dicts)) = attrs else { return false };
+    matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
+}
 
 /// 能算布局的 llvm 类型
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,116 +392,49 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
     for s in normal.iter().flatten() {
         follows[*s] = true;
     }
-    // 支配树（Cooper–Harvey–Kennedy，按逆后序迭代）；块多时不算，免得平方的开销
-    let small = n <= 2000;
-    let mut rpo = Vec::with_capacity(n);
-    if small {
-        let mut seen = alloc::vec![false; n];
-        let mut stack = alloc::vec![(0usize, 0usize)];
-        seen[0] = true;
-        while let Some(&mut (x, ref mut k)) = stack.last_mut() {
-            if let Some(&y) = succs[x].get(*k) {
-                *k += 1;
-                if !seen[y] {
-                    seen[y] = true;
-                    stack.push((y, 0));
-                }
-            } else {
-                rpo.push(x);
-                stack.pop();
-            }
-        }
-        rpo.reverse();
-    }
-    let mut num = alloc::vec![usize::MAX; n];
-    for (k, &x) in rpo.iter().enumerate() {
-        num[x] = k;
-    }
+    // 循环只在块不太多的函数里看（超过 2000 块的照原来次序接）
+    let dom = moremath::DomTree::new(&succs[..], 0);
     let mut preds: Vec<Vec<usize>> = alloc::vec![Vec::new(); n];
     for (x, ss) in succs.iter().enumerate() {
         for &y in ss {
             preds[y].push(x);
         }
     }
-    let mut idom = alloc::vec![usize::MAX; n];
-    if small {
-        idom[0] = 0;
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &x in rpo.iter().skip(1) {
-                let mut new = usize::MAX;
-                for &p in &preds[x] {
-                    if idom[p] == usize::MAX {
-                        continue;
-                    }
-                    new = if new == usize::MAX {
-                        p
-                    } else {
-                        let (mut a, mut c) = (p, new);
-                        while a != c {
-                            while num[a] > num[c] {
-                                a = idom[a];
-                            }
-                            while num[c] > num[a] {
-                                c = idom[c];
-                            }
-                        }
-                        a
-                    };
-                }
-                if new != usize::MAX && idom[x] != new {
-                    idom[x] = new;
-                    changed = true;
-                }
-            }
-        }
-    }
-    let dominated = |mut x: usize, b: usize| -> bool {
-        loop {
-            if x == b {
-                return true;
-            }
-            if x == 0 || idom[x] == usize::MAX {
-                return false;
-            }
-            x = idom[x];
-        }
-    };
-    // `s` 在以 `b` 为头的循环里：受 `b` 支配，且只经过受 `b` 支配的块能回到 `b`
-    // （外层循环的出口要绕过支配 `b` 的外层循环头才回得来，不算）
-    let in_loop = |s: usize, b: usize| -> bool {
-        if !small || !dominated(s, b) {
-            return false;
-        }
-        let mut seen = alloc::vec![false; n];
-        let mut stack = alloc::vec![s];
+    // 以 `b` 为头的循环里的块（受 `b` 支配的块跳回 `b`，从它们逆着边走到 `b` 为止）记成 `inside[x] == b`；不是循环头为 `false`
+    let mut inside = alloc::vec![usize::MAX; n];
+    let mark_loop = |b: usize, inside: &mut [usize]| -> bool {
+        let mut stack: Vec<usize> = preds[b].iter().copied().filter(|&p| dom.dominates(b, p)).collect();
+        let found = !stack.is_empty();
+        inside[b] = b;
         while let Some(x) = stack.pop() {
-            if x == b {
-                return true;
+            if core::mem::replace(&mut inside[x], b) != b {
+                stack.extend_from_slice(&preds[x]);
             }
-            if core::mem::replace(&mut seen[x], true) || !dominated(x, b) {
-                continue;
-            }
-            stack.extend(succs[x].iter().copied());
         }
-        false
+        found
     };
     let mut placed = alloc::vec![false; n];
     let mut order = Vec::with_capacity(n);
+    // 链断了另起的次序：先热块、再冷块、最后正常去向；排过的不会再空出来，各自只往后走
+    let mut next = [0usize; 3];
     let mut cur = Some(0usize);
     while let Some(b) = cur {
         placed[b] = true;
         order.push(b);
         let cands: Vec<usize> = succs[b].iter().copied().filter(|&s| !placed[s] && !cold[s]).collect();
-        let looping = if cands.len() > 1 { cands.iter().copied().find(|&s| in_loop(s, b)) } else { None };
+        let looping = if n <= 2000 && cands.len() > 1 && mark_loop(b, &mut inside) { cands.iter().copied().find(|&s| inside[s] == b) } else { None };
         cur = normal[b]
             .filter(|&s| !placed[s])
             .or(looping)
             .or_else(|| cands.first().copied())
-            .or_else(|| (0..n).find(|&i| !placed[i] && !cold[i] && !follows[i]))
-            .or_else(|| (0..n).find(|&i| !placed[i] && !follows[i]))
-            .or_else(|| (0..n).find(|&i| !placed[i]));
+            .or_else(|| {
+                (0..3).find_map(|k| {
+                    while next[k] < n && (placed[next[k]] || (k < 2 && follows[next[k]]) || (k < 1 && cold[next[k]])) {
+                        next[k] += 1;
+                    }
+                    (next[k] < n).then_some(next[k])
+                })
+            });
     }
     ssa.region_mut(region).reorder(order.iter().map(|&k| blocks[k]).collect());
 }
@@ -495,24 +468,34 @@ pub(crate) fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
         .collect()
 }
 
-/// 沿 `insertvalue` 链找出结构体值 `v` 的各字段（链的起点是 undef / poison）；找不全为 `None`
-pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
-    let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
-    loop {
-        if let Some(ins) = rw.ssa().value(v).defining::<llvm::InsertValueOp>() {
-            let pos = ins.position.ints()?;
-            let [i] = pos[..] else { return None };
-            let slot = fields.get_mut(usize::try_from(i).ok()?)?;
-            if slot.is_none() {
-                *slot = Some(ins.value);
+/// 聚合的一个叶子：（`insertvalue` / `extractvalue` 的位置，类型，字节偏移）
+pub(super) type Leaf = (Vec<i64>, Ty, u64);
+
+/// 类型 `t` 的各叶子（标量），嵌套的结构体、数组一直拆到底；标量自己是一个叶子（位置为空）
+pub(super) fn leaves(t: &Ty) -> Vec<Leaf> {
+    fn walk(t: &Ty, path: &mut Vec<i64>, off: u64, out: &mut Vec<Leaf>) {
+        match t {
+            Ty::Array(n, e) => {
+                for i in 0..*n {
+                    path.push(i as i64);
+                    walk(e, path, off + i * e.size(), out);
+                    path.pop();
+                }
             }
-            v = ins.container;
-        } else if rw.ssa().value(v).defining::<llvm::UndefOp>().is_some() || rw.ssa().value(v).defining::<llvm::PoisonOp>().is_some() {
-            return fields.into_iter().collect();
-        } else {
-            return None;
+            Ty::Struct { fields, .. } => {
+                for (i, f) in fields.iter().enumerate() {
+                    let fo = t.field_offset(i).unwrap_or(0);
+                    path.push(i as i64);
+                    walk(f, path, off + fo, out);
+                    path.pop();
+                }
+            }
+            t => out.push((path.clone(), t.clone(), off)),
         }
     }
+    let mut out = Vec::new();
+    walk(t, &mut Vec::new(), 0, &mut out);
+    out
 }
 
 /// 沿 `insertvalue` 链找出聚合值 `v` 里下标路径 `path` 处的叶子：`Some(None)` 为没填过（链的起点是 undef /

@@ -27,14 +27,20 @@ pub use data::{DataReloc, DataTable, Global, GlobalData, Init};
 pub use elf::{Aarch64, Arch, ElfArch, ElfFile, ElfObject, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
 pub use emit::{Memory, OsFile, TargetEmitter};
 pub use error::TargetError;
-pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitEngine, JitFn};
+pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Exit, ExitType, ExitValue, Freed, JitEngine, JitFn};
 pub use link::{LinkArch, Linker, RelocValue, TlsBlock, TlsGot};
 pub use object_builder::ObjectBuilder;
 pub use object::{Binding, CallFrame, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
 pub use target::{AsmText, Module, Target};
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
 #[cfg(test)]
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
+}
+
+/// 只用调用线程的执行器
+#[cfg(test)]
+fn one_thread() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::from(core::num::NonZeroUsize::MIN)
 }

@@ -8,9 +8,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, IntoStatic, OpId, Ty, Type};
 use mlirformat::dialects::{arith, shape};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -30,7 +31,7 @@ impl Pass for ShapeToShapeLowering {
         "shape-to-shape-lowering"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<shape::NumElementsOp>()).collect();
         for op in ops {
             let Some(n) = ssa.op(op).get::<shape::NumElementsOp>() else { continue };

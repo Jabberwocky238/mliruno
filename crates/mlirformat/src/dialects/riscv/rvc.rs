@@ -280,11 +280,6 @@ impl Rvc {
         }
     }
 
-    /// 汇编里写立即数（`c.nop` 的立即数固定为 0，不算）
-    pub(super) fn has_imm(self) -> bool {
-        self != Self::Nop && !self.layout().0.is_empty()
-    }
-
     /// 立即数不能为 0
     const fn nonzero_imm(self) -> bool {
         matches!(self, Self::Addi4spn | Self::Addi | Self::Addi16sp | Self::Lui | Self::Srli | Self::Srai | Self::Slli | Self::Slli32 | Self::Srli32 | Self::Srai32)

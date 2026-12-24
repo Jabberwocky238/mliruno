@@ -1,4 +1,4 @@
-//! 可执行内存：向系统预留一大块连续地址放代码，旁边再要一块普通读写内存放数据。
+//! 可执行内存：向系统预留一大块连续地址，前面放代码，后面是普通读写内存放数据。
 //!
 //! W^X（SPEC 8.5.2）：
 //! - macOS：`MAP_JIT` 映射一份，写之前 `pthread_jit_write_protect_np(0)` 让本线程可写、写完恢复，其他线程照常执行；
@@ -9,7 +9,10 @@
 //!
 //! 这是 mlirtarget 里唯一调系统接口的地方：`unsafe` 只在本文件。
 
-use core::ffi::{c_int, c_void};
+#[cfg(target_os = "linux")]
+use core::ffi::c_int;
+use core::ffi::c_void;
+use core::marker::PhantomData;
 
 use crate::TargetError;
 
@@ -19,6 +22,7 @@ mod sys {
     pub(super) const PROT_RW: c_int = 1 | 2;
     pub(super) const PROT_RWX: c_int = 1 | 2 | 4;
     pub(super) const MAP_PRIVATE: c_int = 2;
+    pub(super) const MAP_FIXED: c_int = 0x10;
     pub(super) const MAP_ANON: c_int = 0x1000;
     pub(super) const MAP_JIT: c_int = 0x800;
     pub(super) const MADV_FREE: c_int = 5;
@@ -37,9 +41,11 @@ mod sys {
     use core::ffi::c_long;
     use core::ffi::{c_char, c_int, c_uint, c_void};
     pub(super) const PROT_RW: c_int = 1 | 2;
+    pub(super) const PROT_NONE: c_int = 0;
     pub(super) const PROT_RX: c_int = 1 | 4;
     pub(super) const MAP_SHARED: c_int = 1;
     pub(super) const MAP_PRIVATE: c_int = 2;
+    pub(super) const MAP_FIXED: c_int = 0x10;
     pub(super) const MAP_ANON: c_int = 0x20;
     pub(super) const MFD_CLOEXEC: c_uint = 1;
     /// `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`
@@ -65,6 +71,8 @@ compile_error!("JIT 的可执行内存只支持 macOS 与 Linux");
 
 /// `mmap` 失败的返回值
 const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+/// 代码区映射长度的粒度：不小于任何支持的系统的页（最大 64KiB），数据区从这个边界开始
+const MAP_ALIGN: usize = 64 << 10;
 
 /// 代码区（可写、可执行两个视图，macOS 上是同一个地址）与数据区
 #[derive(Debug)]
@@ -83,35 +91,66 @@ pub(super) struct ExecMemory {
 }
 
 impl ExecMemory {
-    /// 预留 `code_len` 字节的代码区与 `data_len` 字节的数据区；数据区紧挨代码区（与代码区的距离不超过 `reach`，
-    /// 让 `adrp` / rip 相对的数据访问够得着）
+    /// 预留 `code_len` 字节的代码区与 `data_len` 字节的数据区。两区是同一次预留出来的一整块（数据区紧跟代码区），
+    /// 别的线程同时映射内存也插不进来；总长不能超过 `reach`，让 `adrp` / rip 相对的数据访问够得着
     pub(super) fn reserve(code_len: usize, data_len: usize, reach: u64) -> Result<Self, TargetError> {
-        let (rw, rx, fd) = map_code(code_len)?;
-        #[cfg(target_os = "linux")]
-        let fd_keep = fd;
-        let _ = fd;
-        // 数据区：提示放在代码区之后
-        let hint = rx.wrapping_add(code_len).cast::<c_void>();
-        // SAFETY: 新建匿名映射，不碰已有内存
-        let data = unsafe { sys::mmap(hint, data_len, sys::PROT_RW, sys::MAP_PRIVATE | sys::MAP_ANON, -1, 0) };
-        let mem = Self {
-            rw,
-            rx,
-            code_len,
-            data: if data == MAP_FAILED { core::ptr::null_mut() } else { data.cast() },
-            data_len,
-            #[cfg(target_os = "linux")]
-            fd: fd_keep,
-        };
-        if mem.data.is_null() {
+        let code_len = code_len.next_multiple_of(MAP_ALIGN);
+        if (code_len + data_len) as u64 >= reach {
+            return Err(TargetError::new(alloc::format!("JIT：代码区加数据区 {:#x} 字节，超出 {reach:#x}", code_len + data_len)));
+        }
+        Self::map(code_len, data_len)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn map(code_len: usize, data_len: usize) -> Result<Self, TargetError> {
+        // SAFETY: 新建匿名映射
+        let p = unsafe { sys::mmap(core::ptr::null_mut(), code_len + data_len, sys::PROT_RWX, sys::MAP_PRIVATE | sys::MAP_ANON | sys::MAP_JIT, -1, 0) };
+        if p == MAP_FAILED {
+            return Err(TargetError::new("JIT：MAP_JIT 申请代码区失败"));
+        }
+        let rx = p.cast::<u8>();
+        let mem = Self { rw: rx, rx, code_len, data: rx.wrapping_add(code_len), data_len };
+        // SAFETY: 覆盖的是上面刚预留的一段，还没有人用；失败时 `mem` 析构解除整块
+        let data = unsafe { sys::mmap(mem.data.cast(), data_len, sys::PROT_RW, sys::MAP_PRIVATE | sys::MAP_ANON | sys::MAP_FIXED, -1, 0) };
+        if data == MAP_FAILED {
             return Err(TargetError::new("JIT：申请数据区失败"));
         }
-        let (lo, hi) = (mem.rx as u64, mem.data as u64 + data_len as u64);
-        let far = (mem.data as u64).abs_diff(lo).max(hi.abs_diff(lo + code_len as u64));
-        if far >= reach {
-            return Err(TargetError::new(alloc::format!("JIT：数据区离代码区太远（{far:#x}），超出 {reach:#x}")));
-        }
         Ok(mem)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn map(code_len: usize, data_len: usize) -> Result<Self, TargetError> {
+        // SAFETY: 参数都是本函数造的；`MAP_FIXED` 只覆盖自己刚预留的地址；失败时解除已建的（`mem` 建好后由它的析构做）
+        unsafe {
+            let fd = sys::memfd_create(c"mliruno-jit".as_ptr(), sys::MFD_CLOEXEC);
+            if fd < 0 {
+                return Err(TargetError::new("JIT：memfd_create 失败"));
+            }
+            if sys::ftruncate(fd, code_len as i64) != 0 {
+                sys::close(fd);
+                return Err(TargetError::new("JIT：memfd 设大小失败"));
+            }
+            let rw = sys::mmap(core::ptr::null_mut(), code_len, sys::PROT_RW, sys::MAP_SHARED, fd, 0);
+            if rw == MAP_FAILED {
+                sys::close(fd);
+                return Err(TargetError::new("JIT：映射可写视图失败"));
+            }
+            let rx = sys::mmap(core::ptr::null_mut(), code_len + data_len, sys::PROT_NONE, sys::MAP_PRIVATE | sys::MAP_ANON, -1, 0);
+            if rx == MAP_FAILED {
+                sys::munmap(rw, code_len);
+                sys::close(fd);
+                return Err(TargetError::new("JIT：预留地址失败"));
+            }
+            let rx = rx.cast::<u8>();
+            let mem = Self { rw: rw.cast(), rx, code_len, data: rx.wrapping_add(code_len), data_len, fd };
+            if sys::mmap(rx.cast(), code_len, sys::PROT_RX, sys::MAP_SHARED | sys::MAP_FIXED, fd, 0) == MAP_FAILED {
+                return Err(TargetError::new("JIT：映射可执行视图失败"));
+            }
+            if sys::mmap(mem.data.cast(), data_len, sys::PROT_RW, sys::MAP_PRIVATE | sys::MAP_ANON | sys::MAP_FIXED, -1, 0) == MAP_FAILED {
+                return Err(TargetError::new("JIT：申请数据区失败"));
+            }
+            Ok(mem)
+        }
     }
 
     /// 代码区起点（可执行视图的地址）
@@ -124,15 +163,18 @@ impl ExecMemory {
         self.data as u64
     }
 
-    /// 把 `bytes` 写进代码区 `off` 处并刷指令缓存
-    pub(super) fn write_code(&mut self, off: usize, bytes: &[u8]) {
+    /// 把 `bytes` 写进代码区 `off` 处；写的是指令时之后要 [`flush`](Self::flush)
+    pub(super) fn write_code(&mut self, _window: &WriteWindow, off: usize, bytes: &[u8]) {
         assert!(off.checked_add(bytes.len()).is_some_and(|e| e <= self.code_len), "JIT：写代码越过代码区");
-        let _w = WriteWindow::open();
-        // SAFETY: 范围在代码区内（上面已查）；写的是可写视图，`&mut self` 保证没有别的写者
+        // SAFETY: 范围在代码区内（上面已查）；写的是可写视图，本线程的写窗口开着，`&mut self` 保证没有别的写者
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.rw.add(off), bytes.len()) };
-        drop(_w);
+    }
+
+    /// 刷代码区 `[off, off + len)` 的指令缓存
+    pub(super) fn flush(&self, off: usize, len: usize) {
+        assert!(off.checked_add(len).is_some_and(|e| e <= self.code_len), "JIT：刷指令缓存越过代码区");
         // SAFETY: 范围在代码区内
-        unsafe { flush_icache(self.rx.add(off), bytes.len()) };
+        unsafe { flush_icache(self.rx.add(off), len) };
     }
 
     /// 把 `bytes` 写进数据区 `off` 处
@@ -141,7 +183,6 @@ impl ExecMemory {
         // SAFETY: 范围在数据区内，`&mut self` 保证没有别的写者
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.data.add(off), bytes.len()) };
     }
-
 
     /// 代码区 `off` 起 `len` 字节不再用：把整页还给系统（内容变成全零，下次写入时再提交）
     pub(super) fn release_code(&mut self, off: usize, len: usize, page: usize) {
@@ -183,8 +224,7 @@ impl Drop for ExecMemory {
     fn drop(&mut self) {
         // SAFETY: 这些映射都由本结构体建立、只在这里解除
         unsafe {
-            sys::munmap(self.data.cast(), self.data_len);
-            sys::munmap(self.rx.cast(), self.code_len);
+            sys::munmap(self.rx.cast(), self.code_len + self.data_len);
             if self.rw != self.rx {
                 sys::munmap(self.rw.cast(), self.code_len);
             }
@@ -194,55 +234,20 @@ impl Drop for ExecMemory {
     }
 }
 
-/// 建代码区：（可写视图，可执行视图，Linux 的 memfd）
-#[cfg(target_os = "macos")]
-fn map_code(len: usize) -> Result<(*mut u8, *mut u8, c_int), TargetError> {
-    // SAFETY: 新建匿名映射
-    let p = unsafe { sys::mmap(core::ptr::null_mut(), len, sys::PROT_RWX, sys::MAP_PRIVATE | sys::MAP_ANON | sys::MAP_JIT, -1, 0) };
-    if p == MAP_FAILED {
-        return Err(TargetError::new("JIT：MAP_JIT 申请代码区失败"));
-    }
-    Ok((p.cast(), p.cast(), -1))
+/// 本线程写代码的窗口（一批写入开一次；开着时本线程不能执行 JIT 代码，不能嵌套）：macOS 上打开时关掉 `MAP_JIT` 的写保护，结束时恢复；Linux 走可写视图，什么也不做
+pub(super) struct WriteWindow {
+    /// 写权限是每线程的：窗口不能交给别的线程
+    thread: PhantomData<*const ()>,
 }
-
-#[cfg(target_os = "linux")]
-fn map_code(len: usize) -> Result<(*mut u8, *mut u8, c_int), TargetError> {
-    // SAFETY: 参数都是本函数造的；失败时关掉已建的
-    unsafe {
-        let fd = sys::memfd_create(c"mliruno-jit".as_ptr(), sys::MFD_CLOEXEC);
-        if fd < 0 {
-            return Err(TargetError::new("JIT：memfd_create 失败"));
-        }
-        if sys::ftruncate(fd, len as i64) != 0 {
-            sys::close(fd);
-            return Err(TargetError::new("JIT：memfd 设大小失败"));
-        }
-        let rx = sys::mmap(core::ptr::null_mut(), len, sys::PROT_RX, sys::MAP_SHARED, fd, 0);
-        if rx == MAP_FAILED {
-            sys::close(fd);
-            return Err(TargetError::new("JIT：映射可执行视图失败"));
-        }
-        let rw = sys::mmap(core::ptr::null_mut(), len, sys::PROT_RW, sys::MAP_SHARED, fd, 0);
-        if rw == MAP_FAILED {
-            sys::munmap(rx, len);
-            sys::close(fd);
-            return Err(TargetError::new("JIT：映射可写视图失败"));
-        }
-        Ok((rw.cast(), rx.cast(), fd))
-    }
-}
-
-/// 本线程写代码的窗口：macOS 上打开时关掉 `MAP_JIT` 的写保护，结束时恢复；Linux 走可写视图，什么也不做
-struct WriteWindow;
 
 impl WriteWindow {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         #[cfg(target_os = "macos")]
         // SAFETY: 只切换本线程对 MAP_JIT 页的写权限
         unsafe {
             sys::pthread_jit_write_protect_np(0);
         }
-        Self
+        Self { thread: PhantomData }
     }
 }
 

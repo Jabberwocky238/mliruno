@@ -15,6 +15,8 @@ pub enum SectionKind {
     Data,
     /// 只读数据
     ReadOnly,
+    /// 装载时要填地址、之后只读的数据（`.data.rel.ro`）：文件里标可写，由装载器在重定位之后改成只读（`PT_GNU_RELRO`）
+    RelRo,
     /// 零初始化数据（文件里不占字节）
     Bss,
     /// 线程局部的有初值数据（`.tdata`）

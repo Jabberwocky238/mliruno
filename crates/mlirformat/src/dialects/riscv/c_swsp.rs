@@ -4,18 +4,25 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::cform::{Fields, Form};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.SWSP：以 sp 为基址存字，`sw rs2, imm(sp)`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_swsp",
+    format = "$data `,` $rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($data) `,` type($rs1) `->` `(` `)`",
+    traits(CustomMemAccess)
+)]
+#[derive(PartialEq)]
 pub struct CSwsp {
     /// 存的数据
+    #[dtype(reg = Gpr)]
     pub data: ValueId,
     /// 基址 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 偏移
     pub imm: i64,
@@ -25,38 +32,13 @@ const FORM: Form = Form { op: "riscv.c_swsp", rvc: Rvc::Swsp };
 
 impl From<Fields> for CSwsp {
     fn from(f: Fields) -> Self {
-        Self { data: f.srcs.first().copied().unwrap_or_default(), rs1: f.srcs.get(1).copied().unwrap_or_default(), imm: f.imm }
+        Self { data: f.srcs.first().copied().unwrap_or_default(), rs1: f.srcs.get(1).copied().unwrap_or_default(), imm: f.imm, ..Self::default() }
     }
 }
 
 impl CSwsp {
     fn fields(&self) -> Fields {
         Fields { srcs: alloc::vec![self.data, self.rs1], rd: None, imm: self.imm }
-    }
-}
-
-impl<'a> Op<'a> for CSwsp {
-    const NAME: &str = "c_swsp";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CSwsp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CSwsp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -99,9 +81,6 @@ mod tests {
         check_c::<CSwsp>(&[("c.swsp ra, 8(sp)", &[0x06, 0xC4])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CSwsp {}
 /// 写 rs1 + imm 处 4 字节
 impl crate::MemAccess for CSwsp {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);

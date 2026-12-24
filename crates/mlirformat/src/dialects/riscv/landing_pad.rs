@@ -9,57 +9,22 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, Context, Interners, NamedAttr, Op, Operation, OperationState, Str};
+use mlircontext::Context;
 
 use super::symbol::Symbol;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 落地块的入口
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.landing_pad",
+    format = "$personality (`catch` $catch_all^)? attr-dict"
+)]
+#[derive(PartialEq)]
 pub struct LandingPad {
     /// 函数的 personality 例程
-    pub personality: String,
+    pub personality: Symbol,
     /// 捕获一切（`catch null`）；否则只是清理
     pub catch_all: bool,
-}
-
-const OP: &str = "riscv.landing_pad";
-
-impl<'a> Op<'a> for LandingPad {
-    const NAME: &str = "landing_pad";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut attrs = alloc::vec![NamedAttr { name: Str::from("personality"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.personality.clone())])) }];
-        if self.catch_all {
-            attrs.push(NamedAttr { name: Str::from("catch_all"), value: None });
-        }
-        OperationState::default().with_attrs(itn, attrs)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.results().is_empty() {
-            return Err(());
-        }
-        let Some(Attribute::SymbolRef(s)) = op.attr(itn, "personality") else { return Err(()) };
-        let [name] = &s[..] else { return Err(()) };
-        Ok(Self { personality: name.to_string(), catch_all: op.attr(itn, "catch_all").is_some() })
-    }
-}
-
-impl<'a> IRParse<'a> for LandingPad {
-    fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let personality = Symbol::ir_parse(p)?.name;
-        let catch_all = p.eat_kw("catch");
-        Ok(Self { personality, catch_all })
-    }
-}
-
-impl IRPrint for LandingPad {
-    fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        let catch = if self.catch_all { " catch" } else { "" };
-        alloc::format!(" {}{catch}", Symbol { name: self.personality.clone(), addend: 0 }.ir())
-    }
 }
 
 impl<'a> AsmParse<'a> for LandingPad {
@@ -91,7 +56,3 @@ impl MCPrint for LandingPad {
         Ok(())
     }
 }
-
-impl crate::IRVerify for LandingPad {}
-
-impl crate::MemAccess for LandingPad {}

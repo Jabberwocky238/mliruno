@@ -60,6 +60,8 @@ mod sroa;
 mod machine;
 pub(crate) use machine::fixed_register;
 mod block_freq;
+mod pre_regalloc;
+mod target_pass;
 mod regalloc;
 mod regalloc_prog;
 #[cfg(feature = "dialect-riscv")]
@@ -99,6 +101,8 @@ mod x86_regalloc;
 #[cfg(feature = "dialect-x86")]
 mod x86_sched;
 
+pub use pre_regalloc::PreRegAlloc;
+pub use target_pass::{DeadSlotElim, PostRaForward, RegAllocOnly};
 pub use normalize_memrefs::NormalizeMemRefs;
 pub use flatten_memrefs::FlattenMemRefs;
 pub use fold_tensor_subset_ops::FoldTensorSubsetOps;
@@ -169,6 +173,8 @@ pub use sccp::Sccp;
 pub use mem2reg::Mem2Reg;
 pub use sroa::Sroa;
 #[cfg(feature = "dialect-riscv")]
+pub use riscv_pool::RiscvConstPool;
+#[cfg(feature = "dialect-riscv")]
 pub use riscv_regalloc::RiscvRegAlloc;
 #[cfg(feature = "dialect-riscv")]
 pub use riscv_sched::RiscvSched;
@@ -179,7 +185,7 @@ pub(crate) use aarch64_ext_elim::replaceable as ext_replaceable;
 #[cfg(feature = "dialect-x86")]
 pub use x86_ext_elim::X86ExtElim;
 #[cfg(feature = "dialect-aarch64")]
-pub use aarch64_post_ra::Aarch64PostRa;
+pub use aarch64_post_ra::{Aarch64PostRa, Aarch64PostRaPeephole};
 #[cfg(feature = "dialect-aarch64")]
 pub use aarch64_sched::Aarch64Sched;
 pub use simplify_regions::RegionSimplify;

@@ -57,31 +57,12 @@ pub(crate) fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [Valu
 fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     let op = ssa.op(o);
     let used = || op.results().iter().any(|&r| ssa.value(r).has_uses());
-    // 读 / 写：按名字认、只读出 volatile / 原子两个字段、按位置取操作数（读 [地址]，写 [值, 地址]），不 get 出整个结构体
-    // （统筹采样 regex_lite release：uses_of 里 LoadOp / StoreOp::from_op 约 140 样本，大半是复制别名域等属性）
-    let is_load = op.is::<llvm::LoadOp>();
-    if is_load || op.is::<llvm::StoreOp>() {
-        let slots = if is_load { <llvm::LoadOp as mlircontext::Op>::SLOTS } else { <llvm::StoreOp as mlircontext::Op>::SLOTS };
-        if let Some(volatile) = ordered_flag(op.data(), ssa.interners(), slots) {
-            if is_load {
-                return UseKind::Load { ty: mlircontext::IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile };
-            }
-            if let &[value, addr] = op.operands() {
-                if addr == v && value != v {
-                    return UseKind::Store { ty: mlircontext::IntoStatic::into_static(ssa.value(value).ty().clone()), volatile };
-                }
-                return UseKind::Other;
-            }
-        }
-    }
-    if let Some(l) = op.get::<llvm::LoadOp>() {
-        return UseKind::Load { ty: ssa.interners().legacy_type(l.res).clone(), volatile: l.volatile_ || l.ordering.is_some() };
-    }
-    if let Some(s) = op.get::<llvm::StoreOp>() {
-        if s.addr == v && s.value != v {
-            return UseKind::Store { ty: mlircontext::IntoStatic::into_static(ssa.value(s.value).ty().clone()), volatile: s.volatile_ || s.ordering.is_some() };
-        }
-        return UseKind::Other;
+    if let Some(volatile) = ordered(ssa, o) {
+        return match *op.operands() {
+            [_] => UseKind::Load { ty: mlircontext::IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile },
+            [value, addr] if addr == v && value != v => UseKind::Store { ty: mlircontext::IntoStatic::into_static(ssa.value(value).ty().clone()), volatile },
+            _ => UseKind::Other,
+        };
     }
     // GEP 只要基址与动态下标：按字段直接读，不转整个结构体
     if let Some(base) = llvm::GEPOp::base_of(ssa, o) {
@@ -98,16 +79,23 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
             UseKind::Copy { dst: d == v, other: if d == v { s } else { d }, len, volatile: vol, moved, call }
         }
     };
-    if let Some(m) = op.get::<llvm::MemcpyOp>() {
-        return copy(m.dst, m.src, m.len, volatile(&m.is_volatile), false, false);
+    // 操作数依次是目的、源（填充是字节）、长度
+    if let [d, s, n] = *op.operands() {
+        if let Some(x) = llvm::MemcpyOp::is_volatile_of(ssa, o) {
+            return copy(d, s, n, volatile(x), false, false);
+        }
+        if let Some(x) = llvm::MemmoveOp::is_volatile_of(ssa, o) {
+            return copy(d, s, n, volatile(x), true, false);
+        }
+        if let Some(x) = llvm::MemsetOp::is_volatile_of(ssa, o) {
+            return if d == v && s != v { UseKind::Set { val: Err(s), len: n, volatile: volatile(x), call: false } } else { UseKind::Other };
+        }
     }
-    if let Some(m) = op.get::<llvm::MemmoveOp>() {
-        return copy(m.dst, m.src, m.len, volatile(&m.is_volatile), true, false);
-    }
-    if let Some(m) = op.get::<llvm::MemsetOp>() {
-        return if m.dst == v && m.val != v { UseKind::Set { val: Err(m.val), len: m.len, volatile: volatile(&m.is_volatile), call: false } } else { UseKind::Other };
-    }
-    if let Some(c) = op.get::<llvm::CallOp>() {
+    // 只有调用这三个库函数时才要整个结构体（带的属性多，转一次很贵）
+    let libc = |a: &Attribute<'_>| matches!(a, Attribute::SymbolRef(p) if matches!(&p[..], [n] if matches!(&**n, "memcpy" | "memmove" | "memset")));
+    if llvm::CallOp::callee_of(ssa, o).is_some_and(libc)
+        && let Some(c) = op.get::<llvm::CallOp>()
+    {
         for (name, moved) in [("memcpy", false), ("memmove", true)] {
             if let Some(&[d, s, n]) = libc_args(&c, name) {
                 return copy(d, s, n, false, moved, used());
@@ -125,14 +113,63 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
     UseKind::Other
 }
 
-/// 读 / 写 op 是 volatile 或原子（同 get 出结构体后的 `volatile_ || ordering.is_some()`）：按槽位表只读出这两个字段；
-/// 槽位表里找不到这两个字段或读不出时为 `None`（调用方退回 get）
-fn ordered_flag(d: &mlircontext::Operation<'_>, itn: &mlircontext::Interners, slots: &[mlircontext::Slot]) -> Option<bool> {
-    let vs = slots.iter().find(|s| s.name == "volatile_")?;
-    let os = slots.iter().find(|s| s.name == "ordering")?;
-    let vol = <bool as mlirformat::PropValue>::from_attr(d.prop_or_attr(itn, vs.name), vs).ok()?;
-    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(d.prop_or_attr(itn, os.name), os).ok()?;
+/// 一个 property：（槽位表里的下标，properties 里的序号）
+type PropSlot = (usize, usize);
+
+/// 读、写 op 的 `volatile_` 与 `ordering`（编译期从槽位表算好，用时不按名字找）
+const LOAD_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::LoadOp as mlircontext::Op<'static>>::SLOTS);
+const STORE_FLAGS: (&[mlircontext::Slot], PropSlot, PropSlot) = flag_slots(<llvm::StoreOp as mlircontext::Op<'static>>::SLOTS);
+
+const fn flag_slots(slots: &'static [mlircontext::Slot]) -> (&'static [mlircontext::Slot], PropSlot, PropSlot) {
+    (slots, prop_slot(slots, "volatile_"), prop_slot(slots, "ordering"))
+}
+
+/// 名为 `name` 的 property；没有时编译不过
+const fn prop_slot(slots: &[mlircontext::Slot], name: &str) -> PropSlot {
+    let (mut i, mut k) = (0, 0);
+    while i < slots.len() {
+        if slots[i].part.is_none() {
+            if same(slots[i].name.as_bytes(), name.as_bytes()) {
+                return (i, k);
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    panic!("槽位表里没有这个 property")
+}
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i == a.len() && i == b.len()
+}
+
+/// 读 / 写 `o` 是 volatile 或原子：按序号只读出这两个字段（读写到处要问，转整个结构体大半花在复制别名域等属性上）；
+/// 不是 `llvm.load` / `llvm.store` 时为 `None`
+pub(crate) fn ordered(ssa: &SsaCfg<'_>, o: OpId) -> Option<bool> {
+    let (op, itn) = (ssa.op(o), ssa.interners());
+    let (slots, vol, ord) = if op.is::<llvm::LoadOp>() {
+        LOAD_FLAGS
+    } else if op.is::<llvm::StoreOp>() {
+        STORE_FLAGS
+    } else {
+        return None;
+    };
+    let d = op.data();
+    // property 缺席时看同名的可丢弃属性（多数 op 没有可丢弃属性）
+    let read = |(i, k): PropSlot| d.prop_at(k).map(|a| itn.legacy_attr(a)).or_else(|| if d.attrs().is_empty() { None } else { d.attr(itn, slots[i].name) });
+    let vol = <bool as mlirformat::PropValue>::from_attr(read(vol), &slots[vol.0]).ok()?;
+    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(read(ord), &slots[ord.0]).ok()?;
     Some(vol || ord.is_some())
+}
+
+/// `o` 是把 `v` 写到别处的普通写（不是 volatile、不是原子）：写到的地址
+pub(crate) fn plain_store_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> Option<ValueId> {
+    let addr = llvm::StoreOp::addr_of(ssa, o)?;
+    (addr != v && llvm::StoreOp::value_of(ssa, o) == Some(v) && ordered(ssa, o) == Some(false)).then_some(addr)
 }
 
 /// 指针 `p` 派生出的全部用处（`getelementptr` 在它的用处之前出现）；偏移按布局 `l` 算

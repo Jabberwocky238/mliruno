@@ -9,8 +9,9 @@
 //! 只替换虚拟寄存器（结果与源都是），不碰物理寄存器。64 位的使用者可以读 32 位形式的值（分配器当同一物理寄存器、
 //! 打印按 op 自己的宽度起名），所以结果是 r32 / r64、源是任一宽度的通用寄存器都能换。
 
+use functable::MultiThreadExecutor;
 use mlirformat::dialects::x86::Gpr;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use mlircontext::{OpId, ValueId};
 
 use crate::behaviors::BitsTable;
@@ -43,7 +44,7 @@ impl Pass for X86ExtElim {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.table.eliminate_funcs(ssa, op, &self.branches, replaceable);
         Ok(())
     }

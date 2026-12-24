@@ -13,9 +13,10 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, FloatKind, IntoStatic, OpId, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, arm, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -45,7 +46,7 @@ impl Pass for ArmSmeOuterProductFusion {
         "arm-sme-outer-product-fusion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

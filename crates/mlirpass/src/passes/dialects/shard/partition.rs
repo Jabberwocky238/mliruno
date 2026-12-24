@@ -11,10 +11,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{FunctionType, IntoStatic, OpId, Traits, Type, ValueId};
 use mlirformat::dialects::{func, shard};
 use mlircontext::BlockId;
-use mlirformat::{Exec, Mapping, SsaCfg};
+use mlirformat::{Mapping, SsaCfg};
 
 use crate::behaviors::{CombineTable, PartitionTable, Partitioner, Sharding};
 use crate::{Pass, PassCx, PassError};
@@ -222,7 +223,7 @@ impl Pass for ShardPartition {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
         let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>());
         let all = ssa.region(f.body).blocks().to_vec();

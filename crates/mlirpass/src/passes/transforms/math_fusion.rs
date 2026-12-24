@@ -9,9 +9,10 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Extended, OpId, Str};
 use mlirformat::dialects::{arith, math};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -62,7 +63,7 @@ impl Pass for MathUpliftToFma {
         "math-uplift-to-fma"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -112,7 +113,7 @@ impl Pass for MathSincosFusion {
         "math-sincos-fusion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

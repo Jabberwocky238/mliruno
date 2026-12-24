@@ -7,7 +7,7 @@ Two traits split the work. A `Target` is *what* to write — `ElfObject`, `Linke
 `OsFile` or `Memory`. Any target works with any emitter; the JIT writes an object into `Memory` and loads it from there.
 
 ```rust
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }
 pub trait TargetEmitter: Write + Seek {}
 ```
 
@@ -17,9 +17,8 @@ pub trait TargetEmitter: Write + Seek {}
   encodes instructions.
 - `mlirtarget` handles everything above instructions: section and segment layout, symbol tables,
   relocations, file and module headers.
-- Output is **streamed** and cooperates with the executor: each function is one task; finished
-  functions are written in order with `Executor::execute_ordered` while later ones are still being
-  encoded. Emitters can seek: a placeholder header is written first and patched at the end.
+- Output is **streamed** and cooperates with the executor: each function is one task; they are
+  encoded in batches, and each batch is written in order before the next one starts. Emitters can seek: a placeholder header is written first and patched at the end.
 
 ## Object files
 
@@ -77,4 +76,11 @@ let f = jit.function("f");                                 // borrows the engine
 - `CodeCache` owns the executable memory: allocation, installing code, invalidation, and collecting retired code. It belongs to
   the caller; nothing is global.
 - Every function is called through an entry stub, so replacing a function means changing one slot.
-- Tested on macOS arm64. There is no x86 host and no tiering yet.
+- Machine code need not come from an ELF object: build a `CodeBlock` (bytes, symbols, `CodeReloc`s with ELF type numbers) and pass it
+  to `CodeCache::install`, or a whole batch to `install_module`, which looks up symbols and applies relocations in parallel.
+- Leaving compiled code when a guess is wrong: a guard branches to a cold block that stores the live values into a buffer the caller
+  passes in and returns an exit number. These are ordinary ops, so no stack maps are needed. `CodeCache::add_exit` records where each
+  value is and its type; rebuilding the frame is up to you.
+- Code can depend on a premise you number yourself (`DependsOn::Premise`): `invalidate` makes all code that depends on it
+  unreachable for new calls. Calls already running continue.
+- Tested on macOS arm64 and Linux x86-64. There is no tiering yet.

@@ -18,11 +18,12 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attr, Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::StructParams;
-use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlirformat::{At, Def, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use crate::passes::conversions::Build;
 use crate::alias::{size_align, MlirDefaultLayout};
@@ -196,7 +197,7 @@ impl Pass for Inline {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
@@ -531,8 +532,8 @@ fn sccs(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<
 /// 不出指令（或并进别的指令）的 op：内联代价里不计
 fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    if let Some(g) = op.get::<llvm::GEPOp>() {
-        return g.dynamic_indices.is_empty();
+    if let Some(dynamic) = llvm::GEPOp::dynamic_indices_of(ssa, o) {
+        return dynamic.is_empty();
     }
     op.is::<llvm::BitcastOp>()
         || op.is::<llvm::TruncOp>()
@@ -630,12 +631,12 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
         let c = ssa.op(d).get::<llvm::ConstantOp>()?;
         c.value.int_at(&mlircontext::Type::int(128)).map(mlircontext::ApInt::signed)
     };
-    let (Some(c), Some(body)) = (ssa.op(call).get::<llvm::CallOp>(), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
+    let (Some(args), Some(body)) = (llvm::CallOp::callee_operands_of(ssa, call), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
     let Some(&entry) = ssa.region(body).blocks().first() else { return (count_ops(ssa, target), false) };
     let mut known: IdMap<ValueId, i128> = IdMap::default();
     // 指向调用者 alloca 的指针（含其上的 gep）
     let mut local: IdSet<ValueId> = IdSet::default();
-    for (&a, &v) in ssa.block(entry).args().iter().zip(&c.callee_operands) {
+    for (&a, &v) in ssa.block(entry).args().iter().zip(args) {
         if let Some(k) = int_const(v) {
             known.insert(a, k);
         }
@@ -677,16 +678,17 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
             if llvm::LoadOp::addr_of(ssa, o).is_some_and(|a| local.contains(&a)) || llvm::StoreOp::addr_of(ssa, o).is_some_and(|a| local.contains(&a)) {
                 continue;
             }
-            n += ssa.op(o).preorder().count();
+            n += if ssa.op(o).regions().is_empty() { 1 } else { ssa.op(o).preorder().count() };
             // 调用另罚（同 LLVM InlineCost：CallPenalty 25 + 每个实参 InstrCost 5，按我们一条 ≈ LLVM 5 的量纲折成 5 + 实参数）：
             // 内联后被调者里的调用还是调用，代价比一条普通指令高；不罚时带多次调用的被调者显得偏小
-            if let Some(c) = ssa.op(o).get::<llvm::CallOp>() {
-                n += CALL_PENALTY + c.callee_operands.len();
+            if let Some(args) = llvm::CallOp::callee_operands_of(ssa, o) {
+                n += CALL_PENALTY + args.len();
             }
         }
         let Some(t) = ssa.block(b).last_op() else { continue };
-        if let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() {
-            if let Some(k) = value_of(sw.value) {
+        if let Some(x) = llvm::SwitchOp::value_of(ssa, t) {
+            // 值已知时才要各个 case
+            if let (Some(k), Some(sw)) = (value_of(x), ssa.op(t).get::<llvm::SwitchOp>()) {
                 let cases: Vec<i64> = sw.case_values.as_ref().and_then(|a| a.ints()).unwrap_or_default();
                 let dest = cases.iter().position(|&c| i128::from(c) == k).map_or(sw.default_destination, |i| sw.case_destinations[i]);
                 work.push(dest);
@@ -701,12 +703,12 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
         }
         work.extend(ssa.op(t).successors().iter().copied());
     }
-    (n.saturating_sub(c.callee_operands.len() + 1), seen.len() == 1)
+    (n.saturating_sub(args.len() + 1), seen.len() == 1)
 }
 
 impl Inline {
     /// 整理分量里的函数（MLIR `optimizeSCC`）：跳过已死的、含嵌套函数的
-    fn optimize<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, scc: &[OpId], st: &State, exec: &dyn Exec) -> Result<(), PassError> {
+    fn optimize<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, scc: &[OpId], st: &State, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if !self.canonicalize {
             return Ok(());
         }
@@ -796,7 +798,7 @@ impl Inline {
             let Some(new_ops) = self.inline_call(cx, ssa, call, target, &mut st.distinct_next) else { continue };
             st.changed(source);
             // 被调者带 personality（里面有落地块 / resume）、调用者没有：调用者取被调者的（同 LLVM 内联的要求）
-            if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), ssa.op(target).get::<llvm::LLVMFuncOp>().and_then(|x| x.personality)) {
+            if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), llvm::LLVMFuncOp::personality_of(ssa, target).cloned()) {
                 if f.personality.is_none() {
                     f.personality = Some(p);
                     ssa.op_mut(source).update(&f).expect("同名 op 写回");
@@ -843,7 +845,7 @@ impl Inline {
             return false;
         }
         // 展开：两边的 personality 不同不内联（同 LLVM；调用者没有的内联后取被调者的，见 inline_scc）
-        let personality = |f: OpId| ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.personality);
+        let personality = |f: OpId| llvm::LLVMFuncOp::personality_of(ssa, f);
         if let (Some(a), Some(b)) = (personality(source), personality(target)) {
             if a != b {
                 return false;
@@ -998,8 +1000,8 @@ impl Inline {
                     if ssa.op(o).preorder().skip(1).any(|x| ssa.op(x).is::<llvm::AllocaOp>()) {
                         return None;
                     }
-                    let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
-                    let constant = ssa.value(a.array_size).defining::<llvm::ConstantOp>().is_some();
+                    let Some(n) = llvm::AllocaOp::array_size_of(ssa, o) else { continue };
+                    let constant = ssa.value(n).defining::<llvm::ConstantOp>().is_some();
                     if bi == 0 && constant {
                         allocas.push(oi);
                     } else if !constant {
@@ -1100,7 +1102,7 @@ impl Inline {
             alias_scopes(cx, ssa, call, target, &blocks, &copies, distinct_next);
         }
         // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
-        if let Some(Attribute::Array(extra)) = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.access_groups) {
+        if let Some(Attribute::Array(extra)) = llvm::CallOp::access_groups_of(ssa, call).cloned() {
             for &b in &blocks {
                 for o in ssa.block(b).ops().collect::<Vec<_>>() {
                     append_access_groups(ssa, o, &extra);
@@ -1331,21 +1333,16 @@ fn alias_info(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Option<Attribute<'static>>, 
     // 最常见的读 / 写：按名字认、直接借两个别名域属性、按位置取地址（读的操作数只有地址，写是 [值, 地址]），不 get 出整个结构体
     // （读写的属性多，内联的每个 op 都要查：统筹采样 regex_lite release 的 inline 里 alias_scopes 累计 23%、LoadOp::from_op 6.8%）
     let is_load = op.is::<llvm::LoadOp>();
-    if is_load || op.is::<llvm::StoreOp>() {
+    let is_call = op.is::<llvm::CallOp>();
+    if is_load || is_call || op.is::<llvm::StoreOp>() {
         let d = op.data();
         let scope = |name: &str| d.prop_or_attr(ssa.interners(), name).map(|a| mlircontext::IntoStatic::into_static(a.clone()));
-        let addr = *op.operands().get(if is_load { 0 } else { 1 })?;
-        return Some((scope("alias_scopes"), scope("noalias_scopes"), alloc::vec![addr]));
-    }
-    if let Some(x) = op.get::<llvm::LoadOp>() {
-        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
-    }
-    if let Some(x) = op.get::<llvm::StoreOp>() {
-        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
-    }
-    if let Some(x) = op.get::<llvm::CallOp>() {
-        let ptrs = x.callee_operands.iter().copied().filter(|&v| is_ptr(ssa.value(v).ty())).collect();
-        return Some((x.alias_scopes, x.noalias_scopes, ptrs));
+        let ptrs = if is_call {
+            llvm::CallOp::callee_operands_of(ssa, o)?.iter().copied().filter(|&v| is_ptr(ssa.value(v).ty())).collect()
+        } else {
+            alloc::vec![*op.operands().get(if is_load { 0 } else { 1 })?]
+        };
+        return Some((scope("alias_scopes"), scope("noalias_scopes"), ptrs));
     }
     if let Some(x) = op.get::<llvm::AtomicRMWOp>() {
         return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.ptr]));
@@ -1550,7 +1547,7 @@ fn remap_distinct(text: &str, map: &mut BTreeMap<i64, i64>, next: &mut i64) -> S
 fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, blocks: &[mlircontext::BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
     let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
     // 没有要拷的别名域、没有 noalias 参数、调用自己也没带范围时什么都不用做
-    let call_has = ssa.op(call).get::<llvm::CallOp>().is_some_and(|c| c.alias_scopes.is_some() || c.noalias_scopes.is_some());
+    let call_has = ssa.op(call).is::<llvm::CallOp>() && (llvm::CallOp::alias_scopes_of(ssa, call).is_some() || llvm::CallOp::noalias_scopes_of(ssa, call).is_some());
     let inlined_has = inlined.iter().any(|&o| alias_info(ssa, o).is_some_and(|(sc, na, _)| sc.is_some() || na.is_some()) || ssa.op(o).is::<llvm::NoAliasScopeDeclOp>());
     if !call_has && !inlined_has && !copies.iter().any(|c| c.1) {
         return;

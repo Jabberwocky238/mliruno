@@ -13,9 +13,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::conversions::Build;
 
@@ -118,11 +119,11 @@ fn split_switch_edges<'a>(ssa: &mut SsaCfg<'a>, cx: PassCx<'_>, r: RegionId) {
 /// （同 LLVM 把常量池的读当可重新物化）。池在中端开头建，GVN / LICM 把各块的读合并、提到入口，
 /// libm 的 rem_pio2 一进函数就读出全部 15 个常量；这里按块复制回用到它的块（基址的 adrp 仍留在原处）
 fn pool_load(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else { return false };
-    if l.volatile_ || l.ordering.is_some() {
+    let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { return false };
+    if crate::alias::ordered(ssa, o) != Some(false) {
         return false;
     }
-    let Some(g) = ssa.value(l.addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
+    let Some(g) = ssa.value(addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
     let Some(a) = ssa.value(g.base).defining::<llvm::AddressOfOp>() else { return false };
     matches!(&a.global_name, mlircontext::Attribute::SymbolRef(p) if p.len() == 1 && p[0].starts_with("__fp_pool."))
 }
@@ -151,7 +152,7 @@ impl Pass for RematerializeConstants {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);

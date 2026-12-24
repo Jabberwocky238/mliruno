@@ -126,8 +126,25 @@ fn dense_bytes(a: &Attribute<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
     encode_dense(a, &s.elem, count, layout).map_err(|e| e.to_string())
 }
 
-/// 把值 `v`（类型为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`
+/// 把值 `v`（类型为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`。
+/// 聚合是一条 `insertvalue` 链（一个元素一环，几千上万个元素很常见）：顺着容器走到链头，先写链头，再从里到外写各环放进去的
+/// 值，后写的盖住先写的。放进去的值自己也可以是一条链，待写的都放在 `todo` 里，不占线程栈
 fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
+    let mut todo = vec![(v, ty.to_static(), at)];
+    while let Some((mut v, ty, at)) = todo.pop() {
+        while let Some(ins) = ssa.value(v).defining::<InsertValueOp>() {
+            let pos = ins.position.ints().ok_or("坏的 position")?;
+            let (off, field) = field_at(&ty, &pos, layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
+            todo.push((ins.value, field, at + off));
+            v = ins.container;
+        }
+        eval_leaf(ssa, v, &ty, at, bytes, relocs, layout)?;
+    }
+    Ok(())
+}
+
+/// [`eval`] 的一个值，不是 `insertvalue`
+fn eval_leaf(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
     let Some(op) = ssa.value(v).defining_op() else { return Err("初值用到块参数".into()) };
     match ssa.op(op).name() {
         "llvm.mlir.undef" | "llvm.mlir.zero" | "llvm.mlir.poison" => Ok(()),
@@ -146,21 +163,14 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], 
             relocs.push(DataReloc::new(at, symbol, 0));
             Ok(())
         }
-        "llvm.insertvalue" => {
-            let ins = ssa.op(op).get::<InsertValueOp>().ok_or("坏的 llvm.insertvalue")?;
-            let pos = ins.position.ints().ok_or("坏的 position")?;
-            eval(ssa, ins.container, ty, at, bytes, relocs, layout)?;
-            let (off, field) = field_at(ty, &pos, layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
-            eval(ssa, ins.value, &field, at + off, bytes, relocs, layout)
-        }
-        // 整数当地址：就是那个整数，按指针宽编码
+        // 整数当地址：就是那个整数，按指针宽编码。整数只能是常量或零（别的整数运算这里都不认），不会再往下走
         "llvm.inttoptr" => {
             let x = ssa.op(op).operand(0);
             let int = ssa.value(x).ty();
             let n = size_of(int, layout).ok_or_else(|| format!("不支持的类型 {int}"))? as usize;
             let w = layout.ptr_bytes as usize;
             let mut tmp = vec![0u8; n.max(w)];
-            eval(ssa, x, int, 0, &mut tmp, relocs, layout)?;
+            eval_leaf(ssa, x, int, 0, &mut tmp, relocs, layout)?;
             bytes.get_mut(at as usize..at as usize + w).ok_or("常量越界")?.copy_from_slice(&tmp[..w]);
             Ok(())
         }

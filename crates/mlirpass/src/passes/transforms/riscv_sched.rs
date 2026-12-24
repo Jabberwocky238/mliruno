@@ -12,8 +12,9 @@
 //!
 //! 宿主的插件方言（扩展启用 = op 注册）把自己的 op 用 [`RiscvSched::pure`] 等登记进同一张表。
 
+use functable::MultiThreadExecutor;
 use mlirformat::dialects::riscv;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use mlircontext::{Op, OpId, Type};
 use unoalloc::RegClass;
 
@@ -76,7 +77,7 @@ impl Pass for RiscvSched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
 }

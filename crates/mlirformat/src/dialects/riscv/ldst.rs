@@ -19,13 +19,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, ValueId};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, ir_parse, ir_print_lo, name, phys, reg_name, reg_of, reg_phys, reg_result};
+use super::common::{asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, name, phys, reg_name, reg_of, reg_phys};
 use super::reg::{Gpr, Reg};
 use super::rvc::{self, Ops, Rvc};
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +63,8 @@ pub(super) struct Fields<R = Gpr> {
     /// 取数的结果
     pub(super) rd: R,
     pub(super) offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果
+    pub(super) pair: Option<ValueId>,
 }
 
 const MASK: u32 = 0x0000_707F;
@@ -74,10 +76,6 @@ impl Form {
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (MASK as u64, self.bits() as u64)
-    }
-
-    fn attrs<'a, R>(f: &Fields<R>) -> Vec<mlircontext::NamedAttr<'a>> {
-        f.offset.attrs("offset")
     }
 
     /// 压缩候选：数据寄存器 `data`（取数为 rd，存数为 rs2）、基址 `base`
@@ -94,8 +92,8 @@ impl Form {
     }
 
     /// 读到的数据寄存器 `data`、基址 `base` 建成字段（读寄存器、登记写）
-    fn build<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, read: &mut dyn FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, data: R, base: Gpr, offset: Lo12) -> Fields<R> {
-        let mut f = Fields { offset, ..Fields::default() };
+    fn build<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, read: &mut dyn FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, data: R, base: Gpr, (offset, pair): (Lo12, Option<ValueId>)) -> Fields<R> {
+        let mut f = Fields { offset, pair, ..Fields::default() };
         if self.store {
             f.data = read(ssa, data.unit(), data.ty());
             f.rs1 = read(ssa, base.unit(), base.into());
@@ -104,69 +102,6 @@ impl Form {
             f.rd = data;
         }
         f
-    }
-
-    pub(super) fn state<'a, R: Reg>(&self, f: &Fields<R>, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = if self.store {
-            OperationState::default().operand(f.data).operand(f.rs1)
-        } else {
-            OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&f.rd.ty()))
-        };
-        if let Some(v) = f.offset.pair() {
-            s = s.operand(v);
-        }
-        s.with_attrs(itn, Self::attrs(f))
-    }
-
-    pub(super) fn from_op<R: Reg>(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields<R>, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        // 有 `%pcrel_lo` 时多一个 operand（配对 `auipc` 的结果），在最后
-        let n = if self.store { 2 } else { 1 };
-        let (operands, pair) = match op.operands().len() - n {
-            0 => (op.operands(), None),
-            1 => (&op.operands()[..n], op.operands().last().copied()),
-            _ => return Err(()),
-        };
-        let offset = Lo12::from_op(op, itn, "offset", pair)?;
-        if self.store {
-            let &[data, rs1] = operands else { return Err(()) };
-            if !op.results().is_empty() {
-                return Err(());
-            }
-            Ok(Fields { data, rs1, offset, ..Fields::default() })
-        } else {
-            let &[rs1] = operands else { return Err(()) };
-            Ok(Fields { rs1, rd: reg_result(op.result_types(), itn)?, offset, ..Fields::default() })
-        }
-    }
-
-    pub(super) fn ir_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields<R>, ParseError> {
-        let IrParts { operands, symbol, pcrel, attrs, results, .. } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset"])?;
-        let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
-            return p.err("应为 12 位有符号的 `offset`、一个符号或 `pcrel_lo(..)`");
-        };
-        if self.store {
-            if !results.is_empty() {
-                return p.err("存数没有结果");
-            }
-            Ok(Fields { data: operands[0], rs1: operands[1], offset, ..Fields::default() })
-        } else {
-            let Ok(rd) = reg_result(&results, ssa.interners()) else {
-                return p.err(format!("结果必须是 !{}", R::TYPE));
-            };
-            Ok(Fields { rs1: operands[0], rd, offset, ..Fields::default() })
-        }
-    }
-
-    pub(super) fn ir_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().collect();
-        if self.store {
-            ir_print_lo(ssa, p, &[f.data, f.rs1], f.offset.ir_ref(), &[], &attrs, &[])
-        } else {
-            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), &[], &attrs, &[f.rd.ty()])
-        }
     }
 
     pub(super) fn asm_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields<R>, ParseError> {
@@ -191,7 +126,7 @@ impl Form {
     pub(super) fn asm_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let base = gpr_of(ssa, f.rs1, self.op)?;
         let r: R = if self.store { reg_of(ssa, f.data, self.op)? } else { f.rd };
-        Ok(format!("{} {}, {}({})", self.mnemonic, reg_name(r, self.op)?, f.offset.asm(ssa, pr)?, name(base, self.op)?))
+        Ok(format!("{} {}, {}({})", self.mnemonic, reg_name(r, self.op)?, f.offset.asm(ssa, pr, f.pair)?, name(base, self.op)?))
     }
 
     pub(super) fn mc_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields<R>, ParseError> {
@@ -202,7 +137,7 @@ impl Form {
         p.advance(4);
         let data = if self.store { (w >> 20) & 31 } else { (w >> 7) & 31 };
         let imm = if self.store { imm_s(w) } else { imm_i(w) };
-        let (data, base, offset) = (data as u8, ((w >> 15) & 31) as u8, Lo12::Imm(imm));
+        let (data, base, offset) = (data as u8, ((w >> 15) & 31) as u8, (Lo12::Imm(imm), None));
         let data = R::phys(data);
         let f = self.build(ssa, &mut |s, u, t| p.read_reg(s, u, t), data, Gpr::x(base), offset);
         if !self.store {
@@ -224,6 +159,6 @@ impl Form {
             self.bits() | enc_i(imm) | base << 15 | data << 7
         };
         out.u32_le(word);
-        f.offset.fixup(ssa, out, self.store)
+        f.offset.fixup(ssa, out, self.store, f.pair)
     }
 }

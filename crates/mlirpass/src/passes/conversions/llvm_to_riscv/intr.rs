@@ -657,23 +657,6 @@ fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, m: ValueId, t: ValueId, s: Value
     e.xor(s, d)
 }
 
-/// llvm.intr.sqrt：`fsqrt`
-struct Sqrt<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
-    type Root = llvm::SqrtOp;
-
-    fn rewrite(&self, r: &llvm::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double::<X>(rw.ssa().interners().legacy_type(r.res)) else { return false };
-        let mut e = Emit::<X>::new(rw, op);
-        let Some(x) = e.get(r.in_) else { return false };
-        let v = if d { e.v(&riscv::FsqrtD { rs1: x, ..Default::default() }) } else { e.v(&riscv::FsqrtS { rs1: x, ..Default::default() }) };
-        done(&mut e, op, v)
-    }
-}
-
 /// 饱和加减（`add` 为加，`signed` 为有符号）；`a`、`b` 按值的约定（窄的符号扩展）
 fn saturate<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, add: bool, signed: bool, a: ValueId, b: ValueId, w: u32) -> ValueId {
     let xlen = e.xlen();
@@ -794,6 +777,5 @@ pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: RiscvPsabi<X>) {
     t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
     t.add(LifetimeStart).add(LifetimeEnd).add(Freeze::<X> { _x: core::marker::PhantomData }).add(Abs::<X> { _x: core::marker::PhantomData }).add(CtPop::<X> { _x: core::marker::PhantomData }).add(Ctlz::<X> { _x: core::marker::PhantomData }).add(Cttz::<X> { _x: core::marker::PhantomData }).add(Bswap::<X> { _x: core::marker::PhantomData }).add(BitReverse::<X> { _x: core::marker::PhantomData }).add(PtrMask::<X> { _x: core::marker::PhantomData });
     t.add(Fshl::<X> { _x: core::marker::PhantomData }).add(Fshr::<X> { _x: core::marker::PhantomData }).add(FAbs::<X> { _x: core::marker::PhantomData }).add(CopySign::<X> { _x: core::marker::PhantomData }).add(FMulAdd::<X> { _x: core::marker::PhantomData }).add(Fma::<X> { _x: core::marker::PhantomData }).add(IsFpClass::<X> { _x: core::marker::PhantomData });
-    t.add(Sqrt::<X> { _x: core::marker::PhantomData });
     t.add(SAddSat::<X> { _x: core::marker::PhantomData }).add(SSubSat::<X> { _x: core::marker::PhantomData }).add(UAddSat::<X> { _x: core::marker::PhantomData }).add(USubSat::<X> { _x: core::marker::PhantomData });
 }

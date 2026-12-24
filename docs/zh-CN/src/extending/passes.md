@@ -4,8 +4,9 @@ pass 是实现了 `Pass` 的结构体。它在一个 op（及其内部）上运�
 所以要 `Send + Sync`，方法收 `&self`。
 
 ```rust
+use functable::MultiThreadExecutor;
 use mliruno::context::OpId;
-use mliruno::format::{Exec, SsaCfg};
+use mliruno::format::SsaCfg;
 use mliruno::pass::{Pass, PassCx, PassError};
 
 pub struct CountOps;
@@ -15,7 +16,7 @@ impl Pass for CountOps {
 
     fn anchor(&self) -> Option<&str> { Some("func.func") }   // None：任意 op
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec)
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor)
         -> Result<(), PassError>
     {
         let n = ssa.op(op).preorder().count();
@@ -44,14 +45,14 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &exec)?;
 
 ## pass 内部的并行
 
-`exec` 让 pass 拆分自己的工作。`split` 的用法同 `std::thread::scope`：闭包里 spawn 的任务可以借用调用方的东西，
-`split` 返回时全部完成。空闲线程领走任务；任务里还可以再 `split`（嵌套并行）。
+`exec` 让 pass 拆分自己的工作。`scope` 的用法同 `std::thread::scope`：闭包里加的任务可以借用调用方的东西，
+`scope` 返回时全部完成。空闲线程领走任务；任务里还可以再 `scope`（嵌套并行）。
 
 ```rust
 let mut parts: Vec<_> = /* 互相独立的部分，例如借出的子 op */;
-exec.split(|s| {
+exec.scope(|s| {
     for p in parts.iter_mut() {
-        s.spawn(move || work(p));
+        s.execute(move || work(p), None);
     }
 });
 ```

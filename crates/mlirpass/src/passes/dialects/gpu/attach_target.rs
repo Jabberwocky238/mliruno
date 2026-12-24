@@ -9,9 +9,10 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Extended, OpId, Str};
 use mlirformat::dialects::gpu;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -204,7 +205,7 @@ impl Pass for AttachTarget {
         self.name_of()
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let target = self.target();
         let regions: Vec<_> = ssa.op(root).regions().to_vec();
         let mut modules = Vec::new();

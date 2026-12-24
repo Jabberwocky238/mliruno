@@ -12,9 +12,10 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, ShapedType, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, math};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, rename_flags, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -57,7 +58,7 @@ impl Pass for MathToLlvm {
         "convert-math-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

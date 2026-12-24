@@ -4,19 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::fpint::{Fields, Form};
-use super::reg::FpSize;
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::{FpSize, Gpr};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FMOV：浮点寄存器按位搬到通用寄存器
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fmov_to_gp",
+    format = "$rn ` ` `[` `from` `=` $from `]` attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect, Fits())
+)]
+#[derive(PartialEq)]
 pub struct FmovToGp {
     /// 源 Rn（浮点寄存器）
+    #[dtype(reg = Fpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 源的宽度（h / s / d）
     pub from: FpSize,
@@ -26,7 +33,7 @@ const FORM: Form = Form { op: "aarch64.fmov_to_gp", fmov: true };
 
 impl From<Fields> for FmovToGp {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, from: f.from }
+        Self { rn: f.rn, rd: f.rd, from: f.from, ..Self::default() }
     }
 }
 
@@ -36,29 +43,12 @@ impl FmovToGp {
     }
 }
 
-impl<'a> Op<'a> for FmovToGp {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "fmov_to_gp";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<FmovToGp>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FmovToGp {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FmovToGp {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for FmovToGp {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -112,7 +102,3 @@ mod tests {
         rejects_asm::<FmovToGp>(&["fmov x0, q1", "fmov sp, d1", "fmov x0, x1", "fmov x0, s1", "fmov w0, d1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for FmovToGp {}
-impl crate::MemAccess for FmovToGp {}

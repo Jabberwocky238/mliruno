@@ -4,16 +4,23 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
+use super::common::{Checked, Encodable};
 use super::fpimm::{Fields, Form};
 use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FMOV：浮点立即数装入
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fmov_imm",
+    format = "` ` `[` `imm8` `=` $imm8 `]` attr-dict `:` `->` type($rd)",
+    traits(NoMemoryEffect, Fits())
+)]
+#[derive(PartialEq)]
 pub struct FmovImm {
     /// 结果 Rd 的寄存器（宽度 h / s / d）
+    #[dtype]
     pub rd: Fpr,
     /// 8 位浮点立即数编码（值见 `fpimm.rs`）
     pub imm8: u8,
@@ -23,7 +30,7 @@ const FORM: Form = Form { op: "aarch64.fmov_imm", mnemonic: "fmov" };
 
 impl From<Fields> for FmovImm {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, imm8: f.imm8 }
+        Self { rd: f.rd, imm8: f.imm8, ..Self::default() }
     }
 }
 
@@ -34,33 +41,16 @@ impl FmovImm {
 
     /// 把值 `v` 装进 `rd` 的 `fmov #imm`；`v` 不是 8 位浮点立即数能表示的（±(16..31)/16 × 2^(-3..4)）为 `None`
     pub fn of(rd: Fpr, v: f64) -> Option<Self> {
-        super::fpimm::encode(v).map(|imm8| Self { rd, imm8 })
+        super::fpimm::encode(v).map(|imm8| Self { rd, imm8, ..Self::default() })
     }
 }
 
-impl<'a> Op<'a> for FmovImm {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "fmov_imm";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<FmovImm>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FmovImm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FmovImm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for FmovImm {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -118,7 +108,3 @@ mod tests {
         rejects_asm::<FmovImm>(&["fmov d0, #0.0", "fmov d0, #0.1", "fmov d0, #32.0", "fmov q0, #1.0", "fmov d0, #x"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for FmovImm {}
-impl crate::MemAccess for FmovImm {}

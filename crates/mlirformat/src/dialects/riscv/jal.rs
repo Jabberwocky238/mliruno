@@ -5,23 +5,30 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::link::{Fields, Form, Kind};
 use super::reg::{AnyReg, Gpr};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// JAL：跳转并链接
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.jal",
+    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($rd) (`,` type($implicit_defs)^)?",
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct Jal {
     /// 链接寄存器（不为 x0）
+    #[dtype]
     pub rd: Gpr,
     /// 目标：符号或已知偏移
     pub target: PcRel,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
+    #[dtype]
     pub implicit_defs: Vec<AnyReg>,
 }
 
@@ -29,38 +36,13 @@ const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal, rvc: &[] };
 
 impl From<Fields> for Jal {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, target: f.target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { rd: f.rd, target: f.target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs, ..Self::default() }
     }
 }
 
 impl Jal {
     fn fields(&self) -> Fields {
         Fields { rd: self.rd, target: self.target.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Jal {
-    const NAME: &str = "jal";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Jal {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Jal {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -121,7 +103,3 @@ mod tests {
         ]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Jal {}
-impl crate::MemAccess for Jal {}

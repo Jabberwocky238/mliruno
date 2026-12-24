@@ -9,9 +9,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, Context, IdMap, OpId, Str, Traits, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -30,7 +31,7 @@ impl Pass for DuplicateFunctionElimination {
         "duplicate-function-elimination"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         // 每个函数的代表（第一个与它等价的）；（被删的，代表的名字）
         let mut reps: Vec<OpId> = Vec::new();

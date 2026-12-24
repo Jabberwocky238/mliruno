@@ -10,9 +10,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, tensor, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
@@ -34,7 +35,7 @@ impl Pass for FoldTensorSubsetOps {
         "fold-tensor-subset-ops"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(TransferReadOfExtractSlice).add(InsertSliceOfTransferWrite).add(MergeConsecutiveExtractSlice).add(InsertSliceOfInsertSlice);

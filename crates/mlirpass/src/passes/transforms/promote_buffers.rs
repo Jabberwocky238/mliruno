@@ -13,9 +13,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{OpId, ShapedKind, Traits, Type, ValueId};
 use mlirformat::dialects::{memref, scf};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::buffer_loop_hoisting::Hoisting;
 use crate::passes::LlvmTypes;
@@ -85,7 +86,7 @@ impl Pass for PromoteBuffersToStack {
         "promote-buffers-to-stack"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let allocs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<memref::AllocOp>()).collect();
         for a in allocs {
             let Some(alloc) = ssa.op(a).get::<memref::AllocOp>() else { continue };

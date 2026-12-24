@@ -34,13 +34,11 @@
 
 - 整个 mliruno 是**并行计算优先**的架构。
 - 性能要求：单线程不要求比谁快；**多线程必须快于所有编译器**。
-- 所有的解析过程、翻译过程和 pass 都必须兼容 moremath 的 execute 架构
-  （`moremath::Execute` 为一个任务，`moremath::Executor` 执行一批任务并按任务顺序返回结果；
-  执行器有单线程 `ThreadSingle` 与线程池 `ThreadMulti` 两种实现）。
-- 兼容方式：所有解析、翻译、pass 的接口都接收执行器参数 `&dyn Exec`（mlirformat 定义，任意 `moremath::Executor` 自动实现，见 7.1），
-  库内不自行选择执行器。直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
-- 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
-- 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `&dyn Exec`（见 6.2）。
+- 所有的解析过程、翻译过程和 pass 都必须兼容 functable 的 execute 架构：接口都接收执行器参数 `&functable::MultiThreadExecutor`，
+  直接传具体类型，不另做封装；直接在原签名上加这个参数，不另开 `_in` 之类的并行版本。
+- 只有入口（如命令行工具的 `main`）才建执行器，一路传下去；只要一个线程就 `MultiThreadExecutor::from(NonZeroUsize::MIN)`，它不起池线程。
+- 池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
+- 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收执行器（见 6.2）。
 - 全仓库使用 **std**（moremath、unoalloc 自身可以不带 std 编译，别处不要求）。
 - **禁止使用锁**（`Mutex`、`RwLock`、`Condvar`）；并发共享只用原子量，且尽可能少用。现有的：`SsaCfg` 的 id 段计数器、驻留表（12.24.4）、rustc 后端的任务分派。
 - **库不读环境变量来决定行为**。例外只有诊断，在建 pass 时读一次（计时、逐 pass 写 IR，见 12.18.1）。
@@ -103,7 +101,7 @@ impl<T: IRParse + IRPrint> IR for T {}
 
 签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context`。
 格式 trait **不带 `Executor` 泛型**，以便做成 `dyn`（打印 trait 可直接 `dyn`；解析是构造函数，标 `where Self: Sized`）。
-并行放在 `SsaCfg` 层的入口函数（`Dialects::parse` / `Dialects::print`）：它接收 `&dyn Exec`（见 7.1），把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
+并行放在 `SsaCfg` 层的入口函数（`Dialects::parse` / `Dialects::print`）：它接收执行器（见 7.1），把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
 
 IR 文字模式（用户 2026-12-06 定：传 `ctx` + `ssa` + 游标）：
 
@@ -209,12 +207,12 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   结构化的 op 结构体服务于后续的 mlirpass。
 - `Dialect` trait 在 mlirformat（用户 2026-12-06 定，与原 `DialectRegistry` 合并）：带 `NAMESPACE`，提供 `register_op` / `lookup`。
 - **注册表是函数指针表，不用 `dyn`**：
-  - 通用设施在 moremath `function_pointer.rs`：`FnSet`、`FnSetOf<T>`（关联常量 `OF` 为类型 `T` 填好，编译期算好，无全局变量）、`FnTable<K, V>`（保持插入次序、位置编号稳定）。
+  - 通用设施在 functable：`FnSet`、`FnSetOf<T>`（关联常量 `OF` 为类型 `T` 填好，编译期算好，无全局变量）、`FnTable<K, V>`（保持插入次序、位置编号稳定）。
   - 每个 op 一条编译期造好的静态记录 `OpRecord`：`Op` 的常量存成字段，要按类型执行的代码是函数指针组 `IrFns`；汇编 / 机器码是可选的 `AsmFns` / `McFns`。
     没有自定义的钩子填 `None`，不为它单态化包装（12.23 的 X2）。
   - 注册仍是运行时动态的：`register_op::<T>()` 只把 `const { &OpRecord::of::<T>() }` 挂进表，不拼字符串、不分配。按需注册（riscv 扩展、x86 模式）照此。
   - 键是 `(DIALECT, NAME)`，**op 编号（kind）就是位置编号**。op 结构体本身不存进表，只在 pass 需要字段时经 `from_op` 取出。
-  - 这是注册表的读写派发；pass / pattern / interface 的行为派发仍用类型列表静态派发，不用函数指针表。
+  - 这是注册表的读写派发；pass / pattern / interface 的行为派发见第 11 节。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SsaCfg` 中存放的是无类型的 operation。
@@ -300,7 +298,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 - **一个方言一个文件夹**，**一个 op 一个文件**。
 - **上游 MLIR 方言**（builtin、func、arith、linalg、gpu 等，自旧 mliruno 搬入）用 `#[mlir::op]` / `#[mlir::dialect]` 宏定义：
   按格式字符串生成解析 / 打印逻辑的 op 宏是本库的核心；每个 op 仍一个文件，宏调用逐个手写（不套 `macro_rules!`）。
-- aarch64、riscv 的机器指令 op **手写**。x86 的机器指令由 `scripts/x86/gen_simd.py` 生成，按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
+- aarch64、riscv 的机器指令 op 每个文件手写一个 `#[mlir::op]`：IR 文字由 `format` 生成；汇编、机器码能写成 `asmfmt` / `mcfmt` 的也生成，其余（别名、RVC 压缩、符号偏移等）按 trait 手写。x86 的机器指令由 `scripts/x86/gen_simd.py` 生成，按类分目录（simd / apx / scalar / system / x87）；带块后继的跳转与调用、
   栈和传送一族手写，公共读写放在方言内的接口上，不设来回拷贝字段的中间结构体。
 - 只涉及一个文件的单元测试写在该文件末尾（`#[cfg(test)] mod tests`）；涉及多个 op / 整个方言的测试放同目录 `test_` 前缀文件
   （如 `test_dialect.rs`；测试共用工具 `test_util.rs`），`mod.rs` 里以 `#[cfg(test)] mod test_xxx;` 引用，不在 `mod.rs` 里塞测试。
@@ -363,7 +361,8 @@ pub struct AddI {
   `RegionId` 是 region，`BlockId` 是 successor，其余（`bool`、整数、`Attribute`、`Option<..>` 等）是属性 / property。
   结构体不带生命周期（见 6.3）。
 - 字段标记：`#[name = ".."]` 给出 MLIR 里的名字（缺省同字段名）；`#[attr(..)]` 属性的取值方式（`dialect`、`default`、`int`、`dense` 等）；
-  `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果（见 6.8.1）。
+  `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果，也可以是 `Option<R>` / `Vec<R>`（隐式写的寄存器；见 6.8.1）。
+- 只写类型的可选组（`` (`,` type($x)^)? ``，`$x` 是前面已读过的可选 / 变长 operand）读的时候按 `$x` 有没有值决定，不看后面的文字：几个这样的组可以相邻。
 - 类型约束写进 `traits(..)`，如 `AllTypesMatch(lower_bound, upper_bound, step)`。
 - 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`generic_only` / `generic_when`、`terminator`、`op_en`（x86 SDM 写法）等。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`from_op`（按字段的个数把平铺的 operand / result 分组，
@@ -537,29 +536,24 @@ mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的�
 pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }          // 只能跑在这个完整名字的 op 上，如 "func.func"
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError>;
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError>;
 }
-// mlirformat::Exec：执行器的 dyn 形式（解析、打印、pass 共用）
-pub trait Exec: Sync { fn threads(&self) -> usize; fn split_dyn<'t>(&self, f: &mut dyn FnMut(&mut Split<'t>)); }
-impl<E: moremath::Executor + Sync> Exec for E { .. }   // 任意执行器自动可用
-impl dyn Exec + '_ { pub fn split<'t, F: FnOnce(&mut Split<'t>)>(&self, f: F); }   // 直接用这个
-
-exec.split(|s| for p in parts.iter_mut() { s.spawn(move || work(p)) });   // 同 thread::scope：返回时全部完成
+exec.scope(|s| for p in parts.iter_mut() { s.execute(move || work(p), None); });   // 同 thread::scope：返回时全部完成
 
 let pm = PassManager::on("func.func").add(Canonicalize).add(CommonSubexpressionElimination::new());   // 或 PassManager::new().nest("func.func", ..)
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
-- `Executor` 的方法是泛型的，不能 dyn；解析、打印与 pass 之间改传 `&dyn Exec`（定义在 mlirformat），入口仍只选 `ThreadSingle` / `ThreadMulti`。
-- 并行一律经 `split`（同 `moremath::Executor::split`，作用如 `std::thread::scope`）：闭包里 `s.spawn(..)` 拆出任务，任务可借用调用方的东西，
-  `split` 返回时全部完成；拆出的任务由空闲线程领走，任务里还可以再 `split`（嵌套并行）。每个 op 每个 pass 一次虚调用，相对 pass 本身的工作量可忽略。
+- 并行一律经 `scope`（`functable::Executor::scope`，作用如 `std::thread::scope`）：闭包里 `s.execute(任务, None)` 加任务，任务可借用调用方的东西，
+  加入后随时可能开始跑，`scope` 返回时全部完成；任务里还可以再 `scope`（嵌套并行）。结果写进各任务自己的格子，返回后按次序取，
+  任何线程数产物都相同。某个任务 panic 时其余的照样跑完，再在 `scope` 处抛出。
 - `PassCx`：只读环境，`Context` 与 `Dialects`。`PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
 - `PassManager` 按顺序在同一个 op 上跑各 pass；pass 的锚点与当前 op 对不上时报错，不静默跳过。
 - `nest(anchor, inner)`：对当前 op 的**直接子 op** 中名为 `anchor` 的每一个运行 `inner`。入口 `run` 把顶层块看作根，
   对其中符合本管线锚点的每个 op 运行。
 - 并行方式：这些 op 各自 `SsaCfg::lend` 借出成独立的 IR，交给执行器并行处理，完成后 `unlend` 归还，id 不变。
   被并行处理的 op 必须与外界隔离（没有 operand / result / successor，内部不引用外部的值，同 MLIR 的 `IsolatedFromAbove`），
-  否则报错。只有一个 op 或执行器单线程时不借出，原地依次运行（借出 / 归还有 O(函数大小) 的开销）。
+  否则报错。只有一个 op 时不借出，原地运行（借出 / 归还有 O(函数大小) 的开销）；借不借与线程数无关，任何线程数产物相同。
 - 成批借出（12.25）：一批 op 的"能不能借出"与遍历只读父 IR，分给各线程同时做（`SsaCfg::lend_plan`）；搬进子 IR 也由各线程同时做
   （`SsaCfg::lend_many`，子 IR 先按次序建好，段号与依次借出相同，产物逐字节不变）。这批 op 有重复或互相包含时退回依次借出。
 
@@ -605,10 +599,10 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - mlirtarget 只做**容器层**：节 / 段布局、符号表、重定位、文件头、模块头、文件组织等指令之上的结构。
 - 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。
 - 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
-- 依赖 moremath 新增的**按顺序回调 / 流式执行接口**（见第 9 节），做到编完一块写一块，不必把整个输出留在内存。
-- 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（moremath 的概念，见第 9 节）。
-- 已实现（ELF）：`ElfObject`（8.4）——`.text` 紧跟文件头，各函数经 `Exec::execute_ordered` 并行编码，
-  编好一个按顺序写一个；数据节、重定位、符号表、节头表写在后面，最后回头改写文件头；REL 格式的 addend 回头 seek 改进 `.text`。
+- 分批并行、按顺序写出：编完一批写一批，不必把整个输出留在内存。
+- 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（见第 9 节）。
+- 已实现（ELF）：`ElfObject`（8.4）——`.text` 紧跟文件头，各函数分批并行编码（一批是线程数的若干倍），
+  一批编好按顺序写出再编下一批；数据节、重定位、符号表、节头表写在后面，最后回头改写文件头；REL 格式的 addend 回头 seek 改进 `.text`。
   输出与先建 `Object` 再 `write` 逐字节相同（单元测试 `test_stream`）。
 
 ### 8.2 目标文件（用户 2026-12-06 定；已实现 ELF）
@@ -621,6 +615,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
     定义全局数据的 op 经行为 `GlobalData`（按具体 op 实现的 Rust trait，注册表 `DataTable` 归 `ObjectBuilder` 保存，外部可再登记，`Global::new` 等构造方法供外部 crate 用）
     给出 `Global`：名字、绑定、初值（外部声明 / 全零 / 字节 + 其中的地址）、对齐、只读、可选节名。
     只读进 `.rodata`，可写全零进 `.bss`，其余进 `.data`（与 LLVM 一致：常量不进 `.bss`）；数据里的地址成为 `abs64` / `abs32` 重定位。
+    位置无关时（`ObjectBuilder::position_independent`，rustc 后端按 `-Crelocation-model` 开）只读数据里有地址的进 `.data.rel.ro`，静态时仍在 `.rodata`（同 LLVM）。
     已实现 `memref.global`（`dense<..>` 的整数 / index / f16 / bf16 / f32 / f64，十六进制块，splat；对齐缺省为元素大小，超过 16 字节提到 16）
     与 `llvm.mlir.global`（`dense` 初值，或 initializer 里的 constant / addressof / insertvalue 拼成字节与地址重定位）。
     模块里其他 op 报错。
@@ -700,7 +695,7 @@ mlirtarget 的输出拆成两个正交的 trait：**输出什么**与**输出到
   - 已有：ELF 目标文件（`ElfObject`）、ELF 可执行文件（`Linker`）、汇编 `.s`（`AsmText`）；
   - 以后的 `.ll`、EmitC、Mach-O / COFF、SPIR-V 二进制等（12.4、12.14），都并列成新的 `Target`。
   `Target` 只负责把 IR（或已建好的 `Object`）按自己的格式写进一个 `TargetEmitter`，不关心写到文件还是内存；
-  仍守 8.1：只做容器，单条指令的编码交给 op 的 `MCPrint` / `AsmPrint`，接收 `&dyn Exec`，按函数并行、流式写出。
+  仍守 8.1：只做容器，单条指令的编码交给 op 的 `MCPrint` / `AsmPrint`，接收执行器，按函数并行、流式写出。
 - `TargetEmitter`：**输出器**，即产物写到哪。可 `dyn`，提供顺序写入与回头改写（seek，见 8.1）。两种实现：
   - `OsFile`：写到操作系统文件（命令行工具与 rustc 后端写出的 `.o`）。
   - `Memory`：写到进程内存，产物留在内存里供调用方取用；**JIT（8.5）经 `Memory` 拿到产物**，不落盘。
@@ -713,7 +708,7 @@ pub trait TargetEmitter: Write + Seek {}                 // 可 dyn
 pub struct OsFile { .. }    // OsFile::create(path)；内部带缓冲
 pub struct Memory { .. }    // Memory::new()；bytes() / into_bytes()
 // mlirtarget/src/target/：target.rs、module.rs、asm_text.rs
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }  // 可 dyn
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }  // 可 dyn
 pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输入（原 module.rs 私有的 Input）
 ```
 
@@ -721,9 +716,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
     `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`）、`AsmText<'i, 'a>`（`.s`：`AsmText::new(Module)`）。
     两个生命周期同 `Module`：`SsaCfg<'a>` 对 `'a` 不变，不能并成一个。
   - `ElfWriter::write(obj, &mut dyn TargetEmitter)` 仍公开（写已建好的 `Object`）；流式写出只经 `ElfObject`；
-    `ObjectBuilder::build(exec: &dyn Exec, Module, &Layout)`。`Exec::execute_ordered` 的 dyn 形式把任务结果擦成 `Box<dyn Any + Send>`，
-    所以结果类型要 `'static`（不用锁、不用 unsafe）。
-  - 执行器一律 `&dyn Exec`（第 3 节）。
+    `ObjectBuilder::build(exec: &MultiThreadExecutor, Module, &Layout)`。
 
 ### 8.5 JIT（用户 2026-12-09 定）
 
@@ -743,15 +736,16 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 
 - 对标：HotSpot / GraalVM / V8 TurboFan 是**为动态 / 托管语言做的自适应虚拟机**，大部分性能来自"画像 → 猜测 → 激进优化 → 猜错退回（deopt）"。
   mliruno 的前端是 rustc（静态类型、已单态化），能猜的东西少，猜测与退回的收益大致相当于 PGO。所以先对标 **LLVM ORC / wasmtime** 加分层编译，
-  HotSpot / TurboFan 那一层只在接动态语言前端时做。
+  猜错退回只做与语言无关的部分（出口与自定义前提，8.5.4）；HotSpot / TurboFan 的其余部分只在接动态语言前端时做。
 - 阶段：
 
 | 阶段 | 内容 | 对标 |
 |---|---|---|
 | 0 | 整个模块一次编完，ELF `.o` 写进 `Memory` 再装入；aarch64 宿主；跑通 mlir-runner 类测试 | MLIR ExecutionEngine |
-| 1 | 直接产出内存镜像的 `Target`（不经 ELF 序列化）；按函数懒编译 + 调用桩；moremath 后台并行编译；代码缓存（8.5.2）；宿主集成（8.5.3） | LLVM ORC lazy、wasmtime |
+| 1 | 直接产出内存镜像的 `Target`（不经 ELF 序列化）；按函数懒编译 + 调用桩；后台并行编译（functable）；代码缓存（8.5.2）；宿主集成（8.5.3） | LLVM ORC lazy、wasmtime |
 | 2 | 分层：O0 + Fastalloc（12.5）为基线层，插调用 / 回边计数；热函数后台以 O2 重编、换入口；旧代码按 8.5.2 失效、回收 | HotSpot C1→C2、V8 Sparkplug→TurboFan |
-| 3 | 画像进 IR、猜测守卫、退回元数据（帧状态穿过所有 pass 与寄存器分配；分配器不给栈映射，需自己补）、OSR、安全点 / GC 栈映射、内联缓存；Truffle 式部分求值（sccp + inline + canonicalize 已有雏形） | HotSpot C2、Graal、TurboFan |
+| 出口与前提 | 守卫失败把活值写进缓冲区、返回出口编号；使用者自定义的前提（8.5.4）。不依赖阶段 2 | Graal FrameState / Assumptions 中与语言无关的部分 |
+| 3 | 画像进 IR、OSR、安全点 / GC 栈映射（分配器不给，需自己补）、内联缓存；Truffle 式部分求值（sccp + inline + canonicalize 已有雏形） | HotSpot C2、Graal、TurboFan |
 
   阶段 3 **只在有动态语言前端时做**，是否做由用户定，现不排。
 
@@ -768,7 +762,7 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
   - W^X：Linux 用**双映射**（同一物理页映射为可写和可执行两个地址，写入不用来回 `mprotect`，别的线程照常执行）；
     Apple Silicon 用 `MAP_JIT` + 每线程 `pthread_jit_write_protect_np`。写完必须刷指令缓存（aarch64 `sys_icache_invalidate` / `__clear_cache`；
     RISC-V 要让所有核心都刷，`fence.i` 只管本核）。
-  - **无锁并行装入**：编译任务（moremath `split`）只在普通内存里产出"可重定位的代码块"（字节 + fixup + 元数据）；
+  - **无锁并行装入**：编译任务（functable `scope` / `execute`）只在普通内存里产出"可重定位的代码块"（字节 + fixup + 元数据）；
     由持有 `&mut CodeCache` 的线程统一分配、复制、填重定位、刷缓存、发布（同 V8：后台编译、主线程装入）。这样不需要锁，守第 3 节。
 - **回收**
   - 什么时候：函数被更高层的版本替换、模块卸载、代码失效、缓存满了要淘汰冷的基线代码（同 HotSpot 的 code cache flushing）。
@@ -780,23 +774,28 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
     还回空闲表，整块空了就归还系统（`madvise` / `munmap`）。
   - 碎片：代码里有绝对地址和返回地址，**不能移动、不压缩**；靠分段与大小分级缓解。
 - **失效**
-  - 原因：被调函数重编（换层）、符号重定义（REPL 式重定义）、外部符号重绑定、（阶段 3）猜测前提被打破。
+  - 原因：被调函数重编（换层）、符号重定义（REPL 式重定义）、外部符号重绑定、使用者的猜测前提被打破。
   - 机制：函数间调用先一律经**间接槽**（每个函数一个入口槽，类似 PLT / GOT）；失效 = 改写一个槽，指向新代码或"解析 / 编译"桩，不改指令。
     以后热路径改成直接 `bl` 时，要记"谁调用了谁"的依赖表（同 HotSpot nmethod dependencies、Graal Assumptions），失效时改写所有调用点；
     运行中改指令要守各架构的交叉修改代码规则（aarch64 只能原子改 `B` / `BL` / `NOP` 等），所以优先改数据槽。
   - 状态机（同 HotSpot）：`Live` → `NotEntrant`（入口槽改指解析桩，新调用不再进来）→ `Retired`（没有执行中的了）→ `Freed`。
-  - 依赖记录：`Dependency { code, on }`，`on` 为符号地址、被调函数的版本、（阶段 3）猜测守卫；某个前提变化时，把依赖它的代码全部转为 `NotEntrant`。
+  - 依赖记录：`Dependency { code, on }`，`on` 为符号地址、被调函数的版本、使用者编号的前提（8.5.4）；某个前提变化时，把依赖它的代码全部转为 `NotEntrant`。
 - **已实现（阶段 1）**：`CodeCache`（`jit/code_cache.rs`）与 `CodeBlock` / `CodeReloc` / `CodeTier` / `CodeState` / `Dependency` /
-  `DependsOn` / `Freed` / `JitFn`。
+  `DependsOn` / `Exit` / `ExitValue` / `ExitType` / `Freed` / `JitFn`。
   - 可执行内存在 `jit/exec_memory.rs`（mlirtarget 里 `unsafe` 只在这个文件）：macOS `MAP_JIT` + `pthread_jit_write_protect_np`，Linux memfd 双映射，
-    写完刷指令缓存（aarch64 `dc cvau` / `ic ivau`，RISC-V `riscv_flush_icache` 全核，x86 不刷）；代码区旁边一块普通读写的数据区（±2GiB 内）放数据对象、GOT 槽与 `.eh_frame`。
+    写完刷指令缓存（aarch64 `dc cvau` / `ic ivau`，RISC-V `riscv_flush_icache` 全核，x86 不刷）；数据区（普通读写）与代码区在同一次预留的一整块地址里、紧跟其后，放数据对象、GOT 槽与 `.eh_frame`。
   - 缺省 128MiB = 桩 8MiB + 基线 56MiB + 优化 64MiB，数据区 64MiB（`CodeCache::with_sizes` 可改）；段内顺序分配 + 大小分级空闲表（`jit/segment.rs`）。
-  - 装入 `install` / `install_data` / `install_module`（一个模块的代码块与数据块一次装入、可互相引用）：先分配、再填重定位（复用 `LinkArch::apply`，含 GOT 槽、
-    RISC-V hi / lo 配对）、复制、刷缓存，最后发布；出错时本次分配全部还回、什么也不发布。
+  - `CodeBlock::new(字节, 对齐)` + `symbol` / `local` / `reloc` / `eh_frame` 直接构造（`CodeReloc::new`、`Dependency::new` 同样公开），机器码不必经 ELF；重定位种类是 ELF 类型号。
+  - 装入 `install` / `install_data` / `install_module`（一个模块的代码块与数据块一次装入、可互相引用）分五步：① 分配地址、建入口桩（串行）；② 查符号（只读名字表，
+    按 `exec` 并行；查不到的再由调用线程问宿主，每个名字一次）；③ 在普通内存里复制并填重定位（复用 `LinkArch::apply`，含 GOT 槽、RISC-V hi / lo 配对；各块并行）；
+    ④ 开一次写窗口写进代码区，相邻的合并刷指令缓存；⑤ 发布。出错时本次的分配、新建的入口与 GOT 槽全部还回、什么也不发布。
+  - GOT 槽按名字共用：对函数一律指入口桩（本块定义的也是）；名字换了地址（数据对象重定义、宿主的名字后来由 JIT 定义）时，下一次经 GOT 引用它的装入把槽改成新地址。
+    只在块内用的名字各块各有自己的槽。
   - 每个函数一个**入口桩**（`ldr x16, #8; br x16; .quad 槽` 等，槽在桩里）：对函数的调用与取地址都指向桩，`JitFn::addr` 给桩地址；调宿主函数的调用经跳板（同样的桩）。
     懒编译用 `reserve(名字, 编译桩)` 先建桩。
   - 失效：`not_entrant` / `add_dependency` / `invalidate`；回收：`retire` → `collect`（填陷阱指令、还回空闲表、整段空了还页，返回 `Freed` 带 `.eh_frame` 供注销）。
-  - 本机 aarch64 测试真的执行装入的代码（换版本、跳板、数据、懒编译桩、失效、回收复用）；Linux aarch64 / riscv64 与 x86_64 macOS 只做了交叉 `cargo check`。
+  - `crates/mlirtarget/tests/code_cache.rs` 用手写机器码、不开任何方言，在 macOS aarch64 与 Linux x86-64 上真的执行装入的代码（换版本、跳板、数据、GOT、懒编译桩、失效、回收复用、成批并行装入）；
+    Linux riscv64 只做了交叉 `cargo check`。基准：`cargo bench -p mlirtarget --bench jit_install`。
   - 未做：`.eh_frame` 注册与 perf map（宿主集成，8.5.3）；淘汰冷基线代码的策略；阶段 2 的原子改槽（见下"冲突"）。
 - **冲突（待用户定）**：阶段 0、1 不碰；阶段 2 起，别的线程正在执行时改写入口槽要原子写（第 3 节：原子"尽可能不用、逐个讨论"），
   共享缓存的发布要同步（第 3 节：禁止锁），gdb / lldb 的 JIT 接口要求全局变量 `__jit_debug_descriptor`（第 3 节：禁止全局变量），
@@ -808,16 +807,29 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 - 展开信息：JIT 代码的 `.eh_frame` 注册给运行时（`__register_frame`），否则 Rust 的 panic 展开与栈回溯穿不过 JIT 代码。
 - 性能分析：写 `/tmp/perf-<pid>.map`（perf）；调试器接口受第 3 节限制（8.5.2"冲突"）。
 - 调用约定：本机 macOS arm64 与现用的 Linux AAPCS64 不同（变参全上栈、x18 保留、窄整数参数由调用方扩展等），用 Apple arm64 约定（12.12）；
-  x86 宿主未接（12.11）。
+  Linux x86-64 用 SysV。
+
+#### 8.5.4 出口与前提：猜错后退回
+
+编译出的代码可以假定某件事成立。守卫当场查得出的，用出口；编译时成立、以后可能不成立的，用前提。帧怎么重建、退回哪个解释器、
+前提编号代表什么，都归使用者；语言语义不进 mliruno。
+
+- **守卫与冷块**用现有的 op 写：条件（如 `llvm.intr.sadd.with.overflow` 的溢出标志）经 `llvm.cond_br` 跳到冷块；冷块把活着的值
+  `llvm.store` 进调用方给的缓冲区，再返回出口编号。活值是冷块里普通的操作数，各 pass 与寄存器分配照常处理，不需要栈映射。
+  缓冲区的布局、怎样把"正常返回"和出口编号分开，由使用者定。
+- **出口表**：每个代码块一张，`CodeCache::add_exit(块, Exit)` 加，`CodeCache::exit(块, 编号)` 查。`Exit` 是编号加各活值在缓冲区里的
+  位置和机器类型（`ExitValue` / `ExitType`）；编号由使用者定，同一块里不重复（重复时报错）。块释放前都查得到：已失效的代码可能还在执行，也会从出口出来。
+- **前提**：`DependsOn::Premise(编号)`，编号由使用者定（形状、类型版本、全局变量版本等）。失效走 8.5.2 的流程：`invalidate` 把依赖它的块全部转为
+  `NotEntrant`，再由使用者 `retire` / `collect`。
+  - 失效只拦新的调用。已经在执行的旧代码会照常往下跑：它调出去的函数如果可能让前提失效，返回后要自己加守卫，从出口退出。
+  - `invalidate` 只管已经登记的依赖。在别处编译的代码，装入前由使用者确认前提仍成立。
+- 用例：根包 `tests/jit_exit.rs`（加法溢出、循环中途退出、前提失效；macOS aarch64、Linux x86-64 本机执行，
+  Linux riscv64 在 qemu-user 里执行）与 `crates/mlirtarget/tests/code_cache.rs`。
 
 ## 9. moremath
 
 moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
-执行器 `Executor`（`ThreadSingle` / `ThreadMulti`），以及全仓库共用的支配树 `DomTree` 与函数指针表（6.3）。
-- `Executor::split(|s| s.spawn(..))`——作用域式拆任务（同 `thread::scope`），任务可借用调用方、可嵌套再拆，返回时全部完成；
-  `Exec`（7.1）是它的 dyn 形式。
-- `Executor::execute_ordered(tasks, each)`：按顺序回调 / 流式执行，任务并行、结果按任务顺序逐个交给回调（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
-  一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。
+以及全仓库共用的支配树 `DomTree`。执行器 `MultiThreadExecutor`（用法见 7.1）与函数指针表（6.3）在 functable。
 
 ## 10. 命令行工具与 rustc 后端
 
@@ -852,7 +864,14 @@ moremath（`crates/moremath`）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库�
 - 自由函数：重复的、跨文件用的一律收成方法；只在一个文件里用的私有辅助函数保留。mlirformat 不导出自由函数。
 - **顶替，不新增**：新机制落地的同一提交删掉旧实现，不留两条路。行为只有一份答案：同一个问题不许各处各写一份。
 - **算子功能的归属**见 12.17.4-1″；目标差异用类型参数见 12.20.2。
-- 不开"视图"口子（见 6.4）；pass 层不用函数指针表派发、op 集合静态列出。
+- 不开"视图"口子（见 6.4）。
+- **分发按类型，不按字符串**：按 op、类型、种类选行为时用 op 类型、枚举、泛型或 trait，不写 `match` 名字、`name == ".."`、`starts_with`。
+  读外部文本的入口可以认字符串，但只在入口转一次成类型或编号。做法按情况选，表用 functable 现成的：
+  - 分支少，或编译期已知：枚举 `match`、泛型、trait；
+  - 编号小而连续：每支一个类型用 `switch!`，每支一个函数或一项数据用 `JumpTable`（在 `const` 里建）；
+  - 按 op 选行为：登记成表，用 op 编号取；
+  - 不同类型放一个列表：`#[vtable]` + `Obj`。
+- **改动的门槛**：代码质量类的改动（去重、整理）不许明显变慢；改分发方式以实测变快为准，没变快不提交。分发规则管新写的代码，已有的只改热的。
 - 不用锁（见第 3 节）；不用 `'static` 能解决就不用；不用全局变量。
 - 没有 `pub mod`（方言层例外，见 6.6）；`pub` 取最小一级；`macro_rules!` 不套属性宏 / 函数式过程宏。
 - 不设试验开关：新做法直接写成唯一的路径，全部改动作为一个整体测；不好就改对或撤掉，不留开关。`scripts/quality/migration_check.py` 的 V6 数读取点，须为 0。
@@ -908,7 +927,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 ### 12.5 寄存器分配
 
 - 分配器是 `unoalloc`（fork 自 regalloc2 0.15.2，魔改只在这里）：`Ion` 为缺省，`Fastalloc` 为 pass 选项 `fast`。目标是通用分配器：
-  寄存器个数、长度、类型都动态，描述走 trait；接到 moremath 并行的方向已定，还没做。
+  寄存器个数、长度、类型都动态，描述走 trait；接到 functable 并行的方向已定，还没做。
 - O0 也用 Ion：2026-12-11 实测（sort O0 复制 200 份、约 3.6 万个函数，只跑寄存器分配），Fastalloc 墙钟 2.94–2.97 s，不比 Ion 的 2.82–2.90 s 快，产物多 63%。
   分配之后改 IR（建溢出读写、克隆类型）的开销抵掉了它的优势。
   2026-12-16 在 debug 短流水线上重测（9839ce9a6，已撤）：单 crate 编译合计 7.32 → 7.63 s，debug 产物慢一倍（对 LLVM 0.50 → 1.03）。
@@ -917,8 +936,11 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 ### 12.6 JIT
 
-- 已有：代码缓存（8.5.2）、`JitEngine`（把任意 `Target` 写进 `Memory` 再装入），本机 aarch64 真实执行，Apple arm64 调用约定（12.12）。
-- 待做：uno-runner（对应 mlir-runner）与运行时函数、宿主集成（8.5.3）、直接产出内存镜像的 `Target`、x86 宿主。
+- 已有：代码缓存（8.5.2）、`JitEngine`（把任意 `Target` 写进 `Memory` 再装入）、出口与自定义前提（8.5.4），macOS aarch64 与 Linux x86-64 本机执行，Apple arm64 调用约定（12.12）。
+- 待做：uno-runner（对应 mlir-runner）与运行时函数、宿主集成（8.5.3）、直接产出内存镜像的 `Target`。
+- 待做：选指令前的排块（`llvm_lower.rs` 的 `layout_blocks`）只把以 `llvm.unreachable` 结尾的块当冷块，不看分支权重。出口的冷块因此夹在热路中间，
+  快路每次都要跳过它。复现：`llvm.cond_br %溢出 weights([1, 2000]), ^exit, ^done`，两个后继都以 `llvm.return` 结尾，`^exit` 仍排在 `^done` 前，
+  加不加权重产物都一样（三种 64 位架构）。改它会变动所有前端的产物，要单独跑分。
 - 阶段 2 起与第 3 节冲突（8.5.2"冲突"），动手前要用户定。
 
 ### 12.9 测试与回归
@@ -1027,7 +1049,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 ### 12.18 rustc 后端并行
 
-后端缺省就是多线程，整个后端共用一个 `ThreadMulti`（`MLIRUNO_THREADS` 只用于对比）。各 CGU 的 pass 与发射并行，本线程生成 IR、生成一个交一个；
+后端缺省就是多线程，整个后端共用一个 `MultiThreadExecutor`（`MLIRUNO_THREADS` 只用于对比）。各 CGU 的 pass 与发射并行，本线程生成 IR、生成一个交一个；
 CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模式下 `TyCtxt` 不能跨线程，翻译那一段只有 `-Zthreads=N>1` 时才并行。任务分派用原子量，不用锁。
 
 #### 12.18.1 编译时间

@@ -13,11 +13,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
 use mlirformat::dialects::{cf, linalg, memref, scf};
-use mlirformat::{At, Dialects, Exec, SsaCfg};
+use mlirformat::{At, Dialects, SsaCfg};
 
 use super::linalg_generalize::GeneralizeTable;
 use crate::behaviors::Folded;
@@ -48,7 +49,7 @@ impl Pass for GenerateRuntimeVerification {
         "generate-runtime-verification"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.verbose > 1 {
             return Err(PassError::new(self.name(), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
@@ -69,7 +70,7 @@ struct Gen<'r, 's, 'a> {
     op: OpId,
     at: At,
     dialects: &'r Dialects,
-    exec: &'r dyn Exec,
+    exec: &'r MultiThreadExecutor,
     verbose: u32,
 }
 

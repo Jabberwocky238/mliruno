@@ -6,9 +6,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, llvm};
-use mlirformat::{Exec, OverflowFlags, SsaCfg};
+use mlirformat::{OverflowFlags, SsaCfg};
 
 use super::{Cast, Lowering, LlvmTypes, nd_lead, positions, rename_flags, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -43,7 +44,7 @@ impl Pass for ArithToLlvm {
         "convert-arith-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

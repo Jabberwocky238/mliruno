@@ -23,9 +23,10 @@
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
 use mlirformat::dialects::{func, ub};
-use mlirformat::{Dialects, Exec, SsaCfg};
+use mlirformat::{Dialects, SsaCfg};
 
 use super::sccp::Reach;
 use super::Sccp;
@@ -67,15 +68,16 @@ impl Pass for RemoveDeadValues {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let reach = self.sccp.reach(ctx, ssa, root);
         let list = {
             let mut l = Liveness { ctx, dialects: cx.dialects(), b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
             l.solve(root);
             let mut c = Collect { l: &l, dead: IdSet::default(), list: Cleanup::default() };
-            let mut order = Vec::new();
-            postorder(ssa, root, &mut order);
+            // 不含 root 自身
+            let mut order = ssa.op(root).postorder();
+            order.pop();
             for o in order {
                 c.process(o);
             }
@@ -92,18 +94,6 @@ impl Pass for RemoveDeadValues {
             }
         }
         Ok(())
-    }
-}
-
-/// `o` 之下的 op 按后序（同上游 `walk` 的缺省次序）
-fn postorder(ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<OpId>) {
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                postorder(ssa, c, out);
-                out.push(c);
-            }
-        }
     }
 }
 

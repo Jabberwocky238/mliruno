@@ -5,9 +5,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Const, IntoStatic, OpId, ShapedKind, Signedness, Type};
 use mlirformat::dialects::{func, tosa};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -43,7 +44,7 @@ impl Pass for TosaConvertIntegerTypeToSignless {
         "tosa-convert-integer-type-to-signless"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for op in ops {
             if let Some(f) = ssa.op(op).get::<func::FuncOp>()

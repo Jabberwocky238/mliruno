@@ -485,6 +485,9 @@ impl<T> UnsafeSendSync<T> {
 }
 
 pub struct Ctx {
+    /// 换提示寄存器：（预判放不下的次数，换成的次数），只给测试看
+    #[cfg(test)]
+    pub(super) swaps: (usize, usize),
     pub(crate) cfginfo: CFGInfo,
     pub(crate) cfginfo_ctx: CFGInfoCtx,
     pub(crate) liveins: Vec<IndexSet>,
@@ -552,6 +555,8 @@ const _ASSERT_SEND_SYNC: () = {
 impl Default for Ctx {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            swaps: (0, 0),
             // SAFETY: These collections use a `Bump` allocator. `Bump` is not
             // `Send + Sync` because it is a newtype of `Rc<bumpalo::Bump>`,
             // which leads to two problems:

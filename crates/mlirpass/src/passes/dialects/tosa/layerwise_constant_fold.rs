@@ -6,9 +6,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::tosa;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -47,7 +48,7 @@ impl Pass for TosaLayerwiseConstantFold {
         "tosa-layerwise-constant-fold"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

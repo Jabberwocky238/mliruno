@@ -1,9 +1,10 @@
 //! `TosaArithConstantToTosaConst`：静态形状张量的 `arith.constant` 换成 `tosa.const`（MLIR 的 `-tosa-arith-const-to-tosa-const`，
 //! `Dialect/Tosa/Transforms/TosaArithConstantToConst.cpp`）。元素须是浮点、无符号位 / 无符号整数、量化类型或 `!tosa.mxint8`。
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Dim, OpId, Signedness, Type};
 use mlirformat::dialects::{arith, tosa};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -33,7 +34,7 @@ impl Pass for TosaArithConstantToTosaConst {
         "tosa-arith-const-to-tosa-const"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

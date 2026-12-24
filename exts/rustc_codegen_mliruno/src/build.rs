@@ -38,7 +38,7 @@ impl<'a> ModuleIr<'a> {
     }
 
     /// `--emit=llvm-ir`：按 custom 形式打印整个模块（同原来读入文本再打印的 `validate`）
-    pub(crate) fn print(&mut self, exec: &dyn mliruno::format::Exec) -> String {
+    pub(crate) fn print(&mut self, exec: &functable::MultiThreadExecutor) -> String {
         let mut dialects = Dialects::new();
         dialects.add(BuiltinDialect::all());
         dialects.add(LlvmDialect::all());
@@ -110,7 +110,15 @@ pub(crate) fn pair(a: &Type<'_>, b: &Type<'_>) -> Type<'static> {
 
 /// 函数类型 `!llvm.func<ret (params)>`，没有返回值是 `void`
 pub(crate) fn func_type(params: &[Type<'_>], ret: Option<&Type<'_>>) -> Type<'static> {
-    let params: Vec<String> = params.iter().map(ToString::to_string).collect();
+    signature(params.iter().map(ToString::to_string).collect(), ret)
+}
+
+/// 变参函数的类型 `!llvm.func<ret (fixed, ...)>`：变参调用靠它知道哪些是固定参数
+pub(crate) fn variadic_type(fixed: &[Type<'_>], ret: Option<&Type<'_>>) -> Type<'static> {
+    signature(fixed.iter().map(ToString::to_string).chain([String::from("...")]).collect(), ret)
+}
+
+fn signature(params: Vec<String>, ret: Option<&Type<'_>>) -> Type<'static> {
     let ret = ret.map_or_else(|| "void".to_string(), ToString::to_string);
     llvm_type("llvm.func", Some(format!("<{ret} ({})>", params.join(", "))))
 }

@@ -226,8 +226,8 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
         let sym = aarch64::Symbol { name: alloc::string::String::from(&**name), addend: 0 };
         let mut e = Emit::new(rw, op);
         let tp = e.v(&aarch64::Mrs { rd: XV, sysreg: TPIDR_EL0, ..Default::default() });
-        let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true });
-        let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false });
+        let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true, ..Default::default() });
+        let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
         if !rw.ssa().value(rw.ssa().op(def).result(0)).has_uses() {
             rw.erase(def);
@@ -271,13 +271,13 @@ pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, sext: boo
         MemAddr::Reg(rn, rm, shift, option) => {
             let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
             match c {
-                Class::X(1 | 8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
-                Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift }),
-                Class::X(32) if zero => e.v(&aarch64::LdrReg { rn, rm, rt: w, option, shift }),
-                Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift }),
-                Class::X(16) => e.v(&aarch64::LdrshReg { rn, rm, rt: x, option, shift }),
-                Class::X(32) => e.v(&aarch64::LdrswReg { rn, rm, rt: x, option, shift }),
-                _ => e.v(&aarch64::LdrReg { rn, rm, rt: x, option, shift }),
+                Class::X(1 | 8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift, ..Default::default() }),
+                Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift, ..Default::default() }),
+                Class::X(32) if zero => e.v(&aarch64::LdrReg { rn, rm, rt: w, option, shift, ..Default::default() }),
+                Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift, ..Default::default() }),
+                Class::X(16) => e.v(&aarch64::LdrshReg { rn, rm, rt: x, option, shift, ..Default::default() }),
+                Class::X(32) => e.v(&aarch64::LdrswReg { rn, rm, rt: x, option, shift, ..Default::default() }),
+                _ => e.v(&aarch64::LdrReg { rn, rm, rt: x, option, shift, ..Default::default() }),
             }
         }
         MemAddr::Imm(rn, offset) => {
@@ -285,16 +285,16 @@ pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, sext: boo
             let rt = DataReg::Gpr(XV);
             let w32 = DataReg::Gpr(aarch64::Gpr { wide: false, num: None });
             match c {
-                Class::X(1 | 8) if zero => e.v(&aarch64::Ldrb { rt: w32, rn, offset, unscaled }),
-                Class::X(16) if zero => e.v(&aarch64::Ldrh { rt: w32, rn, offset, unscaled }),
-                Class::X(32) if zero => e.v(&aarch64::Ldr { rt: w32, rn, offset, unscaled }),
-                Class::X(1 | 8) => e.v(&aarch64::Ldrsb { rt, rn, offset, unscaled }),
-                Class::X(16) => e.v(&aarch64::Ldrsh { rt, rn, offset, unscaled }),
-                Class::X(32) => e.v(&aarch64::Ldrsw { rt, rn, offset, unscaled }),
-                Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled }),
-                Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
-                Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
-                Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: c.fp_reg().expect("向量"), num: None }), rn, offset, unscaled }),
+                Class::X(1 | 8) if zero => e.v(&aarch64::Ldrb { rt: w32, rn, offset, unscaled, ..Default::default() }),
+                Class::X(16) if zero => e.v(&aarch64::Ldrh { rt: w32, rn, offset, unscaled, ..Default::default() }),
+                Class::X(32) if zero => e.v(&aarch64::Ldr { rt: w32, rn, offset, unscaled, ..Default::default() }),
+                Class::X(1 | 8) => e.v(&aarch64::Ldrsb { rt, rn, offset, unscaled, ..Default::default() }),
+                Class::X(16) => e.v(&aarch64::Ldrsh { rt, rn, offset, unscaled, ..Default::default() }),
+                Class::X(32) => e.v(&aarch64::Ldrsw { rt, rn, offset, unscaled, ..Default::default() }),
+                Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled, ..Default::default() }),
+                Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled, ..Default::default() }),
+                Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled, ..Default::default() }),
+                Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: c.fp_reg().expect("向量"), num: None }), rn, offset, unscaled, ..Default::default() }),
             }
         }
     }
@@ -305,22 +305,22 @@ pub(super) fn mem_store(e: &mut Emit<'_, '_, '_>, c: Class, a: MemAddr, data: Va
     match a {
         MemAddr::Reg(rn, rm, shift, option) => {
             match c {
-                Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift }),
-                Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift }),
-                Class::X(32) => e.op(&aarch64::StrReg { rt: data, wide: false, rn, rm, option, shift }),
-                _ => e.op(&aarch64::StrReg { rt: data, wide: true, rn, rm, option, shift }),
+                Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift, ..Default::default() }),
+                Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift, ..Default::default() }),
+                Class::X(32) => e.op(&aarch64::StrReg { rt: data, wide: false, rn, rm, option, shift, ..Default::default() }),
+                _ => e.op(&aarch64::StrReg { rt: data, wide: true, rn, rm, option, shift, ..Default::default() }),
             };
         }
         MemAddr::Imm(rn, offset) => {
             let unscaled = false;
             match c {
-                Class::X(1 | 8) => e.op(&aarch64::Strb { data, kind: DataKind::W, rn, offset, unscaled }),
-                Class::X(16) => e.op(&aarch64::Strh { data, kind: DataKind::W, rn, offset, unscaled }),
-                Class::X(32) => e.op(&aarch64::Str { data, kind: DataKind::W, rn, offset, unscaled }),
-                Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled }),
-                Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
-                Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
-                Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(c.fp_reg().expect("向量")), rn, offset, unscaled }),
+                Class::X(1 | 8) => e.op(&aarch64::Strb { data, rn, offset, unscaled, ..Default::default() }),
+                Class::X(16) => e.op(&aarch64::Strh { data, rn, offset, unscaled, ..Default::default() }),
+                Class::X(32) => e.op(&aarch64::Str { data, kind: DataKind::W, rn, offset, unscaled, ..Default::default() }),
+                Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled, ..Default::default() }),
+                Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled, ..Default::default() }),
+                Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled, ..Default::default() }),
+                Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(c.fp_reg().expect("向量")), rn, offset, unscaled, ..Default::default() }),
             };
         }
     }

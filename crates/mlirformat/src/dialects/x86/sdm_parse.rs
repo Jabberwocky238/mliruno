@@ -532,7 +532,7 @@ fn cc_alias(r: &Line, mnemonic: &str) -> Option<(Cc, &'static str, Vec<&'static 
 
 /// 一个 op 的 SDM 编码串（op 宏原样给出的常量 `SDM_SRC`）
 #[derive(Debug, Clone, Copy)]
-pub(super) struct SdmSrc {
+pub(crate) struct SdmSrc {
     /// op 全名（报错用）
     pub(super) op: &'static str,
     /// `mcfmt`：`|` 分隔的 Opcode 列
@@ -545,7 +545,7 @@ pub(super) struct SdmSrc {
     pub(super) disp8n: Option<&'static str>,
 }
 
-/// 解析好的编码表（注册时一次，存在 [`Dialects`](crate::Dialects) 里、读写时经游标 / 打印器取用）：op 名、各行、
+/// 解析好的编码表（第一次用到这个 op 时解析，存在 [`Dialects`](crate::Dialects) 里、读写时经游标 / 打印器取用）：op 名、各行、
 /// 机器码匹配模式（去重、按行序）、汇编助记符（含比较谓词别名；没有 Instruction 列时为空）。解引用即各行
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SdmTable {
@@ -589,8 +589,8 @@ fn row_buf(r: &Line, asm: Option<&AsmRow>, n: u8) -> Row {
 }
 
 impl SdmSrc {
-    /// 解析（注册时一次）；报错带 op 名
-    pub(super) fn parse(&self) -> Result<SdmTable, String> {
+    /// 解析（第一次用到时一次）；报错带 op 名
+    pub(crate) fn parse(&self) -> Result<SdmTable, String> {
         let op = self.op;
         let n: u8 = match self.disp8n {
             Some(l) => l.parse().ok().filter(|n: &u8| n.is_power_of_two() && *n <= 64).ok_or_else(|| format!("{op}: disp8n 应为 1 / 2 / 4 / 8 / 16 / 32 / 64"))?,

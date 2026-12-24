@@ -8,9 +8,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, scf};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Mapping, SsaCfg};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -61,7 +62,7 @@ impl Pass for ForLoopSpecialization {
         "scf-for-loop-specialization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for op in ssa.op(root).postorder() {
             let Some(f) = ssa.op(op).get::<scf::For>() else { continue };
             if !ssa.op(op).results().is_empty() {
@@ -92,7 +93,7 @@ impl Pass for ParallelLoopSpecialization {
         "scf-parallel-loop-specialization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for op in ssa.op(root).postorder() {
             let Some(p) = ssa.op(op).get::<scf::ParallelOp>() else { continue };
             if !ssa.op(op).results().is_empty() {
@@ -145,7 +146,7 @@ impl Pass for ForLoopRangeFolding {
         "scf-for-loop-range-folding"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<scf::For>() else { continue };
             let Some(&body) = ssa.region(f.region).blocks().first() else { continue };

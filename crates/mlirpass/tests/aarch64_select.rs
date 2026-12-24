@@ -2,9 +2,17 @@
 //! 先不转换、由吃掉它的规则一起选。
 #![cfg(feature = "dialect-aarch64")]
 
+use std::num::NonZeroUsize;
+
+use functable::MultiThreadExecutor;
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
 use mlirpass::{LlvmToAarch64, PassCx, PassManager};
+
+/// 只用调用线程的执行器
+fn one_thread() -> MultiThreadExecutor {
+    MultiThreadExecutor::from(NonZeroUsize::MIN)
+}
 
 fn select(ir: &str) -> String {
     let mut ds = Dialects::new();
@@ -13,7 +21,7 @@ fn select(ir: &str) -> String {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(LlvmToAarch64::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
@@ -317,7 +325,7 @@ fn select_peephole(ir: &str) -> String {
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
     PassManager::new().add(LlvmToAarch64::new()).add(mlirpass::Aarch64Peephole::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
     ds.print(&ctx, &ssa, false, &exec)
@@ -477,4 +485,65 @@ fn musttail_sret_goes_to_x8() {
     assert!(j.contains("!aarch64.x<8>") && j.contains("!aarch64.x<0>") && !j.contains("!aarch64.x<1>"), "{j}");
     let j = jump(&select(&ir("")));
     assert!(!j.contains("!aarch64.x<8>") && j.contains("!aarch64.x<0>") && j.contains("!aarch64.x<1>"), "{j}");
+}
+
+/// 在 256 KiB 栈的线程上选
+fn select_on_a_small_stack(ir: &str) -> String {
+    let mut ds = Dialects::new();
+    ds.add(dialect!(Builtin));
+    ds.add(dialect!(Llvm));
+    ds.add(mlirformat::dialects::aarch64::Aarch64::default());
+    let mut ctx = Context::new();
+    ds.declare_traits(&mut ctx);
+    let mut ssa = ds.parse(&ctx, ir, &one_thread()).unwrap();
+    let go = || PassManager::new().add(LlvmToAarch64::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &one_thread()).unwrap();
+    std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 10).spawn_scoped(s, go).unwrap().join().unwrap());
+    ds.print(&ctx, &ssa, false, &one_thread())
+}
+
+/// `switch` 的条件是一万个 `and` 连成的一串：上界逐个往上看，在小栈的线程上也选得完；上界取其中最小的掩码（3），
+/// 表补满四项就不查范围
+#[test]
+fn switch_on_a_long_mask_chain() {
+    let ir = |masks: &[u32]| {
+        let mut s = String::from("module {\n  llvm.func @f(%v0: i32) -> i32 {\n");
+        for (i, m) in masks.iter().enumerate() {
+            s += &format!("  %m{i} = llvm.mlir.constant({m} : i32) : i32\n  %v{} = llvm.and %v{i}, %m{i} : i32\n", i + 1);
+        }
+        s += &format!("  llvm.switch %v{} : i32, ^d [\n    0: ^a,\n    1: ^b,\n    2: ^c,\n    3: ^e\n  ]\n", masks.len());
+        for (k, b) in ["a", "b", "c", "e", "d"].iter().enumerate() {
+            s += &format!("^{b}:\n  %r{k} = llvm.mlir.constant({} : i32) : i32\n  llvm.return %r{k} : i32\n", k * 1000 + 7);
+        }
+        s + "  }\n}\n"
+    };
+    let checked = |out: &str| out.contains("aarch64.subs_imm") || out.contains("aarch64.cmp");
+    let mut masks = vec![255; 10_000];
+    assert!(checked(&select_on_a_small_stack(&ir(&masks))), "上界 255 仍要查范围");
+    masks[17] = 3;
+    assert!(!checked(&select_on_a_small_stack(&ir(&masks))), "上界 3 不用查范围");
+}
+
+/// 向量移位的移位量是两千个常量铺满的按位与：在小栈的线程上也选得完，移位量是各常量与起来的值（立即数形式）
+#[test]
+fn vector_shift_by_a_long_constant_mask_chain() {
+    let n = 2_000;
+    // 常量按 rustc 的写法铺满：放进第 0 道，再整个铺开
+    let splat = |v: &str, k: u32| {
+        format!(
+            "  %c{v} = llvm.mlir.constant({k} : i32) : i32
+  %i{v} = llvm.insertelement %c{v}, %u[%z : i32] : vector<4xi32>
+  %{v} = llvm.shufflevector %i{v}, %u [0, 0, 0, 0] : vector<4xi32>
+"
+        )
+    };
+    let mut s = String::from("module {\n  llvm.func @f(%x: vector<4xi32>) -> vector<4xi32> {\n  %z = llvm.mlir.constant(0 : i32) : i32\n  %u = llvm.mlir.undef : vector<4xi32>\n");
+    s += &splat("v0", 31);
+    for i in 0..n {
+        s += &splat(&format!("k{i}"), if i == 9 { 5 } else { 31 });
+        s += &format!("  %v{} = llvm.and %v{i}, %k{i} : vector<4xi32>\n", i + 1);
+    }
+    s += &format!("  %r = llvm.shl %x, %v{n} : vector<4xi32>\n  llvm.return %r : vector<4xi32>\n  }}\n}}\n");
+    let out = select_on_a_small_stack(&s);
+    let shl: Vec<&str> = out.lines().filter(|l| l.contains("aarch64.shl") || l.contains("aarch64.ushl")).collect();
+    assert!(shl.len() == 1 && !shl[0].contains("ushl") && shl[0].contains('5'), "{shl:?}");
 }

@@ -7,7 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{CodeBlock, CodeReloc};
-use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_LOCAL, STT_SECTION};
+use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, SHT_REL, SHT_RELA, STB_LOCAL, STT_SECTION};
 use crate::{ElfFile, TargetError};
 
 const SHF_EXECINSTR: u64 = 0x4;
@@ -111,21 +111,26 @@ impl ElfModule {
 
         // 重定位
         let mut from_data = BTreeSet::new();
-        let targets = place.iter().enumerate().filter_map(|(si, p)| p.map(|(home, off)| (si, home, off))).chain(eh_frame.map(|si| (si, Home::Code, u64::MAX)));
-        for (si, home, off) in targets {
-            for r in f.relocs(si)? {
+        for (table, s) in f.sections().iter().enumerate().filter(|(_, s)| matches!(s.kind, SHT_RELA | SHT_REL)) {
+            let target = s.info as usize;
+            let eh = eh_frame == Some(target);
+            let (home, off) = match place.get(target) {
+                Some(&Some(at)) => at,
+                _ if eh => (Home::Code, 0),
+                _ => continue,
+            };
+            for r in f.rel_table(table)? {
                 if ignored.contains(&r.r_type) {
                     continue;
                 }
                 let addend = r.addend.ok_or_else(|| err(String::from("REL 格式的重定位（addend 在节内容里）JIT 还不支持")))?;
                 let sym = r.sym as usize;
                 let symbol = names.get(sym).cloned().ok_or_else(|| err(format!("重定位指向不存在的符号 {sym}")))?;
-                let eh = off == u64::MAX;
                 // 数据或 .eh_frame 以外的地方指向代码块里的局部符号：只有块内看得见，要提成对外符号
                 if (home == Home::Data) && matches!(defined.get(sym), Some(Some((Home::Code, _)))) && f.symbols()[sym].bind == STB_LOCAL {
                     from_data.insert(sym);
                 }
-                let reloc = CodeReloc { offset: if eh { r.offset } else { off + r.offset }, r_type: r.r_type, symbol, addend };
+                let reloc = CodeReloc { offset: off + r.offset, r_type: r.r_type, symbol, addend };
                 match (eh, home) {
                     (true, _) => code.eh_relocs.push(reloc),
                     (false, Home::Code) => code.relocs.push(reloc),

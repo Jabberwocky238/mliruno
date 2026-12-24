@@ -12,9 +12,10 @@
 use alloc::format;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, MemRefType, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
-use mlirformat::{Def, Exec, SsaCfg};
+use mlirformat::{Def, SsaCfg};
 
 use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
@@ -62,7 +63,7 @@ impl Pass for XeGPUPeepholeOptimizer {
         "xegpu-optimize-peephole"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let supported = ssa.op(op).preorder().any(|o| ssa.op(o).is::<gpu::Func>() && block_io(chip(ssa, o).as_deref()));
         if !supported {
             return Ok(());

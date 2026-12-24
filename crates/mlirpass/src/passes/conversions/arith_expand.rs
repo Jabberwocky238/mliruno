@@ -7,9 +7,10 @@
 //!
 //! 同上游是部分转换（arith 合法，只动上面这些 op；新建的这些 op 接着展开），不顺带折叠。
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
-use mlirformat::{Exec, FastMathFlags, SsaCfg};
+use mlirformat::{FastMathFlags, SsaCfg};
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -84,7 +85,7 @@ impl Pass for ArithExpand {
         "arith-expand"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)?;
         for o in ssa.op(op).postorder() {
             if o != op && self.illegal(ssa, o) {

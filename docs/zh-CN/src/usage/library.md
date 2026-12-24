@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-mliruno = { version = "=0.3.22", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
+mliruno = { version = "=0.3.26", features = ["dialect-riscv"] }   # 用到哪个架构点名哪个，缺省都不带
 ```
 
 一切都经短名 `mliruno::{context, format, pass, target, moremath}` 访问。
@@ -42,9 +42,9 @@ dialects.add(arith);
 ## 2. 选执行器（只在这里）
 
 ```rust
-use mliruno::moremath::{ThreadMulti, ThreadSingle};
+use functable::MultiThreadExecutor;
 
-let exec = ThreadMulti::default();   // 或 &ThreadSingle
+let exec = MultiThreadExecutor::default();   // 只要一个线程：MultiThreadExecutor::from(NonZeroUsize::MIN)
 ```
 
 库从不自己选执行器。在入口选一个，往下传。

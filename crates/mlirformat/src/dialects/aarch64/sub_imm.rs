@@ -4,19 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::addsub_imm::{Fields, Form};
+use super::addsub_imm::{Fields, Form, Imm12Range};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// SUB (immediate)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.sub_imm",
+    format = "$rn `,` $imm12 (`,` `lsl` `12` $lsl12^)? attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect, Imm12Range(imm12))
+)]
+#[derive(PartialEq)]
 pub struct SubImm {
     /// 操作数 Rn（编号 31 为 SP），寄存器在它的类型上
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为 SP）
+    #[dtype]
     pub rd: Gpr,
     /// 12 位无符号立即数
     pub imm12: u16,
@@ -38,6 +45,7 @@ impl From<Fields> for SubImm {
             rd: f.rd,
             imm12: f.imm.imm().unwrap_or(0) as u16,
             lsl12: f.lsl12,
+            ..Self::default()
         }
     }
 }
@@ -50,32 +58,6 @@ impl SubImm {
             imm: Lo12::Imm(self.imm12.into()),
             lsl12: self.lsl12,
         }
-    }
-}
-
-impl<'a> Op<'a> for SubImm {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "sub_imm";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for SubImm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for SubImm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -123,7 +105,3 @@ mod tests {
         rejects_asm::<SubImm>(&["sub x0, xzr, #1", "mov sp, x1", "sub x0, x1, #4096", "sub x0, x1, :lo12:foo"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for SubImm {}
-impl crate::MemAccess for SubImm {}

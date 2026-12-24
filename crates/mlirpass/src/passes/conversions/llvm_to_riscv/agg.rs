@@ -1,4 +1,4 @@
-//! 按值的聚合（结构体、数组）：放不进寄存器，按叶子（标量，见 [`abi::leaves`]）拆开。不是 pass。
+//! 按值的聚合（结构体、数组）：放不进寄存器，按叶子（标量，见 [`leaves`]）拆开。不是 pass。
 //!
 //! - 拼（[`assemble`]）：各叶子在寄存器里的值转回叶子的 llvm 类型，从 `llvm.mlir.undef` 起用 `insertvalue` 链拼成
 //!   聚合值。`load` 与调用结果这样拼；链只给还没转换的使用者拆，用完没人用了，转换结束时删掉（见 `mod.rs`）。
@@ -13,18 +13,18 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
-use crate::passes::conversions::llvm_lower::{Ty, leaf_value};
+use crate::passes::conversions::llvm_lower::{Leaf, Ty, leaf_value, leaves};
 use crate::passes::conversions::{Build, Cast};
+use super::emit::{Class, Emit};
+use super::float::fbits_value;
 use super::{abi, is_aggregate};
+use crate::behaviors::FpWidth;
 use crate::{Rewriter, Rule};
-
-/// 一个叶子：（`insertvalue` / `extractvalue` 的位置，类型，字节偏移）
-pub(super) type Leaf = (Vec<i64>, Ty, u64);
 
 /// 聚合类型 `t` 的各叶子；不是聚合为 `None`
 pub(super) fn leaves_of<X: crate::passes::RvXlen>(t: &Type<'_>) -> Option<Vec<Leaf>> {
     let ty = Ty::of_xlen::<X::Ptr>(t)?;
-    is_aggregate(&ty).then(|| abi::leaves(&ty))
+    is_aggregate(&ty).then(|| leaves(&ty))
 }
 
 /// 聚合值 `v` 的各叶子（llvm 值，`None` 为没填过）；不是 `insertvalue` 链拼出来的为 `None`
@@ -32,14 +32,42 @@ pub(super) fn split(ssa: &SsaCfg<'_>, v: ValueId, leaves: &[Leaf]) -> Option<Vec
     leaves.iter().map(|(path, _, _)| leaf_value(ssa, v, path)).collect()
 }
 
-/// 同 [`split`]，各叶子都得填过
-pub(super) fn split_all(ssa: &SsaCfg<'_>, v: ValueId, leaves: &[Leaf]) -> Option<Vec<ValueId>> {
-    split(ssa, v, leaves)?.into_iter().collect()
+/// 同 [`split`]，没填过的叶子取 0（同标量的 `undef`；插在 `before` 前）
+pub(super) fn split_filled<X: RvXlen>(rw: &mut Rewriter<'_, '_>, before: OpId, v: ValueId, leaves: &[Leaf]) -> Option<Vec<ValueId>> {
+    let xs = split(rw.ssa(), v, leaves)?;
+    leaves
+        .iter()
+        .zip(xs)
+        .map(|((_, t, _), x)| match x {
+            Some(x) => Some(x),
+            None => {
+                let mut e = Emit::<X>::new(rw, before);
+                let zero = |c| match c {
+                    Class::X(_) | Class::H => e.li(0),
+                    Class::F32 => fbits_value(&mut e, FpWidth::F32, 0),
+                    Class::F64 => fbits_value(&mut e, FpWidth::F64, 0),
+                };
+                let xs: Vec<ValueId> = abi::ty_parts::<X>(t)?.into_iter().map(zero).collect();
+                join(rw, before, t, &xs)
+            }
+        })
+        .collect()
 }
 
 /// `insertvalue` 的位置
 fn position(path: &[i64]) -> Attribute<'static> {
     Attribute::dense_array(64, &path[..])
+}
+
+/// 叶子（类型 `t`）在寄存器里的各部分 `xs` 转回叶子的 llvm 类型
+fn join(rw: &mut Rewriter<'_, '_>, before: OpId, t: &Ty, xs: &[ValueId]) -> Option<ValueId> {
+    let t = t.ir()?;
+    if let [x] = xs[..] {
+        return Some(Cast::to(rw, x, &t, before));
+    }
+    let outputs = alloc::vec![rw.ssa().interners().legacy_ty(&t)];
+    let c = rw.create(&UnrealizedConversionCast { inputs: xs.to_vec(), outputs, ..Default::default() }, before);
+    Some(rw.ssa().op(c).result(0))
 }
 
 /// 各叶子在寄存器里的部分（`parts[i]` 为第 i 个叶子的，见 `Class::parts`）拼成 `ty` 类型的聚合值，插在 `before` 前
@@ -48,15 +76,7 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'stati
     let undef = rw.create(&llvm::UndefOp { res: h_res, ..Default::default() }, before);
     let mut cur = rw.ssa().op(undef).result(0);
     for ((path, lt, _), xs) in leaves.iter().zip(parts) {
-        let lty = lt.ir()?;
-        let x = match xs[..] {
-            [x] => Cast::to(rw, x, &lty, before),
-            _ => {
-                let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&lty)];
-                let c = rw.create(&UnrealizedConversionCast { inputs: xs.clone(), outputs: h_outputs, ..Default::default() }, before);
-                rw.ssa().op(c).result(0)
-            }
-        };
+        let x = join(rw, before, lt, xs)?;
         let h_res = rw.ssa().interners().legacy_ty(&ty);
         let ins = rw.create(&llvm::InsertValueOp { container: cur, value: x, position: position(path), res: h_res, ..Default::default() }, before);
         cur = rw.ssa().op(ins).result(0);

@@ -184,8 +184,8 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
             let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
             let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
             let (rs1, lo, hi) = pair_offsets(&mut e, rs1, off);
-            e.op(&riscv::Sw { data: a, rs1, offset: lo });
-            e.op(&riscv::Sw { data: b, rs1, offset: hi });
+            e.op(&riscv::Sw { data: a, rs1, offset: lo, ..Default::default() });
+            e.op(&riscv::Sw { data: b, rs1, offset: hi, ..Default::default() });
             e.rw.erase(op);
             return true;
         }
@@ -194,12 +194,12 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
         let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
         let offset = Lo12::Imm(off);
         match (c, bytes) {
-            (Class::F32, _) => e.op(&riscv::Fsw { data, rs1, offset }),
-            (Class::F64, _) => e.op(&riscv::Fsd { data, rs1, offset }),
-            (_, 1) => e.op(&riscv::Sb { data, rs1, offset }),
-            (_, 2) => e.op(&riscv::Sh { data, rs1, offset }),
-            (_, 4) => e.op(&riscv::Sw { data, rs1, offset }),
-            _ => e.op(&riscv::Sd { data, rs1, offset }),
+            (Class::F32, _) => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),
+            (Class::F64, _) => e.op(&riscv::Fsd { data, rs1, offset, ..Default::default() }),
+            (_, 1) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
+            (_, 2) => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
+            (_, 4) => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
+            _ => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
         };
         e.rw.erase(op);
         true

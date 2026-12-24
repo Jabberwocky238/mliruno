@@ -4,15 +4,20 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
-use super::ldlit::{Fields, Form};
-use super::ldlit::Kind;
+use super::common::{Checked, Encodable};
+use super::ldlit::{Fields, Form, Kind};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// PRFM (literal)
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.prfm_lit",
+    format = "$target ` ` `[` `prfop` `=` $prfop `]` attr-dict `:` `->` `(` `)`",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct PrfmLit {
     /// 预取操作（0..32）
     pub prfop: u8,
@@ -24,7 +29,7 @@ const FORM: Form = Form { op: "aarch64.prfm_lit", mnemonic: "prfm", kind: Kind::
 
 impl From<Fields> for PrfmLit {
     fn from(f: Fields) -> Self {
-        Self { prfop: f.prfop, target: f.target }
+        Self { prfop: f.prfop, target: f.target, ..Self::default() }
     }
 }
 
@@ -34,28 +39,12 @@ impl PrfmLit {
     }
 }
 
-impl<'a> Op<'a> for PrfmLit {
-    const NAME: &str = "prfm_lit";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<PrfmLit>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for PrfmLit {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for PrfmLit {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for PrfmLit {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -105,9 +94,6 @@ mod tests {
         rejects_asm::<PrfmLit>(&["prfm #32, #12"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for PrfmLit {}
 impl crate::MemAccess for PrfmLit {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

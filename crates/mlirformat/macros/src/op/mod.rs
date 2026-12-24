@@ -436,9 +436,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     }
     let handle = is_result && last_segment(inner).as_deref() == Some("Ty");
     let reg = is_result && !handle;
-    if reg && arity != Arity::One {
-        return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
-    }
     Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, handle, when: None, slot: usize::MAX, stripped: stripped.clone() })
 }
 
@@ -699,23 +696,8 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 }
             }
         } else {
-            // 组数编译期已知：自带的分组个数对得上（通常如此）就直接累加成定长数组，不收集各组个数、不按名字找分段属性
-            quote! {
-                let #ranges: [(usize, usize); #n] = match op.group_sizes(#root::Part::#part) {
-                    __g if __g.len() == #n => {
-                        let mut __at = 0usize;
-                        ::core::array::from_fn(|__k| {
-                            let __r = (__at, __at + __g[__k] as usize);
-                            __at = __r.1;
-                            __r
-                        })
-                    }
-                    _ => {
-                        let __v = op.groups(itn, #root::Part::#part, <Self as #root::Op<'_>>::SLOTS, #seg).ok_or(())?;
-                        ::core::array::from_fn(|__k| __v[__k])
-                    }
-                };
-            }
+            // 组数编译期已知：定长数组，不分配
+            quote!(let #ranges = #root::field_groups::<#n>(op, itn, #root::Part::#part, <Self as #root::Op<'_>>::SLOTS, #seg).ok_or(())?;)
         };
         let inits = fs
             .iter()
@@ -726,6 +708,11 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
                     ("results", Arity::One) if f.reg => quote!(<#ty as #root::Reg>::from_type(itn.legacy_type(#list[#at]))?),
+                    ("results", Arity::Optional | Arity::Variadic) if f.reg => {
+                        let inner = arity_of(ty).1;
+                        let each = quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| <#inner as #root::Reg>::from_type(itn.legacy_type(t))));
+                        if f.arity == Arity::Optional { quote!(#each.next().transpose()?) } else { quote!(#each.collect::<::core::result::Result<_, _>>()?) }
+                    }
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
@@ -916,6 +903,11 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
             ("results", Arity::One) if f.reg => quote!(s.results.push((#root::Reg::ty(self.#id, itn))); s.result_groups.push(1);),
             ("results", Arity::One) => quote!(s.results.push(self.#id); s.result_groups.push(1);),
+            ("results", _) if f.reg => quote! {
+                let n = s.results.len();
+                s.results.extend(self.#id.iter().map(|&r| #root::Reg::ty(r, itn)));
+                s.result_groups.push((s.results.len() - n) as u32);
+            },
             ("results", _) => quote! {
                 let n = s.results.len();
                 s.results.extend(self.#id.iter().copied());
@@ -1017,12 +1009,12 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
         .iter()
         .filter(|f| !matches!(f.role, Role::TypeVar))
         .map(|f| {
-            let part = match &f.role {
-                Role::Operand { .. } => quote!(::core::option::Option::Some(#root::Part::Operands)),
-                Role::Result { .. } => quote!(::core::option::Option::Some(#root::Part::Results)),
-                Role::Successor => quote!(::core::option::Option::Some(#root::Part::Successors)),
-                Role::Region => quote!(::core::option::Option::Some(#root::Part::Regions)),
-                _ => quote!(::core::option::Option::None),
+            let group = match &f.role {
+                Role::Operand { .. } => Some(quote!(Operands)),
+                Role::Result { .. } => Some(quote!(Results)),
+                Role::Successor => Some(quote!(Successors)),
+                Role::Region => Some(quote!(Regions)),
+                _ => None,
             };
             let rust = last_segment(arity_of(&f.ty).1).unwrap_or_default();
             // 属性槽：`Option<..>` 与单元属性（`bool`）可缺，其余恰一个；分组槽按字段本身的个数
@@ -1038,9 +1030,20 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
                 Role::Prop { dialect, default, int, dense, symbol, .. } => (dialect, default, int, dense, *symbol),
                 _ => (&none, &none, &none, &none, false),
             };
+            let name = &f.name;
+            // 绝大多数字段只有名字、个数、类型：写成一行调用，不展开成十几行的字面量
+            if !symbol && [dialect, default, int, dense].iter().all(|x| x.is_none()) {
+                return match group {
+                    Some(part) => quote!(#root::group_slot(#root::Part::#part, #name, #arity, #rust)),
+                    None => quote!(#root::attr_slot(#name, #arity, #rust)),
+                };
+            }
+            let part = match group {
+                Some(part) => quote!(::core::option::Option::Some(#root::Part::#part)),
+                None => quote!(::core::option::Option::None),
+            };
             let body = opt(&default_body(dialect, default));
             let (dialect, default, int, dense) = (opt(dialect), opt(default), opt(int), opt(dense));
-            let name = &f.name;
             quote! {
                 #root::Slot {
                     part: #part,

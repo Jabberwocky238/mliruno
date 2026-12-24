@@ -7,9 +7,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Type, ValueId, VectorType};
 use mlirformat::dialects::vector;
-use mlirformat::{Def, Exec, SsaCfg};
+use mlirformat::{Def, SsaCfg};
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -40,7 +41,7 @@ impl Pass for LowerVectorToFromElementsToShuffleTree {
         "lower-vector-to-from-elements-to-shuffle-tree"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

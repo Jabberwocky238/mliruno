@@ -26,6 +26,8 @@ mod slab;
 mod ssa_error;
 mod symbol_table;
 mod symbol_tables;
+#[cfg(test)]
+mod test_walk;
 mod value_data;
 mod value_ref;
 mod value_use;
@@ -53,6 +55,7 @@ use core::fmt;
 use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
+use functable::Executor;
 use smallvec::SmallVec;
 use mlircontext::{IdMap, Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, ValueId};
 
@@ -313,11 +316,26 @@ impl<'a> SsaCfg<'a> {
 
     /// Takes away the uses `ops` make (their operands, their successors)
     fn drop_uses(&mut self, ops: &[OpId]) {
+        // 一批里许多 op 用同一个值时，逐个找、逐个前移是平方级的：使用多的值整表筛一遍，次序不变
+        let mut swept: IdSet<ValueId> = IdSet::default();
+        if ops.len() > 1 {
+            let gone: IdSet<OpId> = ops.iter().copied().collect();
+            for &o in ops {
+                for i in 0..self.node(o).op.operands().len() {
+                    let v = self.node(o).op.operands()[i];
+                    if self.value_data(v).uses.len() > 16 && swept.insert(v) {
+                        self.value_data_mut(v).uses.retain(|u| !gone.contains(&u.op));
+                    }
+                }
+            }
+        }
         for &o in ops {
             // 按位置逐个取，不复制操作数 / 后继列表
             for i in 0..self.node(o).op.operands().len() {
                 let v = self.node(o).op.operands()[i];
-                self.unuse(v, Use { op: o, index: i as u32 });
+                if !swept.contains(&v) {
+                    self.unuse(v, Use { op: o, index: i as u32 });
+                }
             }
             for i in 0..self.node(o).op.successors().len() {
                 let b = self.node(o).op.successors()[i];
@@ -332,8 +350,9 @@ impl<'a> SsaCfg<'a> {
 
     fn unuse(&mut self, v: ValueId, u: Use) {
         let uses = &mut self.value_data_mut(v).uses;
-        // 从后往前找：删 op 多半是倒着删（后加的使用在后面），移动的元素也少
-        if let Some(at) = uses.iter().rposition(|x| *x == u) {
+        // 两头一起找：倒着删的在后面，顺着删的（选指令边走边换）在前面
+        let n = uses.len();
+        if let Some(at) = (0..n.div_ceil(2)).find_map(|i| [n - 1 - i, i].into_iter().find(|&k| uses[k] == u)) {
             uses.remove(at);
         }
     }
@@ -376,17 +395,6 @@ impl<'a> SsaCfg<'a> {
             Some(n) => f(&mut n.links),
             None => f(self.lent.iter_mut().find(|(o, _)| *o == op).map(|(_, l)| l).unwrap_or_else(|| panic!("no op {op:?}"))),
         }
-    }
-
-    fn post(&self, op: OpId, out: &mut Vec<OpId>) {
-        for &r in self.op(op).regions() {
-            for &b in self.region(r).blocks() {
-                for o in self.block(b).ops() {
-                    self.post(o, out);
-                }
-            }
-        }
-        out.push(op);
     }
 
     // ---- values ----
@@ -739,7 +747,7 @@ impl<'a> SsaCfg<'a> {
     /// # Panics
     ///
     /// 同 [`lend_planned`](Self::lend_planned)
-    pub fn lend_many(&mut self, plans: Vec<LendPlan>, exec: &dyn crate::Exec) -> Vec<SsaCfg<'a>> {
+    pub fn lend_many(&mut self, plans: Vec<LendPlan>, exec: &functable::MultiThreadExecutor) -> Vec<SsaCfg<'a>> {
         if plans.len() <= 1 || exec.threads() <= 1 || !self.apart(&plans) {
             return plans.into_iter().map(|p| self.lend_planned(p)).collect();
         }
@@ -749,15 +757,15 @@ impl<'a> SsaCfg<'a> {
             let (ops, values, blocks, regions) = (raw::RawSlab::new(&mut self.ops), raw::RawSlab::new(&mut self.values), raw::RawSlab::new(&mut self.blocks), raw::RawSlab::new(&mut self.regions));
             let (ops, values, blocks, regions) = (&ops, &values, &blocks, &regions);
             let group = work.len().div_ceil(exec.threads() * 4).max(1);
-            exec.split(|s| {
+            exec.scope(|s| {
                 for part in work.chunks_mut(group) {
-                    s.spawn(move || {
+                    s.execute(move || {
                         for (plan, child, links) in part {
                             // `apart` 查过这批 op 互不相同、互不包含，所以各 `plan` 的项互不重叠；万一重叠，后取的取不到（panic），
                             // 不会两个线程碰同一项（见 `RawSlab`）
                             *links = Self::fill(child, plan, ops, values, blocks, regions);
                         }
-                    });
+                    }, None);
                 }
             });
         }
@@ -997,6 +1005,31 @@ mod tests {
         ssa.op(f).preorder().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap()
     }
 
+    /// 成批删与逐个删，留下的使用一样、次序也一样
+    #[test]
+    fn erase_ops_keeps_the_order_of_uses() {
+        let body: String = (0..60).map(|i| alloc::format!("  %{i} = arith.addi %arg0, %arg1 : i32\n")).collect();
+        let src = alloc::format!("func.func @f(%arg0: i32, %arg1: i32) -> i32 {{\n{body}  return %arg0 : i32\n}}\n");
+        let left = |batch: bool| {
+            let (ctx, ds) = (Context::new(), dialects());
+            let mut ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+            let f = ssa.block(ssa.top()).first_op().unwrap();
+            let adds: Vec<OpId> = ssa.op(f).preorder().filter(|&o| ssa.op(o).is::<arith::AddI>()).collect();
+            let a = ssa.op(adds[0]).operands()[0];
+            let gone: Vec<OpId> = adds.iter().copied().enumerate().filter(|(i, _)| i % 3 != 1).map(|(_, o)| o).collect();
+            if batch {
+                ssa.erase_ops(&gone);
+            } else {
+                gone.iter().for_each(|&o| ssa.op_mut(o).erase());
+            }
+            let users: Vec<Option<usize>> = ssa.value(a).uses().iter().map(|u| adds.iter().position(|&o| o == u.op)).collect();
+            (users, ds.print(&ctx, &ssa, false, &crate::test_exec()))
+        };
+        let (users, out) = left(true);
+        assert_eq!((users.len(), out.matches("arith.addi").count()), (21, 20));
+        assert_eq!((users, out), left(false));
+    }
+
     #[test]
     fn update_swaps_operands_in_place() {
         let (ctx, ds) = (Context::new(), dialects());
@@ -1136,7 +1169,7 @@ mod tests {
             let ops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
             let mut kids: Vec<SsaCfg<'_>> = if many {
                 let plans: Vec<LendPlan> = ops.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect();
-                ssa.lend_many(plans, &exec as &dyn crate::Exec)
+                ssa.lend_many(plans, &exec as &functable::MultiThreadExecutor)
             } else {
                 ops.iter().map(|&o| ssa.lend(o).unwrap()).collect()
             };
@@ -1216,7 +1249,7 @@ mod tests {
             let exec = &exec;
             std::panic::catch_unwind(core::panic::AssertUnwindSafe(move || {
                 if many {
-                    let _ = ssa.lend_many(plans, exec as &dyn crate::Exec);
+                    let _ = ssa.lend_many(plans, exec as &functable::MultiThreadExecutor);
                 } else {
                     for p in plans {
                         let _ = ssa.lend_planned(p);
@@ -1240,7 +1273,7 @@ mod tests {
         let fns: Vec<OpId> = mods.iter().flat_map(|&m| ssa.region(ssa.op(m).regions()[0]).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect::<Vec<_>>()).collect();
         assert_eq!(fns.len(), 4);
         let plans: Vec<LendPlan> = fns.iter().map(|&o| ssa.lend_plan(o).unwrap()).collect();
-        let kids = ssa.lend_many(plans, &exec as &dyn crate::Exec);
+        let kids = ssa.lend_many(plans, &exec as &functable::MultiThreadExecutor);
         assert_eq!(kids.len(), 4);
         for c in kids {
             ssa.unlend(c).unwrap();

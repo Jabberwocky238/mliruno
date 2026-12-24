@@ -4,20 +4,25 @@
 
 use mlircontext::Context;
 use mlirformat::{dialect, Dialects};
-use mlirpass::{Canonicalize, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassManager};
+use mlirpass::{Canonicalize, LlvmToAarch64, LlvmToX86, Pass, PassCx, PassError, PassManager, X86Sched};
 
 fn run(pass: impl Pass + 'static, ir: &str) -> String {
+    pipeline(PassManager::new().add(pass), ir).unwrap()
+}
+
+fn pipeline(passes: PassManager, ir: &str) -> Result<String, PassError> {
     let mut ds = Dialects::new();
     ds.add(dialect!(Builtin));
+    ds.add(dialect!(Func));
     ds.add(dialect!(Llvm));
     ds.add(mlirformat::dialects::aarch64::Aarch64::default());
     ds.add(mlirformat::dialects::x86::X86::<mlirformat::dialects::x86::Bits64>::default());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let exec = moremath::ThreadMulti::default();
+    let exec = functable::MultiThreadExecutor::default();
     let mut ssa = ds.parse(&ctx, ir, &exec).unwrap();
-    PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &exec).unwrap();
-    ds.print(&ctx, &ssa, false, &exec)
+    passes.run(PassCx::new(&ctx, &ds), &mut ssa, &exec)?;
+    Ok(ds.print(&ctx, &ssa, false, &exec))
 }
 
 fn count(out: &str, op: &str) -> usize {
@@ -280,4 +285,17 @@ fn wide_sum_used_only_by_check() {
             assert!(!out.contains("aarch64.adds_"), "{op} {ext}: {out}");
         }
     }
+}
+
+/// 加、减常量查溢出选成 `add` / `sub` 带立即数，能过调度；反例：调度表里没登记的 op 报错
+#[test]
+fn overflow_with_constant_is_scheduled() {
+    for (op, insn) in [("sadd", "x86.add_ri"), ("ssub", "x86.sub_ri")] {
+        let ir = intrinsic(op, true).replace("(%a, %b) :", "(%a, %c) :").replace("  %s = ", "  %c = llvm.mlir.constant(5 : i32) : i32\n  %s = ");
+        let out = pipeline(PassManager::new().add(LlvmToX86::new()).add(X86Sched::new()), &ir).unwrap();
+        assert_eq!(count(&out, insn), 1, "{op}: {out}");
+    }
+    let ir = "module {\n  func.func @f(%x: f64) -> f64 {\n  %r = llvm.intr.sqrt(%x) : (f64) -> f64\n  func.return %r : f64\n  }\n}\n";
+    let e = pipeline(PassManager::new().add(X86Sched::new()), ir).unwrap_err();
+    assert!(e.to_string().contains("没有登记"), "{e}");
 }

@@ -10,22 +10,29 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, ValueId};
 
-use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
+use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{Constraint, VerifyMsg, AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// EXTR
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.extr",
+    format = "$rn `,` $rm ` ` `[` `lsb` `=` $lsb `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
+    traits(NoMemoryEffect, LsbRange(lsb, rd))
+)]
+#[derive(PartialEq)]
 pub struct Extr {
     /// 高半部分 Rn（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 低半部分 Rm（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 取出的最低位位置
     pub lsb: u8,
@@ -35,9 +42,24 @@ const OP: &str = "aarch64.extr";
 const MASK: u32 = 0x7FA0_0000;
 const BITS: u32 = 0x1380_0000;
 
+/// `lsb` 小于位宽
+pub(super) struct LsbRange;
+
+impl LsbRange {
+    fn ok(lsb: u8, rd: Gpr) -> Result<(), &'static str> {
+        if u32::from(lsb) >= bits(rd.wide) { Err("lsb 超出位宽") } else { Ok(()) }
+    }
+}
+
+impl Constraint<(&u8, &Gpr)> for LsbRange {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (lsb, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
+        Self::ok(*lsb, *rd).map_err(|e| String::from(e).into())
+    }
+}
+
 impl Extr {
     fn check(&self) -> Result<(), &'static str> {
-        if u32::from(self.lsb) >= bits(self.rd.wide) { Err("lsb 超出位宽") } else { Ok(()) }
+        LsbRange::ok(self.lsb, self.rd)
     }
 
     /// 两个操作数的寄存器，按 Rd 的位宽读
@@ -45,61 +67,6 @@ impl Extr {
         let (rn, rm) = (gpr_read(ssa, self.rn, self.rd.wide, OP)?, gpr_read(ssa, self.rm, self.rd.wide, OP)?);
         self.check().map_err(|e| PrintError::new(format!("{OP}: {e}")))?;
         Ok((rn, rm))
-    }
-}
-
-impl<'a> Op<'a> for Extr {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "extr";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState::default().with_attrs(itn, vec![NamedAttr::int("lsb", self.lsb.into())])
-        .operand(self.rn)
-        .operand(self.rm)
-        .result_ty(itn.legacy_ty(&Type::from(self.rd)))
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        if &**op.name() != OP {
-            return Err(());
-        }
-        let &[rn, rm] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), false, itn)?;
-        let t = Self {
-            rn,
-            rm,
-            rd,
-            lsb: u8::try_from(op.int_attr(itn, "lsb").ok_or(())?).map_err(|_| ())?,
-        };
-        t.check().map_err(|_| ())?;
-        Ok(t)
-    }
-}
-
-impl<'a> IRParse<'a> for Extr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 2, &["lsb"])?;
-        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
-            return p.err("结果必须是 !aarch64.x / !aarch64.w");
-        };
-        let Ok(lsb) = u8::try_from(attrs[0]) else { return p.err("lsb 超出位宽") };
-        let t = Self {
-            rn: operands[0],
-            rm: operands[1],
-            rd,
-            lsb,
-        };
-        if let Err(e) = t.check() {
-            return p.err(e);
-        }
-        Ok(t)
-    }
-}
-
-impl IRPrint for Extr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[self.rn, self.rm], &[("lsb", self.lsb.into())], &[Type::from(self.rd)])
     }
 }
 
@@ -133,7 +100,7 @@ impl<'a> AsmParse<'a> for Extr {
         let n = p.read_reg(ssa, rn.unit(R31::Zr), rn.into());
         let mv = if m == "ror" { n } else { p.read_reg(ssa, rm.unit(R31::Zr), rm.into()) };
         p.def_reg(rd.def_unit(R31::Zr));
-        Ok(Self { rn: n, rm: mv, rd, lsb: lsb as u8 })
+        Ok(Self { rn: n, rm: mv, rd, lsb: lsb as u8, ..Self::default() })
     }
 }
 
@@ -206,7 +173,3 @@ mod tests {
         rejects_asm::<Extr>(&["extr w0, w1, w2, #32", "extr x0, x1, w2, #1", "ror x0, x1, x2", "ror x0, x1, #64"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Extr {}
-impl crate::MemAccess for Extr {}

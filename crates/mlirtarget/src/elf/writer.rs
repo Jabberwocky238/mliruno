@@ -14,10 +14,9 @@
 //! 节多到 16 位放不下时（gABI 的扩展编号，同 LLVM `ELFObjectWriter`）：节数、节名表下标存进 0 号节头，符号的节下标存进
 //! `.symtab_shndx`（在 `.symtab` 之后）。
 
+use functable::MultiThreadExecutor;
 use crate::Arch;
 use std::io::SeekFrom;
-
-use mlirformat::Exec;
 
 use super::{ElfArch, ElfReloc};
 use crate::object::{Binding, Object, RelocTarget, SectionKind, SymbolId, SymbolKind};
@@ -148,7 +147,7 @@ impl<A: ElfArch> ElfWriter<A> {
     }
 
     /// 把模块流式写成 ELF 目标文件：`exec` 并行编码各函数，编好一个就按顺序写进文件里的 `.text`（[`ElfObject`](crate::ElfObject) 用）
-    pub(crate) fn write_module(&self, builder: &ObjectBuilder, exec: &dyn Exec, input: Module<'_, '_>, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
+    pub(crate) fn write_module(&self, builder: &ObjectBuilder, exec: &MultiThreadExecutor, input: Module<'_, '_>, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         let layout = self.arch.layout();
         let eh = self.header_size();
         let start = eh.next_multiple_of(layout.code_align.max(1));
@@ -325,7 +324,7 @@ fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: 
         for (i, s) in obj.sections.iter().enumerate() {
             let (kind, flags) = match s.kind {
                 SectionKind::Text => (SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR),
-                SectionKind::Data => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE),
+                SectionKind::Data | SectionKind::RelRo => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE),
                 SectionKind::ReadOnly => (SHT_PROGBITS, SHF_ALLOC),
                 SectionKind::Bss => (SHT_NOBITS, SHF_ALLOC | SHF_WRITE),
                 SectionKind::Tdata => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS),

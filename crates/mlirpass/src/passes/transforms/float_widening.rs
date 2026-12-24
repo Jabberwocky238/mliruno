@@ -14,9 +14,10 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Extended, FloatKind, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::dialects::arith;
-use mlirformat::{At, Def, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Def, Mapping, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -104,7 +105,7 @@ impl Pass for MathExtendToSupportedTypes {
         "math-extend-to-supported-types"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.0.run(cx, ssa, op);
         Ok(())
     }
@@ -119,7 +120,7 @@ impl Pass for ArithEmulateUnsupportedFloats {
         "arith-emulate-unsupported-floats"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.0.run(cx, ssa, op);
         Ok(())
     }

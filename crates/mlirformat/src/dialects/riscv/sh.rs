@@ -4,59 +4,44 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::ldst::{Fields, Form};
 use super::symbol::Lo12;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// SH：存半字
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.sh",
+    format = "$data `,` $rs1 `` $offset (`(` $pair^ `)`)? attr-dict `:` type($data) `,` type($rs1) (`,` type($pair)^)? `->` `(` `)`",
+    traits(CustomMemAccess)
+)]
+#[derive(PartialEq)]
 pub struct Sh {
     /// 存的数据 rs2
+    #[dtype(reg = Gpr)]
     pub data: ValueId,
     /// 基址 rs1
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
+    /// `%pcrel_lo` 配对的 `auipc` 的结果（`offset` 为 [`Lo12::PcrelLo`] 时才有）
+    #[dtype(reg = Gpr, when = offset)]
+    pub pair: Option<ValueId>,
 }
 
 const FORM: Form = Form { op: "riscv.sh", mnemonic: "sh", funct3: 1, store: true, fp: false, rvc: &[] };
 
 impl From<Fields> for Sh {
     fn from(f: Fields) -> Self {
-        Self { data: f.data, rs1: f.rs1, offset: f.offset }
+        Self { data: f.data, rs1: f.rs1, offset: f.offset, pair: f.pair, ..Self::default() }
     }
 }
 
 impl Sh {
     fn fields(&self) -> Fields {
-        Fields { data: self.data, rs1: self.rs1, offset: self.offset.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Sh {
-    const NAME: &str = "sh";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Sh {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Sh {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { data: self.data, rs1: self.rs1, offset: self.offset.clone(), pair: self.pair, ..Fields::default() }
     }
 }
 
@@ -106,9 +91,6 @@ mod tests {
         rejects_asm::<Sh>(&["sh a0, -2049(a1)"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Sh {}
 impl crate::MemAccess for Sh {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

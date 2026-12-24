@@ -675,9 +675,11 @@ impl Gen<'_> {
                 }
             }
             Elem::Group { anchor, elems } => {
-                let ahead = self.ahead(elems)?;
+                let ahead = match self.typed_group(anchor, elems) {
+                    Some(present) => present,
+                    None => self.ahead(elems)?,
+                };
                 let then = self.parse_elems(elems, next)?;
-                let _ = anchor;
                 quote! {
                     if #ahead {
                         #then
@@ -868,12 +870,24 @@ impl Gen<'_> {
         }
         // 寄存器类型的结果：经 `Reg` 就地转换
         if f.reg {
-            let (id, ty, msg) = (&f.ident, &f.ty, format!("`${}` 的类型不是寄存器", f.name));
-            return Ok(quote! {
-                __op.#id = match <#ty as #root::Reg>::from_type(&p.ty()?) {
+            let (id, ty, msg) = (&f.ident, super::arity_of(&f.ty).1, format!("`${}` 的类型不是寄存器", f.name));
+            let one = quote! {
+                match <#ty as #root::Reg>::from_type(&p.ty()?) {
                     ::core::result::Result::Ok(r) => r,
                     ::core::result::Result::Err(()) => return p.err(#msg),
-                };
+                }
+            };
+            return Ok(match f.arity {
+                Arity::One => quote!(__op.#id = #one;),
+                Arity::Optional => quote!(__op.#id = ::core::option::Option::Some(#one);),
+                Arity::Variadic => quote! {
+                    loop {
+                        __op.#id.push(#one);
+                        if !p.eat(",") {
+                            break;
+                        }
+                    }
+                },
             });
         }
         let target = self.type_target(f)?;
@@ -1092,6 +1106,42 @@ impl Gen<'_> {
             .iter()
             .find(|(e, g)| !blank(e) && g.iter().all(|x| mine.contains(x)))
             .is_some_and(|(e, _)| matches!(e, Elem::Lit(l) if l == ":"))
+    }
+
+    /// 只写类型的可选组（`(`,` type($x)^)?`，`$x` 是前面已读过的可选 / 变长 operand）是否出现：看 `$x` 有没有值。
+    /// 看后面的文字分不清：几个这样的组相邻时都以 `,` 开头。别的组为 `None`
+    fn typed_group(&self, anchor: &str, elems: &[Elem]) -> Option<TokenStream> {
+        /// `$name`（`true`）与 `type($name)`（`false`）在 `elems`（展平）里出现的次序
+        fn seen(elems: &[Elem], name: &str, out: &mut Vec<bool>) {
+            for e in elems {
+                match e {
+                    Elem::Var(n) | Elem::QVar(n) if n == name => out.push(true),
+                    Elem::Operands(ns) if ns.iter().any(|n| n == name) => out.push(true),
+                    Elem::TypeOf(n, _) if n == name => out.push(false),
+                    Elem::Group { elems, .. } | Elem::OiList(elems) => seen(elems, name, out),
+                    Elem::Either { then, other, .. } => {
+                        seen(then, name, out);
+                        seen(other, name, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let order = |elems: &[Elem]| {
+            let mut v = Vec::new();
+            seen(elems, anchor, &mut v);
+            v
+        };
+        let f = self.field(anchor).ok().filter(|f| matches!(f.role, Role::Operand { .. }))?;
+        if order(elems) != [false] || order(&self.elems).first() != Some(&true) {
+            return None;
+        }
+        let id = &f.ident;
+        match f.arity {
+            Arity::One => None,
+            Arity::Optional => Some(quote!(__op.#id.is_some())),
+            Arity::Variadic => Some(quote!(!__op.#id.is_empty())),
+        }
     }
 
     /// 可选组是否出现：看组内第一个实际元素（跳过空白字面量）
@@ -1546,6 +1596,7 @@ impl Gen<'_> {
             (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value(self.#id).ty())]),
             (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value(*v).ty())).collect::<::std::vec::Vec<_>>()),
             (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![#root::Reg::to_type(self.#id)]),
+            (Role::Result { .. }, _) if f.reg => quote!(self.#id.iter().map(|&r| #root::Reg::to_type(r)).collect::<::std::vec::Vec<_>>()),
             (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.interners().legacy_type(self.#id))]),
             (Role::Result { .. }, _) => quote!(self.#id.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型

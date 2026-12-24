@@ -205,15 +205,16 @@ impl<M: X86Mode> Dialect for X86<M> {
     }
 }
 
-pub(crate) use sdm_parse::SdmTable;
+pub(crate) use sdm_parse::{SdmSrc, SdmTable};
 
 impl<M: X86Mode> X86<M> {
-    /// 给已注册的、SDM 形式编码的 op `T` 加上机器码读写，并解析它的编码串（[`sdm::SdmSource`]）：编码表存进本方言的
-    /// 注册表，随 [`Dialects`](crate::Dialects) 走，读写时由分派设到游标 / 打印器上（[`sdm::SdmSource`] 只在这里解析一次）。
+    /// 给已注册的、SDM 形式编码的 op `T` 加上机器码读写，并记下它的编码串（[`sdm::SdmSource`]）。第一次读写 `T` 时才解析
+    /// 成编码表（两千多个 op 全解析要几十毫秒，编一个小函数只用到几十个），存在 [`Dialects`](crate::Dialects) 里，由分派
+    /// 设到游标 / 打印器上。编码串写错时在那时报错退出。
     ///
     /// # Panics
     ///
-    /// `T` 尚未注册，或编码串写错时。
+    /// `T` 尚未注册时。
     fn register_sdm<T>(&mut self) -> &mut Self
     where
         T: for<'a> mlircontext::Op<'a> + for<'a> crate::MCParse<'a> + crate::MCPrint + sdm::SdmSource,
@@ -222,8 +223,7 @@ impl<M: X86Mode> X86<M> {
             return self;
         }
         self.register_mc::<T>();
-        let t = T::SDM_SRC.parse().unwrap_or_else(|e| panic!("{e}"));
-        self.ops.set_sdm(<T as mlircontext::Op<'_>>::NAME, t);
+        self.ops.set_sdm(<T as mlircontext::Op<'_>>::NAME, T::SDM_SRC);
         self
     }
 

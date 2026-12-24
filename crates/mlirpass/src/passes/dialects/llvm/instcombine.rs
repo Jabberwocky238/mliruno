@@ -20,10 +20,11 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, IntoStatic, OpId, Type, ValueId};
 use mlirformat::{ConstQuery, OverflowFlags};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::consts::IrBuild;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -57,7 +58,7 @@ impl Pass for InstCombine {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }
@@ -2445,8 +2446,8 @@ fn null_valid(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let mut cur = ssa.op(o).parent_block().and_then(|b| ssa.block(b).parent_op());
     for _ in 0..8 {
         let Some(f) = cur else { return true };
-        if let Some(func) = ssa.op(f).get::<llvm::LLVMFuncOp>() {
-            return func.passthrough.as_ref().is_some_and(|a| alloc::format!("{a:?}").contains("null_pointer_is_valid"));
+        if ssa.op(f).is::<llvm::LLVMFuncOp>() {
+            return llvm::LLVMFuncOp::passthrough_of(ssa, f).is_some_and(|a| alloc::format!("{a:?}").contains("null_pointer_is_valid"));
         }
         cur = ssa.op(f).parent_block().and_then(|b| ssa.block(b).parent_op());
     }
@@ -2484,10 +2485,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
                 return known_nonnull(rw, g.base, depth - 1, seen);
             }
             // 带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
-            if let Some(l) = x.get::<llvm::LoadOp>()
-                && !null_valid(ssa, o)
-                && l.dereferenceable.is_some()
-            {
+            if llvm::LoadOp::dereferenceable_of(ssa, o).is_some() && !null_valid(ssa, o) {
                 return true;
             }
             if let Some(sel) = x.get::<llvm::SelectOp>() {
@@ -2500,8 +2498,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
             let preds = blk.preds();
             if preds.is_empty() {
                 // 函数参数
-                let Some(f) = blk.parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>()) else { return false };
-                let Some(Attribute::Array(all)) = &f.arg_attrs else { return false };
+                let Some(Attribute::Array(all)) = blk.parent_op().and_then(|f| llvm::LLVMFuncOp::arg_attrs_of(ssa, f)) else { return false };
                 return matches!(all.get(i as usize), Some(Attribute::Dict(d)) if d.iter().any(|n| &*n.name == "llvm.nonnull"));
             }
             seen.push(p);

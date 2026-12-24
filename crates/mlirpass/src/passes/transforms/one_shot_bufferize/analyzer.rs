@@ -138,27 +138,14 @@ impl<'r, 'a> Analyzer<'r, 'a> {
             }
         }
         let mut out = seen.clone();
-        // 上游按反向迭代器的后序补上其余有张量语义的 op
-        for o in self.reverse_postorder_children(root) {
+        // 上游按反向迭代器的后序（块、op 都倒着走，正是先序整个翻过来）补上其余有张量语义的 op
+        let mut rest: Vec<OpId> = self.ssa.op(root).preorder().collect();
+        rest.reverse();
+        for o in rest {
             if !seen.contains(&o) && a.tensor_semantics(o) {
                 out.push(o);
             }
         }
-        out
-    }
-
-    /// 后序，但每个块里的 op、每个 region 里的块都倒着走（上游 `walk<PostOrder, ReverseIterator>`）
-    fn reverse_postorder_children(&self, op: OpId) -> Vec<OpId> {
-        let mut out = Vec::new();
-        for &r in self.ssa.op(op).regions().iter().rev() {
-            for &b in self.ssa.region(r).blocks().iter().rev() {
-                let ops: Vec<OpId> = self.ssa.block(b).ops().collect();
-                for &c in ops.iter().rev() {
-                    out.extend(self.reverse_postorder_children(c));
-                }
-            }
-        }
-        out.push(op);
         out
     }
 

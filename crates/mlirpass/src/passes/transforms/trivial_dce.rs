@@ -8,8 +8,9 @@
 //! 选项同上游：`recursive`（缺省开）关掉时只看 op 直接的 region，不进嵌套 region；`remove-blocks`（缺省开）关掉时不删
 //! 走不到的块。
 
+use functable::MultiThreadExecutor;
 use mlircontext::{IdSet, OpId};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::simplify_regions::erase_unreachable_blocks;
 use crate::alias::MemEffects;
@@ -51,7 +52,7 @@ impl Pass for TrivialDeadCodeElimination {
         "trivial-dce"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let regions = ssa.op(op).regions().to_vec();
         // 不递归时只看直接的 region：它们块里的 op 都不再往里走
         let direct = |ssa: &SsaCfg<'a>| -> Vec<OpId> {

@@ -13,10 +13,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::dialects::llvm::LlvmType;
-use mlirformat::{Exec, OverflowFlags, SsaCfg};
+use mlirformat::{OverflowFlags, SsaCfg};
 
 use super::positions;
 use super::memref_to_llvm::Layout;
@@ -108,7 +109,7 @@ impl Pass for VectorToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if let Some(pre) = &self.pre {
             pre.run(cx, ssa, op, exec)?;
         }

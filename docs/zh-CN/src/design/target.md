@@ -7,7 +7,7 @@ Mach-O、COFF、DWARF、EmitC、SPIR-V、PIE、动态链接还没有。
 两者任意组合；JIT 就是把目标文件写进 `Memory`，再从那里装载。
 
 ```rust
-pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError>; }
 pub trait TargetEmitter: Write + Seek {}
 ```
 
@@ -15,8 +15,8 @@ pub trait TargetEmitter: Write + Seek {}
 
 - 单条指令的编码完全由 op 自己的 `MCPrint` / `AsmPrint` 负责。`mlirtarget` 从不编码指令。
 - `mlirtarget` 负责指令之上的一切：节和段的布局、符号表、重定位、文件头和模块头。
-- 输出是**流式**的，并与执行器配合：每个函数一个任务；用 `Executor::execute_ordered` 在后面的函数还在编码时，
-  按顺序写出已完成的函数。输出端可以回头改写：先写占位的文件头，最后回头修正。
+- 输出是**流式**的，并与执行器配合：每个函数一个任务，分批编码，
+  一批编好按顺序写出，再编下一批。输出端可以回头改写：先写占位的文件头，最后回头修正。
 
 ## 目标文件
 
@@ -69,4 +69,9 @@ let f = jit.function("f");                                 // 借用引擎
 
 - `CodeCache` 持有可执行内存：分配、装入、失效、回收。它归调用方所有，没有全局状态。
 - 每个函数都经一个入口桩调用，换一个函数只要改一个槽。
-- 在 macOS arm64 上测过。还没有 x86 宿主，也没有分层编译。
+- 机器码不必来自 ELF 目标文件：用字节、符号和 `CodeReloc`（种类是 ELF 类型号）拼一个 `CodeBlock` 交给 `CodeCache::install`；
+  一批一起装用 `install_module`，查符号、填重定位是并行的。
+- 猜错后退出编译出的代码：守卫跳到冷块，冷块把活着的值写进调用方给的缓冲区，再返回出口编号。都是普通的 op，不需要栈映射。
+  `CodeCache::add_exit` 记下各值的位置和类型；怎么重建帧由你定。
+- 代码可以依赖你自己编号的前提（`DependsOn::Premise`）：`invalidate` 之后，新的调用不再进依赖它的代码；已经在执行的照常跑完。
+- 在 macOS arm64 与 Linux x86-64 上测过。还没有分层编译。

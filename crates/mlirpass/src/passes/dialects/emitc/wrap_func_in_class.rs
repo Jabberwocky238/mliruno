@@ -8,9 +8,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FunctionType, OpId, Str, Type, ValueId};
 use mlirformat::dialects::emitc;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 use crate::{Pass, PassCx, PassError};
@@ -46,7 +47,7 @@ impl Pass for WrapFuncInClass {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
         let Some(&body) = ssa.region(r).blocks().first() else { return Ok(()) };
         let tops: Vec<OpId> = ssa.block(body).ops().collect();

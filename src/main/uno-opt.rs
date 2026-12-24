@@ -14,7 +14,9 @@
 // 一个架构方言都没开时没有目标机器可选
 #![cfg_attr(not(any(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code))]
 
-use functable::FnTable;
+use core::num::NonZeroUsize;
+
+use functable::{FnTable, MultiThreadExecutor};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -31,19 +33,19 @@ use mliruno::format::dialects::riscv::{FloatAbi as RiscvFloatAbi, Rv32, Rv64};
 use mliruno::pass::{P32, P64};
 use mliruno::context::{Context, Op, OpId};
 use mliruno::format::dialects::builtin;
-use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
-use mliruno::moremath::{ThreadMulti, ThreadSingle};
+use mliruno::format::{dialect, At, Dialects, PrintFlags, SsaCfg};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, SwitchToTable, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, BufferHoisting, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, LinalgToStandard, ReifyResultShapes, SparseAssembler, SparseBufferRewrite, GenerateRuntimeVerification, BufferDeallocationPipeline, OwnershipBasedBufferDeallocation, ElideReinterpretCast, ArithEmulateWideInt, IntRangeNarrowing, IntRangeOptimizations, UnsignedWhenEquivalent, LegalizeForExport, UseDefaultVisibility, TensorToLinalg, MathToEmitC, ComplexToLibm, BufferizationToMemRef, FoldTensorSubsetOps, FlattenMemRefs, NormalizeMemRefs, ArithToApFloat, MathToApFloat,
 };
+use mliruno::pass::{DeadSlotElim, PostRaForward, PreRegAlloc, RegAllocOnly};
 #[cfg(feature = "dialect-x86")]
 use mliruno::pass::{LlvmToX86, X86ExtElim, X86RegAlloc, X86Sched};
 #[cfg(feature = "dialect-aarch64")]
-use mliruno::pass::{Aarch64ExtElim, Aarch64Peephole, Aarch64PostRa, Aarch64RegAlloc, Aarch64Sched, LlvmToAarch64};
+use mliruno::pass::{Aarch64ExtElim, Aarch64Peephole, Aarch64PostRa, Aarch64PostRaPeephole, Aarch64RegAlloc, Aarch64Sched, LlvmToAarch64};
 #[cfg(feature = "dialect-riscv")]
-use mliruno::pass::{ArithToRiscv, LlvmToRiscv, RiscvRegAlloc, RiscvSched};
+use mliruno::pass::{ArithToRiscv, LlvmToRiscv, RiscvConstPool, RiscvRegAlloc, RiscvSched};
 #[cfg(any(feature = "dialect-x86", feature = "dialect-aarch64"))]
 use mliruno::pass::LoopVectorize;
 
@@ -134,6 +136,14 @@ const PASSES: &[(&str, &str)] = &[
     ("x86-sched", "x86 指令调度（寄存器分配前、块内自底向上表调度；延迟照 LLVM x86-64 generic = SandyBridge、读内存 5 拍）"),
     #[cfg(feature = "dialect-riscv")]
     ("riscv-sched", "riscv 指令调度（寄存器分配前、块内表调度；延迟照 LLVM generic-rv64 = SpacemitX60）"),
+    ("pre-regalloc", "寄存器分配之前的机器层优化（归纳变量、块参数、常量与地址重算、拷贝次序）；选项 target=aarch64|x86|riscv，其余同那个目标的分配器"),
+    ("regalloc-only", "只分配、建栈帧（各目标的 *-regalloc 还包括它前后的优化）；选项同 pre-regalloc"),
+    ("dead-slot-elim", "分配后删掉死的写栈槽；选项同 pre-regalloc"),
+    ("post-ra-forward", "分配后的复制传播与栈槽读写转发；选项同 pre-regalloc"),
+    #[cfg(feature = "dialect-aarch64")]
+    ("aarch64-post-ra-peephole", "aarch64-post-ra 的最后一步：配对读写、变址、拷贝换成 mov"),
+    #[cfg(feature = "dialect-riscv")]
+    ("riscv-const-pool", "模块级常量池（分配前优化之前跑）；选项 march、xlen、abi、bases=gp,tp"),
     #[cfg(feature = "dialect-riscv")]
     ("riscv-regalloc", "riscv 寄存器分配（unoalloc）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）、fast（Fastalloc，O0 用）"),
     #[cfg(feature = "dialect-aarch64")]
@@ -613,54 +623,33 @@ fn registry<'n>() -> FnTable<&'n str, Ctor> {
     t.insert("aarch64-post-ra", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(Aarch64PostRa::new()) as Box<dyn Pass>)
     });
+    #[cfg(feature = "dialect-aarch64")]
+    t.insert("aarch64-post-ra-peephole", |name, kv| no_opts(name, &kv).map(|()| Box::new(Aarch64PostRaPeephole::new()) as Box<dyn Pass>));
     #[cfg(feature = "dialect-riscv")]
     t.insert("riscv-sched", |name, kv| {
         no_opts(name, &kv).map(|()| Box::new(RiscvSched::new()) as Box<dyn Pass>)
     });
     #[cfg(feature = "dialect-riscv")]
-    t.insert("riscv-regalloc", |name, kv| {
-        // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
-        let (mut pool, mut fpr_spill, mut fast) = (Vec::new(), false, false);
-        let mut rest = Vec::new();
-        for &(k, v) in &kv {
-            match k {
-                "const-pool" => {
-                    for r in v.split(',') {
-                        pool.push(match r {
-                            "gp" => 3,
-                            "tp" => 4,
-                            _ => return Err(format!("{name} 的 const-pool 只能用 gp、tp：{r}")),
-                        });
-                    }
-                }
-                "fpr-spill" => fpr_spill = flag(v).ok_or_else(|| format!("{name} 的 fpr-spill 要 true / false"))?,
-                "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
-                _ => rest.push((k, v)),
-            }
-        }
-        riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvRegAlloc::<Rv32>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> } else { Box::new(RiscvRegAlloc::<Rv64>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> })
-    });
+    t.insert("riscv-regalloc", |name, kv| riscv_alloc(name, &kv, AllocPass::Alloc));
     #[cfg(feature = "dialect-aarch64")]
-    t.insert("aarch64-regalloc", |name, kv| {
-        let mut fast = false;
-        for &(k, v) in &kv {
-            match k {
-                "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
-                _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
-            }
-        }
-        Ok(Box::new(Aarch64RegAlloc::new().fast(fast)) as Box<dyn Pass>)
-    });
+    t.insert("aarch64-regalloc", |name, kv| fast_only(name, &kv).map(|fast| AllocPass::Alloc.of(|| Aarch64RegAlloc::new().fast(fast))));
     #[cfg(feature = "dialect-x86")]
-    t.insert("x86-regalloc", |name, kv| {
-        let mut fast = false;
+    t.insert("x86-regalloc", |name, kv| fast_only(name, &kv).map(|fast| AllocPass::Alloc.of(|| X86RegAlloc::new().fast(fast))));
+    t.insert("pre-regalloc", |name, kv| around_alloc(name, &kv, AllocPass::Pre));
+    t.insert("regalloc-only", |name, kv| around_alloc(name, &kv, AllocPass::Only));
+    t.insert("dead-slot-elim", |name, kv| around_alloc(name, &kv, AllocPass::DeadSlots));
+    t.insert("post-ra-forward", |name, kv| around_alloc(name, &kv, AllocPass::Forward));
+    #[cfg(feature = "dialect-riscv")]
+    t.insert("riscv-const-pool", |name, kv| {
+        let (mut bases, mut rest) = (Vec::new(), Vec::new());
         for &(k, v) in &kv {
-            match k {
-                "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
-                _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
+            if k != "bases" {
+                rest.push((k, v));
+                continue;
             }
+            bases = pool_bases(name, k, v)?;
         }
-        Ok(Box::new(X86RegAlloc::new().fast(fast)) as Box<dyn Pass>)
+        riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvConstPool::<Rv32>::new(&bases)) as Box<dyn Pass> } else { Box::new(RiscvConstPool::<Rv64>::new(&bases)) as Box<dyn Pass> })
     });
     t.insert("convert-arith-to-amdgpu", |name, kv| {
         let (mut sat, mut rtz) = (false, false);
@@ -1851,7 +1840,7 @@ impl Pass for Boxed {
         self.0.needs_symbol_table()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut mliruno::format::SsaCfg<'a>, op: mliruno::context::OpId, exec: &dyn Exec) -> Result<(), mliruno::pass::PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut mliruno::format::SsaCfg<'a>, op: mliruno::context::OpId, exec: &MultiThreadExecutor) -> Result<(), mliruno::pass::PassError> {
         self.0.run(cx, ssa, op, exec)
     }
 }
@@ -2001,7 +1990,7 @@ impl From<String> for Failure {
 }
 
 /// 处理一段输入，返回打印结果
-fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src: &str) -> Result<Vec<u8>, Failure> {
+fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, src: &str) -> Result<Vec<u8>, Failure> {
     let t = std::time::Instant::now();
     let report = |what: &str, t: std::time::Instant| {
         if o.timing {
@@ -2101,7 +2090,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
 }
 
 /// 管线跑完的 IR 写成机器码：顶层的 `builtin.module` 先拆平，再经 `ElfObject`（`.o`）或 `AsmText`（`.s`）写进内存
-fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
+fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
     flatten_modules(ssa);
     let module = Module::new(dialects, ctx, ssa, ssa.top());
     let mut out = Memory::new();
@@ -2167,13 +2156,7 @@ fn run(o: &Options) -> Result<(), String> {
     build_pipeline(o)?;
 
     // 入口选择执行器（SPEC 第 3 节）
-    let multi;
-    let exec: &dyn Exec = if o.single_thread {
-        &ThreadSingle
-    } else {
-        multi = ThreadMulti::default();
-        &multi
-    };
+    let exec = &if o.single_thread { MultiThreadExecutor::from(NonZeroUsize::MIN) } else { MultiThreadExecutor::default() };
 
     let mut out: Vec<u8> = Vec::new();
     let mut failed = Vec::new();
@@ -2340,4 +2323,88 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Ub));
     d.add(dialect!(Vector));
     d
+}
+
+/// 由分配器的配置构造的 pass：分配器自己，或它前后的通用 pass
+#[derive(Clone, Copy)]
+enum AllocPass {
+    Alloc,
+    Pre,
+    Only,
+    DeadSlots,
+    Forward,
+}
+
+impl AllocPass {
+    fn of<A: Pass + 'static>(self, alloc: impl Fn() -> A) -> Box<dyn Pass>
+    where
+        PreRegAlloc: From<A>,
+        RegAllocOnly: From<A>,
+        DeadSlotElim: From<A>,
+        PostRaForward: From<A>,
+    {
+        match self {
+            Self::Alloc => Box::new(alloc()),
+            Self::Pre => Box::new(PreRegAlloc::from(alloc())),
+            Self::Only => Box::new(RegAllocOnly::from(alloc())),
+            Self::DeadSlots => Box::new(DeadSlotElim::from(alloc())),
+            Self::Forward => Box::new(PostRaForward::from(alloc())),
+        }
+    }
+}
+
+/// 分配前后的通用 pass：target= 选目标，其余选项给那个目标的分配器
+fn around_alloc(name: &str, kv: &[(&str, &str)], pass: AllocPass) -> Result<Box<dyn Pass>, String> {
+    let rest: Vec<_> = kv.iter().copied().filter(|x| x.0 != "target").collect();
+    match kv.iter().find(|x| x.0 == "target").map(|x| x.1) {
+        #[cfg(feature = "dialect-aarch64")]
+        Some("aarch64") => fast_only(name, &rest).map(|fast| pass.of(|| Aarch64RegAlloc::new().fast(fast))),
+        #[cfg(feature = "dialect-x86")]
+        Some("x86") => fast_only(name, &rest).map(|fast| pass.of(|| X86RegAlloc::new().fast(fast))),
+        #[cfg(feature = "dialect-riscv")]
+        Some("riscv") => riscv_alloc(name, &rest, pass),
+        _ => Err(format!("{name} 要选项 target=aarch64|x86|riscv（编进来的目标）")),
+    }
+}
+
+/// 只认 fast（Fastalloc，O0 用）
+fn fast_only(name: &str, kv: &[(&str, &str)]) -> Result<bool, String> {
+    kv.iter().try_fold(false, |_, &(k, v)| match k {
+        "fast" => flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false")),
+        _ => Err(format!("{name} 不认识选项 {k}（可用：fast）")),
+    })
+}
+
+/// 常量池的基址寄存器，如 `gp,tp`
+#[cfg(feature = "dialect-riscv")]
+fn pool_bases(name: &str, k: &str, v: &str) -> Result<Vec<u8>, String> {
+    v.split(',')
+        .map(|r| match r {
+            "gp" => Ok(3),
+            "tp" => Ok(4),
+            _ => Err(format!("{name} 的 {k} 只能用 gp、tp：{r}")),
+        })
+        .collect()
+}
+
+/// riscv 分配器的选项：const-pool（只有完整的那一趟认，拆开的用 riscv-const-pool）、fast、fpr-spill（整数溢出进浮点寄存器），其余同选指令
+#[cfg(feature = "dialect-riscv")]
+fn riscv_alloc(name: &str, kv: &[(&str, &str)], pass: AllocPass) -> Result<Box<dyn Pass>, String> {
+    let (mut fast, mut spill, mut pool, mut rest) = (false, false, Vec::new(), Vec::new());
+    for &(k, v) in kv {
+        let to = match k {
+            "fast" => &mut fast,
+            "fpr-spill" => &mut spill,
+            "const-pool" if matches!(pass, AllocPass::Alloc) => {
+                pool = pool_bases(name, k, v)?;
+                continue;
+            }
+            _ => {
+                rest.push((k, v));
+                continue;
+            }
+        };
+        *to = flag(v).ok_or_else(|| format!("{name} 的 {k} 要 true / false"))?;
+    }
+    riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { pass.of(|| RiscvRegAlloc::<Rv32>::new().const_pool(&pool).fpr_spill(spill).fast(fast)) } else { pass.of(|| RiscvRegAlloc::<Rv64>::new().const_pool(&pool).fpr_spill(spill).fast(fast)) })
 }

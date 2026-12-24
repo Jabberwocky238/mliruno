@@ -26,19 +26,9 @@ assert_eq!(transquant!(1.0f64 + 1e-9, f64 to bf16 with TowardZero to u16), 0x3f8
 `Candidates::cheapest_or(rule)` 从做同一件事的几种办法里挑最便宜的，任何一个无法估价时退回调用者给的 `rule`。
 量的含义由实现者决定。
 
-## 执行任务
+## 执行任务与函数指针表
 
-一个 `Execute` 是一个任务（任何 `FnOnce() -> T + Send` 都是）；`Executor` 运行一组任务，按任务顺序返回输出。
-两种执行器实现同样的 trait：
-
-| 执行器 | feature | 如何运行 |
-| --- | --- | --- |
-| `ThreadSingle` | `alloc`（`no_std`） | 在调用线程上按顺序 |
-| `ThreadMulti` | `std` | 无锁，在启动一次的系统线程池上（`default()`：每个 CPU 一个；`from(n)` 指定 `n: NonZeroUsize`）；每个工作线程取下一个未取的任务；一次调用等待整个线程池，因此任务可以借用调用者的数据 |
-
-## 函数指针表
-
-已挪到 [`functable`](https://crates.io/crates/functable)（`FnSet` / `FnSetOf` / `FnTable`，另有 `#[derive(FnSet)]`、`switch!`、跳转表）；本 crate 的执行器接口本来就依赖它。
+都在 [`functable`](https://crates.io/crates/functable)：`Executable` / `Executor`，执行器 `SingleThreadExecutor` 与 `MultiThreadExecutor`（要开它的 `std`；原来的 `moremath::ThreadSingle` / `ThreadMulti`）；以及 `FnSet` / `FnSetOf` / `FnTable`、`switch!`、跳转表。
 
 ## 位与小语法
 

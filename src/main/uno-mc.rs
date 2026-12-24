@@ -22,7 +22,7 @@ use clap::{ArgAction, Parser};
 use mliruno::context::Context;
 use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::{Dialects, SsaCfg, Target};
-use mliruno::moremath::ThreadMulti;
+use functable::MultiThreadExecutor;
 use mliruno::target::{ElfObject, Memory, Module, ObjectBuilder, Target as _};
 
 mod machine;
@@ -176,7 +176,7 @@ fn run(cli: &Cli) -> Result<bool, String> {
         if cli.disassemble {
             return Err("-filetype=obj 不能与 --disassemble 同用".to_string());
         }
-        let exec = ThreadMulti::default();
+        let exec = MultiThreadExecutor::default();
         let ssa = arch.machine.read_asm(&arch.dialects, &ctx, &exec, &src).map_err(|e| format!("{name}:{e}"))?;
         let mut obj = Memory::new();
         ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module::new(&arch.dialects, &ctx, &ssa, ssa.top()))

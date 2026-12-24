@@ -8,9 +8,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Signedness, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, emitc};
-use mlirformat::{At, Exec, OverflowFlags, SsaCfg};
+use mlirformat::{At, OverflowFlags, SsaCfg};
 
 use super::emitc_lower::{EmitcTypes, adapt, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
 use super::{Cast, Lowering};
@@ -45,7 +46,7 @@ impl Pass for ArithToEmitC {
         "convert-arith-to-emitc"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

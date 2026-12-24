@@ -21,10 +21,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, ShapedType, Str, Ty, Type, ValueId};
 use mlirformat::dialects::memref::ExtractStridedMetadataOp;
 use mlirformat::dialects::{arith, builtin, index, memref, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Build;
 use crate::{Pass, PassCx, PassError};
@@ -58,7 +59,7 @@ impl Pass for XegpuToXevm {
         "convert-xegpu-to-xevm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| {
             let n = ssa.op(o).name();
             n.starts_with("xegpu.") || n == "arith.extf" || n == "arith.truncf"

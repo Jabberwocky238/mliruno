@@ -4,20 +4,26 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable, Round};
 use super::fpint::{Fields, Form};
-use super::reg::FpSize;
-use super::common::Round;
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::{FpSize, Gpr};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FCVT[NPMZA][SU]：浮点转整数
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fcvt_int",
+    format = "$rn (`signed` $signed^)? ` ` `[` `round` `=` $round `,` `from` `=` $from `]` attr-dict `:` type($rn) `->` type($rd)",
+    traits(NoMemoryEffect, Fits())
+)]
+#[derive(PartialEq)]
 pub struct FcvtInt {
     /// 源 Rn（浮点寄存器）
+    #[dtype(reg = Fpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 源的宽度（h / s / d）
     pub from: FpSize,
@@ -31,7 +37,7 @@ const FORM: Form = Form { op: "aarch64.fcvt_int", fmov: false };
 
 impl From<Fields> for FcvtInt {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, from: f.from, round: f.round, signed: f.signed }
+        Self { rn: f.rn, rd: f.rd, from: f.from, round: f.round, signed: f.signed, ..Self::default() }
     }
 }
 
@@ -41,29 +47,12 @@ impl FcvtInt {
     }
 }
 
-impl<'a> Op<'a> for FcvtInt {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "fcvt_int";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<FcvtInt>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FcvtInt {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FcvtInt {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for FcvtInt {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -134,7 +123,3 @@ mod tests {
         rejects_asm::<FcvtInt>(&["fcvtxs x0, d1", "fcvtzz x0, d1", "fcvtzs x0, q1", "fcvtzs sp, d1", "fcvtz x0, d1"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for FcvtInt {}
-impl crate::MemAccess for FcvtInt {}

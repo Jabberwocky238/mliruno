@@ -9,9 +9,10 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, Const, FunctionType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, func, tensor};
-use mlirformat::{At, Exec, SsaCfg, SymbolVisibility};
+use mlirformat::{At, SsaCfg, SymbolVisibility};
 
 use crate::behaviors::Folded;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -36,7 +37,7 @@ impl Pass for ScalarizeSingleElementTensorReturn {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut a = Analysis::new(ssa, op);
         let funcs = a.funcs.clone();
         for &f in &funcs {

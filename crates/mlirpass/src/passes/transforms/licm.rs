@@ -13,8 +13,9 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -70,32 +71,16 @@ impl Pass for LoopInvariantCodeMotion {
         "loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let mut loops = Vec::new();
-        self.post_order_loops(ssa, op, &mut loops);
+        // 后序：内层先于外层
+        let loops: Vec<OpId> = ssa.op(op).postorder().into_iter().filter(|&o| !self.loop_regions(ssa, o).is_empty()).collect();
         for l in loops {
             if ssa.op(l).exists() {
                 self.hoist(ctx, cx.dialects(), ssa, l);
             }
         }
         Ok(())
-    }
-}
-
-impl LoopInvariantCodeMotion {
-    /// `op` 之下（含自身）的循环，后序：内层先于外层
-    fn post_order_loops(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) {
-        for &r in ssa.op(op).regions() {
-            for &b in ssa.region(r).blocks() {
-                for c in ssa.block(b).ops() {
-                    self.post_order_loops(ssa, c, out);
-                }
-            }
-        }
-        if !self.loop_regions(ssa, op).is_empty() {
-            out.push(op);
-        }
     }
 }
 

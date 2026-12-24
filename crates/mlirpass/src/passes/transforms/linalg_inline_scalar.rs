@@ -8,9 +8,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OperationState, OpId, TensorType, Ty, Type};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
@@ -38,7 +39,7 @@ impl Pass for LinalgInlineScalarOperands {
         "linalg-inline-scalar-operands"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Generic>()).collect();
         for op in work {
             inline_scalars(cx, ssa, op);

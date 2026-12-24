@@ -76,7 +76,7 @@ fn splat_bits(lane: u32, v: u128) -> u128 {
 /// 通用寄存器 `x` 的低 64 位（`wide`）或低 32 位放进向量寄存器的第 0 道，其余清零
 fn to_vec(e: &mut Emit<'_, '_, '_>, x: ValueId, wide: bool) -> ValueId {
     let size = if wide { FpSize::D } else { FpSize::S };
-    e.v(&aarch64::FmovToFp { rn: x, rd: Fpr { size, num: None }, wide })
+    e.v(&aarch64::FmovToFp { rn: x, rd: Fpr { size, num: None }, wide, ..Default::default() })
 }
 
 /// `zip1`：两个源低半的各道交错
@@ -166,12 +166,21 @@ fn is_dup(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
 
 /// `v`（已转换）是各道相同的常量 `k` 铺满的（`dup v.T, w` 的源是常量：还没转的 llvm 常量，或 `movz`）
 fn dup_const(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u64> {
+    // 常量铺满的按位与（Rust 的向量移位先把移位量与上道宽 - 1）：各个源的值与起来
+    let (mut todo, mut k) = (alloc::vec![v], u64::MAX);
+    while let Some(v) = todo.pop() {
+        match e.rw.ssa().value(v).defining::<aarch64::AndV>() {
+            Some(a) => todo.extend([a.rm, a.rn]),
+            None => k &= dup_one(e, v)?,
+        }
+    }
+    Some(k)
+}
+
+/// [`dup_const`] 的一个源，不是按位与
+fn dup_one(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u64> {
     let ssa = e.rw.ssa();
     let val = ssa.value(v);
-    // 两个常量铺满的按位与（Rust 的向量移位先把移位量与上道宽 - 1）
-    if let Some(a) = val.defining::<aarch64::AndV>() {
-        return Some(dup_const(e, a.rn)? & dup_const(e, a.rm)?);
-    }
     // `movi`（splat 里一条装出的小常量）：各道的值
     if let Some(m) = val.defining::<aarch64::MoviB>() {
         return Some(u64::from(m.imm.0));
@@ -259,9 +268,9 @@ fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: b
         return t;
     }
     let x = if lane == 64 {
-        e.v(&aarch64::FmovToGp { rn: t, rd: XV, from: FpSize::D })
+        e.v(&aarch64::FmovToGp { rn: t, rd: XV, from: FpSize::D, ..Default::default() })
     } else {
-        let w = e.v(&aarch64::FmovToGp { rn: t, rd: WV, from: FpSize::S });
+        let w = e.v(&aarch64::FmovToGp { rn: t, rd: WV, from: FpSize::S, ..Default::default() });
         w
     };
     if mask { e.and_imm(x, 1) } else { x }
@@ -1083,9 +1092,9 @@ impl<'a> Rule<'a> for VBitcastShort {
         let v = if in_d(ty) && in_d(&res) {
             a
         } else if short(ty) && i64_(&res) {
-            e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D })
+            e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D, ..Default::default() })
         } else if i64_(ty) && short(&res) {
-            e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true })
+            e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true, ..Default::default() })
         } else {
             return false;
         };
@@ -1112,7 +1121,7 @@ impl<'a> Rule<'a> for VBitcastWide {
             let Some(p) = e.parts(r.arg) else { return false };
             let [lo, hi] = p[..] else { return false };
             // `fmov d, x` 把低 64 位放进去、高位清零，再插高 64 位
-            let a = e.v(&aarch64::FmovToFp { rn: lo, rd: Fpr { size: FpSize::D, num: None }, wide: true });
+            let a = e.v(&aarch64::FmovToFp { rn: lo, rd: Fpr { size: FpSize::D, num: None }, wide: true, ..Default::default() });
             let b = insert(&mut e, a, hi, 64, false, false, 1);
             Cast::replace(e.rw, op, &[b]);
             return true;

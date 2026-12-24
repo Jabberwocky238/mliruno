@@ -4,16 +4,22 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::cform::{Fields, Form};
 use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// C.JR：间接跳转，`jalr x0, 0(rs1)`
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.c_jr",
+    format = "$rs1 attr-dict `:` type($rs1) `->` `(` `)`",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct CJr {
     /// 跳转地址所在的寄存器
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
 }
 
@@ -21,40 +27,13 @@ const FORM: Form = Form { op: "riscv.c_jr", rvc: Rvc::Jr };
 
 impl From<Fields> for CJr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default() }
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), ..Self::default() }
     }
 }
 
 impl CJr {
     fn fields(&self) -> Fields {
         Fields { srcs: alloc::vec![self.rs1], rd: None, imm: 0 }
-    }
-}
-
-impl<'a> Op<'a> for CJr {
-    const NAME: &str = "c_jr";
-    const DIALECT: &str = "riscv";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CJr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CJr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -97,7 +76,3 @@ mod tests {
         check_c::<CJr>(&[("c.jr a1", &[0x82, 0x85])]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for CJr {}
-impl crate::MemAccess for CJr {}

@@ -5,9 +5,10 @@
 //! - 布尔值、`i32` 下标的 `gather` / `scatter` 先转 `i8` 再转回；
 //! - `matmul_t` 换成 `transpose` 后的 `matmul`，`b` 的批维为 1 而 `a` 不为 1 时再 `tile` 广播。
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Dim, FloatKind, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::tosa;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::behaviors::{tosa_const_shape, tosa_storage};
 use crate::passes::Canonicalize;
@@ -38,7 +39,7 @@ impl Pass for TosaDowngrade1p1To1p0 {
         "tosa-downgrade-1-1-to-1-0"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

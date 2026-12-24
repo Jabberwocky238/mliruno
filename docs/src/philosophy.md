@@ -10,16 +10,16 @@ forces in the code.
 Compilers are usually written sequentially and parallelised later, one hot spot at a time. mliruno
 inverts that: the unit of work is designed to be split from the start.
 
-- Every parse, translation and pass **receives an executor** (`moremath::Executor`, or `&dyn Exec`
-  inside passes). The library never chooses one; only an entry point (a tool's `main`) picks
-  `ThreadSingle` or `ThreadMulti`. There are no parallel `_in` variants of functions — the executor
+- Every parse, translation and pass **receives an executor** (`&functable::MultiThreadExecutor`).
+  The library never makes one; only an entry point (a tool's `main`) does, and decides how many
+  threads it has. There are no parallel `_in` variants of functions — the executor
   is part of the one and only signature.
 - The IR container can be **split and rejoined**: `SsaCfg::fork` / `absorb` and `lend` / `unlend`
   let different threads build or modify disjoint parts of the IR, and ids survive the round trip.
 - **No locks.** `Mutex`, `RwLock` and friends are forbidden. Shared state uses atomics, and sparingly: the id-range
   counter of forked `SsaCfg`s, the table that interns types, and handing out work in the rustc backend.
-- Output is **streamed in order**: `Executor::execute_ordered` hands results back in task order
-  while later tasks are still running, so an ELF file can be written function by function.
+- Output is **streamed in order**: functions are encoded in parallel, a batch at a time, and each
+  batch is written before the next one starts, so an ELF file never has to be in memory as a whole.
 
 ## 2. IR is assembly
 

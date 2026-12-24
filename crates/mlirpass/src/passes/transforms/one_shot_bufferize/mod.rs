@@ -19,9 +19,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FunctionType, MemRefType, NamedAttr, OpId, ShapedType, Str, Type, ValueId};
 use mlirformat::dialects::{bufferization, func, memref};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::behaviors::Change;
 use crate::behaviors::ArgAttrs;
@@ -62,7 +63,7 @@ impl Pass for OneShotBufferize {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
         if self.options.copy_before_write && self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'copy-before-write' cannot be used with 'test-analysis-only'")));
@@ -166,7 +167,7 @@ impl<'p, 'c> Run<'p, 'c> {
         (out, inserted)
     }
 
-    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), Failure> {
+    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), Failure> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
@@ -430,7 +431,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、
     /// `__bbarg_alias_set_attr__ = [[[..], ..], ..]`（每个 region 每个块一组）（上游 `annotateOpsWithAliasSets`）
-    fn annotate_aliases(&self, ssa: &mut SsaCfg<'_>, root: OpId, state: &OneShotState, exec: &dyn Exec) {
+    fn annotate_aliases(&self, ssa: &mut SsaCfg<'_>, root: OpId, state: &OneShotState, exec: &MultiThreadExecutor) {
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut wanted: Vec<ValueId> = Vec::new();
         for &o in &ops {

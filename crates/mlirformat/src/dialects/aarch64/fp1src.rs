@@ -17,11 +17,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, Round, asm_fpr, fname, fphys, fpr_read, fpr_result, ir_parse, ir_print};
+use super::common::{Round, asm_fpr, fname, fphys, fpr_read};
 use super::reg::{FpSize, Fpr};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg, Cases};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -77,38 +77,6 @@ impl Form {
         if self.frint { format!("frint{}", f.round.letter()) } else { String::from(self.mnemonic) }
     }
 
-    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
-        if self.convert {
-            alloc::vec![("from", f.from.bits().into())]
-        } else if self.frint {
-            alloc::vec![("round", f.round.index())]
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn attr_names(&self) -> &'static [&'static str] {
-        if self.convert {
-            &["from"]
-        } else if self.frint {
-            &["round"]
-        } else {
-            &[]
-        }
-    }
-
-    /// 由属性值（按 [`Self::attrs`] 的次序）取回（源宽度，舍入方式）
-    fn parse_attrs(&self, rd: Fpr, attrs: &[i128]) -> Result<(FpSize, Round), &'static str> {
-        if self.convert {
-            let s = u32::try_from(attrs[0]).ok().and_then(FpSize::from_bits).ok_or("from 只能是 16 / 32 / 64")?;
-            Ok((s, Round::default()))
-        } else if self.frint {
-            Ok((rd.size, Round::from_index(attrs[0]).ok_or("round 超出范围")?))
-        } else {
-            Ok((rd.size, Round::default()))
-        }
-    }
-
     /// 源的实际宽度：只有 `fcvt` 取 `from`，其余与结果同宽
     fn src(&self, f: &Fields) -> FpSize {
         if self.convert { f.from } else { f.rd.size }
@@ -124,36 +92,9 @@ impl Form {
         Ok((src, dst))
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut st = OperationState::default().operand(f.rn).result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        st = st.with_attrs(itn, self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)));
-        st
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn] = op.operands() else { return Err(()) };
-        let rd = fpr_result(op.result_types(), itn)?;
-        let attrs = self.attr_names().iter().map(|n| op.int_attr(itn, n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
-        let (from, round) = self.parse_attrs(rd, &attrs).map_err(|_| ())?;
-        let f = Fields { rn, rd, from, round };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, self.attr_names())?;
-        let Ok(rd) = fpr_result(&results, ssa.interners()) else { return p.err("结果必须是 !aarch64.h / s / d") };
-        let (from, round) = self.parse_attrs(rd, &attrs).or_else(|e| p.err(e))?;
-        let f = Fields { rn: operands[0], rd, from, round };
-        self.check(&f).or_else(|e| p.err(e))?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn], &self.attrs(f), &[Type::from(f.rd)])
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -193,7 +134,7 @@ impl Form {
         let from = FpSize::from_ftype(word >> 22);
         let to = if self.convert { FpSize::from_ftype(word >> 15) } else { from };
         let round = if self.frint {
-            FRINT.iter().position(|&o| o == word >> 15 & 0x3F).and_then(|i| Round::from_index(i as i128))
+            FRINT.iter().position(|&o| o == word >> 15 & 0x3F).and_then(|i| Round::from_index(i as i64))
         } else {
             Some(Round::default())
         };

@@ -7,9 +7,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Extended, NamedAttr, OpId, Str};
 use mlirformat::dialects::scf;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -102,7 +103,7 @@ impl Pass for GpuMapParallelLoops {
         "gpu-map-parallel-loops"
     }
 
-    fn run<'a>(&self, _: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let loops: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();
         for o in loops {
             map(ssa, o, 0, self.policy);

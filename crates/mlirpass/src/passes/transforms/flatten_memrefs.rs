@@ -12,9 +12,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, ShapedKind, StridedLayout, Type, ValueId};
 use mlirformat::dialects::{memref, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::Canonicalize;
 use crate::behaviors::MemRefCast;
@@ -38,7 +39,7 @@ impl Pass for FlattenMemRefs {
         "flatten-memref"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut d = Canonicalize::new().top_down(false);
         let mut t = RuleTable::new();
         t.add(LoadFlatten).add(StoreFlatten).add(VectorLoadFlatten).add(VectorStoreFlatten).add(TransferReadFlatten).add(TransferWriteFlatten).add(AllocFlatten).add(AllocaFlatten);

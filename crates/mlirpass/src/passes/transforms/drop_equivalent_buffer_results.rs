@@ -8,9 +8,10 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FunctionType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{func, memref};
-use mlirformat::{Exec, SsaCfg, SymbolVisibility};
+use mlirformat::{SsaCfg, SymbolVisibility};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -42,7 +43,7 @@ impl Pass for DropEquivalentBufferResults {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         Dropping { pass: self, rw: &mut rw }.run(op);
         Ok(())

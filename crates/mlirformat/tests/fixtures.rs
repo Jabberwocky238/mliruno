@@ -11,6 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use functable::Executor;
 use mlircontext::Context;
 use mlirformat::dialects::{affine, arith, arm, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector, x86};
 use mlirformat::{Dialect, Dialects};
@@ -903,9 +904,9 @@ fn first_diff(want: &str, got: &str) -> String {
     format!("length: want {} lines, got {}", want.lines().count(), got.lines().count())
 }
 
-fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str) -> Result<(), String> {
-    let g = d.parse(ctx, generic, &test_exec()).map_err(|e| format!("parse generic: {e}"))?;
-    let out = d.print(ctx, &g, true, &test_exec());
+fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str, exec: &functable::MultiThreadExecutor) -> Result<(), String> {
+    let g = d.parse(ctx, generic, exec).map_err(|e| format!("parse generic: {e}"))?;
+    let out = d.print(ctx, &g, true, exec);
     if out != generic {
         return Err(format!("generic -> generic {}", first_diff(generic, &out)));
     }
@@ -918,16 +919,16 @@ fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str) -> Result<(),
         None => String::from(custom),
     };
     let custom = owned.as_str();
-    let out = d.print(ctx, &g, false, &test_exec());
+    let out = d.print(ctx, &g, false, exec);
     if out != custom {
         return Err(format!("generic -> custom {}", first_diff(custom, &out)));
     }
-    let c = d.parse(ctx, custom, &test_exec()).map_err(|e| format!("parse custom: {e}"))?;
-    let out = d.print(ctx, &c, false, &test_exec());
+    let c = d.parse(ctx, custom, exec).map_err(|e| format!("parse custom: {e}"))?;
+    let out = d.print(ctx, &c, false, exec);
     if out != custom {
         return Err(format!("custom -> custom {}", first_diff(custom, &out)));
     }
-    let out = d.print(ctx, &c, true, &test_exec());
+    let out = d.print(ctx, &c, true, exec);
     if out != generic {
         return Err(format!("custom -> generic {}", first_diff(generic, &out)));
     }
@@ -941,7 +942,9 @@ fn round_trip() {
     let mut files: Vec<PathBuf> = fs::read_dir(dir("generic")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "mlir")).collect();
     files.sort();
     let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    // 全程共用一个线程池：每段测例现开现关，整轮要开上百万个线程，核多的机器上又慢又会开不出来
+    let exec = test_exec();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(exec.threads());
     let (total, mut failures) = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
@@ -962,7 +965,7 @@ fn round_trip() {
                                     continue;
                                 }
                                 total += 1;
-                                if let Err(e) = check(&dialects, &ctx, chunk, customs.get(i).copied().unwrap_or("")) {
+                                if let Err(e) = check(&dialects, &ctx, chunk, customs.get(i).copied().unwrap_or(""), &exec) {
                                     failures.push(format!("{}#{i}: {e}", path.file_name().unwrap().to_string_lossy()));
                                 }
                             }
@@ -985,7 +988,7 @@ fn round_trip() {
     assert!(failures.is_empty(), "{} of {total} chunks fail", failures.len());
 }
 
-/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 MOREMATH_THREADS）
-fn test_exec() -> moremath::ThreadMulti {
-    moremath::ThreadMulti::default()
+/// 测试统一用多线程执行器，线程数取全局默认（工作区 .cargo/config.toml 的 FUNCTABLE_THREADS）
+fn test_exec() -> functable::MultiThreadExecutor {
+    functable::MultiThreadExecutor::default()
 }

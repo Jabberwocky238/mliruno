@@ -6,9 +6,10 @@
 
 use alloc::vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, OpId, Str, Type};
 use mlirformat::dialects::{arith, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::behaviors::register_mask_folds;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -40,7 +41,7 @@ impl Pass for LowerVectorMask {
         "lower-vector-mask"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

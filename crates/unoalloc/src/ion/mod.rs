@@ -34,6 +34,8 @@ use smallvec::smallvec;
 mod moves;
 mod spill;
 mod region_split;
+#[cfg(test)]
+mod swap_tests;
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub(crate) fn new(func: &'a F, env: &'a M, ctx: &'a mut Ctx) -> Self {

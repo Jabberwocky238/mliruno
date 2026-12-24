@@ -11,9 +11,10 @@ mod unroll;
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{scf, vector, xegpu};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use super::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
@@ -356,7 +357,7 @@ impl Pass for XeGPUBlocking {
         "xegpu-blocking"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let mut st = State::default();
         let plans = plan(cx, ssa, &ops, &mut st.result_layouts);

@@ -22,10 +22,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, BlockId, IdMap, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use crate::passes::conversions::Build;
 
@@ -148,7 +149,7 @@ impl Pass for LoopVectorize {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);
@@ -868,11 +869,47 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
         self.blocks.iter().map(|&b| ssa.block(b).ops().count() as u64).sum()
     }
 
-    /// 给值 `v` 分类，要在向量循环里算的 op 按定义先于使用记进 `order`；做不了返回 `None`
+    /// 给值 `v` 分类，要在向量循环里算的 op 按定义先于使用记进 `order`；做不了返回 `None`。
+    /// 用到的值先分好（待办在堆上，一串几千个运算不占栈），[`classify_one`](Self::classify_one) 因此只往下走一层
     fn classify(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, lanes: &mut Vec<u32>) -> Option<Cls> {
-        if let Some(&c) = self.cls.get(&v) {
-            return Some(c);
+        let mut work = vec![v];
+        while let Some(&x) = work.last() {
+            if self.cls.contains_key(&x) {
+                work.pop();
+            } else if let Some(y) = self.unclassified(ssa, r, x) {
+                work.push(y);
+            } else {
+                self.classify_one(ssa, r, x, lanes)?;
+                work.pop();
+            }
         }
+        self.cls.get(&v).copied()
+    }
+
+    /// 给 `v` 分类要先看、还没分类的下一个值
+    fn unclassified(&self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId) -> Option<ValueId> {
+        let Def::Result(o, _) = ssa.value(v).def() else { return None };
+        if !in_loop_op(ssa, r, &self.blocks, o) {
+            return None;
+        }
+        let op = ssa.op(o);
+        if let Some((iv, _)) = op.get::<llvm::AddOp>().and_then(|x| add_const(ssa, &x)) {
+            match self.cls.get(&iv) {
+                None => return Some(iv),
+                // 下标 i + c：常量不另外算
+                Some(Cls::Idx(..)) => return None,
+                Some(_) => {}
+            }
+        } else if let Some(g) = op.get::<llvm::GEPOp>()
+            && matches!(self.cls.get(&g.base), Some(c) if !matches!(c, Cls::Uniform))
+        {
+            return None;
+        }
+        op.operands().iter().copied().find(|x| !self.cls.contains_key(x))
+    }
+
+    /// [`classify`](Self::classify) 一个还没分类的值
+    fn classify_one(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, lanes: &mut Vec<u32>) -> Option<Cls> {
         let c = match ssa.value(v).def() {
             Def::Arg(b, i) if b == self.header => match self.roles[i as usize] {
                 Role::Iv(Step::Ptr(_)) => Cls::Addr { gep: None, iv: i as usize, off: 0 },
@@ -886,13 +923,11 @@ impl<'w, T: ISelTarget> Plan<'w, T> {
                 if op.is::<llvm::ConstantOp>() {
                     self.order.push(o);
                     Cls::Uniform
-                } else if let Some(x) = op.get::<llvm::AddOp>().filter(|x| ssa.const_u64(x.lhs).is_some() || ssa.const_u64(x.rhs).is_some()) {
+                } else if let Some((iv, k)) = op.get::<llvm::AddOp>().and_then(|x| add_const(ssa, &x)) {
                     // 整数归纳变量 + 常量（下标 i + 3）；不是的话按普通运算
-                    let (iv, k) = if ssa.const_u64(x.rhs).is_some() { (x.lhs, x.rhs) } else { (x.rhs, x.lhs) };
                     match self.classify(ssa, r, iv, lanes)? {
                         Cls::Idx(i, c) => {
                             let w = wv(ssa, v)?;
-                            let k = ssa.const_u64(k)?;
                             let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
                             Cls::Idx(i, c.checked_add(k)?)
                         }
@@ -1843,6 +1878,11 @@ fn narrow_mul<T: ISelTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l:
     }
 }
 
+/// 与常量的加：（另一个操作数，常量）
+fn add_const(ssa: &SsaCfg<'_>, x: &llvm::AddOp) -> Option<(ValueId, u64)> {
+    ssa.const_u64(x.rhs).map(|k| (x.lhs, k)).or_else(|| Some((x.rhs, ssa.const_u64(x.lhs)?)))
+}
+
 /// `op` 在循环 `blocks` 里
 fn in_loop_op(ssa: &SsaCfg<'_>, r: RegionId, blocks: &[BlockId], op: OpId) -> bool {
     block_in(ssa, op, r).is_some_and(|b| blocks.contains(&b))
@@ -2030,6 +2070,20 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 环里一串五千个运算：照样向量化，只占一点栈（分类时用到的值先分好，不逐个往下递归）
+    #[test]
+    fn long_chain() {
+        let n = 5000;
+        let mut src = String::from("llvm.func @f(%p: !llvm.ptr {llvm.noalias}, %e: !llvm.ptr, %o: !llvm.ptr {llvm.noalias}, %k: i32) {\n  llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)\n^bb1(%q: !llvm.ptr, %w: !llvm.ptr):\n  %done = llvm.icmp \"eq\" %q, %e : !llvm.ptr\n  llvm.cond_br %done, ^bb3, ^bb2\n^bb2:\n  %v0 = llvm.load %q {alignment = 4 : i64} : !llvm.ptr -> i32\n");
+        for i in 1..=n {
+            src += &alloc::format!("  %v{i} = llvm.{} %v{}, %k : i32\n", ["xor", "sub"][i % 2], i - 1);
+        }
+        src += &alloc::format!("  llvm.store %v{n}, %w {{alignment = 4 : i64}} : i32, !llvm.ptr\n  %q2 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8\n  %w2 = llvm.getelementptr %w[4] : (!llvm.ptr) -> !llvm.ptr, i8\n  llvm.br ^bb1(%q2, %w2 : !llvm.ptr, !llvm.ptr)\n^bb3:\n  llvm.return\n}}\n");
+        let got = std::thread::scope(|s| std::thread::Builder::new().stack_size(1 << 20).spawn_scoped(s, || run(&src)).unwrap().join().unwrap());
+        let vector = |op: &str| got.lines().filter(|l| l.contains(op) && l.contains("vector<4xi32>")).count();
+        assert!(vector("llvm.xor") >= n / 2 && vector("llvm.xor") == vector("llvm.sub"), "xor {}，sub {}", vector("llvm.xor"), vector("llvm.sub"));
     }
 
     /// 切片迭代器上的 u64 求和（`for w in words(d) { s = s.wrapping_add(w) }` 读合并后的样子）：

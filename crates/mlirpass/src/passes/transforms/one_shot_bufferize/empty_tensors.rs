@@ -9,9 +9,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use crate::passes::transforms::block_dominance::BlockDominance;
 use crate::passes::transforms::move_definitions::DefinitionMover;
@@ -35,7 +36,7 @@ impl Pass for EliminateEmptyTensors {
         "eliminate-empty-tensors"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
         let state = if module {

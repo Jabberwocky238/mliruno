@@ -5,7 +5,7 @@
 //! DTPREL）；TLSDESC 改写成 Local Exec（`lui` / `addi`，值小时只剩一条 `addi`）。松弛删掉的 TLSDESC 高位部分换成内部类型
 //! `R_RISCV_TLSDESC_HI20_GONE`：仍给低位部分提供值，自己不再写。
 
-use super::arch::{check_signed, get, insn, put};
+use super::arch::{RelocName, check_signed, get, insn, put};
 use super::linker::{R_RISCV_TLSDESC_HI20_GONE, R_RISCV_X0REL_I, R_RISCV_X0REL_S};
 use super::{LinkArch, RelocValue, TlsGot};
 use crate::Riscv;
@@ -24,7 +24,7 @@ fn hi_lo(v: i64) -> (u32, u32) {
     (hi, v as u32 & 0xFFF)
 }
 
-fn check_hi20(v: i64, what: &str) -> Result<(), String> {
+fn check_hi20(v: i64, what: &impl core::fmt::Display) -> Result<(), String> {
     if (-(1i64 << 31) - 0x800..(1i64 << 31) - 0x800).contains(&v) { Ok(()) } else { Err(format!("{what}：值 {v:#x} 超出 ±2GiB")) }
 }
 
@@ -121,7 +121,7 @@ impl LinkArch for Riscv {
     }
 
     fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
-        let name = |n: &str| format!("R_RISCV_{n}");
+        let name = |n| RelocName("R_RISCV_", n);
         let add = |data: &mut [u8], n: usize, x: i64| -> Result<(), String> {
             let old = get(data, at, n)?;
             put(data, at, n, old.wrapping_add(x as u64))

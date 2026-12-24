@@ -23,12 +23,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId, NamedAttr};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{asm_gpr, asm_int, gpr_of, name, phys, rd_of, rs1_of};
 use super::csr::Csr;
 use super::reg::{Frm, Gpr};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 别名：助记符、固定的 CSR（`None` 时汇编里写）、写不写 rd（不写即 rd 为 `zero`）、写不写源（不写即 rs1 为 `zero`）
 #[derive(Debug, Clone, Copy)]
@@ -103,69 +103,6 @@ impl Form {
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (MASK as u64, self.bits() as u64)
-    }
-
-    fn attrs<'a>(&self, f: &Fields) -> Vec<mlircontext::NamedAttr<'a>> {
-        let mut v = alloc::vec![NamedAttr::int("csr", i64::from(f.csr.0))];
-        if self.imm() {
-            v.push(NamedAttr::int("uimm", i64::from(f.uimm)));
-        }
-        v
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        let s = if f.frm { s.result_ty(itn.legacy_ty(&Type::from(Frm))) } else { s };
-        let s = if self.imm() { s } else { s.operand(f.rs1) };
-        s.with_attrs(itn, self.attrs(f))
-    }
-
-    fn checked(&self, csr: i64, uimm: i64) -> Option<(Csr, u8)> {
-        let csr = u16::try_from(csr).ok().filter(|v| *v < 4096)?;
-        let uimm = u8::try_from(uimm).ok().filter(|v| *v < 32)?;
-        Some((Csr(csr), uimm))
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let (rd, frm) = rd_frm(op.result_types(), itn)?;
-        let uimm = if self.imm() { op.int_attr(itn, "uimm").ok_or(())? } else { 0 };
-        let (csr, uimm) = self.checked(op.int_attr(itn, "csr").ok_or(())?, uimm).ok_or(())?;
-        match (op.operands(), self.imm()) {
-            (&[], true) => Ok(Fields { rd, csr, uimm, frm, ..Fields::default() }),
-            (&[rs1], false) => Ok(Fields { rs1, rd, csr, uimm, frm }),
-            _ => Err(()),
-        }
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let n = usize::from(!self.imm());
-        let IrParts { operands, attrs, results, .. } = ir_parse(ssa, p, n, &["csr", "uimm"])?;
-        let Ok((rd, frm)) = rd_frm(&results, ssa.interners()) else {
-            return p.err("结果须为 !riscv.x，写 frm 时另跟 !riscv.frm");
-        };
-        let (Some(csr), uimm) = (attrs[0], attrs[1]) else { return p.err("缺 `csr`") };
-        if uimm.is_some() != self.imm() {
-            return p.err(if self.imm() { "缺 `uimm`" } else { "寄存器形式没有 `uimm`" });
-        }
-        let Some((csr, uimm)) = self.checked(csr, uimm.unwrap_or(0)) else {
-            return p.err("`csr` 须为 12 位、`uimm` 须为 5 位无符号数");
-        };
-        Ok(Fields { rs1: operands.first().copied().unwrap_or_default(), uimm, rd, csr, frm })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut attrs = alloc::vec![("csr", i64::from(f.csr.0))];
-        let operands: &[ValueId] = if self.imm() {
-            attrs.push(("uimm", i64::from(f.uimm)));
-            &[]
-        } else {
-            core::slice::from_ref(&f.rs1)
-        };
-        let results: &[Type<'_>] = if f.frm { &[Type::from(f.rd), Type::from(Frm)] } else { &[Type::from(f.rd)] };
-        ir_print(ssa, p, operands, None, &attrs, results)
     }
 
     /// 读源：寄存器或 5 位立即数
@@ -275,13 +212,5 @@ impl Form {
         let src = if self.imm() { u32::from(f.uimm) } else { phys(gpr_of(ssa, f.rs1, self.op)?, self.op)? };
         out.u32_le(self.bits() | u32::from(f.csr.0) << 20 | src << 15 | phys(f.rd, self.op)? << 7);
         Ok(())
-    }
-}
-
-/// 结果：rd，写 `frm` 时另跟 `!riscv.frm`
-fn rd_frm(types: &[Ty], itn: &Interners) -> Result<(Gpr, bool), ()> {
-    match types {
-        [rd, t] if Frm::try_from(itn.legacy_type(*t)).is_ok() => Ok((gpr_result(core::slice::from_ref(rd), itn)?, true)),
-        _ => Ok((gpr_result(types, itn)?, false)),
     }
 }

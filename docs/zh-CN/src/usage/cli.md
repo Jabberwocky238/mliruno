@@ -12,7 +12,7 @@ uno-opt input.mlir --pass-pipeline='builtin.module(func.func(canonicalize,cse))'
 uno-opt input.mlir --canonicalize="region-simplify=aggressive"
 uno-opt input.mlir --mlir-print-op-generic           # 用通用格式打印
 uno-opt input.mlir --split-input-file                # 按 `// -----` 切段分别处理
-uno-opt input.mlir --mlir-disable-threading          # 用 ThreadSingle（缺省线程池）
+uno-opt input.mlir --mlir-disable-threading          # 只用调用线程（缺省线程池）
 uno-opt input.mlir --mlir-timing                     # 在 stderr 打印各阶段耗时
 cat input.mlir | uno-opt - -o out.mlir
 ```

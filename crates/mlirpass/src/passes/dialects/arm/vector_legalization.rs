@@ -17,9 +17,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, FunctionType, IdMap, IntoStatic, OpId, ShapedType, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::behaviors::{Behaviors, ViewTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -52,7 +53,7 @@ impl Pass for ArmSmeVectorLegalization {
         "arm-sme-vector-legalization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.pre.run(cx, ssa, op, exec)?;
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {

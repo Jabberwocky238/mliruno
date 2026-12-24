@@ -4,18 +4,24 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
 use super::upper::{Fields, Form};
 use super::fixups::PCREL_HI20;
 use super::reg::Gpr;
 use super::symbol::Hi20;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// AUIPC：PC 加高 20 位
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.auipc",
+    format = "$imm attr-dict `:` `->` type($rd)",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
 pub struct Auipc {
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 20 位立即数，或符号
     pub imm: Hi20,
@@ -25,39 +31,13 @@ const FORM: Form = Form { op: "riscv.auipc", mnemonic: "auipc", modifier: "pcrel
 
 impl From<Fields> for Auipc {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, imm: f.imm }
+        Self { rd: f.rd, imm: f.imm, ..Self::default() }
     }
 }
 
 impl Auipc {
     fn fields(&self) -> Fields {
         Fields { rd: self.rd, imm: self.imm.clone() }
-    }
-}
-
-impl<'a> Op<'a> for Auipc {
-    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
-    const NAME: &str = "auipc";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Auipc {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Auipc {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -108,7 +88,3 @@ mod tests {
         rejects_asm::<Auipc>(&["auipc a0, %hi(foo)"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Auipc {}
-impl crate::MemAccess for Auipc {}

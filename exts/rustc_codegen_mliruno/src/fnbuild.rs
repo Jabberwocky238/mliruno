@@ -54,6 +54,22 @@ impl Uncovered {
 
 type C<T> = Result<T, Uncovered>;
 
+/// 一个函数类型的窄整数扩展（见 `FnB::narrow_exts`）；Rust 自己的约定全空
+#[derive(Default)]
+struct NarrowExts {
+    /// 各参数的属性
+    args: Vec<Option<NamedAttr<'static>>>,
+    /// 返回值的属性，写成 `res_attrs`
+    ret: Option<Attribute<'static>>,
+}
+
+impl NarrowExts {
+    /// 第 `i` 个参数的
+    fn arg(&self, i: usize) -> Option<NamedAttr<'static>> {
+        self.args.get(i).cloned().flatten()
+    }
+}
+
 /// 一个值（同 function.rs 的 `Val`）
 #[derive(Clone, Copy)]
 enum V {
@@ -560,6 +576,28 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Some(d)
     }
 
+    /// 外部调用约定的函数类型 `fty`：各参数、返回值由产生它的一方做的窄整数扩展（`llvm.zeroext` / `llvm.signext`），照
+    /// rustc 按目标约定算的 `fn_abi`。LLVM 编的另一方把它们当成已扩展到 32 位的来用，不写就会读到高位的垃圾。
+    /// Rust 自己的约定只扩展 `bool`，它是 `i1`，在寄存器里本来就是 0 / 1，不用写
+    fn narrow_exts(&self, fty: Ty<'tcx>) -> C<NarrowExts> {
+        use rustc_target::callconv::{ArgAbi, ArgExtension, PassMode};
+        if !foreign_abi(self.cx, fty) {
+            return Ok(NarrowExts::default());
+        }
+        let tcx = self.cx.tcx;
+        let abi = tcx.fn_abi_of_fn_ptr(self.cx.typing_env().as_query_input((fty.fn_sig(tcx), ty::List::empty()))).map_err(|_| Uncovered::any())?;
+        let ext = |a: &ArgAbi<'tcx, Ty<'tcx>>| {
+            let PassMode::Direct(attrs) = &a.mode else { return None };
+            let name = match attrs.arg_ext {
+                ArgExtension::None => return None,
+                ArgExtension::Zext => "llvm.zeroext",
+                ArgExtension::Sext => "llvm.signext",
+            };
+            Some(NamedAttr { name: Str::from(name), value: None })
+        };
+        Ok(NarrowExts { args: abi.args.iter().map(ext).collect(), ret: ext(&abi.ret).map(|a| Attribute::Array(vec![Attribute::Dict(vec![a])])) })
+    }
+
     /// 同 function.rs 的 `translate`：先定签名建 `llvm.func`，再在入口块落地形参、分配局部变量，最后逐块翻译
     fn function(&mut self, symbol: &str, internal: bool, reachable: &rustc_index::bit_set::DenseBitSet<BasicBlock>) -> C<()> {
         let ret = self.layout(self.local_ty(mir::RETURN_PLACE));
@@ -578,9 +616,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         };
         // 外部调用约定的短向量在寄存器里返回（`ret_ty` 有值），不经 sret
         let sret = matches!(self.repr(ret), Repr::Mem) && ret_ty.is_none();
+        let narrow = self.narrow_exts(self.instance.ty(self.cx.tcx, self.cx.typing_env()))?;
         // 各形参在 `params` 里的位置（Scalar 一个、Pair 两个、Mem 一个、Zst 没有）
         let mut arg_at = Vec::new();
-        for local in self.mir.args_iter() {
+        for (i, local) in self.mir.args_iter().enumerate() {
             let l = self.layout(self.local_ty(local));
             arg_at.push(params.len());
             // rust-call：调用方把最后的元组拆成各字段传（同 function.rs 的 spread_arg / param）
@@ -601,7 +640,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             match self.repr(l) {
                 Repr::Zst => {}
                 Repr::Scalar(s) => {
-                    let d = self.ref_attrs(self.local_ty(local), true).or_else(|| self.pointee_attrs(l));
+                    let d = self.ref_attrs(self.local_ty(local), true).or_else(|| self.pointee_attrs(l)).or_else(|| narrow.arg(i).map(|a| vec![a]));
                     any_attrs |= d.is_some();
                     params.push((self.imm_ty(s)?, d));
                 }
@@ -666,6 +705,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             function_type: Attribute::Type(build::func_type(&tys, ret_ty.as_ref())),
             linkage: internal.then(|| build::dialect_attr("llvm.linkage", "internal")),
             arg_attrs,
+            res_attrs: narrow.ret,
             no_inline: matches!(inline, rustc_attr_ir::InlineAttr::Never),
             always_inline: matches!(inline, rustc_attr_ir::InlineAttr::Always | rustc_attr_ir::InlineAttr::Force { .. }),
             inline_hint: matches!(inline, rustc_attr_ir::InlineAttr::Hint),
@@ -1811,7 +1851,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let inv = InvokeOp {
             callee_operands: c.callee_operands,
             callee: c.callee,
+            var_callee_type: c.var_callee_type,
             arg_attrs: c.arg_attrs,
+            res_attrs: c.res_attrs,
             op_bundle_sizes: c.op_bundle_sizes,
             normal_dest: cont,
             unwind_dest: lp,
@@ -1884,22 +1926,31 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         };
         let (daddr, dl) = self.place(dest)?;
         let callee_foreign = foreign_abi(self.cx, fty);
+        let narrow = self.narrow_exts(fty)?;
         let vec_ret = callee_foreign && matches!(self.repr(dl), Repr::Mem) && self.c_vec(dl);
         let mut vals = Vec::new();
         let mut tys = Vec::new();
+        // 带属性的实参：（在 `vals` 里的位置，属性）
+        let mut flags = Vec::new();
         let ret_ty = match self.repr(dl) {
             Repr::Zst => None,
             Repr::Scalar(s) => Some(self.imm_ty(s)?),
             Repr::Pair(a, b, _) => Some(build::pair(&self.imm_ty(a)?, &self.imm_ty(b)?)),
             Repr::Mem if vec_ret => Some(self.c_vec_ty(dl)?),
             Repr::Mem => {
+                // 结果经首个实参的地址返回（同 sret_attrs）
+                flags.push((0, NamedAttr { name: Str::from("llvm.sret"), value: Some(Attribute::Type(build::bytes(dl.size.bytes() as usize))) }));
                 vals.push(daddr.expect("非 ZST 有地址"));
                 tys.push(build::ptr());
                 None
             }
         };
         // rust-call：最后一个实参是元组，拆成各字段分别传（同 function.rs）
-        let rust_call = matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && fty.fn_sig(tcx).abi() == rustc_abi::ExternAbi::RustCall;
+        let sig = fty.fn_sig(tcx);
+        let rust_call = sig.abi() == rustc_abi::ExternAbi::RustCall;
+        // 变参函数：固定参数的个数
+        let fixed = sig.c_variadic().then(|| sig.inputs().skip_binder().len());
+        let mut fixed_tys = None;
         let mut items = Vec::with_capacity(args.len());
         // Move 的整个本地变量（不是目标本身）直接传地址（同 function.rs）
         let mut direct: Vec<bool> = Vec::with_capacity(args.len());
@@ -1919,6 +1970,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
         }
         for (i, (v, l)) in items.into_iter().enumerate() {
+            if fixed == Some(i) {
+                fixed_tys = Some(tys.len());
+            }
             if i == 0 && virtual_self {
                 let V::Pair(data, _) = v else { return Err(Uncovered::any()) };
                 vals.push(data);
@@ -1928,6 +1982,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             match (v, self.repr(l)) {
                 (V::Zst, _) | (_, Repr::Zst) => {}
                 (V::Imm(v), Repr::Scalar(s)) => {
+                    flags.extend(narrow.arg(i).map(|a| (vals.len(), a)));
                     vals.push(v);
                     tys.push(self.imm_ty(s)?);
                 }
@@ -1966,12 +2021,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         if let Ok(sym) = &callee {
             self.declare(sym, &tys, ret_ty.as_ref());
         }
-        // 结果经首个实参的地址返回：标上 `llvm.sret`（同 sret_attrs）
-        let arg_attrs = (matches!(self.repr(dl), Repr::Mem) && !vec_ret).then(|| {
-            let mut ds = vec![Attribute::Dict(vec![NamedAttr { name: Str::from("llvm.sret"), value: Some(Attribute::Type(build::bytes(dl.size.bytes() as usize))) }])];
-            ds.extend(std::iter::repeat_n(Attribute::Dict(Vec::new()), vals.len().saturating_sub(1)));
-            Attribute::Array(ds)
+        let arg_attrs = (!flags.is_empty()).then(|| {
+            let mut ds = vec![Vec::new(); vals.len()];
+            for (at, a) in flags {
+                ds[at].push(a);
+            }
+            Attribute::Array(ds.into_iter().map(Attribute::Dict).collect())
         });
+        let var_callee_type = fixed.map(|_| Attribute::Type(build::variadic_type(&tys[..fixed_tys.unwrap_or(tys.len())], ret_ty.as_ref())));
         let (callee_attr, operands) = match callee {
             Ok(sym) => (Some(sym_attr(&sym)), vals),
             Err(f) => {
@@ -1980,7 +2037,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 (None, ops)
             }
         };
-        let c = CallOp { callee_operands: operands, callee: callee_attr, op_bundle_sizes: build::dense_array(32, &[]), arg_attrs, result: ret_ty.iter().map(|t| self.ssa.interners().legacy_ty(t)).collect(), ..Default::default() };
+        let c = CallOp { callee_operands: operands, callee: callee_attr, var_callee_type, op_bundle_sizes: build::dense_array(32, &[]), arg_attrs, res_attrs: narrow.ret, result: ret_ty.iter().map(|t| self.ssa.interners().legacy_ty(t)).collect(), ..Default::default() };
         if std::mem::take(&mut self.tail) {
             let c = CallOp { tail_call_kind: Some(CallOp::musttail()), ..c };
             let r = self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));

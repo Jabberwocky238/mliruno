@@ -48,10 +48,10 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
 
 /// 槽 `slot` 的元素类型（分配它的 `llvm.alloca` 的 `elem_type`）
 fn elem_of(ssa: &SsaCfg<'_>, slot: ValueId) -> Option<Type<'static>> {
-    let a = ssa.op(ssa.value(slot).defining_op()?).get::<llvm::AllocaOp>()?;
-    match a.elem_type {
-        Attribute::Type(t) => Some(t),
-        _ => None}
+    match llvm::AllocaOp::elem_type_of(ssa, ssa.value(slot).defining_op()?)? {
+        Attribute::Type(t) => Some(t.clone()),
+        _ => None,
+    }
 }
 
 impl<'a> SlotAccess<'a> for llvm::LoadOp {

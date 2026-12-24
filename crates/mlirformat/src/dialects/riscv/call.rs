@@ -5,21 +5,30 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::link::{Fields, Form, Kind};
-use super::reg::{AnyReg, Gpr};
+use super::reg::{AnyReg, Gpr, Ra};
 use super::symbol::{PcRel, Symbol};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// CALL：调用符号
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.call",
+    format = "$target (`implicit` `(` $implicit_uses^ `)`)? attr-dict `:` (type($implicit_uses)^)? `->` type($ra) (`,` type($implicit_defs)^)?",
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct Call {
     /// 被调用的符号
     pub target: Symbol,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
+    /// 返回地址：固定写 ra
+    #[dtype]
+    pub ra: Ra,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
+    #[dtype]
     pub implicit_defs: Vec<AnyReg>,
 }
 
@@ -28,38 +37,13 @@ const FORM: Form = Form { op: "riscv.call", kind: Kind::Call, rvc: &[] };
 impl From<Fields> for Call {
     fn from(f: Fields) -> Self {
         let PcRel::Symbol(target) = f.target else { return Self::default() };
-        Self { target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs, ..Self::default() }
     }
 }
 
 impl Call {
     fn fields(&self) -> Fields {
         Fields { rd: Gpr::RA, target: PcRel::Symbol(self.target.clone()), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Call {
-    const NAME: &str = "call";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Call {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Call {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -101,7 +85,3 @@ mod tests {
         rejects_asm::<Call>(&["call 16"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Call {}
-impl crate::MemAccess for Call {}

@@ -9,10 +9,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, OpId, Str, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{builtin, gpu, llvm};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::memref_to_llvm::{Desc, Layout};
 use super::{positions, Build, ConvertToLlvm, LlvmTypes};
@@ -60,7 +61,7 @@ impl Pass for GpuToLlvm {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 同上游先跑的一轮贪婪改写（向量 transfer / from_elements 的展开）：驱动顺带折叠各 op（如全真掩码的 vector.mask）
         let mut pre = Canonicalize::new().top_down(true);
         let mut rules = RuleTable::new();

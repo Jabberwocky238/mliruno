@@ -4,23 +4,31 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::ldst_imm::{Fields, Form};
-use super::ldst_imm::{Access, Mode};
-use super::reg::{DataKind, DataReg, FpSize};
+use super::common::{Checked, Encodable};
+use super::ldst_imm::{Fields, Form, Access, Mode};
+use super::reg::{DataKind, DataReg, FpSize, Gpr};
 use super::symbol::Lo12;
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// LDR（前变址）：取数
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.ldr_pre",
+    format = "$rn ` ` `[` `offset` `=` $offset `]` attr-dict `:` type($rn) `->` type($rt) `,` type($wb)",
+    traits(CustomMemAccess, Fits()),
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct LdrPre {
     /// 取到的 Rt（通用寄存器编号 31 为零寄存器）
+    #[dtype]
     pub rt: DataReg,
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 回写后的基址寄存器
+    #[dtype]
     pub wb: Gpr,
     /// 字节偏移
     pub offset: i64,
@@ -30,7 +38,7 @@ const FORM: Form = Form { op: "aarch64.ldr_pre", mnemonic: "ldr", unscaled: "ldu
 
 impl From<Fields> for LdrPre {
     fn from(f: Fields) -> Self {
-        Self { rt: f.rt, rn: f.rn, wb: f.wb, offset: f.offset.imm().unwrap_or(0) }
+        Self { rt: f.rt, rn: f.rn, wb: f.wb, offset: f.offset.imm().unwrap_or(0), ..Self::default() }
     }
 }
 
@@ -40,28 +48,12 @@ impl LdrPre {
     }
 }
 
-impl<'a> Op<'a> for LdrPre {
-    const NAME: &str = "ldr_pre";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<LdrPre>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for LdrPre {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for LdrPre {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for LdrPre {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -116,9 +108,6 @@ mod tests {
         rejects_asm::<LdrPre>(&["ldr x1, [x1, #8]!", "ldr d0, [w1]", "ldr q0, [x1, #256]!"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for LdrPre {}
 impl crate::MemAccess for LdrPre {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

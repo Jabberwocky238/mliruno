@@ -12,17 +12,17 @@ pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // e.g. Some("func.func")
     fn per_function(&self) -> bool { false }    // only touches one function at a time
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec)
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor)
         -> Result<(), PassError>;
 }
 ```
 
 - `PassCx` is the read-only environment: `cx.ctx()` and `cx.dialects()`.
-- `Exec` (in `mlirformat`) is the object-safe face of any `moremath::Executor`, whose methods are
-  generic and cannot be `dyn`. Parallel work goes through `exec.split(|s| { s.spawn(..); .. })`,
-  which works like `std::thread::scope`: tasks may borrow from the caller and are all finished when
-  `split` returns; a task may `split` again (nested parallelism). One virtual call per op per pass is
-  negligible next to the pass's own work.
+- `exec` is the executor the entry point made, passed down as it is. Parallel work goes through
+  `exec.scope(|s| { s.execute(task, None); .. })`, which works like `std::thread::scope`: tasks may
+  borrow from the caller, may start at once, and are all finished when `scope` returns; a task may
+  open a `scope` again (nested parallelism). Pool threads have 4 MiB of stack: keep the work list of
+  anything that goes as deep as the input is long on the heap.
 - A pass runs on one op and everything inside it. If its anchor does not match the op, that is an
   error, not a silent skip.
 
@@ -32,7 +32,7 @@ pub trait Pass: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
 - `PassManager::on(anchor)` runs its passes, in order, on every top-level op named `anchor`.
@@ -43,8 +43,8 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
   references to outside values) — otherwise it is an error.
 - Neighbouring passes that declare `per_function` are grouped: each function is lent out once, goes through the whole group
   and comes back.
-- With a single op or a single-threaded executor nothing is lent; passes run in place (lending costs
-  O(function size)).
+- With a single op nothing is lent; passes run in place (lending costs O(function size)). Whether ops
+  are lent does not depend on the number of threads, so the output is the same for any.
 - Pipelines can be assembled at run time from names (`Vec<Box<dyn Pass>>`), which is what `uno-opt`'s
   `--pass-pipeline` does.
 

@@ -22,10 +22,11 @@ use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{Access, At, Exec, SsaCfg};
+use mlirformat::{Access, At, SsaCfg};
 
 use crate::passes::conversions::{Build, case_values};
 use moremath::DomTree;
@@ -62,7 +63,7 @@ impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             // 模块一类：各函数分别处理（可并行）
@@ -117,29 +118,13 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             }
         }
         let dom = DomTree::new(&succs[..], 0);
-        // 支配树先序区间：a 支配 b ⇔ pre[a] <= pre[b] < post[a]
         let n = blocks.len();
-        let (mut pre, mut post) = (vec![usize::MAX; n], vec![0; n]);
-        let mut t = 0;
-        let mut stack = vec![(0usize, false)];
-        while let Some((v, done)) = stack.pop() {
-            if done {
-                post[v] = t;
-                continue;
-            }
-            pre[v] = t;
-            t += 1;
-            stack.push((v, true));
-            for &c in dom.children(v).iter().rev() {
-                stack.push((c, false));
-            }
-        }
         let tidx = self.bidx.clone();
-        let tree = Tree { blocks: &blocks, idx: &tidx, pre, post };
+        let tree = Tree { blocks: &blocks, idx: &tidx, dom: &dom };
 
         // 1. 分支条件传播
         for b in 0..n {
-            if tree.pre[b] == usize::MAX || preds[b].len() != 1 || b == 0 {
+            if !dom.reachable(b) || preds[b].len() != 1 || b == 0 {
                 continue;
             }
             self.propagate(ssa, &tree, preds[b][0], b);
@@ -197,7 +182,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 其余用处都是把地址 `a` 存走（捕获点 C）——没有读，槽里的值只有经捕获出去的指针才看得到。把 S 挪到每个 C 前面（照抄 S 补一个写），
     /// 删掉 S。regex epsilon_closure：EARLYESC 把读都转发掉以后，sid 等槽每圈仍存一次，捕获只在拼 panic 参数的冷块。
     /// 要求（每个 C）：S 支配 C（同块时 S 在前）；从 S 往后、不再进 S 所在块、走得到 C 的路上（[`on`]）既不重新定义写入的值（C 处的
-    /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值）。
+    /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值），
+    /// 也走不到任何一个捕获点（含 C 自己）：地址交出去以后槽可能已经被别人改过，在后一个捕获点前补写会冲掉它。
     /// 动了 IR 为真
     fn sink_store(&self, ssa: &mut SsaCfg<'_>, succs: &[Vec<usize>], preds: &[Vec<usize>], tree: &Tree<'_>, a: ValueId) -> bool {
         let mut store: Option<(OpId, llvm::StoreOp)> = None;
@@ -271,7 +257,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     return false;
                 }
             }
-            // 从 C 走不回 S 所在块
+            // 从 C 走不回 S 所在块，也走不到捕获点
+            if caps.iter().any(|&d| d != c && pos(ssa, d) == Some(cb)) {
+                return false;
+            }
             let mut seen = vec![false; n];
             let mut w: Vec<usize> = succs[cb].clone();
             while let Some(b) = w.pop() {
@@ -283,6 +272,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 }
                 seen[b] = true;
                 w.extend(succs[b].iter().copied());
+            }
+            if caps.iter().any(|&d| pos(ssa, d).is_some_and(|b| seen[b])) {
+                return false;
             }
         }
         for &c in &caps {
@@ -856,13 +848,12 @@ impl PhiMemo {
     }
 }
 
-/// 支配树（先序区间）
+/// 支配树，连同块与序号的对应
 struct Tree<'b> {
     blocks: &'b [BlockId],
     /// 块 → 序号（[`Func::bidx`]）
     idx: &'b mlircontext::IdMap<BlockId, usize>,
-    pre: Vec<usize>,
-    post: Vec<usize>,
+    dom: &'b DomTree,
 }
 
 impl Tree<'_> {
@@ -871,7 +862,7 @@ impl Tree<'_> {
     }
 
     fn dominates(&self, a: usize, b: usize) -> bool {
-        self.pre[a] != usize::MAX && self.pre[b] != usize::MAX && self.pre[a] <= self.pre[b] && self.pre[b] < self.post[a]
+        self.dom.dominates(a, b)
     }
 }
 
@@ -965,6 +956,37 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
+    /// 从入口走不到的块：谁也不支配它，条件的值不往里传；它自己的分支也不往下传。走得到的块照常传
+    #[test]
+    fn unreachable_blocks_get_no_conditions() {
+        let src = "llvm.func @g(i1)
+llvm.func @f(%c: i1) {
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.call @g(%c) : (i1) -> ()
+  llvm.br ^bb2
+^bb2:
+  llvm.return
+^bb3:
+  llvm.call @g(%c) : (i1) -> ()
+  llvm.cond_br %c, ^bb4, ^bb2
+^bb4:
+  llvm.call @g(%c) : (i1) -> ()
+  llvm.br ^bb2
+}
+";
+        // 只跑 GVN：InstCombine 会把走不到的块整个删掉
+        let mut ds = Dialects::new();
+        ds.add(builtin::BuiltinDialect::all());
+        ds.add(llvm::LlvmDialect::all());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(GlobalValueNumbering::<crate::alias::P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        assert_eq!((got.matches("@g(%arg0)").count(), got.matches("call @g(").count()), (2, 3), "{got}");
+    }
+
     /// 存下沉：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
     #[test]
     fn sink_store_to_capture() {
@@ -1004,6 +1026,33 @@ llvm.func @f(%n: i64, %out: !llvm.ptr) {
         let body: Vec<&&str> = lines[head + 1..].iter().take_while(|l| !l.trim_start().starts_with('^')).collect();
         assert!(!body.iter().any(|l| l.contains("llvm.store")), "{got}");
         assert_eq!(got.matches("llvm.store").count(), 2, "{got}");
+    }
+
+    /// 存下沉的反例与正例。地址先存进 %s 交给 @g（@g 能经它改槽），之后又存一次：在第二处前补写会冲掉 @g 写的值，不挪
+    /// （Rust：`let mut r = 0; (0..n).map(|_| { r = f(); .. }).collect(); println!("{r}")` 打出 0）；捕获点在环里绕回自己也不挪。
+    /// 两处捕获在互斥的分支上时照样挪
+    #[test]
+    fn sink_store_needs_a_first_capture() {
+        let f = |body: &str| {
+            run(&alloc::format!(
+                "llvm.func @g(!llvm.ptr)\nllvm.func @f(%v: i64, %b: i1, %s: !llvm.ptr) {{\n  %c1 = llvm.mlir.constant(1 : i64) : i64\n  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr\n  llvm.store %v, %a : i64, !llvm.ptr\n{body}}}\n"
+            ))
+        };
+        let writes = |out: &str| out.lines().filter(|l| l.contains("llvm.store %arg0,")).count();
+        let cap = "  llvm.store %a, %s : !llvm.ptr, !llvm.ptr\n  llvm.call @g(%s) : (!llvm.ptr) -> ()\n";
+        for body in [
+            alloc::format!("{cap}{cap}  llvm.return\n"),
+            alloc::format!("{cap}  llvm.br ^bb1\n^bb1:\n{cap}  llvm.cond_br %b, ^bb2, ^bb3\n^bb2:\n  llvm.call @g(%s) : (!llvm.ptr) -> ()\n  llvm.br ^bb3\n^bb3:\n  llvm.return\n"),
+            alloc::format!("  llvm.br ^bb1\n^bb1:\n{cap}  llvm.cond_br %b, ^bb1, ^bb2\n^bb2:\n  llvm.return\n"),
+        ] {
+            let out = f(&body);
+            assert_eq!(writes(&out), 1, "{out}");
+            assert!(out.find("llvm.store %arg0,") < out.find("llvm.call"), "{out}");
+            let entry = out.split("^bb1").next().unwrap_or_default();
+            assert!(entry.contains("llvm.store %arg0,"), "{out}");
+        }
+        let out = f(&alloc::format!("  llvm.cond_br %b, ^bb1, ^bb2\n^bb1:\n{cap}  llvm.return\n^bb2:\n  llvm.store %a, %s : !llvm.ptr, !llvm.ptr\n  llvm.return\n"));
+        assert_eq!(writes(&out), 2, "{out}");
     }
 
     /// 同块的两个游标参数：进来时是 p+8 / p+16，回边上是 r+8 / r+16，每条边上都差 8 字节——经 g 的写改不到 r 处，

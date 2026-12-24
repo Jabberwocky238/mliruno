@@ -11,9 +11,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{NamedAttr, OpId, Str, Type, VectorType};
 use mlirformat::dialects::func;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -153,7 +154,7 @@ impl Pass for EnableArmStreaming {
         "enable-arm-streaming"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.if_required_by_ops && self.if_scalable_and_supported {
             return Err(PassError::new(self.name(), "`if-required-by-ops` and `if-scalable-and-supported` are mutually exclusive"));
         }

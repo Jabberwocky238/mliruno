@@ -21,7 +21,7 @@ use crate::passes::conversions::llvm_lower::Ty;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};
-use super::float::{cvt_to_fp, cvt_to_int, fbits_value, fcmp_value};
+use super::float::{MinMax, cvt_to_fp, cvt_to_int, fbits_value, fcmp_value, min_max_value};
 use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
@@ -218,6 +218,17 @@ impl<'s, 'a, X: RvXlen, W: IntForm> FISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         }
     }
 
+    fn fsqrt(&mut self, fw: FpWidth, rs1: ValueId) -> ValueId {
+        match fw {
+            FpWidth::F64 => self.e.v(&riscv::FsqrtD { rs1, ..Default::default() }),
+            FpWidth::F32 => self.e.v(&riscv::FsqrtS { rs1, ..Default::default() }),
+        }
+    }
+
+    fn fminimum(&mut self, max: bool, fw: FpWidth, a: ValueId, b: ValueId) -> Option<ValueId> {
+        Some(min_max_value(&mut self.e, fw, MinMax::Imum, max, a, b))
+    }
+
     /// 同 `float.rs` 的常量（`fmv`；RV32 的 `f64` 经 `fcvt` 或常量池）
     fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {
         // `f32` 的位按 32 位有符号数放（`lui` + `addiw` 一类，同 `float.rs` 的 `const_bits`）
@@ -312,9 +323,9 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
 
     fn jump(&mut self, (dest, dest_args): Dest, fall: bool, at: At) {
         if fall {
-            self.e.rw.create_at(&riscv::Fallthrough { dest, dest_args }, at);
+            self.e.rw.create_at(&riscv::Fallthrough { dest, dest_args, ..Default::default() }, at);
         } else {
-            self.e.rw.create_at(&riscv::J { dest, dest_args }, at);
+            self.e.rw.create_at(&riscv::J { dest, dest_args, ..Default::default() }, at);
         }
     }
 
@@ -330,19 +341,20 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
                 let v = self.setcc(f, cc);
                 (v, self.e.zero(), 1)
             }
-            Test::Nonzero(c) => (c, self.e.zero(), 1),
+            // `i32` 在寄存器里是符号扩展的，整个比也一样
+            Test::Nonzero(c, _) => (c, self.e.zero(), 1),
             // BIT_TEST 为假：通用层不会给出
             Test::Bit(..) => unreachable!("riscv 不按一位跳转"),
         };
         // 取反：eq↔ne、lt↔ge、ltu↔geu
         let cond = if negate { cond ^ 1 } else { cond };
-        self.e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest, dest_args, fall, fall_args }, at);
+        self.e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
     }
 
     /// 浮点比较先算成 0 / 1（`fcmp_value` 在被转换的 op 前出指令，拆块后那里已不是跳转所在的块）；整数比较跳转时直接比两边
     fn settle(&mut self, test: Test<Cmp>) -> Test<Cmp> {
         match test {
-            Test::Flags(f @ Cmp::Float(..), cc) => Test::Nonzero(self.setcc(f, cc)),
+            Test::Flags(f @ Cmp::Float(..), cc) => Test::Nonzero(self.setcc(f, cc), false),
             t => t,
         }
     }
@@ -636,7 +648,7 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
             O::Release => (R | W, W),
             _ => (R | W, R | W),
         };
-        self.e.op(&riscv::Fence { pred, succ });
+        self.e.op(&riscv::Fence { pred: mlirformat::UImm(pred.into()), succ: mlirformat::UImm(succ.into()), ..Default::default() });
     }
 
     fn rmw_supported(bin: mlirformat::dialects::llvm::AtomicBinOp) -> bool {

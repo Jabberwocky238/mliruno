@@ -4,10 +4,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::Exec;
+use functable::{Executor, MultiThreadExecutor};
 use mlirformat::dialects::func::FuncOp;
 
 use super::{Module, Target};
+use crate::object_builder::BATCH;
 use crate::{TargetEmitter, TargetError};
 
 /// 汇编 `.s`：`.text` 里按顺序放模块的函数（非 private 的带 `.globl`），函数体是各 op 的 `AsmPrint`；
@@ -23,22 +24,20 @@ impl<'i, 'a> AsmText<'i, 'a> {
 }
 
 impl Target for AsmText<'_, '_> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError> {
+    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
         let m = self.module;
         let funcs: Vec<_> = m.ops().into_iter().filter_map(|op| m.ssa.op(op).get::<FuncOp>()).filter(|f| !m.ssa.region(f.body).blocks().is_empty()).collect();
         out.write_all(b"\t.text\n")?;
-        let tasks: Vec<_> = funcs.iter().map(|f| move || function(m, f)).collect();
-        let mut first_err = None;
-        exec.execute_ordered(tasks, |r| {
-            if first_err.is_some() {
-                return;
+        for funcs in funcs.chunks(exec.threads() * BATCH) {
+            let mut texts: Vec<_> = funcs.iter().map(|_| None).collect();
+            exec.scope(|s| {
+                for (f, text) in funcs.iter().zip(&mut texts) {
+                    s.execute(move || *text = Some(function(m, f)), None);
+                }
+            });
+            for text in texts.into_iter().flatten() {
+                out.write_all(text?.as_bytes())?;
             }
-            if let Err(e) = r.and_then(|s| Ok(out.write_all(s.as_bytes())?)) {
-                first_err = Some(e);
-            }
-        });
-        if let Some(e) = first_err {
-            return Err(e);
         }
         out.flush()?;
         Ok(())

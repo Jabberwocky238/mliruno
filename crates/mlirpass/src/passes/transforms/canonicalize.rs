@@ -17,8 +17,11 @@
 
 
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type};
-use mlirformat::{At, Dialects, Exec, SsaCfg};
+use core::hash::{BuildHasher, BuildHasherDefault};
+
+use functable::MultiThreadExecutor;
+use mlircontext::{Attribute, BlockId, Context, IdHasher, IdMap, IdSet, OpId, Traits, Type};
+use mlirformat::{At, Dialects, SsaCfg};
 
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
@@ -116,7 +119,7 @@ impl Pass for Canonicalize {
         "canonicalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
         // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
         // 单线程也同样逐个借出、各自一个驱动（各自的迭代预算），不看线程数：任何线程数产物逐字节相同
@@ -152,34 +155,6 @@ impl Pass for Canonicalize {
             }
         }
         Ok(())
-    }
-}
-
-/// `o` 之下的 op 按前序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
-fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                out.push(c);
-                if !skip.contains(&c) {
-                    preorder_skipping(ssa, c, skip, out);
-                }
-            }
-        }
-    }
-}
-
-/// `o` 之下的 op 按后序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
-fn postorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
-    for &r in ssa.op(o).regions() {
-        for &b in ssa.region(r).blocks() {
-            for c in ssa.block(b).ops() {
-                if !skip.contains(&c) {
-                    postorder_skipping(ssa, c, skip, out);
-                }
-                out.push(c);
-            }
-        }
     }
 }
 
@@ -235,16 +210,16 @@ impl Worklist {
     }
 }
 
-/// 本轮登记的常量：按所在入口块分桶（值、类型、常量 op，保持登记次序），另记全部已登记的常量 op
+/// 本轮登记的常量：按所在入口块与值、类型的散列分桶（只按块分时，常量上万就是平方级地逐个比），另记全部已登记的常量 op
 #[derive(Default)]
 struct Known<'a> {
-    by_block: IdMap<BlockId, Vec<(Attribute<'a>, Type<'a>, OpId)>>,
+    by_value: IdMap<(BlockId, u64), Vec<(Attribute<'a>, Type<'a>, OpId)>>,
     ops: IdSet<OpId>,
 }
 
 impl Known<'_> {
     fn clear(&mut self) {
-        self.by_block.clear();
+        self.by_value.clear();
         self.ops.clear();
     }
 }
@@ -283,12 +258,19 @@ impl<'a> Driver<'_, 'a> {
         let mut ops: Vec<OpId> = core::mem::take(&mut self.order);
         ops.clear();
         let top_down = self.pass.top_down;
-        if !top_down {
-            postorder_skipping(ssa, self.root, &self.skip, &mut ops);
-        } else if self.skip.is_empty() {
-            ops.extend(ssa.op(self.root).preorder().skip(1));
+        // 都不含 root 自身；`skip` 里的 op 放进去，但不进入
+        if top_down {
+            let mut walk = ssa.op(self.root).preorder();
+            walk.next();
+            while let Some(o) = walk.next() {
+                ops.push(o);
+                if self.skip.contains(&o) {
+                    walk.skip_regions();
+                }
+            }
         } else {
-            preorder_skipping(ssa, self.root, &self.skip, &mut ops);
+            ops.extend(ssa.op(self.root).postorder_skipping(|o| self.skip.contains(&o)));
+            ops.pop();
         }
         // 工作表一次给足容量：不必从空表一次次翻倍、重哈希
         self.work.reserve(ops.len());
@@ -381,15 +363,14 @@ impl<'a> Driver<'_, 'a> {
             return true;
         };
         // 先借用常量值与已登记的比；重复的直接合并，只有新常量才复制一份登记（之后要改 IR，不能再借）
-        let found = {
+        let (key, found) = {
             let Some(a) = self.pass.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
                 return true;
             };
             let ty = ssa.value(ssa.op(o).result(0)).ty();
-            match self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)) {
-                Some(c) => Ok(c.2),
-                None => Err((a.into_owned(), ty.clone())),
-            }
+            let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&*a, ty)));
+            let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)).map(|c| c.2);
+            (key, found.ok_or_else(|| (a.into_owned(), ty.clone())))
         };
         let (a, ty) = match found {
             Ok(keep) => {
@@ -417,7 +398,7 @@ impl<'a> Driver<'_, 'a> {
             self.touched = true;
         }
         self.known.ops.insert(o);
-        self.known.by_block.entry(block).or_default().push((a, ty, o));
+        self.known.by_value.entry(key).or_default().push((a, ty, o));
         true
     }
 

@@ -12,17 +12,21 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
-use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
+use functable::MultiThreadExecutor;
+use mlircontext::{BlockId, IdMap, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
-use mlirformat::{Exec, Reg, SsaCfg};
+use mlirformat::{Reg, SsaCfg};
 use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
+use super::pre_regalloc::PreRegAllocStep;
+use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile};
+use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
 use crate::{Pass, PassCx, PassError};
 
-/// x86-64 的寄存器分配与栈帧
+/// x86-64 的寄存器分配与栈帧，连同分配前后的优化；拆开的见 [`RegAllocOnly`](crate::RegAllocOnly)
 pub struct X86RegAlloc {
     fast: bool,
     unwind: bool,
@@ -52,6 +56,18 @@ impl X86RegAlloc {
     }
 }
 
+impl Config for X86RegAlloc {
+    type Isa = X86;
+
+    fn isa(&self) -> X86 {
+        X86 { unwind: self.unwind, ..X86::new() }
+    }
+
+    fn is_fast(&self) -> bool {
+        self.fast
+    }
+}
+
 impl Pass for X86RegAlloc {
     fn name(&self) -> &str {
         "x86-regalloc"
@@ -62,27 +78,14 @@ impl Pass for X86RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let isa = X86 { unwind: self.unwind, ..X86::new() };
-        regalloc::run(ssa, cx.dialects(), op, &isa, self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
-        post_ra(ssa, cx, op, isa.roles());
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        PreRegAllocStep::run(cx, ssa, op, self, exec)
+            .and_then(|()| self.allocate(cx, ssa, op, exec))
+            .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))
+            .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
+            .map_err(|e| PassError::new(self.name(), e))?;
+        finish(ssa, op);
         Ok(())
-    }
-}
-
-/// 分配后清理（同 aarch64-post-ra 的次序，x86 没有单独的分配后 pass）：删死拷贝（跨块看寄存器活跃性）、删多余的写栈槽、
-/// 删多余的读栈槽。x86 的 op 没登记"operand 寄存器可任意换"，复制传播只删拷贝、不改读者
-fn post_ra(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, op: OpId, roles: &Roles) {
-    let phys = |t: &Type<'_>| reg_of(t).and_then(|(c, n)| Some((c, n?)));
-    let is_sp = |t: &Type<'_>| reg_of(t) == Some((RegClass::Int, Some(RSP)));
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
-    for f in funcs {
-        let Some(&region) = ssa.op(f).regions().first() else { continue };
-        super::machine::copy_prop(ssa, region, roles, phys, |_, _| false, RSP, |(c, n)| c == RegClass::Int && matches!(n, 3 | 5 | 12..=15));
-        super::machine::redundant_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, |_| None);
-        super::machine::dead_slot_stores(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp);
-        super::machine::redundant_slot_loads(ssa, region, roles, cx.dialects(), cx.ctx(), is_sp, phys, &[], |_, _| false, |(c, n)| c == RegClass::Int && matches!(n, 3 | 5 | 12..=15));
-        super::machine::drop_outgoing_args(ssa, region);
     }
 }
 
@@ -166,7 +169,7 @@ fn sp_disp(base: Option<ValueId>, index: Option<ValueId>, addr: &Addr, sp: Value
 }
 
 /// x86 的发射与 op 角色表
-struct X86 {
+pub(super) struct X86 {
     roles: Roles,
     /// 出调用帧信息（[`X86RegAlloc::unwind_tables`]）
     unwind: bool,
@@ -192,24 +195,18 @@ impl X86 {
 
 /// `mov r64, r64` 是拷贝（8 / 16 位的合并旧值，不算）
 impl<'a> MachineOp<'a> for x86::MovRr {
-    fn copy_src(&self) -> Option<ValueId> {
-        (self.old.is_none() && self.rd.size == Size::Q).then_some(self.src)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| (op.old.is_none() && op.rd.size == Size::Q).then_some(op.src));
 }
 
 /// `movaps` 是拷贝
 /// 装立即数（`mov r, imm` / `movabs`）：可在用处重做（同 aarch64 的 movz / movn）。写 8 / 16 位、要并入旧值的不算。
 /// 原来 x86 没有可重做的常量：bitcount 里 `mov rsi, 0` 溢出到栈再逐个读出，movabs 掩码跨调用占被调用者保存寄存器
 impl<'a> MachineOp<'a> for x86::MovRi {
-    fn remat(&self) -> bool {
-        self.old.is_none()
-    }
+    const REMAT: Option<fn(&Self) -> bool> = Some(|op| op.old.is_none());
 }
 
 impl<'a> MachineOp<'a> for x86::MovapsRr {
-    fn copy_src(&self) -> Option<ValueId> {
-        Some(self.src1)
-    }
+    const COPY_SRC: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src1));
 }
 
 /// `lea rd, [sp + k]`
@@ -221,24 +218,24 @@ impl<'a> MachineOp<'a> for x86::LeaRm {
 
 /// 调用并终结本块：正常返回落空到第 0 个后继
 impl<'a> MachineOp<'a> for x86::Invoke {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
 
 impl<'a> MachineOp<'a> for x86::Call {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 }
 
 /// 间接调用：`rsp` 操作数是"压返回地址"的隐式读，不占出参区（偏移 -8：出参区大小按 `偏移 + 8` 算）
 impl<'a> MachineOp<'a> for x86::CallR64 {
-    fn is_call(&self) -> bool {
+    fn is_call() -> bool {
         true
     }
 
@@ -248,13 +245,13 @@ impl<'a> MachineOp<'a> for x86::CallR64 {
 }
 
 impl<'a> MachineOp<'a> for x86::Ret {
-    fn is_ret(&self) -> bool {
+    fn is_ret() -> bool {
         true
     }
 }
 
 impl<'a> MachineOp<'a> for x86::JccRel32 {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(1)
     }
 
@@ -269,7 +266,7 @@ impl<'a> MachineOp<'a> for x86::JccRel32 {
 }
 
 impl<'a> MachineOp<'a> for x86::Fallthrough {
-    fn fall(&self) -> Option<usize> {
+    fn fall() -> Option<usize> {
         Some(0)
     }
 }
@@ -281,9 +278,7 @@ impl<'a> MachineOp<'a> for x86::MovRm {
 }
 
 impl<'a> MachineOp<'a> for x86::MovMr {
-    fn stored_value(&self) -> Option<ValueId> {
-        Some(self.src)
-    }
+    const STORED_VALUE: Option<fn(&Self) -> Option<ValueId>> = Some(|op| Some(op.src));
 
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
@@ -367,7 +362,7 @@ macro_rules! two_address {
     ($($t:ident),* $(,)?) => {
         $(
             impl<'a> MachineOp<'a> for x86::$t {
-                fn tied(&self) -> Option<usize> {
+                fn tied() -> Option<usize> {
                     Some(0)
                 }
             }
@@ -412,16 +407,23 @@ const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 
 impl Isa for X86 {
     /// 可交换的两地址指令（add / and / or / xor / imul 的寄存器形式）：绑定结果的 src1 之后还要用、src2 在本块定义且在这里用完时，
     /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
-    fn prepare(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
+    fn commute(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
         for b in cx.ssa.region(region).blocks().to_vec() {
-            // 取反会新建 op：每处理一条都按块里当前的 op 重新取（原来用开头的快照，前一个 cmov 取反新建的 op 不在里面，那里的用处
-            // 被当成"之后还要用"，minmax 的第二个 cmov 就没取反）
-            let mut at = 0;
-            loop {
-                let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
-                let Some(&o) = ops.get(at) else { break };
-                at += 1;
-                let at = at - 1;
+            let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
+            // 各 op 在块里的次序。中途新建的 op 不在里面：它们都建在正处理的那条之前，不算"之后"
+            let order: IdMap<OpId, usize> = ops.iter().enumerate().map(|(k, &o)| (o, k)).collect();
+            // 各值在本块里最后一次使用、别的块里有没有用处，问到时求一次：下面的改写只在同一条里对调操作数、把用处换给建在
+            // 原处的新 op，不改变"之后还用不用"（上万处使用的值，每条都从头找是平方级的）
+            let last: RefCell<IdMap<ValueId, (Option<usize>, bool)>> = RefCell::default();
+            let last_use = |ssa: &SsaCfg<'_>, v: ValueId| {
+                *last.borrow_mut().entry(v).or_insert_with(|| {
+                    let uses = ssa.value(v).uses();
+                    (uses.iter().filter_map(|u| order.get(&u.op).copied()).max(), uses.iter().any(|u| ssa.op(u.op).parent_block() != Some(b)))
+                })
+            };
+            for (at, &o) in ops.iter().enumerate() {
+                let later_here = |ssa: &SsaCfg<'_>, v: ValueId| last_use(ssa, v).0.is_some_and(|k| k > at);
+                let later = |ssa: &SsaCfg<'_>, v: ValueId| last_use(ssa, v).1 || later_here(ssa, v);
                 // `and r, imm` 的结果没人用、只用它的标志（选指令把 `and` 后的 `cmp 0` 省掉、直接读 `and` 的标志）：换成 `test r, imm`
                 // ——and 两地址会破坏 r，r 之后还要用就得先拷（kern::ops::minmax 奇偶测试 `mov x3, x11; and x3, 1; cmovne`）；
                 // 标志一样（ZF / SF / PF 按结果，CF = OF = 0）
@@ -448,11 +450,8 @@ impl Isa for X86 {
                     && s1 != s2
                     && cx.ssa.op(o).name().starts_with("x86.cmov")
                 {
-                    let later = |v: ValueId| {
-                        cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
-                    };
-                    let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
-                    if later(s1) && local && !later(s2) && let Some(n) = invert_cmov(cx, o) {
+                    let local = cx.ssa.value(s2).block() == Some(b);
+                    if later(cx.ssa, s1) && local && !later(cx.ssa, s2) && let Some(n) = invert_cmov(cx, o) {
                         let old = cx.ssa.op(o).result(0);
                         cx.ssa.value_mut(old).replace_all_uses(n);
                         cx.ssa.op_mut(o).erase();
@@ -487,25 +486,21 @@ impl Isa for X86 {
                 if !commutes || s1 == s2 {
                     continue;
                 }
-                let later = |v: ValueId| {
-                    cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_none_or(|j| j > at))
-                };
                 // 在这里用完：本块里先定义（或就是本块的块参数，如环里的累加器）、之后没人用
-                let local = cx.ssa.value(s2).defining_op().is_some_and(|d| ops[..at].contains(&d)) || cx.ssa.block(b).args().contains(&s2);
+                let local = cx.ssa.value(s2).block() == Some(b);
                 // 两边都在这里用完时，让本块的块参数（环里的累加器）当被绑定的源，结果和它同一个寄存器回环头（同 LLVM
                 // TwoAddressInstruction::isProfitableToCommute 偏向与结果去处同寄存器的源）：kern::ops::add64 尾环原来
                 // `add r10, rax; mov rax, r10`
                 // 累加器是环头的块参数、add 常在环体块里：本块以无条件跳转把结果传回 s2 所在块、恰在 s2 的位置（回边重新定义 s2，
                 // s2 在本块末已死，即便环出口还用它），且 s2 在本块后面不再用
                 let res = cx.ssa.op(o).result(0);
-                let later_here = |v: ValueId| cx.ssa.value(v).uses().iter().any(|u| u.op != o && ops.iter().position(|&x| x == u.op).is_some_and(|j| j > at));
-                let back = ops.last().and_then(|&t| {
+                let back = cx.ssa.block(b).last_op().and_then(|t| {
                     let t = cx.ssa.op(t);
                     t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args.clone())).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args.clone())))
                 });
                 let carried = back.is_some_and(|(d, args)| args.iter().position(|&a| a == res).is_some_and(|k| cx.ssa.block(d).args().get(k) == Some(&s2)));
-                let acc = !later(s1) && !later_here(s2) && carried;
-                if (later(s1) && local && !later(s2)) || acc {
+                let acc = !later(cx.ssa, s1) && !later_here(cx.ssa, s2) && carried;
+                if (later(cx.ssa, s1) && local && !later(cx.ssa, s2)) || acc {
                     cx.ssa.op_mut(o).set_operand(0, s2);
                     cx.ssa.op_mut(o).set_operand(1, s1);
                 }

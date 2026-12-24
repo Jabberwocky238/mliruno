@@ -77,7 +77,8 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn is<T: Op<'a>>(self) -> bool {
         let op = self.id;
-        self.ssa.op(op).name().strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
+        // 先比总长度：一串 `is` 逐个试时，绝大多数在这一步就排除，不比字符串
+        Self::is_named::<T>(self.ssa.op(op).name())
     }
 
     /// 完整 op 名
@@ -238,15 +239,28 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn preorder(self) -> Preorder<'s, 'a> {
         let op = self.id;
-        Preorder { ssa: self.ssa, stack: alloc::vec![(op, true)] }
+        Preorder { ssa: self.ssa, stack: alloc::vec![(op, true)], inside: 1 }
     }
 
     /// `op` and every op in its regions, each after those inside it
     #[inline]
     pub fn postorder(self) -> Vec<OpId> {
-        let op = self.id;
-        let mut out = Vec::new();
-        self.ssa.post(op, &mut out);
+        self.postorder_skipping(|_| false)
+    }
+
+    /// [`postorder`](Self::postorder), without going into the regions of the ops `skip` picks (they are in the list themselves)
+    pub fn postorder_skipping(self, skip: impl Fn(OpId) -> bool) -> Vec<OpId> {
+        // 外层在前、里面的倒着走，整个翻过来就是后序
+        let (mut out, mut work) = (Vec::new(), alloc::vec![self.id]);
+        while let Some(o) = work.pop() {
+            out.push(o);
+            if !skip(o) {
+                for &b in self.ssa.op(o).regions().iter().flat_map(|&r| self.ssa.region(r).blocks()) {
+                    work.extend(self.ssa.block(b).ops());
+                }
+            }
+        }
+        out.reverse();
         out
     }
 
@@ -394,6 +408,16 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         self.ssa.unuse(old, u);
         self.ssa.value_data_mut(v).uses.push(u);
         self.ssa.node_mut(op).op.operands_mut()[i] = v;
+    }
+
+    /// Replaces every operand that is `old` with `new`
+    pub fn replace_operand(&mut self, old: ValueId, new: ValueId) {
+        let op = self.id;
+        for i in 0..self.ssa.node(op).op.operands().len() {
+            if self.ssa.node(op).op.operands()[i] == old {
+                self.set_operand(i, new);
+            }
+        }
     }
 
     /// Sets operand group `g` of `op` to `vs` (the group may change size)

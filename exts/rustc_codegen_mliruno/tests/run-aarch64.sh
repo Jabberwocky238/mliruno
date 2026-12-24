@@ -12,14 +12,16 @@ root=$(dirname "$here")
 backend=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-names="basic globals arith regs args"
+names="basic globals arith regs args narrow"
 
 for n in $names; do cp "$here/${n}_driver.c" "$out/"; done
 # O0 时 core 里的前置条件检查会调 panic：带上目标的 libcore（与 compiler_builtins）
 sysroot=$(rustc +nightly --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/lib
 cp "$sysroot"/libcore-*.rlib "$out/libcore.rlib"
 cp "$sysroot"/libcompiler_builtins-*.rlib "$out/libcb.rlib"
+# 有 <名字>_peer.rs 的另带一个目标文件：互相调用的另一方，总由普通 rustc 编
 for n in $names; do
+    if [ -f "$here/${n}_peer.rs" ]; then rustc +nightly --target aarch64-unknown-linux-gnu --crate-type=lib -Cpanic=abort -O --emit=obj -o "$out/${n}_peer.o" "$here/${n}_peer.rs" 2>/dev/null; fi
     rustc +nightly --target aarch64-unknown-linux-gnu --crate-type=lib -Cpanic=abort -O --emit=obj -o "$out/ref_$n.o" "$here/$n.rs" 2>/dev/null
     for opt in "" -O; do
         rustc +nightly -Zcodegen-backend="$backend" --target aarch64-unknown-linux-gnu --crate-type=lib --edition=2024 -Cpanic=abort -Ccodegen-units=1 $opt --emit=obj -o "$out/$n$opt.o" "$here/$n.rs" 2>/dev/null
@@ -27,7 +29,7 @@ for n in $names; do
 done
 (cd "$out" && tar cf - .) | docker run --rm -i mliruno-cross sh -c '
     mkdir /w && cd /w && tar xf - && fail=0
-    link() { aarch64-linux-gnu-gcc -static -o "$1" "$2" "$3" libcore.rlib libcb.rlib; }
+    link() { aarch64-linux-gnu-gcc -static -o "$1" "$2" "$3" $(ls ${n}_peer.o 2>/dev/null) libcore.rlib libcb.rlib; }
     for n in '"$names"'; do
         aarch64-linux-gnu-gcc -w -O1 -c ${n}_driver.c -o ${n}_driver.o
         link x_ref_$n ${n}_driver.o ref_$n.o

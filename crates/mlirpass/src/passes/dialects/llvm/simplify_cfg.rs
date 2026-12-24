@@ -874,8 +874,8 @@ impl<'a> Rule<'a> for SinkCommonTail {
         let mut group: Vec<(OpId, OpId)> = Vec::new();
         let preds: Vec<OpId> = ssa.block(dest).preds().iter().map(|u| u.op).collect();
         for &t in &preds {
-            let Some(br) = ssa.op(t).get::<llvm::BrOp>() else { continue };
-            if br.dest_operands != r.dest_operands || group.iter().any(|&(g, _)| g == t) {
+            // br 的操作数就是传给后继的实参
+            if !ssa.op(t).is::<llvm::BrOp>() || ssa.op(t).operands() != &r.dest_operands[..] || group.iter().any(|&(g, _)| g == t) {
                 continue;
             }
             let Some(y) = ssa.op(t).prev() else { continue };

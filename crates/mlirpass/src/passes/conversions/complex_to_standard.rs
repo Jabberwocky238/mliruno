@@ -8,10 +8,11 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Str, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate};
 use mlirformat::dialects::{complex, math};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{ComplexRange, Lowering};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -43,7 +44,7 @@ impl Pass for ComplexToStandard {
         "convert-complex-to-standard"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

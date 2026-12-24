@@ -4,20 +4,29 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::ldst_imm::Variant;
 use super::ldst_reg::{Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// STRB（寄存器偏移）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.strb_reg",
+    format = "$rt `,` $rn `,` $rm ` ` `[` `option` `=` $option `]` (`shift` $shift^)? attr-dict `:` type($rt) `,` type($rn) `,` type($rm) `->` `(` `)`",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct StrbReg {
     /// 存入的数据 Rt（编号 31 为零寄存器），按 W 读
+    #[dtype(reg = Gpr)]
     pub rt: ValueId,
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 偏移 Rm（编号 31 为零寄存器），按 option 以 W 或 X 读
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 扩展方式：2 uxtw、3 lsl、6 sxtw、7 sxtx
     pub option: u8,
@@ -40,6 +49,7 @@ impl From<Fields> for StrbReg {
             rm: f.rm,
             option: f.option,
             shift: f.shift,
+            ..Self::default()
         }
     }
 }
@@ -57,28 +67,12 @@ impl StrbReg {
     }
 }
 
-impl<'a> Op<'a> for StrbReg {
-    const NAME: &str = "strb_reg";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<StrbReg>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for StrbReg {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for StrbReg {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for StrbReg {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -127,9 +121,6 @@ mod tests {
         rejects_asm::<StrbReg>(&["strb w0, [x1, x2, uxtx #0]", "strb w0, [x1, w2]", "strb w0, [x1, x2, lsl #5]", "strb w0, [w1, x2]"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for StrbReg {}
 impl crate::MemAccess for StrbReg {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

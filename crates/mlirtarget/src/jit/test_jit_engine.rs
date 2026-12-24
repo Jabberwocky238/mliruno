@@ -5,7 +5,6 @@ use alloc::string::String;
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 use mlirformat::{At, Dialect, Dialects, SsaCfg};
-use moremath::ThreadSingle;
 
 use super::JitEngine;
 use crate::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder};
@@ -47,10 +46,11 @@ fn call(addr: u64, x: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
 fn elf_module_runs() {
     let ds = dialects();
     let ctx = Context::new();
-    let mut ssa = ds.parse(&ctx, "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n", &crate::test_exec()).unwrap();
+    let mut ssa = ds.parse(&ctx, "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n", &crate::one_thread()).unwrap();
     // inc(x) = x + 1（局部函数）
     func(&ds, &ctx, &mut ssa, "inc", true, "add x0, x0, #1\nret\n");
     // f(x) = triple(inc(x)) + k + counter；counter += 1
@@ -66,7 +66,7 @@ fn elf_module_runs() {
     let obj = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() });
     let mut jit = JitEngine::new(Aarch64::new()).unwrap();
     let resolve = |n: &str| (n == "host_triple").then_some(host_triple as extern "C" fn(i64) -> i64 as usize as u64);
-    jit.add(&obj, &ThreadSingle, &resolve).unwrap();
+    jit.add(&obj, &crate::one_thread(), &resolve).unwrap();
     let f = jit.function("f").unwrap().addr();
     assert_eq!(call(f, 1), 3 * 2 + 100 + 5);
     assert_eq!(call(f, 1), 3 * 2 + 100 + 6);

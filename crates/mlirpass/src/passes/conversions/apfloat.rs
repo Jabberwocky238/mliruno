@@ -15,9 +15,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, Const, FloatKind, FunctionType, OpId, ShapedKind, Signedness, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, func, math, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -60,7 +61,7 @@ impl Pass for ArithToApFloat {
         "convert-arith-to-apfloat"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         run(&self.behaviors, cx, ssa, op, false, self.name())
     }
 }
@@ -70,7 +71,7 @@ impl Pass for MathToApFloat {
         "convert-math-to-apfloat"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         run(&self.behaviors, cx, ssa, op, true, self.name())
     }
 }

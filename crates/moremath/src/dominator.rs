@@ -256,6 +256,12 @@ impl DomTree {
         self.reachable(n).then(|| self.pre[n])
     }
 
+    /// How many nodes `n` dominates, itself included (0 when unreachable).
+    pub fn subtree_len(&self, n: usize) -> usize {
+        // Finished before `n` = entered before it but its open ancestors, plus its proper descendants.
+        if self.reachable(n) { self.post[n] + self.depth[n] + 1 - self.pre[n] } else { 0 }
+    }
+
     /// The nodes `n` immediately dominates, in node order.
     pub fn children(&self, n: usize) -> &[usize] {
         &self.kids[self.start[n]..self.start[n + 1]]
@@ -485,6 +491,7 @@ mod tests {
             let all = reach(&g, NONE);
             for a in 0..n {
                 let without = reach(&g, a);
+                assert_eq!(t.subtree_len(a), (0..n).filter(|&b| all[a] && all[b] && !without[b]).count(), "{a}：{g:?}");
                 for b in 0..n {
                     assert_eq!(t.dominates(a, b), all[a] && all[b] && !without[b], "{a} dom {b} in {g:?}");
                 }

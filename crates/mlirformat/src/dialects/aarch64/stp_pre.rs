@@ -4,26 +4,35 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
+use super::common::{Checked, Encodable};
 use super::ldst_imm::Variant;
-use super::ldst_pair::PairMode;
-use super::ldst_pair::{Fields, Form};
+use super::ldst_pair::{PairMode, Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, MCParse, MCPrint, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// STP（前变址）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.stp_pre",
+    format = "$rt `,` $rt2 `,` $rn ` ` `[` `offset` `=` $offset `]` (`wide` $wide^)? attr-dict `:` type($rt) `,` type($rt2) `,` type($rn) `->` type($wb)",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct StpPre {
     /// 第一个存入的数据 Rt（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rt: ValueId,
     /// 第二个存入的数据 Rt2（编号 31 为零寄存器）
+    #[dtype(reg = Gpr)]
     pub rt2: ValueId,
     /// 数据为 X（否则 W）
     pub wide: bool,
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 回写后基址的寄存器（与 Rn 同一寄存器）
+    #[dtype]
     pub wb: Gpr,
     /// 字节偏移
     pub offset: i64,
@@ -46,6 +55,7 @@ impl From<Fields> for StpPre {
             rn: f.rn,
             wb: f.wb,
             offset: f.offset,
+            ..Self::default()
         }
     }
 }
@@ -64,28 +74,12 @@ impl StpPre {
     }
 }
 
-impl<'a> Op<'a> for StpPre {
-    const NAME: &str = "stp_pre";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<StpPre>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for StpPre {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for StpPre {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for StpPre {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -134,9 +128,6 @@ mod tests {
         rejects_asm::<StpPre>(&["stp x0, x1, [x2, #1024]!", "stp x0, w1, [x2, #8]!", "stp x0, x1, [x0, #16]!"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for StpPre {}
 impl crate::MemAccess for StpPre {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

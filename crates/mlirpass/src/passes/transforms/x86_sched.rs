@@ -2,12 +2,13 @@
 //! 超压先减压、CopyConstrain）。
 //!
 //! 调度表照 LLVM 对 x86-64 缺省 CPU（generic，SandyBridge 一档的调度模型 `X86SchedSandyBridge.td`）：每拍至多 4 条；
-//! 整数运算 1 拍，cmov 与按 cl 移位 2，乘 3、除 40，读内存 5；SSE 整数 1、乘 5，浮点加减比较 3、乘 5、除 14 / 22、转换 4。
+//! 整数运算 1 拍，cmov 与按 cl 移位 2，乘 3、除 40，读内存 5；SSE 整数 1、乘 5，浮点加减比较 3、乘 5、除 14 / 22、开方 14 / 21、转换 4。
 //! 调用、跳转、返回、原子读改写、fence、内联汇编、落地块是屏障。标志位（eflags）不参与分配，按唯一资源排序。
 //! 选指令会产出的 op 逐个登记；没登记的报错（同 aarch64 / riscv）。
 
+use functable::MultiThreadExecutor;
 use mlirformat::dialects::x86;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use mlircontext::{OpId, Type};
 use unoalloc::RegClass;
 
@@ -40,7 +41,7 @@ impl Pass for X86Sched {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
 }
@@ -73,6 +74,8 @@ fn model() -> Model {
     m.pure::<x86::SetbR>(1).pure::<x86::SetbeR>(1).pure::<x86::SeteR>(1).pure::<x86::SetgR>(1).pure::<x86::SetgeR>(1).pure::<x86::SetlR>(1);
     m.pure::<x86::SetleR>(1).pure::<x86::SetneR>(1).pure::<x86::SetnoR>(1).pure::<x86::SetnpR>(1).pure::<x86::SetnsR>(1).pure::<x86::SetoR>(1);
     m.pure::<x86::SetpR>(1).pure::<x86::SetsR>(1);
+    // 带溢出标志的加减常量（其余加减常量用 lea）
+    m.pure::<x86::AddRi>(1).pure::<x86::SubRi>(1);
     // cmov 2 拍（SandyBridge 是两个 uop）、按 cl 移位 / 循环移位 2 拍
     m.pure::<x86::CmovaRr>(2).pure::<x86::CmovaeRr>(2).pure::<x86::CmovbRr>(2).pure::<x86::CmovbeRr>(2).pure::<x86::CmoveRr>(2).pure::<x86::CmovgRr>(2);
     m.pure::<x86::CmovgeRr>(2).pure::<x86::CmovlRr>(2).pure::<x86::CmovleRr>(2).pure::<x86::CmovneRr>(2).pure::<x86::CmovnoRr>(2).pure::<x86::CmovnpRr>(2);
@@ -109,6 +112,8 @@ fn model() -> Model {
     // 浮点除：单精度 14、双精度 22
     m.pure::<x86::DivpsRr>(14).pure::<x86::DivssRr>(14);
     m.pure::<x86::DivpdRr>(22).pure::<x86::DivsdRr>(22);
+    // 开方：单精度 14、双精度 21
+    m.pure::<x86::SqrtssRr>(14).pure::<x86::SqrtsdRr>(21);
     // 浮点 / 整数转换 4 拍
     m.pure::<x86::Cvtdq2pdRr>(4).pure::<x86::Cvtdq2psRr>(4).pure::<x86::Cvtsd2ssRr>(4).pure::<x86::Cvtsi2sdRr>(4).pure::<x86::Cvtsi2ssRr>(4).pure::<x86::Cvtss2sdRr>(4);
     m.pure::<x86::Cvttpd2dqRr>(4).pure::<x86::Cvttps2dqRr>(4).pure::<x86::Cvttsd2siRr>(4).pure::<x86::Cvttss2siRr>(4);

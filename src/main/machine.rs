@@ -6,9 +6,10 @@
 // 架构按特性 `dialect-*` 编进来：没开全时有的变量、兜底分支用不上
 #![cfg_attr(not(all(feature = "dialect-x86", feature = "dialect-aarch64", feature = "dialect-riscv")), allow(unused_variables, unreachable_code, unreachable_patterns))]
 
+use functable::MultiThreadExecutor;
 use mliruno::context::{Context, Op};
 use mliruno::format::dialects::func::FuncOp;
-use mliruno::format::{At, Dialects, Exec, SsaCfg};
+use mliruno::format::{At, Dialects, SsaCfg};
 #[cfg(feature = "dialect-aarch64")]
 use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
 #[cfg(feature = "dialect-riscv")]
@@ -132,7 +133,7 @@ impl Machine {
     /// 汇编源码 → IR：每个函数（非 `.L` 开头的标签开始一个）一个 `func.func`，函数体读进它的 region；
     /// `.globl` 的函数公开，其余 private。只认代码段的伪指令（数据请写成 `.mlir` 的 `memref.global`）。
     /// `dialects` 要含 func 方言与这台机器的指令方言
-    pub fn read_asm<'a>(self, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src: &str) -> Result<SsaCfg<'a>, String> {
+    pub fn read_asm<'a>(self, dialects: &Dialects, ctx: &Context, exec: &MultiThreadExecutor, src: &str) -> Result<SsaCfg<'a>, String> {
         let mut globals: Vec<&str> = Vec::new();
         // （名字，函数体）
         let mut funcs: Vec<(&str, String)> = Vec::new();

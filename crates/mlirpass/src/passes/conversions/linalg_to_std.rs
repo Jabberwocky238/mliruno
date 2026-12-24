@@ -12,9 +12,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, FunctionType, NamedAttr, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{func, linalg, memref};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Build;
 use crate::passes::GeneralizeTable;
@@ -76,7 +77,7 @@ impl Pass for LinalgToStandard {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && (ssa.op(o).is::<linalg::Generic>() || self.table.contains(ssa.op(o).name()))).collect();
         let Some(&top) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());

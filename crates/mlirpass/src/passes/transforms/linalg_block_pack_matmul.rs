@@ -11,9 +11,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Const, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, tensor};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::linalg_generalize::{GeneralizeTable, iterator, maps_of};
 use super::Canonicalize;
@@ -73,7 +74,7 @@ impl Pass for LinalgBlockPackMatmul {
         "linalg-block-pack-matmul"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

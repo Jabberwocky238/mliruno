@@ -11,9 +11,10 @@ mod ops;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{builtin, scf};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{At, Def, SsaCfg};
 
 use super::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
@@ -356,7 +357,7 @@ impl Pass for XeGPUWgToSgDistribute {
         "xegpu-wg-to-sg-distribute"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let info = Info::collect(ssa, &ops);
         let mut st = St::default();

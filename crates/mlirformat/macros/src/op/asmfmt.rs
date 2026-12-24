@@ -28,7 +28,7 @@ pub enum Kind<'s> {
 pub fn kind<'s>(s: &'s Schema, f: &'s Field, err: &dyn Fn(String) -> Error) -> syn::Result<Kind<'s>> {
     Ok(match (&f.role, f.arity) {
         (Role::Operand { var: Some(r) }, Arity::One) if s.by_ident(r).is_none() => Kind::RegOperand(r),
-        (Role::Result { .. }, _) if f.reg => Kind::RegResult,
+        (Role::Result { .. }, Arity::One) if f.reg => Kind::RegResult,
         (Role::Successor, Arity::One) => Kind::Successor,
         (Role::Prop { .. }, _) => Kind::Value,
         _ => return Err(err(format!("`${}` 不能出现在 asmfmt / mcfmt 里（须为寄存器、单个 successor 或属性）", f.name))),
@@ -67,7 +67,10 @@ pub fn track(s: &Schema) -> TokenStream {
     for f in &s.fields {
         if matches!(f.role, Role::Result { .. }) && f.reg {
             let id = &f.ident;
-            out.extend(quote!(p.def_reg(#root::Reg::def_unit(&__op.#id));));
+            out.extend(match f.arity {
+                Arity::One => quote!(p.def_reg(#root::Reg::def_unit(&__op.#id));),
+                _ => quote!(for __r in __op.#id.iter() { p.def_reg(#root::Reg::def_unit(__r)); }),
+            });
         }
     }
     out

@@ -209,7 +209,7 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
         let Some(v) = call(rw, op, self.cc, Ok(name), &[r.operand0, r.operand1, slot], usize::MAX, &[vec![Class::X(xlen), Class::X(xlen)]]) else { return false };
         let flag = {
             let mut e = Emit::<X>::new(rw, op);
-            e.v(&riscv::Lw { rs1: slot, offset: riscv::Lo12::Imm(0), rd: riscv::Gpr::default() })
+            e.v(&riscv::Lw { rs1: slot, offset: riscv::Lo12::Imm(0), ..Default::default() })
         };
         for u in users {
             let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };

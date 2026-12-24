@@ -14,9 +14,10 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Dim, FunctionType, OpId, Shaped, ShapedKind, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -42,7 +43,7 @@ impl Pass for LowerDeallocations {
         "bufferization-lower-deallocations"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let fail = |m: &str| PassError::new(self.name(), String::from(m));
         if !ssa.op(root).is::<mlirformat::dialects::builtin::ModuleOp>() && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));

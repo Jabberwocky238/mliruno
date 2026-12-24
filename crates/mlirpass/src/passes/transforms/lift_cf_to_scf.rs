@@ -14,9 +14,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
 use crate::behaviors::{CfCase, cf_case_bits, cf_cases, make_cf_switch};
@@ -44,7 +45,7 @@ impl Pass for LiftControlFlowToScf {
         "lift-cf-to-scf"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if ssa.op(f).regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty()) {

@@ -8,10 +8,11 @@ mod invariance;
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use invariance::Invariance;
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
 use crate::{Behaviors, Pass, PassCx, PassError};
@@ -61,7 +62,7 @@ impl Pass for AffineLoopInvariantCodeMotion {
         "affine-loop-invariant-code-motion"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         // 后序：内层循环先处理
         for lp in ssa.op(root).postorder() {
             let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };

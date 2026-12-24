@@ -17,9 +17,10 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, BlockId, FunctionType, IdMap, IdSet, IntoStatic, NamedAttr, OpId, RegionId, Str, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, async_, cf, func};
-use mlirformat::{At, Cursor, Exec, Mapping, SsaCfg, SymbolOp, Table};
+use mlirformat::{At, Cursor, Mapping, SsaCfg, SymbolOp, Table};
 
 use crate::passes::conversions::{Build, ScfToCf};
 use crate::{Pass, PassCx, PassError};
@@ -408,7 +409,7 @@ impl Pass for AsyncToAsyncRuntime {
         "async-to-async-runtime"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let mut l = Lowering { cx, coros: IdMap::default() };
         let mut names = Names::new(ssa, body);
@@ -460,7 +461,7 @@ impl Pass for AsyncFuncToAsyncRuntime {
         "async-func-to-async-runtime"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let mut l = Lowering { cx, coros: IdMap::default() };
         // async.func → 带协程骨架的 func.func（上游 `AsyncFuncOpLowering`）
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<async_::FuncOp>()).collect();

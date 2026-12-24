@@ -4,9 +4,10 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Scalar, ShapedType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, vector};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use super::Canonicalize;
 use crate::behaviors::{vector_combine, vector_masking};
@@ -59,7 +60,7 @@ impl Pass for LowerVectorMultiReduction {
         "lower-vector-multi-reduction"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.stages.iter().try_for_each(|s| s.run(cx, ssa, op, exec))
     }
 }

@@ -12,14 +12,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Interners, Operation, OperationState, Type, NamedAttr};
-
 use super::branch::{LD_LO19, decode_offset, encode_offset};
 use super::common::{asm_gpr, name, phys};
 use super::prefetch::{asm_prfop, prfop_name};
 use super::reg::{Gpr, R31};
 use super::symbol::PcRel;
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,59 +75,9 @@ impl Form {
         Ok(())
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut attrs = f.target.attrs();
-        if self.kind == Kind::Prfm {
-            attrs.push(NamedAttr::int("prfop", f.prfop.into()));
-            OperationState::default().with_attrs(itn, attrs)
-        } else {
-            OperationState::default().with_attrs(itn, attrs).result_ty(itn.legacy_ty(&Type::from(f.rt)))
-        }
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.operands().is_empty() {
-            return Err(());
-        }
-        let mut f = Fields { target: PcRel::from_attrs(op, itn)?, ..Fields::default() };
-        match (self.kind, op.result_types()) {
-            (Kind::Prfm, []) => f.prfop = u8::try_from(op.int_attr(itn, "prfop").ok_or(())?).map_err(|_| ())?,
-            (Kind::Ldr | Kind::Ldrsw, [t]) => f.rt = Gpr::try_from(itn.legacy_type(*t))?,
-            _ => return Err(()),
-        }
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let mut f = Fields { target: PcRel::ir_parse(p)?, ..Fields::default() };
-        if self.kind == Kind::Prfm {
-            p.expect("[")?;
-            if !p.eat_kw("prfop") {
-                return p.err("应为属性 `prfop`");
-            }
-            p.expect("=")?;
-            f.prfop = p.number::<u8>()?;
-            p.expect("]")?;
-        }
-        p.expect(":")?;
-        p.expect("->")?;
-        if self.kind == Kind::Prfm {
-            p.expect("(")?;
-            p.expect(")")?;
-        } else {
-            let Ok(rt) = Gpr::try_from(&p.ty()?) else { return p.err("结果必须是 !aarch64.x / !aarch64.w") };
-            f.rt = rt;
-        }
-        self.check(&f).or_else(|e| p.err(e))?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        match self.kind {
-            Kind::Prfm => format!(" {} [prfop = {}] : -> ()", f.target.ir(), f.prfop),
-            _ => format!(" {} : -> {}", f.target.ir(), Type::from(f.rt)),
-        }
+    /// 字段放得进编码（op 的 `Fits` 约束用）
+    pub(super) fn encodable(&self, f: &Fields) -> Result<(), String> {
+        self.check(f).map(drop).map_err(String::from)
     }
 
     pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -196,4 +144,3 @@ impl Form {
         Ok(())
     }
 }
-

@@ -15,9 +15,11 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
+use smallvec::SmallVec;
 
 use super::llvm_lower::header;
 use super::{ReconcileUnrealizedCasts, Split};
@@ -162,7 +164,7 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
         self.target.per_function()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         if self.target.is_func(ssa, op) {
             return self.one(cx, ssa, op, exec);
         }
@@ -174,7 +176,7 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
 
 impl<T: SelectTarget> InstructionSelect<T> {
     /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let name = self.name();
         self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
         let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
@@ -221,19 +223,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
             }
         }
         apply_rounds(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| self.target.round(ssa, o));
-        loop {
-            let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
-                .into_iter()
-                .filter(|&o| self.target.dead_llvm(ssa.op(o).name()))
-                .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
-                .collect();
-            if dead.is_empty() {
-                break;
-            }
-            for o in dead.into_iter().rev() {
-                ssa.op_mut(o).erase();
-            }
-        }
+        dead_code(ssa, f, |name| self.target.dead_llvm(name));
         if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| self.target.is_source(ssa.op(o).name())) {
             return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
         }
@@ -241,7 +231,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
     }
 
     /// 收尾：目标的成对转换、[`ReconcileUnrealizedCasts`]、删死指令
-    fn finish(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn finish(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.target.join(ssa, root);
         ReconcileUnrealizedCasts::new().run(cx, ssa, root, exec)?;
         dead_code(ssa, root, |name| self.target.removable(name));
@@ -277,18 +267,25 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules:
     }
 }
 
-/// 反复删掉 `root` 里结果都没人用、`removable` 的 op，直到不再变化
-pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId, removable: impl Fn(&str) -> bool) {
-    loop {
-        let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
-            .into_iter()
-            .filter(|&o| removable(ssa.op(o).name()) && !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
-            .collect();
-        if dead.is_empty() {
-            return;
+/// 删掉 `root` 里结果都没人用、`removable` 的 op，连同因此没人用了的；`removable` 的 op 不带 region
+fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId, removable: impl Fn(&str) -> bool) {
+    let dead = |ssa: &SsaCfg<'_>, o: OpId| {
+        let o = ssa.op(o);
+        removable(o.name()) && !o.results().is_empty() && o.results().iter().all(|&r| !ssa.value(r).has_uses())
+    };
+    let mut work: Vec<OpId> = Split::ops_within(ssa, root, &[]).into_iter().filter(|&o| dead(ssa, o)).collect();
+    while let Some(o) = work.pop() {
+        // 同一个 op 供给几个操作数时放进来过几次
+        if !ssa.op(o).exists() {
+            continue;
         }
-        for o in dead.into_iter().rev() {
-            ssa.op_mut(o).erase();
-        }
+        debug_assert!(ssa.op(o).regions().is_empty(), "`{}` 带 region：里面用到的值追不出去", ssa.op(o).name());
+        debug_assert!(ssa.op(o).ancestors().any(|x| x == root), "`{}` 在 root 之外", ssa.op(o).name());
+        let operands: SmallVec<[ValueId; 4]> = ssa.op(o).operands().iter().copied().collect();
+        ssa.op_mut(o).erase();
+        work.extend(operands.into_iter().filter_map(|v| ssa.value(v).defining_op()).filter(|&d| dead(ssa, d)));
     }
 }
+
+#[cfg(test)]
+mod test_dead_code;

@@ -18,13 +18,14 @@ mod mfma;
 mod sync;
 mod wmma;
 
+use functable::MultiThreadExecutor;
 use crate::consts::IrBuild;
 use mlirformat::At;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Signedness, Type, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Chipset, Pass, PassCx, PassError, Rewriter, RuleTable};
@@ -59,7 +60,7 @@ impl Pass for AmdgpuToRocdl {
         "convert-amdgpu-to-rocdl"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
 }

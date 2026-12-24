@@ -11,15 +11,15 @@ pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
     fn anchor(&self) -> Option<&str> { None }   // 例如 Some("func.func")
     fn per_function(&self) -> bool { false }    // 只改单个函数内部
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec)
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor)
         -> Result<(), PassError>;
 }
 ```
 
 - `PassCx` 是只读环境：`cx.ctx()` 与 `cx.dialects()`。
-- `Exec`（在 `mlirformat`）是任意 `moremath::Executor` 可 `dyn` 的一面（`Executor` 的方法是泛型的，不能 `dyn`）。
-  并行工作经 `exec.split(|s| { s.spawn(..); .. })`，用法同 `std::thread::scope`：任务可以借用调用方的东西，
-  `split` 返回时全部完成；任务里还可以再 `split`（嵌套并行）。每个 op 每个 pass 一次虚调用，相对 pass 本身的工作量可以忽略。
+- `exec` 是入口建好、原样传下来的执行器。并行工作经 `exec.scope(|s| { s.execute(任务, None); .. })`，用法同
+  `std::thread::scope`：任务可以借用调用方的东西，加入后随时可能开始跑，`scope` 返回时全部完成；任务里还可以再 `scope`（嵌套并行）。
+  池线程的栈是 4 MiB：会随输入长度加深的递归改用堆上的待办表。
 - pass 在一个 op 及其内部运行。锚点与 op 对不上是错误，不会静默跳过。
 
 ## 嵌套并行
@@ -28,7 +28,7 @@ pub trait Pass: Send + Sync {
 let pm = PassManager::on("func.func")
     .add(Canonicalize::new())
     .add(CommonSubexpressionElimination::new());
-pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?;
 ```
 
 - `PassManager::on(anchor)` 对每个名为 `anchor` 的顶层 op 依次运行各 pass。`nest(anchor, inner)` 对当前 op 的
@@ -36,7 +36,7 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 - 这些 op 经 `SsaCfg::lend` 借出成独立 IR，由执行器并行处理，完成后 `unlend` 归还，id 不变。
 - 并行处理的 op 必须与外界隔离（没有 operand、result、successor，不引用外部的值），否则报错。
 - 相邻的声明了 `per_function` 的 pass 会成组：每个函数只借出一次，跑完整组再归还。
-- 只有一个 op 或执行器是单线程时不借出，原地运行（借出的开销是 O(函数大小)）。
+- 只有一个 op 时不借出，原地运行（借出的开销是 O(函数大小)）；借不借与线程数无关，任何线程数产物相同。
 - 流水线可以在运行时按名字组装（`Vec<Box<dyn Pass>>`），`uno-opt` 的 `--pass-pipeline` 就是这样做的。
 
 ## 行为

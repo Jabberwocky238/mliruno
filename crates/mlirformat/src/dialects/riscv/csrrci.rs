@@ -4,24 +4,31 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState};
+use mlircontext::Context;
 
 use super::csr::Csr;
-use super::reg::Gpr;
+use super::reg::{Frm, Gpr};
 use super::zicsr::{Alias, Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, UImm};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, UImm, mlir};
 
 /// CSRRCI：读出旧值并清掉 5 位立即数中为 1 的位
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.csrrci",
+    format = "` ` `[` `csr` `=` $csr `,` `uimm` `=` $uimm `]` attr-dict `:` `->` type($rd) (`,` type($frm)^)?",
+    asm_names = super::common::unnamed
+)]
+#[derive(PartialEq)]
 pub struct Csrrci {
     /// 结果 rd 的寄存器（读出的旧值）
+    #[dtype]
     pub rd: Gpr,
     /// 控制状态寄存器
     pub csr: Csr,
     /// 5 位无符号立即数
     pub uimm: UImm<5>,
     /// 隐式写 `frm`（写 `frm` / `fcsr` 时；多一个 `!riscv.frm` 结果，见 `zicsr.rs`）
-    pub frm: bool,
+    #[dtype]
+    pub frm: Option<Frm>,
 }
 
 const FORM: Form = Form {
@@ -36,38 +43,13 @@ const FORM: Form = Form {
 
 impl From<Fields> for Csrrci {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, csr: f.csr, uimm: UImm(u32::from(f.uimm)), frm: f.frm }
+        Self { rd: f.rd, csr: f.csr, uimm: UImm(u32::from(f.uimm)), frm: f.frm.then_some(Frm), ..Self::default() }
     }
 }
 
 impl Csrrci {
     fn fields(&self) -> Fields {
-        Fields { rd: self.rd, csr: self.csr, uimm: self.uimm.0 as u8, frm: self.frm, ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Csrrci {
-    const NAME: &str = "csrrci";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Csrrci {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Csrrci {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        Fields { rd: self.rd, csr: self.csr, uimm: self.uimm.0 as u8, frm: self.frm.is_some(), ..Fields::default() }
     }
 }
 
@@ -118,7 +100,3 @@ mod tests {
         rejects_asm::<Csrrci>(&["csrci mstatus, 32"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Csrrci {}
-impl crate::MemAccess for Csrrci {}

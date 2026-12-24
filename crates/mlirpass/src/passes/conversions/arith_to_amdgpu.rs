@@ -12,9 +12,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApFloat, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, ShapedKind, Signedness, Type, ValueId};
 use mlirformat::dialects::{amdgpu, arith, llvm, rocdl, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -50,7 +51,7 @@ impl Pass for ArithToAmdgpu {
         "convert-arith-to-amdgpu"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }
 }

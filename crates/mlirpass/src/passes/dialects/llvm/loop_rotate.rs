@@ -16,10 +16,11 @@
 
 use alloc::vec::Vec;
 
+use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, Mapping, SsaCfg, Use};
+use mlirformat::{At, Mapping, SsaCfg, Use};
 
 use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
@@ -64,7 +65,11 @@ impl Pass for LoopRotate {
         if self.exit_only { "llvm-loop-exit-iv" } else { "llvm-loop-rotate" }
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn per_function(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
             let children = isolated_children(ctx, ssa, op);

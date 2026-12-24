@@ -10,6 +10,7 @@
 //!   （`scf.while` + `async.execute`），再 `async.await_all`；`false` 时顺序循环提交第 1 块起的各块，第 0 块在本线程算。
 //! - 同上游的贪心驱动：改写后整个模块做一遍折叠（常量合并、提到作用域开头，删掉死 op）。
 
+use functable::MultiThreadExecutor;
 use mlircontext::ApInt;
 use crate::consts::ConstQuery;
 use alloc::boxed::Box;
@@ -18,7 +19,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, OpId, RegionId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, async_, func, scf};
-use mlirformat::{At, Cursor, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Cursor, Mapping, SsaCfg};
 
 use super::to_runtime::{clone_constants_into, module_body, token_ty, used_values_defined_above, Names};
 use crate::passes::conversions::Build;
@@ -56,7 +57,7 @@ impl Pass for AsyncParallelFor {
         "async-parallel-for"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let Some(body) = module_body(ssa, root) else { return Ok(()) };
         let mut r = Rewrite { cx, pass: self, module: body, names: Names::new(ssa, body) };
         let ops: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<scf::ParallelOp>()).collect();

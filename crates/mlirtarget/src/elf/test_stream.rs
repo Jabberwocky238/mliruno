@@ -6,10 +6,10 @@ use std::num::NonZeroUsize;
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 use mlirformat::{At, Dialect, Dialects, SsaCfg};
-use moremath::{ThreadMulti, ThreadSingle};
+use functable::MultiThreadExecutor;
 
 use super::{Aarch64, ElfArch, ElfReloc, ElfWriter};
-use crate::{ElfObject, Memory, Module, ObjectBuilder, Reloc, Target, TargetError};
+use crate::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Reloc, Target, TargetError};
 
 fn dialects() -> Dialects {
     use mlirformat::dialects::aarch64::Aarch64 as Isa;
@@ -25,7 +25,7 @@ fn dialects() -> Dialects {
     ds
 }
 
-/// `n` 个函数（长短不一，互相调用、取数据地址）加两个全局数据
+/// `n` 个函数（长短不一，第 5 个特别大，互相调用、取数据地址）加两个全局数据
 fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
     use mlirformat::dialects::func::FuncOp;
     let mut ssa = ds.parse(ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n", &crate::test_exec()).unwrap();
@@ -36,8 +36,8 @@ fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
         ssa.op_mut(op).insert(At::End(top));
         let r = ssa.op(op).region(0);
         let mut src = String::new();
-        for k in 0..(i * 7) % 23 {
-            src += &format!("add x{}, x{}, #{}\n", k % 8, (k + 1) % 8, k);
+        for k in 0..if i == 5 { 4000 } else { (i * 7) % 23 } {
+            src += &format!("add x{}, x{}, #{}\n", k % 8, (k + 1) % 8, k % 4096);
         }
         src += &format!("adrp x0, msg\nadd x0, x0, :lo12:msg\nbl f{}\nret\n", (i + 1) % n);
         ds.parse_asm("aarch64", ctx, &mut ssa, r, &src).unwrap();
@@ -73,10 +73,10 @@ fn both<A: ElfArch>(arch: impl Fn() -> ElfWriter<A>, n: usize) -> (Vec<u8>, Vec<
     let ssa = module(&ds, &ctx, n);
     let w = arch();
     let b = ObjectBuilder::new();
-    let obj = b.build(&ThreadSingle, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &w.arch().layout()).unwrap();
+    let obj = b.build(&crate::one_thread(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &w.arch().layout()).unwrap();
     let mut whole = Memory::new();
     w.write(&obj, &mut whole).unwrap();
-    let pool = ThreadMulti::from(NonZeroUsize::new(4).unwrap());
+    let pool = MultiThreadExecutor::from(NonZeroUsize::new(4).unwrap());
     let mut streamed = Memory::new();
     ElfObject::new(arch(), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }).emit(&mut streamed, &pool).unwrap();
     (whole.into_bytes(), streamed.into_bytes())
@@ -84,7 +84,7 @@ fn both<A: ElfArch>(arch: impl Fn() -> ElfWriter<A>, n: usize) -> (Vec<u8>, Vec<
 
 #[test]
 fn streamed_equals_whole() {
-    let (whole, streamed) = both(|| ElfWriter::new(Aarch64::new()), 64);
+    let (whole, streamed) = both(|| ElfWriter::new(Aarch64::new()), 300);
     assert_eq!(whole.len(), streamed.len());
     assert!(whole == streamed, "流式写出与整体写出不同");
 }
@@ -105,13 +105,28 @@ fn streamed_parallel_build_matches() {
     let ssa = module(&ds, &ctx, 40);
     let layout = Aarch64::new().layout();
     let b = ObjectBuilder::new();
-    let one = b.build(&ThreadSingle, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
-    let many = b.build(&ThreadMulti::from(NonZeroUsize::new(4).unwrap()), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
+    let one = b.build(&crate::one_thread(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
+    let many = b.build(&MultiThreadExecutor::from(NonZeroUsize::new(4).unwrap()), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &layout).unwrap();
     let w = ElfWriter::new(Aarch64::new());
     let (mut x, mut y) = (Memory::new(), Memory::new());
     w.write(&one, &mut x).unwrap();
     w.write(&many, &mut y).unwrap();
     assert!(x.into_bytes() == y.into_bytes());
+}
+
+/// 汇编分批并行打印：几批、一批里有特别大的函数，写出的次序与内容都同单线程
+#[test]
+fn asm_text_parallel_matches() {
+    let (ds, ctx) = (dialects(), Context::new());
+    let ssa = module(&ds, &ctx, 300);
+    let text = |exec: &MultiThreadExecutor| {
+        let mut out = Memory::new();
+        AsmText::new(Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }).emit(&mut out, exec).unwrap();
+        String::from_utf8(out.into_bytes()).unwrap()
+    };
+    let one = text(&crate::one_thread());
+    assert_eq!(one.lines().filter(|l| l.starts_with('f') && l.ends_with(':')).collect::<Vec<_>>(), (0..300).map(|i| format!("f{i}:")).collect::<Vec<_>>());
+    assert!(one == text(&MultiThreadExecutor::from(NonZeroUsize::new(4).unwrap())));
 }
 
 #[test]
@@ -123,7 +138,7 @@ fn streamed_error_is_reported() {
     let top = ssa.top();
     let op = ssa.create("func.return", Default::default());
     ssa.op_mut(op).insert(At::End(top));
-    let pool = ThreadMulti::from(NonZeroUsize::new(2).unwrap());
+    let pool = MultiThreadExecutor::from(NonZeroUsize::new(2).unwrap());
     let b = ObjectBuilder::new();
     let r = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }).emit(&mut Memory::new(), &pool);
     assert!(r.is_err());

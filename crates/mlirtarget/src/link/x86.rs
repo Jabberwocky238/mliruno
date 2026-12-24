@@ -2,7 +2,7 @@
 //! `_GLOBAL_OFFSET_TABLE_` 同 lld 在 `.got.plt` 开头。TLS 是 Variant 2；静态可执行文件里 GD / LD / IE / TLSDESC 都同 lld
 //! 改写成 Local Exec（GD / LD 连同紧跟的 `__tls_get_addr` 调用一起改写）。
 
-use super::arch::{check_either, check_signed, get, put};
+use super::arch::{RelocName, check_either, check_signed, get, put};
 use super::{LinkArch, RelocValue, TlsBlock};
 use crate::{I386, X86_64};
 
@@ -108,7 +108,7 @@ impl LinkArch for X86_64 {
     }
 
     fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
-        let name = |n: &str| format!("R_X86_64_{n}");
+        let name = |n| RelocName("R_X86_64_", n);
         let got_pc = (v.got_slot as i64).wrapping_add(v.addend).wrapping_sub(v.place as i64);
         match r_type {
             0 => {}
@@ -236,7 +236,7 @@ impl LinkArch for I386 {
     }
 
     fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
-        let name = |n: &str| format!("R_386_{n}");
+        let name = |n| RelocName("R_386_", n);
         let w32 = |data: &mut [u8], x: i64| put(data, at, 4, x as u64);
         let got_off = (v.got_slot as i64).wrapping_add(v.addend).wrapping_sub(v.got as i64);
         match r_type {

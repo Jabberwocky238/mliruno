@@ -1,28 +1,15 @@
 //! aarch64 各 op 共用的小工具：属性读写、寄存器取用、汇编读写的零件。不是 op。
 
+use core::marker::PhantomData;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Interners, NamedAttr, Operation, Str, Ty, Type, ValueId};
+use mlircontext::{Type, ValueId, Context, Op, OpId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
-use super::symbol::Symbol;
-use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
-
-/// 开关属性 `name`：有（单元值或 `true`）为真，没有为假
-pub(super) fn flag_attr(op: &Operation<'_>, itn: &Interners, name: &str) -> Result<bool, ()> {
-    match op.attr(itn, name) {
-        None | Some(Attribute::Bool(false)) => Ok(false),
-        Some(Attribute::Unit | Attribute::Bool(true)) => Ok(true),
-        Some(_) => Err(()),
-    }
-}
-
-/// 开关属性（只在为真时写）
-pub(super) fn flag<'a>(name: &'static str) -> NamedAttr<'a> {
-    NamedAttr { name: Str::from(name), value: None }
-}
+use crate::{Cases, AsmCursor, ParseError, PrintError, SsaCfg, Constraint, VerifyMsg};
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
@@ -71,14 +58,6 @@ pub(super) fn fname(r: Fpr, op: &str) -> Result<String, PrintError> {
 pub(super) fn asm_fpr(p: &mut AsmCursor<'_>) -> Result<Fpr, ParseError> {
     let w = p.word()?;
     Fpr::from_asm(w).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
-}
-
-/// 期待的结果类型：一个浮点 / SIMD 寄存器
-pub(super) fn fpr_result(types: &[Ty], itn: &Interners) -> Result<Fpr, ()> {
-    match types {
-        [rd] => Fpr::try_from(itn.legacy_type(*rd)),
-        _ => Err(()),
-    }
 }
 
 /// 汇编里读 `, lsl #0|12`（没有则为不移位）
@@ -135,157 +114,6 @@ pub(super) fn asm_imm_width(p: &mut AsmCursor<'_>, wide: bool) -> Result<u64, Pa
     Ok(truncate(v, wide))
 }
 
-/// IR 文字统一形式：` %a, %b [k = v, ..] : ta, tb -> tr, ..`（没有 operand 时为 ` [..] : -> tr`）
-pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], attrs: &[(&str, i128)], results: &[Type<'_>]) -> String {
-    ir_print_sym(ssa, p, operands, None, attrs, results)
-}
-
-/// 同 [`ir_print`]，operand 之后可跟一个符号：` %a, @foo+8 [k = v] : ta -> tr`
-pub(super) fn ir_print_sym(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], sym: Option<&Symbol>, attrs: &[(&str, i128)], results: &[Type<'_>]) -> String {
-    let mut out = String::new();
-    for (i, v) in operands.iter().enumerate() {
-        out.push_str(if i == 0 { " " } else { ", " });
-        out.push_str(&p.value(*v));
-    }
-    if let Some(s) = sym {
-        out.push_str(if operands.is_empty() { " " } else { ", " });
-        out.push_str(&s.ir());
-    }
-    if !attrs.is_empty() {
-        out.push_str(" [");
-        for (i, (k, v)) in attrs.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push_str(&format!("{k} = {v}"));
-        }
-        out.push(']');
-    }
-    out.push_str(" :");
-    for (i, v) in operands.iter().enumerate() {
-        out.push_str(if i == 0 { " " } else { ", " });
-        out.push_str(&format!("{}", ssa.value(*v).ty()));
-    }
-    out.push_str(" ->");
-    if results.is_empty() {
-        out.push_str(" ()");
-    }
-    for (i, t) in results.iter().enumerate() {
-        out.push_str(if i == 0 { " " } else { ", " });
-        out.push_str(&format!("{t}"));
-    }
-    out
-}
-
-/// 统一形式读出的各部分
-pub(super) struct IrParts {
-    pub(super) operands: Vec<ValueId>,
-    pub(super) attrs: Vec<i128>,
-    /// 结果类型（读入时即驻留）
-    pub(super) results: Vec<Ty>,
-}
-
-/// 读统一形式：`operands` 个 operand、按次序的属性 `attrs`
-pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, attrs: &[&str]) -> Result<IrParts, ParseError> {
-    let mut vs = Vec::with_capacity(operands);
-    for i in 0..operands {
-        if i > 0 {
-            p.expect(",")?;
-        }
-        vs.push(p.value(ssa)?);
-    }
-    let mut values = Vec::with_capacity(attrs.len());
-    if !attrs.is_empty() {
-        p.expect("[")?;
-        for (i, k) in attrs.iter().enumerate() {
-            if i > 0 {
-                p.expect(",")?;
-            }
-            if !p.eat_kw(k) {
-                return p.err(format!("应为属性 `{k}`"));
-            }
-            p.expect("=")?;
-            let neg = p.eat("-");
-            let v = p.number::<i128>()?;
-            values.push(if neg { -v } else { v });
-        }
-        p.expect("]")?;
-    }
-    p.expect(":")?;
-    for (i, &v) in vs.iter().enumerate() {
-        if i > 0 {
-            p.expect(",")?;
-        }
-        let t = p.ty()?;
-        p.typed(ssa, v, t);
-    }
-    p.expect("->")?;
-    let results = if p.eat("(") {
-        p.expect(")")?;
-        Vec::new()
-    } else {
-        let itn = ssa.interners();
-        p.types()?.iter().map(|t| itn.legacy_ty(t)).collect()
-    };
-    Ok(IrParts { operands: vs, attrs: values, results })
-}
-
-/// [`ir_parse_opt`] 读出的各部分：`attrs` 与给定的名字一一对应，没写的为 `None`
-pub(super) struct IrOpt {
-    pub(super) operands: Vec<ValueId>,
-    pub(super) symbol: Option<Symbol>,
-    pub(super) attrs: Vec<Option<i128>>,
-    /// 结果类型（读入时即驻留）
-    pub(super) results: Vec<Ty>,
-}
-
-/// 读 [`ir_print_sym`] 的形式：`operands` 个 operand、可选的 `, @sym`、可省略的属性（只认 `names` 里的，次序不限）
-pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrOpt, ParseError> {
-    let mut vs = Vec::with_capacity(operands);
-    for i in 0..operands {
-        if i > 0 {
-            p.expect(",")?;
-        }
-        vs.push(p.value(ssa)?);
-    }
-    let symbol = if (operands == 0 && p.at(b'@')) || (operands > 0 && p.eat(",")) { Some(Symbol::ir_parse(p)?) } else { None };
-    let mut attrs = alloc::vec![None; names.len()];
-    if p.eat("[") {
-        loop {
-            let k = p.ident()?;
-            let Some(i) = names.iter().position(|n| *n == k) else { return p.err(format!("未知属性 `{k}`")) };
-            if attrs[i].is_some() {
-                return p.err(format!("属性 `{k}` 重复"));
-            }
-            p.expect("=")?;
-            let neg = p.eat("-");
-            let v = p.number::<i128>()?;
-            attrs[i] = Some(if neg { -v } else { v });
-            if !p.eat(",") {
-                break;
-            }
-        }
-        p.expect("]")?;
-    }
-    p.expect(":")?;
-    for (i, &v) in vs.iter().enumerate() {
-        if i > 0 {
-            p.expect(",")?;
-        }
-        let t = p.ty()?;
-        p.typed(ssa, v, t);
-    }
-    p.expect("->")?;
-    let results = if p.eat("(") {
-        p.expect(")")?;
-        Vec::new()
-    } else {
-        let itn = ssa.interners();
-        p.types()?.iter().map(|t| itn.legacy_ty(t)).collect()
-    };
-    Ok(IrOpt { operands: vs, symbol, attrs, results })
-}
-
 /// 值 `v` 的访存数据寄存器，按 `kind` 读（编号取自值的类型，种类须一致，宽度由 op 决定）
 pub(super) fn data_read(ssa: &SsaCfg<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
     let r = DataReg::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
@@ -311,18 +139,6 @@ pub(super) fn asm_data(p: &mut AsmCursor<'_>) -> Result<DataReg, ParseError> {
     DataReg::from_asm(w).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
 }
 
-/// 期待的结果类型：一个通用寄存器（`flags` 时再跟一个 NZCV）
-pub(super) fn gpr_result(types: &[Ty], flags: bool, itn: &Interners) -> Result<Gpr, ()> {
-    match (types, flags) {
-        ([rd], false) => Gpr::try_from(itn.legacy_type(*rd)),
-        ([rd, nzcv], true) => {
-            super::reg::Nzcv::try_from(itn.legacy_type(*nzcv))?;
-            Gpr::try_from(itn.legacy_type(*rd))
-        }
-        _ => Err(()),
-    }
-}
-
 /// 浮点舍入方式：助记符末尾的字母（`fcvtzs` 的 `z`、`frintm` 的 `m`）。`fcvt_int` 只用前五种。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Round {
@@ -343,7 +159,7 @@ pub enum Round {
     I,
 }
 
-/// 舍入方式与字母，下标即 IR 属性 `round` 的值
+/// 舍入方式与字母，下标即 IR 属性 `round` 存的值
 const ROUNDS: [(Round, char); 7] = [(Round::N, 'n'), (Round::P, 'p'), (Round::M, 'm'), (Round::Z, 'z'), (Round::A, 'a'), (Round::X, 'x'), (Round::I, 'i')];
 
 impl Round {
@@ -355,14 +171,18 @@ impl Round {
     pub(super) fn from_letter(c: char) -> Option<Self> {
         ROUNDS.iter().find(|r| r.1 == c).map(|r| r.0)
     }
+}
 
-    /// IR 属性 `round` 的值
-    pub(super) fn index(self) -> i128 {
-        self as i128
+/// IR 里写字母（`[round = z]`），存成下标
+impl Cases for Round {
+    const CASES: &'static [(&'static str, i64)] = &[("n", 0), ("p", 1), ("m", 2), ("z", 3), ("a", 4), ("x", 5), ("i", 6)];
+
+    fn index(self) -> i64 {
+        self as i64
     }
 
-    pub(super) fn from_index(i: i128) -> Option<Self> {
-        usize::try_from(i).ok().and_then(|i| ROUNDS.get(i)).map(|r| r.0)
+    fn from_index(i: i64) -> Option<Self> {
+        ROUNDS.get(usize::try_from(i).ok()?).map(|r| r.0)
     }
 }
 
@@ -472,4 +292,24 @@ pub(super) fn cond_name(c: u8) -> &'static str {
 /// 读条件标志的当前值（作为 operand）
 pub(super) fn read_nzcv<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId) -> ValueId {
     read(ssa, super::reg::NZCV_UNIT, super::reg::Nzcv.into())
+}
+
+/// 有几个结果的机器指令打印时不给结果起名（op 宏 `asm_names`），写成 `%1:2 = ..`
+pub(super) fn unnamed<T>(_: &T, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+    Vec::new()
+}
+
+/// 按编码前的检查校验字段的 op
+pub(super) trait Checked {
+    fn checked(&self) -> Result<(), String>;
+}
+
+/// 约束：op 的字段放得进编码。各 op 起别名 `type Fits = Encodable<自己>`，写 `traits(Fits())`；
+/// 限制牵涉的字段随寻址形式与数据种类而定，所以看整个 op，不逐个字段列
+pub(super) struct Encodable<T>(PhantomData<T>);
+
+impl<T: Checked + for<'a> Op<'a>> Constraint<()> for Encodable<T> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), VerifyMsg> {
+        ssa.op(op).get::<T>().ok_or_else(|| String::from("operand、属性或结果不对"))?.checked().map_err(Into::into)
+    }
 }

@@ -4,17 +4,23 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
-use super::prefetch::{Fields, Form};
+use super::common::{Checked, Encodable};
+use super::prefetch::{Fields, Form, Mode};
 use super::symbol::Lo12;
-use super::prefetch::Mode;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// PRFM (immediate)
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.prfm",
+    format = "$rn ` ` `[` `prfop` `=` $prfop `,` `offset` `=` $offset `]` (`unscaled` $unscaled^)? attr-dict `:` type($rn) `->` `(` `)`",
+    traits(CustomMemAccess, Fits())
+)]
+#[derive(PartialEq)]
 pub struct Prfm {
     /// 基址 Rn（编号 31 为 SP）
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 预取操作（0..32）
     pub prfop: u8,
@@ -28,7 +34,7 @@ const FORM: Form = Form { op: "aarch64.prfm", mode: Mode::Offset };
 
 impl From<Fields> for Prfm {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, prfop: f.prfop, offset: f.offset, unscaled: f.unscaled }
+        Self { rn: f.rn, prfop: f.prfop, offset: f.offset, unscaled: f.unscaled, ..Self::default() }
     }
 }
 
@@ -38,28 +44,12 @@ impl Prfm {
     }
 }
 
-impl<'a> Op<'a> for Prfm {
-    const NAME: &str = "prfm";
-    const DIALECT: &str = "aarch64";
+/// 字段放得进编码（同汇编、机器码输出前的检查）
+type Fits = Encodable<Prfm>;
 
-    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields(), itn)
-    }
-
-    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
-        FORM.from_op(op, itn).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Prfm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Prfm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+impl Checked for Prfm {
+    fn checked(&self) -> Result<(), String> {
+        FORM.encodable(&self.fields())
     }
 }
 
@@ -116,9 +106,6 @@ mod tests {
         rejects_asm::<Prfm>(&["prfm pldl1keep, [x0, #-257]", "prfum pldl1keep, [x0, #256]", "prfum pldl1keep, [x0, :lo12:foo]", "prfm #32, [x0]", "prfm foo, [x0]", "prfm pldl1keep, [w0]"]);
     }
 }
-
-/// 没有自己的约束（SPEC 6.4）
-impl crate::IRVerify for Prfm {}
 impl crate::MemAccess for Prfm {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 

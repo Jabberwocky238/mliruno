@@ -2,10 +2,11 @@
 //! - 每个有函数体的 `func.func` 是一个任务（SPEC 8.1 按函数切），用 `print_mc` 编码；执行器并行跑，结果按函数顺序
 //!   放进 `.text`（[`ObjectBuilder::build`] 放进内存，流式写出时直接写进文件）。函数成为函数符号；只有声明的成为
 //!   未定义符号；`sym_visibility = "private"` 的是局部符号。指向符号的 fixup 成为重定位。
-//! - 定义全局数据的 op（行为 [`GlobalData`](crate::GlobalData)，查构建器保存的 [`DataTable`]）进 `.data` / `.rodata` / `.bss`
+//! - 定义全局数据的 op（行为 [`GlobalData`](crate::GlobalData)，查构建器保存的 [`DataTable`]）进 `.data` / `.rodata` / `.data.rel.ro` / `.bss`
 //!   或指定的节，成为对象符号；数据里的地址成为 `abs64` / `abs32` 重定位。
 //! - 其他 op 报错。
 
+use functable::{Executor, MultiThreadExecutor};
 use mlirformat::FixupKind;
 use alloc::format;
 use alloc::string::String;
@@ -19,7 +20,7 @@ use mlirformat::dialects::riscv;
 use mlirformat::dialects::x86;
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
-use mlirformat::{Exec, Linkage, OpRef, SsaCfg, Symbol, Target as FixupTarget};
+use mlirformat::{Linkage, OpRef, SsaCfg, Symbol, Target as FixupTarget};
 
 use crate::data::{DataTable, Global, Init};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
@@ -32,12 +33,14 @@ pub struct ObjectBuilder {
     /// 每个函数、每个全局量各自成节（`.text.<名字>`、`.rodata.<名字>` ……，同 `-ffunction-sections -fdata-sections`），
     /// 链接时 `--gc-sections` 才能按符号删掉没用到的
     own_sections: bool,
+    /// 位置无关：带重定位的只读数据放 `.data.rel.ro`（见 [`ObjectBuilder::position_independent`]）
+    pic: bool,
 }
 
 impl Default for ObjectBuilder {
     /// 登记了上游方言全部实现
     fn default() -> Self {
-        Self { data: DataTable::upstream(), own_sections: false }
+        Self { data: DataTable::upstream(), own_sections: false, pic: false }
     }
 }
 
@@ -72,6 +75,14 @@ impl ObjectBuilder {
         self
     }
 
+    /// 目标文件要链接成位置无关的（PIE、共享库）：只读数据里有地址的（虚表、指针表）放 `.data.rel.ro`，没有地址的仍在
+    /// `.rodata`（同 LLVM 的 `getKindForGlobal`：重定位模式不是 static 时）。地址要装载时才填，放在 `.rodata` 里链接器会报
+    /// `recompile with -fPIC` 或留下 TEXTREL。缺省关：静态链接、裸机的链接脚本往往只认 `.rodata`
+    pub fn position_independent(mut self, on: bool) -> Self {
+        self.pic = on;
+        self
+    }
+
     /// 函数起点的对齐：目标的与环头对齐取大
     fn code_layout(&self, layout: &Layout) -> Layout {
         Layout { code_align: layout.code_align.max(layout.loop_align), ..*layout }
@@ -83,7 +94,7 @@ impl ObjectBuilder {
     }
 
     /// 把模块里的函数与全局数据编码成目标文件；函数由 `exec` 并行编码
-    pub fn build(&self, exec: &dyn Exec, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
+    pub fn build(&self, exec: &MultiThreadExecutor, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
         let layout = &self.code_layout(layout);
         let mut obj = Object::new();
         let text = obj.add_section(".text", SectionKind::Text, layout.code_align);
@@ -100,7 +111,7 @@ impl ObjectBuilder {
     /// 各自成节时每个函数的 `.text.<名字>` 在文件里一个接一个
     pub(crate) fn stream(
         &self,
-        exec: &dyn Exec,
+        exec: &MultiThreadExecutor,
         input: Module<'_, '_>,
         layout: &Layout,
         text_offset: u64,
@@ -132,7 +143,7 @@ impl ObjectBuilder {
     /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（参数：函数名、字节；返回放进的节与偏移）放好
     fn fill(
         &self,
-        exec: &dyn Exec,
+        exec: &MultiThreadExecutor,
         input: Module<'_, '_>,
         layout: &Layout,
         obj: &mut Object,
@@ -157,27 +168,25 @@ impl ObjectBuilder {
                     funcs.push(f);
                 }
             } else if let Some(g) = self.data.global(ssa, op, layout) {
-                global(g?, obj, layout, self.own_sections);
+                global(g?, obj, layout, self.own_sections, self.pic);
             } else if let Some(a) = ssa.op(op).get::<AliasOp>() {
                 aliases.push((String::from(a.name()), alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{}：初值不是一个符号的地址", a.name())))?, Binding::of(a.linkage())));
             } else {
                 return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).data().name())));
             }
         }
-        let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f, layout.loop_align as usize, layout.loop_max_pad as usize)).collect();
-        let mut first_err = None;
         let mut frames = Vec::new();
-        exec.execute_ordered(tasks, |r| {
-            if first_err.is_some() {
-                return;
+        // 一批编好、按次序放进去再编下一批：编好没放的只有一批
+        for funcs in funcs.chunks(exec.threads() * BATCH) {
+            let mut codes: Vec<_> = funcs.iter().map(|_| None).collect();
+            exec.scope(|s| {
+                for (f, code) in funcs.iter().zip(&mut codes) {
+                    s.execute(move || *code = Some(encode(input, f, layout.loop_align as usize, layout.loop_max_pad as usize)), None);
+                }
+            });
+            for code in codes.into_iter().flatten() {
+                frames.extend(put(obj, code?, layout, &mut place)?);
             }
-            match r.and_then(|e| put(obj, e, layout, &mut place)) {
-                Ok(f) => frames.extend(f),
-                Err(e) => first_err = Some(e),
-            }
-        });
-        if let Some(e) = first_err {
-            return Err(e);
         }
         if let Some(cf) = &layout.unwind {
             unwind::eh_frame(obj, layout, cf, &frames);
@@ -201,6 +210,9 @@ fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
         Some(String::from(s.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(s)))
     })
 }
+
+/// 一批编多少个函数：每个线程这么多
+pub(crate) const BATCH: usize = 32;
 
 /// 编码一个函数（在任务里跑）
 fn encode(input: Module<'_, '_>, f: &FuncOp, loop_align: usize, loop_max_pad: usize) -> Result<Encoded, TargetError> {
@@ -293,7 +305,7 @@ fn landing_pad(o: &OpRef<&SsaCfg<'_>>) -> Option<(String, bool)> {
     }
     #[cfg(feature = "dialect-riscv")]
     if let Some(p) = o.get::<riscv::LandingPad>() {
-        return Some((p.personality, p.catch_all));
+        return Some((p.personality.name, p.catch_all));
     }
     None
 }
@@ -375,7 +387,7 @@ fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mu
     Ok((!e.cfi.is_empty()).then(|| Frame { symbol, size: e.bytes.len() as u64, rows: e.cfi, lsda: e.lsda }))
 }
 
-fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
+fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool, pic: bool) {
     let (kind, default_name) = match (&g.init, g.read_only) {
         (Init::External, _) => {
             let id = obj.symbol(&g.name);
@@ -386,6 +398,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
         }
         (Init::Zero(_), _) if g.thread_local => (SectionKind::Tbss, ".tbss"),
         (Init::Bytes { .. }, _) if g.thread_local => (SectionKind::Tdata, ".tdata"),
+        (Init::Bytes { relocs, .. }, true) if pic && !relocs.is_empty() => (SectionKind::RelRo, ".data.rel.ro"),
         (_, true) => (SectionKind::ReadOnly, ".rodata"),
         (Init::Zero(_), false) => (SectionKind::Bss, ".bss"),
         (Init::Bytes { .. }, false) => (SectionKind::Data, ".data"),
@@ -408,7 +421,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
         Init::Bytes { bytes, relocs } => {
             // 只读常量数组按缓存行对齐，64–512 字节的对齐到不小于它的 2 的幂（这样
             // 一定不跨 4K 页；xxh3 的 192 字节 secret 跨页时每个 stripe 有一次跨页读，慢 1.9 倍），更大的只到 64
-            let align = if kind == SectionKind::ReadOnly && bytes.len() >= 64 {
+            let align = if matches!(kind, SectionKind::ReadOnly | SectionKind::RelRo) && bytes.len() >= 64 {
                 let n = bytes.len() as u64;
                 g.align.max(if n <= 512 { n.next_power_of_two() } else { 64 })
             } else {

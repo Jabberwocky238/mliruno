@@ -15,14 +15,13 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, OperationState, Type, ValueId, NamedAttr};
+use mlircontext::{Context, OpId, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
-use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::common::{asm_gpr, asm_imm_width, gpr_read, movn_chunk, movz_chunk, name, phys, signed, truncate};
+use super::reg::{Gpr, NZCV_UNIT, R31};
+use crate::{Constraint, VerifyMsg, AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -107,6 +106,21 @@ pub(super) fn encode_bitmask(value: u64, wide: bool) -> Option<(bool, u32, u32)>
     Some((size == 64, r, imms))
 }
 
+/// 立即数是这个位宽下能编码的位掩码
+pub(super) struct BitMask;
+
+impl BitMask {
+    fn ok(imm: u64, rd: Gpr) -> Result<(), &'static str> {
+        encode_bitmask(imm, rd.wide).map(|_| ()).ok_or("立即数不是可编码的位掩码")
+    }
+}
+
+impl Constraint<(&u64, &Gpr)> for BitMask {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (imm, rd): (&u64, &Gpr)) -> Result<(), VerifyMsg> {
+        Self::ok(*imm, *rd).map_err(|e| String::from(e).into())
+    }
+}
+
 impl Form {
     const fn bits(&self) -> u32 {
         0x1200_0000 | self.opc << 29
@@ -126,51 +140,7 @@ impl Form {
     }
 
     fn check(&self, f: &Fields) -> Result<(), &'static str> {
-        encode_bitmask(f.imm, f.rd.wide).map(|_| ()).ok_or("立即数不是可编码的位掩码")
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut results: Vec<Type<'a>> = vec![f.rd.into()];
-        if self.flags() {
-            results.push(Nzcv.into());
-        }
-        OperationState::default().with_attrs(itn, vec![NamedAttr::int("imm", f.imm as i64)])
-        .operand(f.rn)
-        .results_ty((results).into_iter().map(|t| itn.legacy_ty(&t)))
-    }
-
-    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), self.flags(), itn)?;
-        let f = Fields {
-            rn,
-            rd,
-            imm: op.int_attr(itn, "imm").ok_or(())? as u64,
-        };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, &["imm"])?;
-        let Ok(rd) = gpr_result(&results, self.flags(), ssa.interners()) else { return p.err("结果类型不对") };
-        let Ok(imm) = u64::try_from(attrs[0]) else { return p.err("imm 超出 64 位") };
-        let f = Fields { rn: operands[0], rd, imm };
-        if let Err(e) = self.check(&f) {
-            return p.err(e);
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut results: Vec<Type<'_>> = vec![f.rd.into()];
-        if self.flags() {
-            results.push(Nzcv.into());
-        }
-        ir_print(ssa, p, &[f.rn], &[("imm", f.imm.into())], &results)
+        BitMask::ok(f.imm, f.rd)
     }
 
     /// 读入后登记寄存器：读 Rn，写 Rd（与标志）

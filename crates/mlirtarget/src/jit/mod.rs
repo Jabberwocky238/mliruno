@@ -10,15 +10,17 @@ mod code_tier;
 mod dependency;
 mod elf_module;
 mod exec_memory;
+mod exit;
+mod exit_value;
 mod freed;
 mod host;
 mod jit_engine;
 mod jit_fn;
+mod names;
 mod segment;
+mod symbols;
 
 // 测试要真的执行装进去的 aarch64 代码
-#[cfg(all(test, target_arch = "aarch64", feature = "dialect-aarch64"))]
-mod test_code_cache;
 #[cfg(all(test, target_arch = "aarch64", feature = "dialect-aarch64"))]
 mod test_jit_engine;
 
@@ -29,6 +31,8 @@ pub use code_reloc::CodeReloc;
 pub use code_state::CodeState;
 pub use code_tier::CodeTier;
 pub use dependency::{Dependency, DependsOn};
+pub use exit::Exit;
+pub use exit_value::{ExitType, ExitValue};
 pub use freed::Freed;
 pub use jit_engine::JitEngine;
 pub use jit_fn::JitFn;

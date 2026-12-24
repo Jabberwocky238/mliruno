@@ -27,19 +27,9 @@ compares — `f64`, `u64`, or the implementer's own unit); `Candidates::cheapest
 several ways of doing the same thing, or falls back to the caller's `rule` when any of them cannot be costed.
 What the quantity means is the implementer's business.
 
-## Running tasks
+## Running tasks and function-pointer tables
 
-An `Execute` is one task (any `FnOnce() -> T + Send` is one); an `Executor` runs a `Vec` of them
-and returns their outputs in task order. Two executors implement the same traits side by side:
-
-| executor | feature | runs tasks |
-| --- | --- | --- |
-| `ThreadSingle` | `alloc` (`no_std`) | on the calling thread, in order |
-| `ThreadMulti` | `std` | lock-free, on a pool of OS threads started once (`default()`: one per CPU; `from(n)` for `n: NonZeroUsize`); each worker takes the next untaken task; a call waits for the whole pool, so tasks may borrow from the caller |
-
-## Function-pointer tables
-
-Moved to [`functable`](https://crates.io/crates/functable) (`FnSet` / `FnSetOf` / `FnTable`, with `#[derive(FnSet)]`, `switch!`, jump tables), which this crate already depends on for the executor interface.
+Both live in [`functable`](https://crates.io/crates/functable): `Executable` / `Executor` with `SingleThreadExecutor` and `MultiThreadExecutor` (its `std` feature; formerly `moremath::ThreadSingle` / `ThreadMulti`), and `FnSet` / `FnSetOf` / `FnTable`, `switch!`, jump tables.
 
 ## Bits and small syntax
 

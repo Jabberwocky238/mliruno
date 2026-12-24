@@ -12,13 +12,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Interners, Operation, OperationState, Type, NamedAttr};
-
-use super::common::{IrParts, asm_gpr, gpr_result, ir_parse, ir_print, name, phys, rd_of};
+use super::common::{asm_gpr, name, phys, rd_of};
 use super::reg::Gpr;
 use super::rvc::{self, Ops, Rvc};
-use super::symbol::{Hi20, Symbol};
-use crate::{AsmCursor, Cursor, FixupKind, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use super::symbol::Hi20;
+use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Target};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -52,43 +50,6 @@ impl Form {
         let Hi20::Imm(v) = *imm else { return Vec::new() };
         let s = if v >= 0x8_0000 { v - 0x10_0000 } else { v };
         self.rvc.iter().map(|&r| (r, Ops { rd, imm: s, ..Ops::default() })).collect()
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let attrs = match &f.imm {
-            Hi20::Imm(v) => alloc::vec![NamedAttr::int("imm", *v)],
-            Hi20::Symbol(s) => s.attrs(),
-        };
-        OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd))).with_attrs(itn, attrs)
-    }
-
-    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.operands().is_empty() {
-            return Err(());
-        }
-        let imm = match Symbol::from_attrs(op, itn)? {
-            Some(s) => Hi20::Symbol(s),
-            None => Hi20::Imm(op.int_attr(itn, "imm").ok_or(())?),
-        };
-        Ok(Fields { rd: gpr_result(op.result_types(), itn)?, imm })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { symbol, attrs, results, .. } = ir_parse(ssa, p, 0, &["imm"])?;
-        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
-            return p.err("结果必须是 !riscv.x");
-        };
-        let imm = match (symbol, attrs[0]) {
-            (Some(s), None) => Hi20::Symbol(s),
-            (None, Some(v)) if (0..1 << 20).contains(&v) => Hi20::Imm(v),
-            _ => return p.err("应为 20 位无符号的 `imm` 或一个符号"),
-        };
-        Ok(Fields { rd, imm })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = f.imm.imm().map(|v| ("imm", v)).into_iter().collect();
-        ir_print(ssa, p, &[], f.imm.symbol(), &attrs, &[Type::from(f.rd)])
     }
 
     pub(super) fn asm_parse(&self, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {

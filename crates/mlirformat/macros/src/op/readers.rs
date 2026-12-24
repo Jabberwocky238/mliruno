@@ -12,48 +12,62 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
     let root = &s.root;
     let (ident, name) = (&s.ident, &s.op);
     let mut fns = Vec::new();
-    for (kind, list, part, seg, item) in [
-        ("operand", quote!(o.operands()), quote!(Operands), "operandSegmentSizes", quote!(#root::ValueId)),
-        ("successor", quote!(o.successors()), quote!(Successors), "", quote!(#root::BlockId)),
-    ] {
-        let fields: Vec<_> = s.fields.iter().filter(|f| if kind == "operand" { matches!(f.role, Role::Operand { .. }) } else { matches!(f.role, Role::Successor) }).collect();
-        let n = fields.len();
-        let single = fields.iter().all(|f| f.arity == Arity::One);
-        for (k, f) in fields.iter().enumerate() {
-            let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
-            let doc = format!("字段 `{}`（第 {k} 个 {kind} 组）：`op` 不是 `{name}` 时为 `None`。按槽位序号直接读，不转整个结构体", f.ident);
-            // 这一组在平铺列表里的区间
-            let range = if single {
-                quote!(let (__s, __e) = (#k, #k + 1);)
-            } else {
-                quote! {
-                    let __g = o.group_sizes(#root::Part::#part);
-                    let (__s, __e) = if __g.len() == #n {
-                        let __s: usize = __g[..#k].iter().map(|&x| x as usize).sum();
-                        (__s, __s + __g[#k] as usize)
-                    } else {
-                        o.groups(ssa.interners(), #root::Part::#part, <#ident as #root::Op<'_>>::SLOTS, #seg)?[#k]
-                    };
+    let operands: Vec<_> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
+    let (n, single) = (operands.len(), operands.iter().all(|f| f.arity == Arity::One));
+    for (k, f) in operands.iter().enumerate() {
+        let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
+        let doc = format!("字段 `{}`（第 {k} 个 operand 组）：`op` 不是 `{name}` 时为 `None`。按槽位序号直接读，不转整个结构体", f.ident);
+        let field = if single { quote!(#root::OperandField::single(#name, #k)) } else { quote!(#root::OperandField::grouped(#name, #k, #n, <#ident as #root::Op<'_>>::SLOTS)) };
+        let (ret, take) = match f.arity {
+            Arity::One => (quote!(#root::ValueId), quote!(one)),
+            Arity::Optional => (quote!(::core::option::Option<#root::ValueId>), quote!(optional)),
+            Arity::Variadic => (quote!(&'s [#root::ValueId]), quote!(all)),
+        };
+        fns.push(quote! {
+            #[doc = #doc]
+            #[inline]
+            pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
+                #field.#take(ssa, op)
+            }
+        });
+    }
+    let fields: Vec<_> = s.fields.iter().filter(|f| matches!(f.role, Role::Successor)).collect();
+    let n = fields.len();
+    let single = fields.iter().all(|f| f.arity == Arity::One);
+    for (k, f) in fields.iter().enumerate() {
+        let fname = format_ident!("{}_of", f.ident.to_string().trim_start_matches("r#"));
+        let doc = format!("字段 `{}`（第 {k} 个 successor 组）：`op` 不是 `{name}` 时为 `None`。按槽位序号直接读，不转整个结构体", f.ident);
+        // 这一组在平铺列表里的区间
+        let range = if single {
+            quote!(let (__s, __e) = (#k, #k + 1);)
+        } else {
+            quote! {
+                let __g = o.group_sizes(#root::Part::Successors);
+                let (__s, __e) = if __g.len() == #n {
+                    let __s: usize = __g[..#k].iter().map(|&x| x as usize).sum();
+                    (__s, __s + __g[#k] as usize)
+                } else {
+                    o.groups(ssa.interners(), #root::Part::Successors, <#ident as #root::Op<'_>>::SLOTS, "")?[#k]
+                };
+            }
+        };
+        let (ret, take) = match f.arity {
+            Arity::One => (quote!(#root::BlockId), quote!(o.successors().get(__s).copied().filter(|_| __e == __s + 1))),
+            Arity::Optional => (quote!(::core::option::Option<#root::BlockId>), quote!(o.successors().get(__s..__e).map(|__v| __v.first().copied()))),
+            Arity::Variadic => (quote!(&'s [#root::BlockId]), quote!(o.successors().get(__s..__e))),
+        };
+        fns.push(quote! {
+            #[doc = #doc]
+            #[inline]
+            pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
+                let o = ssa.op(op).data();
+                if &**o.name() != #name {
+                    return ::core::option::Option::None;
                 }
-            };
-            let (ret, take) = match f.arity {
-                Arity::One => (quote!(#item), quote!(#list.get(__s).copied().filter(|_| __e == __s + 1))),
-                Arity::Optional => (quote!(::core::option::Option<#item>), quote!(#list.get(__s..__e).map(|__v| __v.first().copied()))),
-                Arity::Variadic => (quote!(&'s [#item]), quote!(#list.get(__s..__e))),
-            };
-            fns.push(quote! {
-                #[doc = #doc]
-                #[inline]
-                pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<#ret> {
-                    let o = ssa.op(op).data();
-                    if &**o.name() != #name {
-                        return ::core::option::Option::None;
-                    }
-                    #range
-                    #take
-                }
-            });
-        }
+                #range
+                #take
+            }
+        });
     }
     // 原样存属性的 property（`Attribute` / `Option<Attribute>`）：借驻留表里的属性，不拷贝；缺席时为 `None`（不补缺省值）
     for (k, f) in s.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).enumerate() {
@@ -69,16 +83,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
                 #[doc = #doc]
                 #[inline]
                 pub fn #fname(ssa: &#root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<bool> {
-                    let o = ssa.op(op).data();
-                    if &**o.name() != #name {
-                        return ::core::option::Option::None;
-                    }
-                    let __itn = ssa.interners();
-                    let __a: ::core::option::Option<&#root::Attribute<'_>> = match o.prop_at(#k) {
-                        ::core::option::Option::Some(__a) => ::core::option::Option::Some(__itn.legacy_attr(__a)),
-                        ::core::option::Option::None => o.attr(__itn, #pname),
-                    };
-                    <bool as #root::PropValue>::from_attr(__a, &#sp).ok()
+                    #root::flag_field(ssa, op, #name, #k, #pname, &#sp)
                 }
             });
             continue;
@@ -92,11 +97,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             #[doc = #doc]
             #[inline]
             pub fn #fname<'s>(ssa: &'s #root::SsaCfg<'_>, op: #root::OpId) -> ::core::option::Option<&'s #root::Attribute<'static>> {
-                let o = ssa.op(op).data();
-                if &**o.name() != #name {
-                    return ::core::option::Option::None;
-                }
-                o.prop_at(#k).map(|__a| ssa.interners().legacy_attr(__a))
+                #root::attr_field(ssa, op, #name, #k)
             }
         });
     }

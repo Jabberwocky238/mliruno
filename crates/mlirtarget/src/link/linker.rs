@@ -20,9 +20,9 @@
 //! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD`、`PT_TLS` 与 `PT_GNU_STACK`）、各节（节头表按输出次序）、
 //!    `.symtab`、节头表。
 
+use functable::MultiThreadExecutor;
 use crate::Arch;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use mlirformat::Exec;
 
 use super::LinkArch;
 use super::arch::{RelocValue, TlsBlock, TlsGot};
@@ -304,7 +304,7 @@ impl<A: LinkArch> Linker<A> {
 
 impl<A: LinkArch> Target for Linker<A> {
     /// 链接，写出可执行文件（输入先经 [`Linker::add_object`] / [`Linker::add_elf`] / [`Linker::add_archive`] 给；不用 `exec`）
-    fn emit(&self, out: &mut dyn TargetEmitter, _exec: &dyn Exec) -> Result<(), TargetError> {
+    fn emit(&self, out: &mut dyn TargetEmitter, _exec: &MultiThreadExecutor) -> Result<(), TargetError> {
         let mut s = Session {
             arch: &self.arch,
             files: Vec::new(),

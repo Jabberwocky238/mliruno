@@ -7,13 +7,13 @@
 Implement `Target`. The inputs go into the struct; `emit` only writes:
 
 ```rust
-use mliruno::format::Exec;
+use functable::MultiThreadExecutor;
 use mliruno::target::{Module, Target, TargetEmitter, TargetError};
 
 pub struct MyFormat<'i, 'a> { module: Module<'i, 'a> }
 
 impl Target for MyFormat<'_, '_> {
-    fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError> {
+    fn emit(&self, out: &mut dyn TargetEmitter, exec: &MultiThreadExecutor) -> Result<(), TargetError> {
         // take an executor, encode functions as ordered tasks, write them as they finish,
         // then seek back and patch the header
         todo!()
@@ -27,8 +27,8 @@ It then works with files and memory alike:
 MyFormat { module }.emit(&mut OsFile::create("out.bin")?, &exec)?;
 ```
 
-Follow `ElfObject` in `mlirtarget/src/elf/`: it runs `Exec::execute_ordered` over the functions and writes each one as soon as it and
-all earlier ones are encoded.
+Follow `ElfObject` in `mlirtarget/src/elf/`: it encodes the functions in batches, in parallel, and writes each batch in order
+before it starts the next.
 
 ## A new object-file architecture
 

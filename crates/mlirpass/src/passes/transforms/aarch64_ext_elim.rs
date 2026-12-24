@@ -9,8 +9,9 @@
 //!
 //! 只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
 
+use functable::MultiThreadExecutor;
 use mlirformat::dialects::aarch64::Gpr;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 use mlircontext::{OpId, ValueId};
 
 use crate::behaviors::BitsTable;
@@ -43,7 +44,7 @@ impl Pass for Aarch64ExtElim {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         self.table.eliminate_funcs(ssa, op, &self.branches, replaceable);
         Ok(())
     }
