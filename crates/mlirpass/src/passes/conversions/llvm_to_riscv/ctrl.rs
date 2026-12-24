@@ -28,7 +28,7 @@ use mlirformat::dialects::riscv::RiscvPsabi;
 
 use super::abi::{self, abi_classes, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
-use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, leaf_value, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, leaf_value, leaves, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
@@ -103,8 +103,20 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
         let ext = NarrowExt::of_return(rw.ssa(), op);
         match r.arg[..] {
             [v] if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().value(v).ty()) => {
-                let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
-                ret(rw, op, self.cc, &xs, NarrowExt::None)
+                let Some(xs) = agg::split(rw.ssa(), v, &leaves) else { return false };
+                let Some(classes) = leaves.iter().map(|(_, t, _)| abi::ty_parts::<X>(t)).collect::<Option<Vec<_>>>() else { return false };
+                let Some(locs) = self.cc.rets(&abi_classes(&classes)) else { return false };
+                // 没填过的叶子（undef）只占位置：那个寄存器里是什么都行
+                let mut vals = Vec::with_capacity(xs.len());
+                let mut kept = (Vec::with_capacity(xs.len()), Vec::with_capacity(xs.len()));
+                for ((x, cs), ls) in xs.into_iter().zip(classes).zip(locs) {
+                    if let Some(x) = x {
+                        vals.push(x);
+                        kept.0.push(cs);
+                        kept.1.push(ls);
+                    }
+                }
+                ret_at::<X>(rw, op, &vals, &kept.0, &kept.1, NarrowExt::None)
             }
             _ => ret(rw, op, self.cc, &r.arg, ext),
         }
@@ -120,8 +132,13 @@ pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
         classes.push(c);
     }
     let Some(locs) = cc.rets(&abi_classes(&classes)) else { return false };
+    ret_at::<X>(rw, op, vals, &classes, &locs, ext)
+}
+
+/// 同 [`ret`]，各返回值的类与位置已定
+fn ret_at<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>], ext: NarrowExt) -> bool {
     let mut e = Emit::<X>::new(rw, op);
-    let Some(parts) = spread(&mut e, vals, &classes, &locs, &[ext]) else { return false };
+    let Some(parts) = spread(&mut e, vals, classes, locs, &[ext]) else { return false };
     let mut sp = None;
     let mut implicit_uses = Vec::with_capacity(parts.len());
     for (x, c, l) in parts {
@@ -190,7 +207,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         for (i, &v) in args.iter().enumerate() {
             match agg::leaves_of::<X>(rw.ssa().value(v).ty()) {
                 Some(leaves) => {
-                    let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
+                    let Some(xs) = agg::split_filled::<X>(rw, op, v, &leaves) else { return false };
                     if i < fixed {
                         fixed = fixed.saturating_add(xs.len()).saturating_sub(1);
                     }
@@ -245,7 +262,7 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X
     if call_op(rw, op, cc, target, &all, fixed.saturating_add(1), &[], Some(Narrow { args: &ext, ret: NarrowExt::None }), None).is_none() {
         return false;
     }
-    let leaves = abi::leaves(ty);
+    let leaves = leaves(ty);
     let mut parts = Vec::with_capacity(leaves.len());
     {
         let mut e = Emit::<X>::new(rw, op);
@@ -269,7 +286,7 @@ pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hid
         let [v] = r.arg[..] else { return false };
         let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().value(v).ty()) else { return false };
         let mut stores = Vec::new();
-        for (path, lt, off) in abi::leaves(&ty) {
+        for (path, lt, off) in leaves(&ty) {
             match leaf_value(rw.ssa(), v, &path) {
                 Some(Some(x)) => stores.push((x, lt, off)),
                 // 没填过的叶子不存

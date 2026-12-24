@@ -15,7 +15,7 @@ use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, IntoStatic, OpId,
 use mlirformat::dialects::{func, llvm};
 use mlirformat::{At, SsaCfg};
 
-use crate::{PassCx, Rewriter};
+use crate::PassCx;
 
 /// 窄整数过调用边界时由产生它的一方（实参是调用方，返回值是被调方）做的扩展：参数属性 `llvm.zeroext` / `llvm.signext`。
 /// LLVM 在每个目标上都按它扩展，它编的另一方也就当成已扩展的来用
@@ -468,24 +468,34 @@ pub(crate) fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
         .collect()
 }
 
-/// 沿 `insertvalue` 链找出结构体值 `v` 的各字段（链的起点是 undef / poison）；找不全为 `None`
-pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
-    let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
-    loop {
-        if let Some(ins) = rw.ssa().value(v).defining::<llvm::InsertValueOp>() {
-            let pos = ins.position.ints()?;
-            let [i] = pos[..] else { return None };
-            let slot = fields.get_mut(usize::try_from(i).ok()?)?;
-            if slot.is_none() {
-                *slot = Some(ins.value);
+/// 聚合的一个叶子：（`insertvalue` / `extractvalue` 的位置，类型，字节偏移）
+pub(super) type Leaf = (Vec<i64>, Ty, u64);
+
+/// 类型 `t` 的各叶子（标量），嵌套的结构体、数组一直拆到底；标量自己是一个叶子（位置为空）
+pub(super) fn leaves(t: &Ty) -> Vec<Leaf> {
+    fn walk(t: &Ty, path: &mut Vec<i64>, off: u64, out: &mut Vec<Leaf>) {
+        match t {
+            Ty::Array(n, e) => {
+                for i in 0..*n {
+                    path.push(i as i64);
+                    walk(e, path, off + i * e.size(), out);
+                    path.pop();
+                }
             }
-            v = ins.container;
-        } else if rw.ssa().value(v).defining::<llvm::UndefOp>().is_some() || rw.ssa().value(v).defining::<llvm::PoisonOp>().is_some() {
-            return fields.into_iter().collect();
-        } else {
-            return None;
+            Ty::Struct { fields, .. } => {
+                for (i, f) in fields.iter().enumerate() {
+                    let fo = t.field_offset(i).unwrap_or(0);
+                    path.push(i as i64);
+                    walk(f, path, off + fo, out);
+                    path.pop();
+                }
+            }
+            t => out.push((path.clone(), t.clone(), off)),
         }
     }
+    let mut out = Vec::new();
+    walk(t, &mut Vec::new(), 0, &mut out);
+    out
 }
 
 /// 沿 `insertvalue` 链找出聚合值 `v` 里下标路径 `path` 处的叶子：`Some(None)` 为没填过（链的起点是 undef /

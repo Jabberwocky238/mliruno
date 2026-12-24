@@ -19,7 +19,7 @@ use mlircontext::{ABI, AbiCall, AbiClass, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
-use crate::passes::conversions::llvm_lower::Ty;
+use crate::passes::conversions::llvm_lower::{Ty, leaves};
 use super::emit::{Class, Emit, fits12};
 
 /// 各值的各部分换成调用约定的分类
@@ -39,33 +39,6 @@ pub(in crate::passes::conversions) fn ty_parts<X: mlirformat::dialects::riscv::X
         Ty::Ptr | Ty::Ptr32 => Some(alloc::vec![Class::X(xlen)]),
         _ => None,
     }
-}
-
-/// 聚合类型 `t` 的各叶子（标量）：（`extractvalue` / `insertvalue` 的位置，类型，字节偏移）；标量自己是一个叶子（位置为空）
-pub(in crate::passes::conversions) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
-    fn walk(t: &Ty, path: &mut Vec<i64>, off: u64, out: &mut Vec<(Vec<i64>, Ty, u64)>) {
-        match t {
-            Ty::Array(n, e) => {
-                for i in 0..*n {
-                    path.push(i as i64);
-                    walk(e, path, off + i * e.size(), out);
-                    path.pop();
-                }
-            }
-            Ty::Struct { fields, .. } => {
-                for (i, f) in fields.iter().enumerate() {
-                    let fo = t.field_offset(i).unwrap_or(0);
-                    path.push(i as i64);
-                    walk(f, path, off + fo, out);
-                    path.pop();
-                }
-            }
-            t => out.push((path.clone(), t.clone(), off)),
-        }
-    }
-    let mut out = Vec::new();
-    walk(t, &mut Vec::new(), 0, &mut out);
-    out
 }
 
 /// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`ABI::rets`] 分）

@@ -60,7 +60,7 @@ pub(super) use self::mem::frame_object;
 pub(super) use self::float::{MinMax, fcmp, fmin_max};
 pub(super) use self::int::{Bin, int_op, min_max_value};
 use super::instruction_select::{InstructionSelect, SelectTarget};
-use super::llvm_lower::{NarrowExt, Ty};
+use super::llvm_lower::{NarrowExt, Ty, leaves};
 use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
@@ -184,7 +184,7 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
             if let Some(sig) = sig.as_ref().filter(|s| s.2) {
                 let mut fixed: Vec<Vec<Class>> = hidden.iter().map(|_| alloc::vec![Class::X(xlen)]).collect();
                 // 聚合参数按叶子算（见 `agg.rs`）
-                for (_, t, _) in sig.1.iter().flat_map(abi::leaves) {
+                for (_, t, _) in sig.1.iter().flat_map(leaves) {
                     fixed.push(abi::ty_parts::<X>(&t).ok_or_else(|| PassError::new(pass, "参数放不进寄存器"))?);
                 }
                 ctrl::va_starts(&mut rw, f, self.cc, &fixed);

@@ -6,7 +6,7 @@
 //!   都不是时从 `cond_br` 处拆出一块，里面 `b` 到假目标。
 //! - `switch`：逐个分支值 `cmp` + `b.eq`，每次比较后拆出一块接着比，最后跳到缺省目标。
 //! - 调用约定（AAPCS64）：整数 / 指针实参依次放 `x0`–`x7`，浮点放 `v0`–`v7`（`s` / `d`），用完的依次放栈上
-//!   （每个 8 字节）；返回值在 `x0` / `v0`（两个标量的结构体按字段放 `x0`/`x1`、`v0`/`v1`）。窄整数的实参与返回值
+//!   （每个 8 字节）；返回值在 `x0` / `v0`（聚合按叶子依次放 `x0`、`x1`…与 `v0`、`v1`…）。窄整数的实参与返回值
 //!   高位不定（与 RISC-V 不同），收到时按值的约定扩展；带 `llvm.zeroext` / `llvm.signext` 的由产生它的一方扩展到
 //!   32 位（同 LLVM：它编的另一方当成已扩展的来用）。`i128` 占一对从偶数编号起的 `x`；带 `llvm.sret` 的首个实参
 //!   （放结果的地址）在 `x8`。放进物理寄存器的拷贝作
@@ -23,7 +23,7 @@ use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, has_attr, struct_fields, var_fixed};
+use crate::passes::conversions::llvm_lower::{NarrowExt, Ty, has_attr, leaf_value, leaves, var_fixed};
 use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -73,20 +73,43 @@ pub(super) fn reg(c: Class, n: u8) -> DataReg {
     }
 }
 
-/// 结构体类型的各字段占的寄存器（见 [`Class::parts`]；只认字段都是标量或 `i128` 的结构体）；不是结构体或放不下为 `None`
-fn struct_parts(t: &mlircontext::Type<'_>) -> Option<Vec<Vec<Class>>> {
-    let Ty::Struct { fields, .. } = Ty::of(t)? else { return None };
-    fields
-        .iter()
-        .map(|f| match f {
-            Ty::Int(w) if *w <= 64 => Some(alloc::vec![Class::X(*w)]),
-            Ty::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
-            Ty::Ptr => Some(alloc::vec![Class::X(64)]),
-            Ty::F32 => Some(alloc::vec![Class::F32]),
-            Ty::F64 => Some(alloc::vec![Class::F64]),
-            _ => None,
-        })
-        .collect()
+/// 聚合的一个叶子：（位置，占的寄存器）
+type LeafParts = (Vec<i64>, Vec<Class>);
+
+/// 聚合类型的各叶子：（位置，占的寄存器）；有放不进寄存器的叶子时为 `None`
+fn leaf_parts(t: &mlircontext::Type<'_>) -> Option<Vec<LeafParts>> {
+    let class = |t: Ty| match t {
+        Ty::Int(w) if w <= 64 => Some(alloc::vec![Class::X(w)]),
+        Ty::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
+        Ty::Ptr => Some(alloc::vec![Class::X(64)]),
+        Ty::F32 => Some(alloc::vec![Class::F32]),
+        Ty::F64 => Some(alloc::vec![Class::F64]),
+        _ => None,
+    };
+    leaves(&Ty::of(t)?).into_iter().map(|(at, t, _)| Some((at, class(t)?))).collect()
+}
+
+/// 返回值 `v` 的各部分：（类，值）。聚合按叶子拆，没填过的叶子（undef）值为 `None`；聚合不是 `insertvalue` 拼出来的为 `None`
+fn ret_parts(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Vec<(Class, Option<ValueId>)>> {
+    let ty = e.rw.ty_of(v);
+    let fields = match Class::parts(ty) {
+        Some(cs) => alloc::vec![(cs, Some(v))],
+        None => leaf_parts(ty)?.into_iter().map(|(at, cs)| Some((cs, leaf_value(e.rw.ssa(), v, &at)?))).collect::<Option<Vec<_>>>()?,
+    };
+    let mut out = Vec::with_capacity(fields.len());
+    for (cs, x) in fields {
+        match x {
+            Some(x) => {
+                let xs = e.parts(x)?;
+                if xs.len() != cs.len() {
+                    return None;
+                }
+                out.extend(cs.into_iter().zip(xs.into_iter().map(Some)));
+            }
+            None => out.extend(cs.into_iter().map(|c| (c, None))),
+        }
+    }
+    Some(out)
 }
 
 /// 返回值 / 结果寄存器（[`ABI::rets`]）
@@ -107,7 +130,7 @@ fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
     }
 }
 
-/// llvm.return：返回值拷到 `x0` / `v0`（两个标量的结构体按字段），`ret`（隐式读返回值）
+/// llvm.return：返回值拷到 `x0` / `v0`（聚合按叶子），`ret`（隐式读返回值）
 struct Return<A>(core::marker::PhantomData<fn() -> A>);
 
 impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
@@ -120,27 +143,17 @@ impl<'a, A: ABI + 'static> Rule<'a> for Return<A> {
         match r.arg[..] {
             [] => {}
             [v] => {
-                let ty = e.rw.ty_of(v);
-                let (cs, fields) = match Class::parts(ty) {
-                    Some(cs) => (cs, alloc::vec![v]),
-                    None => {
-                        let Some(groups) = struct_parts(ty) else { return false };
-                        let Some(fields) = struct_fields(e.rw, v, groups.len()) else { return false };
-                        (groups.concat(), fields)
-                    }
-                };
+                let Some(parts) = ret_parts(&mut e, v) else { return false };
+                let (cs, mut xs): (Vec<Class>, Vec<Option<ValueId>>) = parts.into_iter().unzip();
                 let Some(regs) = ret_regs::<A>(&cs) else { return false };
-                let mut xs = Vec::with_capacity(cs.len());
-                for f in fields {
-                    let Some(p) = e.parts(f) else { return false };
-                    xs.extend(p);
+                if let Some(Some(x)) = xs.first_mut() {
+                    *x = ext32(&mut e, *x, &cs, ext);
                 }
-                xs[0] = ext32(&mut e, xs[0], &cs, ext);
-                if xs.len() != regs.len() {
-                    return false;
-                }
+                // 没填过的部分不管：那个寄存器里是什么都行
                 for (x, r) in xs.into_iter().zip(regs) {
-                    implicit.push(copy_to(&mut e, x, r));
+                    if let Some(x) = x {
+                        implicit.push(copy_to(&mut e, x, r));
+                    }
                 }
             }
             _ => return false,
@@ -303,14 +316,14 @@ struct CallShape<A> {
     target: Result<String, ValueId>,
     args: Vec<ValueId>,
     conv: Conv<A>,
-    /// 各结果值占的寄存器分组
-    groups: Vec<Vec<Class>>,
-    /// 结果是结构体（只被 `extractvalue` 用）
-    is_struct: bool,
+    /// 结果的各叶子（标量是一个，位置为空）
+    leaves: Vec<LeafParts>,
+    /// 结果是聚合（只被取叶子的 `extractvalue` 用）
+    is_agg: bool,
 }
 
 impl<A: ABI + 'static> CallShape<A> {
-    /// 结果：一个标量 / `i128`，或这些组成的结构体（只被 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
+    /// 结果：一个标量 / `i128`，或这些组成的聚合（只被取叶子的 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
     #[allow(clippy::too_many_arguments)]
     fn of(
         rw: &Rewriter<'_, '_>,
@@ -329,17 +342,18 @@ impl<A: ABI + 'static> CallShape<A> {
             Some(Attribute::Type(mlircontext::Type::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
             Some(_) => return None,
         };
-        let groups: Vec<Vec<Class>> = match result.first() {
+        let leaves: Vec<LeafParts> = match result.first() {
             None => Vec::new(),
             Some(t) => match Class::parts(t) {
-                Some(cs) => alloc::vec![cs],
-                None => struct_parts(t)?,
+                Some(cs) => alloc::vec![(Vec::new(), cs)],
+                None => leaf_parts(t)?,
             },
         };
-        let is_struct = result.first().is_some_and(|t| Class::parts(t).is_none());
-        if is_struct {
+        let is_agg = result.first().is_some_and(|t| Class::parts(t).is_none());
+        if is_agg {
             let res = rw.ssa().op(op).result(0);
-            if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ExtractValueOp>()) {
+            let leaf = |u: OpId| rw.ssa().op(u).get::<llvm::ExtractValueOp>().and_then(|x| x.position.ints()).is_some_and(|p| leaves.iter().any(|(at, _)| *at == p));
+            if !rw.ssa().value(res).uses().iter().all(|u| leaf(u.op)) {
                 return None;
             }
         }
@@ -352,19 +366,19 @@ impl<A: ABI + 'static> CallShape<A> {
             }
         };
         let conv = Conv { fixed, ..Conv::of_attrs(arg_attrs, args.len()) };
-        Some(Self { target, args, conv, groups, is_struct })
+        Some(Self { target, args, conv, leaves, is_agg })
     }
 
     /// 结果寄存器的类
     fn rets(&self) -> Vec<Class> {
-        self.groups.concat()
+        self.leaves.iter().flat_map(|(_, cs)| cs).copied().collect()
     }
 
-    /// 用拷回虚拟寄存器的结果 `vals` 替换 `op` 的结果（结构体时替换各 `extractvalue`），删掉 `op`
+    /// 用拷回虚拟寄存器的结果 `vals` 替换 `op` 的结果（聚合时替换各 `extractvalue`），删掉 `op`
     fn replace(&self, rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId]) {
-        let mut parts = Vec::with_capacity(self.groups.len());
+        let mut parts = Vec::with_capacity(self.leaves.len());
         let mut at = 0;
-        for g in &self.groups {
+        for (_, g) in &self.leaves {
             parts.push(vals[at..at + g.len()].to_vec());
             at += g.len();
         }
@@ -377,17 +391,16 @@ impl<A: ABI + 'static> CallShape<A> {
         };
         if vals.is_empty() {
             rw.erase(op);
-        } else if !self.is_struct {
+        } else if !self.is_agg {
             put(rw, op, &parts[0]);
         } else {
-            // 每个 `extractvalue [i]` 换成第 i 个字段
+            // 每个 `extractvalue` 换成它取的叶子
             let res = rw.ssa().op(op).result(0);
             let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
             for u in users {
                 let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-                let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
-                let Some(p) = parts.get(i as usize) else { continue };
-                put(rw, u, p);
+                let Some(p) = x.position.ints().and_then(|p| self.leaves.iter().position(|(at, _)| *at == p)) else { continue };
+                put(rw, u, &parts[p]);
             }
             rw.erase(op);
         }
