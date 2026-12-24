@@ -12,8 +12,15 @@ pub struct Dependency {
     pub(crate) on: DependsOn,
 }
 
+impl Dependency {
+    /// `code` 的正确性依赖 `on`
+    pub fn new(code: CodeId, on: DependsOn) -> Self {
+        Self { code, on }
+    }
+}
+
 /// 依赖的前提
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DependsOn {
     /// 符号的地址（外部符号重绑定、REPL 式重定义）
     Symbol(String),

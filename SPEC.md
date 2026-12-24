@@ -782,14 +782,19 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 - **已实现（阶段 1）**：`CodeCache`（`jit/code_cache.rs`）与 `CodeBlock` / `CodeReloc` / `CodeTier` / `CodeState` / `Dependency` /
   `DependsOn` / `Freed` / `JitFn`。
   - 可执行内存在 `jit/exec_memory.rs`（mlirtarget 里 `unsafe` 只在这个文件）：macOS `MAP_JIT` + `pthread_jit_write_protect_np`，Linux memfd 双映射，
-    写完刷指令缓存（aarch64 `dc cvau` / `ic ivau`，RISC-V `riscv_flush_icache` 全核，x86 不刷）；代码区旁边一块普通读写的数据区（±2GiB 内）放数据对象、GOT 槽与 `.eh_frame`。
+    写完刷指令缓存（aarch64 `dc cvau` / `ic ivau`，RISC-V `riscv_flush_icache` 全核，x86 不刷）；数据区（普通读写）与代码区在同一次预留的一整块地址里、紧跟其后，放数据对象、GOT 槽与 `.eh_frame`。
   - 缺省 128MiB = 桩 8MiB + 基线 56MiB + 优化 64MiB，数据区 64MiB（`CodeCache::with_sizes` 可改）；段内顺序分配 + 大小分级空闲表（`jit/segment.rs`）。
-  - 装入 `install` / `install_data` / `install_module`（一个模块的代码块与数据块一次装入、可互相引用）：先分配、再填重定位（复用 `LinkArch::apply`，含 GOT 槽、
-    RISC-V hi / lo 配对）、复制、刷缓存，最后发布；出错时本次分配全部还回、什么也不发布。
+  - `CodeBlock::new(字节, 对齐)` + `symbol` / `local` / `reloc` / `eh_frame` 直接构造（`CodeReloc::new`、`Dependency::new` 同样公开），机器码不必经 ELF；重定位种类是 ELF 类型号。
+  - 装入 `install` / `install_data` / `install_module`（一个模块的代码块与数据块一次装入、可互相引用）分五步：① 分配地址、建入口桩（串行）；② 查符号（只读名字表，
+    按 `exec` 并行；查不到的再由调用线程问宿主，每个名字一次）；③ 在普通内存里复制并填重定位（复用 `LinkArch::apply`，含 GOT 槽、RISC-V hi / lo 配对；各块并行）；
+    ④ 开一次写窗口写进代码区，相邻的合并刷指令缓存；⑤ 发布。出错时本次的分配、新建的入口与 GOT 槽全部还回、什么也不发布。
+  - GOT 槽按名字共用：对函数一律指入口桩（本块定义的也是）；名字换了地址（数据对象重定义、宿主的名字后来由 JIT 定义）时，下一次经 GOT 引用它的装入把槽改成新地址。
+    只在块内用的名字各块各有自己的槽。
   - 每个函数一个**入口桩**（`ldr x16, #8; br x16; .quad 槽` 等，槽在桩里）：对函数的调用与取地址都指向桩，`JitFn::addr` 给桩地址；调宿主函数的调用经跳板（同样的桩）。
     懒编译用 `reserve(名字, 编译桩)` 先建桩。
   - 失效：`not_entrant` / `add_dependency` / `invalidate`；回收：`retire` → `collect`（填陷阱指令、还回空闲表、整段空了还页，返回 `Freed` 带 `.eh_frame` 供注销）。
-  - 本机 aarch64 测试真的执行装入的代码（换版本、跳板、数据、懒编译桩、失效、回收复用）；Linux aarch64 / riscv64 与 x86_64 macOS 只做了交叉 `cargo check`。
+  - `crates/mlirtarget/tests/code_cache.rs` 用手写机器码、不开任何方言，在 macOS aarch64 与 Linux x86-64 上真的执行装入的代码（换版本、跳板、数据、GOT、懒编译桩、失效、回收复用、成批并行装入）；
+    Linux riscv64 只做了交叉 `cargo check`。基准：`cargo bench -p mlirtarget --bench jit_install`。
   - 未做：`.eh_frame` 注册与 perf map（宿主集成，8.5.3）；淘汰冷基线代码的策略；阶段 2 的原子改槽（见下"冲突"）。
 - **冲突（待用户定）**：阶段 0、1 不碰；阶段 2 起，别的线程正在执行时改写入口槽要原子写（第 3 节：原子"尽可能不用、逐个讨论"），
   共享缓存的发布要同步（第 3 节：禁止锁），gdb / lldb 的 JIT 接口要求全局变量 `__jit_debug_descriptor`（第 3 节：禁止全局变量），

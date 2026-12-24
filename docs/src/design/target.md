@@ -76,4 +76,6 @@ let f = jit.function("f");                                 // borrows the engine
 - `CodeCache` owns the executable memory: allocation, installing code, invalidation, and collecting retired code. It belongs to
   the caller; nothing is global.
 - Every function is called through an entry stub, so replacing a function means changing one slot.
-- Tested on macOS arm64. There is no x86 host and no tiering yet.
+- Machine code need not come from an ELF object: build a `CodeBlock` (bytes, symbols, `CodeReloc`s with ELF type numbers) and pass it
+  to `CodeCache::install`, or a whole batch to `install_module`, which looks up symbols and applies relocations in parallel.
+- Tested on macOS arm64 and Linux x86-64. There is no tiering yet.

@@ -16,3 +16,7 @@ mlirformat = "=0.16.20"
 mlircontext = "=0.4.13"
 moremath = { version = "=0.2.16", features = ["alloc"] }
 functable = { version = "=0.4.0", features = ["std"] }
+
+[[bench]]
+name = "jit_install"
+harness = false

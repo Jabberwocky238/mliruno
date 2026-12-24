@@ -4,6 +4,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
+
 use super::elf_module::ElfModule;
 use super::{CodeCache, CodeId, CodeTier, JitFn};
 use crate::{Arch, LinkArch, Memory, Target, TargetError};
@@ -33,18 +34,18 @@ impl<A: LinkArch> JitEngine<A> {
     pub fn add(&mut self, target: &dyn Target, exec: &MultiThreadExecutor, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<CodeId>, TargetError> {
         let mut mem = Memory::new();
         target.emit(&mut mem, exec)?;
-        self.add_elf("<jit>", mem.into_bytes(), resolve)
+        self.add_elf("<jit>", mem.into_bytes(), resolve, exec)
     }
 
-    /// 装入一个 ELF 可重定位目标文件（`name` 只用于报错）：代码进基线段、数据进数据区，一次装入
-    pub fn add_elf(&mut self, name: &str, bytes: Vec<u8>, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<CodeId>, TargetError> {
+    /// 装入一个 ELF 可重定位目标文件（`name` 只用于报错）：代码进基线段、数据进数据区，一次装入（查符号按 `exec` 并行）
+    pub fn add_elf(&mut self, name: &str, bytes: Vec<u8>, resolve: &dyn Fn(&str) -> Option<u64>, exec: &MultiThreadExecutor) -> Result<Vec<CodeId>, TargetError> {
         // 局部符号的前缀：不会和 C 符号重名
         let prefix = format!("\u{1}m{}.", self.modules);
         let m = ElfModule::parse(&prefix, name, bytes, self.cache.jit_ignored())?;
         self.modules += 1;
         let code: &[_] = if m.code.bytes.is_empty() { &[] } else { core::slice::from_ref(&m.code) };
         let data: &[_] = if m.data.bytes.is_empty() { &[] } else { core::slice::from_ref(&m.data) };
-        self.cache.install_module(CodeTier::Baseline, code, data, resolve)
+        self.cache.install_module(CodeTier::Baseline, code, data, resolve, exec)
     }
 
     /// 函数 `name` 的入口（借用 JIT：句柄还在时不能回收代码）

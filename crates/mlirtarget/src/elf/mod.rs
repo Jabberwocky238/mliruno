@@ -22,7 +22,7 @@ pub use arch::{Arch, ElfArch, ElfReloc};
 pub use elf_object::ElfObject;
 pub use reader::{ElfFile, ElfHeader, ElfRel, ElfSection, ElfSegment, ElfSymbol};
 pub(crate) use reader::{
-    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS,
+    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, SHT_REL, SHT_RELA, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS,
 };
 pub use reloc_names::reloc_name;
 pub use riscv::Riscv;

@@ -1,6 +1,6 @@
 //! AArch64 的静态链接重定位（AAELF64）。只支持小端。
 
-use super::arch::{check_align, check_either, check_signed, get, insn, put};
+use super::arch::{RelocName, check_align, check_either, check_signed, get, insn, put};
 use super::{LinkArch, RelocValue, TlsBlock};
 use crate::{Aarch64, ElfArch};
 
@@ -21,7 +21,7 @@ fn field(w: u32, lo: u32, n: u32, v: i64) -> u32 {
 }
 
 /// `v` 放得进 `bits` 位无符号数（lld 的 `checkUInt`，按 64 位无符号看）
-fn check_unsigned(v: i64, bits: u32, what: &str) -> Result<(), String> {
+fn check_unsigned(v: i64, bits: u32, what: &impl core::fmt::Display) -> Result<(), String> {
     if (v as u64) >> bits == 0 { Ok(()) } else { Err(format!("{what}：值 {v:#x} 超出 {bits} 位无符号范围")) }
 }
 
@@ -68,7 +68,7 @@ impl LinkArch for Aarch64 {
         if ElfArch::big_endian(self) {
             return Err("aarch64_be 的链接还不支持".into());
         }
-        let name = |n: &str| format!("R_AARCH64_{n}");
+        let name = |n| RelocName("R_AARCH64_", n);
         // 对未定义弱符号的跳转：跳到下一条指令（同 lld）
         let branch = |v: &RelocValue| if v.undefined_weak { 4 } else { v.pc() };
         match r_type {

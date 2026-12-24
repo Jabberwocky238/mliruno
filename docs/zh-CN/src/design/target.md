@@ -69,4 +69,6 @@ let f = jit.function("f");                                 // 借用引擎
 
 - `CodeCache` 持有可执行内存：分配、装入、失效、回收。它归调用方所有，没有全局状态。
 - 每个函数都经一个入口桩调用，换一个函数只要改一个槽。
-- 在 macOS arm64 上测过。还没有 x86 宿主，也没有分层编译。
+- 机器码不必来自 ELF 目标文件：用字节、符号和 `CodeReloc`（种类是 ELF 类型号）拼一个 `CodeBlock` 交给 `CodeCache::install`；
+  一批一起装用 `install_module`，查符号、填重定位是并行的。
+- 在 macOS arm64 与 Linux x86-64 上测过。还没有分层编译。

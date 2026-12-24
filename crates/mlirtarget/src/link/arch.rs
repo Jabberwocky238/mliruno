@@ -1,5 +1,7 @@
 //! 架构在链接时的差异：页大小、缺省装载地址，以及每种 ELF 重定位怎样算值、怎样填进指令 / 数据
 
+use core::fmt::Display;
+
 use crate::Arch;
 use crate::ElfArch;
 
@@ -439,18 +441,27 @@ pub(super) fn insn(data: &mut [u8], at: usize, f: impl FnOnce(u32) -> u32) -> Re
     put(data, at, 4, u64::from(f(w)))
 }
 
+/// 报错里的重定位名：前缀加名字，报错时才拼（每条重定位都要造一个，不能先分配字符串）
+pub(super) struct RelocName<'a>(pub(super) &'a str, pub(super) &'a str);
+
+impl Display for RelocName<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}{}", self.0, self.1)
+    }
+}
+
 /// `v` 是 `bits` 位有符号数
-pub(super) fn check_signed(v: i64, bits: u32, what: &str) -> Result<(), String> {
+pub(super) fn check_signed(v: i64, bits: u32, what: &(impl Display + ?Sized)) -> Result<(), String> {
     let lim = 1i64 << (bits - 1);
     if (-lim..lim).contains(&v) { Ok(()) } else { Err(format!("{what}：值 {v:#x} 超出 {bits} 位有符号范围")) }
 }
 
 /// `v` 放得进 `bits` 位（有符号或无符号都行，数据重定位用）
-pub(super) fn check_either(v: i64, bits: u32, what: &str) -> Result<(), String> {
+pub(super) fn check_either(v: i64, bits: u32, what: &(impl Display + ?Sized)) -> Result<(), String> {
     if (-(1i64 << (bits - 1))..(1i64 << bits)).contains(&v) { Ok(()) } else { Err(format!("{what}：值 {v:#x} 超出 {bits} 位")) }
 }
 
 /// `v` 按 `align` 对齐
-pub(super) fn check_align(v: i64, align: i64, what: &str) -> Result<(), String> {
+pub(super) fn check_align(v: i64, align: i64, what: &(impl Display + ?Sized)) -> Result<(), String> {
     if v % align == 0 { Ok(()) } else { Err(format!("{what}：值 {v:#x} 没有按 {align} 对齐")) }
 }

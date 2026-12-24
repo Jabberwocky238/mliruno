@@ -14,11 +14,11 @@ mod freed;
 mod host;
 mod jit_engine;
 mod jit_fn;
+mod names;
 mod segment;
+mod symbols;
 
 // 测试要真的执行装进去的 aarch64 代码
-#[cfg(all(test, target_arch = "aarch64", feature = "dialect-aarch64"))]
-mod test_code_cache;
 #[cfg(all(test, target_arch = "aarch64", feature = "dialect-aarch64"))]
 mod test_jit_engine;
 

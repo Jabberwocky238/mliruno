@@ -46,10 +46,11 @@ fn call(addr: u64, x: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "执行 JIT 出的机器码，Miri 不支持")]
 fn elf_module_runs() {
     let ds = dialects();
     let ctx = Context::new();
-    let mut ssa = ds.parse(&ctx, "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n", &crate::test_exec()).unwrap();
+    let mut ssa = ds.parse(&ctx, "memref.global @counter : memref<1xi64> = dense<5>\nmemref.global \"private\" constant @k : memref<1xi64> = dense<100>\n", &crate::one_thread()).unwrap();
     // inc(x) = x + 1（局部函数）
     func(&ds, &ctx, &mut ssa, "inc", true, "add x0, x0, #1\nret\n");
     // f(x) = triple(inc(x)) + k + counter；counter += 1
