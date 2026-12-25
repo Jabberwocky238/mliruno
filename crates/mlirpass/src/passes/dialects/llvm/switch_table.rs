@@ -398,6 +398,11 @@ impl Pass for SwitchToTable {
                     let gty = mlirformat::Cursor::fixed_type(&format!("!llvm.array<{range} x {ety}>"));
                     let value = lits.map(|l| Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", l.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"))) });
                     let by_region = value.is_none();
+                    // 按元素大小对齐（不写的话目标文件里按 1 字节对齐，不足一条缓存行的小表会落在奇地址）；指针与其余类型按 8
+                    let align = match ety {
+                        Type::Integer { width, .. } => i64::from(width.div_ceil(8).next_power_of_two().min(16)),
+                        _ => 8,
+                    };
                     let global = b.op(
                         &llvm::GlobalOp {
                             global_type: gty.clone(),
@@ -405,6 +410,7 @@ impl Pass for SwitchToTable {
                             sym_name: name.clone(),
                             linkage: Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
                             value,
+                            alignment: Some(Attribute::of_int(align.into(), Type::int(64))),
                             ..Default::default()
                         },
                         At::Before(f),
@@ -566,6 +572,7 @@ mod tests {
         assert!(!got.contains("llvm.switch"), "{got}");
         // 指针表：5 格，3 号（没有 case）是空指针，不插入
         assert!(got.contains("@__switch_table.f()") && got.contains(": !llvm.array<5 x !llvm.ptr> {"), "{got}");
+        assert!(got.contains("alignment = 8 : i64"), "指针表按 8 对齐：{got}");
         assert_eq!(got.matches("llvm.insertvalue").count(), 4, "{got}");
         assert!(got.contains("llvm.mlir.zero : !llvm.array<5 x !llvm.ptr>") && !got.contains("llvm.mlir.undef"), "没填的格子要是空指针：{got}");
         // 长度表：缺省是 poison，空位随便填，读出后不用再选
@@ -668,5 +675,21 @@ mod tests {
         let src = format!("module {{\n  llvm.func @f(%x: i16) -> i64 {{\n    %k = llvm.mlir.constant(1 : i64) : i64\n    %d = llvm.mlir.constant(7 : i64) : i64\n    llvm.switch %x : i16, ^m(%d : i64) [\n{cases}\n    ]\n  ^m(%r: i64):\n    llvm.return %r : i64\n  }}\n}}\n");
         let got = run(&src);
         assert!(!got.contains("llvm.cond_br") && !got.contains("__switch_table") && got.matches("llvm.switch").count() == 1, "{got}");
+    }
+
+    /// 表按元素大小对齐：收窄成 i8 的按 1，i16 的按 2，指针按 8（不写时目标文件里一律按 1）
+    #[test]
+    fn table_alignment() {
+        let one = |ty: &str, vals: [i64; 4]| {
+            let consts: String = vals.iter().enumerate().map(|(k, v)| format!("    %k{k} = llvm.mlir.constant({v} : {ty}) : {ty}\n")).collect();
+            let cases: String = (0..4).map(|k| format!("      {k}: ^m(%k{k} : {ty})")).collect::<Vec<_>>().join(",\n");
+            run(&format!("module {{\n  llvm.func @f(%x: i8) -> {ty} {{\n{consts}    %d = llvm.mlir.constant(0 : {ty}) : {ty}\n    llvm.switch %x : i8, ^m(%d : {ty}) [\n{cases}\n    ]\n  ^m(%r: {ty}):\n    llvm.return %r : {ty}\n  }}\n}}\n"))
+        };
+        let got = one("i64", [10, 20, 30, 40]);
+        assert!(got.contains("!llvm.array<4 x i8>") && got.contains("alignment = 1 : i64"), "{got}");
+        let got = one("i64", [1000, 2000, 3000, 4000]);
+        assert!(got.contains("!llvm.array<4 x i16>") && got.contains("alignment = 2 : i64"), "{got}");
+        let got = one("i64", [1 << 40, 2 << 40, 3 << 40, 4 << 40]);
+        assert!(got.contains("!llvm.array<4 x i64>") && got.contains("alignment = 8 : i64"), "{got}");
     }
 }
