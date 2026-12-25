@@ -261,6 +261,9 @@ impl Machine {
             // 折掉的越界检查（恒真的 cond_br）先清掉、块合并，读合并（LoadCombine）才能把同块里逐字节的读合成宽读，
             // 再交给循环向量化（同 LLVM：ConstraintElimination 之后的 instcombine / simplifycfg 在循环向量化之前）
             .add(InstCombine::new())
+            // 长度到这里才定成常量的字符串比较（`match name { "eax" => .. }`：前面先比过长度）刚被上面的 instcombine 就地展开，
+            // 字面量那一侧的读折成常量（后面的 instcombine 接着化简）
+            .add(ConstantCopyElim::new())
             // 先只完全展开（同 LLVM 函数化简管线里 LoopFullUnrollPass 在循环向量化之前）：外层次数是常量的循环展开后，
             // 内层的步长 / 次数才成常量，接着 SROA 把只剩常量下标的栈数组拆掉（stride_load 的 for st in [1, 3, 7, 64]：
             // 原来向量化时步长还是变量，步长 1 的内层没向量化）
