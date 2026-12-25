@@ -261,9 +261,16 @@ impl Pass for SwitchToTable {
         let branches = BranchTable::upstream();
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
         let (mut taken, mut tls): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-        for g in ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>()) {
+        // 本模块里定义的局部（private / internal）全局量：地址之差链接时就能算定，指向它们的指针表可以存相对偏移
+        let mut local: Vec<String> = Vec::new();
+        for o in ssa.op(op).preorder().collect::<Vec<_>>() {
+            let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() else { continue };
             if g.thread_local_ {
                 tls.push(g.sym_name.clone());
+            } else if matches!(&g.linkage, Attribute::Extended { ext, .. } if matches!(ext.body.as_deref(), Some("<private>" | "<internal>")))
+                && (g.value.is_some() || !ssa.region(g.initializer).blocks().is_empty())
+            {
+                local.push(g.sym_name.clone());
             }
             taken.push(g.sym_name);
         }
@@ -394,7 +401,23 @@ impl Pass for SwitchToTable {
                     let lits: Option<Vec<String>> = table.iter().map(|c| if let Cell::Lit(s) = c { Some(s.clone()) } else { None }).collect();
                     // 表的元素压成装得下所有值的最窄整数（同 LLVM SwitchLookupTable 收窄元素类型）：取数 ldrb / ldrh、下标不用 ×8，
                     // 读出后零 / 符号扩展回原类型；指针表不收窄
-                    let (ety, ext) = lits.as_deref().map_or((ptr.clone(), None), |l| narrow_table(ty, l));
+                    let (mut ety, ext) = lits.as_deref().map_or((ptr.clone(), None), |l| narrow_table(ty, l));
+                    // 指针表的各格都指向本模块的局部全局量（或是空指针）时存 32 位的「目标 − 表头」（同 LLVM 的相对查找表）：
+                    // 每格 4 字节，位置无关链接下没有逐格的动态重定位（绝对地址表每格另占一条 24 字节的 RELATIVE，gimli 一千多条）。
+                    // 空指针的格子存 0（没有目标会正好在表头），读出来是 0 时给空指针
+                    let has_null = table.contains(&Cell::Null);
+                    let rel = lits.is_none()
+                        && table.iter().all(|c| match c {
+                            Cell::Addr(Attribute::SymbolRef(path)) => path.last().is_some_and(|n| {
+                                let n = n.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(n);
+                                local.iter().any(|l| l == n)
+                            }),
+                            Cell::Null => true,
+                            _ => false,
+                        });
+                    if rel {
+                        ety = Type::int(32);
+                    }
                     let gty = mlirformat::Cursor::fixed_type(&format!("!llvm.array<{range} x {ety}>"));
                     let value = lits.map(|l| Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", l.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"))) });
                     let by_region = value.is_none();
@@ -422,9 +445,18 @@ impl Pass for SwitchToTable {
                         let h_gty = b.ssa.interners().legacy_ty(&gty);
                         let h_ptr = b.ssa.interners().legacy_ty(&ptr);
                         let mut acc = b.value(&llvm::ZeroOp { res: h_gty, ..Default::default() }, end);
+                        let (i64t, i32t) = (Type::int(64), Type::int(32));
+                        let (h_i64, h_i32) = (b.ssa.interners().legacy_ty(&i64t), b.ssa.interners().legacy_ty(&i32t));
                         for (i, c) in table.iter().enumerate() {
                             let Cell::Addr(sym) = c else { continue };
-                            let a = b.value(&llvm::AddressOfOp { global_name: sym.clone(), res: h_ptr, ..Default::default() }, end);
+                            let mut a = b.value(&llvm::AddressOfOp { global_name: sym.clone(), res: h_ptr, ..Default::default() }, end);
+                            if rel {
+                                let me = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]), res: h_ptr, ..Default::default() }, end);
+                                let x = b.value(&llvm::PtrToIntOp { arg: a, res: h_i64, ..Default::default() }, end);
+                                let y = b.value(&llvm::PtrToIntOp { arg: me, res: h_i64, ..Default::default() }, end);
+                                let d = b.value(&llvm::SubOp { lhs: x, rhs: y, res: h_i64, ..Default::default() }, end);
+                                a = b.value(&llvm::TruncOp { arg: d, res: h_i32, ..Default::default() }, end);
+                            }
                             acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position: Attribute::dense_array(64, &[i as i64]), res: h_gty, ..Default::default() }, end);
                         }
                         b.op(&llvm::ReturnOp { arg: alloc::vec![acc], ..Default::default() }, end);
@@ -446,6 +478,34 @@ impl Pass for SwitchToTable {
                     );
                     let h_res = b.ssa.interners().legacy_ty(&ety);
                     let v = b.value(&llvm::LoadOp { addr: p, res: h_res, ..Default::default() }, at);
+                    // 相对偏移：符号扩展后加回表头
+                    let v = if rel {
+                        let i64t = Type::int(64);
+                        let off = b.value(&llvm::SExtOp { arg: v, res: b.ssa.interners().legacy_ty(&i64t), ..Default::default() }, at);
+                        let h_ptr = b.ssa.interners().legacy_ty(&ptr);
+                        let p = b.value(
+                            &llvm::GEPOp {
+                                base: g,
+                                dynamic_indices: alloc::vec![off],
+                                raw_constant_indices: Attribute::dense_array(32, &[i32::MIN]),
+                                elem_type: Attribute::Type(Type::int(8)),
+                                res: h_ptr,
+                                ..Default::default()
+                            },
+                            at,
+                        );
+                        if has_null {
+                            let i1 = Type::int(1);
+                            let zero = b.value(&llvm::ZeroOp { res: b.ssa.interners().legacy_ty(&ety), ..Default::default() }, at);
+                            let null = b.value(&llvm::ZeroOp { res: h_ptr, ..Default::default() }, at);
+                            let none = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Eq, lhs: v, rhs: zero, res: b.ssa.interners().legacy_ty(&i1), ..Default::default() }, at);
+                            b.value(&llvm::SelectOp { condition: none, true_value: null, false_value: p, res: h_ptr, ..Default::default() }, at)
+                        } else {
+                            p
+                        }
+                    } else {
+                        v
+                    };
                     let v = match ext {
                         Some(false) => b.value(&llvm::ZExtOp { arg: v, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
                         Some(true) => b.value(&llvm::SExtOp { arg: v, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at),
@@ -570,14 +630,17 @@ mod tests {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.switch"), "{got}");
-        // 指针表：5 格，3 号（没有 case）是空指针，不插入
-        assert!(got.contains("@__switch_table.f()") && got.contains(": !llvm.array<5 x !llvm.ptr> {"), "{got}");
-        assert!(got.contains("alignment = 8 : i64"), "指针表按 8 对齐：{got}");
+        // 指针表：各格都指向本模块的局部量，存相对表头的 32 位偏移；5 格，3 号（没有 case）是空指针，不插入（留 0）
+        assert!(got.contains("@__switch_table.f()") && got.contains(": !llvm.array<5 x i32> {"), "{got}");
+        assert!(got.contains("alignment = 4 : i64"), "相对偏移表按 4 对齐：{got}");
         assert_eq!(got.matches("llvm.insertvalue").count(), 4, "{got}");
-        assert!(got.contains("llvm.mlir.zero : !llvm.array<5 x !llvm.ptr>") && !got.contains("llvm.mlir.undef"), "没填的格子要是空指针：{got}");
+        assert_eq!(got.matches("llvm.trunc").count(), 4, "每格是「目标 − 表头」截成 i32：{got}");
+        assert!(got.contains("llvm.mlir.zero : !llvm.array<5 x i32>") && !got.contains("llvm.mlir.undef"), "没填的格子要是 0：{got}");
+        // 读出的偏移加回表头；偏移是 0 的给空指针
+        assert!(got.contains("llvm.icmp \"eq\""), "{got}");
         // 长度表：缺省是 poison，空位随便填，读出后不用再选
         assert!(got.contains("[2, 2, 3, 2, 2]"), "{got}");
-        assert_eq!(got.matches("llvm.select").count(), 2, "下标钳位一次、指针选空一次：{got}");
+        assert_eq!(got.matches("llvm.select").count(), 3, "下标钳位一次、偏移为 0 选空一次、越界选空一次：{got}");
     }
 
     /// 线程局部量的地址不是常量：不换
@@ -691,5 +754,55 @@ mod tests {
         assert!(got.contains("!llvm.array<4 x i16>") && got.contains("alignment = 2 : i64"), "{got}");
         let got = one("i64", [1 << 40, 2 << 40, 3 << 40, 4 << 40]);
         assert!(got.contains("!llvm.array<4 x i64>") && got.contains("alignment = 8 : i64"), "{got}");
+    }
+
+    /// 指向别的模块的全局量（这里只有声明）：地址之差链接时不一定算得出，表里还是存绝对地址
+    #[test]
+    fn external_pointer_column_absolute() {
+        let src = r#"module {
+  llvm.mlir.global external constant @a() : !llvm.array<2 x i8>
+  llvm.mlir.global external constant @b() : !llvm.array<2 x i8>
+  llvm.func @f(%x: i8) -> !llvm.ptr {
+    %pa = llvm.mlir.addressof @a : !llvm.ptr
+    %pb = llvm.mlir.addressof @b : !llvm.ptr
+    llvm.switch %x : i8, ^m(%pa : !llvm.ptr) [
+      0: ^m(%pa : !llvm.ptr),
+      1: ^m(%pb : !llvm.ptr),
+      2: ^m(%pa : !llvm.ptr),
+      3: ^m(%pb : !llvm.ptr)
+    ]
+  ^m(%p: !llvm.ptr):
+    llvm.return %p : !llvm.ptr
+  }
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch") && got.contains(": !llvm.array<4 x !llvm.ptr> {") && got.contains("alignment = 8 : i64"), "{got}");
+        assert!(!got.contains("llvm.trunc") && !got.contains("llvm.ptrtoint"), "{got}");
+    }
+
+    /// 相对偏移表里没有空指针：读出后直接加回表头，不用判 0
+    #[test]
+    fn relative_pointer_column_without_null() {
+        let src = r#"module {
+  llvm.mlir.global private constant @a(dense<[88, 48]> : tensor<2xi8>) : !llvm.array<2 x i8>
+  llvm.mlir.global internal constant @b(dense<[88, 49]> : tensor<2xi8>) : !llvm.array<2 x i8>
+  llvm.func @f(%x: i8) -> !llvm.ptr {
+    %pa = llvm.mlir.addressof @a : !llvm.ptr
+    %pb = llvm.mlir.addressof @b : !llvm.ptr
+    llvm.switch %x : i8, ^m(%pa : !llvm.ptr) [
+      0: ^m(%pa : !llvm.ptr),
+      1: ^m(%pb : !llvm.ptr),
+      2: ^m(%pa : !llvm.ptr),
+      3: ^m(%pb : !llvm.ptr)
+    ]
+  ^m(%p: !llvm.ptr):
+    llvm.return %p : !llvm.ptr
+  }
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch") && got.contains(": !llvm.array<4 x i32> {"), "{got}");
+        assert!(got.contains("llvm.sext") && !got.contains("llvm.icmp \"eq\""), "{got}");
     }
 }

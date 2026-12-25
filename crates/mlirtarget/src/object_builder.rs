@@ -398,7 +398,8 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool, pic: bool) {
         }
         (Init::Zero(_), _) if g.thread_local => (SectionKind::Tbss, ".tbss"),
         (Init::Bytes { .. }, _) if g.thread_local => (SectionKind::Tdata, ".tdata"),
-        (Init::Bytes { relocs, .. }, true) if pic && !relocs.is_empty() => (SectionKind::RelRo, ".data.rel.ro"),
+        // 相对偏移（`pcrel32`）链接时就算定，不用装入时再改，留在 .rodata
+        (Init::Bytes { relocs, .. }, true) if pic && relocs.iter().any(|r| !r.pcrel32) => (SectionKind::RelRo, ".data.rel.ro"),
         (_, true) => (SectionKind::ReadOnly, ".rodata"),
         (Init::Zero(_), false) => (SectionKind::Bss, ".bss"),
         (Init::Bytes { .. }, false) => (SectionKind::Data, ".data"),
@@ -431,7 +432,8 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool, pic: bool) {
             let fixup = if layout.ptr_bytes == 8 { FixupKind::ABS64 } else { FixupKind::ABS32 };
             for r in relocs {
                 let target = RelocTarget::Symbol(obj.symbol(&r.symbol));
-                obj.add_reloc(s, Reloc { insn: at + r.offset, len: u32::from(layout.ptr_bytes), at: 0, fixup, target, addend: r.addend });
+                let (len, fixup) = if r.pcrel32 { (4, FixupKind::PREL32) } else { (u32::from(layout.ptr_bytes), fixup) };
+                obj.add_reloc(s, Reloc { insn: at + r.offset, len, at: 0, fixup, target, addend: r.addend });
             }
             (at, bytes.len() as u64)
         }

@@ -3,7 +3,7 @@
 //! - 初值是属性 `value`：`dense<..> : tensor<..>` 按元素编码；标量的整数、浮点、布尔，与字符串（`\XX` 转义）照类型编码。
 //! - 初值在 initializer region 里：从 `llvm.return` 的值往回算，认 `llvm.mlir.constant`（`dense`）、
 //!   `llvm.mlir.addressof`（成为数据里的地址）、`llvm.mlir.undef` / `llvm.mlir.zero`（零）与
-//!   `llvm.inttoptr`（整数按指针宽）与 `llvm.insertvalue`（按结构体 / 数组的字段偏移放进去；结构体不是 packed 时字段按自然对齐）。
+//!   `llvm.inttoptr`（整数按指针宽）、`trunc (sub (ptrtoint @x), (ptrtoint @本全局量)) to i32`（相对偏移）与 `llvm.insertvalue`（按结构体 / 数组的字段偏移放进去；结构体不是 packed 时字段按自然对齐）。
 //! - 都没有：外部声明。
 //! - `constant` 放只读节；`internal` / `private` 链接为局部符号；对齐取 `alignment`，否则 1。
 
@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, FloatKind, OpId, Type, ValueId};
 use mlirformat::{SsaCfg, Symbol};
-use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, LlvmType, ReturnOp};
+use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, LlvmType, PtrToIntOp, ReturnOp, SubOp};
 
 use super::{DataReloc, Global, GlobalData, Init, encode_dense};
 use crate::{Layout, TargetError};
@@ -35,7 +35,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
             let &[v] = ret.arg.as_slice() else { return Err(err("llvm.return 应返回一个值")) };
             let mut bytes = vec![0u8; size as usize];
             let mut relocs = Vec::new();
-            eval(ssa, v, ty, 0, &mut bytes, &mut relocs, layout).map_err(|e| err(&e))?;
+            eval(ssa, v, ty, 0, &mut bytes, &mut relocs, &InitCx { layout, me: &self.sym_name }).map_err(|e| err(&e))?;
             Init::Bytes { bytes, relocs }
         } else {
             Init::External
@@ -126,56 +126,80 @@ fn dense_bytes(a: &Attribute<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
     encode_dense(a, &s.elem, count, layout).map_err(|e| e.to_string())
 }
 
+/// 求初值时不变的东西：目标的布局、正在求的全局量的名字（相对偏移以它为基准）
+struct InitCx<'a> {
+    layout: &'a Layout,
+    me: &'a str,
+}
+
 /// 把值 `v`（类型为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`。
 /// 聚合是一条 `insertvalue` 链（一个元素一环，几千上万个元素很常见）：顺着容器走到链头，先写链头，再从里到外写各环放进去的
 /// 值，后写的盖住先写的。放进去的值自己也可以是一条链，待写的都放在 `todo` 里，不占线程栈
-fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
+fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, cx: &InitCx<'_>) -> Result<(), String> {
     let mut todo = vec![(v, ty.to_static(), at)];
     while let Some((mut v, ty, at)) = todo.pop() {
         while let Some(ins) = ssa.value(v).defining::<InsertValueOp>() {
             let pos = ins.position.ints().ok_or("坏的 position")?;
-            let (off, field) = field_at(&ty, &pos, layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
+            let (off, field) = field_at(&ty, &pos, cx.layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
             todo.push((ins.value, field, at + off));
             v = ins.container;
         }
-        eval_leaf(ssa, v, &ty, at, bytes, relocs, layout)?;
+        eval_leaf(ssa, v, &ty, at, bytes, relocs, cx)?;
     }
     Ok(())
 }
 
 /// [`eval`] 的一个值，不是 `insertvalue`
-fn eval_leaf(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
+fn eval_leaf(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, cx: &InitCx<'_>) -> Result<(), String> {
     let Some(op) = ssa.value(v).defining_op() else { return Err("初值用到块参数".into()) };
     match ssa.op(op).name() {
         "llvm.mlir.undef" | "llvm.mlir.zero" | "llvm.mlir.poison" => Ok(()),
         "llvm.mlir.constant" => {
             let c = ssa.op(op).get::<ConstantOp>().ok_or("坏的 llvm.mlir.constant")?;
-            let b = value_bytes(&c.value, ty, layout)?;
+            let b = value_bytes(&c.value, ty, cx.layout)?;
             let end = at as usize + b.len();
             bytes.get_mut(at as usize..end).ok_or("常量越界")?.copy_from_slice(&b);
             Ok(())
         }
         "llvm.mlir.addressof" => {
             let a = ssa.op(op).get::<AddressOfOp>().ok_or("坏的 llvm.mlir.addressof")?;
-            let Attribute::SymbolRef(path) = &a.global_name else { return Err("addressof 的不是符号".into()) };
-            // 不是裸标识符的名字（`@".str"`）带着引号，去掉（同 `sym_name`）
-            let symbol = path.last().map(|s| String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))).ok_or("空的符号")?;
-            relocs.push(DataReloc::new(at, symbol, 0));
+            relocs.push(DataReloc::new(at, symbol_of(&a)?, 0));
+            Ok(())
+        }
+        // 相对偏移表的一格：`trunc (sub (ptrtoint @x), (ptrtoint @本全局量)) to i32`（同 LLVM 的相对查找表）。
+        // 链接时算 `x + 这一格的偏移 − 这一格的地址`，就是 `x − 表头`
+        "llvm.trunc" => {
+            let sym = |v: ValueId| {
+                let p = ssa.value(v).defining::<PtrToIntOp>()?;
+                symbol_of(&ssa.value(p.arg).defining::<AddressOfOp>()?).ok()
+            };
+            let d = ssa.value(ssa.op(op).operand(0)).defining::<SubOp>().ok_or("initializer 里的 trunc 只认两个地址之差")?;
+            let (Some(x), Some(base)) = (sym(d.lhs), sym(d.rhs)) else { return Err("initializer 里的 trunc 只认两个地址之差".into()) };
+            if base != cx.me || !matches!(ty, Type::Integer { width: 32, .. }) {
+                return Err("地址之差只认减去本全局量自己、截成 i32 的".into());
+            }
+            relocs.push(DataReloc::pcrel32(at, x, i64::try_from(at).map_err(|_| "偏移太大")?));
             Ok(())
         }
         // 整数当地址：就是那个整数，按指针宽编码。整数只能是常量或零（别的整数运算这里都不认），不会再往下走
         "llvm.inttoptr" => {
             let x = ssa.op(op).operand(0);
             let int = ssa.value(x).ty();
-            let n = size_of(int, layout).ok_or_else(|| format!("不支持的类型 {int}"))? as usize;
-            let w = layout.ptr_bytes as usize;
+            let n = size_of(int, cx.layout).ok_or_else(|| format!("不支持的类型 {int}"))? as usize;
+            let w = cx.layout.ptr_bytes as usize;
             let mut tmp = vec![0u8; n.max(w)];
-            eval_leaf(ssa, x, int, 0, &mut tmp, relocs, layout)?;
+            eval_leaf(ssa, x, int, 0, &mut tmp, relocs, cx)?;
             bytes.get_mut(at as usize..at as usize + w).ok_or("常量越界")?.copy_from_slice(&tmp[..w]);
             Ok(())
         }
         other => Err(format!("initializer 里不认识 {other}")),
     }
+}
+
+/// `addressof` 的符号名；不是裸标识符的名字（`@".str"`）带着引号，去掉（同 `sym_name`）
+fn symbol_of(a: &AddressOfOp) -> Result<String, String> {
+    let Attribute::SymbolRef(path) = &a.global_name else { return Err("addressof 的不是符号".into()) };
+    path.last().map(|s| String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))).ok_or_else(|| "空的符号".into())
 }
 
 /// llvm 类型的字节数：整数、浮点、指针、数组、结构体（有名字的也认；不是 packed 时按自然对齐补齐）
