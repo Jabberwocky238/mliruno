@@ -36,11 +36,19 @@ use crate::{Pass, PassCx, PassError};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
 #[derive(Default)]
-pub struct ConstantCopyElim;
+pub struct ConstantCopyElim {
+    loads_only: bool,
+}
 
 impl ConstantCopyElim {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// 只把常量全局量的读折成常量，别的不做（管线靠后补跑的那一次：只为刚展开的字符串比较）
+    pub fn loads_only(mut self) -> Self {
+        self.loads_only = true;
+        self
     }
 }
 
@@ -292,6 +300,10 @@ impl Pass for ConstantCopyElim {
             return Ok(());
         }
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        if self.loads_only {
+            fold_const_loads(cx, ssa, &all);
+            return Ok(());
+        }
         let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name.clone()).collect();
         devirtualize(cx, ssa, &all);
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
