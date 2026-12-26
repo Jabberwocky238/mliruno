@@ -598,7 +598,7 @@ const SMALL_CMP: u64 = 16;
 
 /// `llvm.call @memcmp / @bcmp(a, b, n)`，`n` 是不超过 [`SMALL_CMP`] 的常量、结果只用来和 0 比相等 / 不等（同 LLVM
 /// ExpandMemCmp 的"只判相等"）：两边各读成整数直接比，不调库函数。`n` 不是 1 / 2 / 4 / 8 时读两段，后一段贴着末尾、
-/// 与前一段重叠（3 字节：`i16` 读 0、1；13 字节：`i64` 读 0、5），两段的异或或起来和 0 比。
+/// 与前一段重叠（3 字节：`i16` 读 0、1；13 字节：`i64` 读 0、5），两段的异或或起来和 0 比。`i8` / `i16` 的读零扩展到 `i32` 再比。
 /// syn 的 `ident == "fn"`、`starts_with("r#")`：长度先比过，到这里是常量；原来 73 处 `memcmp` 调用里 52 处如此
 struct SmallCompareCall;
 
@@ -631,6 +631,8 @@ impl<'a> Rule<'a> for SmallCompareCall {
         let w = if n >= 8 { 8 } else { 1u64 << n.ilog2() };
         let ty = Type::int(8 * w as u32);
         let h_res = ssa.interners().legacy_ty(&ty);
+        let cmp_ty = Type::int(8 * w.max(4) as u32);
+        let h_cmp = ssa.interners().legacy_ty(&cmp_ty);
         let pty = ssa.value(a).ty_id();
         let one = || Some(Attribute::of_int(1, Type::int(64)));
         let read = |rw: &mut Rewriter<'_, 'a>, p: ValueId, off: u64| {
@@ -640,17 +642,19 @@ impl<'a> Rule<'a> for SmallCompareCall {
                 let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
                 rw.create_value(&g, op)
             };
-            rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op)
+            let v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: h_res, ..Default::default() }, op);
+            // 不足 32 位的零扩展到 32 位再比：窄的读本来就零扩展，在 `i8` / `i16` 上比要先各做一次符号扩展
+            if w < 4 { rw.create_value(&llvm::ZExtOp { arg: v, res: h_cmp, ..Default::default() }, op) } else { v }
         };
         let (x, y) = (read(rw, a, 0), read(rw, b, 0));
         let (lhs, rhs) = if n == w {
             (x, y)
         } else {
             let (x2, y2) = (read(rw, a, n - w), read(rw, b, n - w));
-            let d1 = rw.create_value(&llvm::XOrOp { lhs: x, rhs: y, res: h_res, ..Default::default() }, op);
-            let d2 = rw.create_value(&llvm::XOrOp { lhs: x2, rhs: y2, res: h_res, ..Default::default() }, op);
-            let d = rw.create_value(&llvm::OrOp { lhs: d1, rhs: d2, res: h_res, ..Default::default() }, op);
-            let zero = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int(0, ty.clone()), res: h_res, ..Default::default() }, op);
+            let d1 = rw.create_value(&llvm::XOrOp { lhs: x, rhs: y, res: h_cmp, ..Default::default() }, op);
+            let d2 = rw.create_value(&llvm::XOrOp { lhs: x2, rhs: y2, res: h_cmp, ..Default::default() }, op);
+            let d = rw.create_value(&llvm::OrOp { lhs: d1, rhs: d2, res: h_cmp, ..Default::default() }, op);
+            let zero = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int(0, cmp_ty.clone()), res: h_cmp, ..Default::default() }, op);
             (d, zero)
         };
         for (o, predicate) in cmps {
@@ -1267,6 +1271,8 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
   llvm.func @memcmp(!llvm.ptr, !llvm.ptr, i64) -> i32
   llvm.func @bcmp(!llvm.ptr, !llvm.ptr, i64) -> i32
   llvm.func @f(%a: !llvm.ptr, %b: !llvm.ptr, %n: i64) -> {ret} {{
+    %c2 = llvm.mlir.constant(2 : i64) : i64
+    %c3 = llvm.mlir.constant(3 : i64) : i64
     %c4 = llvm.mlir.constant(4 : i64) : i64
     %c5 = llvm.mlir.constant(5 : i64) : i64
     %c17 = llvm.mlir.constant(17 : i64) : i64
@@ -1287,6 +1293,11 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
         let five = body(&run(&f("bcmp", "%c5", ne)));
         assert!(!five.contains("llvm.call") && five.matches("-> i32").count() == 4 && five.matches("llvm.xor").count() == 2 && five.contains("llvm.or") && five.contains("\"ne\""), "{five}");
         assert!(five.matches("llvm.getelementptr").count() == 2 && five.contains("[1]"), "{five}");
+        // 不足 4 字节的读零扩展到 i32 再比（2 字节：两次 `load i16`；3 字节：`i16` 读 0、1 共四次）
+        let two = body(&run(&f("memcmp", "%c2", eq)));
+        assert!(!two.contains("llvm.call") && two.matches("-> i16").count() == 2 && two.matches("llvm.zext").count() == 2 && two.contains("\"eq\"") && two.contains(": i32"), "{two}");
+        let three = body(&run(&f("bcmp", "%c3", ne)));
+        assert!(!three.contains("llvm.call") && three.matches("-> i16").count() == 4 && three.matches("llvm.zext").count() == 4 && three.matches("llvm.xor").count() == 2, "{three}");
         for (len, tail) in [("%c4", "    llvm.return %r : i32"), ("%c17", eq), ("%n", eq)] {
             let kept = body(&run(&f("memcmp", len, tail)));
             assert!(kept.contains("llvm.call @memcmp"), "{kept}");

@@ -15,6 +15,9 @@
 //!
 //! 还有查表比较（LLVM InstCombine 的 `foldCmpLoadFromIndexedGlobal`）：`icmp p (zext / sext? (load @表[i])), C`，表是整数数组的
 //! `constant` 全局量，表里每一项比出来都一样时换成那个常量（inflate 用 `HUFFLEN_ORDER[i]` 当下标的越界检查：表里都 < 19）。
+//!
+//! 以及从整数数组的 `constant` 全局量的常量偏移处读整数（`ConstantFoldLoadFromConstPtr`）：读换成常量。定长的字符串比较
+//! 就地展开后（`match name { "eax" => .. }`），字面量那一侧的读就是这样的——原来每个候选都要取字面量的地址再读出来。
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -33,11 +36,19 @@ use crate::{Pass, PassCx, PassError};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
 #[derive(Default)]
-pub struct ConstantCopyElim;
+pub struct ConstantCopyElim {
+    loads_only: bool,
+}
 
 impl ConstantCopyElim {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// 只把常量全局量的读折成常量，别的不做（管线靠后补跑的那一次：只为刚展开的字符串比较）
+    pub fn loads_only(mut self) -> Self {
+        self.loads_only = true;
+        self
     }
 }
 
@@ -173,10 +184,45 @@ fn int_table(g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
     (vals.len() as i64 == n).then_some((k, vals))
 }
 
+/// 模块里各个整数数组的 `constant` 全局量：名字 →（位宽, 各项）
+fn int_tables(ssa: &SsaCfg<'_>, all: &[OpId]) -> BTreeMap<String, (u32, Vec<u64>)> {
+    all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).filter_map(|g| Some((g.sym_name.clone(), int_table(&g)?))).collect()
+}
+
+/// 从整数数组常量全局量的常量偏移处读整数（不超过 64 位、整字节）：换成常量（见模块说明）。按小端拼
+fn fold_const_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
+    let tables = int_tables(ssa, all);
+    if tables.is_empty() {
+        return;
+    }
+    for &o in all {
+        let Some(ld) = ssa.op(o).get::<llvm::LoadOp>().filter(|l| !l.volatile_ && l.ordering.is_none_or(|x| x == llvm::AtomicOrdering::NotAtomic)) else { continue };
+        let res = ssa.op(o).result(0);
+        let Type::Integer { width: w, .. } = *ssa.value(res).ty() else { continue };
+        let (base, off) = decompose(ssa, ld.addr);
+        let Some((k, vals)) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)).and_then(|g| tables.get(&g)) else { continue };
+        if w % 8 != 0 || w > 64 || k % 8 != 0 {
+            continue;
+        }
+        // 第 i 个字节：所在的项里从低到高
+        let (each, n) = (u64::from(k / 8), u64::from(w / 8));
+        let Some(off) = u64::try_from(off).ok().filter(|&x| x.checked_add(n).is_some_and(|end| end <= vals.len() as u64 * each)) else { continue };
+        let byte = |i: u64| (vals[(i / each) as usize] >> (8 * (i % each))) & 0xff;
+        let v = (0..n).fold(0u64, |acc, i| acc | byte(off + i) << (8 * i));
+        // 按有符号写（`i8` 的 200 写成 -56），同常量层读回的约定
+        let signed = ((v << (64 - w)) as i64) >> (64 - w);
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
+        let c = llvm::ConstantOp { value: Attribute::of_int(signed.into(), ty), res: ssa.value(res).ty_id(), ..Default::default() };
+        let new = Build::new(ssa, cx.dialects()).value(&c, At::Before(o));
+        ssa.value_mut(res).replace_all_uses(new);
+        ssa.op_mut(o).erase();
+    }
+}
+
 /// 查表比较折成常量（见模块说明）
 fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     use llvm::ICmpPredicate as P;
-    let tables: BTreeMap<String, (u32, Vec<u64>)> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).filter_map(|g| Some((g.sym_name.clone(), int_table(&g)?))).collect();
+    let tables = int_tables(ssa, all);
     if tables.is_empty() {
         return;
     }
@@ -254,10 +300,16 @@ impl Pass for ConstantCopyElim {
             return Ok(());
         }
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        if self.loads_only {
+            fold_const_loads(cx, ssa, &all);
+            return Ok(());
+        }
         let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name.clone()).collect();
         devirtualize(cx, ssa, &all);
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         fold_table_compares(cx, ssa, &all);
+        let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        fold_const_loads(cx, ssa, &all);
         // 去虚化删过读与调用：重新收集
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         if consts.is_empty() {
@@ -396,6 +448,58 @@ mod tests {
         let got = run(src);
         assert!(got.contains("llvm.call @call(") && !got.contains("llvm.call %"), "{got}");
         assert!(!got.contains("llvm.load"), "{got}");
+    }
+
+    /// 字面量 "edx" 的 3 字节比较展开后：`i16` 读偏移 0、1 换成常量（小端：'e' 'd' → 0x6465，'d' 'x' → 0x7864）；
+    /// `i8` 读高位为 1 的字节按有符号写；越界的、volatile 的、不是常量全局量的不动
+    #[test]
+    fn const_load_folded() {
+        let src = r#"module {
+  llvm.mlir.global internal constant @lit(dense<[101, 100, 120, 200]> : tensor<4xi8>) : !llvm.array<4 x i8>
+  llvm.mlir.global internal @var(dense<[1, 2, 3, 4]> : tensor<4xi8>) : !llvm.array<4 x i8>
+  llvm.mlir.global internal constant @wide(dense<[258, 772]> : tensor<2xi16>) : !llvm.array<2 x i16>
+  llvm.func @f() -> i16 {
+    %t = llvm.mlir.addressof @lit : !llvm.ptr
+    %a = llvm.load %t : !llvm.ptr -> i16
+    %p = llvm.getelementptr inbounds %t[1] : (!llvm.ptr) -> !llvm.ptr, i8
+    %b = llvm.load %p : !llvm.ptr -> i16
+    %r = llvm.xor %a, %b : i16
+    llvm.return %r : i16
+  }
+  llvm.func @g() -> i8 {
+    %t = llvm.mlir.addressof @lit : !llvm.ptr
+    %p = llvm.getelementptr inbounds %t[3] : (!llvm.ptr) -> !llvm.ptr, i8
+    %b = llvm.load %p : !llvm.ptr -> i8
+    llvm.return %b : i8
+  }
+  llvm.func @h() -> i32 {
+    %t = llvm.mlir.addressof @wide : !llvm.ptr
+    %b = llvm.load %t : !llvm.ptr -> i32
+    llvm.return %b : i32
+  }
+  llvm.func @kept() -> i32 {
+    %t = llvm.mlir.addressof @lit : !llvm.ptr
+    %p = llvm.getelementptr inbounds %t[1] : (!llvm.ptr) -> !llvm.ptr, i8
+    %b = llvm.load %p : !llvm.ptr -> i32
+    %v = llvm.mlir.addressof @var : !llvm.ptr
+    %c = llvm.load %v : !llvm.ptr -> i32
+    %d = llvm.load volatile %t : !llvm.ptr -> i32
+    %e = llvm.add %b, %c : i32
+    %r = llvm.add %e, %d : i32
+    llvm.return %r : i32
+  }
+}
+"#;
+        let got = run(src);
+        let body = |f: &str| got.split("llvm.func ").find(|x| x.starts_with(f)).map(String::from).unwrap_or_default();
+        let f = body("@f");
+        assert!(!f.contains("llvm.load") && f.contains("constant(25701 : i16)") && f.contains("constant(30820 : i16)"), "{got}");
+        let g = body("@g");
+        assert!(!g.contains("llvm.load") && g.contains("constant(-56 : i8)"), "{got}");
+        // 两项 i16（0x0102、0x0304）读成一个 i32：0x03040102
+        let h = body("@h");
+        assert!(!h.contains("llvm.load") && h.contains("constant(50594050 : i32)"), "{got}");
+        assert_eq!(body("@kept").matches("llvm.load").count(), 3, "{got}");
     }
 
     /// inflate 的 `code_size[HUFFLEN_ORDER[i] as usize]`：表里每一项都 < 19，越界检查折成真；表里有一项不满足的不折
