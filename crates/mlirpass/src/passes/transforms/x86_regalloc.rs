@@ -22,7 +22,7 @@ use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
-use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile};
+use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile, bodies, ops};
 use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};
 use crate::{Pass, PassCx, PassError};
 
@@ -84,8 +84,26 @@ impl Pass for X86RegAlloc {
             .and_then(|()| PostRaForwardStep::run(cx, ssa, op, self, exec))
             .and_then(|()| DeadSlotElimStep::run(cx, ssa, op, self, exec))
             .map_err(|e| PassError::new(self.name(), e))?;
+        short_consts(ssa, op);
         finish(ssa, op);
         Ok(())
+    }
+}
+
+/// 分配之后：装进 64 位寄存器的非负、放得进 31 位的常数改用 32 位形式 `mov r32, imm32`（5 字节，写 32 位清高 32 位；同 LLVM
+/// 的 MOV32ri），不用 7 字节的 `mov r64, imm32`（REX.W C7 /0）。只改结果的位宽，编号不变；读它的 op 按各自的宽度读。
+/// 放在分配之后：分配前改成 `r32` 的话与 64 位的拷贝不同宽，拷贝提示不认，实参寄存器前会多出拷贝
+fn short_consts(ssa: &mut SsaCfg<'_>, op: OpId) {
+    for region in bodies(ssa, op) {
+        for o in ops(ssa, region) {
+            let Some(m) = ssa.op(o).get::<x86::MovRi>() else { continue };
+            if m.old.is_some() || m.rd.size != Size::Q || m.rd.num.is_none() || !(0..=i64::from(i32::MAX)).contains(&m.imm) {
+                continue;
+            }
+            let r = ssa.op(o).result(0);
+            let ty = ssa.interners().legacy_ty(&Type::from(Gpr { size: Size::D, ..m.rd }));
+            ssa.value_mut(r).set_ty(ty);
+        }
     }
 }
 
