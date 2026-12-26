@@ -211,3 +211,35 @@ llvm.mlir.global private constant @a() : !llvm.struct<(i32, struct<(i32, ptr)>, 
     assert_eq!(s.data, want);
     assert_eq!(s.relocs.iter().map(|r| r.insn).collect::<Vec<_>>(), [24, 16]);
 }
+
+/// 相对偏移表：`trunc (sub (ptrtoint @x), (ptrtoint @表)) to i32` 成一条 32 位的 PC 相对重定位，addend 是这一格在表里的偏移
+/// （链接时算出来正好是「x − 表头」）；没有绝对地址，位置无关时也留在 .rodata
+#[test]
+fn relative_offset_table() {
+    let cell = |n: &str, sym: &str| format!("  %p{n} = llvm.mlir.addressof @{sym} : !llvm.ptr\n  %t{n} = llvm.mlir.addressof @tab : !llvm.ptr\n  %a{n} = llvm.ptrtoint %p{n} : !llvm.ptr to i64\n  %b{n} = llvm.ptrtoint %t{n} : !llvm.ptr to i64\n  %d{n} = llvm.sub %a{n}, %b{n} : i64\n  %c{n} = llvm.trunc %d{n} : i64 to i32\n");
+    let src = format!(
+        "llvm.mlir.global private constant @x(7 : i32) : i32\nllvm.mlir.global private constant @y(9 : i32) : i32\nllvm.mlir.global private constant @tab() : !llvm.array<3 x i32> {{\n  %z = llvm.mlir.zero : !llvm.array<3 x i32>\n{}{}  %i0 = llvm.insertvalue %c0, %z[0] : !llvm.array<3 x i32>\n  %i1 = llvm.insertvalue %c2, %i0[2] : !llvm.array<3 x i32>\n  llvm.return %i1 : !llvm.array<3 x i32>\n}}\n",
+        cell("0", "x"),
+        cell("2", "y")
+    );
+    let mut ds = Dialects::new();
+    ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
+    let ctx = Context::new();
+    let ssa = ds.parse(&ctx, &src, &crate::test_exec()).unwrap();
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
+    let s = o.sections.iter().find(|s| s.relocs.len() == 2).unwrap();
+    assert!(s.name.starts_with(".rodata"), "{}", s.name);
+    let base = s.relocs[0].insn;
+    assert_eq!(s.relocs.iter().map(|r| (r.insn - base, r.len, r.addend, r.fixup == mlirformat::FixupKind::PREL32)).collect::<Vec<_>>(), [(0, 4, 0, true), (8, 4, 8, true)]);
+}
+
+/// 地址之差只认减去本全局量自己的；减别的符号报错，不悄悄出错的数据
+#[test]
+fn relative_offset_to_other_base_rejected() {
+    let src = "llvm.mlir.global private constant @x(7 : i32) : i32\nllvm.mlir.global private constant @y(9 : i32) : i32\nllvm.mlir.global private constant @tab() : i32 {\n  %p = llvm.mlir.addressof @x : !llvm.ptr\n  %q = llvm.mlir.addressof @y : !llvm.ptr\n  %a = llvm.ptrtoint %p : !llvm.ptr to i64\n  %b = llvm.ptrtoint %q : !llvm.ptr to i64\n  %d = llvm.sub %a, %b : i64\n  %c = llvm.trunc %d : i64 to i32\n  llvm.return %c : i32\n}\n";
+    let mut ds = Dialects::new();
+    ds.add(mlirformat::dialects::llvm::LlvmDialect::all());
+    let ctx = Context::new();
+    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).is_err());
+}
