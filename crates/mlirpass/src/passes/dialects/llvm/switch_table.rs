@@ -282,6 +282,8 @@ impl Pass for SwitchToTable {
             let mut switches: Vec<OpId> = ssa.op(f).preorder().filter(|&o| ssa.op(o).is::<llvm::SwitchOp>()).collect();
             // 稀疏的 switch 拆出的各段接在后面，同样换成查表
             let mut next = 0;
+            // 拆出来的各段：进到它之前已经判过值在段内，查表时不用再判
+            let mut checked: Vec<OpId> = Vec::new();
             while let Some(&sw) = switches.get(next) {
                 next += 1;
                 let Some(s) = ssa.op(sw).get::<llvm::SwitchOp>() else { continue };
@@ -304,7 +306,9 @@ impl Pass for SwitchToTable {
                     range = umax(ssa, s.value, 6).expect("上面算过") as i64 + 1;
                 }
                 if range > MAX_RANGE || range > 2 * vals.len() as i64 + i64::from(covered) * 2 {
-                    switches.extend(split_runs(ssa, cx, &branches, sw, &s, &vals, &tls));
+                    let made = split_runs(ssa, cx, &branches, sw, &s, &vals, &tls);
+                    checked.extend(&made);
+                    switches.extend(made);
                     continue;
                 }
                 // 各去向：后继 0 是 default，之后依次是各 case
@@ -355,7 +359,7 @@ impl Pass for SwitchToTable {
                     let c = int(&mut b, lo, &xty);
                     b.value(&llvm::SubOp { lhs: x, rhs: c, res: b.ssa.interners().legacy_ty(&xty), ..Default::default() }, at)
                 };
-                let (inb, safe) = if has_default && !covered && !full {
+                let (inb, safe) = if has_default && !covered && !full && !checked.contains(&sw) {
                     let n = int(&mut b, range, &xty);
                     let i1 = mlirformat::Cursor::fixed_type("i1");
                     let h_res = b.ssa.interners().legacy_ty(&i1);
@@ -725,6 +729,9 @@ mod tests {
         let got = run(&src);
         assert!(got.contains("[100, 101, 102, 103, 104]") && got.contains("[105, 106, 107, 108]"), "{got}");
         assert_eq!(got.matches("llvm.cond_br").count(), 2, "{got}");
+        // 段内判断只在进各段之前做一次，查表时不再判（也就没有兜底越界的 select）
+        assert_eq!(got.matches("\"ult\"").count(), 2, "{got}");
+        assert!(!got.contains("llvm.select"), "{got}");
         // 剩下的 switch 只有 900 一路
         assert_eq!(got.matches("llvm.switch").count(), 1, "{got}");
         assert!(got.contains("900: ^") && !got.contains("8193: ^"), "{got}");
