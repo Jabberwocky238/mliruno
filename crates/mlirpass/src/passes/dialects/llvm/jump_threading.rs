@@ -8,6 +8,12 @@
 //! SSA 修补：复制之后 B 里定义的值有两个定义（B 里的原值、复制块里的值），它们在 B 外的用处按到达的定义重写（同 LLVM
 //! `SSAUpdater`：沿前驱找，多前驱的块加块参数接各前驱的值；多出来的平凡块参数由之后的 instcombine 去掉）。不穿过循环头。
 //!
+//! 另一种形状不用复制（[`JumpThreading::thread_known`]）：块 B 没有块参数、只有结果不出块的纯运算，末尾 `llvm.cond_br` 的条件
+//! 在某条入边上已经定了——这条边自己的条件、或支配它的边的条件就是它，或者是同一个值和常量的 `eq` / `ne`（已知 `x == 3`
+//! 时 `x == 3` 真、`x == 2` 假；已知 `x != 3` 时 `x == 3` 假）。这条入边直接改到定下的后继，后继也这样就接着走。
+//! `match name { "eax" => .., "ecx" => .. }` 每个候选前都判一次长度：上一个候选长度不符、或长度相符而内容不符，两条路
+//! 汇到下一个候选的长度判断，可是各自都已经知道结果。
+//!
 //! 典型是 `Option` / `Result` 的 `?` 链：几个分支各算出（判别值，载荷）合流，合流后再按判别值判一次，可是大多数分支
 //! 传进来的判别值是常量（hex::decode 每个字符的 `val()`）。
 
@@ -33,6 +39,12 @@ const MAX_DUP_TOTAL: usize = 32;
 
 /// 每个 region 至多做几次（每次改完重算 CFG）
 const MAX_THREADS: usize = 64;
+
+/// 已定条件的事实往支配树上找几层
+const FACT_DEPTH: usize = 8;
+
+/// 一条入边顺着已定的条件最多跳过几个块
+const MAX_HOPS: usize = 256;
 
 /// llvm-jump-threading
 pub struct JumpThreading {
@@ -91,6 +103,62 @@ fn ident_cmp(ssa: &SsaCfg<'_>, cond: ValueId, args: &[ValueId], incoming: &[Valu
     };
     let same = |x: ValueId, y: ValueId| args.iter().position(|&a| a == x).is_some_and(|k| incoming.get(k) == Some(&y));
     (same(cmp.lhs, cmp.rhs) || same(cmp.rhs, cmp.lhs)).then_some(u64::from(eq))
+}
+
+/// `v` 是 `icmp eq / ne x, 常量`（两边次序任意）：（x, 常量, 是不是 `eq`）
+fn eq_const(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, u64, bool)> {
+    let cmp = ssa.value(v).defining::<llvm::ICmpOp>()?;
+    let eq = match cmp.predicate {
+        ICmpPredicate::Eq => true,
+        ICmpPredicate::Ne => false,
+        _ => return None,
+    };
+    match (ssa.const_u64(cmp.lhs), ssa.const_u64(cmp.rhs)) {
+        (None, Some(c)) => Some((cmp.lhs, c, eq)),
+        (Some(c), None) => Some((cmp.rhs, c, eq)),
+        _ => None,
+    }
+}
+
+/// 条件 `cond` 在事实 `facts`（`i1` 值，它的真假）下的值：就是其中一个，或者和其中一个是同一个值跟常量的 `eq` / `ne`
+fn known(ssa: &SsaCfg<'_>, cond: ValueId, facts: &[(ValueId, bool)]) -> Option<bool> {
+    if let Some(&(_, t)) = facts.iter().find(|f| f.0 == cond) {
+        return Some(t);
+    }
+    let (x, c, eq) = eq_const(ssa, cond)?;
+    facts.iter().find_map(|&(f, t)| {
+        let (_, fc, feq) = eq_const(ssa, f).filter(|&(fx, ..)| fx == x)?;
+        if feq == t {
+            // 已知 x == fc
+            Some((fc == c) == eq)
+        } else {
+            // 已知 x != fc：只定得下和 fc 的比较
+            (fc == c).then_some(!eq)
+        }
+    })
+}
+
+/// 走块 `pi` 的终结符 `pt` 的第 `slot` 个后继这条边时已定的条件：这条边自己的（`cond_br` 两个去向不同时），
+/// 以及支配 `pi` 的边的（块 t 只有一个前驱 d、d 以 `cond_br` 分两个去向、t 支配 `pi`），往上至多 [`FACT_DEPTH`] 层
+fn edge_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, pi: usize, pt: OpId, slot: usize) -> Vec<(ValueId, bool)> {
+    let mut facts = Vec::new();
+    let two_way = |o: OpId| ssa.op(o).get::<llvm::CondBrOp>().filter(|c| c.true_dest != c.false_dest);
+    if let Some(c) = two_way(pt) {
+        facts.push((c.condition, ssa.op(pt).successors().get(slot) == Some(&c.true_dest)));
+    }
+    let mut n = pi;
+    for _ in 0..FACT_DEPTH {
+        let Some(d) = cfg.idom(n).filter(|&d| d != n) else { break };
+        if let Some(c) = ssa.block(cfg.blocks[d]).last_op().and_then(two_way) {
+            for (dest, truth) in [(c.true_dest, true), (c.false_dest, false)] {
+                if cfg.index(dest).is_some_and(|t| cfg.preds[t] == [d] && cfg.dominates(t, n)) {
+                    facts.push((c.condition, truth));
+                }
+            }
+        }
+        n = d;
+    }
+    facts
 }
 
 /// 按位宽 `w` 符号扩展
@@ -176,6 +244,7 @@ impl Pass for JumpThreading {
             return run_each(self, cx, ssa, children, exec);
         }
         for r in ssa.op(op).regions().to_vec() {
+            self.thread_known(ssa, r);
             for _ in 0..MAX_THREADS {
                 if !self.thread_one(cx, ssa, r) {
                     break;
@@ -187,6 +256,66 @@ impl Pass for JumpThreading {
 }
 
 impl JumpThreading {
+    /// 入边上条件已定的块直接跳过（见模块说明的第二种形状）。一遍做完：只改前驱的去向，不复制、不删块，
+    /// 事实按改之前的控制流图取——跳过的块不定义块外用到的值，每条走得到的路只是少经过几个这样的块，原来成立的条件照样成立
+    fn thread_known(&self, ssa: &mut SsaCfg<'_>, r: RegionId) {
+        let Some(cfg) = Cfg::new(ssa, r) else { return };
+        let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
+        // 能跳过的块：没有块参数，只有结果不出块的纯运算，末尾是两个去向不同的 cond_br（不是循环头、不跳回自己）
+        let skippable = |ssa: &SsaCfg<'_>, bi: usize| -> Option<llvm::CondBrOp> {
+            let b = cfg.blocks[bi];
+            let term = ssa.block(b).last_op()?;
+            let cb = ssa.op(term).get::<llvm::CondBrOp>()?;
+            let inside = |o: OpId| o == term || (cheap(ssa, o) && ssa.op(o).results().iter().all(|&v| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b))));
+            let ok = bi != 0
+                && !headers.contains(&bi)
+                && ssa.block(b).args().is_empty()
+                && cb.true_dest != cb.false_dest
+                && cb.true_dest != b
+                && cb.false_dest != b
+                && ssa.block(b).len() <= MAX_DUP + 1
+                && ssa.block(b).ops().all(inside);
+            ok.then_some(cb)
+        };
+        for bi in 1..cfg.blocks.len() {
+            if !cfg.reachable(bi) || skippable(ssa, bi).is_none() {
+                continue;
+            }
+            let b = cfg.blocks[bi];
+            for &pi in &cfg.preds[bi] {
+                if pi == bi || !cfg.reachable(pi) {
+                    continue;
+                }
+                let Some(pt) = ssa.block(cfg.blocks[pi]).last_op() else { continue };
+                if !ssa.op(pt).is::<llvm::BrOp>() && !ssa.op(pt).is::<llvm::CondBrOp>() {
+                    continue;
+                }
+                let Some(h) = self.branches.get(ssa.op(pt).data().name()) else { continue };
+                let slots: Vec<usize> = ssa.op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
+                for slot in slots {
+                    let facts = edge_facts(ssa, &cfg, pi, pt, slot);
+                    if facts.is_empty() {
+                        continue;
+                    }
+                    // 顺着已定的条件往下走，停在第一个定不下的块
+                    let (mut at, mut operands) = (bi, None);
+                    for _ in 0..MAX_HOPS {
+                        let Some(cb) = skippable(ssa, at) else { break };
+                        let Some(taken) = known(ssa, cb.condition, &facts) else { break };
+                        let (s, ops) = if taken { (cb.true_dest, cb.true_dest_operands) } else { (cb.false_dest, cb.false_dest_operands) };
+                        // 不进循环头、不添回边（同第一种形状）
+                        let Some(si) = cfg.index(s).filter(|&si| si != pi && !headers.contains(&si) && !cfg.dominates(si, pi)) else { break };
+                        (at, operands) = (si, Some(ops));
+                    }
+                    if let Some(ops) = operands {
+                        h.set_operands(ssa, pt, slot, ops);
+                        ssa.op_mut(pt).set_successor(slot, cfg.blocks[at]);
+                    }
+                }
+            }
+        }
+    }
+
     /// 找一处能做的做掉；做了返回真
     fn thread_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
@@ -613,6 +742,85 @@ llvm.func @f(%c: i1, %x: i32, %d: i32, %y: i32) {{
             let mlirformat::Def::Arg(at, _) = ssa.value(arg).def() else { panic!("{n}：载荷不是块参数") };
             // 接载荷的块：有两条入边，终结符是无条件跳转（合流块 ^bb3 的是条件跳转）
             assert!(ssa.block(at).preds().len() == 2 && ssa.op(ssa.block(at).last_op().unwrap()).successors().len() == 1, "{n}：用处仍指着合流块的参数");
+        }
+    }
+
+    /// `match name { "eax" => 1, "ecx" => 2, "es" => 3, _ => 0 }` 的形状：每个候选前判一次长度。长度不是 3 的那条边
+    /// 越过第二个候选的长度判断直接去判 2；长度是 3 而内容不符的边直接去比第二个候选，再不符就越过长度 2 的判断到缺省
+    #[test]
+    fn threads_known_length() {
+        let got = run(r#"llvm.func @same(i64) -> i1
+llvm.func @f(%len: i64) -> i32 {
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %c2 = llvm.mlir.constant(2 : i64) : i64
+  %r0 = llvm.mlir.constant(0 : i32) : i32
+  %r1 = llvm.mlir.constant(1 : i32) : i32
+  %r2 = llvm.mlir.constant(2 : i32) : i32
+  %r3 = llvm.mlir.constant(3 : i32) : i32
+  %a = llvm.icmp "eq" %len, %c3 : i64
+  llvm.cond_br %a, ^eax, ^n1
+^eax:
+  %m1 = llvm.call @same(%c3) : (i64) -> i1
+  llvm.cond_br %m1, ^out(%r1 : i32), ^n1
+^n1:
+  %b = llvm.icmp "eq" %len, %c3 : i64
+  llvm.cond_br %b, ^ecx, ^n2
+^ecx:
+  %m2 = llvm.call @same(%c3) : (i64) -> i1
+  llvm.cond_br %m2, ^out(%r2 : i32), ^n2
+^n2:
+  %c = llvm.icmp "ne" %len, %c2 : i64
+  llvm.cond_br %c, ^out(%r0 : i32), ^es
+^es:
+  %m3 = llvm.call @same(%c2) : (i64) -> i1
+  llvm.cond_br %m3, ^out(%r3 : i32), ^out(%r0 : i32)
+^out(%r: i32):
+  llvm.return %r : i32
+}
+"#);
+        let block = |label: &str| got.split("\n^").find(|x| x.starts_with(label)).map(String::from).unwrap_or_default();
+        // 入口：长度不是 3 → 直接到判 2 的块（^bb4），不再经过 ^bb2
+        assert!(got.contains("llvm.cond_br %6, ^bb1, ^bb4"), "{got}");
+        // 第一个候选内容不符 → 直接比第二个候选（^bb3）
+        assert!(block("bb1").contains("^bb6(%3 : i32), ^bb3"), "{got}");
+        // 第二个候选内容不符：长度是 3，`ne 2` 为真 → 直接到缺省值
+        assert!(block("bb3").contains("^bb6(%4 : i32), ^bb6(%2 : i32)"), "{got}");
+        // 第二个候选的长度判断没有入边了；判 2 的块只剩入口一条入边还定不下，照旧
+        assert!(block("bb2").starts_with("bb2:  // no predecessors") && block("bb4").contains("llvm.cond_br %10, ^bb6(%2 : i32), ^bb5"), "{got}");
+    }
+
+    /// 定不下的不动：比的是别的值、比的常量不同而只知道不等、块里的运算块外还用、块有副作用
+    #[test]
+    fn unknown_conditions_kept() {
+        let src = r#"llvm.func @side()
+llvm.func @f(%len: i64, %other: i64) -> i32 {
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %c2 = llvm.mlir.constant(2 : i64) : i64
+  %r0 = llvm.mlir.constant(0 : i32) : i32
+  %r1 = llvm.mlir.constant(1 : i32) : i32
+  %a = llvm.icmp "eq" %len, %c3 : i64
+  llvm.cond_br %a, ^out(%r1 : i32), ^n1
+^n1:
+  %b = llvm.icmp "eq" %other, %c3 : i64
+  llvm.cond_br %b, ^out(%r1 : i32), ^n2
+^n2:
+  %c = llvm.icmp "eq" %len, %c2 : i64
+  llvm.cond_br %c, ^out(%r1 : i32), ^n3
+^n3:
+  %d = llvm.icmp "eq" %len, %c3 : i64
+  %e = llvm.zext %d : i1 to i32
+  llvm.cond_br %d, ^out(%r1 : i32), ^n4
+^n4:
+  llvm.call @side() : () -> ()
+  %g = llvm.icmp "eq" %len, %c3 : i64
+  llvm.cond_br %g, ^out(%r1 : i32), ^out(%e : i32)
+^out(%r: i32):
+  llvm.return %r : i32
+}
+"#;
+        let got = run(src);
+        for line in ["%4, ^bb5(%3 : i32), ^bb1", "%5, ^bb5(%3 : i32), ^bb2", "%6, ^bb5(%3 : i32), ^bb3", "%7, ^bb5(%3 : i32), ^bb4", "%9, ^bb5(%3 : i32), ^bb5(%8 : i32)"] {
+            assert!(got.contains(&alloc::format!("llvm.cond_br {line}\n")), "{line}：{got}");
         }
     }
 
