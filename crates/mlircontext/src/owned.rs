@@ -312,24 +312,24 @@ impl<'a> Attribute<'a> {
     /// 写 `1.500000e+00`，`i1` 写成 `true` / `false`）；按新类型读不出时原文不动、只换类型。其余属性只换自带的类型。
     /// 现在属性里存的是文本，按文本实现；常量改存数值后只改这里
     /// 整数值按类型 `ty` 读成的标量（浮点类型按数值换成浮点）
-    fn retype_int(v: &crate::IntBits, ty: &Type<'_>) -> Option<super::Scalar> {
+    fn retype_int(v: &crate::IntBits, ty: &Type<'_>) -> Option<crate::Scalar> {
         match ty {
-            Type::Float(k) if crate::WideFloat::wide(*k) => crate::WideFloat::of(*k, v.value()? as f64).map(super::Scalar::Wide),
-            Type::Float(k) => crate::ApFloat::from_f64(*k, v.value()? as f64).map(super::Scalar::Float),
-            t => Some(super::Scalar::Int(v.to_apint(t.int_width()?.0))),
+            Type::Float(k) if crate::WideFloat::wide(*k) => crate::WideFloat::of(*k, v.value()? as f64).map(crate::Scalar::Wide),
+            Type::Float(k) => crate::ApFloat::from_f64(*k, v.value()? as f64).map(crate::Scalar::Float),
+            t => Some(crate::Scalar::Int(v.to_apint(t.int_width()?.0))),
         }
     }
 
     /// 浮点值按浮点类型 `ty` 读成的标量（种类相同时原值；不是浮点类型为 `None`）
-    fn retype_float(v: &crate::FloatBits, ty: &Type<'_>) -> Option<super::Scalar> {
+    fn retype_float(v: &crate::FloatBits, ty: &Type<'_>) -> Option<crate::Scalar> {
         let Type::Float(k) = ty else { return None };
         if v.kind() == *k {
             return v.to_scalar();
         }
         if crate::WideFloat::wide(*k) {
-            return crate::WideFloat::of(*k, v.to_f64()?).map(super::Scalar::Wide);
+            return crate::WideFloat::of(*k, v.to_f64()?).map(crate::Scalar::Wide);
         }
-        crate::ApFloat::from_f64(*k, v.to_f64()?).map(super::Scalar::Float)
+        crate::ApFloat::from_f64(*k, v.to_f64()?).map(crate::Scalar::Float)
     }
 
     pub fn retyped(self, ty: Option<Type<'a>>) -> Self {

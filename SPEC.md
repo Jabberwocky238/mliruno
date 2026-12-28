@@ -68,7 +68,7 @@ functable 是仓库外的库（crates.io）：执行器与函数指针表。这�
   `Operation` 里的属性已存句柄，op 结构体的字段还是结构化的 `Attribute`（12.24.4 的 S5c、S5d）。
 - 常量存数值，不存字面量文本（12.24.3）。
 - 提供基础 trait：`Op`、`TypeTrait`、`AttrTrait` 等。op trait 定义在 mlircontext；dialect trait 在 mlirformat（见 6.3）。
-- IR 的原始数据也在 mlircontext（借鉴旧 mlircontext 的 `data.rs` / `values/`）：id（`OpId`、`ValueId`、`BlockId`、
+- IR 的原始数据也在 mlircontext（借鉴旧 mlircontext；`src/` 是平的，不分子目录）：id（`OpId`、`ValueId`、`BlockId`、
   `RegionId`）、`Str`、原始类型枚举 `Type`、原始属性枚举 `Attribute`、`NamedAttr`、常量、affine 等。
   结构化的类型 / 属性分别实现 `TypeTrait` / `AttrTrait`（trait 名带 `Trait` 后缀，避免与原始枚举 `Type` 重名）。
 - `Op` trait 带两个静态字符串：`NAME`（op 名，不含方言前缀）与 `DIALECT`（所属方言命名空间）。
