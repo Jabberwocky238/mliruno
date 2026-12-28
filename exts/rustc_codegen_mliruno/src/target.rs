@@ -1,8 +1,9 @@
 //! 目标机：按 rustc 的 `--target` 与 `-Ctarget-feature` 选方言、选指令与寄存器分配，把一个 CGU 的 llvm 方言 IR
 //! 下降成机器指令并写成 ELF 目标文件。
 //!
-//! 流水线：llvm-sroa → mem2reg → instcombine（规范化 + llvm 整数与分支规则）→ inline（被调者不超过 `INLINE_LIMIT` 个 op，或只剩一处调用的内部函数）→ llvm-sroa → mem2reg → instcombine → gvn（冗余读、分支条件传播）→ instcombine → llvm-tailcallelim（自递归尾调用改循环）→ instcombine → llvm-indvars（按归纳变量范围折比较）→ instcombine → llvm-loop-unroll（常量次数的循环完全展开）→ instcombine → llvm-sroa → mem2reg → instcombine → gvn → instcombine → llvm-licm（循环不变量外提）→ CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64` / `convert-llvm-to-x86`）→ 寄存器分配
-//! （riscv / aarch64 先 `riscv-sched` / `aarch64-sched` 指令调度；再 `riscv-regalloc` / `aarch64-regalloc` / `x86-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
+//! 流水线有两条，次序以代码为准：
+//! - `-Copt-level` 不是 0：[`Machine::passes_for`]，中端优化 → 选指令 → 调度 → 寄存器分配（aarch64 再做分配后整理）；
+//! - `-Copt-level=0`：[`Machine::passes_debug`]，只做必需的几步，不调度。
 
 use std::path::Path;
 

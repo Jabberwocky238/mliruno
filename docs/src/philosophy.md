@@ -81,7 +81,7 @@ instance's table — no change to the op, no change to the pass.
 - Addresses are never computed during encoding. Every block or symbol reference becomes a `Fixup`;
   the dialect applies block fixups after layout, and symbol fixups become relocations.
 - No relaxation in the format layer: a branch that does not fit is a `PrintError`. Choosing a longer
-  form is the job of a pass (planned), not a side effect of printing.
+  form is the job of a pass (only riscv has one so far), not a side effect of printing.
 - No global state, and the library does not change its behaviour based on environment variables; the only ones it
   reads are diagnostics and experiment switches that are off by default. `Context` is a "relative singleton": a plain value you
   create and pass around.

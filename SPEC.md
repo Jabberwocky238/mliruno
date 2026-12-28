@@ -48,20 +48,24 @@
 
 | crate | 依赖 |
 |---|---|
-| `moremath` | 无（通用库，被所有 crate 依赖） |
+| `moremath` | 无（通用库；`unoalloc` 以外的 crate 都依赖它） |
 | `unoalloc` | 无 |
 | `mlircontext` | `moremath` |
-| `mlirformat` | `mlircontext`、`moremath` |
-| `mlirpass` | `mlirformat`、`mlircontext`、`moremath`、`unoalloc` |
-| `mlirtarget` | `mlirformat`、`mlircontext`、`moremath`（与 `mlirpass` 同层，**不依赖** `mlirpass`） |
-| `mliruno` | 以上全部（聚合导出） |
+| `mlirformat` | `mlircontext`、`moremath`、functable |
+| `mlirpass` | `mlirformat`、`mlircontext`、`moremath`、`unoalloc`、functable |
+| `mlirtarget` | `mlirformat`、`mlircontext`、`moremath`、functable（与 `mlirpass` 同层，**不依赖** `mlirpass`） |
+| `mliruno` | 除 `unoalloc` 外的以上各 crate（聚合导出）；命令行工具另用 functable |
+
+functable 是仓库外的库（crates.io）：执行器与函数指针表。这里只列架构上要紧的依赖，不列其他第三方库。
 
 ## 5. mlircontext
 
-- 提供 `Context` 结构体，对应 MLIR 的 `MLIRContext`：持有已注册的方言、op，以及类型、属性等需要唯一化的对象。
+- 提供 `Context` 结构体，对应 MLIR 的 `MLIRContext`：持有各 op 的 trait 位图，以及类型、属性、字符串的驻留表。
+  已注册的方言与 op 不在这里，在 mlirformat 的 `Dialects`。
 - `Context` **不是全局单例，而是相对单例**：只为避免重复构建、让同一对象（类型、属性等）在一个 `Context`
   内唯一可匹配。它是普通值，显式创建并传递 / 借用，不做成 `static`（全局规则禁止全局变量）。
-- 类型与字符串在 `Context` 的驻留表里各存一份，用 4 字节的句柄 `Ty` / `Sym` 引用；由它建出的 `SsaCfg`（及 fork、借出的子 IR）共享同一张表。属性驻留未做（12.24.4）。
+- 类型、属性、字符串在 `Context` 的驻留表里各存一份，用 4 字节的句柄 `Ty` / `Attr` / `Sym` 引用；由它建出的 `SsaCfg`（及 fork、借出的子 IR）共享同一张表。
+  `Operation` 里的属性已存句柄，op 结构体的字段还是结构化的 `Attribute`（12.24.4 的 S5c、S5d）。
 - 常量存数值，不存字面量文本（12.24.3）。
 - 提供基础 trait：`Op`、`TypeTrait`、`AttrTrait` 等。op trait 定义在 mlircontext；dialect trait 在 mlirformat（见 6.3）。
 - IR 的原始数据也在 mlircontext（借鉴旧 mlircontext 的 `data.rs` / `values/`）：id（`OpId`、`ValueId`、`BlockId`、
@@ -325,9 +329,9 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 
 op 宏是本库的核心：**在编译期**解析格式字符串，直接生成该 op 的读写代码（类似 MLIR 的 tblgen），不在运行时解释格式。
 宏与 `#[mlir::dialect]` 放在 mlirformat 自己的宏子 crate `mlirformat-macros`，经 mlirformat 导出、只经 mlirformat 引用。
-生成代码里的路径一律写 `::mliruno::format::..` / `::mliruno::context::..`（用户 2026-12-06 定），使用方只依赖 `mliruno` 一个包；
-mlirformat 自身以 `extern crate self as mliruno;` 加根上私有的 `use crate as format;`、`use mlircontext as context;` 让同一路径在本 crate 内可解析（不导出）。
-宏的冒烟测试因此放在 crate 内（`src/test_op_macro.rs` 等），不放 `tests/`。
+生成代码里的根路径按调用方的依赖选（`macros/src/root.rs`）：依赖了 mlirformat 的写 `::mlirformat::..`，只依赖 `mliruno` 的写 `::mliruno::format::..`；
+mlircontext 的东西也经 mlirformat 引用。mlirformat 自身以 `extern crate self as mlirformat;` 让同一路径在本 crate 内可解析。
+宏的冒烟测试在 crate 内的 `src/test_macro.rs`。
 
 **参数排版由宏强制**（用户 2026-12-06 定，`macros/src/layout.rs`，不合规即编译错误）：`#[mlir::op(..)]` / `#[mlir::dialect(..)]`
 有两个以上参数时，每个参数单独一行、比 `#` 多缩进 4 格，`)]` 单独一行、与 `#` 对齐；参数里嵌套的括号组（`traits(..)`、
@@ -465,7 +469,10 @@ pub struct Madd {
 - `print_mc`（以 region 为单位）：各 op 独立编码（可并行）→ 长度前缀和得块偏移 → 目标是块的 fixup 当场回填 →
   目标是符号的 fixup 原样输出给 mlirtarget，由它按格式映射成重定位类型。
 - **mlirformat 不做松弛**：回填越界就报 `PrintError`（指出 op）。远近跳转是不同 op（x86 `jmp_rel8` / `jmp_rel32`），
-  改写该由 mlirpass 的 `branch-relax` pass 迭代完成（**还没写**；现在超出范围的跳转只会报错）（aarch64 远 `b.cond` → 反条件跳过 + `b`；x86 rel8 ↔ rel32）。
+  改写归 mlirpass，没有各目标通用的 pass，现状：
+  - riscv：`riscv-regalloc` 分配之后把可能超出 ±4 KiB 的条件跳转改成反条件跳过一条 `j`（`relax_branches`）；
+  - x86：选指令固定用 rel32，不会超范围；缩成 rel8 没做；
+  - aarch64：没做。`tbz` / `tbnz`（±32 KiB）只在不超过 3000 个 llvm op 的函数里用，`b.cond` / `cbz` 超出 ±1 MiB 时报错。
   x86 汇编里不带长度的 `jmp .L` 读成 rel32。
 
 **CFG：边一律显式，不用 LLVM MIR 的隐式落空**
@@ -564,7 +571,8 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &MultiThreadExecutor::default())?
   - 每个行为是一个 Rust trait（如 `Fold`、`Branch`、`RegionBranch`、`Allocation`、`Bufferize`、`Select`、`Partition`、`Rule`），按具体 op 结构体实现；
     op 结构体（mlirformat）不知道自己有哪些行为。
   - **注册表只有一个泛型 `Table<H>`**（mlirformat）：完整 op 名 → 该 op 的实现。注册时就知道具体类型 `T`，
-    查询时取出 `T` 再调 `T` 的实现，没有向下转型。各行为不再各写一个 `XxxTable` 结构体。
+    查询时取出 `T` 再调 `T` 的实现，没有向下转型。
+    存储与查找都在 `Table<H>`；各行为的 `XxxTable`（`FoldTable`、`RuleTable` 等）只包着它，加 `upstream()` 与该行为自己的查询。
   - **注册只是一个操作**：`table.add::<Op>()`，不为登记写自由函数。外部扩展往表里登记更多 op。
   - 行为表的归属只有两种：属于某个 **pass**（由 pass 结构体保存），或属于某个 **behavior**（`Behaviors` 组合几张表）。
     `Rewriter` 等工具类型不转手代理行为查询（如"这个值是不是常量"归 fold 行为）。
@@ -955,10 +963,11 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 ### 12.10 指令调度
 
-- 寄存器分配前的块内表调度：`riscv-sched`、`aarch64-sched`（`transforms/{sched,riscv_sched,aarch64_sched}.rs`），按关键路径高度优先，到压力阈值时优先不加压的。
-- 调度表按 op 登记类别（纯运算 / 读 / 写 / 屏障）与延迟，**没登记的 op 报错**。延迟照 LLVM 里 rustc 缺省 CPU 的模型：riscv64 = SpacemitX60，aarch64 = Cortex-A510 + 读内存固定 4 拍。
+- 寄存器分配前的块内表调度：`riscv-sched`、`aarch64-sched`、`x86-sched`（`transforms/{sched,riscv_sched,aarch64_sched,x86_sched}.rs`）。自底向上；
+  到压力阈值时先挑降压最多的，再按原次序；延迟只决定可排时机，x86 标成乱序核、不看延迟。
+- 调度表按 op 登记类别（纯运算 / 读 / 写 / 屏障）与延迟，**没登记的 op 报错**。延迟照 LLVM 里 rustc 缺省 CPU 的模型：riscv64 = SpacemitX60，aarch64 = Cortex-A510 + 读内存固定 4 拍，x86-64 = SandyBridge 一档。
 - 读写边问别名层（12.17.2）：至少一边写、且不能证明不重叠才加边。
-- 待做：分配后调度（LLVM generic 开了 PostRA）、x86 调度。
+- 待做：分配后调度（LLVM generic 开了 PostRA）。
 
 ### 12.11 x86 后端
 
@@ -1009,7 +1018,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 - 表达不了的手写 `impl MemAccess` 并挂 `const ACCESS: Option<..> = Some(Self::mem_access)`；声明了 `CustomMemAccess` 却没挂，编译不过。
 - 单参数的 `Reads(x)` / `Writes(x)` 只在 `x` 是缓冲区（memref / `!llvm.ptr`）时生效，张量自动跳过。
 - 查询：`Dialects` 的 `MemEffects`。`NoMemoryEffect` → 空；声明了 → 声明的；`HasRecursiveMemoryEffects` → 并上内部；都没有 → 未知，按最坏情况。
-- riscv / aarch64 的访存指令也声明（基址 + 字节偏移），供调度用。x86 没有使用方，未声明。
+- riscv / aarch64 的访存指令也声明（基址 + 字节偏移），供调度用。x86 未声明，`x86-sched` 因此把读写都当作可能重叠。
 
 #### 12.17.2 地址模型与别名层
 

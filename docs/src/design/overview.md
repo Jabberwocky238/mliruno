@@ -18,11 +18,14 @@ This part describes each layer of mliruno. The crate graph is strictly layered:
 | --- | --- |
 | `moremath` | — |
 | `mlircontext` | `moremath` |
-| `mlirformat` | `mlircontext`, `moremath` |
+| `mlirformat` | `mlircontext`, `moremath`, `functable` |
 | `unoalloc` | — (the register allocator, a fork of regalloc2; not re-exported) |
-| `mlirpass` | `mlirformat`, `mlircontext`, `moremath`, `unoalloc` |
-| `mlirtarget` | `mlirformat`, `mlircontext`, `moremath` (**not** `mlirpass`) |
-| `mliruno` | all of the above |
+| `mlirpass` | `mlirformat`, `mlircontext`, `moremath`, `unoalloc`, `functable` |
+| `mlirtarget` | `mlirformat`, `mlircontext`, `moremath`, `functable` (**not** `mlirpass`) |
+| `mliruno` | all of the above except `unoalloc`; the command line tools also use `functable` |
+
+`functable` lives outside this repository and provides the executors and function pointer tables. Other third-party
+dependencies are not listed.
 
 `mlirpass` and `mlirtarget` sit side by side: the target layer only lays out and writes what the
 format layer has already encoded. Passes that prepare code for a target (register allocation,

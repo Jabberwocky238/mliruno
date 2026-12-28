@@ -9,7 +9,7 @@
 //!
 //! - 编码写在各 op 的 `mcfmt`（Intel SDM 写法，见 `sdm.rs`），这里是汇编读写与字段 ↔ 操作数的转换（[`JumpInsn`] 的缺省方法）。
 //! - 远近跳转是不同的 op（SPEC 6.9）：汇编里不带长度的 `jmp .L` 读成 rel32，`jmp short .L` 读成 rel8；
-//!   改写由 mlirpass 的 branch-relax 做。目标块经 fixup（`rel8` / `rel32`，PC 为指令末尾）回填。
+//!   选指令只用 rel32，二者之间没有自动改写。目标块经 fixup（`rel8` / `rel32`，PC 为指令末尾）回填。
 //! - `jcc` 的条件是属性 `cond`（0..16，同编码：o no b ae e ne be a s ns p np l ge le g），读一个 `!x86.eflags`；
 //!   它有两个 successor：跳转目标、落空目标（必须是布局上的下一块）。
 //! - successor operand：最后两个（`jmp` / `fallthrough` 为一个）operand 分组依次是各 successor 的块参数。

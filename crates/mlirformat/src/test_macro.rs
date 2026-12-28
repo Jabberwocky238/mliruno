@@ -1,4 +1,4 @@
-//! op / 方言宏与仿射宏的冒烟测试（crate 内：生成代码的 `::mliruno::format` 路径只在本 crate 里可解析）。
+//! op / 方言宏与仿射宏的冒烟测试（crate 内：生成代码的 `::mlirformat` 路径靠根上的 `extern crate self as mlirformat` 解析）。
 //!
 //! - `#[mlir::op]` 代码生成的冒烟测试：一个与 `arith.addi` 同形状的 op、一个带枚举与推导结果类型的 op、
 //!   一个寄存器 op（`#[dtype(reg = ..)]` operand、`#[dtype]` 寄存器结果）、一个带条件隐式寄存器 operand 的 op

@@ -88,14 +88,15 @@ and `ctx.has_trait(op, Traits::IS_TERMINATOR)` is a table lookup.
 
 ## Context
 
-`Context` (in `mlircontext`) holds the trait bitmaps and the table that interns types and strings. It is a *relative*
+`Context` (in `mlircontext`) holds the trait bitmaps and the tables that intern types, attributes and strings. It is a *relative*
 singleton — it exists only so that equal objects compare equal within one context — and it is an ordinary value: create
 it, pass it by reference. There is no global context.
 
-Interned objects are referred to by 4-byte handles: `Ty` for types, `Sym` for strings. Comparing two types is comparing two
+Interned objects are referred to by 4-byte handles: `Ty` for types, `Attr` for attributes, `Sym` for strings. Comparing two types is comparing two
 numbers. The table is append-only and lock-free, and every `SsaCfg` made from the context (and its forks and lent parts)
 shares it. Handles have no ordering on purpose: their numbers depend on thread timing and must never reach the output.
-The move of op fields from `Type` to `Ty` is under way; attributes are not interned yet.
+`Operation` stores handles for both types and attributes. In op structs, type fields are `Ty`, while attribute fields
+still hold the structured `Attribute`.
 
 Constants hold numbers, not the text they were written as.
 
