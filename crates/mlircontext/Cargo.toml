@@ -1,6 +1,6 @@
 [package]
 name = "mlircontext"
-version = "0.6.0-stage.1"
+version = "0.6.0-stage.2"
 edition = "2024"
 description = "mliruno 上下文：Context（相对单例）、Operation、驻留的类型与属性，以及 Op / TypeTrait / AttrTrait 等基础 trait"
 license = "Apache-2.0"
