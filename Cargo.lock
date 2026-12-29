@@ -248,11 +248,11 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.17.0-stage.1"
+version = "0.17.0-stage.2"
 dependencies = [
  "functable 0.4.0",
  "mlircontext 0.6.0-stage.4",
- "mlirformat-macros 0.17.0-stage.1",
+ "mlirformat-macros 0.17.0-stage.2",
  "smallvec",
 ]
 
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.17.0-stage.1"
+version = "0.17.0-stage.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -284,7 +284,7 @@ dependencies = [
  "functable 0.4.0",
  "libm",
  "mlircontext 0.6.0-stage.4",
- "mlirformat 0.17.0-stage.1",
+ "mlirformat 0.17.0-stage.2",
  "moremath",
  "smallvec",
  "unoalloc",
@@ -293,10 +293,21 @@ dependencies = [
 [[package]]
 name = "mlirtarget"
 version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97d8c3b4f09946e07f0ab30da8f11e5a369e194d3b202ebb81fc2c5433691a9b"
+dependencies = [
+ "mlircontext 0.4.13",
+ "mlirformat 0.16.20",
+ "moremath",
+]
+
+[[package]]
+name = "mlirtarget"
+version = "0.5.0-stage.1"
 dependencies = [
  "functable 0.4.0",
  "mlircontext 0.6.0-stage.4",
- "mlirformat 0.17.0-stage.1",
+ "mlirformat 0.17.0-stage.2",
 ]
 
 [[package]]
@@ -309,7 +320,7 @@ dependencies = [
  "mlircontext 0.4.13",
  "mlirformat 0.16.20",
  "mlirpass",
- "mlirtarget",
+ "mlirtarget 0.4.21",
 ]
 
 [[package]]
