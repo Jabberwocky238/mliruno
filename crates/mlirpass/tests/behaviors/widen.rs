@@ -1,7 +1,7 @@
 //! 行为"可按道做"（Widen）：经 llvm-slp-vectorize 检验——四道同样的 op 登记了才合成一个向量 op。
 //! 每个用例一个检验点。
 
-use mlircontext::{OpId, Ty, ValueId};
+use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::{At, SsaCfg};
 use mlirpass::{Lanes, SlpVectorize, VecOp, Widen};
 
@@ -14,8 +14,8 @@ impl<'a> Widen<'a> for FAdd {
         (self.result == Ty::F32).then_some(Lanes { op: VecOp::FAdd, lane: 32, float: true })
     }
 
-    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Ty, at: At) -> ValueId {
-        let v = FAdd { lhs: xs[0], rhs: xs[1], result: res, ..Default::default() };
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        let v = FAdd { lhs: xs[0], rhs: xs[1], result: ssa.interners().legacy_ty(&res), ..Default::default() };
         let op = ssa.create("test.fadd", mlircontext::Op::state(&v, ssa.interners()));
         ssa.op_mut(op).insert(at);
         ssa.op(op).result(0)

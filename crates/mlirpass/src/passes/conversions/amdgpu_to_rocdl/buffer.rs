@@ -6,7 +6,7 @@ use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 use mlirformat::OverflowFlags;
 
-use super::{bitcast, make};
+use super::{I32, bitcast, int, make};
 use crate::passes::conversions::llvm_const::LlvmConst;
 use crate::passes::conversions::memref_to_llvm::Layout;
 use crate::passes::conversions::vector_to_llvm::gep;
@@ -26,8 +26,7 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
 
 const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX1250: Chipset = Chipset::new(12, 5, 0);
-const I32: Type<'static> = Type::int(32);
-const I64: Type<'static> = Type::int(64);
+const I64: Type<'static> = int(64);
 
 /// `boundsCheck` 缺省为真
 fn bounds_check(a: &Option<Attribute<'_>>) -> bool {
@@ -114,17 +113,17 @@ fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> Value
     if vw == w {
         v
     } else if vw > w {
-        let h_res = rw.ssa().interners().int(w);
+        let h_res = rw.ssa().interners().legacy_ty(&int(w));
         make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
     } else {
-        let h_res = rw.ssa().interners().int(w);
+        let h_res = rw.ssa().interners().legacy_ty(&int(w));
         make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() })
     }
 }
 
 /// 缓冲区资源描述符（MLIR `makeBufferRsrc`）
 fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: ValueId, bc: bool, c: Chipset, swizzle: Option<ValueId>, space: u32, op: OpId) -> ValueId {
-    let i16 = Type::int(16);
+    let i16 = int(16);
     let stride = match swizzle {
         // MI-300 起：stride 字段第 14 位开 cache swizzle
         Some(s) if c.major == 9 && c >= GFX942 => {
@@ -319,7 +318,7 @@ where
         if p.cmp.is_some()
             && let Type::Float(_) = wanted
         {
-            val_ty = Type::int(wanted.bit_width().unwrap_or(32));
+            val_ty = int(wanted.bit_width().unwrap_or(32));
         }
         if wanted.shaped().is_some() {
             let n = wanted.element_count().unwrap_or(0) as u32;
@@ -336,7 +335,7 @@ where
                     }
                     val_ty = Type::vector(&[i64::from(total / 32)], &[], I32);
                 } else {
-                    val_ty = Type::int(total);
+                    val_ty = int(total);
                 }
             }
         }
@@ -347,8 +346,7 @@ where
         let mut args = Vec::with_capacity(6);
         for v in [p.store, p.cmp].into_iter().flatten() {
             let v = Cast::operand(rw, t, v, op);
-            let to = rw.ssa().interners().legacy_ty(&val_ty);
-            args.push(if val_ty != llvm_wanted { bitcast(rw, op, v, to) } else { v });
+            args.push(if val_ty != llvm_wanted { bitcast(rw, op, v, val_ty.clone()) } else { v });
         }
 
         let d = Cast::operand(rw, t, p.memref, op);
@@ -406,8 +404,7 @@ where
         };
         match v {
             Some(v) => {
-                let to = rw.ssa().interners().legacy_ty(&llvm_wanted);
-                let v = if val_ty != llvm_wanted { bitcast(rw, op, v, to) } else { v };
+                let v = if val_ty != llvm_wanted { bitcast(rw, op, v, llvm_wanted) } else { v };
                 Cast::replace(rw, op, &[v]);
             }
             None => Cast::replace(rw, op, &[]),
