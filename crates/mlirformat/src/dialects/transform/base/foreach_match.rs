@@ -3,6 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData};
 
 use crate::dialects::transform::syntax;
+use crate::Const;
 
 /// MLIR 的格式：`oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
@@ -79,7 +80,7 @@ impl IRPrint for ForeachMatchOp {
             out.push_str(&format!(", {}", p.value(*v)));
         }
         out.push(' ');
-        let (Some(ms), Some(acts)) = (Body::array(ctx, self.matchers), Body::array(ctx, self.actions)) else { return out };
+        let (Some(ms), Some(acts)) = (Const::array_of(ctx, self.matchers), Const::array_of(ctx, self.actions)) else { return out };
         let pairs: Vec<String> = ms.iter().zip(acts).map(|(&m, &a)| format!("{}{} -> {}", p.newline(4), Printer::attr_text(ctx, m), Printer::attr_text(ctx, a))).collect();
         out.push_str(&pairs.join(", "));
         out.push_str(&syntax::dict::<Self>(p, ctx, &s, &["matchers", "actions", "restrict_root", "flatten_results"], &[], false));

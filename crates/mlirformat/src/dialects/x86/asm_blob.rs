@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, Context, Ty, ValueId};
 
-use crate::{Body, mlir};
+use crate::mlir;
+use crate::Const;
 
 /// 整段编好的内联汇编
 #[mlir::op(
@@ -48,12 +49,12 @@ impl AsmBlob {
         for x in b {
             s.push_str(&format!("{x:02x}"));
         }
-        Body::str_attr(ctx, &s)
+        Const::str_attr(ctx, &s)
     }
 
     /// `code` 里的字节
     fn bytes(&self, ctx: &Context) -> Result<Vec<u8>, crate::PrintError> {
-        let Some(s) = Body::str(ctx, self.code) else { return Err(crate::PrintError::new("x86.asm_blob：code 不是字符串")) };
+        let Some(s) = Const::str_of(ctx, self.code) else { return Err(crate::PrintError::new("x86.asm_blob：code 不是字符串")) };
         if s.len() % 2 != 0 {
             return Err(crate::PrintError::new("x86.asm_blob：code 的十六进制位数是奇数"));
         }

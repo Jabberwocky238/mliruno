@@ -1,6 +1,7 @@
 use super::*;
 
 use mlircontext::Attr;
+use crate::Const;
 
 #[mlir::op(
     "gpu.module",
@@ -21,7 +22,7 @@ pub struct GPUModuleOp {
 impl crate::Symbol for GPUModuleOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        Body::str(ctx, self.sym_name).unwrap_or("")
+        Const::str_of(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]

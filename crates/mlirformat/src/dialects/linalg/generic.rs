@@ -24,7 +24,7 @@ pub struct Generic {
 
 /// `["parallel", ..]` 转成 `[#linalg.iterator_type<parallel>, ..]`
 fn iterator_types(ctx: &Context, names: Attr) -> Option<Attr> {
-    let types = Body::array(ctx, names)?.iter().map(|&x| match ctx.attr_data(x) {
+    let types = Const::array_of(ctx, names)?.iter().map(|&x| match ctx.attr_data(x) {
         AttrData::Str { text, ty: None } => IteratorType::from_word(ctx.sym_str(*text)).map(|t| t.attr(ctx)),
         _ => None,
     });
@@ -101,7 +101,7 @@ impl IRPrint for Generic {
 impl Generic {
     /// `iterator_types` 的各维；不是 `#linalg.iterator_type` 的数组时为 `None`
     pub fn iterators(&self, ctx: &Context) -> Option<Vec<IteratorType>> {
-        Body::array(ctx, self.iterator_types)?.iter().map(|&x| IteratorType::of(x, ctx)).collect()
+        Const::array_of(ctx, self.iterator_types)?.iter().map(|&x| IteratorType::of(x, ctx)).collect()
     }
 
     fn arg_names(&self, ssa: &StaticSingleAssignment<'_>, _: usize) -> Vec<Option<String>> {

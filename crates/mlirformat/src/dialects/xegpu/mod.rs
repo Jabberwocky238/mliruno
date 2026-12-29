@@ -7,7 +7,9 @@ use mlircontext::{Context, Ty, ValueId};
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
-pub use attrs::{CachePolicy, FenceScope, MemorySpace};
+pub use attrs::{BlockTensorDesc, CachePolicy, DistributeLayout, FenceScope, LayoutAttr, MemLayout, MemorySpace, SliceAttr};
+mod types;
+pub use types::{MemDesc, NbarrierType, TensorDesc};
 
 #[mlir::dialect(
     "xegpu",
@@ -77,17 +79,9 @@ mod store_matrix;
 mod store_nd;
 mod store;
 mod truncf;
-mod layout_attr;
-mod tensor_desc;
-mod mem_desc;
 
 use crate::traits::{AllocNbarrier, AtomicRmw, ConvertLayout, CreateMemDesc, CreateNdDesc, Dpas, DpasMx, LoadGather, LoadMatrix, LoadMatrixElem, LoadNd, PrefetchNd, StoreMatrix, StoreMatrixElem, StoreNd, StoreScatter, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_Nbarrier, XeGPU_SlmMemRef, XegpuPrefetch, XegpuTruncf};
 pub use alloc_nbarrier::AllocNbarrierOp;
-pub use layout_attr::{DistributeLayout, LayoutAttr, SliceAttr};
-pub use tensor_desc::{BlockTensorDesc, TensorDesc};
-pub use mem_desc::{MemDesc, MemLayout};
-mod types;
-pub use types::NbarrierType;
 pub use atomic_rmw::AtomicRMWOp;
 pub use convert_layout::ConvertLayoutOp;
 pub use create_mem_desc::CreateMemDescOp;

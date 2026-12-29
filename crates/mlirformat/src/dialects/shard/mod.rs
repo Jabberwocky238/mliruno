@@ -14,10 +14,10 @@ use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 use crate::traits::{Grid, SameAsDestination, Shard_Sharding, Sharding};
 mod attrs;
-pub use attrs::{ReductionKind};
-
+pub use attrs::ReductionKind;
 mod types;
-pub use types::{ShardingType};
+pub use types::ShardingType;
+
 
 #[mlir::dialect(
     "shard",

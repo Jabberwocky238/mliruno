@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Dim, Context, ShapedKind, Ty, TypeData};
 
-use crate::{AffineExpr, AffineMap, Body, Const, Constraint, Printer, StridedLayout};
+use crate::{AffineExpr, AffineMap, Const, Constraint, Printer, StridedLayout};
 use crate::dialects::memref::AtomicRMWKind;
 use crate::shaped::Shaped;
 use crate::traits::{in_bounds_slice, rank_reduction_mask, reassociation};
@@ -22,7 +22,7 @@ impl MemrefTy {
 
 /// 没有布局或恒等布局（上游 `getLayout().isIdentity()`）
 fn identity(ctx: &Context, m: &Shaped<'_>) -> bool {
-    m.layout(ctx).is_none_or(|l| Body::is_identity_map(ctx, l))
+    m.layout(ctx).is_none_or(|l| AffineMap::is_identity_attr(ctx, l))
 }
 
 /// `AllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局 `affine_map` 的符号数（`verifyAllocLikeOp`）
@@ -33,8 +33,8 @@ impl Constraint<(&[Ty], Ty)> for AllocSymbols {
         let Some(m) = MemrefTy::memref(ctx, ty) else { return Err(String::from("result must be a memref")) };
         // 布局的符号数（上游 `getLayout().getAffineMap().getNumSymbols()`）：affine_map 取其符号数，strided 是动态的步长与偏移的个数
         let want = match m.layout(ctx) {
-            Some(l) if Body::builtin(ctx, l, "strided").is_some() => m.strided(ctx).map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Shaped::DYNAMIC).count()),
-            Some(l) if !Body::is_identity_map(ctx, l) => AffineMap::of(l, ctx).map_or(0, |map| map.syms as usize),
+            Some(l) if Const::builtin(ctx, l, "strided").is_some() => m.strided(ctx).map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Shaped::DYNAMIC).count()),
+            Some(l) if !AffineMap::is_identity_attr(ctx, l) => AffineMap::of(l, ctx).map_or(0, |map| map.syms as usize),
             _ => 0,
         };
         if symbols.len() != want {

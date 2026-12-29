@@ -17,7 +17,7 @@ pub struct ComdatSelectorOp {
 impl crate::Symbol for ComdatSelectorOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        crate::Body::str(ctx, self.sym_name).unwrap_or("")
+        crate::Const::str_of(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]

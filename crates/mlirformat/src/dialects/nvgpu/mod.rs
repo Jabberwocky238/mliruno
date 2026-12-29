@@ -8,9 +8,9 @@ use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
 pub use attrs::{RcpRoundingMode, TensorMapInterleaveKind, TensorMapL2PromoKind, TensorMapOOBKind, TensorMapSwizzleKind};
-
 mod types;
 pub use types::{DeviceAsyncTokenType, MBarrierGroupType, MBarrierTokenType, TensorMapDescriptorType, WarpgroupAccumulatorType, WarpgroupMatrixDescriptorType};
+
 
 #[mlir::dialect(
     "nvgpu",

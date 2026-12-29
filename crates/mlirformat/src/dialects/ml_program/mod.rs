@@ -7,7 +7,7 @@ use mlircontext::{Context, RegionId, StaticSingleAssignment, Ty, ValueId, TypeTr
 #[allow(unused_imports)]
 use crate::ir::Args;
 #[allow(unused_imports)]
-use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 #[cfg(test)]
 mod test_verify;
@@ -15,7 +15,7 @@ mod test_verify;
 use crate::traits::{ImmutableHasValue, MLProgram_TokenType};
 use crate::verifys::{MlProgramReturnMatchesFunc, OutputMatchesSubgraph};
 mod types;
-pub use types::{TokenType};
+pub use types::TokenType;
 
 #[mlir::dialect(
     "ml_program",

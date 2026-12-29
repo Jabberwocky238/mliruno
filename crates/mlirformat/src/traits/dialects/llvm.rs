@@ -8,8 +8,8 @@ use alloc::string::String;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Dim, FloatKind, Context, ShapedKind, Ty, TypeData, TypeTrait};
 
-use crate::{Body, Cases, Const, Constraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, Printer, TypeConstraint, VerifyMsg, Linkage};
-use crate::dialects::llvm::{AtomicOrdering, LlvmArray, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, ZeroAttr};
+use crate::{Cases, Const, Constraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, Printer, TypeConstraint, VerifyMsg, Linkage};
+use crate::dialects::llvm::{AtomicOrdering, LlvmArray, LlvmByte, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, ZeroAttr};
 use crate::shaped::Shaped;
 
 /// 类型的查询，`traits` 与 `verifys` 里的约束共用
@@ -139,7 +139,7 @@ impl Constraint<(Ty, Ty)> for Bitcast {
     fn check(ctx: &Context, (arg, res): (Ty, Ty)) -> Result<(), crate::VerifyMsg> {
         let a = arg;
         let (se, de) = (LlvmTy::elem_of(ctx, a), LlvmTy::elem_of(ctx, res));
-        let byte = |t: Ty| Body::name_ty(ctx, t) == Some("llvm.byte");
+        let byte = |t: Ty| LlvmByte::of(t, ctx).is_some();
         if byte(se) || byte(de) {
             return Ok(());
         }
@@ -331,8 +331,8 @@ pub struct OperandBundles;
 impl Constraint<(&Attr, &Option<Attr>)> for OperandBundles {
     fn check(ctx: &Context, (sizes, tags): (&Attr, &Option<Attr>)) -> Result<(), crate::VerifyMsg> {
         let n = Const::ints_of(ctx, *sizes).map_or(0, |v| v.len());
-        let tags = tags.and_then(|a| Body::array(ctx, a)).unwrap_or(&[]);
-        if tags.iter().any(|&t| Body::str(ctx, t).is_none()) {
+        let tags = tags.and_then(|a| Const::array_of(ctx, a)).unwrap_or(&[]);
+        if tags.iter().any(|&t| Const::str_of(ctx, t).is_none()) {
             return Err(VerifyMsg::plain("operand bundle tag must be a StringAttr"));
         }
         if n != tags.len() {
@@ -344,8 +344,8 @@ impl Constraint<(&Attr, &Option<Attr>)> for OperandBundles {
 
 /// `checkGlobalXtorData` 与三组个数相同
 fn xtors(ctx: &Context, what: &str, fns: Attr, priorities: Attr, data: Attr) -> Result<(), crate::VerifyMsg> {
-    let items = |a: Attr| Body::array(ctx, a).map_or(0, <[Attr]>::len);
-    if let Some(xs) = Body::array(ctx, data) {
+    let items = |a: Attr| Const::array_of(ctx, a).map_or(0, <[Attr]>::len);
+    if let Some(xs) = Const::array_of(ctx, data) {
         if !xs.iter().all(|&v| matches!(ctx.attr_data(v), AttrData::SymbolRef(p) if p.len() == 1) || ZeroAttr::of(v, ctx).is_some()) {
             return Err(VerifyMsg::plain("data element must be symbol or #llvm.zero"));
         }

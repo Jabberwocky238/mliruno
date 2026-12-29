@@ -35,10 +35,10 @@ pub enum MPI_ReductionOpEnum {
 }
 
 mod attrs;
-pub use attrs::{MPI_ErrorClassEnum};
-
+pub use attrs::MPI_ErrorClassEnum;
 mod types;
 pub use types::{CommType, RequestType, RetvalType, StatusType};
+
 
 #[mlir::dialect(
     "mpi",

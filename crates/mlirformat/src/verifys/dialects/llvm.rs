@@ -11,7 +11,7 @@ use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, StaticSingleAssignme
 use crate::dialects::dlti::DlSpec;
 use crate::dialects::llvm::{BlockAddressAttr, LlvmArray, LlvmFunc, LlvmPtr, ModFlagBehavior, ModuleFlag};
 use crate::dialects::rocdl::{BufferOobModeFlag, TBufferOobModeFlag};
-use crate::{Body, Const, ContextConstraint, Printer, VerifyMsg, Linkage};
+use crate::{Const, ContextConstraint, Printer, VerifyMsg, Linkage};
 use crate::traits::LlvmTy;
 
 /// `llvm.return`：与所在 `llvm.func` 的返回类型一致
@@ -57,7 +57,7 @@ impl ContextConstraint<(&Attr,)> for ModuleFlags {
     fn check(_: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId, (flags,): (&Attr,)) -> Result<(), crate::VerifyMsg> {
         at_module_level(ssa, op)?;
         let ctx = ssa.ctx();
-        let Some(xs) = Body::array(ctx, *flags) else { return Ok(()) };
+        let Some(xs) = Const::array_of(ctx, *flags) else { return Ok(()) };
         let mut seen: Vec<String> = Vec::new();
         for &f in xs {
             // 实现 ModuleFlagAttrInterface 的属性：#llvm.mlir.module_flag，以及 rocdl 的两种 OOB 模式（行为固定为 max）
@@ -187,7 +187,7 @@ impl ContextConstraint<(&BlockAddressAttr,)> for BlockAddress {
         let AttrData::SymbolRef(path) = ctx.attr_data(a.function) else { return Err(missing().into()) };
         let [f] = **path else { return Err(missing().into()) };
         let func = ssa.block(ssa.cfg().top()).ops().flat_map(|t| ssa.op(t).preorder()).find(|&o| {
-            ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>().is_some_and(|g| Body::str(ctx, g.sym_name) == Some(ctx.sym_str(f)))
+            ssa.op(o).get::<crate::dialects::llvm::LLVMFuncOp>().is_some_and(|g| Const::str_of(ctx, g.sym_name) == Some(ctx.sym_str(f)))
         });
         let Some(func) = func else { return Err(missing().into()) };
         let found = ssa.op(func).preorder().any(|o| {

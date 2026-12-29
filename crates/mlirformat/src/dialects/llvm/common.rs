@@ -6,8 +6,9 @@ use alloc::vec::Vec;
 use mlircontext::{Attr, AttrData, Context, StaticSingleAssignment, Sym, Ty, ValueId};
 
 use super::{CConv, TailCallKind, UnnamedAddr, Visibility};
-use crate::{Body, Cases, Cursor, Linkage, ParseError, Printer};
+use crate::{Cases, Cursor, Linkage, ParseError, Printer};
 use crate::traits::LlvmTy;
+use crate::Const;
 
 /// `llvm.mlir.global` / `llvm.mlir.alias` 符号前面的部分（MLIR 的 `parseCommonGlobalAndAlias`）
 pub(super) struct Common {
@@ -21,7 +22,7 @@ pub(super) struct Common {
 
 /// 字符串属性写成 `"..."`；不是字符串的照属性写
 pub(super) fn str_text(ctx: &Context, a: Attr) -> String {
-    Body::str(ctx, a).map_or_else(|| Printer::attr_text(ctx, a), Printer::quoted)
+    Const::str_of(ctx, a).map_or_else(|| Printer::attr_text(ctx, a), Printer::quoted)
 }
 
 /// 读 `linkage? visibility? thread_local? unnamed_addr? constant?`（顺序同 MLIR：链接属性只能在最前）
@@ -234,7 +235,7 @@ pub(super) fn parse_bundles<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAs
                 operands.extend(vs);
             }
             sizes.push(n as i64);
-            tags.push(Body::str_attr(p.ctx(), &tag));
+            tags.push(Const::str_attr(p.ctx(), &tag));
             if !p.eat(",") {
                 break;
             }
@@ -253,7 +254,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, o
     if sizes.is_empty() {
         return String::new();
     }
-    let tags = tags.and_then(|a| Body::array(ctx, a)).unwrap_or(&[]);
+    let tags = tags.and_then(|a| Const::array_of(ctx, a)).unwrap_or(&[]);
     let mut at = 0;
     let parts: Vec<String> = sizes
         .iter()

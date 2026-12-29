@@ -10,6 +10,7 @@
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context, Slot, Ty};
 
+use super::DimSlice;
 use crate::{AffineExpr, AffineMap, Cursor, ParseError, Printer, PropValue, mlir};
 
 /// 层的存储格式（上游 `LevelFormat`）
@@ -158,43 +159,6 @@ impl PropValue for LevelType {
     }
 }
 
-/// 一维的切片 `#sparse_tensor<slice(1, 4, 1)>`（偏移、大小、步长）；`?` 是动态的
-#[mlir::attr(
-    "sparse_tensor.slice",
-    format = custom
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DimSlice {
-    pub offset: Option<i64>,
-    pub size: Option<i64>,
-    pub stride: Option<i64>,
-}
-
-impl Default for DimSlice {
-    fn default() -> Self {
-        Self { offset: Some(0), size: None, stride: Some(1) }
-    }
-}
-
-impl DimSlice {
-    fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
-        let item = |p: &mut Cursor<'_, '_>| if p.eat("?") { Ok(None) } else { p.number().map(Some) };
-        p.expect("(")?;
-        let offset = item(p)?;
-        p.expect(",")?;
-        let size = item(p)?;
-        p.expect(",")?;
-        let stride = item(p)?;
-        p.expect(")")?;
-        Ok(Self { offset, size, stride })
-    }
-
-    fn print(&self, _: &Context, out: &mut String) {
-        let text = |x: Option<i64>| x.map_or_else(|| String::from("?"), |x| format!("{x}"));
-        out.push_str(&format!("({}, {}, {})", text(self.offset), text(self.size), text(self.stride)));
-    }
-}
-
 /// 稀疏存储的字段种类（上游 `SparseTensorFieldKind`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
@@ -205,10 +169,7 @@ pub enum FieldKind {
 }
 
 /// 编码
-#[mlir::attr(
-    "sparse_tensor.encoding",
-    format = custom
-)]
+#[mlir::attr("sparse_tensor.encoding")]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SparseEncoding {
     /// 维到层的映射（维为 `d<i>`、符号为 `s<i>`）

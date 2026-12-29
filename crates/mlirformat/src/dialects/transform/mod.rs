@@ -8,10 +8,12 @@
 use mlircontext::{Context, Op, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
+mod attrs;
+pub use attrs::ParamOperand;
 mod types;
-pub use types::{AffineMapParamType, AnyOpType, AnyParamType, AnyValueType, NormalizedOpType, OperationType, ParamOperand, ParamType, TypeParamType};
+pub use types::{AffineMapParamType, AnyOpType, AnyParamType, AnyValueType, NormalizedOpType, OperationType, ParamType, TypeParamType};
 
 #[mlir::dialect(
     "transform",

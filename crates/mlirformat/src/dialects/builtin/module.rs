@@ -40,7 +40,7 @@ impl IRPrint for ModuleOp {
         }
         let mut attrs = self.attrs.clone();
         if let Some(v) = &self.sym_visibility {
-            attrs.push((ctx.sym("sym_visibility"), crate::Body::str_attr(ctx, v)));
+            attrs.push((ctx.sym("sym_visibility"), crate::Const::str_attr(ctx, v)));
             attrs.sort_by(|a, b| ctx.sym_str(a.0).cmp(ctx.sym_str(b.0)));
         }
         out.push_str(&p.attributes(ctx, &attrs, &[]));

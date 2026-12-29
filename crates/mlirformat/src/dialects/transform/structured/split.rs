@@ -3,6 +3,7 @@ use super::*;
 use mlircontext::Attr;
 
 use crate::dialects::transform::syntax;
+use crate::Const;
 
 /// `%target after (%chunk | 42) {attrs} : t[, u]`（MLIR 的 `SplitOp::parse` / `print`）
 #[mlir::op(
@@ -31,9 +32,9 @@ impl<'a> IRParse<'a> for SplitOp {
         let dynamic = if p.at(b'%') { Some(p.value(ssa)?) } else { None };
         if dynamic.is_none() {
             let n = syntax::signed(p)?;
-            f.attr("static_chunk_sizes", Body::int_attr(p.ctx(), n, Ty::I64));
+            f.attr("static_chunk_sizes", Const::int_attr(p.ctx(), n, Ty::I64));
         } else {
-            f.attr("static_chunk_sizes", Body::int_attr(p.ctx(), i64::MIN, Ty::I64));
+            f.attr("static_chunk_sizes", Const::int_attr(p.ctx(), i64::MIN, Ty::I64));
         }
         f.read_dict(p)?;
         p.expect(":")?;

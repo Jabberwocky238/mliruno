@@ -1,0 +1,58 @@
+use crate::mlir;
+
+/// 上游 `CConv`：`#llvm.cconv<ccc>`
+#[mlir::attr(
+    "llvm.cconv",
+    format = "`<` $value `>`"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum CConv {
+    ccc,
+    fastcc = 8,
+    coldcc,
+    cc_10,
+    cc_11,
+    anyregcc = 13,
+    preserve_mostcc,
+    preserve_allcc,
+    swiftcc,
+    cxx_fast_tlscc,
+    tailcc,
+    cfguard_checkcc,
+    swifttailcc,
+    x86_stdcallcc = 64,
+    x86_fastcallcc,
+    arm_apcscc,
+    arm_aapcscc,
+    arm_aapcs_vfpcc,
+    msp430_intrcc,
+    x86_thiscallcc,
+    ptx_kernelcc,
+    ptx_devicecc,
+    spir_funccc = 75,
+    spir_kernelcc,
+    intel_ocl_bicc,
+    x86_64_sysvcc,
+    win64cc,
+    x86_vectorcallcc,
+    hhvmcc,
+    hhvm_ccc,
+    x86_intrcc,
+    avr_intrcc,
+    avr_builtincc = 86,
+    amdgpu_vscc,
+    amdgpu_gscc,
+    amdgpu_cscc = 90,
+    amdgpu_kernelcc,
+    x86_regcallcc,
+    amdgpu_hscc,
+    msp430_builtincc,
+    amdgpu_lscc,
+    amdgpu_escc,
+    aarch64_vectorcallcc,
+    aarch64_sve_vectorcallcc,
+    wasm_emscripten_invokecc,
+    amdgpu_gfxcc,
+    m68k_intrcc,
+}

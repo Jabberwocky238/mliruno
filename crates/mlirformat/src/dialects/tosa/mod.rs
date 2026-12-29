@@ -12,6 +12,8 @@ use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 use crate::traits::{ArgMaxAxis, ConcatShapeRanks, ConstShape, DimAxis, Rank2TosaShape, Rank4TosaShape, ReduceAxis, ReverseAxis, SelectTypes, TableShape, Tosa_1DInt16Or32Tensor, Tosa_1DInt8Tensor, Tosa_FloatTensor, Tosa_I1Tensor, Tosa_IndexTensor2D, Tosa_Int32Or64Tensor, Tosa_Int8Like, Tosa_IntLike, Tosa_IntOrFloatAttr, Tosa_MXFPDataTensor3D, Tosa_MXFPDataTensor4D, Tosa_MXFPDataTensorAtLeast1D, Tosa_MXFPScaleTensor3D, Tosa_MXFPScaleTensor4D, Tosa_MXFPScaleTensorAtLeast1D, Tosa_ScalarInt32Tensor, Tosa_ScalarInt8Tensor, Tosa_ScalarIntOrFloatTensor, Tosa_ScalarTensor, Tosa_Shape, Tosa_Tensor, Tosa_Tensor1D, Tosa_Tensor3D, Tosa_Tensor4D, Tosa_Tensor5D, Tosa_TensorAtLeast1D, TransposePerms};
 use crate::verifys::{NegateOperands, PadShape, TileMultiples};
+mod attrs;
+pub use attrs::{BlockSize, NanPropagationMode, ResizeMode, RoundingMode};
 mod types;
 pub use types::{BlockScaledType, BlockShape, MXInt8Type, ShapeType};
 
@@ -140,55 +142,6 @@ impl TosaDialect {
         d.register_op::<YieldOp>();
         d
     }
-}
-
-/// NaN 的传播方式（`#tosa.nan_mode<PROPAGATE>`）；缺省 `PROPAGATE`
-#[mlir::attr(
-    "tosa.nan_mode",
-    format = "`<` $value `>`"
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum NanPropagationMode {
-    PROPAGATE = 1,
-    IGNORE = 2,
-}
-
-/// `rescale` / `apply_scale` 的舍入方式（`#tosa.rounding_mode<DOUBLE_ROUND>`）
-#[mlir::attr(
-    "tosa.rounding_mode",
-    format = "`<` $value `>`"
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum RoundingMode {
-    SINGLE_ROUND = 1,
-    INEXACT_ROUND = 2,
-    DOUBLE_ROUND = 3,
-}
-
-/// `resize` 的插值方式（`#tosa.resize_mode<BILINEAR>`）
-#[mlir::attr(
-    "tosa.resize_mode",
-    format = "`<` $value `>`"
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum ResizeMode {
-    NEAREST_NEIGHBOR = 1,
-    BILINEAR = 2,
-}
-
-/// 块缩放格式的块大小（`#tosa.block_size<BLOCK_SIZE_32>`）
-#[mlir::attr(
-    "tosa.block_size",
-    format = "`<` $value `>`"
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum BlockSize {
-    BLOCK_SIZE_1 = 1,
-    BLOCK_SIZE_32 = 32,
 }
 
 mod abs;

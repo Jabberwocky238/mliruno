@@ -10,7 +10,8 @@ use mlircontext::{Attr, AttrData, BlockId, Context, RegionId, StaticSingleAssign
 
 use crate::ir::Args;
 #[allow(unused_imports)]
-use crate::{Body, Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Const, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::Scalar;
 
 mod types;
 pub use types::{ArrayType, LValueType, OpaqueType, PointerType, PtrDiffTType, SignedSizeTType, SizeTType};
@@ -233,9 +234,9 @@ fn parse_type_and_initial_value(ctx: &Context, p: &mut Cursor<'_, '_>) -> Result
     let want = Some(initializer_type(ctx, ty));
     let a = p.attr_bare()?;
     let a = match ctx.attr_data(a) {
-        AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. } | AttrData::Float { ty: None, .. } => Body::retyped(ctx, a, want),
+        AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. } | AttrData::Float { ty: None, .. } => Scalar::retyped(ctx, a, want),
         AttrData::Builtin { ty: None, .. } => {
-            let a = Body::retyped(ctx, a, want);
+            let a = Scalar::retyped(ctx, a, want);
             Const::of(ctx, a).map_or(a, |c| c.into_attr(ctx))
         }
         _ => a,

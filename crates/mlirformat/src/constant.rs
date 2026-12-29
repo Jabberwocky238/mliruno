@@ -6,9 +6,9 @@ use alloc::{format, vec};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, Context, Op, Signedness, StaticSingleAssignment, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, Context, Op, Signedness, StaticSingleAssignment, Ty, TypeData, ValueId, ShapedKind};
 
-use crate::{ApFloat, ApInt, Shaped, WideFloat};
+use crate::{ApFloat, ApInt, Shaped, WideFloat, Cursor};
 use crate::dialects::{arith, index, llvm};
 #[cfg(feature = "dialect-x86")]
 use crate::dialects::x86;
@@ -622,6 +622,91 @@ impl ConstQuery for StaticSingleAssignment<'_> {
     }
 }
 
+/// 属性里的普通内容：字符串、整数、数组、内建属性的正文
+impl Const {
+    /// 字符串属性的内容
+    pub(crate) fn str_of(ctx: &Context, a: Attr) -> Option<&str> {
+        match ctx.attr_data(a) {
+            AttrData::Str { text, .. } => Some(ctx.sym_str(*text)),
+            _ => None,
+        }
+    }
+
+    /// 内容为 `s` 的字符串属性
+    pub(crate) fn str_attr(ctx: &Context, s: &str) -> Attr {
+        ctx.attr(AttrData::Str { text: ctx.sym(s), ty: None })
+    }
+
+    /// 类型为 `ty` 的整数属性（`i1` 也存成整数，不是 `true` / `false`）
+    pub(crate) fn int_attr(ctx: &Context, v: i64, ty: Ty) -> Attr {
+        ctx.attr(AttrData::Int { value: v, ty: Some(ty) })
+    }
+
+    /// 数组属性的各元素
+    pub(crate) fn array_of(ctx: &Context, a: Attr) -> Option<&[Attr]> {
+        match ctx.attr_data(a) {
+            AttrData::Array(xs) => Some(xs),
+            _ => None,
+        }
+    }
+
+    /// 名为 `name` 的内建属性的正文，含 `<` `>`
+    pub(crate) fn builtin<'t>(ctx: &'t Context, a: Attr, name: &str) -> Option<&'t str> {
+        Self::builtin_in(ctx, ctx.attr_data(a), name)
+    }
+
+    /// 同 [`Self::builtin`]，从属性的内容读
+    pub(crate) fn builtin_in<'t>(ctx: &'t Context, a: &AttrData, name: &str) -> Option<&'t str> {
+        match a {
+            AttrData::Builtin { name: n, body, .. } if ctx.sym_str(*n) == name => Some(ctx.sym_str(*body)),
+            _ => None,
+        }
+    }
+
+    /// 建内建属性；`body` 含 `<` `>`
+    pub(crate) fn builtin_attr(ctx: &Context, name: &str, body: &str, ty: Option<Ty>) -> Attr {
+        ctx.attr(AttrData::Builtin { name: ctx.sym(name), body: ctx.sym(body), ty })
+    }
+
+    /// `sparse<下标, 取值>` 的取值部分按元素类型规整（同 dense：浮点用 APFloat 写法、相同的合成 splat）；
+    /// 取值不是一层列表或标量时不动
+    pub(crate) fn sparse_values(ctx: &Context, body: &str, ty: Ty) -> Option<String> {
+        let inner = body.strip_prefix('<')?.strip_suffix('>')?;
+        // 下标与取值之间的顶层逗号
+        let mut depth = 0i32;
+        let mut cut = None;
+        for (i, c) in inner.char_indices() {
+            match c {
+                '[' | '(' | '<' => depth += 1,
+                ']' | ')' | '>' => depth -= 1,
+                ',' if depth == 0 => {
+                    cut = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let cut = cut?;
+        let (indices, values) = (inner[..cut].trim(), inner[cut + 1..].trim());
+        let n = match values.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(list) if !list.contains('[') && !list.contains('(') => list.split(',').filter(|x| !x.trim().is_empty()).count(),
+            Some(_) => return None,
+            None => 1,
+        };
+        let dense_ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(Box::from([Dim::Static(n as i64)])), elem: ctx.elem(ty), extras: Box::default() });
+        let dense = Const::of(ctx, Const::builtin_attr(ctx, "dense", &format!("<{values}>"), Some(dense_ty)))?.into_attr(ctx);
+        let v = Const::builtin(ctx, dense, "dense")?.strip_prefix('<')?.strip_suffix('>')?;
+        let out = format!("<{indices}, {v}>");
+        (out != body).then_some(out)
+    }
+
+    /// `dense_resource<"键">`：键是合法的 bare-id 时同 MLIR 不加引号（`dense_resource<blob1>`）。已经规范时为 `None`
+    pub(crate) fn dense_resource(body: &str) -> Option<String> {
+        let key = body.strip_prefix("<\"")?.strip_suffix("\">")?;
+        Cursor::is_bare_id(key).then(|| format!("<{key}>"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::format;
@@ -631,12 +716,11 @@ mod tests {
     use mlircontext::{AttrData, FloatKind, Context, Signedness, Ty, TypeData};
 
     use super::{Const, Scalar};
-    use crate::Body;
 
     /// `dense` 正文读入再写出
     fn dense(ctx: &Context, body: &str, ty: Ty) -> Option<String> {
-        let a = Const::of(ctx, Body::builtin_attr(ctx, "dense", body, Some(ty)))?.into_attr(ctx);
-        Body::builtin(ctx, a, "dense").map(String::from)
+        let a = Const::of(ctx, Const::builtin_attr(ctx, "dense", body, Some(ty)))?.into_attr(ctx);
+        Const::builtin(ctx, a, "dense").map(String::from)
     }
 
     #[test]
@@ -672,14 +756,14 @@ mod tests {
         let c = Const { ty, values: (0..101).map(|i| Scalar::Int(crate::ApInt::new(16, i))).collect(), elements: true };
         let a = c.clone().into_attr(&ctx);
         let hex: String = (0..101).map(|i| format!("{i:02X}00")).collect();
-        assert_eq!(Body::builtin(&ctx, a, "dense"), Some(&*format!("<\"0x{hex}\">")));
+        assert_eq!(Const::builtin(&ctx, a, "dense"), Some(&*format!("<\"0x{hex}\">")));
         assert_eq!(Const::of(&ctx, a), Some(c));
     }
 
     #[test]
     fn sparse_expands() {
         let ctx = Context::new();
-        let sparse = |body| Const::elements(&ctx, Body::builtin_attr(&ctx, "sparse", body, Some(ctx.vector(&[2, 2], Ty::I32))));
+        let sparse = |body| Const::elements(&ctx, Const::builtin_attr(&ctx, "sparse", body, Some(ctx.vector(&[2, 2], Ty::I32))));
         assert_eq!(sparse("<[[0, 1], [1, 0]], [5, 6]>").and_then(|c| c.ints(&ctx)), Some(Vec::from([0, 5, 6, 0])));
         assert_eq!(sparse("<[[0, 2]], [5]>"), None);
     }

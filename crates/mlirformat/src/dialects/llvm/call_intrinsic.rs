@@ -37,7 +37,7 @@ impl<'a> IRParse<'a> for CallIntrinsicOp {
         let mut op = CallIntrinsicOp {
             args,
             op_bundle_operands: bundles.operands,
-            intrin: crate::Body::str_attr(ssa.ctx(), &intrin),
+            intrin: crate::Const::str_attr(ssa.ctx(), &intrin),
             op_bundle_sizes: bundles.sizes,
             op_bundle_tags: bundles.tags,
             arg_attrs,

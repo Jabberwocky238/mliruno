@@ -11,7 +11,7 @@ use core::fmt;
 
 use mlircontext::{Attr, AttrData, Context, Slot};
 
-use crate::{Body, Cursor, ParseError, PropValue};
+use crate::{Cursor, ParseError, PropValue};
 
 /// 一个位置
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +54,7 @@ impl Location {
         while i < b.len() {
             match b[i] {
                 b'"' => {
-                    i += Body::string_len(&s[i..]).unwrap_or(b.len() - i);
+                    i += Cursor::string_len(&s[i..]).unwrap_or(b.len() - i);
                     continue;
                 }
                 c if c == open => depth += 1,
@@ -106,7 +106,7 @@ impl Location {
         if t == "unknown" {
             return Location::Unknown;
         }
-        if let Some(n) = Body::string_len(t) {
+        if let Some(n) = Cursor::string_len(t) {
             let (head, rest) = t.split_at(n);
             if let Some(r) = rest.strip_prefix(':') {
                 let line = r
@@ -136,7 +136,7 @@ impl Location {
             .strip_prefix("callsite(")
             .and_then(|b| b.strip_suffix(')'))
         {
-            if let Some(at) = Body::top_level(body, " at ") {
+            if let Some(at) = Cursor::top_level(body, " at ") {
                 return Location::CallSite {
                     callee: Box::new(Location::parse(&body[..at])),
                     caller: Box::new(Location::parse(&body[at + 4..])),
@@ -152,7 +152,7 @@ impl Location {
                 let mut locs = Vec::new();
                 let mut body = &rest[1..rest.len() - 1];
                 while !body.trim().is_empty() {
-                    let end = Body::top_level(body, ",").unwrap_or(body.len());
+                    let end = Cursor::top_level(body, ",").unwrap_or(body.len());
                     locs.push(Location::parse(&body[..end]));
                     body = body.get(end + 1..).unwrap_or("");
                 }

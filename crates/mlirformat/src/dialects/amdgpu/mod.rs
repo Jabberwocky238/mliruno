@@ -8,9 +8,9 @@ use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
 pub use attrs::{AddressSpace, CacheScope, DPPPerm, LoadTemporalHint};
-
 mod types;
 pub use types::{DsBarrierStateType, TDMBaseType, TDMDescriptorType, TDMGatherBaseType};
+
 
 #[mlir::dialect(
     "amdgpu",

@@ -10,7 +10,7 @@ use core::fmt;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context};
 
-use crate::{Body, Shaped};
+use crate::Shaped;
 
 /// 仿射运算
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1261,7 +1261,7 @@ impl AttrTrait for AffineMap {
     const NAME: &str = "affine_map";
 
     fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self> {
-        AffineMap::parse(Body::builtin_in(ctx, a, Self::NAME)?)
+        AffineMap::parse(crate::Const::builtin_in(ctx, a, Self::NAME)?)
     }
 
     fn to_attr(&self, ctx: &Context) -> AttrData {
@@ -1275,7 +1275,7 @@ impl AttrTrait for AffineSet {
     const NAME: &str = "affine_set";
 
     fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self> {
-        AffineSet::parse(Body::builtin_in(ctx, a, Self::NAME)?)
+        AffineSet::parse(crate::Const::builtin_in(ctx, a, Self::NAME)?)
     }
 
     fn to_attr(&self, ctx: &Context) -> AttrData {
@@ -1289,7 +1289,7 @@ impl AttrTrait for StridedLayout {
     const NAME: &str = "strided";
 
     fn from_attr(a: &AttrData, ctx: &Context) -> Option<Self> {
-        let inner = Body::builtin_in(ctx, a, Self::NAME)?.trim().strip_prefix('<')?.strip_suffix('>')?;
+        let inner = crate::Const::builtin_in(ctx, a, Self::NAME)?.trim().strip_prefix('<')?.strip_suffix('>')?;
         let (list, rest) = inner.split_once(']')?;
         let num = |t: &str| if t.trim() == "?" { Some(Shaped::DYNAMIC) } else { t.trim().parse().ok() };
         let strides = list.trim_start().strip_prefix('[')?.split(',').filter(|t| !t.trim().is_empty()).map(num).collect::<Option<_>>()?;
@@ -1308,6 +1308,14 @@ impl AttrTrait for StridedLayout {
     }
 }
 
+/// 作 memref 布局时
+impl AffineMap {
+    /// 恒等的 `affine_map<..>`
+    pub(crate) fn is_identity_attr(ctx: &Context, a: Attr) -> bool {
+        AffineMap::of(a, ctx).is_some_and(|m| m.is_identity())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::format;
@@ -1315,7 +1323,7 @@ mod tests {
     use mlircontext::{AttrTrait, Context};
 
     use super::{AffineMap, AffineSet, StridedLayout};
-    use crate::{Body, Shaped};
+    use crate::{Const, Shaped};
 
     /// 读入时化简、改名、括号只留必要的
     #[test]
@@ -1353,12 +1361,12 @@ mod tests {
     fn attrs() {
         let ctx = Context::new();
         let m = AffineMap::identity(2).attr(&ctx);
-        assert_eq!(Body::builtin(&ctx, m, "affine_map"), Some("<(d0, d1) -> (d0, d1)>"));
+        assert_eq!(Const::builtin(&ctx, m, "affine_map"), Some("<(d0, d1) -> (d0, d1)>"));
         assert_eq!(AffineMap::of(m, &ctx), Some(AffineMap::identity(2)));
         assert_eq!(AffineSet::of(m, &ctx), None);
-        let s = StridedLayout::of(Body::builtin_attr(&ctx, "strided", "<[?,1], offset:?>", None), &ctx).unwrap();
+        let s = StridedLayout::of(Const::builtin_attr(&ctx, "strided", "<[?,1], offset:?>", None), &ctx).unwrap();
         assert_eq!(s, StridedLayout { strides: [Shaped::DYNAMIC, 1].into(), offset: Shaped::DYNAMIC });
-        assert_eq!(Body::builtin(&ctx, s.attr(&ctx), "strided"), Some("<[?, 1], offset: ?>"));
+        assert_eq!(Const::builtin(&ctx, s.attr(&ctx), "strided"), Some("<[?, 1], offset: ?>"));
         assert_eq!(StridedLayout::of(m, &ctx), None);
     }
 }

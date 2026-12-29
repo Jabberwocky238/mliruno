@@ -2,7 +2,7 @@ use super::*;
 
 use mlircontext::{Attr, AttrData, AttrTrait};
 
-use crate::{AffineMap, Body};
+use crate::{AffineMap, Const};
 
 /// `memref.transpose %in (d0, d1) -> (d1, d0) {attrs} : memref<..> to memref<..>`
 ///
@@ -31,7 +31,7 @@ impl<'a> IRParse<'a> for TransposeOp {
         map.push_str(" -> ");
         map.push_str(p.group_text()?);
         let ctx = ssa.ctx();
-        let raw = Body::builtin_attr(ctx, "affine_map", &format!("<{map}>"), None);
+        let raw = Const::builtin_attr(ctx, "affine_map", &format!("<{map}>"), None);
         // 同 MLIR：读成 affine map，维度改名 d0..（`(i, j) -> (j, i)` 打印为 `(d0, d1) -> (d1, d0)`）
         op.permutation = AffineMap::of(raw, ctx).map_or(raw, |m| m.attr(ctx));
         op.attrs = p.opt_dict()?;

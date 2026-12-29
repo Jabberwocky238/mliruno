@@ -1582,6 +1582,30 @@ impl ApFloat {
     }
 }
 
+/// 换类型
+impl Scalar {
+    /// 换成类型 `ty`（`None` 为去掉类型）。整数、浮点按新类型换算（`1.5` 换成 `f32`、整数换成 `i1` 得 `true` / `false`），
+    /// 按新类型读不出时只换类型；不带类型的属性原样
+    pub(crate) fn retyped(ctx: &Context, a: Attr, ty: Option<Ty>) -> Attr {
+        let mut data = ctx.attr_data(a).clone();
+        if let Some(t) = ty
+            && let Some(v) = Scalar::of_data(ctx, &data, t)
+        {
+            return v.into_attr(ctx, t);
+        }
+        match &mut data {
+            AttrData::Int { ty: own, .. }
+            | AttrData::WideInt { ty: own, .. }
+            | AttrData::Float { ty: own, .. }
+            | AttrData::Str { ty: own, .. }
+            | AttrData::Builtin { ty: own, .. }
+            | AttrData::Extended { ty: own, .. } => *own = ty,
+            _ => return a,
+        }
+        ctx.attr(data)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::boxed::Box;

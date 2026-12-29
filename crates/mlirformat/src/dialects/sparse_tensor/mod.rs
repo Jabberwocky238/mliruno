@@ -7,6 +7,8 @@ use mlircontext::{BlockId, Context, RegionId, Ty, ValueId};
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
+mod attrs;
+pub use attrs::DimSlice;
 mod types;
 pub use types::{IterSpaceType, IteratorType, StorageSpecifierType};
 
@@ -130,7 +132,7 @@ mod unary;
 mod binary;
 mod foreach;
 
-pub use encoding::{DimSlice, FieldKind, LevelFormat, LevelType, SparseEncoding};
+pub use encoding::{FieldKind, LevelFormat, LevelType, SparseEncoding};
 pub use new::NewOp;
 pub use assemble::AssembleOp;
 pub use disassemble::DisassembleOp;

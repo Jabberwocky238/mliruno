@@ -4,9 +4,9 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrTrait, Dim, Context, ShapedKind, Signedness, Ty, TypeData};
+use mlircontext::{Attr, AttrTrait, Dim, Context, ShapedKind, Signedness, Ty, TypeData, AttrData};
 
-use crate::{AffineBin, AffineExpr, AffineMap, Body, StridedLayout};
+use crate::{AffineBin, AffineExpr, AffineMap, StridedLayout};
 
 /// 一个有形状的类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,12 +117,12 @@ impl<'t> Shaped<'t> {
 
     /// 布局（`strided<..>` / `affine_map<..>`）；没写为 `None`，即恒等布局
     pub fn layout(&self, ctx: &Context) -> Option<Attr> {
-        self.extras.iter().copied().find(|&a| Body::is_layout(ctx, a))
+        self.extras.iter().copied().find(|&a| Shaped::is_layout(ctx, a))
     }
 
     /// 内存空间；没写为 `None`
     pub fn memory_space(&self, ctx: &Context) -> Option<Attr> {
-        self.extras.iter().copied().find(|&a| !Body::is_layout(ctx, a))
+        self.extras.iter().copied().find(|&a| !Shaped::is_layout(ctx, a))
     }
 
     /// `strided<..>` 布局
@@ -135,7 +135,7 @@ impl<'t> Shaped<'t> {
     /// 其它布局与无秩为 `None`
     pub fn strides_and_offset(&self, ctx: &Context) -> Option<(Vec<i64>, i64)> {
         let shape = self.shape?;
-        if let Some(l) = self.layout(ctx).filter(|&l| !Body::is_identity_map(ctx, l)) {
+        if let Some(l) = self.layout(ctx).filter(|&l| !AffineMap::is_identity_attr(ctx, l)) {
             if let Some(s) = self.strided(ctx) {
                 return Some((s.strides, s.offset));
             }
@@ -193,5 +193,13 @@ impl Shaped<'_> {
             },
             _ => None,
         }
+    }
+}
+
+/// 附加属性的种类
+impl Shaped<'_> {
+    /// 布局属性：`strided<..>`、`affine_map<..>`
+    pub(crate) fn is_layout(ctx: &Context, a: Attr) -> bool {
+        matches!(ctx.attr_data(a), AttrData::Builtin { name, .. } if matches!(ctx.sym_str(*name), "strided" | "affine_map"))
     }
 }

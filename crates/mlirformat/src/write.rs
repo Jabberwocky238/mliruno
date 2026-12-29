@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use mlircontext::{Attr, AttrData, Dim, Context, ShapedKind, Sym, Syntax, Ty, TypeData};
-use crate::{ApFloat, ApInt, Body, Cursor, Printer, Scalar};
+use crate::{ApFloat, ApInt, Cursor, Printer, Scalar};
+use crate::AffineMap;
 
 // ---- 属性 ----
 
@@ -347,7 +348,7 @@ impl Printer<'_> {
         let memref = kind == ShapedKind::MemRef;
         for &a in extras {
             let data = ctx.attr_data(a);
-            if memref && (matches!(data, AttrData::Int { value: 0, ty: None | Some(Ty::I64) }) || Body::is_identity_map(ctx, a)) {
+            if memref && (matches!(data, AttrData::Int { value: 0, ty: None | Some(Ty::I64) }) || AffineMap::is_identity_attr(ctx, a)) {
                 continue;
             }
             out.push_str(", ");

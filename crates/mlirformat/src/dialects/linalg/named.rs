@@ -3,7 +3,8 @@
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, RegionId, StaticSingleAssignment, Sym, Ty, ValueId};
 
-use crate::{AffineExpr, AffineMap, Body, Cursor, ParseError, Printer, Shaped};
+use crate::{AffineExpr, AffineMap, Cursor, ParseError, Printer, Shaped};
+use crate::Const;
 
 /// 读到的命名 op 的各部分
 pub struct Named {
@@ -114,7 +115,7 @@ pub struct NamedParts<'s> {
 impl NamedParts<'_> {
     /// `[affine_map<..>, ..]` 属性里的 maps
     pub fn maps_of(ctx: &Context, a: Attr) -> Option<Vec<AffineMap>> {
-        Body::array(ctx, a)?.iter().map(|&x| AffineMap::of(x, ctx)).collect()
+        Const::array_of(ctx, a)?.iter().map(|&x| AffineMap::of(x, ctx)).collect()
     }
 }
 
@@ -147,7 +148,7 @@ pub fn memo_maps(ctx: &Context, maps: &[AffineMap], syms: &[AffineExpr]) -> Attr
 
 /// `dense<..>` 整数属性的第 `i` 个值（`dense<3>` 为每个都是 3）；没有属性时为 1（strides / dilations 的缺省值）
 pub fn dense_at(ctx: &Context, a: Option<Attr>, i: usize) -> i64 {
-    let Some(body) = a.and_then(|a| Body::builtin(ctx, a, "dense")) else { return 1 };
+    let Some(body) = a.and_then(|a| Const::builtin(ctx, a, "dense")) else { return 1 };
     let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
     let item = match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').nth(i).unwrap_or("1"),

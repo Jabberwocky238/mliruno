@@ -3,7 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData, Dim, Context, ShapedKind, TypeData};
 
 use crate::dialects::memref::AtomicRMWKind;
-use crate::{AffineExpr, Cases};
+use crate::{AffineExpr, Cases, Const};
 
 /// `affine.parallel (%i, ..) = (lb, ..) to (ub, ..) [step (s, ..)] [reduce ("addf", ..) -> (t, ..)] { .. } {attrs}`
 ///
@@ -39,12 +39,12 @@ fn groups_attr(ctx: &Context, groups: &[usize]) -> Attr {
         _ => format!("<[{}]>", groups.iter().map(|g| format!("{g}")).collect::<Vec<_>>().join(", ")),
     };
     let ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(Box::from([Dim::Static(groups.len() as i64)])), elem: Ty::I32, extras: Box::default() });
-    Body::builtin_attr(ctx, "dense", &body, Some(ty))
+    Const::builtin_attr(ctx, "dense", &body, Some(ty))
 }
 
 /// [`groups_attr`] 的逆：每组的表达式个数
 fn groups_of(ctx: &Context, a: Attr) -> Vec<usize> {
-    let (Some(body), Some(t)) = (Body::builtin(ctx, a, "dense"), ctx.attr_data(a).own_type()) else { return Vec::new() };
+    let (Some(body), Some(t)) = (Const::builtin(ctx, a, "dense"), ctx.attr_data(a).own_type()) else { return Vec::new() };
     let n = Shaped::of(t, ctx).and_then(|s| s.shape?.first()).map_or(0, |d| if let Dim::Static(k) = d { *k as usize } else { 0 });
     let inner = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
     if inner.is_empty() {
@@ -62,7 +62,7 @@ fn ints(ctx: &Context, xs: &[i64]) -> Attr {
 }
 
 fn ints_of(ctx: &Context, a: Attr) -> Vec<i64> {
-    Body::array(ctx, a).unwrap_or_default().iter().filter_map(|&x| ctx.attr_data(x).as_i64()).collect()
+    Const::array_of(ctx, a).unwrap_or_default().iter().filter_map(|&x| ctx.attr_data(x).as_i64()).collect()
 }
 
 /// 一边的界：各组的表达式，多于一个时写成 `kw(..)`（MLIR 的 `printMinMaxBound`）

@@ -1,4 +1,5 @@
 use super::*;
+use crate::Const;
 
 /// `gpu.warp_execute_on_lane_0(%laneid)[32] [args(%a, .. : t, ..)] [-> (t, ..)] { .. } {attrs}`
 ///
@@ -28,7 +29,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
         p.expect("[")?;
         let size: i64 = p.number()?;
         p.expect("]")?;
-        f.warp_size = Body::int_attr(ssa.ctx(), size, Ty::I64);
+        f.warp_size = Const::int_attr(ssa.ctx(), size, Ty::I64);
         if p.eat_kw("args") {
             p.expect("(")?;
             f.args = p.values(ssa)?;

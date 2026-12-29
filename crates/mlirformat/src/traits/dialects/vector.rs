@@ -8,7 +8,7 @@ use mlircontext::{Attr, AttrData, AttrTrait, Dim, Context, ShapedKind, Ty, TypeD
 
 use crate::Cases;
 use crate::dialects::vector::{CombiningKind, IteratorType, PrintPunctuation};
-use crate::{AffineExpr, AffineMap, Body, Const, Constraint, Printer};
+use crate::{AffineExpr, AffineMap, Const, Constraint, Printer};
 use crate::shaped::Shaped;
 use crate::traits::type_constraint;
 
@@ -653,10 +653,10 @@ impl Constraint<(Ty, Ty)> for TypeCast {
     fn check(ctx: &Context, (memref, result): (Ty, Ty)) -> Result<(), String> {
         let src = memref;
         let (Some(s), Some(r)) = (Shaped::memref(src, ctx), Shaped::memref(result, ctx)) else { return Ok(()) };
-        if s.layout(ctx).is_some_and(|l| !Body::is_identity_map(ctx, l)) {
+        if s.layout(ctx).is_some_and(|l| !AffineMap::is_identity_attr(ctx, l)) {
             return Err(String::from("expects operand to be a memref with identity layout"));
         }
-        if r.layout(ctx).is_some_and(|l| !Body::is_identity_map(ctx, l)) {
+        if r.layout(ctx).is_some_and(|l| !AffineMap::is_identity_attr(ctx, l)) {
             return Err(String::from("expects result to be a memref with identity layout"));
         }
         if s.memory_space(ctx) != r.memory_space(ctx) {

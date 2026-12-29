@@ -2,7 +2,7 @@ use super::*;
 
 use mlircontext::{Attr, AttrData, Context, TypeData};
 
-use crate::{Body, Const};
+use crate::{Const, Scalar};
 
 /// `memref.global ["private"] [constant] @name : memref<..> [= uninitialized | = dense<..>] {attrs}`
 ///
@@ -50,7 +50,7 @@ impl<'a> IRParse<'a> for GlobalOp {
                 let a = p.attr_bare()?;
                 match ctx.attr_data(a) {
                     AttrData::Builtin { ty: None, .. } => {
-                        let a = Body::retyped(ctx, a, Some(tensor_of(ctx, type_)));
+                        let a = Scalar::retyped(ctx, a, Some(tensor_of(ctx, type_)));
                         // 同 MLIR：dense 初值按元素值打印（splat、浮点 APFloat 写法）
                         Const::of(ctx, a).map_or(a, |c| c.into_attr(ctx))
                     }

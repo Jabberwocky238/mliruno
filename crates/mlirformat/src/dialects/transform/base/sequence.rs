@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::dialects::transform::syntax;
+use crate::Const;
 
 /// MLIR 的格式：`custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword regions`
 #[mlir::op(
@@ -57,7 +58,7 @@ impl<'a> IRParse<'a> for SequenceOp {
         let w = p.ident()?;
         let Some(m) = <FailurePropagationMode as crate::Cases>::from_word(w) else { return p.err(format!("invalid failure propagation mode `{w}`")) };
         p.expect(")")?;
-        f.attr("failure_propagation_mode", Body::int_attr(p.ctx(), crate::Cases::index(m), Ty::I32));
+        f.attr("failure_propagation_mode", Const::int_attr(p.ctx(), crate::Cases::index(m), Ty::I32));
         let a = p.opt_attributes()?;
         f.attrs(a);
         let r = p.region(ctx, ssa)?;

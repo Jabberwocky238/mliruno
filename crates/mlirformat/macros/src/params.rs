@@ -5,9 +5,9 @@
 //! - 关联常量 `SYNTAX`：参数与名字之后的文字互转，由 `#[mlir::dialect(.., types(..), attrs(..))]` 登记进 `Context`。
 //!
 //! `format` 与 op 的同一套写法（MLIR 的 `assemblyFormat`），可用字面量、`$x`、可选组 `(.. $x^ ..)?`，另有 `struct(params)`
-//! （各字段写成 `名字 = 值`，次序任意，`Option` 的可以不写）。没有参数的不写 `format`、也没有字段。写法不能用 `format` 表示的
-//! 写 `format = custom`，自己实现 `fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError>` 与
-//! `fn print(&self, ctx: &Context, out: &mut String)`。
+//! （各字段写成 `名字 = 值`，次序任意，`Option` 的可以不写）。写法不能用 `format` 表示的
+//! 不写它，自己实现 `fn parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError>` 与
+//! `fn print(&self, ctx: &Context, out: &mut String)`；没有字段的不用写。
 //!
 //! 字段：`Option<T>` 可以不写；`#[param(default)]` / `#[param(default = 1)]` 不写时取 `T` 的缺省值 / 这个值，等于它就不打印；`#[param(of = T)]` 是属性 `T` 的句柄（会递归的用它），写法同 `T`；`#[param(word)]` 是枚举本身而不是枚举属性，只写取值；`Vec<T>` 是逗号分隔的列表；`bool` 写
 //! `true` / `false`；字段是别的属性结构体时去掉前缀写（`tag = <id = 1>`）。属性结构体还要实现 `Default`，这样能直接作 op 的字段。
@@ -30,17 +30,11 @@ pub enum Kind {
     Attr,
 }
 
-enum Format {
-    /// 没有参数
-    None,
-    /// 手写的 `parse` / `print`
-    Custom,
-    Text(LitStr),
-}
 
 struct Args {
     name: LitStr,
-    format: Format,
+    /// 没写的：没有字段，或自己实现 `parse` / `print`
+    format: Option<LitStr>,
     bits: Option<LitStr>,
     groups: bool,
 }
@@ -48,7 +42,7 @@ struct Args {
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let name: LitStr = input.parse()?;
-        let (mut format, mut bits, mut groups) = (Format::None, None, true);
+        let (mut format, mut bits, mut groups) = (None, None, true);
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             input.parse::<Token![=]>()?;
@@ -63,15 +57,7 @@ impl Parse for Args {
             if key != "format" {
                 return Err(Error::new(key.span(), "只有 `format`、`bits`、`groups`"));
             }
-            format = if input.peek(LitStr) {
-                Format::Text(input.parse()?)
-            } else {
-                let w: Ident = input.parse()?;
-                if w != "custom" {
-                    return Err(Error::new(w.span(), "写成 `format = \"..\"` 或 `format = custom`"));
-                }
-                Format::Custom
-            };
+            format = Some(input.parse()?);
         }
         Ok(Self { name, format, bits, groups })
     }
@@ -83,17 +69,17 @@ pub fn expand(kind: Kind, args: TokenStream, item: TokenStream) -> syn::Result<T
     let full = name.value();
     let Some((ns, mnemonic)) = full.split_once('.') else { return Err(Error::new(name.span(), "名字写成 \"方言.名字\"")) };
     match syn::parse2(item)? {
-        Item::Struct(s) if bits.is_none() => of_struct(kind, &full, ns, mnemonic, &format, &s),
-        Item::Enum(e) if kind == Kind::Attr => of_enum(&full, ns, mnemonic, &name, &format, bits.map(|b| (b, groups)), &e),
+        Item::Struct(s) if bits.is_none() => of_struct(kind, &full, ns, mnemonic, format.as_ref(), &s),
+        Item::Enum(e) if kind == Kind::Attr => of_enum(&full, ns, mnemonic, &name, format.as_ref(), bits.map(|b| (b, groups)), &e),
         other => Err(Error::new_spanned(other, if kind == Kind::Attr { "#[mlir::attr] 放在结构体或枚举上" } else { "#[mlir::ty] 放在结构体上" })),
     }
 }
 
-fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: &Format, bits: Option<(LitStr, bool)>, e: &ItemEnum) -> syn::Result<TokenStream> {
+fn of_enum(full: &str, ns: &str, mnemonic: &str, at: &LitStr, format: Option<&LitStr>, bits: Option<(LitStr, bool)>, e: &ItemEnum) -> syn::Result<TokenStream> {
     let root = &crate::root::root();
     let ident = &e.ident;
     let bad = || Error::new(at.span(), "枚举的 format 只能是 \"$value\" 或 \"`<` $value `>`\"");
-    let Format::Text(f) = format else { return Err(bad()) };
+    let Some(f) = format else { return Err(bad()) };
     let value = || Elem::Var("value".into());
     let elems = parse(&f.value()).map_err(|m| Error::new(f.span(), m))?;
     let angle = if elems == [value()] {
@@ -223,7 +209,7 @@ struct Param {
     word: bool,
 }
 
-fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: &Format, s: &ItemStruct) -> syn::Result<TokenStream> {
+fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: Option<&LitStr>, s: &ItemStruct) -> syn::Result<TokenStream> {
     let root = &crate::root::root();
     if !s.generics.params.is_empty() {
         return Err(Error::new_spanned(&s.generics, "不带泛型参数"));
@@ -286,10 +272,9 @@ fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: &Format, 
         }).collect();
     let make = if matches!(s.fields, Fields::Unit) { quote!(Self) } else { quote!(Self { #(#ids: #loads),* }) };
     let (read, write) = match format {
-        Format::Custom => (quote!(Self::parse(p)), quote!(self.print(ctx, out);)),
-        Format::None if ps.is_empty() => (quote!({ let _ = p; ::core::result::Result::Ok(Self) }), quote!(let _ = (ctx, out);)),
-        Format::None => return Err(Error::new_spanned(ident, "有字段就要写 `format`")),
-        Format::Text(f) => text(root, f, &ps)?,
+        None if ps.is_empty() => (quote!({ let _ = p; ::core::result::Result::Ok(Self) }), quote!(let _ = (ctx, out);)),
+        None => (quote!(Self::parse(p)), quote!(self.print(ctx, out);)),
+        Some(f) => text(root, f, &ps)?,
     };
     let (trait_, data, from, to) = match kind {
         Kind::Type => (quote!(TypeTrait), quote!(TypeData), quote!(from_type), quote!(to_type)),
@@ -359,7 +344,7 @@ fn of_struct(kind: Kind, full: &str, ns: &str, mnemonic: &str, format: &Format, 
             }
 
             /// 读名字之后的文字
-            fn read_text(p: &mut #root::Cursor<'_, '_>) -> ::core::result::Result<Self, #root::ParseError> {
+            pub(crate) fn read_text(p: &mut #root::Cursor<'_, '_>) -> ::core::result::Result<Self, #root::ParseError> {
                 #read
             }
 

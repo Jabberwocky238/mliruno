@@ -12,9 +12,10 @@ use crate::Cases;
 use crate::dialects::amdgpu::{CacheScope, DPPPerm, LoadTemporalHint};
 use crate::dialects::rocdl::MFMAPermB;
 use crate::dialects::gpu::AddressSpace;
-use crate::{Body, Const, Constraint, Cursor, Printer};
+use crate::{Const, Constraint, Cursor, Printer};
 use crate::shaped::Shaped;
 use crate::dialects::amdgpu::{DsBarrierStateType, TDMBaseType, TDMDescriptorType, TDMGatherBaseType};
+use crate::AffineMap;
 
 /// 整数属性的值
 fn int(ctx: &Context, a: Attr) -> Option<i64> {
@@ -125,7 +126,7 @@ impl Constraint<(Ty, &bool, Ty)> for FatRawBufferCast {
         let src = source;
         let Some(m) = Shaped::memref(src, ctx) else { return Ok(()) };
         let Some(dims) = m.dims() else { return Ok(()) };
-        let layout = m.layout(ctx).filter(|&l| !Body::is_identity_map(ctx, l));
+        let layout = m.layout(ctx).filter(|&l| !AffineMap::is_identity_attr(ctx, l));
         let layout_text = match layout {
             None => None,
             Some(l) if !*reset => Some(Printer::attr_text(ctx, l)),

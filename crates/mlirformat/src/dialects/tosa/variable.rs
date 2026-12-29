@@ -2,7 +2,7 @@ use super::*;
 
 use mlircontext::{Attr, AttrData, Dim, Context, TypeData};
 
-use crate::{Body, Shaped};
+use crate::{Shaped, Const};
 
 /// `tosa.variable @name {attrs} : tensor<2x?x8xi32>`，或带初值 `tosa.variable @name = dense<-1> : tensor<..>`
 ///
@@ -43,7 +43,7 @@ fn split(p: &Cursor<'_, '_>, ctx: &Context, t: Ty) -> Result<(Attr, Attr), Parse
 
 /// (`var_shape`, `type`) → 张量类型；不合法时为 `None`
 fn join(ctx: &Context, shape: Attr, elem: Attr) -> Option<Ty> {
-    let body = Body::builtin(ctx, shape, "dense")?;
+    let body = Const::builtin(ctx, shape, "dense")?;
     let AttrData::Type(elem) = *ctx.attr_data(elem) else { return None };
     let n = Shaped::dims_of(ctx.attr_data(shape).own_type()?, ctx)?.first().copied()?;
     let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim().trim_start_matches('[').trim_end_matches(']');
@@ -65,7 +65,7 @@ fn written_type(ctx: &Context, a: Attr) -> Option<Ty> {
 
 impl<'a> IRParse<'a> for VariableOp {
     fn ir_parse(_: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = VariableOp { sym_name: Body::str_attr(ssa.ctx(), &p.symbol_name()?), ..Default::default() };
+        let mut op = VariableOp { sym_name: Const::str_attr(ssa.ctx(), &p.symbol_name()?), ..Default::default() };
         op.attrs = p.opt_dict()?;
         let ty = if p.eat("=") {
             let a = p.attr()?;
@@ -86,7 +86,7 @@ impl<'a> IRParse<'a> for VariableOp {
 impl IRPrint for VariableOp {
     fn ir_print(&self, _: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
         let ctx = ssa.ctx();
-        let name = Body::str(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), Printer::symbol_text);
+        let name = Const::str_of(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), Printer::symbol_text);
         let mut out = format!(" {name}{}", p.attr_dict(ctx, &self.attrs, &[]));
         if self.initial_value.and_then(|a| written_type(ctx, a)).is_none() {
             match self.variable_type(ctx) {
@@ -105,7 +105,7 @@ impl IRPrint for VariableOp {
 impl crate::Symbol for VariableOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        Body::str(ctx, self.sym_name).unwrap_or("")
+        Const::str_of(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]

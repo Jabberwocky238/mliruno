@@ -4,7 +4,7 @@ use mlircontext::{Attr, AttrData, Context, TypeTrait};
 
 use super::common::parse_func_keywords;
 use crate::ir::Args;
-use crate::{Body, Cases};
+use crate::{Cases, Const};
 
 /// `llvm.func linkage? visibility? unnamed_addr? cconv? @name(args, ...?) -> res? vscale_range(a, b)? comdat(@c)? attributes {..}? body?`。
 /// 手写，照 MLIR `LLVMFuncOp::parse` / `print`：函数类型存成 `!llvm.func<ret (args)>`，没有结果时为 `void`。
@@ -113,7 +113,7 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
             p.expect(",")?;
             let hi: i64 = p.number()?;
             p.expect(")")?;
-            Some(VScaleRange { minRange: Body::int_attr(p.ctx(), lo, Ty::I32), maxRange: Body::int_attr(p.ctx(), hi, Ty::I32) })
+            Some(VScaleRange { minRange: Const::int_attr(p.ctx(), lo, Ty::I32), maxRange: Const::int_attr(p.ctx(), hi, Ty::I32) })
         } else {
             None
         };
@@ -129,7 +129,7 @@ impl<'a> IRParse<'a> for LLVMFuncOp {
         p.ws();
         let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
         let mut op = LLVMFuncOp {
-            sym_name: Body::str_attr(ctx, &name),
+            sym_name: Const::str_attr(ctx, &name),
             function_type,
             linkage: Some(k.linkage),
             c_conv: Some(k.cconv),
@@ -166,7 +166,7 @@ impl IRPrint for LLVMFuncOp {
             out.push_str(w.word());
             out.push(' ');
         }
-        let name = Body::str(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), String::from);
+        let name = Const::str_of(ctx, self.sym_name).map_or_else(|| Printer::attr_text(ctx, self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
         let ty = match ctx.attr_data(self.function_type) {
             AttrData::Type(t) => super::LlvmFunc::of(*t, ctx),
@@ -200,12 +200,12 @@ impl IRPrint for LLVMFuncOp {
 impl crate::Symbol for LLVMFuncOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        Body::str(ctx, self.sym_name).unwrap_or("")
+        Const::str_of(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]
     fn visibility(&self, ctx: &mlircontext::Context) -> crate::SymbolVisibility {
-        crate::SymbolVisibility::from_word(self.sym_visibility.and_then(|a| Body::str(ctx, a)))
+        crate::SymbolVisibility::from_word(self.sym_visibility.and_then(|a| Const::str_of(ctx, a)))
     }
 
     #[inline]
@@ -214,7 +214,7 @@ impl crate::Symbol for LLVMFuncOp {
     }
 
     fn name_at(ssa: &mlircontext::StaticSingleAssignment<'_>, op: mlircontext::OpId) -> Option<String> {
-        Self::sym_name_of(ssa, op).map(|a| String::from(Body::str(ssa.ctx(), a).unwrap_or("")))
+        Self::sym_name_of(ssa, op).map(|a| String::from(Const::str_of(ssa.ctx(), a).unwrap_or("")))
     }
 
     fn linkage_at(ssa: &mlircontext::StaticSingleAssignment<'_>, op: mlircontext::OpId) -> Option<crate::Linkage> {

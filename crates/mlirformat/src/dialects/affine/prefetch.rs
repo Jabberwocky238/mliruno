@@ -1,6 +1,7 @@
 use super::*;
 
 use mlircontext::{Attr, AttrData};
+use crate::Const;
 
 /// `affine.prefetch %m[%i + 1], read|write, locality<3>, data|instr {attrs} : memref<..>`
 #[mlir::op(
@@ -49,7 +50,7 @@ impl<'a> IRParse<'a> for PrefetchOp {
         p.typed(ssa, memref, memref_ty);
         let ctx = ssa.ctx();
         let flag = |b| ctx.attr(AttrData::Bool(b));
-        Ok(PrefetchOp { memref, indices, is_write: flag(is_write), locality_hint: Body::int_attr(ctx, hint, Ty::I32), is_data_cache: flag(is_data_cache), map, attrs })
+        Ok(PrefetchOp { memref, indices, is_write: flag(is_write), locality_hint: Const::int_attr(ctx, hint, Ty::I32), is_data_cache: flag(is_data_cache), map, attrs })
     }
 }
 

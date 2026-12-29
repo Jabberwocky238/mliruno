@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use functable::{Executor, MultiThreadExecutor};
 use mlircontext::{At, Attr, AttrData, AttrTrait, BlockId, Context, ControlFlowGraph, Fork, Def, Dim, FloatKind, IdMap, Op, OpId, Operation, Part, RegionId, Resource, ShapedKind, Signedness, Slot, StaticSingleAssignment, Sym, Syntax, Traits, Ty, TypeData, ValueId, TypeTrait};
 use smallvec::SmallVec;
-use crate::{AffineMap, AffineSet, ApFloat, Body, Const, Dialects, Location, ParseError, Printer, Scalar, StridedLayout, Shaped};
+use crate::{AffineMap, AffineSet, ApFloat, Const, Dialects, Location, ParseError, Printer, Scalar, StridedLayout, Shaped};
 
 type R<T> = Result<T, ParseError>;
 
@@ -618,6 +618,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
     }
 
+    /// 没登记写法的方言类型、属性：名字之后的原文存成一个字符串参数，没有就没有参数
+    fn raw(&self, body: Option<&str>) -> Box<[Attr]> {
+        body.map(|b| Const::str_attr(&self.ctx, b)).into_iter().collect()
+    }
+
     /// `text` 开头的括号在末尾才合上（`<a> x <b>` 不算）
     pub(crate) fn closes_at_end(ctx: &Context, text: &str) -> bool {
         let d = Dialects::new();
@@ -654,7 +659,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if let Some((name, params)) = self.registered(start, name, body.as_deref().unwrap_or(""), Context::type_syntax)? {
                     return Ok(self.ctx.ty(TypeData::Extended { name, params }));
                 }
-                Ok(Body::ty(&self.ctx, name, body.as_deref().unwrap_or("")))
+                Ok(self.ctx.ty(TypeData::Extended { name: self.ctx.sym(name), params: self.raw(body.as_deref()) }))
             }
             _ => self.keyword_ty(),
         }
@@ -783,7 +788,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let a = self.attr_bare()?;
         if matches!(self.ctx.attr_data(a), AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. }) {
             let t = if bare { None } else { self.opt_ty()? };
-            return Ok(Body::retyped(&self.ctx, a, Some(t.unwrap_or(ty))));
+            return Ok(Scalar::retyped(&self.ctx, a, Some(t.unwrap_or(ty))));
         }
         self.pos = at;
         if bare { self.attr_bare() } else { self.attr() }
@@ -820,10 +825,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 }
                 let a = match self.registered(start, name, body.as_deref().unwrap_or(""), Context::attr_syntax)? {
                     Some((name, params)) => self.ctx.attr(AttrData::Extended { name, params, ty: None }),
-                    None => Body::attr(&self.ctx, name, body.as_deref().unwrap_or("")),
+                    None => self.ctx.attr(AttrData::Extended { name: self.ctx.sym(name), params: self.raw(body.as_deref()), ty: None }),
                 };
                 let ty = if bare { None } else { self.opt_ty()? };
-                return Ok(if ty.is_some() { Body::retyped(&self.ctx, a, ty) } else { a });
+                return Ok(if ty.is_some() { Scalar::retyped(&self.ctx, a, ty) } else { a });
             }
             b'-' | b'+' | b'0'..=b'9' => return self.number_attr(bare),
             b'!' | b'(' => return self.type_attr(),
@@ -870,11 +875,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 let ty = if typed && !bare { self.opt_ty()? } else { None };
                 let ctx = &self.ctx;
                 let body = match (name, ty) {
-                    ("dense_resource", _) => Body::dense_resource(&body).map_or(body, Cow::Owned),
-                    ("sparse", Some(t)) => Body::sparse_values(ctx, &body, t).map_or(body, Cow::Owned),
+                    ("dense_resource", _) => Const::dense_resource(&body).map_or(body, Cow::Owned),
+                    ("sparse", Some(t)) => Const::sparse_values(ctx, &body, t).map_or(body, Cow::Owned),
                     _ => body,
                 };
-                let a = Body::builtin_attr(ctx, name, &body, ty);
+                let a = Const::builtin_attr(ctx, name, &body, ty);
                 let normal = match name {
                     // 同 MLIR：dense 读入后按元素值打印（相同元素合成 splat、浮点 APFloat 写法、多于 100 个元素用十六进制）
                     "dense" if ty.is_some() => Const::of(ctx, a).map(|c| c.into_attr(ctx)),
@@ -932,7 +937,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         match Scalar::parse(&self.ctx, lit, ty) {
             Some(v) => Ok(v.into_attr(&self.ctx, ty)),
             None => match Cursor::bare_number(lit, float) {
-                Some(a) => Ok(Body::retyped(&self.ctx, self.ctx.attr(a), Some(ty))),
+                Some(a) => Ok(Scalar::retyped(&self.ctx, self.ctx.attr(a), Some(ty))),
                 None => self.err(format!("bad number `{lit}`")),
             },
         }
@@ -965,7 +970,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             let name = if p.peek() == Some(b'"') {
                 let quoted = p.skip_string()?;
                 let inner = &quoted[1..quoted.len() - 1];
-                if Body::is_bare_id(inner) { inner } else { quoted }
+                if Cursor::is_bare_id(inner) { inner } else { quoted }
             } else {
                 p.ident()?
             };
@@ -1698,6 +1703,52 @@ impl Cursor<'_, '_> {
             None => digits.parse::<i128>().ok()?,
         };
         Some(AttrData::int(if neg { -v } else { v }, None))
+    }
+}
+
+/// 文字的扫描
+impl Cursor<'_, '_> {
+    /// `s` 开头的字符串字面量（含引号）的长度
+    pub(crate) fn string_len(s: &str) -> Option<usize> {
+        let b = s.as_bytes();
+        if b.first() != Some(&b'"') {
+            return None;
+        }
+        let mut i = 1;
+        while i < b.len() {
+            match b[i] {
+                b'\\' => i += 2,
+                b'"' => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        None
+    }
+
+    /// `s` 中第一个不在括号、引号里的 `sep` 的位置
+    pub(crate) fn top_level(s: &str, sep: &str) -> Option<usize> {
+        let b = s.as_bytes();
+        let (mut depth, mut i) = (0i32, 0);
+        while i < b.len() {
+            match b[i] {
+                b'"' => {
+                    i += Cursor::string_len(&s[i..]).unwrap_or(b.len() - i);
+                    continue;
+                }
+                b'(' | b'[' | b'{' | b'<' => depth += 1,
+                b')' | b']' | b'}' | b'>' => depth -= 1,
+                _ if depth == 0 && b[i..].starts_with(sep.as_bytes()) => return Some(i),
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// MLIR 的 bare-id：`[A-Za-z_][A-Za-z0-9_$.]*`
+    pub(crate) fn is_bare_id(s: &str) -> bool {
+        let mut b = s.bytes();
+        b.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.'))
     }
 }
 

@@ -3,7 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData};
 
 use super::common::{parse_common, print_common};
-use crate::Body;
+use crate::Const;
 
 /// `llvm.mlir.alias linkage visibility? thread_local? unnamed_addr? @name attr-dict : type { 初值 }`。
 /// 手写，照 MLIR `AliasOp::parse` / `print`。
@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for AliasOp {
         let initializer = p.region(ctx, ssa)?;
         let mut op = AliasOp {
             alias_type: ssa.ctx().attr(AttrData::Type(ty)),
-            sym_name: Body::str_attr(ssa.ctx(), &name),
+            sym_name: Const::str_attr(ssa.ctx(), &name),
             linkage: c.linkage,
             thread_local_: c.thread_local,
             unnamed_addr: Some(c.unnamed_addr),
@@ -54,7 +54,7 @@ impl IRPrint for AliasOp {
         let common = print_common(self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
         let mut out = String::from(" ");
         out.push_str(&common);
-        let name = Body::str(ssa.ctx(), self.sym_name).map_or_else(|| Printer::attr_text(ssa.ctx(), self.sym_name), String::from);
+        let name = Const::str_of(ssa.ctx(), self.sym_name).map_or_else(|| Printer::attr_text(ssa.ctx(), self.sym_name), String::from);
         out.push_str(&Printer::symbol_text(&name));
         out.push_str(&p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
         let ty = Printer::attr_text(ssa.ctx(), self.alias_type);
@@ -68,7 +68,7 @@ impl IRPrint for AliasOp {
 impl crate::Symbol for AliasOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        Body::str(ctx, self.sym_name).unwrap_or("")
+        Const::str_of(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]

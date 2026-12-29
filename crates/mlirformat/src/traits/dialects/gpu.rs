@@ -7,7 +7,7 @@ use alloc::string::String;
 use mlircontext::{Attr, AttrData, AttrTrait, Context, Ty, TypeData, TypeTrait};
 
 use crate::dialects::gpu::{AsyncToken, BarrierScope, MmaMatrix, NamedBarrier, Object, SparseDnTensorHandle, SparseSpGEMMOpHandle, SparseSpMatHandle};
-use crate::{AffineMap, Body, Constraint};
+use crate::{AffineMap, Constraint};
 use crate::shaped::Shaped;
 use crate::traits::type_constraint;
 
@@ -57,7 +57,7 @@ pub struct GpuAllocSymbols;
 impl Constraint<(&[Ty], Ty)> for GpuAllocSymbols {
     fn check(ctx: &Context, (symbols, ty): (&[Ty], Ty)) -> Result<(), crate::VerifyMsg> {
         let Some(m) = Shaped::memref(ty, ctx) else { return Ok(()) };
-        let want = m.layout(ctx).filter(|&l| !Body::is_identity_map(ctx, l)).and_then(|l| AffineMap::of(l, ctx)).map_or(0, |map| map.syms as usize);
+        let want = m.layout(ctx).filter(|&l| !AffineMap::is_identity_attr(ctx, l)).and_then(|l| AffineMap::of(l, ctx)).map_or(0, |map| map.syms as usize);
         if symbols.len() != want {
             return Err(String::from("symbol operand count does not equal memref symbol count").into());
         }

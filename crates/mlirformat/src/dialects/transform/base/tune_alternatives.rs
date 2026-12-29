@@ -3,6 +3,7 @@ use super::*;
 use mlircontext::Attr;
 
 use crate::dialects::transform::syntax;
+use crate::Const;
 
 /// `transform.tune.alternatives<"name"> [selected_region = (N | %param)] [attributes {..}] [: param 类型] [-> 结果类型] { .. }, { .. }`
 ///
@@ -34,7 +35,7 @@ impl<'a> IRParse<'a> for TuneAlternativesOp {
                 param = Some(p.value(ssa)?);
             } else {
                 let n = syntax::signed(p)?;
-                f.attr("selected_region_attr", Body::int_attr(p.ctx(), n, Ty::INDEX));
+                f.attr("selected_region_attr", Const::int_attr(p.ctx(), n, Ty::INDEX));
             }
         }
         let a = p.opt_attributes()?;

@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, Context, Ty, ValueId};
 
-use crate::{Body, mlir};
+use crate::mlir;
+use crate::Const;
 
 /// 整段编好的内联汇编
 #[mlir::op(
@@ -49,12 +50,12 @@ impl AsmBlob {
         for x in b {
             s.push_str(&format!("{x:02x}"));
         }
-        Body::str_attr(ctx, &s)
+        Const::str_attr(ctx, &s)
     }
 
     /// `code` 里的字节
     fn bytes(&self, ctx: &Context) -> Result<Vec<u8>, crate::PrintError> {
-        let Some(code) = Body::str(ctx, self.code) else { return Err(crate::PrintError::new("aarch64.asm_blob：code 不是字符串")) };
+        let Some(code) = Const::str_of(ctx, self.code) else { return Err(crate::PrintError::new("aarch64.asm_blob：code 不是字符串")) };
         let s = code.trim();
         if s.len() % 8 != 0 {
             return Err(crate::PrintError::new("aarch64.asm_blob：字节数不是 4 的倍数"));

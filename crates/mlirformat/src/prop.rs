@@ -12,7 +12,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, AttrTrait, Context, OpId, Operation, Part, Slot, SlotArity, StaticSingleAssignment, Sym, Ty, ValueId};
 
-use crate::{AffineMap, ApInt, Body, Cursor, ParseError, Printer};
+use crate::{AffineMap, ApInt, Cursor, ParseError, Printer};
+use crate::Const;
 
 impl OpField {
     /// 缺省值对应的属性
@@ -111,7 +112,7 @@ impl PropValue for Attr {
         if spec.symbol {
             p.ws();
             let name = p.symbol_name()?;
-            return Ok(Body::str_attr(p.ctx(), &name));
+            return Ok(Const::str_attr(p.ctx(), &name));
         }
         // 带整数类型的属性（`#[attr(int = "i32")]`）：custom 形式只写数字
         match spec.int_type(p.ctx()) {
@@ -205,11 +206,11 @@ impl<T: PropValue> PropValue for Option<T> {
 /// 字符串属性：存内容（转义已展开），custom 形式写 `"text"`
 impl PropValue for String {
     fn from_attr(ctx: &Context, a: Option<Attr>, _: &Slot) -> Result<Self, ()> {
-        a.and_then(|a| Body::str(ctx, a)).map(String::from).ok_or(())
+        a.and_then(|a| Const::str_of(ctx, a)).map(String::from).ok_or(())
     }
 
     fn to_attr(&self, ctx: &Context, _: &Slot) -> Option<Attr> {
-        Some(Body::str_attr(ctx, self))
+        Some(Const::str_attr(ctx, self))
     }
 
     fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
@@ -396,7 +397,7 @@ impl OpField {
 impl Printer<'_> {
     /// 关键字的写法：不是合法标识符（`vector-transfer`）时加引号（MLIR 的 `printKeywordOrString`）
     fn word_text(w: &str) -> String {
-        if Body::is_bare_id(w) { String::from(w) } else { format!("\"{w}\"") }
+        if Cursor::is_bare_id(w) { String::from(w) } else { format!("\"{w}\"") }
     }
 }
 
@@ -750,7 +751,7 @@ impl Printer<'_> {
 
     /// 符号名在文本里的写法：合法标识符写 `@name`，否则写 `@"name"`（MLIR 的 `isBareIdentifier`）；`name` 是转义已展开的内容
     pub fn symbol_text(name: &str) -> String {
-        if Body::is_bare_id(name) { format!("@{name}") } else { format!("@{}", Self::quoted(name)) }
+        if Cursor::is_bare_id(name) { format!("@{name}") } else { format!("@{}", Self::quoted(name)) }
     }
 
     /// `index_list` 的打印（括号为 `open` / `close`）：静态数组的 `i64::MIN` 处依次写动态值

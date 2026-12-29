@@ -7,7 +7,8 @@ use mlircontext::{Attr, BlockId, Context, RegionId, ShapedKind, StaticSingleAssi
 
 use super::ElementwiseKind;
 use crate::dialects::{arith, complex, math};
-use crate::{Body, Cursor, Scalar, Shaped};
+use crate::{Cursor, Scalar, Shaped};
+use crate::Const;
 
 /// 一个值和它的类型
 pub type Typed = (ValueId, Ty);
@@ -208,7 +209,7 @@ impl RegionBuilder {
 
     /// `linalg.index dim`（MLIR opdsl 的 `index(D.x)`）
     pub fn index<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut StaticSingleAssignment<'_>, dim: i64) -> Typed {
-        let dim = Body::int_attr(ssa.ctx(), dim, Ty::I64);
+        let dim = Const::int_attr(ssa.ctx(), dim, Ty::I64);
         let v = p.emit(ssa, self.block, &super::IndexOp { dim, result: Ty::INDEX, ..Default::default() });
         (v.unwrap_or_else(|| self.args[0].0), Ty::INDEX)
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::Const;
 
 /// `gpu.launch [async [..]] [clusters(..) in (..)] blocks(%bx, %by, %bz) in (%sx = %a, ..) threads(..) in (..)
 ///   [dynamic_shared_memory_size %s] [module(..)] [function(..)] [cooperative] [workgroup(..)] [private(..)] { .. } {attrs}`
@@ -160,7 +161,7 @@ impl<'a> IRParse<'a> for LaunchOp {
         let mut args: Vec<EntryArg> = names.into_iter().map(|n| (n, Ty::INDEX, None)).collect();
         let workgroup = parse_attributions(p, "workgroup")?;
         let private = parse_attributions(p, "private")?;
-        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Body::int_attr(ssa.ctx(), workgroup.len() as i64, Ty::I64));
+        f.workgroup_attributions = (!workgroup.is_empty()).then(|| Const::int_attr(ssa.ctx(), workgroup.len() as i64, Ty::I64));
         args.extend(workgroup);
         args.extend(private);
         f.body = p.region_with_entry(ctx, ssa, args)?;

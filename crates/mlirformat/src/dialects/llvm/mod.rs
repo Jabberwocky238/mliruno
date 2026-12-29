@@ -11,8 +11,10 @@ use crate::ir::Args;
 use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
-use crate::Linkage;
 pub use attrs::{AccessGroup, AliasScope, AliasScopeDomain, BlockAddressAttr, BlockTagAttr, CConv, ConstantRange, DIExpression, DIFile, DIFlags, DILabel, DILocalVariable, DenormalFPEnv, DenormalModeKind, Dereferenceable, FastmathFlags, FramePointerKind, FunctionEntryCount, IntegerOverflowFlags, LoopAnnotation, LoopDistribute, LoopInterleave, LoopLICM, LoopPeeled, LoopPipeline, LoopUnroll, LoopUnrollAndJam, LoopUnswitch, LoopVectorize, MemoryEffects, ModFlagBehavior, ModRefInfo, ModuleFlag, ProfileCountType, TailCallKind, TargetFeatures, UWTableKind, VScaleRange, VecTypeHint, ZeroAttr};
+mod types;
+pub use types::{LlvmArray, LlvmByte, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPpcFp128, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, LlvmX86Amx};
+use crate::Linkage;
 
 #[mlir::dialect(
     "llvm",
@@ -415,8 +417,6 @@ impl LlvmDialect {
 }
 
 mod common;
-mod llvm_type;
-pub use llvm_type::{LlvmArray, LlvmByte, LlvmFunc, LlvmLabel, LlvmMetadata, LlvmPpcFp128, LlvmPtr, LlvmStruct, LlvmTarget, LlvmVoid, LlvmX86Amx};
 #[cfg(test)]
 mod test_verify;
 use crate::traits::{AtomicLoad, AtomicStore, Bitcast, Constant, ExtOp, ExtractValue, Gep, GlobalCtors, GlobalDtors, IFuncLinkage, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, LlvmFence, MaskedGather, MaskedScatter, OperandBundles, Sincos, Token, Zero};

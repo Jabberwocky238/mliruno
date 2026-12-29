@@ -3,7 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData, Context, TypeTrait};
 
 use super::common::{parse_common, print_common, str_len, take, with_props};
-use crate::Body;
+use crate::{Scalar, Const};
 
 /// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?) (comdat(@c))? attr-dict (: type region?)?`
 ///
@@ -49,8 +49,8 @@ impl<'a> IRParse<'a> for GlobalOp {
             // 不带类型的数：MLIR 的 parseAttribute 给它缺省类型（f64、i64）
             let v = p.attr()?;
             let v = match ctx.attr_data(v) {
-                AttrData::Float { ty: None, .. } => Body::retyped(ctx, v, Some(Ty::F64)),
-                AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. } => Body::retyped(ctx, v, Some(Ty::I64)),
+                AttrData::Float { ty: None, .. } => Scalar::retyped(ctx, v, Some(Ty::F64)),
+                AttrData::Int { ty: None, .. } | AttrData::WideInt { ty: None, .. } => Scalar::retyped(ctx, v, Some(Ty::I64)),
                 _ => v,
             };
             p.expect(")")?;
@@ -70,7 +70,7 @@ impl<'a> IRParse<'a> for GlobalOp {
             p.ws();
             let r = if p.peek() == Some(b'{') { p.region(ctx, ssa)? } else { p.empty_region(ssa) };
             (t, r)
-        } else if let Some(text) = value.and_then(|v| Body::str(ssa.ctx(), v)) {
+        } else if let Some(text) = value.and_then(|v| Const::str_of(ssa.ctx(), v)) {
             (super::LlvmArray { len: str_len(text) as u64, elem: Ty::I8 }.ty(ssa.ctx()), p.empty_region(ssa))
         } else {
             return p.err("type can only be omitted for string globals");
@@ -85,7 +85,7 @@ impl<'a> IRParse<'a> for GlobalOp {
             externally_initialized: take_flag(ctx, &mut attrs, "externally_initialized"),
             value,
             alignment: take(ctx, &mut attrs, "alignment"),
-            addr_space: Some(take(ctx, &mut attrs, "addr_space").unwrap_or_else(|| Body::int_attr(ctx, 0, Ty::I32))),
+            addr_space: Some(take(ctx, &mut attrs, "addr_space").unwrap_or_else(|| Const::int_attr(ctx, 0, Ty::I32))),
             unnamed_addr: Some(c.unnamed_addr),
             section: take(ctx, &mut attrs, "section"),
             comdat,
@@ -111,7 +111,7 @@ fn take_flag(ctx: &Context, attrs: &mut Vec<(Sym, Attr)>, name: &str) -> bool {
 
 impl IRPrint for GlobalOp {
     fn ir_print(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, p: &Printer<'_>) -> String {
-        let string = self.value.is_some_and(|v| Body::str(ssa.ctx(), v).is_some());
+        let string = self.value.is_some_and(|v| Const::str_of(ssa.ctx(), v).is_some());
         let common = print_common(self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
         let mut out = String::from(" ");
         out.push_str(&common);

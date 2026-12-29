@@ -97,7 +97,7 @@ impl<'a> IRParse<'a> for GEPOp {
             dynamic_indices,
             raw_constant_indices: position_attr(ssa.ctx(), &raw, 32),
             elem_type: ssa.ctx().attr(AttrData::Type(elem)),
-            no_wrap_flags: Some(crate::Body::int_attr(ssa.ctx(), bits, Ty::I32)),
+            no_wrap_flags: Some(crate::Const::int_attr(ssa.ctx(), bits, Ty::I32)),
             res,
             ..Default::default()
         };

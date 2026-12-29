@@ -2,7 +2,7 @@ use super::*;
 
 use mlircontext::{Attr, AttrData};
 
-use crate::{Body, Cases};
+use crate::{Cases, Const};
 
 /// `llvm.mlir.ifunc linkage visibility? unnamed_addr? @name : ifunc-type, resolver-type @resolver attr-dict`。
 /// 手写：上游格式里有 `custom<LLVMLinkage>`。
@@ -50,7 +50,7 @@ impl<'a> IRParse<'a> for IFuncOp {
                 return p.err(alloc::format!("unexpected `{w}`"));
             }
         }
-        let sym_name = Body::str_attr(ssa.ctx(), &p.symbol_name()?);
+        let sym_name = Const::str_attr(ssa.ctx(), &p.symbol_name()?);
         p.expect(":")?;
         let i_func_type = ssa.ctx().attr(AttrData::Type(p.ty()?));
         p.expect(",")?;
@@ -86,7 +86,7 @@ impl IRPrint for IFuncOp {
             }
         }
         let text = |a: Attr| Printer::attr_text(ssa.ctx(), a);
-        let name = Body::str(ssa.ctx(), self.sym_name).map_or_else(|| text(self.sym_name), Printer::symbol_text);
+        let name = Const::str_of(ssa.ctx(), self.sym_name).map_or_else(|| text(self.sym_name), Printer::symbol_text);
         out.push_str(&alloc::format!("{name} : {}, {} {}", text(self.i_func_type), text(self.resolver_type), text(self.resolver)));
         out.push_str(&p.attr_dict(ssa.ctx(), &self.__attrs_with_props(ssa.ctx(), &["sym_name", "i_func_type", "resolver", "resolver_type", "linkage", "unnamed_addr", "visibility_"]), &[]));
         out
@@ -97,7 +97,7 @@ impl IRPrint for IFuncOp {
 impl crate::Symbol for IFuncOp {
     #[inline]
     fn name<'s>(&'s self, ctx: &'s mlircontext::Context) -> &'s str {
-        Body::str(ctx, self.sym_name).unwrap_or("")
+        Const::str_of(ctx, self.sym_name).unwrap_or("")
     }
 
     #[inline]

@@ -3,7 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData, Context, TypeData};
 
 use super::common::{position_attr, position_of, take, with_props};
-use crate::Body;
+use crate::Const;
 
 /// `llvm.switch %v : t, ^default(..) [ c: ^bb(..), .. ] attr-dict`（各分支一行）。
 /// 手写：上游格式里有 `custom<SwitchOpCases>`。分支值存成 `dense<[..]> : vector<Nxt>`，打印成有符号数。
@@ -80,7 +80,7 @@ fn case_values_attr(ctx: &Context, values: &[i128], ty: Ty) -> Attr {
     };
     let stored: Vec<String> = values.iter().map(|&v| signed(v, w).to_string()).collect();
     let body = if stored.iter().all(|v| *v == stored[0]) { alloc::format!("<{}>", stored[0]) } else { alloc::format!("<[{}]>", stored.join(", ")) };
-    Body::builtin_attr(ctx, "dense", &body, Some(ctx.vector(&[values.len() as i64], ty)))
+    Const::builtin_attr(ctx, "dense", &body, Some(ctx.vector(&[values.len() as i64], ty)))
 }
 
 /// `v` 截断到 `w` 位后的有符号值

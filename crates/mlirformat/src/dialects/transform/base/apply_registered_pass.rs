@@ -3,6 +3,7 @@ use super::*;
 use mlircontext::{Attr, AttrData, Context, AttrTrait};
 
 use crate::dialects::transform::syntax;
+use crate::Const;
 
 /// MLIR 的格式：`$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
@@ -81,7 +82,7 @@ fn option_value(p: &mut Cursor<'_, '_>, ssa: &mut StaticSingleAssignment<'_>, dy
     }
     if p.at(b'%') {
         dynamic.push(p.value(ssa)?);
-        let index = Body::int_attr(p.ctx(), dynamic.len() as i64 - 1, Ty::I64);
+        let index = Const::int_attr(p.ctx(), dynamic.len() as i64 - 1, Ty::I64);
         return Ok(ParamOperand { index }.attr(p.ctx()));
     }
     p.attr()
@@ -98,7 +99,7 @@ fn show_option(p: &Printer<'_>, ctx: &Context, a: Attr, dynamic: &[ValueId]) -> 
     {
         return p.value(*v);
     }
-    if let Some(items) = Body::array(ctx, a) {
+    if let Some(items) = Const::array_of(ctx, a) {
         let parts: Vec<String> = items.iter().map(|&i| show_option(p, ctx, i, dynamic)).collect();
         return format!("[{}]", parts.join(", "));
     }

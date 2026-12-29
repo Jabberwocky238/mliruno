@@ -6,11 +6,11 @@ use mlircontext::{Attr, AttrData, Context, RegionId, StaticSingleAssignment, Sym
 #[allow(unused_imports)]
 use crate::ir::{Args, EntryArg};
 #[allow(unused_imports)]
-use crate::{Body, Cursor, DynamicSizes, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Cursor, DynamicSizes, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
+pub use attrs::{AddressSpace, AllReduceOperation, BarrierScope, BroadcastType, CompilationTarget, Dimension, GPUBlockMapping, GPULaneMapping, GPUMappingMask, GPUMemorySpaceMapping, GPUThreadMapping, GPUWarpMapping, GPUWarpgroupMapping, MMAElementwiseOp, MappingId, Object, ParallelLoopDimMapping, Processor, Prune2To4SpMatFlag, SelectObject, ShuffleMode, SpGEMMWorkEstimationOrComputeKind, TransposeMode};
 mod types;
-pub use attrs::{AddressSpace, AllReduceOperation, BarrierScope, BroadcastType, CompilationTarget, Dimension, GPUBlockMapping, GPULaneMapping, GPUMappingMask, GPUMemorySpaceMapping, GPUThreadMapping, GPUWarpMapping, GPUWarpgroupMapping, MappingId, MMAElementwiseOp, Object, ParallelLoopDimMapping, Processor, Prune2To4SpMatFlag, SelectObject, ShuffleMode, SpGEMMWorkEstimationOrComputeKind, TransposeMode};
 pub use types::{AsyncToken, MmaMatrix, NamedBarrier, SparseDnTensorHandle, SparseSpGEMMOpHandle, SparseSpMatHandle};
 use crate::traits::{AnyIntegerOrFloat, GPUObjectArrayAttr, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle, GpuAllocSymbols, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope};
 use crate::verifys::{DynamicSharedMemory, GpuReturn};

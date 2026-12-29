@@ -4,10 +4,11 @@
 use mlircontext::{Attr, AttrTrait, BlockId, Context, RegionId, Slot, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Body, Cases, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
+use crate::{Cases, Cursor, IRParse, IRPrint, mlir, ParseError, Printer, PropValue};
 use crate::traits::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr};
+use crate::Const;
 mod attrs;
-pub use attrs::{BufferOOBMode, BufferOobModeFlag, Gfx12AtomicCachePolicy, Gfx12CachePolicy, Gfx942CachePolicy, MFMANegModifier, MFMAPermB, MatrixFormat, PreGfx12CachePolicy, SchedGroupMask, WMMACModifier, WMMAMatrixScale, WMMAMatrixScaleFormat, TBufferOobModeFlag};
+pub use attrs::{BufferOOBMode, BufferOobModeFlag, Gfx12AtomicCachePolicy, Gfx12CachePolicy, Gfx942CachePolicy, MFMANegModifier, MFMAPermB, MatrixFormat, PreGfx12CachePolicy, SchedGroupMask, TBufferOobModeFlag, WMMACModifier, WMMAMatrixScale, WMMAMatrixScaleFormat};
 
 #[mlir::dialect(
     "rocdl",
@@ -420,7 +421,7 @@ pub struct CachePolicy(pub Attr);
 impl CachePolicy {
     /// 缺省：`0 : i32`
     fn zero(ctx: &Context) -> Self {
-        Self(Body::int_attr(ctx, 0, Ty::I32))
+        Self(Const::int_attr(ctx, 0, Ty::I32))
     }
 }
 
@@ -437,7 +438,7 @@ impl PropValue for CachePolicy {
         p.ws();
         if p.peek().is_some_and(|c| c.is_ascii_digit()) {
             let n: u32 = p.number()?;
-            return Ok(Self(Body::int_attr(p.ctx(), n.into(), Ty::I32)));
+            return Ok(Self(Const::int_attr(p.ctx(), n.into(), Ty::I32)));
         }
         let a = match p.ident()? {
             "pre_gfx12" => Cursor::parse_case::<PreGfx12CachePolicy>(p, true)?.attr(p.ctx()),

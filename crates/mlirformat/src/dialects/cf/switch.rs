@@ -98,7 +98,7 @@ impl<'a> IRParse<'a> for Switch {
         if !values.is_empty() {
             let body = if values.iter().all(|v| *v == values[0]) { format!("<{}>", values[0]) } else { format!("<[{}]>", values.join(", ")) };
             let ty = crate::Cursor::parse_type(ctx, &format!("vector<{}x{}>", values.len(), Printer::type_text(ctx, flag_ty)))?;
-            op.case_values = Some(crate::Body::builtin_attr(ctx, "dense", &body, Some(ty)));
+            op.case_values = Some(crate::Const::builtin_attr(ctx, "dense", &body, Some(ty)));
         }
         op.attrs = p.opt_dict()?;
         Ok(op)

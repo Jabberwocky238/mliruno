@@ -12,7 +12,6 @@ extern crate self as mlirformat;
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err)]
 mod affine;
 mod asm;
-mod body;
 mod constant;
 mod cursor;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
@@ -41,7 +40,6 @@ mod test_macro;
 
 pub use affine::{AffineBin, AffineExpr, AffineMap, AffineSet, StridedLayout};
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter, AsmValue};
-pub use body::{Body, FastMathFlags, StructParams};
 pub use constant::{Const, Scalar};
 pub use constant::{ConstQuery, ConstantLike};
 pub use cursor::Cursor;

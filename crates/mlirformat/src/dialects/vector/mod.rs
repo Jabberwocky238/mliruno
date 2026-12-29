@@ -5,7 +5,7 @@
 use mlircontext::{AttrData, Context, RegionId, StaticSingleAssignment, Ty, ValueId};
 
 #[allow(unused_imports)]
-use crate::{Body, Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
+use crate::{Cursor, IRParse, IRPrint, mlir, ParseError, Printer};
 
 mod attrs;
 pub use attrs::{CombiningKind, IteratorType, PrintPunctuation};

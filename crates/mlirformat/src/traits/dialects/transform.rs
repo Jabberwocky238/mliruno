@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Context, Ty, TypeTrait, AttrTrait};
 
-use crate::{Body, Const, Constraint, Printer};
+use crate::{Const, Constraint, Printer};
 use crate::dialects::transform::{AffineMapParamType, AnyOpType, AnyParamType, AnyValueType, NormalizedOpType, OperationType, ParamOperand, ParamType, TypeParamType};
 
 /// 整数数组（`array<i64: ..>` 或 `[1, 2]`）
@@ -30,7 +30,7 @@ fn array_len(ctx: &Context, a: Attr) -> usize {
 
 /// 字符串属性的值
 fn text<'t>(ctx: &'t Context, a: &Option<Attr>) -> Option<&'t str> {
-    Body::str(ctx, (*a)?)
+    Const::str_of(ctx, (*a)?)
 }
 
 fn on(ctx: &Context, a: &Option<Attr>) -> bool {
@@ -277,7 +277,7 @@ impl Constraint<(&Option<Attr>, &[Ty], &Option<Attr>, &Option<Attr>, &Option<Att
         if multiples != 0 && multiples != pd.len() {
             return Err(String::from("expects as many multiples as padding_dimensions"));
         }
-        if let Some(ts) = transposes.and_then(|a| Body::array(ctx, a)) {
+        if let Some(ts) = transposes.and_then(|a| Const::array_of(ctx, a)) {
             for &t in ts {
                 if !is_permutation(&ints(ctx, t)) {
                     return Err(format!("expects transpose_paddings to be a permutation, found {}", Printer::attr_text(ctx, t)));
@@ -429,7 +429,7 @@ pub struct Knob;
 
 impl Constraint<(&Attr, &Option<Attr>)> for Knob {
     fn check(ctx: &Context, (options, selected): (&Attr, &Option<Attr>)) -> Result<(), String> {
-        if let (Some(s), Some(opts)) = (selected, Body::array(ctx, *options))
+        if let (Some(s), Some(opts)) = (selected, Const::array_of(ctx, *options))
             && !opts.contains(s)
         {
             return Err(String::from("provided `selected` attribute is not an element of `options` array of attributes"));

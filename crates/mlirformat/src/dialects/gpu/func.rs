@@ -1,6 +1,7 @@
 use super::*;
 
 use mlircontext::TypeData;
+use crate::Const;
 
 /// `gpu.func @name(%arg0: t, ..) [-> ..] [workgroup(%a : t, ..)] [private(%b : t, ..)] [kernel] [attributes {..}] { .. }`
 ///
@@ -63,7 +64,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &StaticSingleAssignment<'_>, kw: &st
 impl<'a> IRParse<'a> for Func {
     fn ir_parse(ctx: &Context, ssa: &mut StaticSingleAssignment<'_>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
-        let sym_name = Body::str_attr(ctx, &p.symbol_name()?);
+        let sym_name = Const::str_attr(ctx, &p.symbol_name()?);
         let args = Args::parse(p)?;
         let (results, res_dicts) = Args::parse_results(p)?;
         let (workgroup, workgroup_dicts) = parse_attributions(p, "workgroup")?;
@@ -92,7 +93,7 @@ impl<'a> IRParse<'a> for Func {
         f.res_attrs = Args::per_value(ctx, res_dicts);
         f.workgroup_attrib_attrs = Args::per_value(ctx, workgroup_dicts);
         f.private_attrib_attrs = Args::per_value(ctx, private_dicts);
-        f.workgroup_attributions = (count != 0).then(|| Body::int_attr(ctx, count as i64, Ty::I64));
+        f.workgroup_attributions = (count != 0).then(|| Const::int_attr(ctx, count as i64, Ty::I64));
         Ok(f)
     }
 }
@@ -103,7 +104,7 @@ impl IRPrint for Func {
             TypeData::Function { inputs, results } => (&inputs[..], &results[..]),
             _ => (&[][..], &[][..]),
         };
-        let name = self.attrs.iter().find(|a| ctx.sym_str(a.0) == "sym_name").and_then(|a| Body::str(ctx, a.1)).unwrap_or("");
+        let name = self.attrs.iter().find(|a| ctx.sym_str(a.0) == "sym_name").and_then(|a| Const::str_of(ctx, a.1)).unwrap_or("");
         let entry = ssa.region(self.body).blocks().first().copied();
         let mut out = format!(" {}", Printer::symbol_text(name));
         out.push_str(&Args::print(p, ssa, entry, inputs, &self.arg_attrs));

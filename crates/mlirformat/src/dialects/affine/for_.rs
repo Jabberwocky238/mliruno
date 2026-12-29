@@ -1,6 +1,7 @@
 use super::*;
 
 use mlircontext::{Attr, Context};
+use crate::Const;
 
 /// `affine.for %i = lb to ub [step c] [iter_args(%a = %init, ..) -> (t, ..)] { .. } {attrs}`
 ///
@@ -50,7 +51,7 @@ impl<'a> IRParse<'a> for ForOp {
         if step <= 0 {
             return p.err("expected step to be representable as a positive signed integer");
         }
-        op.step = Body::int_attr(ssa.ctx(), step, Ty::INDEX);
+        op.step = Const::int_attr(ssa.ctx(), step, Ty::INDEX);
         let mut iters = Vec::new();
         if p.eat_kw("iter_args") {
             iters = crate::dialects::scf::assignments(p, ssa)?;
