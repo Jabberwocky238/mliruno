@@ -6,10 +6,11 @@
 //! workgroup 有具名屏障（gfx12+）为 join + signal.var + `wait 1`，否则 gfx12 之前 `rocdl.s.barrier`、之后
 //! `s.barrier.signal id = -1` + `wait`。
 
+use crate::consts::CtxBuild;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, StaticSingleAssignment, Context};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 
 use crate::passes::conversions::Cast;
@@ -23,14 +24,15 @@ const WHOLE_CLUSTER: i64 = -3;
 const WHOLE_WORKGROUP: i64 = -1;
 
 /// 扩展属性 `#name<..>` 正文的最后一个词（`<workgroup>` → `workgroup`）
-fn word<'s>(a: Attr) -> Option<&'s str> {
-    let AttrData::Extended { ext, .. } = a else { return None };
+fn word<'s>(ctx: &Context, a: Attr) -> Option<&'s str> {
+    let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return None };
     ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next()
 }
 
 fn fences(rw: &mut Rewriter<'_, '_>, spaces: &Option<Attr>, scope: &str, before: bool, op: OpId) {
-    let (global, lds) = match spaces {
-        Some(AttrData::Array(xs)) => (xs.iter().any(|a| word(a) == Some("global")), xs.iter().any(|a| word(a) == Some("workgroup"))),
+    let ctx = rw.ctx();
+    let (global, lds) = match spaces.map(|x| ctx.attr_data(x)) {
+        Some(AttrData::Array(xs)) => (xs.iter().any(|a| word(ctx, *a) == Some("global")), xs.iter().any(|a| word(ctx, *a) == Some("workgroup"))),
         _ => (true, true),
     };
     if !global && !lds {
@@ -43,13 +45,13 @@ fn fences(rw: &mut Rewriter<'_, '_>, spaces: &Option<Attr>, scope: &str, before:
     };
     let attrs: Vec<(Sym, Attr)> = tag
         .map(|t| {
-            let ext = Extended { name: Str::from("llvm.mmra_tag"), body: Some(Str::from(alloc::format!("<\"amdgpu-synchronize-as\":\"{t}\">"))), params: Vec::new() };
-            NamedAttr { name: Str::from("llvm.mmra"), value: Some(AttrData::Extended { ext: Box::new(ext), ty: None }) }
+            let ext = crate::consts::raw_attr(ctx, "llvm.mmra_tag", &alloc::format!("<\"amdgpu-synchronize-as\":\"{t}\">"));
+            (ctx.sym("llvm.mmra"), ext)
         })
         .into_iter()
         .collect();
     let ordering = if before { llvm::AtomicOrdering::Release } else { llvm::AtomicOrdering::Acquire };
-    let syncscope = Some(AttrData::Str { lit: Str::from(alloc::string::String::from(scope)), ty: None });
+    let syncscope = Some(ctx.str_attr(&alloc::string::String::from(scope)));
     rw.create(&llvm::FenceOp { ordering, syncscope, attrs, ..Default::default() }, op);
 }
 
@@ -59,6 +61,7 @@ impl<'a> Rule<'a> for Barrier {
     type Root = gpu::BarrierOp;
 
     fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let scope = r.scope.as_ref().and_then(word).unwrap_or("workgroup");
         let sp = &r.address_spaces;
         match scope {
@@ -72,8 +75,8 @@ impl<'a> Rule<'a> for Barrier {
                     return false;
                 }
                 fences(rw, sp, "cluster", true, op);
-                rw.create(&rocdl::BarrierSignalOp { id: Attribute::of_int(i128::from(WHOLE_CLUSTER), Ty::I32), ..Default::default() }, op);
-                rw.create(&rocdl::BarrierWaitOp { id: Attribute::of_int(i128::from(WHOLE_CLUSTER), Ty::I16), ..Default::default() }, op);
+                rw.create(&rocdl::BarrierSignalOp { id: ctx.attr(AttrData::int(i128::from(WHOLE_CLUSTER), Some(Ty::I32))), ..Default::default() }, op);
+                rw.create(&rocdl::BarrierWaitOp { id: ctx.attr(AttrData::int(i128::from(WHOLE_CLUSTER), Some(Ty::I16))), ..Default::default() }, op);
                 fences(rw, sp, "cluster", false, op);
             }
             _ => {
@@ -81,18 +84,18 @@ impl<'a> Rule<'a> for Barrier {
                     if self.0.major < 12 {
                         return false;
                     }
-                    let named = Cast::to(rw, named, &mlirformat::Cursor::fixed_type("!llvm.ptr<3>"), op);
+                    let named = Cast::to(rw, named, mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>"), op);
                     fences(rw, sp, "workgroup", true, op);
                     rw.create(&rocdl::BarrierJoinOp { ptr: named, ..Default::default() }, op);
-                    rw.create(&rocdl::BarrierSignalVarOp { ptr: named, member_cnt: Attribute::of_int(i128::from(0), Ty::I32), ..Default::default() }, op);
-                    rw.create(&rocdl::BarrierWaitOp { id: Attribute::of_int(i128::from(1), Ty::I16), ..Default::default() }, op);
+                    rw.create(&rocdl::BarrierSignalVarOp { ptr: named, member_cnt: ctx.attr(AttrData::int(i128::from(0), Some(Ty::I32))), ..Default::default() }, op);
+                    rw.create(&rocdl::BarrierWaitOp { id: ctx.attr(AttrData::int(i128::from(1), Some(Ty::I16))), ..Default::default() }, op);
                 } else {
                     fences(rw, sp, "workgroup", true, op);
                     if self.0.major < 12 {
                         rw.create(&rocdl::SBarrierOp::default(), op);
                     } else {
-                        rw.create(&rocdl::BarrierSignalOp { id: Attribute::of_int(i128::from(WHOLE_WORKGROUP), Ty::I32), ..Default::default() }, op);
-                        rw.create(&rocdl::BarrierWaitOp { id: Attribute::of_int(i128::from(WHOLE_WORKGROUP), Ty::I16), ..Default::default() }, op);
+                        rw.create(&rocdl::BarrierSignalOp { id: ctx.attr(AttrData::int(i128::from(WHOLE_WORKGROUP), Some(Ty::I32))), ..Default::default() }, op);
+                        rw.create(&rocdl::BarrierWaitOp { id: ctx.attr(AttrData::int(i128::from(WHOLE_WORKGROUP), Some(Ty::I16))), ..Default::default() }, op);
                     }
                 }
                 fences(rw, sp, "workgroup", false, op);
@@ -120,10 +123,11 @@ pub(super) fn lower_named(cx: crate::PassCx<'_>, ssa: &mut StaticSingleAssignmen
 }
 
 fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: OpId) -> bool {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(count) = ssa.value(r.member_count).defining_op().and_then(|d| {
         let o = ssa.op(d);
-        o.get::<mlirformat::dialects::arith::Constant>().and_then(|c| c.value.as_i64()).or_else(|| o.get::<llvm::ConstantOp>().and_then(|c| c.value.as_i64()))
+        o.get::<mlirformat::dialects::arith::Constant>().and_then(|c| ctx.attr_data(c.value).as_i64()).or_else(|| o.get::<llvm::ConstantOp>().and_then(|c| ctx.attr_data(c.value).as_i64()))
     }) else {
         return false;
     };
@@ -135,8 +139,8 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
         .ops()
         .filter_map(|o| match ssa.op(o).get::<llvm::GlobalOp>() {
             Some(g) => Some(g.sym_name),
-            None => ssa.op(o).get::<llvm::LLVMFuncOp>().and_then(|f| match f.sym_name {
-                AttrData::Str { lit, .. } => Some(alloc::string::String::from(&*lit)),
+            None => ssa.op(o).get::<llvm::LLVMFuncOp>().and_then(|f| match ctx.attr_data(f.sym_name) {
+                AttrData::Str { text: lit, .. } => Some(alloc::string::String::from(ctx.sym_str(*lit))),
                 _ => None,
             }),
         })
@@ -147,21 +151,21 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
         name = alloc::format!("__named_barrier_{k}");
         k += 1;
     }
-    let target = mlirformat::Cursor::fixed_type("!llvm.target<\"amdgcn.named.barrier\", 0>");
-    let linkage = AttrData::Extended { ext: Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<internal>")), params: Vec::new() }), ty: None };
-    let g = rw.create_at(&llvm::GlobalOp { global_type: target.clone(), sym_name: name.clone(), linkage, addr_space: Some(Attribute::of_int(i128::from(3), Ty::I32)), ..Default::default() }, mlircontext::At::End(body));
+    let target = mlirformat::Cursor::fixed_type(ctx, "!llvm.target<\"amdgcn.named.barrier\", 0>");
+    let linkage = mlirformat::Linkage::Internal;
+    let g = rw.create_at(&llvm::GlobalOp { global_type: target.clone(), sym_name: name.clone(), linkage, addr_space: Some(ctx.attr(AttrData::int(i128::from(3), Some(Ty::I32)))), ..Default::default() }, mlircontext::At::End(body));
     let init = rw.ssa().op(g).get::<llvm::GlobalOp>().map(|x| x.initializer);
     if let Some(reg) = init {
         let b = rw.add_block(reg);
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&target);
+        let h_res = target;
         let p = rw.create_at(&llvm::PoisonOp { res: h_res, ..Default::default() }, mlircontext::At::End(b));
-        let pv = rw.ssa().op(p).result(0);
+        let pv = rw.ssa().op(p).results()[0];
         rw.create_at(&llvm::ReturnOp { arg: alloc::vec![pv], ..Default::default() }, mlircontext::At::End(b));
     }
-    let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr<3>");
-    let h_res = rw.ssa().cfg().interners().legacy_ty(&ptr);
-    let addr = rw.create_value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(name)]), res: h_res, ..Default::default() }, op);
-    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: Attribute::of_int(i128::from(count as i64), Ty::I32), ..Default::default() }, op);
+    let ptr = mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr<3>");
+    let h_res = ptr;
+    let addr = rw.create_value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, op);
+    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: ctx.attr(AttrData::int(i128::from(count as i64), Some(Ty::I32))), ..Default::default() }, op);
     rw.replace(op, &[addr]);
     true
 }

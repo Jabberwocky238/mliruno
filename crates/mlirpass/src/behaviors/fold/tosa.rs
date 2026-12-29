@@ -6,14 +6,15 @@
 //! - shape 运算（`add_shape` 等，`tosa.const_shape` 输入）逐元素算出；
 //! - 物化：`!tosa.shape` 类型的整数元素常量用 `tosa.const_shape`，其余元素常量用 `tosa.const`（`TosaDialect::materializeConstant`）。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use core::cmp::Ordering;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Signedness, Ty, TypeData, ValueId};
-use mlirformat::{ApFloat, ApInt, Const, Scalar};
-use StaticSingleAssignment;
+use mlircontext::{Attr, AttrData, Dim, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::tosa;
 
 use super::{Fold, FoldTable, Folded, Materialize};
@@ -40,7 +41,7 @@ impl FoldTable {
 
 // ---------------------------------------------------------------- 辅助
 
-const DYNAMIC: i64 = Dim::DYNAMIC;
+const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 /// `!tosa.shape<N>` 类型
 fn is_shape_type(ty: Ty) -> bool {
@@ -48,34 +49,34 @@ fn is_shape_type(ty: Ty) -> bool {
 }
 
 /// 有秩类型的各维
-fn ranked(ty: Ty) -> Option<Vec<i64>> {
-    ty.dims()
+fn ranked(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
+    Shaped::dims_of(ty, ctx)
 }
 
 /// 静态形状的各维
-fn static_dims(ty: Ty) -> Option<Vec<i64>> {
-    let d = ty.dims()?;
+fn static_dims(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
+    let d = Shaped::dims_of(ty, ctx)?;
     (!d.contains(&DYNAMIC)).then_some(d)
 }
 
 /// 第 `i` 个操作数的元素常量
-fn elems<'c>(c: &[Option<Attr>], i: usize) -> Option<Const<'c>> {
-    Const::elements_attr(c.get(i).copied().flatten()?)
+fn elems<'c>(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<Const> {
+    Const::elements(ctx, c.get(i).copied().flatten()?)
 }
 
 /// 第 `i` 个操作数是 splat 元素常量时的值
-fn splat_at(c: &[Option<Attr>], i: usize) -> Option<Scalar> {
-    let k = elems(c, i)?;
+fn splat_at(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<Scalar> {
+    let k = elems(ctx, c, i)?;
     k.is_splat().then(|| k.at(0))
 }
 
-fn attr(k: Const<'_>) -> Folded {
-    Folded::Attr(Attribute::from(k).into_static())
+fn attr(ctx: &Context, k: Const) -> Folded {
+    Folded::Attr(k.into_attr(ctx))
 }
 
 /// `ty` 形状的 splat 常量
-fn splat(ty: Ty, v: Scalar) -> Folded {
-    attr(Const::splat(v, ty.clone()))
+fn splat(ctx: &Context, ty: Ty, v: Scalar) -> Folded {
+    attr(ctx, Const::splat(v, ty.clone()))
 }
 
 fn value(v: ValueId) -> Option<Vec<Folded>> {
@@ -87,12 +88,12 @@ fn to_input_if_same(ssa: &StaticSingleAssignment<'_>, input: ValueId, ty: Ty) ->
     (ssa.value(input).ty() == ty).then(|| vec![Folded::Value(input)])
 }
 
-fn is_unsigned(ty: Ty) -> bool {
-    matches!(ty.element_type(), TypeData::Integer { signedness: Signedness::Unsigned, .. })
+fn is_unsigned(ctx: &Context, ty: Ty) -> bool {
+    matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Integer { signedness: Signedness::Unsigned, .. })
 }
 
-fn is_int_index_float(ty: Ty) -> bool {
-    matches!(ty.element_type(), TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_))
+fn is_int_index_float(ctx: &Context, ty: Ty) -> bool {
+    matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Integer { .. } | &TypeData::Index | TypeData::Float(_))
 }
 
 /// 静态可知能广播（`OpTrait::util::staticallyKnownBroadcastable`）
@@ -247,13 +248,13 @@ impl<const GE: bool, const EQ: bool> Binary for CmpF<GE, EQ> {
 }
 
 /// 两边都是 splat 元素常量时逐元素算出（`binaryFolder`）；`dense` 时整数的非 splat 也逐个算
-fn binary<B: Binary>(lhs: &Const<'_>, rhs: &Const<'_>, ret: Ty, dense: bool) -> Option<Vec<Folded>> {
-    static_dims(ret)?;
-    let (le, re) = (lhs.ty.element_type(), rhs.ty.element_type());
+fn binary<B: Binary>(ctx: &Context, lhs: &Const, rhs: &Const, ret: Ty, dense: bool) -> Option<Vec<Folded>> {
+    static_dims(ctx, ret)?;
+    let (le, re) = (ctx.elem(lhs.ty), ctx.elem(rhs.ty));
     if le != re {
         return None;
     }
-    let unsigned = matches!(le, TypeData::Integer { signedness: Signedness::Unsigned, .. });
+    let unsigned = matches!(ctx.ty_data(le), TypeData::Integer { signedness: Signedness::Unsigned, .. });
     let one = |l: Scalar, r: Scalar, unsigned: bool| -> Option<Scalar> {
         match (l, r) {
             (Scalar::Int(l), Scalar::Int(r)) => B::int(l, r, unsigned).map(Scalar::Int),
@@ -262,14 +263,14 @@ fn binary<B: Binary>(lhs: &Const<'_>, rhs: &Const<'_>, ret: Ty, dense: bool) -> 
         }
     };
     if lhs.is_splat() && rhs.is_splat() {
-        return Some(vec![splat(ret, one(lhs.at(0), rhs.at(0), unsigned)?)]);
+        return Some(vec![splat(ctx, ret, one(lhs.at(0), rhs.at(0), unsigned)?)]);
     }
-    if !dense || !matches!(le, TypeData::Integer { .. } | Ty::INDEX) {
+    if !dense || !matches!(ctx.ty_data(le), TypeData::Integer { .. } | &TypeData::Index) {
         return None;
     }
-    let n = lhs.ty.element_count()?;
+    let n = ctx.element_count(lhs.ty)?;
     let values = (0..n).map(|i| one(lhs.at(i), rhs.at(i), false)).collect::<Option<Vec<_>>>()?;
-    Some(vec![attr(Const { ty: ret.clone(), values, elements: true })])
+    Some(vec![attr(ctx, Const { ty: ret.clone(), values, elements: true })])
 }
 
 // ---------------------------------------------------------------- 常量
@@ -290,35 +291,37 @@ impl<'a> Fold<'a> for tosa::ConstShapeOp {
 
 impl<'a> Fold<'a> for tosa::AddOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
-        let (ls, rs) = (ranked(lt)?, ranked(rt)?);
-        ranked(ssa.cfg().interners().legacy_type(self.output))?;
-        if !is_int_index_float(lt) || !is_int_index_float(rt) {
+        let (ls, rs) = (ranked(ctx, lt)?, ranked(ctx, rt)?);
+        ranked(ctx, self.output)?;
+        if !is_int_index_float(ctx, lt) || !is_int_index_float(ctx, rt) {
             return None;
         }
         let bc = broadcastable(&[&ls, &rs]);
-        if bc && *lt == *ssa.cfg().interners().legacy_type(self.output) && splat_at(c, 1).is_some_and(is_zero) {
+        if bc && lt == self.output && splat_at(ctx, c, 1).is_some_and(is_zero) {
             return value(self.input1);
         }
-        if bc && *rt == *ssa.cfg().interners().legacy_type(self.output) && splat_at(c, 0).is_some_and(is_zero) {
+        if bc && rt == self.output && splat_at(ctx, c, 0).is_some_and(is_zero) {
             return value(self.input2);
         }
-        binary::<AddF>(&elems(c, 0)?, &elems(c, 1)?, ssa.cfg().interners().legacy_type(self.output), false)
+        binary::<AddF>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
     }
 }
 
 impl<'a> Fold<'a> for tosa::SubOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
-        let (ls, rs) = (ranked(lt)?, ranked(rt)?);
-        ranked(ssa.cfg().interners().legacy_type(self.output))?;
-        if !is_int_index_float(lt) || !is_int_index_float(rt) {
+        let (ls, rs) = (ranked(ctx, lt)?, ranked(ctx, rt)?);
+        ranked(ctx, self.output)?;
+        if !is_int_index_float(ctx, lt) || !is_int_index_float(ctx, rt) {
             return None;
         }
-        if broadcastable(&[&ls, &rs]) && *lt == *ssa.cfg().interners().legacy_type(self.output) && splat_at(c, 1).is_some_and(is_zero) {
+        if broadcastable(&[&ls, &rs]) && lt == self.output && splat_at(ctx, c, 1).is_some_and(is_zero) {
             return value(self.input1);
         }
-        binary::<SubF>(&elems(c, 0)?, &elems(c, 1)?, ssa.cfg().interners().legacy_type(self.output), false)
+        binary::<SubF>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
     }
 }
 
@@ -341,27 +344,28 @@ fn mul_shift(l: ApInt, r: ApInt, shift: u32, width: u32) -> Option<ApInt> {
 
 impl<'a> Fold<'a> for tosa::MulOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
-        let (ls, rs) = (ranked(lt)?, ranked(rt)?);
-        ranked(ssa.cfg().interners().legacy_type(self.output))?;
-        let elem = ssa.cfg().interners().legacy_type(self.output).element_type();
+        let (ls, rs) = (ranked(ctx, lt)?, ranked(ctx, rt)?);
+        ranked(ctx, self.output)?;
+        let elem = ctx.elem(self.output);
         let mut shift = 0u32;
-        if matches!(elem, TypeData::Integer { width: 32, .. }) {
-            let k = elems(c, 2)?;
+        if matches!(ctx.ty_data(elem), TypeData::Integer { width: 32, .. }) {
+            let k = elems(ctx, c, 2)?;
             shift = u32::try_from(k.at(0).int()?.signed()).ok()?;
         }
-        let static_out = static_dims(ssa.cfg().interners().legacy_type(self.output)).is_some();
-        if let Some(z) = splat_at(c, 0).filter(|&s| is_zero(s))
-            && *rt == *ssa.cfg().interners().legacy_type(self.output)
+        let static_out = static_dims(ctx, self.output).is_some();
+        if let Some(z) = splat_at(ctx, c, 0).filter(|&s| is_zero(s))
+            && rt == self.output
             && static_out
         {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), z)]);
+            return Some(vec![splat(ctx, self.output, z)]);
         }
-        if let Some(z) = splat_at(c, 1).filter(|&s| is_zero(s))
-            && *lt == *ssa.cfg().interners().legacy_type(self.output)
+        if let Some(z) = splat_at(ctx, c, 1).filter(|&s| is_zero(s))
+            && lt == self.output
             && static_out
         {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), z)]);
+            return Some(vec![splat(ctx, self.output, z)]);
         }
         let is_one = |s: Option<Scalar>| match s {
             Some(Scalar::Float(f)) => f.to_f64() == 1.0,
@@ -369,43 +373,44 @@ impl<'a> Fold<'a> for tosa::MulOp {
             _ => false,
         };
         let bc = broadcastable(&[&ls, &rs]);
-        if bc && *rt == *ssa.cfg().interners().legacy_type(self.output) && is_one(splat_at(c, 0)) {
+        if bc && rt == self.output && is_one(splat_at(ctx, c, 0)) {
             return value(self.input2);
         }
-        if bc && *lt == *ssa.cfg().interners().legacy_type(self.output) && is_one(splat_at(c, 1)) {
+        if bc && lt == self.output && is_one(splat_at(ctx, c, 1)) {
             return value(self.input1);
         }
-        let (l, r) = (splat_at(c, 0)?, splat_at(c, 1)?);
-        static_dims(ssa.cfg().interners().legacy_type(self.output))?;
+        let (l, r) = (splat_at(ctx, c, 0)?, splat_at(ctx, c, 1)?);
+        static_dims(ctx, self.output)?;
         let v = match (l, r) {
             (Scalar::Int(l), Scalar::Int(r)) if shift == 0 => Scalar::Int(l.mul(r)),
-            (Scalar::Int(l), Scalar::Int(r)) => Scalar::Int(mul_shift(l, r, shift, elem.bit_width()?)?),
+            (Scalar::Int(l), Scalar::Int(r)) => Scalar::Int(mul_shift(l, r, shift, ctx.bit_width(elem)?)?),
             (Scalar::Float(l), Scalar::Float(r)) => Scalar::Float(l.mul(r)),
             _ => return None,
         };
-        Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), v)])
+        Some(vec![splat(ctx, self.output, v)])
     }
 }
 
 impl<'a> Fold<'a> for tosa::IntdivOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
-        let (ls, rs) = (ranked(lt)?, ranked(rt)?);
-        ranked(ssa.cfg().interners().legacy_type(self.output))?;
-        if lt.element_type() != rt.element_type() || !matches!(ssa.cfg().interners().legacy_type(self.output).element_type(), TypeData::Integer { .. }) {
+        let (ls, rs) = (ranked(ctx, lt)?, ranked(ctx, rt)?);
+        ranked(ctx, self.output)?;
+        if ctx.elem(lt) != ctx.elem(rt) || !matches!(ctx.ty_data(ctx.elem(self.output)), TypeData::Integer { .. }) {
             return None;
         }
-        let (l, r) = (splat_at(c, 0), splat_at(c, 1));
+        let (l, r) = (splat_at(ctx, c, 0), splat_at(ctx, c, 1));
         if let (Some(Scalar::Int(l)), Some(Scalar::Int(r))) = (l, r)
-            && static_dims(ssa.cfg().interners().legacy_type(self.output)).is_some()
+            && static_dims(ctx, self.output).is_some()
             && l.is_zero()
             && !r.is_zero()
         {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), Scalar::Int(l))]);
+            return Some(vec![splat(ctx, self.output, Scalar::Int(l))]);
         }
         if let Some(Scalar::Int(r)) = r
             && broadcastable(&[&ls, &rs])
-            && *lt == *ssa.cfg().interners().legacy_type(self.output)
+            && lt == self.output
             && r.is_one()
         {
             return value(self.input1);
@@ -413,9 +418,9 @@ impl<'a> Fold<'a> for tosa::IntdivOp {
         if let (Some(Scalar::Int(l)), Some(Scalar::Int(r))) = (l, r)
             && !r.is_zero()
         {
-            let v = DivF::<false>::int(l, r, is_unsigned(ssa.cfg().interners().legacy_type(self.output)))?;
-            static_dims(ssa.cfg().interners().legacy_type(self.output))?;
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), Scalar::Int(v))]);
+            let v = DivF::<false>::int(l, r, is_unsigned(ctx, self.output))?;
+            static_dims(ctx, self.output)?;
+            return Some(vec![splat(ctx, self.output, Scalar::Int(v))]);
         }
         None
     }
@@ -423,22 +428,25 @@ impl<'a> Fold<'a> for tosa::IntdivOp {
 
 impl<'a> Fold<'a> for tosa::GreaterOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        binary::<CmpF<false, false>>(&elems(c, 0)?, &elems(c, 1)?, ssa.cfg().interners().legacy_type(self.output), false)
+        let ctx = ssa.ctx();
+        binary::<CmpF<false, false>>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
     }
 }
 
 impl<'a> Fold<'a> for tosa::GreaterEqualOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        binary::<CmpF<true, false>>(&elems(c, 0)?, &elems(c, 1)?, ssa.cfg().interners().legacy_type(self.output), false)
+        let ctx = ssa.ctx();
+        binary::<CmpF<true, false>>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
     }
 }
 
 impl<'a> Fold<'a> for tosa::EqualOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if matches!(ssa.value(self.input1).ty().element_type(), TypeData::Integer { .. }) && static_dims(ssa.cfg().interners().legacy_type(self.output)).is_some() && self.input1 == self.input2 {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), Scalar::Int(ApInt::new(1, 1)))]);
+        let ctx = ssa.ctx();
+        if matches!(ctx.ty_data(ctx.elem(ssa.value(self.input1).ty())), TypeData::Integer { .. }) && static_dims(ctx, self.output).is_some() && self.input1 == self.input2 {
+            return Some(vec![splat(ctx, self.output, Scalar::Int(ApInt::new(1, 1)))]);
         }
-        binary::<CmpF<false, true>>(&elems(c, 0)?, &elems(c, 1)?, ssa.cfg().interners().legacy_type(self.output), false)
+        binary::<CmpF<false, true>>(ctx, &elems(ctx, c, 0)?, &elems(ctx, c, 1)?, self.output, false)
     }
 }
 
@@ -453,49 +461,51 @@ fn float_to_int(f: ApFloat, width: u32, unsigned: bool) -> ApInt {
 
 impl<'a> Fold<'a> for tosa::CastOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let in_ty = ssa.value(self.input).ty();
-        if *in_ty == *ssa.cfg().interners().legacy_type(self.output) {
+        if in_ty == self.output {
             return value(self.input);
         }
-        static_dims(ssa.cfg().interners().legacy_type(self.output))?;
-        let k = elems(c, 0)?;
+        static_dims(ctx, self.output)?;
+        let k = elems(ctx, c, 0)?;
         if !k.is_splat() {
             return None;
         }
-        let (ie, oe) = (in_ty.element_type(), ssa.cfg().interners().legacy_type(self.output).element_type());
+        let (ie, oe) = (ctx.elem(in_ty), ctx.elem(self.output));
         let v = match (ie, oe, k.at(0)) {
-            (TypeData::Float(_), TypeData::Float(kind), Scalar::Float(f)) => Scalar::Float(f.convert(*kind)?),
+            (TypeData::Float(_), TypeData::Float(kind), Scalar::Float(f)) => Scalar::Float(f.convert(kind)?),
             (TypeData::Integer { signedness, .. }, TypeData::Float(kind), Scalar::Int(i)) => {
-                let x = if *signedness == Signedness::Unsigned { i.unsigned() as f64 } else { i.signed() as f64 };
-                Scalar::Float(ApFloat::from_f64(*kind, x)?)
+                let x = if signedness == Signedness::Unsigned { i.unsigned() as f64 } else { i.signed() as f64 };
+                Scalar::Float(ApFloat::from_f64(kind, x)?)
             }
-            (TypeData::Float(_), TypeData::Integer { signedness, width }, Scalar::Float(f)) => Scalar::Int(float_to_int(f, *width, *signedness == Signedness::Unsigned)),
-            (TypeData::Integer { signedness, width: iw }, TypeData::Integer { width: ow, .. }, Scalar::Int(i)) => Scalar::Int(if *ow == 1 {
+            (TypeData::Float(_), TypeData::Integer { signedness, width }, Scalar::Float(f)) => Scalar::Int(float_to_int(f, width, signedness == Signedness::Unsigned)),
+            (TypeData::Integer { signedness, width: iw }, TypeData::Integer { width: ow, .. }, Scalar::Int(i)) => Scalar::Int(if ow == 1 {
                 ApInt::new(1, i128::from(!i.is_zero()))
             } else if iw > ow {
-                i.trunc(*ow)
-            } else if *signedness == Signedness::Unsigned || *iw == 1 {
-                i.zext(*ow)
+                i.trunc(ow)
+            } else if signedness == Signedness::Unsigned || iw == 1 {
+                i.zext(ow)
             } else {
-                i.sext(*ow)
+                i.sext(ow)
             }),
             _ => return None,
         };
-        Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), v)])
+        Some(vec![splat(ctx, self.output, v)])
     }
 }
 
 impl<'a> Fold<'a> for tosa::ArgmaxOp {
     /// 输入、输出都是静态形状，沿 `axis` 长度为 1：全 0
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let shape = static_dims(ssa.value(self.input).ty())?;
-        static_dims(ssa.cfg().interners().legacy_type(self.output))?;
-        let axis = usize::try_from(self.axis.as_i64()?).ok()?;
-        let TypeData::Integer { width, .. } = ssa.cfg().interners().legacy_type(self.output).element_type() else { return None };
+        let ctx = ssa.ctx();
+        let shape = static_dims(ctx, ssa.value(self.input).ty())?;
+        static_dims(ctx, self.output)?;
+        let axis = usize::try_from(ctx.attr_data(self.axis).as_i64()?).ok()?;
+        let TypeData::Integer { width, .. } = ctx.ty_data(ctx.elem(self.output)) else { return None };
         if *shape.get(axis)? != 1 {
             return None;
         }
-        Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), Scalar::Int(ApInt::new(*width, 0)))])
+        Some(vec![splat(ctx, self.output, Scalar::Int(ApInt::new(*width, 0)))])
     }
 }
 
@@ -503,85 +513,88 @@ impl<'a> Fold<'a> for tosa::ArgmaxOp {
 
 /// 输入与结果同类型，零秩或沿轴长度为 1：取输入
 fn reduce(ssa: &StaticSingleAssignment<'_>, input: ValueId, axis: Attr, output: Ty) -> Option<Vec<Folded>> {
+    let ctx = ssa.ctx();
     let ty = ssa.value(input).ty();
-    let shape = ranked(ty)?;
+    let shape = ranked(ctx, ty)?;
     if ty != output {
         return None;
     }
-    let axis = usize::try_from(axis.as_i64()?).ok()?;
+    let axis = usize::try_from(ctx.attr_data(axis).as_i64()?).ok()?;
     (shape.is_empty() || shape.get(axis) == Some(&1)).then(|| vec![Folded::Value(input)])
 }
 
 impl<'a> Fold<'a> for tosa::ReduceAllOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, &self.axis, ssa.cfg().interners().legacy_type(self.output))
+        reduce(ssa, self.input, self.axis, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReduceAnyOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, &self.axis, ssa.cfg().interners().legacy_type(self.output))
+        reduce(ssa, self.input, self.axis, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReduceMaxOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, &self.axis, ssa.cfg().interners().legacy_type(self.output))
+        reduce(ssa, self.input, self.axis, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReduceMinOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, &self.axis, ssa.cfg().interners().legacy_type(self.output))
+        reduce(ssa, self.input, self.axis, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReduceProductOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, &self.axis, ssa.cfg().interners().legacy_type(self.output))
+        reduce(ssa, self.input, self.axis, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReduceSumOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        reduce(ssa, self.input, &self.axis, ssa.cfg().interners().legacy_type(self.output))
+        reduce(ssa, self.input, self.axis, self.output)
     }
 }
 
 // ---------------------------------------------------------------- 形状类
 
 /// `tosa.const_shape` 给出的元素常量
-fn shape_const<'a>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Const<'static>> {
+fn shape_const<'a>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Const> {
+    let ctx = ssa.ctx();
     let c = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<tosa::ConstShapeOp>())?;
-    Const::elements_attr(&c.values)
+    Const::elements(ctx, c.values)
 }
 
 impl<'a> Fold<'a> for tosa::ReshapeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let it = ssa.value(self.input1).ty();
-        ranked(it)?;
-        let out = ranked(ssa.cfg().interners().legacy_type(self.output))?;
-        if *it == *ssa.cfg().interners().legacy_type(self.output) && out.iter().filter(|&&d| d == DYNAMIC).count() < 2 {
+        ranked(ctx, it)?;
+        let out = ranked(ctx, self.output)?;
+        if it == self.output && out.iter().filter(|&&d| d == DYNAMIC).count() < 2 {
             return value(self.input1);
         }
         // reshape(reshape(x)) 由原地改写处理
         if ssa.value(self.input1).defining_op().is_some_and(|d| ssa.op(d).is::<tosa::ReshapeOp>()) {
             return None;
         }
-        if !is_int_index_float(it) {
+        if !is_int_index_float(ctx, it) {
             return None;
         }
-        let k = elems(c, 0)?;
-        static_dims(ssa.cfg().interners().legacy_type(self.output))?;
+        let k = elems(ctx, c, 0)?;
+        static_dims(ctx, self.output)?;
         if k.is_splat() {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), k.at(0))]);
+            return Some(vec![splat(ctx, self.output, k.at(0))]);
         }
         if ssa.value(self.input1).uses().len() != 1 {
             return None;
         }
-        let shape = shape_const(ssa, self.shape)?.ints()?;
-        let ty = Type::tensor(&shape, k.ty.element_type().clone());
-        Some(vec![attr(Const { ty, values: k.values.clone(), elements: true })])
+        let shape = shape_const(ssa, self.shape)?.ints(ctx)?;
+        let ty = ctx.tensor(&shape, ctx.elem(k.ty).clone());
+        Some(vec![attr(ctx, Const { ty, values: k.values.clone(), elements: true })])
     }
 
     /// `reshape(reshape(x))` → `reshape(x)`
@@ -593,70 +606,74 @@ impl<'a> Fold<'a> for tosa::ReshapeOp {
 
 impl<'a> Fold<'a> for tosa::PadOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         if ssa.value(self.input1).ty() != self.output {
             return None;
         }
-        let k = elems(c, 1)?;
+        let k = elems(ctx, c, 1)?;
         (k.is_splat() && is_zero(k.at(0))).then(|| vec![Folded::Value(self.input1)])
     }
 }
 
 impl<'a> Fold<'a> for tosa::ResizeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let (scale, offset, border) = (elems(c, 1)?.ints()?, elems(c, 2)?.ints()?, elems(c, 3)?.ints()?);
+        let ctx = ssa.ctx();
+        let (scale, offset, border) = (elems(ctx, c, 1)?.ints(ctx)?, elems(ctx, c, 2)?.ints(ctx)?, elems(ctx, c, 3)?.ints(ctx)?);
         if scale.len() != 4 || offset.len() != 2 || border.len() != 2 {
             return None;
         }
         if scale[0] != scale[1] || scale[2] != scale[3] || offset != [0, 0] || border != [0, 0] {
             return None;
         }
-        to_input_if_same(ssa, self.input, ssa.cfg().interners().legacy_type(self.output))
+        to_input_if_same(ssa, self.input, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReverseOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let shape = ranked(ssa.value(self.input1).ty())?;
-        let axis = usize::try_from(self.axis.as_i64()?).ok()?;
-        let is_splat = elems(c, 0).is_some_and(|k| k.is_splat());
+        let ctx = ssa.ctx();
+        let shape = ranked(ctx, ssa.value(self.input1).ty())?;
+        let axis = usize::try_from(ctx.attr_data(self.axis).as_i64()?).ok()?;
+        let is_splat = elems(ctx, c, 0).is_some_and(|k| k.is_splat());
         if !is_splat && shape.get(axis) != Some(&1) {
             return None;
         }
-        to_input_if_same(ssa, self.input1, ssa.cfg().interners().legacy_type(self.output))
+        to_input_if_same(ssa, self.input1, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::SliceOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let it = ssa.value(self.input1).ty();
-        let in_shape = ranked(it)?;
-        ranked(ssa.cfg().interners().legacy_type(self.output))?;
-        if *it == *ssa.cfg().interners().legacy_type(self.output) && static_dims(it).is_some() {
+        let in_shape = ranked(ctx, it)?;
+        ranked(ctx, self.output)?;
+        if it == self.output && static_dims(ctx, it).is_some() {
             return value(self.input1);
         }
-        let start = elems(c, 1)?.ints()?;
+        let start = elems(ctx, c, 1)?.ints(ctx)?;
         if start.iter().all(|&s| s == 0) {
-            let size = elems(c, 2)?.ints()?;
+            let size = elems(ctx, c, 2)?.ints(ctx)?;
             let full = size.iter().enumerate().all(|(i, &s)| if in_shape.get(i) == Some(&DYNAMIC) { s == -1 } else { s == -1 || Some(&s) == in_shape.get(i) });
             if full {
                 return value(self.input1);
             }
         }
-        let k = elems(c, 0)?;
-        if !is_int_index_float(it) || !is_int_index_float(ssa.cfg().interners().legacy_type(self.output)) {
+        let k = elems(ctx, c, 0)?;
+        if !is_int_index_float(ctx, it) || !is_int_index_float(ctx, self.output) {
             return None;
         }
-        let out = static_dims(ssa.cfg().interners().legacy_type(self.output))?;
+        let out = static_dims(ctx, self.output)?;
         if k.is_splat() {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), k.at(0))]);
+            return Some(vec![splat(ctx, self.output, k.at(0))]);
         }
-        static_dims(it)?;
+        static_dims(ctx, it)?;
         if out.iter().product::<i64>() == 1 {
             let mut index = 0i64;
             for (d, &s) in start.iter().enumerate() {
                 index = index * in_shape[d] + s;
             }
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), k.at(usize::try_from(index).ok()?))]);
+            return Some(vec![splat(ctx, self.output, k.at(usize::try_from(index).ok()?))]);
         }
         None
     }
@@ -664,17 +681,18 @@ impl<'a> Fold<'a> for tosa::SliceOp {
 
 impl<'a> Fold<'a> for tosa::SelectOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let (pt, tt, ft) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty(), ssa.value(self.input3).ty());
-        let (ps, ts, fs) = (ranked(pt)?, ranked(tt)?, ranked(ft)?);
-        if self.input2 == self.input3 && *tt == *ssa.cfg().interners().legacy_type(self.output) && broadcastable(&[&ps, &ts]) {
+        let (ps, ts, fs) = (ranked(ctx, pt)?, ranked(ctx, tt)?, ranked(ctx, ft)?);
+        if self.input2 == self.input3 && tt == self.output && broadcastable(&[&ps, &ts]) {
             return value(self.input2);
         }
-        let Scalar::Int(p) = splat_at(c, 0)? else { return None };
+        let Scalar::Int(p) = splat_at(ctx, c, 0)? else { return None };
         let bc = broadcastable(&[&ps, &ts, &fs]);
-        if !p.is_zero() && *tt == *ssa.cfg().interners().legacy_type(self.output) && bc {
+        if !p.is_zero() && tt == self.output && bc {
             return value(self.input2);
         }
-        if p.is_zero() && *ft == *ssa.cfg().interners().legacy_type(self.output) && bc {
+        if p.is_zero() && ft == self.output && bc {
             return value(self.input3);
         }
         None
@@ -683,37 +701,40 @@ impl<'a> Fold<'a> for tosa::SelectOp {
 
 impl<'a> Fold<'a> for tosa::TileOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         if ssa.value(self.input1).ty() != self.output {
             return None;
         }
-        let m = elems(c, 1)?.ints()?;
+        let m = elems(ctx, c, 1)?.ints(ctx)?;
         m.iter().all(|&x| x == 1).then(|| vec![Folded::Value(self.input1)])
     }
 }
 
 impl<'a> Fold<'a> for tosa::TransposeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if let Some(k) = elems(c, 0)
+        let ctx = ssa.ctx();
+        if let Some(k) = elems(ctx, c, 0)
             && k.is_splat()
-            && static_dims(ssa.cfg().interners().legacy_type(self.output)).is_some()
-            && k.ty.element_type() == ssa.cfg().interners().legacy_type(self.output).element_type()
+            && static_dims(ctx, self.output).is_some()
+            && ctx.elem(k.ty) == ctx.elem(self.output)
         {
-            return Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), k.at(0))]);
+            return Some(vec![splat(ctx, self.output, k.at(0))]);
         }
-        let perms = self.perms.ints()?;
+        let perms = Const::ints_of(ctx, self.perms)?;
         if !perms.iter().enumerate().all(|(i, &p)| p == i as i64) {
             return None;
         }
-        to_input_if_same(ssa, self.input1, ssa.cfg().interners().legacy_type(self.output))
+        to_input_if_same(ssa, self.input1, self.output)
     }
 }
 
 /// 零点常量为 0
 fn zero_point_is_zero(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
+    let ctx = ssa.ctx();
     ssa.value(v)
         .defining_op()
         .and_then(|d| ssa.op(d).get::<tosa::ConstOp>())
-        .and_then(|c| Const::elements_attr(&c.values))
+        .and_then(|c| Const::elements(ctx, c.values))
         .is_some_and(|k| k.is_splat() && is_zero(k.at(0)))
 }
 
@@ -725,7 +746,7 @@ impl<'a> Fold<'a> for tosa::NegateOp {
         if !zps.iter().all(|&z| zero_point_is_zero(ssa, z)) {
             return None;
         }
-        to_input_if_same(ssa, inner.input1, ssa.cfg().interners().legacy_type(self.output))
+        to_input_if_same(ssa, inner.input1, self.output)
     }
 }
 
@@ -733,30 +754,32 @@ impl<'a> Fold<'a> for tosa::AbsOp {
     /// `abs(abs(x))` = `abs(x)`
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         ssa.value(self.input1).defining_op().filter(|&d| ssa.op(d).is::<tosa::AbsOp>())?;
-        to_input_if_same(ssa, self.input1, ssa.cfg().interners().legacy_type(self.output))
+        to_input_if_same(ssa, self.input1, self.output)
     }
 }
 
 impl<'a> Fold<'a> for tosa::ReciprocalOp {
     /// splat 浮点常量：1 / x
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let Scalar::Float(f) = splat_at(c, 0)? else { return None };
-        static_dims(ssa.cfg().interners().legacy_type(self.output))?;
+        let ctx = ssa.ctx();
+        let Scalar::Float(f) = splat_at(ctx, c, 0)? else { return None };
+        static_dims(ctx, self.output)?;
         let one = ApFloat::from_f64(f.kind, 1.0)?;
-        Some(vec![splat(ssa.cfg().interners().legacy_type(self.output), Scalar::Float(one.div(f)))])
+        Some(vec![splat(ctx, self.output, Scalar::Float(one.div(f)))])
     }
 }
 
 impl<'a> Fold<'a> for tosa::DimOp {
     /// 静态的维：`dense<n> : tensor<1xindex>`
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let shape = ranked(ssa.value(self.input1).ty())?;
-        let axis = usize::try_from(self.axis.as_i64()?).ok()?;
+        let ctx = ssa.ctx();
+        let shape = ranked(ctx, ssa.value(self.input1).ty())?;
+        let axis = usize::try_from(ctx.attr_data(self.axis).as_i64()?).ok()?;
         let d = *shape.get(axis)?;
         if d == DYNAMIC {
             return None;
         }
-        Some(vec![attr(Const::splat(Scalar::Int(ApInt::new(64, i128::from(d))), Type::tensor(&[1], Ty::INDEX)))])
+        Some(vec![attr(ctx, Const::splat(Scalar::Int(ApInt::new(64, i128::from(d))), ctx.tensor(&[1], Ty::INDEX)))])
     }
 }
 
@@ -764,18 +787,20 @@ impl<'a> Fold<'a> for tosa::DimOp {
 
 /// 两个 `const_shape` 逐元素算（`binaryFold`）
 fn shape_binary<B: Binary>(ssa: &StaticSingleAssignment<'_>, a: ValueId, b: ValueId) -> Option<Vec<Folded>> {
+    let ctx = ssa.ctx();
     let (l, r) = (shape_const(ssa, a)?, shape_const(ssa, b)?);
     let ty = l.ty.clone();
-    binary::<B>(&l, &r, &ty, true)
+    binary::<B>(ctx, &l, &r, ty, true)
 }
 
 /// 一个 `const_shape` 逐元素算（`unaryShapeFold`）
 fn shape_unary(ssa: &StaticSingleAssignment<'_>, a: ValueId, f: impl Fn(ApInt) -> Option<ApInt>) -> Option<Vec<Folded>> {
+    let ctx = ssa.ctx();
     let k = shape_const(ssa, a)?;
-    let n = k.ty.element_count()?;
+    let n = ctx.element_count(k.ty)?;
     let values = (0..n).map(|i| f(k.at(i).int()?).map(Scalar::Int)).collect::<Option<Vec<_>>>()?;
     let ty = k.ty.clone();
-    Some(vec![attr(Const { ty, values, elements: true })])
+    Some(vec![attr(ctx, Const { ty, values, elements: true })])
 }
 
 impl<'a> Fold<'a> for tosa::AddShapeOp {
@@ -868,45 +893,48 @@ impl<'a> Fold<'a> for tosa::Log2FloorShapeOp {
 
 impl<'a> Fold<'a> for tosa::ConcatShapeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         if self.input.is_empty() {
             return None;
         }
         let mut values = Vec::new();
         for &v in &self.input {
             let k = shape_const(ssa, v)?;
-            values.extend((0..k.ty.element_count()?).map(|i| k.at(i)));
+            values.extend((0..ctx.element_count(k.ty)?).map(|i| k.at(i)));
         }
-        let ty = Type::tensor(&[values.len() as i64], Ty::INDEX);
-        Some(vec![attr(Const { ty, values, elements: true })])
+        let ty = ctx.tensor(&[values.len() as i64], Ty::INDEX);
+        Some(vec![attr(ctx, Const { ty, values, elements: true })])
     }
 }
 
 impl<'a> Fold<'a> for tosa::SliceShapeOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let k = shape_const(ssa, self.input)?;
-        let n = k.ty.element_count()?;
-        let start = elems(c, 1)?.at(0).int()?.signed();
-        let size = elems(c, 2)?.at(0).int()?.signed();
+        let n = ctx.element_count(k.ty)?;
+        let start = elems(ctx, c, 1)?.at(0).int()?.signed();
+        let size = elems(ctx, c, 2)?.at(0).int()?.signed();
         if size <= 0 || start < 0 || (start + size) as usize > n {
             return None;
         }
         let values: Vec<Scalar> = (start..start + size).map(|i| k.at(i as usize)).collect();
-        let ty = Type::tensor(&[values.len() as i64], Ty::INDEX);
-        Some(vec![attr(Const { ty, values, elements: true })])
+        let ty = ctx.tensor(&[values.len() as i64], Ty::INDEX);
+        Some(vec![attr(ctx, Const { ty, values, elements: true })])
     }
 }
 
 // ---------------------------------------------------------------- 物化
 
 /// 元素常量（`dense<..>` 等）
-fn is_elements(value: Attr) -> bool {
-    Const::elements_attr(value).is_some() || matches!(value, AttrData::Builtin { name, .. } if &**name == "dense_resource")
+fn is_elements(ctx: &Context, value: Attr) -> bool {
+    Const::elements(ctx, value).is_some() || matches!(ctx.attr_data(value), AttrData::Builtin { name, .. } if ctx.sym_str(*name) == "dense_resource")
 }
 
 impl<'a> Materialize<'a> for tosa::ConstShapeOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
-        let ty = ssa.cfg().interners().legacy_type(h);
-        if !is_shape_type(ty) || !is_elements(value) {
+        let ctx = ssa.ctx();
+        let ty = h;
+        if !is_shape_type(ty) || !is_elements(ctx, value) {
             return None;
         }
         Some(Self { values: value.clone(), output: h, ..Default::default() })
@@ -915,8 +943,9 @@ impl<'a> Materialize<'a> for tosa::ConstShapeOp {
 
 impl<'a> Materialize<'a> for tosa::ConstOp {
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
-        let ty = ssa.cfg().interners().legacy_type(h);
-        if is_shape_type(ty) || !is_elements(value) {
+        let ctx = ssa.ctx();
+        let ty = h;
+        if is_shape_type(ty) || !is_elements(ctx, value) {
             return None;
         }
         Some(Self { values: value.clone(), output: h, ..Default::default() })

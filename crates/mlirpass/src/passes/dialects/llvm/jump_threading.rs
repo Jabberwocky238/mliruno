@@ -17,10 +17,11 @@
 //! 典型是 `Option` / `Result` 的 `?` 链：几个分支各算出（判别值，载荷）合流，合流后再按判别值判一次，可是大多数分支
 //! 传进来的判别值是常量（hex::decode 每个字符的 `val()`）。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId, Context};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -174,6 +175,7 @@ fn eval(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)], b:
 
 /// 同 [`eval`]，运算可以在 `bs` 里任一块
 fn eval_in(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlircontext::BlockId], depth: u32) -> Option<u64> {
+    let ctx = ssa.ctx();
     if let Some(c) = ssa.const_u64(v) {
         return Some(c);
     }
@@ -187,7 +189,7 @@ fn eval_in(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)],
     if !ssa.op(d).parent_block().is_some_and(|pb| bs.contains(&pb)) {
         return None;
     }
-    let w = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)?;
+    let w = ctx.scalar_int_width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
     let ev = |x: ValueId| eval_in(ssa, x, env, bs, depth - 1);
     let op = ssa.op(d);
     let r = if let Some(x) = op.get::<llvm::AddOp>() {
@@ -207,7 +209,7 @@ fn eval_in(ssa: &StaticSingleAssignment<'_>, v: ValueId, env: &[(ValueId, u64)],
     } else if let Some(x) = op.get::<llvm::SelectOp>() {
         if ev(x.condition)? & 1 == 1 { ev(x.true_value)? } else { ev(x.false_value)? }
     } else if let Some(x) = op.get::<llvm::ICmpOp>() {
-        let wo = ssa.value(x.lhs).ty().scalar_int_width().filter(|&w| w <= 64)?;
+        let wo = ctx.scalar_int_width(ssa.value(x.lhs).ty()).filter(|&w| w <= 64)?;
         let (a, c) = (ApInt::low_bits(ev(x.lhs)?, wo), ApInt::low_bits(ev(x.rhs)?, wo));
         let (sa, sc) = (sext(a, wo), sext(c, wo));
         let t = match x.predicate {
@@ -260,6 +262,7 @@ impl JumpThreading {
     /// 入边上条件已定的块直接跳过（见模块说明的第二种形状）。一遍做完：只改前驱的去向，不复制、不删块，
     /// 事实按改之前的控制流图取——跳过的块不定义块外用到的值，每条走得到的路只是少经过几个这样的块，原来成立的条件照样成立
     fn thread_known(&self, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
+        let ctx = &ssa.ctx().clone();
         let Some(cfg) = Cfg::new(ssa, r) else { return };
         let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
         // 能跳过的块：没有块参数，只有结果不出块的纯运算，末尾是两个去向不同的 cond_br（不是循环头、不跳回自己）
@@ -291,7 +294,7 @@ impl JumpThreading {
                 if !ssa.op(pt).is::<llvm::BrOp>() && !ssa.op(pt).is::<llvm::CondBrOp>() {
                     continue;
                 }
-                let Some(h) = self.branches.get(ssa.op(pt).data().name()) else { continue };
+                let Some(h) = self.branches.get(ctx.sym_str(ssa.op(pt).data().name())) else { continue };
                 let slots: Vec<usize> = ssa.op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
                 for slot in slots {
                     let facts = edge_facts(ssa, &cfg, pi, pt, slot);
@@ -319,6 +322,7 @@ impl JumpThreading {
 
     /// 找一处能做的做掉；做了返回真
     fn thread_one(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+        let ctx = cx.ctx();
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         // 不穿过循环头（同 LLVM JumpThreading 的 LoopHeaders）：进循环的前驱传常量初值时会复制循环头、剥出一圈，
         // 循环形状坏了展开 / 向量化就认不出（ops::matmul4 的读 19 → 62）
@@ -361,7 +365,7 @@ impl JumpThreading {
                 if !is_br && !(ssa.op(pt).is::<llvm::CondBrOp>() && p != b) {
                     continue;
                 }
-                let Some(h) = self.branches.get(ssa.op(pt).data().name()) else { continue };
+                let Some(h) = self.branches.get(ctx.sym_str(ssa.op(pt).data().name())) else { continue };
                 let slots: Vec<usize> = ssa.op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
                 for slot in slots {
                 let Some(incoming) = h.operands(ssa, pt, slot) else { continue };
@@ -423,6 +427,7 @@ impl JumpThreading {
         b_ops: &[OpId],
         env: &[(ValueId, u64)],
     ) -> bool {
+        let ctx = cx.ctx();
         let cold = |x: BlockId| ssa.block(x).last_op().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>()) && ssa.block(x).len() <= 3;
         let (c, c_ops_in, cold_side) = if cold(cb.true_dest) && !cold(cb.false_dest) {
             (cb.false_dest, &cb.false_dest_operands, true)
@@ -484,7 +489,7 @@ impl JumpThreading {
         }
         let dest_operands: Vec<ValueId> = s_ops.iter().map(|&v| map.value(v)).collect();
         Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nc));
-        let h = self.branches.get(ssa.op(pt).data().name()).expect("llvm.br is a branch");
+        let h = self.branches.get(ctx.sym_str(ssa.op(pt).data().name())).expect("llvm.br is a branch");
         h.set_operands(ssa, pt, 0, Vec::new());
         ssa.op_mut(pt).set_successor(0, nb);
         let _ = p;
@@ -527,6 +532,7 @@ impl JumpThreading {
         incoming: &[ValueId],
         ops: &[OpId],
     ) {
+        let ctx = cx.ctx();
         // B 里定义、在 B 外有用处的值，和这些用处（先记下：之后加的块参数实参也是用处）
         let defined: Vec<ValueId> = args.iter().copied().chain(ops.iter().flat_map(|&o| ssa.op(o).results().to_vec())).collect();
         let outside: Vec<(ValueId, Vec<mlircontext::Use>)> = defined
@@ -547,7 +553,7 @@ impl JumpThreading {
         let dest_operands: Vec<ValueId> = s_ops.iter().map(|&v| map.value(v)).collect();
         Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nb));
         // 2. P 改跳复制的块
-        let h = self.branches.get(ssa.op(pt).data().name()).expect("llvm.br is a branch");
+        let h = self.branches.get(ctx.sym_str(ssa.op(pt).data().name())).expect("llvm.br is a branch");
         h.set_operands(ssa, pt, slot, Vec::new());
         ssa.op_mut(pt).set_successor(slot, nb);
         // 3. SSA 修补
@@ -613,6 +619,7 @@ impl Updater<'_> {
 
     /// 块 `u` 入口的值；多个前驱汇合的块加块参数，接各前驱末尾的值
     fn value_in(&mut self, ssa: &mut StaticSingleAssignment<'_>, u: usize) -> ValueId {
+        let ctx = &ssa.ctx().clone();
         // 还没接上值的入边（汇合块，前驱），后进先出
         let mut edges = Vec::new();
         let value = self.reaching(ssa, u, &mut edges);
@@ -623,7 +630,7 @@ impl Updater<'_> {
             };
             let (ub, qb) = (self.cfg.blocks[u], self.cfg.blocks[q]);
             let Some(term) = ssa.block(qb).last_op() else { continue };
-            let Some(h) = self.branches.get(ssa.op(term).data().name()) else { continue };
+            let Some(h) = self.branches.get(ctx.sym_str(ssa.op(term).data().name())) else { continue };
             let slots: Vec<usize> = ssa.op(term).successors().iter().enumerate().filter(|&(_, &x)| x == ub).map(|(i, _)| i).collect();
             for i in slots {
                 let mut ins = h.operands(ssa, term, i).unwrap_or_default();
@@ -690,7 +697,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());
@@ -703,7 +710,7 @@ mod tests {
 
     /// 用处离定义很远（中间几百上千个块）：穿过去之后照样在 Ok 的后继加块参数接载荷，用处不再指着合流块自己的参数
     #[test]
-    fn use_far_below_the_threaded_block() {
+    fn use_far_below_the_threaded_block(ctx: &Context) {
         for n in [3, 600, 20_000] {
             let chain: alloc::string::String = (0..n).map(|i| alloc::format!("  llvm.br ^c{i}\n^c{i}:\n")).collect();
             let src = alloc::format!(

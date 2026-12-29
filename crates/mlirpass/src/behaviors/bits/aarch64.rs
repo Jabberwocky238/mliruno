@@ -2,7 +2,7 @@
 //! 存数只读数据的低位、扩展只读源的低位、低位只依赖低位的运算（加减乘、逻辑运算），以及 `w` 形式的运算只读操作数的低 32 位。
 
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlircontext::ValueId;
 
 use super::{Bits, BitsTable, Ext, Known, KnownMap};

@@ -18,7 +18,7 @@ use core::marker::PhantomData;
 use functable::MultiThreadExecutor;
 use mlircontext::{Op, OpId, ValueId};
 use mlirformat::dialects::llvm;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use smallvec::SmallVec;
 
 use super::llvm_lower::header;

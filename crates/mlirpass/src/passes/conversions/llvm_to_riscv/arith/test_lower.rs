@@ -7,7 +7,7 @@ use mlirformat::dialects::{arith, builtin, cf, func, index, memref, riscv};
 use super::ArithToRiscv;
 use crate::{Pass, PassCx};
 
-fn setup(rv32: bool) -> (Context, Dialects) {
+fn setup(ctx: &Context, rv32: bool) -> (Context, Dialects) {
     let mut d = Dialects::new();
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
@@ -25,7 +25,7 @@ fn setup(rv32: bool) -> (Context, Dialects) {
     (ctx, d)
 }
 
-fn lower(src: &str, rv32: bool) -> String {
+fn lower(ctx: &Context, src: &str, rv32: bool) -> String {
     let (ctx, ds) = setup(rv32);
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();

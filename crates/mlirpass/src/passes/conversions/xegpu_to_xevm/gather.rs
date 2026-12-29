@@ -4,8 +4,8 @@
 
 use alloc::vec;
 
-use mlircontext::{Attr, AttrData, Sym, OpId, Ty, TypeData, ValueId};
-use mlirformat::Shaped;
+use mlircontext::{Attr, AttrData, Sym, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{Shaped, Const, Scalar};
 use mlircontext::At;
 use mlirformat::dialects::{arith, llvm, scf, xegpu, xevm};
 
@@ -27,9 +27,9 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
 }
 
 /// memref 的整数地址空间（不是 0 的才用），否则全局（1）
-fn ptr_ty(t: Ty) -> Ty {
-    let space = Shaped::memref(t).ok().and_then(|m| m.memory_space().and_then(|s| s.as_i64())).filter(|&s| s != 0).unwrap_or(1);
-    mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.ptr<{space}>"))
+fn ptr_ty(ctx: &Context, t: Ty) -> Ty {
+    let space = Shaped::memref(t, ctx).and_then(|m| m.memory_space(ctx).and_then(|s| ctx.attr_data(s).as_i64())).filter(|&s| s != 0).unwrap_or(1);
+    mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.ptr<{space}>"))
 }
 
 /// 基址转成 i64
@@ -39,54 +39,56 @@ fn base64(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
 
 /// 基址加 `offset * bytes`（同上游 `addOffsetToBaseAddr`）
 fn add_offset(b: &mut Build<'_, '_>, base: ValueId, offset: ValueId, bytes: i64, at: At) -> ValueId {
+    let ctx = &b.ssa.ctx().clone();
     let t = b.ty(base);
-    let h_result = b.ssa.cfg().interners().legacy_ty(&t);
-    let size = b.value(&arith::Constant { value: Attribute::of_int(bytes.into(), t.clone()), result: h_result, ..Default::default() }, at);
-    let result_ty = b.ssa.cfg().interners().legacy_ty(&t);
+    let h_result = t;
+    let size = b.value(&arith::Constant { value: ctx.attr(AttrData::int(bytes.into(), Some(t.clone()))), result: h_result, ..Default::default() }, at);
+    let result_ty = t;
     let off = b.value(&arith::MulI { lhs: offset, rhs: size, result: result_ty, ..Default::default() }, at);
-    b.value(&arith::AddI { lhs: base, rhs: off, result: b.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at)
+    b.value(&arith::AddI { lhs: base, rhs: off, result: t, ..Default::default() }, at)
 }
 
 /// 元素的位宽（标量即自身）
-fn elem_bits(t: Ty) -> i64 {
-    bits(if t.shape().is_some() { t.element_type() } else { t })
+fn elem_bits(ctx: &Context, t: Ty) -> i64 {
+    bits(ctx, if Shaped::of(t, ctx).and_then(|s| s.shape).is_some() { ctx.elem(t) } else { t })
 }
 
-fn with_cc(name: &str, cc: Attr) -> alloc::vec::Vec<(Sym, Attr)> {
-    vec![NamedAttr { name: Str::from(alloc::string::String::from(name)), value: Some(cc) }]
+fn with_cc(ctx: &Context, name: &str, cc: Attr) -> alloc::vec::Vec<(Sym, Attr)> {
+    vec![(ctx.sym(&alloc::string::String::from(name)), cc)]
 }
 
 fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -> bool {
+    let ctx = &b.ssa.ctx().clone();
     let src = c.operand(b, r.source);
     let off = c.operand(b, r.offsets);
     let mask = c.operand(b, r.mask);
-    let res = c.convert(b.ssa.cfg().interners().legacy_type(r.value)).unwrap_or_else(|| b.ssa.cfg().interners().legacy_type(r.value).clone());
-    let eb = elem_bits(&res);
-    if eb % 8 != 0 || b.ty(off).shape().is_some() || b.ty(mask).shape().is_some() {
+    let res = c.convert(ctx, r.value).unwrap_or_else(|| r.value.clone());
+    let eb = elem_bits(ctx, res);
+    if eb % 8 != 0 || Shaped::of(b.ty(off), ctx).and_then(|s| s.shape).is_some() || Shaped::of(b.ty(mask), ctx).and_then(|s| s.shape).is_some() {
         return false;
     }
     let at = At::Before(o);
     let base = base64(b, src, at);
     let addr = add_offset(b, base, off, eb / 8, at);
-    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr_ty(&b.ty(r.source)));
+    let h_res = ptr_ty(ctx, b.ty(r.source));
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
-    let results_ty: Vec<Ty> = vec![b.ssa.cfg().interners().legacy_ty(&res)];
+    let results_ty: Vec<Ty> = vec![res];
     let n = b.op(&scf::If { condition: mask, results: results_ty, ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let else_b = b.ssa.region_mut(regions[1]).add_block();
-    let h_res = b.ssa.cfg().interners().legacy_ty(&res);
+    let h_res = res;
     let l = b.op(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, At::End(then_b));
-    b.ssa.op_mut(l).edit_attrs(|o, itn| o.extend_attrs(itn, with_cc("cache_control", load_cc(&r.l1_hint, &r.l3_hint))));
-    let lv = b.ssa.op(l).result(0);
+    b.ssa.op_mut(l).edit(|o, ctx| o.extend_attrs(ctx, with_cc(ctx, "cache_control", load_cc(&r.l1_hint, &r.l3_hint))));
+    let lv = b.ssa.op(l).results()[0];
     b.op(&scf::YieldOp { results: vec![lv], ..Default::default() }, At::End(then_b));
-    let e = res.shape().map_or(res.clone(), |_| res.element_type().clone());
-    let zero = if let TypeData::Float(kind) = e { Attribute::from_float(mlirformat::ApFloat { kind, bits: 0 }, e.clone()) } else { Attribute::of_int(i128::from(0), Type::int(bits(&e) as u32)) };
-    let zero = if res.shape().is_some() { AttrData::Builtin { name: "dense".into(), body: alloc::format!("<{}>", if matches!(e, TypeData::Float(_)) { "0.000000e+00" } else { "0" }).into(), ty: Some(res.clone()) } } else { zero };
-    let h_result = b.ssa.cfg().interners().legacy_ty(&res);
+    let e = Shaped::of(res, ctx).and_then(|s| s.shape).map_or(res.clone(), |_| ctx.elem(res).clone());
+    let zero = if let TypeData::Float(kind) = ctx.ty_data(e) { Const::scalar(Scalar::Float(mlirformat::ApFloat { *kind, bits: 0 }), e.clone()).into_attr(ctx) } else { ctx.attr(AttrData::int(i128::from(0), Some(ctx.int(bits(ctx, e) as u32)))) };
+    let zero = if Shaped::of(res, ctx).and_then(|s| s.shape).is_some() { AttrData::Builtin { name: "dense".into(), body: alloc::format!("<{}>", if matches!(ctx.ty_data(e), TypeData::Float(_)) { "0.000000e+00" } else { "0" }).into(), ty: Some(res.clone()) } } else { zero };
+    let h_result = res;
     let z = b.value(&arith::Constant { value: zero, result: h_result, ..Default::default() }, At::End(else_b));
     b.op(&scf::YieldOp { results: vec![z], ..Default::default() }, At::End(else_b));
-    let v = b.ssa.op(n).result(0);
+    let v = b.ssa.op(n).results()[0];
     Conv::replace(b, o, v);
     true
 }
@@ -96,43 +98,44 @@ fn store(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::StoreScatterOp
     let dst = c.operand(b, r.dest);
     let off = c.operand(b, r.offsets);
     let mask = c.operand(b, r.mask);
-    let eb = elem_bits(&b.ty(val));
-    if eb % 8 != 0 || b.ty(off).shape().is_some() || b.ty(mask).shape().is_some() {
+    let eb = elem_bits(ctx, b.ty(val));
+    if eb % 8 != 0 || Shaped::of(b.ty(off), ctx).and_then(|s| s.shape).is_some() || Shaped::of(b.ty(mask), ctx).and_then(|s| s.shape).is_some() {
         return false;
     }
     let at = At::Before(o);
     let base = base64(b, dst, at);
     let addr = add_offset(b, base, off, eb / 8, at);
-    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr_ty(&b.ty(r.dest)));
+    let h_res = ptr_ty(ctx, b.ty(r.dest));
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: h_res, ..Default::default() }, at);
     let n = b.op(&scf::If { condition: mask, results: vec![], ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let s = b.op(&llvm::StoreOp { value: val, addr: ptr, ..Default::default() }, At::End(then_b));
-    b.ssa.op_mut(s).edit_attrs(|o, itn| o.extend_attrs(itn, with_cc("cache_control", store_cc(&r.l1_hint, &r.l3_hint))));
+    b.ssa.op_mut(s).edit(|o, ctx| o.extend_attrs(ctx, with_cc(ctx, "cache_control", store_cc(&r.l1_hint, &r.l3_hint))));
     b.op(&scf::YieldOp { results: vec![], ..Default::default() }, At::End(then_b));
     b.ssa.op_mut(o).erase();
     true
 }
 
 fn prefetch(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::PrefetchOp) -> bool {
+    let ctx = &b.ssa.ctx().clone();
     let src = c.operand(b, r.source);
     let off = c.operand(b, r.offsets);
     let at = At::Before(o);
     let mut base = base64(b, src, at);
-    if b.ty(off).shape().is_some() {
+    if Shaped::of(b.ty(off), ctx).and_then(|s| s.shape).is_some() {
         return false;
     }
     let st = b.ty(r.source);
-    let bytes = match Shaped::memref(&st) {
-        Ok(m) => bits(m.elem()) / 8,
-        Err(()) => match r.offset_align_byte.as_ref().and_then(|a| a.as_i64()) {
+    let bytes = match Shaped::memref(st, ctx) {
+        Some(m) => bits(ctx, m.elem()) / 8,
+        None => match r.offset_align_byte.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()) {
             Some(n) => n as i64,
             None => return false,
         },
     };
     base = add_offset(b, base, off, bytes, at);
-    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr_ty(&st));
+    let h_res = ptr_ty(ctx, st);
     let ptr = b.value(&llvm::IntToPtrOp { arg: base, res: h_res, ..Default::default() }, at);
     b.op(&xevm::PrefetchOp { ptr, cache_control: Some(load_cc(&r.l1_hint, &r.l3_hint)), ..Default::default() }, at);
     b.ssa.op_mut(o).erase();

@@ -1,9 +1,10 @@
 //! 循环界、静态下标数组与 tensor 类型的公用小工具（MLIR 的 `OpFoldResult`、`dispatchIndexOpFoldResults`、
 //! `getValueOrCreateConstantIndexOp`、`tensor::preservesStaticInformation` 一类）
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Const, Shaped};
 use mlirformat::dialects::arith;
 
@@ -23,9 +24,9 @@ pub(super) fn bound_int(rw: &Rewriter<'_, '_>, b: Bound) -> Option<i64> {
 }
 
 /// 静态数组与动态值合成一列界（MLIR 的 `getMixedValues`）
-pub(super) fn mixed(stat: Attr, dynamic: &[ValueId]) -> Vec<Bound> {
+pub(super) fn mixed(ctx: &Context, stat: Attr, dynamic: &[ValueId]) -> Vec<Bound> {
     let mut d = dynamic.iter();
-    stat.ints()
+    Const::ints_of(ctx, stat)
         .unwrap_or_default()
         .into_iter()
         .map(|x| {
@@ -39,7 +40,7 @@ pub(super) fn mixed(stat: Attr, dynamic: &[ValueId]) -> Vec<Bound> {
 }
 
 /// 一列界拆回动态值与静态数组（MLIR 的 `dispatchIndexOpFoldResults`）
-pub(super) fn split(bs: &[Bound]) -> (Vec<ValueId>, Attr) {
+pub(super) fn split(ctx: &Context, bs: &[Bound]) -> (Vec<ValueId>, Attr) {
     let mut dynamic = Vec::new();
     let stat: Vec<i64> = bs
         .iter()
@@ -51,7 +52,7 @@ pub(super) fn split(bs: &[Bound]) -> (Vec<ValueId>, Attr) {
             Bound::Index(i) => i,
         })
         .collect();
-    (dynamic, Attribute::dense_i64(&stat))
+    (dynamic, ctx.dense_i64(&stat))
 }
 
 /// 常量值的界换成静态的（MLIR 的 `foldDynamicIndexList`）；有改动时为真
@@ -71,15 +72,16 @@ pub(super) fn fold_constants(rw: &Rewriter<'_, '_>, bs: &mut [Bound], non_negati
 
 /// 新建 `arith.constant k : index`
 pub(super) fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let c = rw.create(
         &arith::Constant {
-            value: Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into(),
+            value: Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx),
             result: Ty::INDEX,
             ..Default::default()
         },
         before,
     );
-    rw.ssa().op(c).result(0)
+    rw.ssa().op(c).results()[0]
 }
 
 /// 界的 SSA 值，静态的就新建常量（MLIR 的 `getValueOrCreateConstantIndexOp`）
@@ -92,28 +94,29 @@ pub(super) fn bound_value(rw: &mut Rewriter<'_, '_>, b: Bound, before: OpId) -> 
 
 /// 有符号循环的静态迭代次数
 pub(super) fn trips(rw: &Rewriter<'_, '_>, lb: Bound, ub: Bound, step: Bound) -> Option<u128> {
+    let ctx = rw.ctx();
     let (ssa, fold, ctx) = (rw.ssa(), rw.behaviors().fold(), rw.ctx());
     trip_count(ssa, &|v| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?), lb, ub, step, true)
 }
 
 /// 有秩 tensor 类型的形状（动态维为 [`DYNAMIC`]）
-pub(super) fn tensor_shape(t: Ty) -> Option<Vec<i64>> {
-    Shaped::tensor(t).ok()?.dims()
+pub(super) fn tensor_shape(ctx: &Context, t: Ty) -> Option<Vec<i64>> {
+    Shaped::tensor(t, ctx)?.dims()
 }
 
 /// 与 `t` 元素类型、编码相同、形状为 `shape` 的有秩 tensor 类型
-pub(super) fn tensor_like(t: Ty, shape: &[i64], keep_encoding: bool) -> Option<Ty> {
-    let s = t.shaped()?;
-    let mut n = Type::tensor(shape, (*s.elem).clone());
-    if keep_encoding && let TypeData::Shaped(ns) = &mut n {
+pub(super) fn tensor_like(ctx: &Context, t: Ty, shape: &[i64], keep_encoding: bool) -> Option<Ty> {
+    let s = Shaped::of(t, ctx)?;
+    let mut n = ctx.tensor(shape, (*s.elem).clone());
+    if keep_encoding && let Some(ns) = Shaped::of(mut n, ctx) {
         ns.extras = s.extras.clone();
     }
     Some(n)
 }
 
 /// `target` 是不丢 `source` 里静态信息的有秩 tensor 类型（MLIR 的 `tensor::preservesStaticInformation`）
-pub(super) fn preserves_static_information(source: Ty, target: Ty) -> bool {
-    let (Some(a), Some(b)) = (source.shaped(), target.shaped()) else { return false };
-    let (Some(sa), Some(sb)) = (tensor_shape(source), tensor_shape(target)) else { return false };
+pub(super) fn preserves_static_information(ctx: &Context, source: Ty, target: Ty) -> bool {
+    let (Some(a), Some(b)) = (Shaped::of(source, ctx), Shaped::of(target, ctx)) else { return false };
+    let (Some(sa), Some(sb)) = (tensor_shape(ctx, source), tensor_shape(ctx, target)) else { return false };
     a.elem == b.elem && sa.len() == sb.len() && a.extras == b.extras && sa.iter().zip(&sb).all(|(&x, &y)| x == DYNAMIC || y != DYNAMIC)
 }

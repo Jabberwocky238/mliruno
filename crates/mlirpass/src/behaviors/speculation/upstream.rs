@@ -1,7 +1,8 @@
 //! 上游方言里条件可推测的 op（`ConditionallySpeculatable`，各自的 `getSpeculatability`）。
 //! linalg 结构化 op 一族按 trait 位 `LinalgOp` 判断，不在这里登记。
 
-use mlircontext::OpId;
+use mlirformat::Shaped;
+use mlircontext::{OpId, Context};
 use mlirformat::dialects::{affine, arith, gpu, linalg, llvm, memref, scf, tensor, vector};
 
 use super::{SpecCx, Speculatability, Speculate, SpeculateTable};
@@ -22,12 +23,14 @@ pub(super) fn register(t: &mut SpeculateTable) {
 
 /// 无符号：除数非零
 fn nonzero(cx: &SpecCx<'_, '_>, rhs: mlircontext::ValueId) -> Speculatability {
-    Speculatability::when(cx.int(rhs).is_some_and(|n| n != 0))
+    let ctx = cx.ssa().ctx();
+    Speculatability::when(cx.int(ctx, rhs).is_some_and(|n| n != 0))
 }
 
 /// 有符号除法：除数非零且不是 -1（`INT_MIN / -1` 溢出）
 fn nonzero_not_minus_one(cx: &SpecCx<'_, '_>, rhs: mlircontext::ValueId) -> Speculatability {
-    Speculatability::when(cx.int(rhs).is_some_and(|n| n != 0 && n != -1))
+    let ctx = cx.ssa().ctx();
+    Speculatability::when(cx.int(ctx, rhs).is_some_and(|n| n != 0 && n != -1))
 }
 
 impl Speculate<'_> for arith::DivUI {
@@ -95,58 +98,66 @@ impl Speculate<'_> for arith::RemSI {
 /// 步长为 1 的循环一定会结束：可递归推测
 impl Speculate<'_> for affine::ForOp {
     fn speculatability(&self, _: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        Speculatability::recursive_when(self.step_value() == 1)
+        let ctx = _.ssa().ctx();
+        Speculatability::recursive_when(self.step_value(ctx) == 1)
     }
 }
 
 impl Speculate<'_> for scf::For {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        Speculatability::recursive_when(cx.int(self.step) == Some(1))
+        let ctx = cx.ssa().ctx();
+        Speculatability::recursive_when(cx.int(ctx, self.step) == Some(1))
     }
 }
 
 /// 下标是常量且小于有秩源的秩
-fn dim(cx: &SpecCx<'_, '_>, source: mlircontext::ValueId, index: mlircontext::ValueId) -> Speculatability {
-    let rank = cx.ssa().value(source).ty().shape().map(<[_]>::len);
-    Speculatability::when(matches!((cx.int(index), rank), (Some(i), Some(r)) if i >= 0 && (i as usize) < r))
+fn dim(ctx: &Context, cx: &SpecCx<'_, '_>, source: mlircontext::ValueId, index: mlircontext::ValueId) -> Speculatability {
+    let rank = Shaped::of(cx.ssa().value(source).ty(), ctx).and_then(|s| s.shape).map(<[_]>::len);
+    Speculatability::when(matches!((cx.int(ctx, index), rank), (Some(i), Some(r)) if i >= 0 && (i as usize) < r))
 }
 
 impl Speculate<'_> for memref::DimOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        dim(cx, self.source, self.index)
+        let ctx = cx.ssa().ctx();
+        dim(ctx, cx, self.source, self.index)
     }
 }
 
 impl Speculate<'_> for tensor::DimOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, _: OpId) -> Speculatability {
-        dim(cx, self.source, self.index)
+        let ctx = cx.ssa().ctx();
+        dim(ctx, cx, self.source, self.index)
     }
 }
 
 /// 纯张量语义（不涉及 memref）的 vector 读写可推测
 impl Speculate<'_> for vector::TransferReadOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
-        Speculatability::when(cx.tensor_semantics(o))
+        let ctx = cx.ssa().ctx();
+        Speculatability::when(cx.tensor_semantics(ctx, o))
     }
 }
 
 impl Speculate<'_> for vector::TransferWriteOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
-        Speculatability::when(cx.tensor_semantics(o))
+        let ctx = cx.ssa().ctx();
+        Speculatability::when(cx.tensor_semantics(ctx, o))
     }
 }
 
 /// 纯张量语义，且带填充值、或分块都是常量且形状全静态
 impl Speculate<'_> for linalg::PackOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
-        Speculatability::when(cx.tensor_semantics(o) && (self.padding_value.len() == 1 || (self.inner_tiles.is_empty() && cx.all_static(o))))
+        let ctx = cx.ssa().ctx();
+        Speculatability::when(cx.tensor_semantics(ctx, o) && (self.padding_value.len() == 1 || (self.inner_tiles.is_empty() && cx.all_static(ctx, o))))
     }
 }
 
 /// 纯张量语义，分块都是常量且形状全静态
 impl Speculate<'_> for linalg::UnPackOp {
     fn speculatability(&self, cx: &SpecCx<'_, '_>, o: OpId) -> Speculatability {
-        Speculatability::when(cx.tensor_semantics(o) && self.inner_tiles.is_empty() && cx.all_static(o))
+        let ctx = cx.ssa().ctx();
+        Speculatability::when(cx.tensor_semantics(ctx, o) && self.inner_tiles.is_empty() && cx.all_static(ctx, o))
     }
 }
 

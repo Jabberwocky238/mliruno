@@ -6,17 +6,18 @@
 //! - 整数常量的读法与按位宽规范化、`switch` 的分支值、沿 `insertvalue` 链取结构体字段。
 //! - 函数头：有函数体的 `llvm.func` 换成 `func.func`（返回值走寄存器，签名只有参数），声明删掉。
 
+use mlirformat::{Shaped, Const};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, RegionId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, RegionId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::RegionDom;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use crate::PassCx;
 
 /// 窄整数过调用边界时由产生它的一方（实参是调用方，返回值是被调方）做的扩展：参数属性 `llvm.zeroext` / `llvm.signext`。
@@ -31,10 +32,10 @@ pub(super) enum NarrowExt {
 
 impl NarrowExt {
     /// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个的
-    pub(super) fn of(attrs: Option<Attr>, i: usize) -> Self {
-        if has_attr(attrs, i, "llvm.zeroext") {
+    pub(super) fn of(ctx: &Context, attrs: Option<Attr>, i: usize) -> Self {
+        if has_attr(ctx, attrs, i, "llvm.zeroext") {
             Self::Zero
-        } else if has_attr(attrs, i, "llvm.signext") {
+        } else if has_attr(ctx, attrs, i, "llvm.signext") {
             Self::Sign
         } else {
             Self::None
@@ -42,21 +43,22 @@ impl NarrowExt {
     }
 
     /// 前 `n` 个参数的
-    pub(super) fn all(attrs: Option<Attr>, n: usize) -> Vec<Self> {
-        (0..n).map(|i| Self::of(attrs, i)).collect()
+    pub(super) fn all(ctx: &Context, attrs: Option<Attr>, n: usize) -> Vec<Self> {
+        (0..n).map(|i| Self::of(ctx, attrs, i)).collect()
     }
 
     /// `llvm.return`（`op`）所在函数的返回值的
     pub(super) fn of_return(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Self {
+        let ctx = ssa.ctx();
         let f = ssa.op(op).parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>());
-        Self::of(f.and_then(|f| f.res_attrs).as_ref(), 0)
+        Self::of(ctx, f.and_then(|f| f.res_attrs), 0)
     }
 }
 
 /// 参数属性 `attrs` 里第 `i` 个带属性 `name`
-pub(super) fn has_attr(attrs: Option<Attr>, i: usize, name: &str) -> bool {
-    let Some(AttrData::Array(dicts)) = attrs else { return false };
-    matches!(dicts.get(i), Some(AttrData::Dict(d)) if d.iter().any(|a| a.name == name))
+pub(super) fn has_attr(ctx: &Context, attrs: Option<Attr>, i: usize, name: &str) -> bool {
+    let Some(AttrData::Array(dicts)) = attrs.map(|x| ctx.attr_data(x)) else { return false };
+    matches!(dicts.get(i).map(|x| ctx.attr_data(*x)), Some(AttrData::Dict(d)) if d.iter().any(|a| a.0 == ctx.sym(name)))
 }
 
 /// 把 `v` 截到 `w` 位再按有符号解释（`i1` 按无符号：0 / 1）
@@ -104,7 +106,7 @@ fn sink_cmps(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
     let cmps: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::ICmpOp>()).collect();
     for c in cmps {
         let Some(home) = ssa.op(c).parent_block() else { continue };
-        let res = ssa.op(c).result(0);
+        let res = ssa.op(c).results()[0];
         // （块，该块里的使用：op、操作数下标）
         let mut by_block: Vec<(BlockId, Vec<(OpId, usize)>)> = Vec::new();
         for u in ssa.value(res).uses().to_vec() {
@@ -133,7 +135,7 @@ fn sink_cmps(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
             let mut map = mlircontext::Mapping::new();
             let n = ssa.op_mut(c).clone_op(&mut map);
             ssa.op_mut(n).insert(At::Before(first));
-            let nv = ssa.op(n).result(0);
+            let nv = ssa.op(n).results()[0];
             for (o, i) in us {
                 ssa.op_mut(o).set_operand(i, nv);
             }
@@ -208,16 +210,16 @@ pub(super) fn layout_blocks(ssa: &mut StaticSingleAssignment<'_>, region: Region
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
-pub(crate) fn case_values(a: &Option<Attr>) -> Option<Vec<i64>> {
+pub(crate) fn case_values(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i64>> {
     let Some(a) = a else { return Some(Vec::new()) };
     // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定。只读不宽于 64 位的元素：`ints` 把每个元素
     // 截成 i64，i128 的 case 会被截错（probe switch128 回归）；宽的照旧（十进制超出 i64 时读不出，留给 `case_values_wide`）
-    let narrow = matches!(a, AttrData::Builtin { ty: Some(t), .. } if t.element_type().int_width().is_some_and(|(w, _)| w <= 64));
-    if narrow && let Ok(c) = mlirformat::Const::try_from(a) {
-        return c.ints();
+    let narrow = matches!(ctx.attr_data(*a), AttrData::Builtin { ty: Some(t), .. } if Shaped::int_width_of(ctx.elem(*t), ctx).is_some_and(|(w, _)| w <= 64));
+    if narrow && let Some(c) = mlirformat::Const::of(ctx, *a) {
+        return c.ints(ctx);
     }
-    let body = match a {
-        AttrData::Builtin { body, .. } => &**body,
+    let body = match ctx.attr_data(*a) {
+        AttrData::Builtin { body, .. } => &*body,
         AttrData::DenseArray { .. } => return a.dense_ints()?.into_iter().map(|x| x.as_i64()).collect(),
         _ => return None,
     };
@@ -228,8 +230,8 @@ pub(crate) fn case_values(a: &Option<Attr>) -> Option<Vec<i64>> {
 }
 
 /// `i128` 的 `case_values`（`dense<[...]>` 里的十进制，超出 64 位）
-pub(crate) fn case_values_wide(a: &Option<Attr>) -> Option<Vec<i128>> {
-    let Some(AttrData::Builtin { body, .. }) = a else { return a.is_none().then(Vec::new) };
+pub(crate) fn case_values_wide(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i128>> {
+    let Some(AttrData::Builtin { body, .. }) = a.map(|x| ctx.attr_data(x)) else { return a.is_none().then(Vec::new) };
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .filter(|s| !s.is_empty() && *s != "dense")
         .map(|s| s.parse::<i128>().ok())
@@ -237,20 +239,20 @@ pub(crate) fn case_values_wide(a: &Option<Attr>) -> Option<Vec<i128>> {
 }
 
 /// 聚合的一个叶子：（`insertvalue` / `extractvalue` 的位置，类型，字节偏移）
-pub(super) type Leaf = (Vec<i64>, Ty, u64);
+pub(super) type Leaf = (Vec<i64>, LlvmTy, u64);
 
 /// 类型 `t` 的各叶子（标量），嵌套的结构体、数组一直拆到底；标量自己是一个叶子（位置为空）
-pub(super) fn leaves(t: &Ty) -> Vec<Leaf> {
-    fn walk(t: &Ty, path: &mut Vec<i64>, off: u64, out: &mut Vec<Leaf>) {
+pub(super) fn leaves(t: &LlvmTy) -> Vec<Leaf> {
+    fn walk(t: &LlvmTy, path: &mut Vec<i64>, off: u64, out: &mut Vec<Leaf>) {
         match t {
-            Ty::Array(n, e) => {
+            LlvmTy::Array(n, e) => {
                 for i in 0..*n {
                     path.push(i as i64);
                     walk(e, path, off + i * e.size(), out);
                     path.pop();
                 }
             }
-            Ty::Struct { fields, .. } => {
+            LlvmTy::Struct { fields, .. } => {
                 for (i, f) in fields.iter().enumerate() {
                     let fo = t.field_offset(i).unwrap_or(0);
                     path.push(i as i64);
@@ -269,12 +271,13 @@ pub(super) fn leaves(t: &Ty) -> Vec<Leaf> {
 /// 沿 `insertvalue` 链找出聚合值 `v` 里下标路径 `path` 处的叶子：`Some(None)` 为没填过（链的起点是 undef /
 /// poison）；聚合不是这样拼出来的为 `None`
 pub(super) fn leaf_value(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, mut path: &[i64]) -> Option<Option<ValueId>> {
+    let ctx = ssa.ctx();
     loop {
         if path.is_empty() {
             return Some(Some(v));
         }
         if let Some(ins) = ssa.value(v).defining::<llvm::InsertValueOp>() {
-            let pos = ins.position.ints()?;
+            let pos = Const::ints_of(ctx, ins.position)?;
             if path.starts_with(&pos) {
                 v = ins.value;
                 path = &path[pos.len()..];
@@ -291,14 +294,15 @@ pub(super) fn leaf_value(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, mut p
 
 /// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
 pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
+    let ctx = cx.ctx();
     let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return };
     let Some(&entry) = ssa.region(f.body).blocks().first() else {
         ssa.op_mut(op).erase();
         return;
     };
-    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
-    let sym_name = match &f.sym_name {
-        AttrData::Str { lit, .. } => String::from(&**lit),
+    let inputs: Vec<Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+    let sym_name = match ctx.attr_data(f.sym_name) {
+        AttrData::Str { text: lit, .. } => String::from(ctx.sym_str(*lit)),
         _ => return,
     };
     // 模块内部的（`internal` / `private` 链接）记成 private
@@ -307,13 +311,13 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: O
     let n = b.op(
         &func::FuncOp {
             sym_name,
-            function_type: TypeData::Function(Box::new(FunctionType { inputs, results: Vec::new() })),
+            function_type: ctx.ty(TypeData::Function { inputs: inputs.into(), results: Vec::new().into() }),
             sym_visibility: local.then(|| String::from("private")),
             ..Default::default()
         },
         At::Before(op),
     );
-    let r = b.ssa.op(n).region(0);
+    let r = b.ssa.op(n).regions()[0];
     b.ssa.region_mut(f.body).splice(r, 0);
     b.ssa.op_mut(op).erase();
 }

@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use super::{Entry, Table, Typed};
 use mlircontext::{Attr, AttrData, Op, OpId, ValueId};
 use mlirformat::dialects;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 行为"分支"：按具体 op 实现；后继按 op 的后继平铺后的序号
 pub trait Branch<'a>: Op {

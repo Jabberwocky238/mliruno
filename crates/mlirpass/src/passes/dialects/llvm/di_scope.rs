@@ -91,18 +91,19 @@ fn compile_unit_file(cu: &str) -> Option<&str> {
 }
 
 fn loc_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Location {
-    ssa.op(op).loc().map_or(Location::Unknown, |l| Location::parse(l))
+    ssa.op(op).data().loc().map_or(Location::Unknown, |l| Location::parse(l))
 }
 
 fn set_loc(ssa: &mut StaticSingleAssignment<'_>, op: OpId, loc: &Location) {
-    ssa.op_mut(op).set_loc(Some(Str::from(loc.to_string())));
+    let ctx = &ssa.ctx().clone();
+    ssa.op_mut(op).set_loc(Some(ctx.sym(&loc.to_string())));
 }
 
 /// IR 里已用到的 `distinct[N]` 编号的下一个
 fn next_distinct(ssa: &StaticSingleAssignment<'_>, root: OpId) -> u64 {
     let mut next = 0;
     for o in ssa.op(root).preorder() {
-        let Some(l) = ssa.op(o).loc() else { continue };
+        let Some(l) = ssa.op(o).data().loc() else { continue };
         let mut rest: &str = l;
         while let Some(i) = rest.find("distinct[") {
             rest = &rest[i + "distinct[".len()..];

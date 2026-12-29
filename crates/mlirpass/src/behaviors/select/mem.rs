@@ -5,12 +5,12 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Context};
 use mlirformat::dialects::llvm;
 
 use super::{ISel, ISelTarget, Select, SelectRule};
 use crate::RuleTable;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 
 /// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
 const DYNAMIC: i64 = i32::MIN as i64;
@@ -21,9 +21,10 @@ impl<'a> Select<'a> for llvm::GEPOp {
     where
         'a: 's,
     {
+        let ctx = &e.ir().ctx().clone();
         let r = self;
-        let AttrData::Type(t) = &r.elem_type else { return false };
-        let Some(elem) = E::layout_ty(t) else { return false };
+        let AttrData::Type(t) = ctx.attr_data(r.elem_type) else { return false };
+        let Some(elem) = E::layout_ty(*t) else { return false };
         let Some(raw) = r.raw_constant_indices.dense_ints().and_then(|xs| xs.into_iter().map(|x| x.as_i64()).collect::<Option<Vec<i64>>>()) else { return false };
 
         // 常量偏移，以及（动态下标，元素大小）
@@ -34,13 +35,13 @@ impl<'a> Select<'a> for llvm::GEPOp {
         for (i, &k) in raw.iter().enumerate() {
             let idx = if k == DYNAMIC {
                 let Some(&v) = dynamic.next() else { return false };
-                e.const_int(v).map_or(Err(v), Ok)
+                e.const_int(ctx, v).map_or(Err(v), Ok)
             } else {
                 Ok(k)
             };
             let (scale, next) = if i == 0 {
                 (cur.size() as i64, cur)
-            } else if let Ty::Struct { .. } = cur {
+            } else if let LlvmTy::Struct { .. } = cur {
                 // 结构体字段的下标必须是常量
                 let Ok(k) = idx else { return false };
                 let Some(fo) = cur.field_offset(k as usize) else { return false };
@@ -80,21 +81,22 @@ impl<'a> Select<'a> for llvm::LoadOp {
     where
         'a: 's,
     {
+        let ctx = &e.ir().ctx().clone();
         let r = self;
-        if super::wide::wide_load(e, op, r) {
+        if super::wide::wide_load(ctx, e, op, r) {
             return true;
         }
-        let Some(k) = E::mem_kind(e.ir().cfg().interners().legacy_type(r.res), true) else { return false };
+        let Some(k) = E::mem_kind(r.res, true) else { return false };
         let sext = e.load_sext_only(op);
         let Some(p) = e.get(r.addr) else { return false };
         if let Some(v) = e.load_ordered(k, p, r.ordering, sext) {
             e.replace(op, &[v]);
             return true;
         }
-        e.mem_fence(r.ordering, r.syncscope.as_ref(), true, false);
+        e.mem_fence(r.ordering, r.syncscope, true, false);
         let a = e.addr(p, k);
         let v = e.load(k, &a, sext);
-        e.mem_fence(r.ordering, r.syncscope.as_ref(), true, true);
+        e.mem_fence(r.ordering, r.syncscope, true, true);
         e.replace(op, &[v]);
         true
     }
@@ -106,8 +108,9 @@ impl<'a> Select<'a> for llvm::StoreOp {
     where
         'a: 's,
     {
+        let ctx = &e.ir().ctx().clone();
         let r = self;
-        if super::wide::wide_store(e, op, r) {
+        if super::wide::wide_store(ctx, e, op, r) {
             return true;
         }
         let Some(k) = E::mem_kind(e.rw().ssa().value(r.value).ty(), false) else { return false };
@@ -116,10 +119,10 @@ impl<'a> Select<'a> for llvm::StoreOp {
             e.rw().erase(op);
             return true;
         }
-        e.mem_fence(r.ordering, r.syncscope.as_ref(), false, false);
+        e.mem_fence(r.ordering, r.syncscope, false, false);
         let a = e.addr(p, k);
         e.store(k, &a, d);
-        e.mem_fence(r.ordering, r.syncscope.as_ref(), false, true);
+        e.mem_fence(r.ordering, r.syncscope, false, true);
         e.rw().erase(op);
         true
     }
@@ -131,12 +134,13 @@ impl<'a> Select<'a> for llvm::AddressOfOp {
     where
         'a: 's,
     {
-        let AttrData::SymbolRef(path) = &self.global_name else { return false };
+        let ctx = &e.ir().ctx().clone();
+        let AttrData::SymbolRef(path) = ctx.attr_data(self.global_name) else { return false };
         let Some(name) = path.last() else { return false };
         if e.addr_of_skip(op) {
             return false;
         }
-        let v = e.symbol_addr(name);
+        let v = e.symbol_addr(ctx.sym_str(*name));
         e.replace(op, &[v]);
         true
     }
@@ -148,7 +152,8 @@ impl<'a> Select<'a> for llvm::FenceOp {
     where
         'a: 's,
     {
-        let single = matches!(&self.syncscope, Some(AttrData::Str { lit, .. }) if &**lit == "singlethread");
+        let ctx = &e.ir().ctx().clone();
+        let single = matches!(self.syncscope.map(|x| ctx.attr_data(x)), Some(AttrData::Str { text: lit, .. }) if &*lit == "singlethread");
         if !single {
             e.atomic_fence(self.ordering);
         }

@@ -10,13 +10,13 @@ use mlircontext::{Def, StaticSingleAssignment};
 /// 结构等价的比较，记着左右值、块的对应
 pub(crate) struct RegionEquivalence<'r, 'a> {
     ctx: &'r Context,
-    ssa: &'r StaticSingleAssignment<'_>,
+    ssa: &'r StaticSingleAssignment<'a>,
     values: IdMap<ValueId, ValueId>,
     blocks: IdMap<BlockId, BlockId>,
 }
 
 impl<'r, 'a> RegionEquivalence<'r, 'a> {
-    pub(crate) fn new(ctx: &'r Context, ssa: &'r StaticSingleAssignment<'_>) -> Self {
+    pub(crate) fn new(ctx: &'r Context, ssa: &'r StaticSingleAssignment<'a>) -> Self {
         Self { ctx, ssa, values: IdMap::default(), blocks: IdMap::default() }
     }
 
@@ -107,7 +107,7 @@ impl BlockNumbering {
         match ssa.value(v).def() {
             Def::Arg(_, i) => Some(i as usize),
             Def::Result(o, k) => Some(self.order.get(&o)? + k as usize),
-            Def::Forward => None,
+            Def::Forward(_) => None,
         }
     }
 }

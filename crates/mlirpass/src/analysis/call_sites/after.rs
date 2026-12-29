@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, IdSet, OpId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::CallSites;
 use crate::behaviors::Roles;

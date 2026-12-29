@@ -42,8 +42,8 @@ impl<A: LinkArch> Session<'_, A> {
         if s.bind == STB_LOCAL {
             return ok(s);
         }
-        match self.globals.get(&s.name) {
-            Some(&Def::Sym { file, sym, .. }) => ok(&self.files[file].symbols()[sym]),
+        match self.def_of(fi, idx) {
+            Some(Def::Sym { file, sym, .. }) => ok(&self.files[file].symbols()[sym]),
             Some(Def::Common { .. }) => true,
             None => PROVIDED.contains(&s.name.as_str()),
         }

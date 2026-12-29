@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::BlockId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// LLVM `scc_iterator` 的状态
 pub(crate) struct BlockSccs {

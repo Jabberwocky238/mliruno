@@ -1,21 +1,21 @@
 //! scf 方言的 region 分支（MLIR `SCF.cpp` 里各 op 的 `getSuccessorRegions` 等）
 
+use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::borrow::Cow;
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
-use mlirformat::Const;
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{Const, Shaped, ApInt};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::OverflowFlags;
 use mlirformat::dialects::{arith, scf};
 
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 常量 `i1` 的值（`BoolAttr`）
-fn bool_const(a: Option<Cow<'_, Attr>>) -> Option<bool> {
-    let k = Const::try_from(&*a?).ok()?;
-    if k.elements || k.ty.int_width()?.0 != 1 {
+fn bool_const(ctx: &Context, a: Option<Cow<'_, Attr>>) -> Option<bool> {
+    let k = Const::of(ctx, a?)?;
+    if k.elements || Shaped::int_width_of(k.ty, ctx)?.0 != 1 {
         return None;
     }
     Some(!k.values[0].int()?.is_zero())
@@ -35,12 +35,13 @@ pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u
 
 /// 静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）；`konst` 给出常量值
 pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn Fn(ValueId) -> Option<Cow<'c, Attr>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
+    let ctx = ssa.ctx();
     // 位宽与是否 index：静态界是 index
     let kind = |b: Bound| match b {
         Bound::Index(_) => (64, true),
         Bound::Value(v) => match ssa.value(v).ty() {
             Ty::INDEX => (64, true),
-            t => (t.int_width().map_or(64, |x| x.0), false)}};
+            t => (Shaped::int_width_of(t, ctx).map_or(64, |x| x.0), false)}};
     if kind(lb) != kind(ub) {
         return None;
     }
@@ -52,12 +53,12 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn F
         Bound::Value(v) => {
             let a = konst(v)?;
             // 整数字面量直接解析，不做出 `Const`（不分配）
-            if let x @ AttrData::Int { ty: Some(ty), .. } = &*a {
-                ty.element_type().int_width()?;
-                return Some(x.int_at(ty)?.unsigned() & mask);
+            if let x @ AttrData::Int { ty: Some(ty), .. } = ctx.attr_data(*a) {
+                Shaped::int_width_of(ctx.elem(*ty), ctx)?;
+                return Some(ApInt::of_attr(ctx, *x, ty)?.unsigned() & mask);
             }
-            let k = Const::try_from(&*a).ok()?;
-            k.ty.element_type().int_width()?;
+            let k = Const::of(ctx, a)?;
+            Shaped::int_width_of(ctx.elem(k.ty), ctx)?;
             Some(k.values.first()?.int()?.unsigned() & mask)
         }
     };
@@ -87,10 +88,10 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &StaticSingleAssignment<'_>, konst: &dyn F
         let (Bound::Value(lb), Bound::Value(ub)) = (lb, ub) else { return None };
         // ub = addi lb, c（带 nsw / nuw）
         let add = ssa.value(ub).defining_op().and_then(|d| ssa.op(d).get::<arith::AddI>())?;
-        if !add.overflow_flags.contains(if signed { OverflowFlags::NSW } else { OverflowFlags::NUW }) || add.lhs != lb {
+        if !add.overflow_flags.contains(if signed { IntegerOverflowFlags::nsw } else { IntegerOverflowFlags::nuw }) || add.lhs != lb {
             return None;
         }
-        let k = Const::try_from(&*konst(add.rhs)?).ok()?;
+        let k = Const::of(ctx, konst(add.rhs)?)?;
         let d = k.values.first()?.int()?;
         let dw = d.width;
         let dm = if dw >= 128 { u128::MAX } else { (1u128 << dw) - 1 };
@@ -142,11 +143,12 @@ impl<'a> RegionBranch<'a> for scf::If {
     }
 
     fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
+        let ctx = cx.ssa().ctx();
         if let Point::Terminator(_) = from {
             return smallvec![Successor::Parent];
         }
         let else_empty = cx.ssa().region(self.else_region).blocks().is_empty();
-        let c = bool_const(cx.operand_constant(self.condition));
+        let c = bool_const(ctx, cx.operand_constant(self.condition));
         let mut out = Successors::new();
         if c != Some(false) {
             out.push(Successor::Region(0));
@@ -166,6 +168,7 @@ impl<'a> RegionBranch<'a> for scf::If {
 
 impl<'a> RegionBranch<'a> for scf::While {
     fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
+        let ctx = cx.ssa().ctx();
         let ssa = cx.ssa();
         let Point::Terminator(t) = from else { return smallvec![Successor::Region(0)] };
         // after 里的 yield 回到 before
@@ -174,7 +177,7 @@ impl<'a> RegionBranch<'a> for scf::While {
         }
         // before 里的 scf.condition：可按操作数常量时用它自己的 getSuccessorRegions（after、op），
         // 否则用 WhileOp::getSuccessorRegions（op、after）
-        if let Some(c) = bool_const(cx.operand_constant(ssa.op(t).operand(0))) {
+        if let Some(c) = bool_const(ctx, cx.operand_constant(ssa.op(t).operands()[0])) {
             return smallvec![if c { Successor::Region(1) } else { Successor::Parent }];
         }
         if cx.operand_consts {
@@ -221,15 +224,16 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
     }
 
     fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Successors {
+        let ctx = cx.ssa().ctx();
         if let Point::Terminator(_) = from {
             return smallvec![Successor::Parent];
         }
         let all = || (0..cx.ssa().op(op).regions().len()).map(Successor::Region).collect();
-        let Some(k) = cx.operand_constant(self.arg).and_then(|a| Const::try_from(&*a).ok()) else {
+        let Some(k) = cx.operand_constant(self.arg).and_then(|a| Const::of(ctx, a)) else {
             return all();
         };
         let Some(v) = k.values.first().and_then(|s| s.int()) else { return all() };
-        let cases = self.cases.ints().unwrap_or_default();
+        let cases = Const::ints_of(ctx, self.cases).unwrap_or_default();
         match cases.iter().position(|&c| i128::from(c) == v.signed()) {
             Some(i) => smallvec![Successor::Region(1 + i)],
             None => smallvec![Successor::Region(0)]}

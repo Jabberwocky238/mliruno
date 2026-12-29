@@ -13,7 +13,7 @@ use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims, is_layout_anch
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, Traits, Ty, TypeData, ValueId, Attr, TypeTrait};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -61,9 +61,10 @@ enum Split {
 
 /// 循环迭代参数的拆法
 fn split_of(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, arg: ValueId, res: ValueId) -> Option<Split> {
+    let ctx = ssa.ctx();
     let ty = ssa.value(arg).ty();
     let layout = ls.value(ssa, arg).or_else(|| ls.value(ssa, res));
-    if let Some(td) = TensorDesc::of(ty) {
+    if let Some(td) = TensorDesc::of(ty, ctx) {
         let l = td.layout.clone()?;
         let inst = l.inst_data();
         if inst.is_empty() || !l.for_subgroup() {
@@ -72,9 +73,9 @@ fn split_of(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, arg: ValueI
         let mut d = td;
         d.shape = inst;
         d.layout = l.drop_inst_data();
-        return Some(Split::Desc(d.ty()));
+        return Some(Split::Desc(d.ty(ctx)));
     }
-    let dims = fixed_vector_dims(ty)?;
+    let dims = fixed_vector_dims(ctx, ty)?;
     let l = layout.filter(Layout::for_subgroup)?;
     let inst = l.inst_data();
     (!inst.is_empty() && inst != dims && inst.len() == dims.len() && dims.iter().zip(&inst).all(|(d, t)| *t > 0 && d % t == 0)).then_some(Split::Vector(inst))
@@ -82,21 +83,22 @@ fn split_of(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, arg: ValueI
 
 #[inline(never)]
 fn plan(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ops: &[OpId], results: &mut Vec<(OpId, usize, Layout)>) -> Vec<(OpId, Plan)> {
+    let ctx = cx.ctx();
     let mut ls = XeGpuLayouts::default();
     let mut out = Vec::new();
     for &o in ops {
         let r = ssa.op(o);
         // 非锚点 op 的结果布局（MLIR 反推时写成临时属性，最后去掉 `inst_data` 留下）
         if r.regions().is_empty() && !is_layout_anchor(ssa, o) && (r.results().len() == 1 || r.is::<vector::MultiDimReductionOp>()) {
-            let v = r.result(0);
-            if (fixed_vector_dims(ssa.value(v).ty()).is_some() || r.is::<vector::MultiDimReductionOp>())
+            let v = r.results()[0];
+            if (fixed_vector_dims(ctx, ssa.value(v).ty()).is_some() || r.is::<vector::MultiDimReductionOp>())
                 && let Some(l) = ls.value(ssa, v)
             {
                 results.push((o, 0, l));
             }
         }
         if r.is::<scf::For>() {
-            let Some(&body) = ssa.region(r.region(0)).blocks().first() else { continue };
+            let Some(&body) = ssa.region(r.regions()[0]).blocks().first() else { continue };
             let args = ssa.block(body).args().to_vec();
             let results = r.results().to_vec();
             let splits: Vec<Option<Split>> = results.iter().enumerate().map(|(i, &res)| split_of(ssa, &mut ls, args[i + 1], res)).collect();
@@ -132,16 +134,17 @@ struct Loop {
 
 /// 一组结果按拆法的类型与个数
 fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]) -> Vec<Vec<Ty>> {
+    let ctx = rw.ctx();
     splits
         .iter()
         .zip(olds)
         .map(|(s, &v)| {
-            let ty = rw.ssa().value(v).ty().owned();
+            let ty = rw.ssa().value(v).ty();
             match s {
                 None => alloc::vec![ty],
                 Some(Split::Vector(t)) => {
-                    let full = fixed_vector_dims(&ty).unwrap_or_default();
-                    let piece = Type::vector(t, &[], ty.element_type().owned());
+                    let full = fixed_vector_dims(ctx, ty).unwrap_or_default();
+                    let piece = ctx.vector(t, ctx.elem(ty));
                     alloc::vec![piece; crate::analysis::tile_offsets(&full, t).len()]
                 }
                 Some(Split::Desc(d)) => alloc::vec![d.clone()],
@@ -156,10 +159,10 @@ fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op
     let Some(f) = rw.ssa().op(op).get::<scf::If>() else { return false };
     let olds = rw.ssa().op(op).results().to_vec();
     let groups = split_types(rw, &splits, &olds);
-    let results_ty: Vec<Ty> = (&groups.concat()).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&groups.concat()).iter().map(|t| t).copied().collect();
     let n = rw.create(&scf::If { condition: f.condition, results: results_ty, ..Default::default() }, op);
     for k in 0..2 {
-        let (a, b) = (rw.ssa().op(op).region(k), rw.ssa().op(n).region(k));
+        let (a, b) = (rw.ssa().op(op).regions()[k], rw.ssa().op(n).regions()[k]);
         rw.swap_regions(a, b);
     }
     let news = rw.ssa().op(n).results().to_vec();
@@ -182,6 +185,7 @@ fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op
 /// 拆循环：新建带拆开的初值的 `scf.for`，循环体整个搬过去，块参数补上新的，旧块参数与旧结果的使用按分块记下
 #[inline(never)]
 fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
+    let ctx = rw.ctx();
     let Some(f) = rw.ssa().op(op).get::<scf::For>() else { return false };
     let mut inits = Vec::new();
     let mut types = Vec::new();
@@ -190,11 +194,11 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
         match s {
             None => {
                 inits.push(v);
-                types.push(rw.ssa().value(v).ty().owned());
+                types.push(rw.ssa().value(v).ty());
             }
             Some(Split::Vector(t)) => {
                 let Some(p) = unroll::tiles(rw, st, v, t, op) else { return false };
-                let ty = Type::vector(t, &[], rw.ssa().value(v).ty().element_type().owned());
+                let ty = ctx.vector(t, ctx.elem(rw.ssa().value(v).ty()));
                 types.extend(p.iter().map(|_| ty.clone()));
                 inits.extend(p);
             }
@@ -205,10 +209,10 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
             }
         }
     }
-    let types_ty: Vec<Ty> = types.iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let types_ty: Vec<Ty> = types.iter().map(|t| t).copied().collect();
     let new = scf::For { lower_bound: f.lower_bound, upper_bound: f.upper_bound, step: f.step, init_args: inits, unsigned_cmp: f.unsigned_cmp, results: types_ty, ..Default::default() };
     let n = rw.create(&new, op);
-    let (old_r, new_r) = (rw.ssa().op(op).region(0), rw.ssa().op(n).region(0));
+    let (old_r, new_r) = (rw.ssa().op(op).regions()[0], rw.ssa().op(n).regions()[0]);
     rw.swap_regions(old_r, new_r);
     let Some(&body) = rw.ssa().region(new_r).blocks().first() else { return false };
     let old_args = rw.ssa().block(body).args().to_vec();
@@ -218,12 +222,12 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
     for (i, s) in splits.iter().enumerate() {
         let count = match s {
             Some(Split::Vector(t)) => {
-                let full = fixed_vector_dims(rw.ssa().value(old_results[i]).ty()).unwrap_or_default();
+                let full = fixed_vector_dims(ctx, rw.ssa().value(old_results[i]).ty()).unwrap_or_default();
                 crate::analysis::tile_offsets(&full, t).len()
             }
             _ => 1,
         };
-        let args: Vec<ValueId> = types[k..k + count].iter().map(|t| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&t); rw.add_arg(body, h_ty) }).collect();
+        let args: Vec<ValueId> = types[k..k + count].iter().map(|t| { let h_ty = t; rw.add_arg(body, *h_ty) }).collect();
         let res = new_results[k..k + count].to_vec();
         match s {
             None => {
@@ -291,7 +295,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
                 let at = match rw.ssa().value(v).def() {
                     Def::Result(d, _) => At::Before(d),
                     Def::Arg(b, _) => At::Start(b),
-                    Def::Forward => continue,
+                    Def::Forward(_) => continue,
                 };
                 let Some((w, z)) = unroll::assemble(rw, pieces, full, t, at) else { continue };
                 zeros.push(z);
@@ -356,6 +360,7 @@ impl Pass for XeGPUBlocking {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         let mut st = State::default();
         let plans = plan(cx, ssa, &ops, &mut st.result_layouts);
@@ -433,7 +438,7 @@ impl Pass for XeGPUBlocking {
             if ssa.op(*o).exists() && !st.done.contains(o)
                 && let Some(d) = l.drop_inst_data()
             {
-                attrs.push((*o, *i, d.attr()));
+                attrs.push((*o, *i, d.attr(ctx)));
             }
         }
         for (o, i, a) in attrs {
@@ -441,7 +446,7 @@ impl Pass for XeGPUBlocking {
                 continue;
             }
             let name = alloc::format!("layout_result_{i}");
-            ssa.op_mut(o).edit_attrs(|op, itn| op.set_attr(itn, NamedAttr { name: Str::from(name), value: Some(a) }));
+            ssa.op_mut(o).edit(|op, ctx| op.set_attr(ctx.sym(&name), a));
         }
         self.cleanup.run(cx, ssa, op, exec)?;
         // 上游拼回整值是在展开（已折叠、提前常量）之后，最后一轮折叠时这些 0 常量才被提到所在函数开头

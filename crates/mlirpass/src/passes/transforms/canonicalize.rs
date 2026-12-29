@@ -357,6 +357,7 @@ impl<'a> Driver<'_, 'a> {
 
     /// 预扫描时登记常量 `o`：与已登记的同值常量重复就并过去、删掉，返回 `false`；否则必要时挪到入口块开头
     fn insert_known(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId) -> bool {
+        let ctx = &ssa.ctx().clone();
         if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
             return true;
         }
@@ -368,9 +369,9 @@ impl<'a> Driver<'_, 'a> {
             let Some(a) = self.pass.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
                 return true;
             };
-            let ty = ssa.value(ssa.op(o).result(0)).ty();
+            let ty = ssa.value(ssa.op(o).results()[0]).ty();
             let key = (block, BuildHasherDefault::<IdHasher>::default().hash_one((&*a, ty)));
-            let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)).map(|c| c.2);
+            let found = self.known.by_value.get(&key).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == ty)).map(|c| c.2);
             (key, found.ok_or_else(|| (a.into_owned(), ty.clone())))
         };
         let (a, ty) = match found {
@@ -378,15 +379,15 @@ impl<'a> Driver<'_, 'a> {
                 // 位置不同的常量合并后位置为 unknown（同 MLIR `OperationFolder` 的 `erasedFoldedLocation`）；没写 `loc(..)` 的读入 op
                 // 位置是各自的行列，不同
                 let (k, d) = (ssa.op(keep), ssa.op(o));
-                let same = match (k.loc(), d.loc()) {
+                let same = match (k.data().loc(), d.data().loc()) {
                     (Some(a), Some(b)) => a == b,
                     (None, None) => k.source_offset() == d.source_offset(),
                     _ => false,
                 };
                 if !same {
-                    ssa.op_mut(keep).set_loc(Some(Str::from("unknown")));
+                    ssa.op_mut(keep).set_loc(Some(ctx.sym("unknown")));
                 }
-                self.replace_uses(ssa, o, &[ssa.op(keep).result(0)]);
+                self.replace_uses(ssa, o, &[ssa.op(keep).results()[0]]);
                 self.erase(ssa, o);
                 self.touched = true;
                 return false;
@@ -454,6 +455,7 @@ impl<'a> Driver<'_, 'a> {
     /// 处理 `o` 什么也不会做：不是常量，没有折叠（含 `IsIdempotent`、`IsCommutative`）与改写规则，副作用也无从知道
     /// （所以不会因为没人用而删掉）。这样的 op 不入表，弹出它本来也不改任何东西，其余 op 的处理顺序不变。按 op 编号记下
     fn inert(&mut self, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+        let ctx = ssa.ctx();
         let data = ssa.op(o).data();
         let Some(k) = data.kind() else { return false };
         let k = k as usize;
@@ -470,8 +472,8 @@ impl<'a> Driver<'_, 'a> {
                 Traits::HAS_RECURSIVE_MEMORY_EFFECTS,
             ];
             let idle = !traits.iter().any(|t| self.ctx.has_trait(data, t))
-                && !b.fold().covers(name)
-                && !self.pass.rules.covers(name)
+                && !b.fold().covers(ctx.sym_str(name))
+                && !self.pass.rules.covers(ctx.sym_str(name))
                 && self.dialects.mem_access(self.ctx, ssa, o).is_none();
             self.inert[k] = if idle { 1 } else { 2 };
         }
@@ -539,7 +541,7 @@ impl<'a> Driver<'_, 'a> {
                     // 只有要物化常量时才取方言名
                     let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
                     let ty = rw.ssa().op(o).data().result_types()[i];
-                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, &a, ty).map(|(name, st)| rw.create_state(name, st, mlircontext::At::Before(o)));
+                    let materialized = pass.behaviors.fold().materialize(rw.ssa(), &dialect, a, ty).map(|(name, st)| rw.create_state(name, st, mlircontext::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
                     let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {
@@ -553,7 +555,7 @@ impl<'a> Driver<'_, 'a> {
                         return false;
                     };
                     made.push(c);
-                    with.push(rw.ssa().op(c).result(0));
+                    with.push(rw.ssa().op(c).results()[0]);
                 }
             }
         }
@@ -582,7 +584,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn setup() -> (Context, Dialects) {
+    fn setup(ctx: &Context) -> (Context, Dialects) {
         let mut f = func::FuncDialect::default();
         f.register_op::<func::FuncOp>();
         f.register_op::<func::Return>();
@@ -600,7 +602,7 @@ mod tests {
         (ctx, d)
     }
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let (ctx, ds) = setup();
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();

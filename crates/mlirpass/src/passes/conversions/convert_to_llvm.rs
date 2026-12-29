@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, FuncToLlvm, IndexToLlvm, LlvmTypes, MathToLlvm, MemRefToLlvm, NvvmToLlvm, UbToLlvm, VectorToLlvm, VectorToLlvmOptions};
 use crate::{Pass, PassCx, PassError};

@@ -6,7 +6,7 @@ use mlirformat::{Dialect, Dialects};
 
 use crate::{Canonicalize, PassCx, PassManager};
 
-fn setup() -> (Context, Dialects) {
+fn setup(ctx: &Context) -> (Context, Dialects) {
     let mut f = func::FuncDialect::default();
     f.register_op::<func::FuncOp>();
     f.register_op::<func::Return>();
@@ -52,7 +52,7 @@ fn setup() -> (Context, Dialects) {
     (ctx, d)
 }
 
-fn check(src: &str, want: &str) {
+fn check(ctx: &Context, src: &str, want: &str) {
     let (ctx, ds) = setup();
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();

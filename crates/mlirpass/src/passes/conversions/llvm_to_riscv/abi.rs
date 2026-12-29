@@ -12,16 +12,17 @@
 //! - 变参函数：进入时把没被固定参数用掉的 `a<k>`–`a7` 存到紧挨着传进来的栈上实参的下面（帧的最顶上），
 //!   `va_start` 得到第一个变参的地址（[`va_start_offset`]）。
 
+use mlirformat::Reg;
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{ValueId, Context};
 use mlirformat::{ABI, AbiCall, AbiClass};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::riscv::{self, Lo12, RiscvPsabi};
 
 use crate::passes::conversions::llvm_lower::leaves;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use super::emit::{Class, Emit, fits12};
 
 /// 各值的各部分换成调用约定的分类
@@ -30,27 +31,27 @@ pub(in crate::passes::conversions) fn abi_classes(vals: &[Vec<Class>]) -> Vec<Ve
 }
 
 /// 布局类型 `t` 的标量占的寄存器（[`Class::parts`] 的同类）；聚合等为 `None`
-pub(in crate::passes::conversions) fn ty_parts<X: mlirformat::dialects::riscv::Xlen>(t: &Ty) -> Option<Vec<Class>> {
+pub(in crate::passes::conversions) fn ty_parts<X: mlirformat::dialects::riscv::Xlen>(t: &LlvmTy) -> Option<Vec<Class>> {
     let xlen = X::BITS;
     match *t {
-        Ty::Int(w) if w <= xlen => Some(alloc::vec![Class::X(w)]),
-        Ty::Int(w) if w == 2 * xlen => Some(alloc::vec![Class::X(xlen), Class::X(xlen)]),
-        Ty::Half => Some(alloc::vec![Class::H]),
-        Ty::F32 => Some(alloc::vec![Class::F32]),
-        Ty::F64 => Some(alloc::vec![Class::F64]),
-        Ty::Ptr | Ty::Ptr32 => Some(alloc::vec![Class::X(xlen)]),
+        LlvmTy::Int(w) if w <= xlen => Some(alloc::vec![Class::X(w)]),
+        LlvmTy::Int(w) if w == 2 * xlen => Some(alloc::vec![Class::X(xlen), Class::X(xlen)]),
+        LlvmTy::Half => Some(alloc::vec![Class::H]),
+        LlvmTy::F32 => Some(alloc::vec![Class::F32]),
+        LlvmTy::F64 => Some(alloc::vec![Class::F64]),
+        LlvmTy::Ptr | LlvmTy::Ptr32 => Some(alloc::vec![Class::X(xlen)]),
         _ => None,
     }
 }
 
 /// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`ABI::rets`] 分）
-pub(in crate::passes::conversions) fn ret_fits<X: RvXlen>(cc: RiscvPsabi<X>, t: &Ty) -> bool {
+pub(in crate::passes::conversions) fn ret_fits<X: RvXlen>(cc: RiscvPsabi<X>, t: &LlvmTy) -> bool {
     let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts::<X>(l)).collect();
     parts.is_some_and(|p| cc.rets(&abi_classes(&p)).is_some())
 }
 
 /// llvm 函数类型的文字（`!llvm.func<R (P, ...)>` 尖括号里的部分）：（结果，各固定参数，是否变参）。结果 `void` 为 `None`
-pub(in crate::passes::conversions) fn llvm_sig<X: RvXlen>(body: &str) -> Option<(Option<Ty>, Vec<Ty>, bool)> {
+pub(in crate::passes::conversions) fn llvm_sig<X: RvXlen>(body: &str) -> Option<(Option<LlvmTy>, Vec<LlvmTy>, bool)> {
     let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
     // 结果与参数表之间：顶层的第一个 `(`
     let mut depth = 0i32;
@@ -96,8 +97,8 @@ pub(in crate::passes::conversions) fn llvm_sig<X: RvXlen>(body: &str) -> Option<
 }
 
 /// 类型文字（`i32`、`ptr`、`struct<(..)>`、`!llvm.array<..>`）按寄存器宽 `xlen` 的布局
-fn of_text<X: RvXlen>(t: &str) -> Option<Ty> {
-    let ty = Ty::parse(t.trim())?;
+fn of_text<X: RvXlen>(t: &str) -> Option<LlvmTy> {
+    let ty = LlvmTy::parse(t.trim())?;
     Some(ty.with_ptr_bits(X::BITS))
 }
 
@@ -137,6 +138,7 @@ pub(in crate::passes::conversions) fn frame_depth(ssa: &StaticSingleAssignment<'
 
 /// `li` 出来的常量（`lui` / `addi x0` / `lui` + `addi(w)`）
 fn li_value(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
+    let ctx = ssa.ctx();
     if let Some(l) = ssa.value(v).defining::<riscv::Lui>() {
         let riscv::Hi20::Imm(h) = l.imm else { return None };
         return Some(i64::from(((h << 12) as u32) as i32));
@@ -149,28 +151,28 @@ fn li_value(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
         return None;
     };
     let Lo12::Imm(k) = imm else { return None };
-    if riscv::Gpr::try_from(ssa.value(rs1).ty()) == Ok(riscv::Gpr::ZERO) {
+    if riscv::Gpr::from_type(ctx, ssa.value(rs1).ty()) == Ok(riscv::Gpr::ZERO) {
         return Some(k);
     }
     Some(li_value(ssa, rs1)? + k)
 }
 
 /// 帧里新放一个 8 字节、8 字节对齐的临时槽（在已有帧对象之下），返回它的地址
-fn scratch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>) -> ValueId {
-    let sp = e.live_in(riscv::Gpr::x(2));
+fn scratch<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>) -> ValueId {
+    let sp = e.live_in(ctx, riscv::Gpr::x(2));
     let off = (frame_depth(e.rw.ssa(), sp) + 8).div_ceil(8) * 8;
     let neg = -(off as i64);
     if fits12(neg) {
         e.addi(sp, neg)
     } else {
-        let k = e.li(neg);
+        let k = e.li(ctx, neg);
         e.add(sp, k)
     }
 }
 
 /// RV32：`f64` 的位搬进一对整数寄存器（低半，高半）：经栈上的临时槽
-pub(in crate::passes::conversions) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, ValueId) {
-    let a = scratch(e);
+pub(in crate::passes::conversions) fn f64_to_pair<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, ValueId) {
+    let a = scratch(ctx, e);
     e.op(&riscv::Fsd { data: v, rs1: a, offset: Lo12::Imm(0), ..Default::default() });
     let lo = e.v(&riscv::Lw { rs1: a, offset: Lo12::Imm(0), ..Default::default() });
     let hi = e.v(&riscv::Lw { rs1: a, offset: Lo12::Imm(4), ..Default::default() });
@@ -178,8 +180,8 @@ pub(in crate::passes::conversions) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_
 }
 
 /// RV32：一对整数寄存器（低半，高半）的位拼成 `f64`：经栈上的临时槽
-pub(in crate::passes::conversions) fn pair_to_f64<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, lo: ValueId, hi: ValueId) -> ValueId {
-    let a = scratch(e);
+pub(in crate::passes::conversions) fn pair_to_f64<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, lo: ValueId, hi: ValueId) -> ValueId {
+    let a = scratch(ctx, e);
     e.op(&riscv::Sw { data: lo, rs1: a, offset: Lo12::Imm(0), ..Default::default() });
     e.op(&riscv::Sw { data: hi, rs1: a, offset: Lo12::Imm(4), ..Default::default() });
     e.v(&riscv::Fld { rs1: a, offset: Lo12::Imm(0), ..Default::default() })

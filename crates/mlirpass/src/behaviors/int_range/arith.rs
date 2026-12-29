@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId};
 use mlirformat::{ApInt, Const};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 
 use super::infer::CmpPred;
@@ -62,14 +62,15 @@ impl From<CmpIPredicate> for CmpPred {
 /// 常量：标量取它的值，整数 dense 取各元素的并
 impl<'a> InferIntRange<'a> for arith::Constant {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.result));
+        let ctx = ssa.ctx();
+        let w = ConstantIntRanges::storage_width(ctx, self.result);
         if w == 0 {
             return vec![None];
         }
-        let r = match &self.value {
+        let r = match ctx.attr_data(self.value) {
             AttrData::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            AttrData::Int { .. } => self.value.int_at(&Type::int(w)).map(ConstantIntRanges::constant),
-            a => Const::elements_attr(a).and_then(|c| {
+            AttrData::Int { .. } => ApInt::of_attr(ctx, self.value, ctx.int(w)).map(ConstantIntRanges::constant),
+            a => Const::elements(ctx, a).and_then(|c| {
                 let n = if c.is_splat() { 1 } else { c.values.len() };
                 let mut out: Option<ConstantIntRanges> = None;
                 for i in 0..n {
@@ -85,19 +86,22 @@ impl<'a> InferIntRange<'a> for arith::Constant {
 
 impl<'a> InferIntRange<'a> for arith::ExtUI {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out))))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ctx, self.out)))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::ExtSI {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out))))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ctx, self.out)))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::TruncI {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out))))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ctx, self.out)))]
     }
 }
 
@@ -113,13 +117,15 @@ fn cast(r: ConstantIntRanges, dest: u32, signed: bool) -> ConstantIntRanges {
 
 impl<'a> InferIntRange<'a> for arith::IndexCast {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out)), true))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ctx, self.out), true))]
     }
 }
 
 impl<'a> InferIntRange<'a> for arith::IndexCastUI {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.out)), false))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| cast(r, ConstantIntRanges::storage_width(ctx, self.out), false))]
     }
 }
 
@@ -137,13 +143,14 @@ impl<'a> InferIntRange<'a> for arith::CmpI {
 /// 条件已知时取那一边；否则两边的并（有一边还不知道时取整个范围）
 impl<'a> InferIntRange<'a> for arith::Select {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
+        let ctx = ssa.ctx();
         if let Some(c) = args[0].and_then(|r| r.constant_value()) {
             return vec![if c.is_zero() { args[2] } else { args[1] }];
         }
         match (args[1], args[2]) {
             (Some(t), Some(f)) => vec![Some(t.union(&f))],
             _ => {
-                let w = ConstantIntRanges::storage_width(ssa.value(ssa.op(op).result(0)).ty());
+                let w = ConstantIntRanges::storage_width(ctx, ssa.value(ssa.op(op).results()[0]).ty());
                 vec![(w > 0).then(|| ConstantIntRanges::max_range(w))]
             }
         }

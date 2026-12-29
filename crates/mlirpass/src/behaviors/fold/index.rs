@@ -10,9 +10,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Const, Scalar};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::index::{self, IndexCmpPredicate};
 
 use super::arith::{attr, def, konst, value};
@@ -22,8 +22,8 @@ use super::{Fold,  Folded, Materialize};
 const WIDTH: u32 = 64;
 
 /// 第 `i` 个操作数的整数常量（标量）
-fn int(c: &[Option<Attr>], i: usize) -> Option<ApInt> {
-    let k = konst(c, i)?;
+fn int(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<ApInt> {
+    let k = konst(ctx, c, i)?;
     if k.elements {
         return None;
     }
@@ -31,35 +31,35 @@ fn int(c: &[Option<Attr>], i: usize) -> Option<ApInt> {
 }
 
 /// 第 `i` 个操作数的 index 常量（64 位）
-fn idx(c: &[Option<Attr>], i: usize) -> Option<ApInt> {
-    let v = int(c, i)?;
+fn idx(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<ApInt> {
+    let v = int(ctx, c, i)?;
     Some(if v.width == WIDTH { v } else { v.sext(WIDTH).trunc(WIDTH) })
 }
 
 /// 结果类型为 `ty` 的整数常量
-fn int_attr(v: ApInt, ty: Ty) -> Option<Vec<Folded>> {
-    attr(Const {
+fn int_attr(ctx: &Context, v: ApInt, ty: Ty) -> Option<Vec<Folded>> {
+    attr(ctx, Const {
         ty,
         values: vec![Scalar::Int(v)],
         elements: false})
 }
 
-fn index_attr(v: ApInt) -> Option<Vec<Folded>> {
-    int_attr(v, Ty::INDEX)
+fn index_attr(ctx: &Context, v: ApInt) -> Option<Vec<Folded>> {
+    int_attr(ctx, v, Ty::INDEX)
 }
 
 /// `foldBinaryOpUnchecked`：按 64 位算
-fn unchecked(c: &[Option<Attr>], f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> Option<Vec<Folded>> {
-    index_attr(f(idx(c, 0)?, idx(c, 1)?)?)
+fn unchecked(ctx: &Context, c: &[Option<Attr>], f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> Option<Vec<Folded>> {
+    index_attr(ctx, f(idx(ctx, c, 0)?, idx(ctx, c, 1)?)?)
 }
 
 /// `foldBinaryOpChecked`：64 位、32 位都算，截断后相同才折
-fn checked(c: &[Option<Attr>], f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> Option<Vec<Folded>> {
-    let (a, b) = (idx(c, 0)?, idx(c, 1)?);
+fn checked(ctx: &Context, c: &[Option<Attr>], f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> Option<Vec<Folded>> {
+    let (a, b) = (idx(ctx, c, 0)?, idx(ctx, c, 1)?);
     let r64 = f(a, b)?;
     let r32 = f(a.trunc(32), b.trunc(32))?;
     (r64.trunc(32) == r32).then_some(())?;
-    index_attr(r64)
+    index_attr(ctx, r64)
 }
 
 /// 宽 `w` 的整数 `n`
@@ -133,132 +133,152 @@ impl<'a> Fold<'a> for index::BoolConstantOp {
 }
 
 impl<'a> Fold<'a> for index::AddOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        unchecked(c, |a, b| Some(a.add(b))).or_else(|| idx(c, 1).filter(|b| b.is_zero()).and_then(|_| value(self.lhs)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        unchecked(ctx, c, |a, b| Some(a.add(b))).or_else(|| idx(ctx, c, 1).filter(|b| b.is_zero()).and_then(|_| value(self.lhs)))
     }
 }
 
 impl<'a> Fold<'a> for index::SubOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        unchecked(c, |a, b| Some(a.sub(b))).or_else(|| idx(c, 1).filter(|b| b.is_zero()).and_then(|_| value(self.lhs)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        unchecked(ctx, c, |a, b| Some(a.sub(b))).or_else(|| idx(ctx, c, 1).filter(|b| b.is_zero()).and_then(|_| value(self.lhs)))
     }
 }
 
 impl<'a> Fold<'a> for index::MulOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if let Some(r) = unchecked(c, |a, b| Some(a.mul(b))) {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        if let Some(r) = unchecked(ctx, c, |a, b| Some(a.mul(b))) {
             return Some(r);
         }
-        let b = idx(c, 1)?;
+        let b = idx(ctx, c, 1)?;
         if b.is_one() {
             return value(self.lhs);
         }
         if b.is_zero() {
-            return Some(vec![Folded::Attr((*c[1]?).clone().into_static())]);
+            return Some(vec![Folded::Attr((*c[1]?).clone())]);
         }
         None
     }
 }
 
 impl<'a> Fold<'a> for index::DivSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| if b.is_zero() { None } else { a.sdiv(b) })
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| if b.is_zero() { None } else { a.sdiv(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::DivUOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| if b.is_zero() { None } else { a.udiv(b) })
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| if b.is_zero() { None } else { a.udiv(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::CeilDivSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, ceil_div_s)
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, ceil_div_s)
     }
 }
 
 impl<'a> Fold<'a> for index::CeilDivUOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, ceil_div_u)
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, ceil_div_u)
     }
 }
 
 impl<'a> Fold<'a> for index::FloorDivSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, floor_div_s)
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, floor_div_s)
     }
 }
 
 impl<'a> Fold<'a> for index::RemSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| if b.is_zero() { None } else { a.srem(b) })
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| if b.is_zero() { None } else { a.srem(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::RemUOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| if b.is_zero() { None } else { a.urem(b) })
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| if b.is_zero() { None } else { a.urem(b) })
     }
 }
 
 impl<'a> Fold<'a> for index::MaxSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| Some(if a.scmp(b) == Ordering::Greater { a } else { b }))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| Some(if a.scmp(b) == Ordering::Greater { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::MaxUOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| Some(if a.ucmp(b) == Ordering::Greater { a } else { b }))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| Some(if a.ucmp(b) == Ordering::Greater { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::MinSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| Some(if a.scmp(b) == Ordering::Less { a } else { b }))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| Some(if a.scmp(b) == Ordering::Less { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::MinUOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| Some(if a.ucmp(b) == Ordering::Less { a } else { b }))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| Some(if a.ucmp(b) == Ordering::Less { a } else { b }))
     }
 }
 
 impl<'a> Fold<'a> for index::ShlOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        unchecked(c, |a, b| Some(a.shl(shift_amount(b)?)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        unchecked(ctx, c, |a, b| Some(a.shl(shift_amount(b)?)))
     }
 }
 
 impl<'a> Fold<'a> for index::ShrSOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| Some(a.ashr(shift_amount(b)?)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| Some(a.ashr(shift_amount(b)?)))
     }
 }
 
 impl<'a> Fold<'a> for index::ShrUOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        checked(c, |a, b| Some(a.lshr(shift_amount(b)?)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        checked(ctx, c, |a, b| Some(a.lshr(shift_amount(b)?)))
     }
 }
 
 impl<'a> Fold<'a> for index::AndOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        unchecked(c, |a, b| Some(a.and(b)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        unchecked(ctx, c, |a, b| Some(a.and(b)))
     }
 }
 
 impl<'a> Fold<'a> for index::OrOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        unchecked(c, |a, b| Some(a.or(b)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        unchecked(ctx, c, |a, b| Some(a.or(b)))
     }
 }
 
 impl<'a> Fold<'a> for index::XOrOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        unchecked(c, |a, b| Some(a.xor(b)))
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
+        unchecked(ctx, c, |a, b| Some(a.xor(b)))
     }
 }
 
@@ -275,39 +295,41 @@ fn ext(v: ApInt, w: u32, signed: bool) -> ApInt {
 }
 
 /// `foldCastOp`：转成 index 时按 64 位目标算；从 index 转出时要求按 32 位目标算也得到同样的结果
-fn fold_cast(c: &[Option<Attr>], out: Ty, signed: bool) -> Option<Vec<Folded>> {
-    let v = int(c, 0)?;
+fn fold_cast(ctx: &Context, c: &[Option<Attr>], out: Ty, signed: bool) -> Option<Vec<Folded>> {
+    let v = int(ctx, c, 0)?;
     if matches!(out, Ty::INDEX) {
-        return index_attr(ext_or_trunc(v, WIDTH, signed));
+        return index_attr(ctx, ext_or_trunc(v, WIDTH, signed));
     }
-    let TypeData::Integer { width, .. } = out else { return None };
-    let w = *width;
-    let r = if w <= 32 {
-        v.trunc(w)
-    } else if w >= 64 {
+    let TypeData::Integer { width, .. } = ctx.ty_data(out) else { return None };
+    let w = width;
+    let r = if w <= &32 {
+        v.trunc(*w)
+    } else if w >= &64 {
         if ext(v.trunc(32), 64, signed) != v {
             return None;
         }
-        ext(v, w, signed)
+        ext(v, *w, signed)
     } else {
-        let r = v.trunc(w);
-        if r != ext(v.trunc(32), w, signed) {
+        let r = v.trunc(*w);
+        if r != ext(v.trunc(32), *w, signed) {
             return None;
         }
         r
     };
-    int_attr(r, out.clone())
+    int_attr(ctx, r, out.clone())
 }
 
 impl<'a> Fold<'a> for index::CastSOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        fold_cast(c, ssa.cfg().interners().legacy_type(self.output), true)
+        let ctx = ssa.ctx();
+        fold_cast(ctx, c, self.output, true)
     }
 }
 
 impl<'a> Fold<'a> for index::CastUOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        fold_cast(c, ssa.cfg().interners().legacy_type(self.output), false)
+        let ctx = ssa.ctx();
+        fold_cast(ctx, c, self.output, false)
     }
 }
 
@@ -432,6 +454,7 @@ fn bounded_range(kind: Bounded, a: ApInt) -> Range {
 
 /// `v` 由 `index.minsi/minu/maxs/maxu` 定义且右操作数是 `index.constant` 时：种类与常量
 fn min_max_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(Bounded, ApInt)> {
+    let ctx = ssa.ctx();
     let (kind, rhs) = if let Some(o) = def::<index::MinSOp>(ssa, v) {
         (Bounded::MinS, o.rhs)
     } else if let Some(o) = def::<index::MinUOp>(ssa, v) {
@@ -444,17 +467,18 @@ fn min_max_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(Bounded, 
         return None;
     };
     let k = def::<index::ConstantOp>(ssa, rhs)?;
-    let a = Const::try_from(&k.value).ok()?.values.first()?.int()?;
+    let a = Const::of(ctx, k.value)?.values.first()?.int()?;
     Some((kind, if a.width == WIDTH { a } else { a.sext(WIDTH).trunc(WIDTH) }))
 }
 
 impl<'a> Fold<'a> for index::CmpOp {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let b = idx(c, 1);
-        if let (Some(a), Some(b)) = (idx(c, 0), b) {
+        let ctx = ssa.ctx();
+        let b = idx(ctx, c, 1);
+        if let (Some(a), Some(b)) = (idx(ctx, c, 0), b) {
             let r64 = compare(self.pred, a, b);
             if r64 == compare(self.pred, a.trunc(32), b.trunc(32)) {
-                return Some(vec![Folded::Attr(AttrData::Bool(r64))]);
+                return Some(vec![Folded::Attr(ctx.attr(AttrData::Bool(r64)))]);
             }
         }
         // cmp(max/min(x, cstA), cstB)
@@ -464,12 +488,12 @@ impl<'a> Fold<'a> for index::CmpOp {
             if let (Some(x), Some(y)) = (r64, r32)
                 && x == y
             {
-                return Some(vec![Folded::Attr(AttrData::Bool(x))]);
+                return Some(vec![Folded::Attr(ctx.attr(AttrData::Bool(x)))]);
             }
         }
         if self.lhs == self.rhs {
             use IndexCmpPredicate::*;
-            return Some(vec![Folded::Attr(AttrData::Bool(matches!(self.pred, eq | sge | sle | uge | ule)))]);
+            return Some(vec![Folded::Attr(ctx.attr(AttrData::Bool(matches!(self.pred, eq | sge | sle | uge | ule))))]);
         }
         None
     }
@@ -478,9 +502,10 @@ impl<'a> Fold<'a> for index::CmpOp {
 impl<'a> Materialize<'a> for index::BoolConstantOp {
     /// 只物化 `i1` 的布尔值
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
-        let ty = ssa.cfg().interners().legacy_type(h);
-        let AttrData::Bool(_) = value else { return None };
-        if !matches!(ty, TypeData::Integer { width: 1, .. }) {
+        let ctx = ssa.ctx();
+        let ty = h;
+        let AttrData::Bool(_) = ctx.attr_data(value) else { return None };
+        if !matches!(ctx.ty_data(ty), TypeData::Integer { width: 1, .. }) {
             return None;
         }
         Some(Self {
@@ -494,8 +519,9 @@ impl<'a> Materialize<'a> for index::BoolConstantOp {
 impl<'a> Materialize<'a> for index::ConstantOp {
     /// 只物化 `index` 类型的整数
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
-        let ty = ssa.cfg().interners().legacy_type(h);
-        if !matches!(value, AttrData::Int { ty: Some(Ty::INDEX), .. }) || !matches!(ty, Ty::INDEX) {
+        let ctx = ssa.ctx();
+        let ty = h;
+        if !matches!(ctx.attr_data(value), AttrData::Int { ty: Some(Ty::INDEX), .. }) || !matches!(ty, Ty::INDEX) {
             return None;
         }
         Some(Self {

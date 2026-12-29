@@ -10,6 +10,7 @@
 //! 两倍 XLEN 宽的有符号乘同 llc 调 compiler-rt 的 `__mulodi4` / `__muloti4`（溢出标志经帧里的一个 `int` 槽传回）；
 //! 两倍 XLEN 宽的加减按一对寄存器的进位链算；无符号乘不做。
 
+use mlirformat::Const;
 use crate::passes::RvXlen;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
@@ -38,21 +39,22 @@ enum Ovf {
 
 /// 带溢出标志的运算：转换并替换 `op`（以及取它字段的各 `extractvalue`）
 fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    let ctx = rw.ctx();
     let xlen = X::BITS;
-    if wide::<X>(rw.ssa().value(lhs).ty()).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
+    if wide::<X>(ctx, rw.ssa().value(lhs).ty()).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
         return with_overflow_wide::<X>(rw, op, k, lhs, rhs);
     }
-    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 {
         return false;
     }
-    let res = rw.ssa().op(op).result(0);
+    let res = rw.ssa().op(op).results()[0];
     let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
     let narrow = w < xlen;
     let (v, flag) = match k {
         Ovf::UAdd if narrow => {
@@ -72,19 +74,19 @@ fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: Va
             let t = if k == Ovf::SAdd { e.add(a, b) } else { e.sub(a, b) };
             let s = e.sext(t, w);
             let d = e.xor(s, t);
-            (s, e.snez(d))
+            (s, e.snez(ctx, d))
         }
         Ovf::SAdd => {
             let s = e.add(a, b);
             let x = e.slt(s, a);
-            let z = e.zero();
+            let z = e.zero(ctx);
             let y = e.slt(b, z);
             (s, e.xor(x, y))
         }
         Ovf::SSub => {
             let d = e.sub(a, b);
             let x = e.slt(d, a);
-            let z = e.zero();
+            let z = e.zero(ctx);
             let y = e.slt(z, b);
             (d, e.xor(x, y))
         }
@@ -92,32 +94,32 @@ fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: Va
             let (za, zb) = (e.zext(a, w), e.zext(b, w));
             let p = e.mul(za, zb);
             let h = e.srli(p, w as u8);
-            (e.sext(p, w), e.snez(h))
+            (e.sext(p, w), e.snez(ctx, h))
         }
         Ovf::SMul if 2 * w <= xlen => {
             let p = e.mul(a, b);
             let s = e.sext(p, w);
             let d = e.xor(s, p);
-            (s, e.snez(d))
+            (s, e.snez(ctx, d))
         }
         // 比 XLEN 的一半宽、比 XLEN 窄：乘积放不进寄存器，不做
         Ovf::UMul | Ovf::SMul if narrow => return false,
         Ovf::UMul => {
             let lo = e.mul(a, b);
             let h = e.mulhu(a, b);
-            (lo, e.snez(h))
+            (lo, e.snez(ctx, h))
         }
         Ovf::SMul => {
             let lo = e.mul(a, b);
             let h = e.v(&riscv::Mulh { rs1: a, rs2: b, ..Default::default() });
             let s = e.srai(lo, (xlen - 1) as u8);
             let d = e.xor(h, s);
-            (lo, e.snez(d))
+            (lo, e.snez(ctx, d))
         }
     };
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        match x.position.ints().as_deref() {
+        match Const::ints_of(ctx, x.position).as_deref() {
             Some([0]) => Cast::replace(e.rw, u, &[v]),
             Some([1]) => Cast::replace(e.rw, u, &[flag]),
             _ => {}
@@ -132,14 +134,15 @@ fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: Va
 /// 两倍 XLEN 宽的加减：一对寄存器上的进位 / 借位链；无符号的标志是最高半的进位 / 借位，有符号的看结果高半的符号位
 /// （加：`(a ^ r) & (b ^ r)`；减：`(a ^ b) & (a ^ r)`）
 fn with_overflow_wide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    let ctx = rw.ctx();
     let xlen = X::BITS;
-    let res = rw.ssa().op(op).result(0);
+    let res = rw.ssa().op(op).results()[0];
     let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
-    let (Some((a0, a1)), Some((b0, b1))) = (e.pair(lhs), e.pair(rhs)) else { return false };
+    let (Some((a0, a1)), Some((b0, b1))) = (e.pair(ctx, lhs), e.pair(ctx, rhs)) else { return false };
     let add = matches!(k, Ovf::SAdd | Ovf::UAdd);
     let (lo, hi, carry) = if add {
         let lo = e.add(a0, b0);
@@ -168,7 +171,7 @@ fn with_overflow_wide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lh
     };
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        match x.position.ints().as_deref() {
+        match Const::ints_of(ctx, x.position).as_deref() {
             Some([0]) => Cast::replace_many(e.rw, u, &[lo, hi]),
             Some([1]) => Cast::replace(e.rw, u, &[flag]),
             _ => {}
@@ -189,12 +192,13 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
     type Root = llvm::SMulWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let xlen = X::BITS;
         let ty = rw.ty_of(r.operand0);
-        if wide::<X>(ty).is_none() {
+        if wide::<X>(ctx, ty).is_none() {
             return false;
         }
-        let res = rw.ssa().op(op).result(0);
+        let res = rw.ssa().op(op).results()[0];
         let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
         if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
             return false;
@@ -202,7 +206,7 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
         let slot = {
             let mut e = Emit::<X>::new(rw, op);
             let mut off = 0;
-            frame_object(&mut e, &mut off, 4, 4)
+            frame_object(ctx, &mut e, &mut off, 4, 4)
         };
         // `__mulodi4`（RV32 的 i64）/ `__muloti4`（RV64 的 i128）：后缀首字母
         let name = format!("__mulo{}i4", &X::PAIR_SUFFIX[..1]);
@@ -213,7 +217,7 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
         };
         for u in users {
             let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-            match x.position.ints().as_deref() {
+            match Const::ints_of(ctx, x.position).as_deref() {
                 Some([0]) => Cast::replace_many(rw, u, &v),
                 Some([1]) => Cast::replace(rw, u, &[flag]),
                 _ => {}

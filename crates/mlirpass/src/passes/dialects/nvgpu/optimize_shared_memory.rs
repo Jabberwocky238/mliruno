@@ -2,14 +2,15 @@
 //! 缓冲，读写最内维的下标与次内维的若干位异或，打散到不同 bank，避免冲突。读写只能是 `memref.load/store`、
 //! `vector.load/store`、`nvgpu.ldmatrix`（读）、`nvgpu.device_async_copy`（写）；有 `memref.subview` 时不做。
 
+use crate::consts::CtxBuild;
 use functable::MultiThreadExecutor;
-use mlirformat::ApInt;
+use mlirformat::{ApInt, Shaped};
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
@@ -36,10 +37,10 @@ impl NvgpuOptimizeSharedMemory {
 }
 
 /// 共享内存地址空间（MLIR `NVGPUDialect::hasSharedMemoryAddressSpace`）
-fn shared(ty: Ty) -> bool {
-    let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
-    match s.memory_space() {
-        Some(a @ AttrData::Int { .. }) => a.as_i64() == Some(3),
+fn shared(ctx: &Context, ty: Ty) -> bool {
+    let Some(s) = Shaped::of(ty, ctx).filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
+    match s.memory_space(ctx).map(|x| ctx.attr_data(x)) {
+        Some(a @ AttrData::Int { .. }) => ctx.attr_data(a).as_i64() == Some(3),
         Some(a) => a.case_of("gpu.address_space") == Some("workgroup"),
         None => false,
     }
@@ -50,7 +51,8 @@ fn log2(x: i64) -> i64 {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
+    let ctx = rw.ctx();
+    rw.create_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 最内维下标异或上次内维的几位（MLIR `permuteVectorOffset`）
@@ -138,12 +140,13 @@ fn set_indices(rw: &mut Rewriter<'_, '_>, o: OpId, idx: Vec<ValueId>) {
 
 /// MLIR `optimizeSharedMemoryReadsAndWrites`；不能做时为 `false`
 fn optimize(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, root: OpId, mem: ValueId) -> bool {
+    let ctx = rw.ctx();
     let ty = rw.ssa().value(mem).ty();
-    if !shared(ty) {
+    if !shared(ctx, ty) {
         return false;
     }
-    let Some(dims) = ty.dims() else { return false };
-    let Some(bits) = ty.element_type().bit_width().map(i64::from) else { return false };
+    let Some(dims) = Shaped::dims_of(ty, ctx) else { return false };
+    let Some(bits) = ctx.bit_width(ctx.elem(ty)).map(i64::from) else { return false };
     if dims.is_empty() {
         return false;
     }
@@ -152,7 +155,7 @@ fn optimize(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, root: OpId, mem: ValueId)
         return false;
     }
     let row = dims[dims.len() - 1];
-    if row == Dim::DYNAMIC || row == 0 {
+    if row == Shaped::DYNAMIC || row == 0 {
         return false;
     }
     let rows_per_line = (8 * LINE_BYTES / bits) / row;
@@ -199,7 +202,8 @@ impl Pass for NvgpuOptimizeSharedMemory {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
-        let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ssa.cfg().interners().legacy_type(a.memref))).map(|_| ssa.op(o).result(0))).collect();
+        let ctx = cx.ctx();
+        let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ctx, a.memref)).map(|_| ssa.op(o).results()[0])).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for m in allocs {
             if !optimize(cx, &mut rw, op, m) {

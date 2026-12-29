@@ -24,7 +24,7 @@ use smallvec::{SmallVec, smallvec};
 use super::{Entry, Table, Typed};
 use mlircontext::{Attr, AttrData, Op, OpId, ValueId};
 use mlirformat::dialects;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 区域间控制流的起点
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub(crate) type Successors = SmallVec<[Successor; 2]>;
 
 /// 查询去向时可用的信息
 pub struct BranchCx<'c, 'a> {
-    ssa: &'c StaticSingleAssignment<'_>,
+    ssa: &'c StaticSingleAssignment<'a>,
     konst: &'c dyn Fn(ValueId) -> Option<Cow<'c, Attr>>,
     operand_consts: bool}
 
@@ -55,7 +55,7 @@ impl<'c, 'a> BranchCx<'c, 'a> {
     /// `operand_consts`：可以按起点（op 或终结符）操作数的常量值缩小去向（MLIR 的 `getEntrySuccessorRegions` /
     /// 终结符的 `getSuccessorRegions(operands)`）；否则只能用 op 本身的性质（MLIR 的 `getSuccessorRegions`）
     /// `konst(v)`：`v` 的常量值，能借用 IR 里的属性就借用
-    pub(crate) fn new(ssa: &'c StaticSingleAssignment<'_>, konst: &'c dyn Fn(ValueId) -> Option<Cow<'c, Attr>>, operand_consts: bool) -> Self {
+    pub(crate) fn new(ssa: &'c StaticSingleAssignment<'a>, konst: &'c dyn Fn(ValueId) -> Option<Cow<'c, Attr>>, operand_consts: bool) -> Self {
         Self { ssa, konst, operand_consts }
     }
 

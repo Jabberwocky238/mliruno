@@ -38,8 +38,8 @@ const SHT_PREINIT_ARRAY: u32 = 16;
 enum Piece {
     /// 第 `file` 个文件的第 `sec` 节
     Input(usize, usize),
-    /// COMMON 符号
-    Common(String),
+    /// COMMON 符号（编号）
+    Common(u32),
     Assign(Assign),
     /// `BYTE` / `SHORT` / `LONG` / `QUAD`
     Data(u8, LExpr),
@@ -107,7 +107,7 @@ impl<A: LinkArch> Session<'_, A> {
                         if !commons_taken && desc.sections.iter().any(|p| glob(p, "COMMON")) {
                             commons_taken = true;
                             if !discard {
-                                pieces.extend(self.common_names().into_iter().map(Piece::Common));
+                                pieces.extend(self.commons().into_iter().map(Piece::Common));
                             }
                         }
                         for (fi, f) in self.files.iter().enumerate() {
@@ -150,10 +150,10 @@ impl<A: LinkArch> Session<'_, A> {
             l.extra[o].pieces.push(Piece::Input(fi, si));
         }
         if !commons_taken {
-            let names = self.common_names();
-            if !names.is_empty() {
+            let commons = self.commons();
+            if !commons.is_empty() {
                 let o = l.out_named(".bss");
-                l.extra[o].pieces.extend(names.into_iter().map(Piece::Common));
+                l.extra[o].pieces.extend(commons.into_iter().map(Piece::Common));
             }
         }
         // GOT：大小先定好，作为 `.got` / `.got.plt` 输出节（脚本里的或孤儿）开头的一块
@@ -205,7 +205,7 @@ impl<A: LinkArch> Session<'_, A> {
         }
         let mut order = l.out_order();
         order.extend((0..l.outs.len()).filter(|o| !order.contains(o)).collect::<Vec<_>>());
-        let img = Image { outs: l.outs, order, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, got_plt, segments, headers, fills, merged: placer.merged };
+        let img = Image { outs: l.outs, order, place, globals: Vec::new(), extra: Vec::new(), got, got_plt, segments, headers, fills, merged: placer.merged };
         self.finish(img, &commons, &bounds, script_syms)
     }
 
@@ -213,13 +213,6 @@ impl<A: LinkArch> Session<'_, A> {
     fn loadable(&self, fi: usize, si: usize) -> bool {
         let s = &self.files[fi].sections()[si];
         s.flags & SHF_ALLOC != 0 && !self.discarded.contains(&(fi, si))
-    }
-
-    /// COMMON 符号的名字（排好序）
-    fn common_names(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.globals.iter().filter(|(_, d)| matches!(d, Def::Common { .. })).map(|(n, _)| n.clone()).collect();
-        v.sort();
-        v
     }
 }
 
@@ -263,8 +256,8 @@ impl<A: LinkArch> Lay<'_, '_, A> {
                     Piece::Common(n) => {
                         inputs = true;
                         flags |= SHF_ALLOC | SHF_WRITE;
-                        if let Some(Def::Common { align: a, .. }) = s.globals.get(n) {
-                            align = align.max(*a);
+                        if let Some(Def::Common { align: a, .. }) = s.syms[*n as usize].def {
+                            align = align.max(a);
                         }
                     }
                     Piece::Data(..) => kind = SHT_PROGBITS,
@@ -451,7 +444,7 @@ impl<A: LinkArch> Lay<'_, '_, A> {
     }
 
     /// 按命令序列走一遍 `.`：各输出节的地址与大小、输入节与 COMMON 的位置、数据项；返回脚本赋值定义的符号
-    fn addresses(&mut self, place: &mut HashMap<(usize, usize), (usize, u64)>, commons: &mut HashMap<String, (usize, u64)>, fills: &mut Vec<(usize, u64, Vec<u8>)>, placer: &mut Placer) -> Result<HashMap<String, u64>, TargetError> {
+    fn addresses(&mut self, place: &mut HashMap<(usize, usize), (usize, u64)>, commons: &mut HashMap<u32, (usize, u64)>, fills: &mut Vec<(usize, u64, Vec<u8>)>, placer: &mut Placer) -> Result<HashMap<String, u64>, TargetError> {
         let s = self.s;
         let mut dot = 0u64;
         let mut syms: HashMap<String, u64> = HashMap::new();
@@ -534,7 +527,7 @@ impl<A: LinkArch> Lay<'_, '_, A> {
                 match p {
                     Piece::Input(fi, si) => s.put(o, fi, si, &mut here, start, placer, place),
                     Piece::Common(n) => {
-                        let Some(&Def::Common { size, align }) = s.globals.get(&n) else { continue };
+                        let Some(Def::Common { size, align }) = s.syms[n as usize].def else { continue };
                         here = here.next_multiple_of(align.max(1));
                         commons.insert(n, (o, here - start));
                         here += size;
@@ -606,7 +599,7 @@ impl<A: LinkArch> Lay<'_, '_, A> {
                 return Err(TargetError::new(format!("链接脚本：`.` 不能往回走（{:#x} → {v:#x}）", *dot)));
             }
             *dot = v;
-        } else if !a.provide || (self.s.refs.contains_key(&a.name) && !self.s.globals.contains_key(&a.name)) {
+        } else if !a.provide || self.s.global(&a.name).is_some_and(|g| g.refer.is_some() && g.def.is_none()) {
             // PROVIDE：只在有人引用、又没别处定义时生效
             syms.insert(a.name.clone(), v);
         }
@@ -653,7 +646,7 @@ impl<A: LinkArch> Lay<'_, '_, A> {
                     Of::Origin | Of::Length => unreachable!("上面已处理"),
                 }
             }
-            LExpr::Defined(name) => u64::from(syms.contains_key(name) || self.s.globals.contains_key(name)),
+            LExpr::Defined(name) => u64::from(syms.contains_key(name) || self.s.global(name).is_some_and(|g| g.def.is_some())),
             LExpr::Max(a, b) => ev(a)?.max(ev(b)?),
             LExpr::Min(a, b) => ev(a)?.min(ev(b)?),
             LExpr::SizeofHeaders => self.sizeof_headers,

@@ -10,7 +10,7 @@
 //!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
 use crate::passes::RvXlen;
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
@@ -66,20 +66,21 @@ fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, p: FCmpPredicate
 
 /// 浮点比较（结果 0 / 1）：转换并替换 `op`
 pub(in crate::passes::conversions) fn fcmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
-    let fw = match Class::of(rw.ssa().value(lhs).ty()) {
+    let ctx = rw.ctx();
+    let fw = match Class::of(ctx, rw.ssa().value(lhs).ty()) {
         Some(Class::F32) => FpWidth::F32,
         Some(Class::F64) => FpWidth::F64,
         _ => return false,
     };
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let v = fcmp_value(&mut e, fw, predicate, a, b);
+    let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
+    let v = fcmp_value(ctx, &mut e, fw, predicate, a, b);
     Cast::replace(e.rw, op, &[v]);
     true
 }
 
 /// 浮点比较 `a predicate b` 的值（0 / 1）
-pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
+pub(super) fn fcmp_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
     // 无序谓词：对应有序谓词取反
     let (p, negate) = match predicate {
         FCmpPredicate::Ueq => (FCmpPredicate::One, true),
@@ -92,8 +93,8 @@ pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, pr
         p => (p, false),
     };
     match p {
-        FCmpPredicate::False => e.li(0),
-        FCmpPredicate::True => e.li(1),
+        FCmpPredicate::False => e.li(ctx, 0),
+        FCmpPredicate::True => e.li(ctx, 1),
         p => {
             let v = ordered(e, fw, p, a, b);
             if negate { e.xori(v, 1) } else { v }
@@ -139,34 +140,35 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        bitcast::<X>(rw, op, r.arg, &res)
+        let res = r.res.clone();
+        bitcast::<X>(rw, op, r.arg, res)
     }
 }
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
 pub(in crate::passes::conversions) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: Ty) -> bool {
+    let ctx = rw.ctx();
     // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
     if !X::FMV_D {
         let from = rw.ty_of(arg);
-        if wide::<X>(from) == Some(64) && Class::of_xlen::<X>(res) == Some(Class::F64) {
+        if wide::<X>(ctx, from) == Some(64) && Class::of_xlen::<X>(ctx, res) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
-            let Some((lo, hi)) = e.pair(arg) else { return false };
-            let v = pair_to_f64(&mut e, lo, hi);
+            let Some((lo, hi)) = e.pair(ctx, arg) else { return false };
+            let v = pair_to_f64(ctx, &mut e, lo, hi);
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
-        if wide::<X>(res) == Some(64) && Class::of_xlen::<X>(from) == Some(Class::F64) {
+        if wide::<X>(ctx, res) == Some(64) && Class::of_xlen::<X>(ctx, from) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
-            let Some(x) = e.get(arg) else { return false };
-            let (lo, hi) = f64_to_pair(&mut e, x);
+            let Some(x) = e.get(ctx, arg) else { return false };
+            let (lo, hi) = f64_to_pair(ctx, &mut e, x);
             e.replace_pair(op, lo, hi);
             return true;
         }
     }
-    let (Some(from), Some(to)) = (Class::of_xlen::<X>(rw.ssa().value(arg).ty()), Class::of_xlen::<X>(res)) else { return false };
+    let (Some(from), Some(to)) = (Class::of_xlen::<X>(ctx, rw.ssa().value(arg).ty()), Class::of_xlen::<X>(ctx, res)) else { return false };
     let mut e = Emit::<X>::new(rw, op);
-    let Some(rs1) = e.get(arg) else { return false };
+    let Some(rs1) = e.get(ctx, arg) else { return false };
     // llvm.bitcast 的整数 ⇄ 浮点走公共的 Select；arith.bitcast（ArithToRiscv）还用这里，整数 ⇄ 浮点的 fmv 留着
     let v = match (from, to) {
         (Class::X(a), Class::X(b)) if a == b => rs1,
@@ -202,10 +204,11 @@ pub(in crate::passes::conversions) enum MinMax {
 
 /// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
 pub(in crate::passes::conversions) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: Ty) -> bool {
-    let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen::<X>(res) else { return false };
+    let ctx = rw.ctx();
+    let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen::<X>(ctx, res) else { return false };
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
     let v = min_max_value(&mut e, fw, k, max, a, b);
     Cast::replace(e.rw, op, &[v]);
     true
@@ -243,8 +246,8 @@ impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, &res)
+        let res = r.res.clone();
+        fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, res)
     }
 }
 
@@ -257,8 +260,8 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, &res)
+        let res = r.res.clone();
+        fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, res)
     }
 }
 
@@ -266,14 +269,14 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
 pub(in crate::passes::conversions) const F64_POOL: &str = "__mliruno_f64_";
 
 /// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
-pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, bits: i64) -> ValueId {
+pub(super) fn fbits_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, bits: i64) -> ValueId {
     if fw == FpWidth::F64 && !X::FMV_D {
         let x = f64::from_bits(bits as u64);
         if x == f64::from(x as i32) && !(x == 0.0 && x.is_sign_negative()) {
-            let i = if x == 0.0 { e.zero() } else { e.li(i64::from(x as i32)) };
+            let i = if x == 0.0 { e.zero(ctx) } else { e.li(ctx, i64::from(x as i32)) };
             e.v(&riscv::FcvtDW { rs1: i, ..Default::default() })
         } else if f64::from(x as f32) == x || x.is_nan() {
-            let i = e.li(i64::from((x as f32).to_bits() as i32));
+            let i = e.li(ctx, i64::from((x as f32).to_bits() as i32));
             let s = e.v(&riscv::FmvWX { rs1: i, ..Default::default() });
             e.v(&riscv::FcvtDS { rs1: s, ..Default::default() })
         } else {
@@ -283,7 +286,7 @@ pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, b
             e.v(&riscv::Fld { rs1: hi, offset: riscv::Lo12::PcrelLo, pair: Some(hi), ..Default::default() })
         }
     } else {
-        let x = if bits == 0 { e.zero() } else { e.li(bits) };
+        let x = if bits == 0 { e.zero(ctx) } else { e.li(ctx, bits) };
         match fw {
             FpWidth::F64 => e.v(&riscv::FmvDX { rs1: x, ..Default::default() }),
             FpWidth::F32 => e.v(&riscv::FmvWX { rs1: x, ..Default::default() }),

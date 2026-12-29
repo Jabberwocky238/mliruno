@@ -1,12 +1,12 @@
 //! 展开时建 arith op 的插入点：都建在被展开的 op 之前。
 
+use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
-use mlirformat::{ApInt, Const, Scalar};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
-use mlirformat::OverflowFlags;
 
 use crate::Rewriter;
 
@@ -28,39 +28,39 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
 
     fn put<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         let o = self.rw.create(t, self.before);
-        self.rw.ssa().op(o).result(0)
+        self.rw.ssa().op(o).results()[0]
     }
 
     /// `arith.constant <c>`，类型为 `ty`（向量时是 splat）
-    fn constant_of(&mut self, c: i64, ty: Ty) -> ValueId {
+    fn constant_of(&mut self, ctx: &Context, c: i64, ty: Ty) -> ValueId {
         let k = Const { ty: ty.clone(), values: vec![Scalar::Int(ApInt::new(64, i128::from(c)))], elements: ty != Ty::INDEX };
-        self.put(&arith::Constant { value: Attribute::from(k).into_static(), result: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
+        self.put(&arith::Constant { value: k.into_attr(ctx), result: ty, ..Default::default() })
     }
 
     /// `arith.constant <c> : index`
-    pub(super) fn index(&mut self, c: i64) -> ValueId {
-        self.constant_of(c, Ty::INDEX)
+    pub(super) fn index(&mut self, ctx: &Context, c: i64) -> ValueId {
+        self.constant_of(ctx, c, Ty::INDEX)
     }
 
     /// 和结果同类型的 0
-    pub(super) fn zero(&mut self) -> ValueId {
-        self.constant_of(0, self.ty.clone())
+    pub(super) fn zero(&mut self, ctx: &Context) -> ValueId {
+        self.constant_of(ctx, 0, self.ty.clone())
     }
 
     /// 标量 `index` 的值配成结果类型：向量时广播（常量步长直接建 splat 常量，同上游广播折叠的结果）
-    pub(super) fn broadcast(&mut self, v: ValueId) -> ValueId {
-        if *self.rw.ssa().value(v).ty() == self.ty {
+    pub(super) fn broadcast(&mut self, ctx: &Context, v: ValueId) -> ValueId {
+        if self.rw.ssa().value(v).ty() == self.ty {
             return v;
         }
         if let Some(c) = self.rw.behaviors().fold().constant_of(self.rw.ctx(), self.rw.ssa(), v).and_then(|k| k.scalar_i64()) {
-            return self.constant_of(c, self.ty.clone());
+            return self.constant_of(ctx, c, self.ty.clone());
         }
-        let vector = self.rw.ssa().cfg().interners().legacy_ty(&self.ty);
+        let vector = self.ty;
         self.put(&vector::BroadcastOp { source: v, vector, ..Default::default() })
     }
 
-    fn flags(names: &str) -> OverflowFlags {
-        names.split(',').map(str::trim).fold(OverflowFlags::NONE, |f, w| f.union(if w == "nuw" { OverflowFlags::NUW } else { OverflowFlags::NSW }))
+    fn flags(names: &str) -> IntegerOverflowFlags {
+        names.split(',').map(str::trim).fold(IntegerOverflowFlags::none, |f, w| (f | (if w == "nuw" { IntegerOverflowFlags::nuw } else { IntegerOverflowFlags::nsw })))
     }
 
     /// `arith.muli lhs, rhs overflow<flags>`，类型同 `lhs`
@@ -76,23 +76,23 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
     }
 
     pub(super) fn floordiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.put(&arith::FloorDivSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&self.ty), ..Default::default() })
+        self.put(&arith::FloorDivSI { lhs, rhs, result: self.ty, ..Default::default() })
     }
 
     pub(super) fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.put(&arith::DivSI { lhs, rhs, result: self.rw.ssa().cfg().interners().legacy_ty(&self.ty), ..Default::default() })
+        self.put(&arith::DivSI { lhs, rhs, result: self.ty, ..Default::default() })
     }
 
     /// 非负余数：`r = x rem s; r < 0 ? r + s : r`
-    pub(super) fn modulo(&mut self, x: ValueId, s: ValueId, zero: ValueId) -> ValueId {
-        let r = self.put(&arith::RemSI { lhs: x, rhs: s, result: self.rw.ssa().cfg().interners().legacy_ty(&self.ty), ..Default::default() });
-        let neg = self.put(&arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: r, rhs: zero, result: self.rw.ssa().cfg().interners().legacy_ty(&self.ty.i1_like()), ..Default::default() });
+    pub(super) fn modulo(&mut self, ctx: &Context, x: ValueId, s: ValueId, zero: ValueId) -> ValueId {
+        let r = self.put(&arith::RemSI { lhs: x, rhs: s, result: self.ty, ..Default::default() });
+        let neg = self.put(&arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: r, rhs: zero, result: Shaped::i1_like(self.ty, ctx), ..Default::default() });
         let corrected = self.add(r, s);
-        self.put(&arith::Select { condition: neg, true_value: corrected, false_value: r, result: self.rw.ssa().cfg().interners().legacy_ty(&self.ty), ..Default::default() })
+        self.put(&arith::Select { condition: neg, true_value: corrected, false_value: r, result: self.ty, ..Default::default() })
     }
 
     /// 上游 `computeStrides`：基（不含最外界）的各后缀积，含整个基的积；`dynamic` 多出的在前面，不用
-    pub(super) fn strides(&mut self, dynamic: &[ValueId], statics: &[i64], non_negative: bool) -> Vec<ValueId> {
+    pub(super) fn strides(&mut self, ctx: &Context, dynamic: &[ValueId], statics: &[i64], non_negative: bool) -> Vec<ValueId> {
         let flags = if non_negative { "nsw, nuw" } else { "nsw" };
         let mut out = Vec::with_capacity(statics.len());
         let mut di = dynamic.len();
@@ -112,7 +112,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
             match dynamic_part {
                 Some(p) if static_part == 1 => out.push(p),
                 _ => {
-                    let c = self.index(static_part);
+                    let c = self.index(ctx, static_part);
                     out.push(match dynamic_part {
                         Some(p) => self.mul(p, c, flags),
                         None => c,

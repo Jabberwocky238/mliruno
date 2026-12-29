@@ -3,10 +3,9 @@
 //! 约定（rustc 后端照此生成）：模板里的操作数已换成具体的物理寄存器名；约束是逗号分隔的列表，
 //! `={reg}` 依次是各结果所在的寄存器，`{reg}` 依次是各操作数要放进的寄存器，`~{reg}` 是另外改写的寄存器（只作记号）。
 
+use mlircontext::{AttrData, Attr, Context};
 use alloc::string::String;
 use alloc::vec::Vec;
-
-use Attribute;
 use mlirformat::dialects::llvm::InlineAsmOp;
 
 /// 寄存器的号：（是否浮点 / 向量寄存器，编号）
@@ -24,8 +23,8 @@ pub(crate) struct AsmTemplate {
 
 impl AsmTemplate {
     /// 读 `r` 的模板与约束；`key` 把约束里的寄存器名换成号（目标给）。读不通、个数对不上时为 `None`
-    pub(crate) fn of(r: &InlineAsmOp, key: impl Fn(&str) -> Option<AsmReg>) -> Option<Self> {
-        let (src, cons) = (Self::text(&r.asm_string)?, Self::text(&r.constraints)?);
+    pub(crate) fn of(ctx: &Context, r: &InlineAsmOp, key: impl Fn(&str) -> Option<AsmReg>) -> Option<Self> {
+        let (src, cons) = (Self::text(ctx, r.asm_string)?, Self::text(ctx, r.constraints)?);
         let (mut outs, mut ins) = (Vec::new(), Vec::new());
         for c in cons.split(',').map(str::trim).filter(|c| !c.is_empty()) {
             if c.starts_with('~') {
@@ -44,9 +43,9 @@ impl AsmTemplate {
         Some(Self { src: Self::local_labels(&src)?, outs, ins })
     }
 
-    fn text(a: Attr) -> Option<String> {
-        match a {
-            AttrData::Str { lit, .. } => Some(Self::unescape(lit)),
+    fn text(ctx: &Context, a: Attr) -> Option<String> {
+        match ctx.attr_data(a) {
+            AttrData::Str { text: lit, .. } => Some(Self::unescape(ctx.sym_str(*lit))),
             _ => None,
         }
     }

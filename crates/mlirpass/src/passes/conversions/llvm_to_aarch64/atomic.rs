@@ -36,7 +36,8 @@ fn suffix(o: AtomicOrdering) -> &'static str {
 
 /// 整数 / 指针值的类与字节数（1、2、4、8）
 fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
-    let c = Class::of(rw.ssa().value(v).ty())?;
+    let ctx = rw.ctx();
+    let c = Class::of(ctx, rw.ssa().value(v).ty())?;
     let n = match c.width()? {
         8 => 1,
         16 => 2,
@@ -49,6 +50,7 @@ fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
 pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+    let ctx = rw.ctx();
     let Some((c, n)) = int_bytes(rw, r.cmp) else { return false };
     // 失败序是 acquire 而成功序只有 release 时取两者之和
     let o = match (r.success_ordering, r.failure_ordering) {
@@ -58,7 +60,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     let name = format!("__aarch64_cas{n}_{}", suffix(o));
     let mut e = Emit::new(rw, op);
     let Some(users) = cmpxchg_users(&e, op) else { return false };
-    let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
+    let Some(old) = emit_call(ctx, &mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
         return false;
     };
     let Some(want) = e.get(r.cmp) else { return false };
@@ -73,13 +75,14 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
         _ => e.cmp(old, want),
     };
     let eq = e.setcc(f, EQ);
-    deliver_cmpxchg(&mut e, users, old, eq);
+    deliver_cmpxchg(ctx, &mut e, users, old, eq);
     e.rw.erase(op);
     true
 }
 
 /// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
 pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
+    let ctx = rw.ctx();
     let Some((c, n)) = int_bytes(rw, r.val) else { return false };
     let base = match r.bin_op {
         AtomicBinOp::Xchg => "swp",
@@ -101,7 +104,7 @@ pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRM
         _ => x,
     };
     let Some(p) = e.get(r.ptr) else { return false };
-    let Some(old) = emit_call_regs(&mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
+    let Some(old) = emit_call_regs(ctx, &mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
         return false;
     };
     Cast::replace(e.rw, op, &[old]);

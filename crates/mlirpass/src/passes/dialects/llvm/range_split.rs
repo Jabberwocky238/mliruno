@@ -13,10 +13,11 @@
 //!   只改变跑哪一份代码，每圈做的事与原循环一样，所以与原循环逐圈等价（panic 时的下标也一样）。
 //! - 循环（含头）至多 [`MAX_OPS`] 个 op；每个循环只分一次（原循环之后的入口块以 `cond_br` 结束，不再满足条件）。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context, AttrData};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -122,6 +123,7 @@ fn split_one(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) 
 }
 
 fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+    let ctx = cx.ctx();
     let Some(entering) = l.entering(cfg) else { return false };
     let (hb, pb) = (cfg.blocks[l.header], cfg.blocks[entering]);
     let Some(pt) = ssa.block(pb).last_op() else { return false };
@@ -142,7 +144,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     if !args.contains(&iv) || !outside(ssa, cfg, l, n) {
         return false;
     }
-    let Some(w) = ssa.value(iv).ty().scalar_int_width() else { return false };
+    let Some(w) = ctx.scalar_int_width(ssa.value(iv).ty()) else { return false };
     // 大小，以及各侧出口
     let mut size = 0usize;
     let mut checks: Vec<Check> = Vec::new();
@@ -175,16 +177,16 @@ fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
     if checks.is_empty() || size > MAX_OPS {
         return false;
     }
-    let ty: Ty = IntoStatic::into_static(ssa.value(iv).ty().clone());
+    let ty: Ty = ssa.value(iv).ty().clone();
     // 入口处算主循环的上界
     let at = At::Before(pt);
     let mut b = Build::new(ssa, cx.dialects());
-    let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
-    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int((v as i64) as i128, ty.clone()), res: h_res, ..Default::default() }, at);
+    let h_res = ty;
+    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((v as i64) as i128, Some(ty.clone()))), res: h_res, ..Default::default() }, at);
     let umin = |b: &mut Build<'_, '_>, x: ValueId, y: ValueId| {
         let h_res = mlircontext::Ty::I1;
         let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: h_res, ..Default::default() }, at);
-        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
+        b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: ty, ..Default::default() }, at)
     };
     let mut end = n;
     for c in &checks {
@@ -197,10 +199,10 @@ fn try_split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId, 
             let kc = k_of(&mut b, c.k);
             let h_res = mlircontext::Ty::I1;
             let ge = b.value(&llvm::ICmpOp { lhs: c.m, rhs: kc, predicate: ICmpPredicate::Uge, res: h_res, ..Default::default() }, at);
-            let h_res = b.ssa.cfg().interners().legacy_ty(&ty);
+            let h_res = ty;
             let sub = b.value(&llvm::SubOp { lhs: c.m, rhs: kc, res: h_res, ..Default::default() }, at);
             let z = k_of(&mut b, 0);
-            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
+            b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: ty, ..Default::default() }, at)
         };
         end = umin(&mut b, end, lim);
     }
@@ -262,7 +264,7 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

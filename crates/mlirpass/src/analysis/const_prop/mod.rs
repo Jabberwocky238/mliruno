@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, IdSet, OpId, Traits, ValueId};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::{SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlirformat::{SymbolOp, SymbolTables, SymbolVisibility, Table, Const};
 
 use super::attr_refs;
 use crate::{Behaviors, BranchCx, Folded, Point, Successor};
@@ -37,9 +37,9 @@ impl Reach {
     /// 求 `root` 之下的可达性（不改 IR）
     pub(crate) fn solve(ctx: &Context, b: &Behaviors, ssa: &StaticSingleAssignment<'_>, root: OpId) -> Self {
         let mut s = ConstProp::new(ctx, b, ssa);
-        s.run(root);
+        s.run(ctx, root);
         let calls: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::Call>()).collect();
-        let calls = calls.into_iter().filter_map(|c| Some((c, s.callee(c)?))).collect();
+        let calls = calls.into_iter().filter_map(|c| Some((c, s.callee(ctx, c)?))).collect();
         Self { live: s.live, known: s.known, calls }
     }
 }
@@ -62,7 +62,7 @@ fn dialect_of(ssa: &StaticSingleAssignment<'_>, op: OpId) -> String {
 pub(crate) struct ConstProp<'s, 'a> {
     ctx: &'s Context,
     b: &'s Behaviors,
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     pub(crate) lat: IdMap<ValueId, Lat>,
     /// 活块
     live: IdSet<BlockId>,
@@ -79,12 +79,12 @@ pub(crate) struct ConstProp<'s, 'a> {
 }
 
 impl<'s, 'a> ConstProp<'s, 'a> {
-    pub(crate) fn new(ctx: &'s Context, b: &'s Behaviors, ssa: &'s StaticSingleAssignment<'_>) -> Self {
+    pub(crate) fn new(ctx: &'s Context, b: &'s Behaviors, ssa: &'s StaticSingleAssignment<'a>) -> Self {
         Self { ctx, b, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default(), symbols: Table::symbols(), tables: SymbolTables::new() }
     }
 
     /// 求 `root` 之下各值的格
-    pub(crate) fn run(&mut self, root: OpId) {
+    pub(crate) fn run(&mut self, ctx: &Context, root: OpId) {
         let ssa = self.ssa;
         self.root = Some(root);
         self.known = known_callables(self.ctx, &self.symbols, ssa, root);
@@ -96,7 +96,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
         }
         while let Some(o) = self.work.pop() {
             if ssa.op(o).exists() {
-                self.visit(o);
+                self.visit(ctx, o);
             }
         }
     }
@@ -147,7 +147,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
         }
     }
 
-    fn visit(&mut self, o: OpId) {
+    fn visit(&mut self, ctx: &Context, o: OpId) {
         let ssa = self.ssa;
         if !ssa.op(o).successors().is_empty() {
             return self.visit_branch(o);
@@ -160,7 +160,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
             return self.visit_region_op(o);
         }
         match ssa.op(o).name() {
-            "func.call" => return self.visit_call(o),
+            "func.call" => return self.visit_call(ctx, o),
             "func.return" => return self.visit_return(o),
             _ => {}
         }
@@ -191,9 +191,9 @@ impl<'s, 'a> ConstProp<'s, 'a> {
 
     /// `func.call`：被调者是本 pass 范围内带函数体的 `func.func` 时，结果并上它各个 `func.return` 的操作数；
     /// 被调者调用点都已知时，入口块参数并上实参、入口块变活。否则结果不定
-    fn visit_call(&mut self, call: OpId) {
+    fn visit_call(&mut self, ctx: &Context, call: OpId) {
         let ssa = self.ssa;
-        let Some(f) = self.callee(call) else { return self.over_all(ssa.op(call).results()) };
+        let Some(f) = self.callee(ctx, call) else { return self.over_all(ssa.op(call).results()) };
         let callers = self.callers.entry(f).or_default();
         if !callers.contains(&call) {
             callers.push(call);
@@ -228,12 +228,12 @@ impl<'s, 'a> ConstProp<'s, 'a> {
     }
 
     /// `func.call` 的被调者：本 pass 所在符号表里带函数体的 `func.func`
-    fn callee(&mut self, call: OpId) -> Option<OpId> {
+    fn callee(&mut self, ctx: &Context, call: OpId) -> Option<OpId> {
         let ssa = self.ssa;
         let o = ssa.op(call).data();
-        let Some(AttrData::SymbolRef(path)) = o.prop_or_attr(ssa.cfg().interners(), "callee") else { return None };
+        let Some(AttrData::SymbolRef(path)) = o.prop_or_attr(ssa.ctx(), "callee").map(|x| ctx.attr_data(x)) else { return None };
         let [name] = path.as_slice() else { return None };
-        let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, name)?;
+        let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, ctx.sym_str(*name))?;
         let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());
         (ssa.op(f).is::<mlirformat::dialects::func::FuncOp>() && body && self.in_scope(f)).then_some(f)
     }
@@ -340,7 +340,7 @@ impl<'s, 'a> ConstProp<'s, 'a> {
         match rt.successor_operands(ssa, op, from, to) {
             Some((owner, ops)) => {
                 for (k, &input) in ops.zip(inputs) {
-                    self.copy(input, ssa.op(owner).operand(k));
+                    self.copy(input, ssa.op(owner).operands()[k]);
                 }
             }
             None => self.over_all(inputs),
@@ -380,6 +380,7 @@ fn walk_tables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleA
 
 /// 符号表 `table` 里调用点都已知的函数
 fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleAssignment<'_>, table: OpId, out: &mut IdSet<OpId>) {
+    let ctx = ssa.ctx();
     let Some(&r) = ssa.op(table).regions().first() else { return };
     let mut by_name: Vec<(String, OpId)> = Vec::new();
     for &b in ssa.region(r).blocks() {
@@ -402,11 +403,11 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &StaticSingleAssignment<'
             continue;
         }
         let op = ssa.op(o).data();
-        for (_, v) in op.prop_list(ssa.cfg().interners()) {
-            attr_refs(v, &mut refs);
+        for (_, v) in op.prop_list(ssa.ctx()) {
+            attr_refs(ctx, v, &mut refs);
         }
-        for (_, v) in op.attr_list(ssa.cfg().interners()) {
-            attr_refs(v, &mut refs);
+        for (_, v) in op.attr_list(ssa.ctx()) {
+            attr_refs(ctx, v, &mut refs);
         }
     }
     for (n, f) in by_name {

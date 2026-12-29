@@ -7,12 +7,13 @@
 //!
 //! 同上游（一次 partial conversion）：按先序访问各 op，只改写一次，不折叠、不删死代码。
 
+use crate::consts::CtxBuild;
 use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineMap, ApInt, Const, Shaped};
 use mlirformat::dialects::{arith, memref, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -59,8 +60,8 @@ impl Pass for ElideReinterpretCast {
     }
 }
 
-fn identity_layout(ty: Ty) -> bool {
-    Shaped::memref(ty).is_ok_and(|m| m.layout().is_none_or(|l| AffineMap::try_from(l).is_ok_and(|a| a.is_identity())))
+fn identity_layout(ctx: &Context, ty: Ty) -> bool {
+    Shaped::memref(ty, ctx).is_some_and(|m| m.layout(ctx).is_none_or(|l| AffineMap::of(l, ctx).is_some_and(|a| a.is_identity())))
 }
 
 /// 恒等布局的步长
@@ -73,9 +74,10 @@ fn identity_strides(shape: &[i64]) -> Vec<i64> {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX));
+    let ctx = rw.ctx();
+    let value = Const::int(ApInt::new(64, i128::from(k)), Ty::INDEX).into_attr(ctx);
     let c = rw.create_at(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at);
-    rw.ssa().op(c).result(0)
+    rw.ssa().op(c).results()[0]
 }
 
 /// 结果的非单位维，与静态偏移拆到源各维上的下标（上游 `getResultNonUnitDimsAndOffsetsForRC`）
@@ -86,14 +88,15 @@ struct DimsAndOffsets {
 }
 
 fn dims_and_offsets(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCastOp) -> Option<DimsAndOffsets> {
+    let ctx = ssa.ctx();
     let src_ty = ssa.value(rc.source).ty();
-    let src = src_ty.static_shape()?;
-    let res = ssa.cfg().interners().legacy_type(rc.result).static_shape()?;
-    if src.len() != res.len() || !identity_layout(src_ty) {
+    let src = ctx.static_shape(src_ty)?;
+    let res = ctx.static_shape(rc.result)?;
+    if src.len() != res.len() || !identity_layout(ctx, src_ty) {
         return None;
     }
     let non_unit: Vec<usize> = (0..res.len()).filter(|&d| res[d] != 1).collect();
-    let offs = Ofr::mixed_attr(&rc.static_offsets, &rc.offsets);
+    let offs = Ofr::mixed_attr(ctx, rc.static_offsets, &rc.offsets);
     let [offset] = offs.as_slice() else { return None };
     let scalar = non_unit.is_empty();
     let dynamic = matches!(offset, Ofr::V(_));
@@ -101,7 +104,7 @@ fn dims_and_offsets(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCa
         if dynamic {
             return None;
         }
-        let strides = Ofr::mixed_attr(&rc.static_strides, &rc.strides);
+        let strides = Ofr::mixed_attr(ctx, rc.static_strides, &rc.strides);
         let ids = identity_strides(&src);
         if strides.len() != ids.len() || !strides.iter().zip(&ids).all(|(s, &i)| matches!(s, Ofr::C(k) if *k == i)) {
             return None;
@@ -139,14 +142,15 @@ fn dims_and_offsets(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCa
 
 /// `memref.copy` 进 reinterpret_cast → 逐元素 load / store（上游 `CopyToLoadAndStore`）
 fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
-    let Some(cp_shape) = ssa.value(x.source).ty().static_shape() else { return false };
+    let Some(cp_shape) = ctx.static_shape(ssa.value(x.source).ty()) else { return false };
     let Some(rc) = ssa.value(x.target).defining::<memref::ReinterpretCastOp>() else { return false };
     let Some(rc_op) = ssa.value(x.target).defining_op() else { return false };
     let Some(d) = dims_and_offsets(ssa, &rc) else { return false };
     let dst = rc.source;
-    let Some(dst_shape) = ssa.value(dst).ty().static_shape() else { return false };
-    let Some(res_shape) = rw.ssa().cfg().interners().legacy_type(rc.result).static_shape() else { return false };
+    let Some(dst_shape) = ctx.static_shape(ssa.value(dst).ty()) else { return false };
+    let Some(res_shape) = ctx.static_shape(rc.result) else { return false };
     if let Some(offs) = &d.offsets
         && res_shape.iter().enumerate().any(|(i, &n)| offs[i] + n > dst_shape[i])
     {
@@ -172,7 +176,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
         }
     } else {
         let Some(pos) = (0..dst_shape.len()).find(|&i| dst_shape[i] != 1) else { return false };
-        let Some(Ofr::V(v)) = Ofr::mixed_attr(&rc.static_offsets, &rc.offsets).first().copied() else { return false };
+        let Some(Ofr::V(v)) = Ofr::mixed_attr(ctx, rc.static_offsets, &rc.offsets).first().copied() else { return false };
         store_idx[pos] = v;
     }
     let mut load_idx: Vec<ValueId> = if cp_shape.is_empty() { Vec::new() } else { vec![constant(rw, 0); cp_shape.len()] };
@@ -183,7 +187,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
         let zero = constant(rw, 0);
         for (k, &dim) in d.non_unit.iter().enumerate() {
             let f = rw.create_at(&scf::For { lower_bound: lb, upper_bound: uppers[k], step, ..Default::default() }, here);
-            let r = rw.ssa().op(f).region(0);
+            let r = rw.ssa().op(f).regions()[0];
             let b = rw.add_block(r);
             let iv = rw.add_arg(b, mlircontext::Ty::INDEX);
             let y = rw.create_at(&scf::YieldOp::default(), At::End(b));
@@ -193,14 +197,14 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
                 store_idx[dim] = iv;
             } else {
                 let a = rw.create_at(&arith::AddI { lhs: store_idx[dim], rhs: iv, result: Ty::INDEX, ..Default::default() }, here);
-                store_idx[dim] = rw.ssa().op(a).result(0);
+                store_idx[dim] = rw.ssa().op(a).results()[0];
             }
         }
     }
-    let elem = rw.ssa().value(x.source).ty().element_type().owned();
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
+    let elem = ctx.elem(rw.ssa().value(x.source).ty());
+    let result_ty = elem;
     let l = rw.create_at(&memref::LoadOp { memref: x.source, indices: load_idx, result: result_ty, ..Default::default() }, here);
-    let val = rw.ssa().op(l).result(0);
+    let val = rw.ssa().op(l).results()[0];
     rw.create_at(&memref::StoreOp { value: val, memref: dst, indices: store_idx, ..Default::default() }, here);
     let erase_rc = rw.ssa().value(x.target).uses().len() == 1;
     rw.erase(op);
@@ -212,17 +216,18 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
 
 /// 只增删单位维时源维与结果维的对应（上游 `getNonUnitDimMapping`）
 fn non_unit_mapping(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCastOp) -> Option<Vec<(usize, usize)>> {
-    let offs = Ofr::mixed_attr(&rc.static_offsets, &rc.offsets);
+    let ctx = ssa.ctx();
+    let offs = Ofr::mixed_attr(ctx, rc.static_offsets, &rc.offsets);
     if !matches!(offs.as_slice(), [Ofr::C(0)]) {
         return None;
     }
-    let sizes = Ofr::mixed_attr(&rc.static_sizes, &rc.sizes);
-    let strides = Ofr::mixed_attr(&rc.static_strides, &rc.strides);
+    let sizes = Ofr::mixed_attr(ctx, rc.static_sizes, &rc.sizes);
+    let strides = Ofr::mixed_attr(ctx, rc.static_strides, &rc.strides);
     if sizes.iter().chain(&strides).any(|x| matches!(x, Ofr::V(_))) {
         return None;
     }
-    let input = ssa.value(rc.source).ty().dims()?;
-    let output = ssa.cfg().interners().legacy_type(rc.result).dims()?;
+    let input = Shaped::dims_of(ssa.value(rc.source).ty(), ctx)?;
+    let output = Shaped::dims_of(rc.result, ctx)?;
     let (mut i, mut o) = (0, 0);
     let mut out = Vec::new();
     while i < input.len() || o < output.len() {
@@ -249,11 +254,12 @@ fn non_unit_mapping(ssa: &StaticSingleAssignment<'_>, rc: &memref::ReinterpretCa
 
 /// `memref.load` 读 reinterpret_cast → 读源（上游 `RewriteLoadFromReinterpretCast`）
 fn load(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::LoadOp) -> bool {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(rc) = ssa.value(x.memref).defining::<memref::ReinterpretCastOp>() else { return false };
     let Some(rc_op) = ssa.value(x.memref).defining_op() else { return false };
     let Some(mapping) = non_unit_mapping(ssa, &rc) else { return false };
-    let rank = ssa.value(rc.source).ty().dims().map_or(0, |d| d.len());
+    let rank = Shaped::dims_of(ssa.value(rc.source).ty(), ctx).map_or(0, |d| d.len());
     let zero = match x.indices.iter().copied().find(|&v| ssa.const_index(v) == Some(0)) {
         Some(z) => z,
         None => index(rw, 0, At::Before(op)),

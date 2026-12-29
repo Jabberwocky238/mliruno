@@ -5,6 +5,7 @@
 //! - 帧：入口块的 live-in 参数 `sp_in`（riscv `x2`；aarch64 第一个 `x31`）——帧对象是 `sp_in - 偏移`，同一基址按偏移区间区分；
 //! - 全局量：riscv `auipc %pcrel_hi(符号)`（及其上的 `addi %pcrel_lo`）、aarch64 `adrp 符号`（及其上的 `add :lo12:符号`）。
 
+use mlirformat::Reg;
 use alloc::string::String;
 
 use mlircontext::{Sym, ValueId};
@@ -37,6 +38,7 @@ pub(super) fn derive(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<(Va
 
 /// 机器层的根对象：帧（`sp_in`）或全局量；别的为 `None`
 pub(super) fn root(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<Base> {
+    let ctx = ssa.ctx();
     #[cfg(feature = "dialect-riscv")]
     if let Some(a) = ssa.value(p).defining::<riscv::Addi>()
         && let (Lo12::PcrelLo, Some(hi)) = (a.imm, a.pair)
@@ -45,7 +47,7 @@ pub(super) fn root(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<Base>
     }
     #[cfg(feature = "dialect-riscv")]
     if let Some(Hi20::Symbol(s)) = ssa.value(p).defining::<riscv::Auipc>().map(|a| a.imm) {
-        return Some(Base::Global(Str::from(String::from(s.name))));
+        return Some(Base::Global(ctx.sym(&s.name)));
     }
     #[cfg(feature = "dialect-aarch64")]
     if let Some(a) = ssa.value(p).defining::<aarch64::AddImm>()
@@ -55,7 +57,7 @@ pub(super) fn root(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<Base>
     }
     #[cfg(feature = "dialect-aarch64")]
     if let Some(aarch64::PcRel::Symbol(s)) = ssa.value(p).defining::<aarch64::Adrp>().map(|a| a.target) {
-        return Some(Base::Global(Str::from(String::from(s.name))));
+        return Some(Base::Global(ctx.sym(&s.name)));
     }
     // 入口块参数：riscv 的 x2、aarch64 的第一个 x31 是 sp_in
     let Def::Arg(b, _) = ssa.value(p).def() else { return None };
@@ -64,11 +66,11 @@ pub(super) fn root(ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Option<Base>
     }
     let ty = |v: ValueId| ssa.value(v).ty();
     #[cfg(feature = "dialect-riscv")]
-    if Gpr::try_from(ty(p)) == Ok(Gpr::x(2)) {
+    if Gpr::from_type(ctx, ty(p)) == Ok(Gpr::x(2)) {
         return Some(Base::Frame);
     }
     #[cfg(feature = "dialect-aarch64")]
-    if ssa.block(b).args().iter().copied().find(|&v| aarch64::Gpr::try_from(ty(v)) == Ok(aarch64::Gpr::x(31))) == Some(p) {
+    if ssa.block(b).args().iter().copied().find(|&v| aarch64::Gpr::from_type(ctx, ty(v)) == Ok(aarch64::Gpr::x(31))) == Some(p) {
         return Some(Base::Frame);
     }
     None

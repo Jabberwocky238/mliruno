@@ -9,9 +9,9 @@ use alloc::borrow::Cow;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use mlircontext::{IdMap, IdSet, OpId, ValueId};
+use mlircontext::{IdMap, IdSet, OpId, ValueId, Context, Attr};
 use mlirformat::ApInt;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::scf;
 
 use crate::behaviors::{sge, slt, sgt, ugt, ult, Behaviors, BranchCx, ConstantIntRanges, IntRangeTable, Point, Successor};
@@ -85,7 +85,7 @@ struct Lat {
 struct Solver<'s, 'a> {
     b: &'s Behaviors,
     t: &'s IntRangeTable,
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     filter: Option<&'s IdSet<mlircontext::BlockId>>,
     lat: IdMap<ValueId, Lat>,
     live: IdSet<mlircontext::BlockId>,
@@ -134,8 +134,9 @@ impl Solver<'_, '_> {
 
     /// `v` 的范围并上 `r`；变了就把活块里用到它的 op 放回工作表
     fn join(&mut self, v: ValueId, r: ConstantIntRanges) {
+        let ctx = self.ssa.ctx();
         let ssa = self.ssa;
-        let w = self.t.width(ssa.value(v).ty());
+        let w = self.t.width(ctx, ssa.value(v).ty());
         if w == 0 || r.width() != w {
             return;
         }
@@ -181,7 +182,8 @@ impl Solver<'_, '_> {
 
     /// 取整个类型的范围（上游的 entry state）
     fn max(&mut self, v: ValueId) {
-        let w = self.t.width(self.ssa.value(v).ty());
+        let ctx = self.ssa.ctx();
+        let w = self.t.width(ctx, self.ssa.value(v).ty());
         if w > 0 {
             self.join(v, ConstantIntRanges::max_range(w));
         }
@@ -342,7 +344,7 @@ impl Solver<'_, '_> {
         match rt.successor_operands(ssa, op, from, to) {
             Some((owner, ops)) => {
                 for (k, &input) in ops.zip(inputs) {
-                    self.copy(input, ssa.op(owner).operand(k));
+                    self.copy(input, ssa.op(owner).operands()[k]);
                 }
             }
             None => self.max_all(inputs),
@@ -351,11 +353,12 @@ impl Solver<'_, '_> {
 
     /// 不是后继输入的块参数 / 结果（上游 `visitNonControlFlowArguments`）：循环的归纳变量按上下界、步长推，别的取整个范围
     fn non_successor_inputs(&mut self, op: OpId, to: Successor, vs: &[ValueId]) {
+        let ctx = self.ssa.ctx();
         let ssa = self.ssa;
         if let (Successor::Region(_), Some(f)) = (to, ssa.op(op).get::<scf::For>())
             && let Some(&iv) = vs.first()
         {
-            let w = ConstantIntRanges::storage_width(ssa.value(iv).ty());
+            let w = ConstantIntRanges::storage_width(ctx, ssa.value(iv).ty());
             if w > 0 {
                 let bound = |v: ValueId, upper: bool| -> ApInt {
                     match self.get(v) {
@@ -401,7 +404,7 @@ mod tests {
     /// 摊平成 cf 的循环：打开边上收紧时，回边上 `cmpi slt %n, %ub` 收紧归纳变量，迭代次数远超加宽预算也收在
     /// `[0, ub − 1]`；不打开（上游的做法）加宽到整个 i32
     #[test]
-    fn cf_loop_narrowed_on_back_edge() {
+    fn cf_loop_narrowed_on_back_edge(ctx: &Context) {
         use mlircontext::Context;
         use mlirformat::{dialect, Dialects};
         let mut ds = Dialects::new();

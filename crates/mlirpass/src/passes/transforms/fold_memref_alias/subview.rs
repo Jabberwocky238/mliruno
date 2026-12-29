@@ -16,6 +16,7 @@ impl<'a> Rule<'a> for SubViewOfSubView {
     type Root = memref::SubViewOp;
 
     fn rewrite(&self, x: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(d) = rw.ssa().value(x.source).defining_op() else { return false };
         let Some(src) = rw.ssa().op(d).get::<memref::SubViewOp>() else { return false };
         let (Some(p), Some(c)) = (SubViewParts::of(rw.ssa(), &src), SubViewParts::of(rw.ssa(), x)) else { return false };
@@ -35,14 +36,14 @@ impl<'a> Rule<'a> for SubViewOfSubView {
                 continue;
             }
             let (Some(&co), Some(&cs), Some(&ct)) = (c.offsets.get(j), c.sizes.get(j), c.strides.get(j)) else { return false };
-            offsets.push(b.apply(&offset_map, &[co, p.strides[i], p.offsets[i]]));
+            offsets.push(b.apply(ctx, &offset_map, &[co, p.strides[i], p.offsets[i]]));
             sizes.push(cs);
-            strides.push(b.apply(&stride_map, &[ct, p.strides[i]]));
+            strides.push(b.apply(ctx, &stride_map, &[ct, p.strides[i]]));
             j += 1;
         }
-        let (offsets, static_offsets) = Ofr::split(&offsets);
-        let (sizes, static_sizes) = Ofr::split(&sizes);
-        let (strides, static_strides) = Ofr::split(&strides);
+        let (offsets, static_offsets) = Ofr::split(ctx, &offsets);
+        let (sizes, static_sizes) = Ofr::split(ctx, &sizes);
+        let (strides, static_strides) = Ofr::split(ctx, &strides);
         let new = memref::SubViewOp { source: src.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: x.result.clone(), ..Default::default() };
         b.rw().replace_with(op, &new)
     }

@@ -44,7 +44,7 @@ use super::{Entry, Table, Typed};
 use mlircontext::{Attr, AttrData, Context, Op, Operation, OpId, Traits, Ty, ValueId};
 use mlirformat::{ApInt, Const};
 use mlirformat::dialects;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 一个结果折叠成什么
 #[derive(Debug, Clone, PartialEq)]
@@ -167,7 +167,7 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
 impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
     fn state<'a>(&self, ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<(String, Operation)> {
         let t = T::materialize(ssa, value, ty)?;
-        Some((Typed::<T>::name(), t.state(ssa.cfg().interners())))
+        Some((Typed::<T>::name(), t.state(ssa.ctx())))
     }
 }
 
@@ -368,7 +368,7 @@ impl FoldTable {
 
     /// `ConstantLike` 的 op `op` 的值
     pub fn constant_value(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Attr> {
-        self.constant_ref(ctx, ssa, op).map(|c| c.into_owned().into_static())
+        self.constant_ref(ctx, ssa, op).map(|c| c.into_owned())
     }
 
     /// 值 `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`），复制出来
@@ -377,33 +377,33 @@ impl FoldTable {
     }
 
     /// 值 `v` 由常量 op 定义时它的值（MLIR 的 `m_Constant`）；取整数、bool 等用 [`Const`] 的方法
-    pub fn constant_of<'a>(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Const<'a>> {
+    pub fn constant_of<'a>(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Const> {
         let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
-        Const::try_from(&*a).ok()
+        Const::of(ctx, a)
     }
 
     /// 值 `v` 由常量 op 定义、是整数标量时它的值（同 `constant_of(..)` 再 `Const::scalar_int`）；整数字面量直接解析，不分配
     pub fn scalar_int_of(&self, ctx: &Context, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ApInt> {
         let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
-        match &*a {
-            x @ AttrData::Int { ty: Some(ty), .. } => x.int_at(ty),
-            a => Const::try_from(a).ok()?.scalar_int(),
+        match ctx.attr_data(*a) {
+            x @ AttrData::Int { ty: Some(ty), .. } => ApInt::of_attr(ctx, *x, ty),
+            a => Const::of(ctx, a)?.scalar_int(ctx),
         }
     }
 
     /// 同 [`Self::constant_value`]，尽量借用 IR 里的属性：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、
-    /// 写了值的 ub.poison）不复制、也不转换成结构体；否则用它的折叠算出来。要留到改 IR 之后的值自己 `into_owned().into_static()`
+    /// 写了值的 ub.poison）不复制、也不转换成结构体；否则用它的折叠算出来。要留到改 IR 之后的值自己 `into_owned()`
     pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> Option<Cow<'s, Attr>> {
         let o = ssa.op(op).data();
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;
         }
-        let h = self.folds.get(o.name())?;
-        if let Some(v) = o.prop_or_attr(ssa.cfg().interners(), "value") {
-            return Some(Cow::Borrowed(v));
+        let h = self.folds.get(ctx.sym_str(o.name()))?;
+        if let Some(v) = o.prop_or_attr(ssa.ctx(), "value") {
+            return Some(Cow::Borrowed(&v));
         }
         match h.fold_alone(ssa, op)?.as_mut_slice() {
-            [Folded::Attr(a)] => Some(Cow::Owned(core::mem::replace(a, AttrData::Unit))),
+            [Folded::Attr(a)] => Some(Cow::Owned(core::mem::replace(a, ctx.attr(AttrData::Unit)))),
             _ => None,
         }
     }

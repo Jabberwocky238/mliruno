@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId, Context, Attr, TypeTrait};
 use mlirformat::dialects::{builtin, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -76,23 +76,24 @@ pub(super) struct Cx<'c, 'r, 'a> {
 }
 
 /// 携带值按布局转换后的类型与块数（MLIR 上下文相关的类型转换）；不变时为 `None`
-pub(super) fn split_type(ty: Ty, layout: Option<&Layout>) -> Option<(Ty, usize)> {
+pub(super) fn split_type(ctx: &Context, ty: Ty, layout: Option<&Layout>) -> Option<(Ty, usize)> {
     let l = layout.filter(|l| l.for_workgroup())?;
-    if let Some(dims) = fixed_vector_dims(ty) {
+    if let Some(dims) = fixed_vector_dims(ctx, ty) {
         let (sub, n) = l.sg_shape_and_count(&dims);
-        return Some((Type::vector(&sub, &[], ty.element_type().owned()), n));
+        return Some((ctx.vector(&sub, ctx.elem(ty)), n));
     }
-    let mut d = TensorDesc::of(ty)?;
+    let mut d = TensorDesc::of(ty, ctx)?;
     let (sub, n) = l.sg_shape_and_count(&d.shape);
     d.shape = sub;
     d.layout = l.drop_sg_layout_and_data();
-    Some((d.ty(), n))
+    Some((d.ty(ctx), n))
 }
 
 impl Cx<'_, '_, '_> {
     /// 一组携带值各自的拆法（类型、块数），值布局取 `src`
     fn splits(&self, src: &[ValueId], tys: &[ValueId]) -> Vec<Option<(Ty, usize)>> {
-        src.iter().zip(tys).map(|(&s, &t)| split_type(self.rw.ssa().value(t).ty(), self.info.val(s))).collect()
+        let ctx = self.rw.ctx();
+        src.iter().zip(tys).map(|(&s, &t)| split_type(ctx, self.rw.ssa().value(t).ty(), self.info.val(s))).collect()
     }
 
     /// 按拆法展开一组值
@@ -108,7 +109,7 @@ impl Cx<'_, '_, '_> {
                 }
                 None => {
                     out.push(v);
-                    tys.push(self.rw.ssa().value(v).ty().owned());
+                    tys.push(self.rw.ssa().value(v).ty());
                 }
             }
         }
@@ -121,9 +122,9 @@ impl Cx<'_, '_, '_> {
         for (&a, s) in old.iter().zip(splits) {
             let (t, n) = match s {
                 Some((t, n)) => (t.clone(), *n),
-                None => (self.rw.ssa().value(a).ty().owned(), 1),
+                None => (self.rw.ssa().value(a).ty(), 1),
             };
-            let new: Vec<ValueId> = (0..n).map(|_| { let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&t); self.rw.add_arg(b, h_ty) }).collect();
+            let new: Vec<ValueId> = (0..n).map(|_| { let h_ty = t; self.rw.add_arg(b, h_ty) }).collect();
             self.st.set(a, new);
         }
         self.st.old_args.push((b, skip, old.len()));
@@ -149,9 +150,9 @@ impl Cx<'_, '_, '_> {
             return false;
         }
         let (inits, tys) = self.flatten(&f.init_args, &splits);
-        let results_ty: Vec<Ty> = (&tys).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
         let n = self.rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
-        let (a, b) = (self.rw.ssa().op(op).region(0), self.rw.ssa().op(n).region(0));
+        let (a, b) = (self.rw.ssa().op(op).regions()[0], self.rw.ssa().op(n).regions()[0]);
         self.rw.swap_regions(a, b);
         let Some(&body) = self.rw.ssa().region(b).blocks().first() else { return false };
         self.remap_args(body, 1, &splits);
@@ -172,13 +173,13 @@ impl Cx<'_, '_, '_> {
         for (&r, s) in res.iter().zip(&splits) {
             match s {
                 Some((t, n)) => tys.extend(core::iter::repeat_n(t.clone(), *n)),
-                None => tys.push(self.rw.ssa().value(r).ty().owned()),
+                None => tys.push(self.rw.ssa().value(r).ty()),
             }
         }
-        let results_ty: Vec<Ty> = (&tys).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
         let n = self.rw.create(&scf::If { results: results_ty, ..f.clone() }, op);
         for k in 0..2 {
-            let (a, b) = (self.rw.ssa().op(op).region(k), self.rw.ssa().op(n).region(k));
+            let (a, b) = (self.rw.ssa().op(op).regions()[k], self.rw.ssa().op(n).regions()[k]);
             self.rw.swap_regions(a, b);
         }
         self.remap_results(op, n, &splits);
@@ -205,10 +206,10 @@ impl Cx<'_, '_, '_> {
         for (&r, s) in res.iter().zip(&out_splits) {
             match s {
                 Some((t, n)) => tys.extend(core::iter::repeat_n(t.clone(), *n)),
-                None => tys.push(self.rw.ssa().value(r).ty().owned()),
+                None => tys.push(self.rw.ssa().value(r).ty()),
             }
         }
-        let results_ty: Vec<Ty> = (&tys).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&tys).iter().map(|t| t).copied().collect();
         let n = self.rw.create(&scf::While { inits, results: results_ty, ..w.clone() }, op);
         let nw = self.rw.ssa().op(n).get::<scf::While>().map(|x| (x.before, x.after));
         let Some((nb, na)) = nw else { return false };
@@ -269,17 +270,17 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St) {
         }
         let ty_id = rw.ssa().value(v).ty();
         let ty = rw.ssa().value(v).ty();
-        let whole = if ps.len() == 1 && *rw.ssa().value(ps[0]).ty() == *ty {
+        let whole = if ps.len() == 1 && rw.ssa().value(ps[0]).ty() == ty {
             ps[0]
         } else {
             let at = match rw.ssa().value(ps[ps.len() - 1]).def() {
                 Def::Result(d, _) => At::After(d),
                 Def::Arg(b, _) => At::Start(b),
-                Def::Forward => continue,
+                Def::Forward(_) => continue,
             };
             let h_outputs = alloc::vec![ty_id];
             let c = rw.create_at(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: h_outputs, ..Default::default() }, at);
-            rw.ssa().op(c).result(0)
+            rw.ssa().op(c).results()[0]
         };
         for (o, i) in uses {
             rw.set_operand(o, i, whole);
@@ -299,8 +300,8 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St) {
 }
 
 /// 是布局属性
-fn is_layout(v: Attr) -> bool {
-    Layout::of(v).is_some()
+fn is_layout(ctx: &Context, v: Attr) -> bool {
+    Layout::of(v, ctx).is_some()
 }
 
 impl Pass for XeGPUWgToSgDistribute {
@@ -329,7 +330,7 @@ impl Pass for XeGPUWgToSgDistribute {
                 } else if r.is::<scf::While>() {
                     c.split_while(o);
                 } else {
-                    ops::convert(&mut c, o);
+                    ops::convert(ctx, &mut c, o);
                 }
             }
         }
@@ -342,13 +343,13 @@ impl Pass for XeGPUWgToSgDistribute {
         }
         for &o in &st.strip {
             if ssa.op(o).exists() {
-                ssa.op_mut(o).edit_attrs(|op, itn| op.retain_attrs(itn, |_, v| !is_layout(v)));
+                ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|_, v| !is_layout(ctx, v)));
             }
         }
         // 去掉临时布局属性（MLIR `removeTemporaryLayoutAttrs`）
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         for o in all {
-            ssa.op_mut(o).edit_attrs(|op, itn| op.retain_attrs(itn, |n, v| !(is_layout(v) && (n.starts_with("layout_operand_") || n.starts_with("layout_result_")))));
+            ssa.op_mut(o).edit(|op, ctx| op.retain_attrs(|n, v| !(is_layout(ctx, v) && (n.starts_with("layout_operand_") || n.starts_with("layout_result_")))));
         }
         Ok(())
     }

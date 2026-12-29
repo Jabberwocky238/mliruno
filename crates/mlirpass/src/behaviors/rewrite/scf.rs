@@ -130,7 +130,7 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Ty>, be
     rw.create(
         &scf::If {
             condition,
-            results: results.iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect(),
+            results: results.iter().map(|t| t).copied().collect(),
             ..Default::default()
         },
         before,
@@ -150,25 +150,26 @@ fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: Valu
         },
         before,
     );
-    rw.ssa().op(s).result(0)
+    rw.ssa().op(s).results()[0]
 }
 
 /// 新建 `i1` 常量
 fn create_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let c = rw.create(
         &arith::Constant {
-            value: Const::int(ApInt::new(1, i128::from(b)), Ty::I1).into(),
+            value: Const::int(ApInt::new(1, i128::from(b)), Ty::I1).into_attr(ctx),
             result: Ty::I1,
             ..Default::default()
         },
         before,
     );
-    rw.ssa().op(c).result(0)
+    rw.ssa().op(c).results()[0]
 }
 
 /// 结果类型
 fn result_types(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Ty> {
-    ssa.op(op).results().iter().map(|&v| ssa.value(v).ty().clone().into_static()).collect()
+    ssa.op(op).results().iter().map(|&v| ssa.value(v).ty().clone()).collect()
 }
 
 /// 相邻两个条件相同（或相反）的 `scf.if` 合成一个（MLIR 的 `CombineIfs`）
@@ -226,7 +227,7 @@ impl<'a> Rule<'a> for CombineIfs {
         let mut types = result_types(rw.ssa(), prev_op);
         types.extend(result_types(rw.ssa(), next_op));
         let combined = create_if(rw, prev.condition, types, next_op);
-        let (c_then, c_else) = (rw.ssa().op(combined).region(0), rw.ssa().op(combined).region(1));
+        let (c_then, c_else) = (rw.ssa().op(combined).regions()[0], rw.ssa().op(combined).regions()[1]);
 
         rw.inline_region(prev.then_region, c_then);
         if let Some(nt) = next_then {
@@ -293,10 +294,10 @@ impl<'a> Rule<'a> for CombineNestedIfs {
                 let (Some(ny), Some(ey)) = (yield_of(ssa, nested.else_region), yield_of(ssa, nested.then_region)) else {
                     return false;
                 };
-                if ssa.op(ny).operand(idx as usize) != else_yield[i] {
+                if ssa.op(ny).operands()[idx as usize] != else_yield[i] {
                     return false;
                 }
-                then_yield[i] = ssa.op(ey).operand(idx as usize);
+                then_yield[i] = ssa.op(ey).operands()[idx as usize];
                 continue;
             }
             if value_region(ssa, v) == Some(r.then_region) {
@@ -314,10 +315,10 @@ impl<'a> Rule<'a> for CombineNestedIfs {
             },
             op,
         );
-        let cond = rw.ssa().op(and).result(0);
+        let cond = rw.ssa().op(and).results()[0];
         let types = result_types(rw.ssa(), op);
         let new_if = create_if(rw, cond, types, op);
-        let new_then = rw.ssa().op(new_if).region(0);
+        let new_then = rw.ssa().op(new_if).regions()[0];
         let new_block = rw.add_block(new_then);
         let mut results = rw.ssa().op(new_if).results().to_vec();
         for i in to_select {
@@ -329,7 +330,7 @@ impl<'a> Rule<'a> for CombineNestedIfs {
         create_yield(rw, then_yield, At::Before(old_y));
         rw.erase(old_y);
         if !else_yield.is_empty() {
-            let new_else = rw.ssa().op(new_if).region(1);
+            let new_else = rw.ssa().op(new_if).regions()[1];
             let b = rw.add_block(new_else);
             create_yield(rw, else_yield, At::End(b));
         }
@@ -401,21 +402,21 @@ impl<'a> Rule<'a> for ConvertTrivialIfToSelect {
         };
         let (tv, fv) = (ssa.op(ty).operands().to_vec(), ssa.op(ey).operands().to_vec());
         let stays = |t: ValueId, f: ValueId| value_region(ssa, t) == Some(r.then_region) || value_region(ssa, f) == Some(r.else_region);
-        let kept: Vec<Ty> = tv.iter().zip(&fv).filter(|&(&t, &f)| stays(t, f)).map(|(&t, _)| ssa.value(t).ty().clone().into_static()).collect();
+        let kept: Vec<Ty> = tv.iter().zip(&fv).filter(|&(&t, &f)| stays(t, f)).map(|(&t, _)| ssa.value(t).ty().clone()).collect();
         if kept.len() == n {
             return false;
         }
         let keep: Vec<bool> = tv.iter().zip(&fv).map(|(&t, &f)| stays(t, f)).collect();
 
         let new_if = create_if(rw, r.condition, kept, op);
-        let (nt, ne) = (rw.ssa().op(new_if).region(0), rw.ssa().op(new_if).region(1));
+        let (nt, ne) = (rw.ssa().op(new_if).regions()[0], rw.ssa().op(new_if).regions()[1]);
         rw.inline_region(r.then_region, nt);
         rw.inline_region(r.else_region, ne);
         let mut results = Vec::with_capacity(n);
         let (mut true_yields, mut false_yields) = (Vec::new(), Vec::new());
         for (i, (&t, &f)) in tv.iter().zip(&fv).enumerate() {
             if keep[i] {
-                results.push(rw.ssa().op(new_if).result(true_yields.len()));
+                results.push(rw.ssa().op(new_if).results()[true_yields.len()]);
                 true_yields.push(t);
                 false_yields.push(f);
             } else if t == f {
@@ -450,7 +451,7 @@ impl<'a> Rule<'a> for RemoveEmptyElseBranch {
             return false;
         }
         let new_if = rw.create(r, op);
-        let nt = rw.ssa().op(new_if).region(0);
+        let nt = rw.ssa().op(new_if).regions()[0];
         rw.inline_region(r.then_region, nt);
         rw.erase(op);
         true
@@ -493,7 +494,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
                     },
                     op,
                 );
-                let not = rw.ssa().op(x).result(0);
+                let not = rw.ssa().op(x).results()[0];
                 rw.replace_all_uses(res, not);
                 changed = true;
             }
@@ -552,7 +553,7 @@ impl<'a> Rule<'a> for MultiBlockExecuteInliner {
             rw.erase(y);
         }
         rw.inline_region_before(r.region, post);
-        let args: Vec<ValueId> = result_types(rw.ssa(), op).into_iter().map(|ty| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&ty); rw.add_arg(post, h_ty) }).collect();
+        let args: Vec<ValueId> = result_types(rw.ssa(), op).into_iter().map(|ty| { let h_ty = ty; rw.add_arg(post, h_ty) }).collect();
         rw.replace(op, &args);
         true
     }
@@ -679,12 +680,12 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                results: types.iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect(),
+                results: types.iter().map(|t| t).copied().collect(),
                 ..Default::default()
             },
             op,
         );
-        let (nb, na) = (rw.ssa().op(new_loop).region(0), rw.ssa().op(new_loop).region(1));
+        let (nb, na) = (rw.ssa().op(new_loop).regions()[0], rw.ssa().op(new_loop).regions()[1]);
         let new_before = rw.add_block(nb);
         let before_new_args: Vec<ValueId> = r
             .inits
@@ -692,14 +693,14 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
             .map(|&v| rw.ssa().value(v).ty().clone())
             .collect::<Vec<_>>()
             .into_iter()
-            .map(|ty| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&ty); rw.add_arg(new_before, h_ty) })
+            .map(|ty| { let h_ty = ty; rw.add_arg(new_before, h_ty) })
             .collect();
         let new_after = rw.add_block(na);
-        let after_new_args: Vec<ValueId> = types.into_iter().map(|ty| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&ty); rw.add_arg(new_after, h_ty) }).collect();
+        let after_new_args: Vec<ValueId> = types.into_iter().map(|ty| { let h_ty = ty; rw.add_arg(new_after, h_ty) }).collect();
         let mut new_results = alloc::vec![ValueId::default(); mapping.len()];
         let mut new_after_args = alloc::vec![ValueId::default(); mapping.len()];
         for (i, &j) in mapping.iter().enumerate() {
-            new_results[i] = rw.ssa().op(new_loop).result(j);
+            new_results[i] = rw.ssa().op(new_loop).results()[j];
             new_after_args[i] = after_new_args[j];
         }
         rw.merge_blocks(old_before, new_before, &before_new_args);
@@ -733,9 +734,9 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
                 continue;
             }
             let k = k as usize;
-            let then_v = rw.ssa().op(yield_of(rw.ssa(), i.then_region).expect("then yield")).operand(k);
-            let else_v = rw.ssa().op(yield_of(rw.ssa(), i.else_region).expect("else yield")).operand(k);
-            rw.replace_all_uses(rw.ssa().op(if_op).result(k), else_v);
+            let then_v = rw.ssa().op(yield_of(rw.ssa(), i.then_region).expect("then yield")).operands()[k];
+            let else_v = rw.ssa().op(yield_of(rw.ssa(), i.else_region).expect("else yield")).operands()[k];
+            rw.replace_all_uses(rw.ssa().op(if_op).results()[k], else_v);
             rw.replace_all_uses(after[idx], then_v);
         }
 
@@ -748,23 +749,23 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
                 }
             }
         }
-        let extra_types: Vec<Ty> = extra.iter().map(|&v| rw.ssa().value(v).ty().clone().into_static()).collect();
+        let extra_types: Vec<Ty> = extra.iter().map(|&v| rw.ssa().value(v).ty().clone()).collect();
         let n_old = rw.ssa().op(op).results().len();
         let mut types = result_types(rw.ssa(), op);
         types.extend(extra_types.iter().cloned());
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                results: types.iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect(),
+                results: types.iter().map(|t| t).copied().collect(),
                 ..Default::default()
             },
             op,
         );
-        let (nb, na) = (rw.ssa().op(new_loop).region(0), rw.ssa().op(new_loop).region(1));
+        let (nb, na) = (rw.ssa().op(new_loop).regions()[0], rw.ssa().op(new_loop).regions()[1]);
         rw.inline_region(r.before, nb);
         rw.inline_region(r.after, na);
         let after_block = block(rw.ssa(), na).expect("after 块");
-        let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&ty); rw.add_arg(after_block, h_ty) }).collect();
+        let new_args: Vec<ValueId> = extra_types.into_iter().map(|ty| { let h_ty = ty; rw.add_arg(after_block, h_ty) }).collect();
         let mut args = rw.ssa().op(term).operand_group(1).to_vec();
         args.extend_from_slice(&extra);
         rw.set_operand_group(term, 1, &args);
@@ -796,6 +797,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
     type Root = scf::For;
 
     fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         // 按位置逐个取结果，不复制结果列表（多数循环匹配不上，不该分配）
         let nres = rw.ssa().op(op).results().len();
         for (k, &init) in r.init_args.iter().enumerate().take(nres) {
@@ -803,7 +805,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let Some(c) = rw.ssa().value(init).defining::<tensor::CastOp>() else { continue };
             let src_ty_id = rw.ssa().value(c.source).ty();
             let src_ty = rw.ty_of(c.source);
-            if *src_ty == *rw.ssa().cfg().interners().legacy_type(c.dest) || !super::bounds::preserves_static_information(rw.ssa().cfg().interners().legacy_type(c.dest), src_ty) {
+            if src_ty == c.dest || !super::bounds::preserves_static_information(ctx, c.dest, src_ty) {
                 continue;
             }
             if rw.ssa().value(res).uses().len() != 1 {
@@ -817,7 +819,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             n.init_args[k] = c.source;
             n.results[k] = src_ty_id;
             let new_op = rw.create(&n, op);
-            let nr = rw.ssa().op(new_op).region(0);
+            let nr = rw.ssa().op(new_op).regions()[0];
             let nb = rw.add_block(nr);
             let iv_ty = rw.ssa().value(r.lower_bound).ty();
             let mut args = alloc::vec![rw.add_arg(nb, iv_ty)];
@@ -835,11 +837,11 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
                 },
                 At::End(nb),
             );
-            args[1 + k] = rw.ssa().op(cin).result(0);
+            args[1 + k] = rw.ssa().op(cin).results()[0];
             rw.merge_blocks(old_block, nb, &args);
             // yield 前把第 k 个值 cast 成新类型
             let y = rw.ssa().block(nb).last_op().expect("循环体以 scf.yield 结尾");
-            let yv = rw.ssa().op(y).operand(k);
+            let yv = rw.ssa().op(y).operands()[k];
             let cout = rw.create(
                 &tensor::CastOp {
                     source: yv,
@@ -849,7 +851,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
                 y,
             );
             let mut vals = rw.ssa().op(y).operands().to_vec();
-            vals[k] = rw.ssa().op(cout).result(0);
+            vals[k] = rw.ssa().op(cout).results()[0];
             create_yield(rw, vals, At::Before(y));
             rw.erase(y);
             // 循环后把第 k 个结果 cast 回旧类型
@@ -862,7 +864,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
                 },
                 At::After(new_op),
             );
-            new_results[k] = rw.ssa().op(back).result(0);
+            new_results[k] = rw.ssa().op(back).results()[0];
             rw.replace(op, &new_results);
             return true;
         }

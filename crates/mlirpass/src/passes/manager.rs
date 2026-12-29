@@ -1,9 +1,9 @@
 //! `PassManager`：按顺序运行一串 pass；嵌套的管线按 op 并行。
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{Context, Op, OpId, Traits};
+use mlircontext::{Lend, Context, Op, OpId, Traits, AttrData, ControlFlowGraph};
 use mlirformat::dialects::builtin;
-use mlircontext::{At, LendPlan, StaticSingleAssignment, LendError};
+use mlircontext::{At, StaticSingleAssignment, LendError};
 
 use crate::{Pass, PassCx, PassError};
 
@@ -84,7 +84,7 @@ impl PassManager {
         let top = ssa.cfg().top();
         let module = builtin::ModuleOp::default();
         let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op>::DIALECT, <builtin::ModuleOp as Op>::NAME);
-        let mut state = Op::state(&module, ssa.cfg().interners());
+        let mut state = Op::state(&module, ssa.ctx());
         state.kind = cx.dialects().kind_of(&name);
         let m = ssa.create(name, state);
         let body = ssa.region_mut(ssa.op(m).regions()[0]).add_block();
@@ -100,12 +100,13 @@ impl PassManager {
 
     /// 在 `op` 上依次跑各个 pass（查锚点）；`op` 是模块时，相邻的按函数的 pass（[`Pass::per_function`]）成组按函数并行
     fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let mut i = 0;
         while i < self.passes.len() {
             let p = &self.passes[i];
             if let Some(a) = p.anchor()
-                && &**ssa.op(op).data().name() != a
+                && ctx.sym_str(ssa.op(op).data().name()) != a
             {
                 return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).data().name())).at(op));
             }
@@ -129,12 +130,13 @@ impl PassManager {
 
 /// 跑 `f`；`on` 时往 stderr 打一行 pass 名、耗时（微秒）、跑之前 `op` 里的 op 数与函数名（`llvm.func` 的符号名，别的 op 空）
 fn timed<'a, T>((on, stats): (bool, bool), name: &str, ssa: &mut StaticSingleAssignment<'_>, op: OpId, f: impl FnOnce(&mut StaticSingleAssignment<'_>) -> T) -> T {
+    let ctx = &ssa.ctx().clone();
     if !on && !stats {
         return f(ssa);
     }
     let n = ssa.op(op).preorder().count();
-    let sym = match ssa.op(op).get::<mlirformat::dialects::llvm::LLVMFuncOp>().map(|g| g.sym_name) {
-        Some(AttrData::Str { lit, .. }) => String::from(&*lit),
+    let sym = match ssa.op(op).get::<mlirformat::dialects::llvm::LLVMFuncOp>().map(|g| g.sym_name).map(|x| ctx.attr_data(x)) {
+        Some(AttrData::Str { text: lit, .. }) => String::from(ctx.sym_str(*lit)),
         _ => String::new(),
     };
     let before = stats.then(|| fingerprint(ssa, op));
@@ -233,7 +235,7 @@ fn matches_anchor(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, anc
     if anchor == ANY {
         return cx.ctx().has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE);
     }
-    **op.name() == *anchor
+    op.name() == *anchor
 }
 
 /// 嵌套：对直接子 op 中名为 `anchor` 的每一个运行 `inner`
@@ -260,53 +262,41 @@ impl Pass for Nest {
 
 /// 在每个 `ops` 上运行 `pass`：只有一个 op（或 pass 要看外面的符号）时原地依次运行；否则各自借出成独立的 IR 并行运行，再归还。
 ///
-/// 分批借出（每批是线程数的若干倍）：同一时刻只有少数 op 在子 IR 中（父 IR 的槽位不释放，全部一次借出会让内存翻倍）。
-/// 借出、归还要独占父 IR，只能一个线程做：每一轮里并行跑这一批的同时，另一个任务归还上一批、借出下一批，
-/// 借还不占关键路径
+/// 分批借出（每批是线程数的若干倍）：同一时刻只有少数 op 在单独的图里。检查能不能借出、把 op 搬成单独的图都在各自的任务里做，
+/// 只有归还要独占原来的 IR，一批做完后依次归还
 pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, ops: Vec<OpId>, exec: &MultiThreadExecutor) -> Result<(), PassError> {
     // 单线程也照样借出（只是不并行）：原地跑与借出跑的编号次序不同，后面按编号排序的地方产物会分叉；借出与否只看 op，
     // 不看线程数，任何线程数产物逐字节相同
     if ops.len() <= 1 || pass.reads_outer_symbols() {
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }
-    let chunks: Vec<&[OpId]> = ops.chunks(exec.threads() * 32).collect();
-    let mut cur = lend_all(pass, ssa, chunks[0], exec)?;
-    let mut prev: Lent<'a> = Vec::new();
-    for k in 0..chunks.len() {
-        let mut results: Vec<Result<(), PassError>> = (0..cur.len()).map(|_| Ok(())).collect();
-        let mut next: Result<Lent<'a>, PassError> = Ok(Vec::new());
-        let upcoming = chunks.get(k + 1).copied();
-        {
-            let (parent, done, next) = (&mut *ssa, &mut prev, &mut next);
-            exec.scope(|s| {
-                // 借还只能一个线程依次做，是这一轮里最长的一件：最先加（先加的先被领走），免得别的都做完了还在等它
+    for chunk in ops.chunks(exec.threads() * 32) {
+        let mut results: Vec<Option<Result<(ControlFlowGraph, Result<(), PassError>), LendError>>> = chunk.iter().map(|_| None).collect();
+        exec.scope(|s| {
+            for (loan, out) in ssa.lend(chunk).into_iter().zip(results.iter_mut()) {
                 s.execute(move || {
-                    give_back(parent, core::mem::take(done));
-                    if let Some(c) = upcoming {
-                        *next = lend_all(pass, parent, c, exec);
-                    }
+                    let op = loan.op();
+                    *out = Some(loan.take().map(|mut child| {
+                        let ran = pass.run(cx, &mut StaticSingleAssignment::new(&mut child), op, exec);
+                        (child, ran)
+                    }));
                 }, None);
-                for ((op, child), out) in cur.iter_mut().zip(results.iter_mut()) {
-                    let op = *op;
-                    s.execute(move || *out = pass.run(cx, child, op, exec), None);
-                }
-            });
-        }
-        prev = core::mem::replace(&mut cur, Vec::new());
-        let ran: Result<(), PassError> = results.into_iter().collect();
-        match (ran, next) {
-            (Ok(()), Ok(n)) => cur = n,
-            (ran, next) => {
-                give_back(ssa, prev);
-                if let Ok(n) = next {
-                    give_back(ssa, n);
-                    return ran;
-                }
-                return ran.and(next.map(drop));
             }
+        });
+        // 先全部归还，再报次序上第一个错
+        let mut first = Ok(());
+        for (&op, r) in chunk.iter().zip(results) {
+            let ran = match r.expect("任务都跑完了") {
+                Ok((child, ran)) => {
+                    ssa.unlend(child).expect("归还借出的 op");
+                    ran
+                }
+                Err(e) => Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())).at(op)),
+            };
+            first = first.and(ran);
         }
+        first?;
     }
-    give_back(ssa, prev);
     Ok(())
 }
 
@@ -324,45 +314,6 @@ pub(super) fn isolated_children(ctx: &Context, ssa: &StaticSingleAssignment<'_>,
     out
 }
 
-/// 借出的 IR：（op，它的子 IR）
-type Lent<'a> = Vec<(OpId, StaticSingleAssignment<'_>)>;
-
-/// 借出 `ops`；有一个借不出就一个也不借，报错（报的是次序上第一个借不出的）。
-///
-/// 能不能借出的检查与遍历只读父 IR，分给各线程同时做（[`StaticSingleAssignment::lend_plan`]）；把 op 搬进子 IR 也由各线程同时做
-/// （[`StaticSingleAssignment::lend_many`]）。编译速度：原来整个借出都在一个线程上，30000 个函数时占 pass 阶段墙钟的六成（量过）
-fn lend_all<'a>(pass: &dyn Pass, ssa: &mut StaticSingleAssignment<'_>, ops: &[OpId], exec: &MultiThreadExecutor) -> Result<Lent<'a>, PassError> {
-    let mut plans: Vec<Option<Result<LendPlan, LendError>>> = ops.iter().map(|_| None).collect();
-    {
-        let shared = &*ssa;
-        let group = ops.len().div_ceil(exec.threads() * 4).max(1);
-        exec.scope(|s| {
-            for (ops, outs) in ops.chunks(group).zip(plans.chunks_mut(group)) {
-                s.execute(move || {
-                    for (&op, out) in ops.iter().zip(outs) {
-                        *out = Some(shared.lend_plan(op));
-                    }
-                }, None);
-            }
-        });
-    }
-    let mut ready = Vec::with_capacity(ops.len());
-    for (&op, plan) in ops.iter().zip(plans) {
-        match plan.expect("每个 op 都准备过") {
-            Ok(p) => ready.push((op, p)),
-            Err(e) => return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).data().name())).at(op)),
-        }
-    }
-    let (roots, plans): (Vec<OpId>, Vec<LendPlan>) = ready.into_iter().unzip();
-    Ok(roots.into_iter().zip(ssa.lend_many(plans, exec)).collect())
-}
-
-/// 归还借出的 IR（按借出顺序）
-fn give_back<'a>(ssa: &mut StaticSingleAssignment<'_>, lent: Lent<'a>) {
-    for (_, child) in lent {
-        ssa.unlend(child).expect("归还借出的 op");
-    }
-}
 
 #[cfg(test)]
 mod tests {

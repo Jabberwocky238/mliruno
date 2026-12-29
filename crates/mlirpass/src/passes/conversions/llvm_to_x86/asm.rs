@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::Reg;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Eflags, Gpr, VecWidth, Vreg};
@@ -28,22 +28,22 @@ fn reg_key(name: &str) -> Option<AsmReg> {
 }
 
 /// 寄存器类型的号；标志为 `None`，别的寄存器类为 `Err`
-fn type_key(t: Ty) -> Result<Option<AsmReg>, ()> {
-    if let Ok(g) = Gpr::try_from(t) {
+fn type_key(ctx: &Context, t: Ty) -> Result<Option<AsmReg>, ()> {
+    if let Ok(g) = Gpr::from_type(ctx, t) {
         return g.num.map(|n| Some((false, n))).ok_or(());
     }
-    if let Ok(v) = Vreg::from_type(t) {
+    if let Ok(v) = Vreg::from_type(ctx, t) {
         return v.num.map(|n| Some((true, n))).ok_or(());
     }
-    if Eflags::try_from(t).is_ok() {
+    if Eflags::from_type(ctx, t).is_ok() {
         return Ok(None);
     }
     Err(())
 }
 
 /// 号对应的物理寄存器类型（通用寄存器 64 位、向量寄存器 xmm）
-fn def_type(k: AsmReg) -> Ty {
-    if k.0 { Vreg::new(VecWidth::X, k.1).to_type() } else { Gpr::q(k.1).into() }
+fn def_type(ctx: &Context, k: AsmReg) -> Ty {
+    if k.0 { Vreg::new(VecWidth::X, k.1).ty(ctx) } else { Gpr::q(k.1).into() }
 }
 
 struct InlineAsm;
@@ -52,8 +52,8 @@ impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
     fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(t) = AsmTemplate::of(r, reg_key) else { return false };
-        let Some(classes) = r.res.iter().map(|ty| Class::of(rw.ssa().cfg().interners().legacy_type(*ty))).collect::<Option<Vec<_>>>() else { return false };
+        let Some(t) = AsmTemplate::of(ctx, r, reg_key) else { return false };
+        let Some(classes) = r.res.iter().map(|ty| Class::of(ctx, *ty)).collect::<Option<Vec<_>>>() else { return false };
         if classes.iter().zip(&t.outs).any(|(c, k)| c.xmm() != k.0) {
             return false;
         }
@@ -67,24 +67,24 @@ impl<'a> Rule<'a> for InlineAsm {
             given.push(if k.0 { e.fmv_to(x, xmm(k.1)) } else { e.mv_to(x, phys(k.1)) });
         }
         // 写：约束给的输出在前，段内另外写到的寄存器、标志在后
-        let mut defs: Vec<Ty> = t.outs.iter().map(|&k| def_type(k)).collect();
+        let mut defs: Vec<Ty> = t.outs.iter().map(|&k| def_type(ctx, k)).collect();
         let mut seen: Vec<AsmReg> = t.outs.clone();
         for w in &written {
-            let Ok(k) = type_key(w) else { return false };
+            let Ok(k) = type_key(ctx, *w) else { return false };
             // 标志统一放最后；rsp 不是可分配的寄存器
             let Some(k) = k.filter(|k| *k != (false, 4)) else { continue };
             if !seen.contains(&k) {
                 seen.push(k);
-                defs.push(def_type(k));
+                defs.push(def_type(ctx, k));
             }
         }
         defs.push(Eflags.into());
         // 结果类型存驻留句柄（T45 S3b）
         let defs: Vec<mlircontext::Ty> = {
-            let itn = e.rw.ssa().cfg().interners();
-            defs.iter().map(|t| itn.legacy_ty(t)).collect()
+            let ctx = e.rw.ssa().ctx();
+            defs.iter().map(|t| t).copied().collect()
         };
-        let blob = x86::AsmBlob { code: x86::AsmBlob::code_attr(&code), implicit: given, defs, ..Default::default() };
+        let blob = x86::AsmBlob { code: x86::AsmBlob::code_attr(ctx, &code), implicit: given, defs, ..Default::default() };
         let b = e.rw.create(&blob, op);
         let results = e.rw.ssa().op(b).results().to_vec();
         let vals: Vec<ValueId> = results.iter().zip(&classes).map(|(&phys, c)| if c.xmm() { e.fmv_to(phys, VV) } else { e.mv_to(phys, XV) }).collect();

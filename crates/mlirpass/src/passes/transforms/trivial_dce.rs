@@ -9,8 +9,8 @@
 //! 走不到的块。
 
 use functable::MultiThreadExecutor;
-use mlircontext::{IdSet, OpId};
-use StaticSingleAssignment;
+use mlircontext::{IdSet, OpId, Context};
+use mlircontext::StaticSingleAssignment;
 
 use super::simplify_regions::erase_unreachable_blocks;
 use crate::behaviors::MemEffects;
@@ -92,7 +92,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn setup() -> (Context, Dialects) {
+    fn setup(ctx: &Context) -> (Context, Dialects) {
         let mut f = func::FuncDialect::default();
         f.register_op::<func::FuncOp>();
         f.register_op::<func::Return>();
@@ -113,7 +113,7 @@ mod tests {
         (ctx, d)
     }
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let (ctx, ds) = setup();
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::on("func.func")

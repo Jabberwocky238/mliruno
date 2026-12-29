@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 值活进、活出哪些块
 #[derive(Default)]
@@ -19,7 +19,7 @@ impl LiveBlocks {
         let home = match ssa.value(v).def() {
             mlircontext::Def::Result(o, _) => ssa.op(o).parent_block(),
             mlircontext::Def::Arg(b, _) => Some(b),
-            mlircontext::Def::Forward => None,
+            mlircontext::Def::Forward(_) => None,
         };
         let mut live = Self::default();
         let mut work: Vec<BlockId> = ssa.value(v).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();

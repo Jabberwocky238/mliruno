@@ -7,7 +7,7 @@ use deps::Deps;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{affine, arith};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -26,15 +26,15 @@ pub(crate) struct Reduction {
 /// 仿射循环的查询
 pub(crate) struct AffineLoops<'r, 's, 'a> {
     pub(crate) cx: PassCx<'r>,
-    pub(crate) ssa: &'s StaticSingleAssignment<'_>,
+    pub(crate) ssa: &'s StaticSingleAssignment<'a>,
     /// 认组合运算用的行为表
     pub(crate) combine: &'s crate::behaviors::CombineTable,
 }
 
 impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     /// 向量元素类型合法（整数、`index`、浮点）
-    pub(crate) fn valid_elem(ty: Ty) -> bool {
-        matches!(ty, TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_))
+    pub(crate) fn valid_elem(ctx: &Context, ty: Ty) -> bool {
+        matches!(ctx.ty_data(ty), TypeData::Integer { .. } | &TypeData::Index | TypeData::Float(_))
     }
 
     pub(crate) fn ssa(&self) -> &'s StaticSingleAssignment<'_> {
@@ -43,7 +43,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
 
     /// 循环体（唯一的块）
     pub(crate) fn body(&self, l: OpId) -> BlockId {
-        self.ssa.region(self.ssa.op(l).region(0)).blocks()[0]
+        self.ssa.region(self.ssa.op(l).regions()[0]).blocks()[0]
     }
 
     /// 循环的归纳变量
@@ -72,27 +72,27 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
                 Some(o) => o,
                 None => return false,
             },
-            Def::Forward => return false,
+            Def::Forward(_) => return false,
         };
         at == l || self.is_proper_ancestor(l, at)
     }
 
     /// 把下标值经 `affine.apply` 链展开成叶子值上的表达式（叶子记在 `leaves`，表达式里写成 `d<叶子序号>`）
-    pub(crate) fn compose(&self, v: ValueId, leaves: &mut Vec<ValueId>) -> AffineExpr {
+    pub(crate) fn compose(&self, ctx: &Context, v: ValueId, leaves: &mut Vec<ValueId>) -> AffineExpr {
         if let Some(d) = self.ssa.value(v).defining_op() {
             if let Some(c) = self.ssa.op(d).get::<arith::Constant>()
                 && c.result == Ty::INDEX
-                && let Some(n) = c.value.as_i64()
+                && let Some(n) = ctx.attr_data(c.value).as_i64()
                 && let Ok(n) = i64::try_from(n)
             {
                 return AffineExpr::Const(n);
             }
             if let Some(a) = self.ssa.op(d).get::<affine::ApplyOp>()
-                && let Ok(m) = AffineMap::try_from(&a.map)
+                && let Some(m) = AffineMap::of(a.map, ctx)
                 && m.results.len() == 1
             {
                 let nd = m.dims as usize;
-                let ops: Vec<AffineExpr> = a.map_operands.iter().map(|&o| self.compose(o, leaves)).collect();
+                let ops: Vec<AffineExpr> = a.map_operands.iter().map(|&o| self.compose(ctx, o, leaves)).collect();
                 if ops.len() == nd + m.syms as usize {
                     return m.results[0].replace(&ops[..nd], &ops[nd..]);
                 }
@@ -106,31 +106,31 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     }
 
     /// 下标 `index` 不随归纳变量 `iv` 变（MLIR `isAccessIndexInvariant`）
-    pub(crate) fn invariant(&self, iv: ValueId, index: ValueId) -> bool {
+    pub(crate) fn invariant(&self, ctx: &Context, iv: ValueId, index: ValueId) -> bool {
         let mut leaves = Vec::new();
-        let e = self.compose(index, &mut leaves);
+        let e = self.compose(ctx, index, &mut leaves);
         let Some(p) = leaves.iter().position(|&x| x == iv) else { return true };
         !e.simplify(leaves.len() as u32, 0).is_function_of_dim(p as u32)
     }
 
     /// 读写的（memref, map, map 操作数）
-    pub(crate) fn access(&self, o: OpId) -> Option<(ValueId, AffineMap, Vec<ValueId>, bool)> {
+    pub(crate) fn access(&self, ctx: &Context, o: OpId) -> Option<(ValueId, AffineMap, Vec<ValueId>, bool)> {
         if let Some(l) = self.ssa.op(o).get::<affine::LoadOp>() {
-            return Some((l.memref, AffineMap::try_from(&l.map).ok()?, l.indices, false));
+            return Some((l.memref, AffineMap::of(l.map, ctx)?, l.indices, false));
         }
         if let Some(s) = self.ssa.op(o).get::<affine::StoreOp>() {
-            return Some((s.memref, AffineMap::try_from(&s.map).ok()?, s.indices, true));
+            return Some((s.memref, AffineMap::of(s.map, ctx)?, s.indices, true));
         }
         None
     }
 
     /// 读写沿 `iv` 连续：至多一个 memref 维随 `iv` 变。给出那一维（从最内维往外数），都不变时 `-1`
     /// （MLIR `isContiguousAccess`）
-    fn contiguous(&self, iv: ValueId, o: OpId) -> Option<i64> {
-        let (memref, map, operands, _) = self.access(o)?;
+    fn contiguous(&self, ctx: &Context, iv: ValueId, o: OpId) -> Option<i64> {
+        let (memref, map, operands, _) = self.access(ctx, o)?;
         let ty = self.ssa.value(memref).ty();
-        let s = ty.shaped()?;
-        if s.layout().is_some_and(|l| !l.is_identity_map()) {
+        let s = Shaped::of(ty, ctx)?;
+        if s.layout(ctx).is_some_and(|l| !AffineMap::of(l, ctx).is_some_and(|m| m.is_identity())) {
             return None;
         }
         let rank = s.shape.as_ref()?.len();
@@ -144,7 +144,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
                 _ => {}
             });
             for v in used {
-                if !self.invariant(iv, v) {
+                if !self.invariant(ctx, iv, v) {
                     if unique.is_some() {
                         return None;
                     }
@@ -156,7 +156,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     }
 
     /// 循环体可向量化（MLIR `isVectorizableLoopBody`）；`dim` 给出时还要求读写连续，并记下随循环变的 memref 维
-    pub(crate) fn vectorizable(&self, l: OpId, mut dim: Option<&mut i64>) -> bool {
+    pub(crate) fn vectorizable(&self, ctx: &Context, l: OpId, mut dim: Option<&mut i64>) -> bool {
         let ssa = self.ssa;
         let iv = self.iv(l);
         for o in ssa.op(l).preorder() {
@@ -166,12 +166,12 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
             }
             let bad_operand = ssa.op(o).operands().iter().any(|&v| {
                 let t = ssa.value(v).ty();
-                match Shaped::memref(t) {
-                    Ok(m) => !AffineLoops::valid_elem(m.elem()),
-                    Err(()) => !AffineLoops::valid_elem(t),
+                match Shaped::memref(t, ctx) {
+                    Some(m) => !AffineLoops::valid_elem(ctx, m.elem()),
+                    None => !AffineLoops::valid_elem(ctx, t),
                 }
             });
-            if bad_operand || ssa.op(o).results().iter().any(|&v| !AffineLoops::valid_elem(ssa.value(v).ty())) {
+            if bad_operand || ssa.op(o).results().iter().any(|&v| !AffineLoops::valid_elem(ctx, ssa.value(v).ty())) {
                 return false;
             }
             if !ssa.op(o).regions().is_empty() && name != "affine.for" {
@@ -181,12 +181,12 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
                 return false;
             }
             if name == "affine.load" || name == "affine.store" {
-                let Some((memref, ..)) = self.access(o) else { return false };
-                if Shaped::vector(ssa.value(memref).ty().element_type()).is_ok() {
+                let Some((memref, ..)) = self.access(ctx, o) else { return false };
+                if Shaped::vector(ctx.elem(ssa.value(memref).ty()), ctx).is_some() {
                     return false;
                 }
                 if let Some(d) = dim.as_deref_mut() {
-                    let Some(this) = self.contiguous(iv, o) else { return false };
+                    let Some(this) = self.contiguous(ctx, iv, o) else { return false };
                     if this != -1 {
                         if *d != -1 && *d != this {
                             return false;
@@ -218,7 +218,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
         if ssa.op(comb).parent_op() != Some(l) || ssa.op(comb).results().len() != 1 || !self.cx.dialects().is_free(self.cx.ctx(), ssa, comb) {
             return None;
         }
-        let r = ssa.op(comb).result(0);
+        let r = ssa.op(comb).results()[0];
         let [next] = ssa.value(r).uses() else { return None };
         if !ssa.op(next.op).is::<mlirformat::dialects::affine::YieldOp>() || next.index as usize != pos {
             return None;
@@ -246,7 +246,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     }
 
     /// 循环可并行时给出各迭代参数的归约（MLIR `isLoopParallel`）
-    pub(crate) fn parallel(&self, l: OpId, reductions: bool) -> Option<Vec<Reduction>> {
+    pub(crate) fn parallel(&self, ctx: &Context, l: OpId, reductions: bool) -> Option<Vec<Reduction>> {
         let f = self.ssa.op(l).get::<affine::ForOp>()?;
         let n = f.inits.len();
         if n > 0 && !reductions {
@@ -256,7 +256,7 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
         for i in 0..n {
             reds.push(Reduction { kind: self.reduction(l, i)?.2 });
         }
-        self.memory_parallel(l).then_some(reds)
+        self.memory_parallel(ctx, l).then_some(reds)
     }
 
     /// `v` 是在 `l` 之内分配的 memref
@@ -274,13 +274,13 @@ impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     }
 
     /// 循环各次迭代的读写互不依赖（MLIR `isLoopMemoryParallel`）
-    fn memory_parallel(&self, l: OpId) -> bool {
+    fn memory_parallel(&self, ctx: &Context, l: OpId) -> bool {
         let ssa = self.ssa;
         let mut accesses = Vec::new();
         for o in ssa.op(l).preorder() {
             match ssa.op(o).name() {
                 "affine.load" | "affine.store" => {
-                    let Some(a) = self.access(o) else { return false };
+                    let Some(a) = self.access(ctx, o) else { return false };
                     if !self.locally_allocated(a.0, l) {
                         accesses.push(o);
                     }

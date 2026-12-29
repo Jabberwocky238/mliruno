@@ -34,24 +34,25 @@ pub(crate) struct BufferOrigin {
 impl BufferOrigin {
     /// 分析 `root` 之下的 IR（上游 `BufferViewFlowAnalysis::build`）
     pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, behaviors: &Behaviors, root: OpId) -> Self {
+        let ctx = ssa.ctx();
         let mut a = Self { reverse: BTreeMap::new(), terminals: BTreeSet::new() };
         let none = |_: ValueId| None;
         let cx = BranchCx::new(ssa, &none, false);
-        let memref = |v: ValueId| Shaped::memref(ssa.value(v).ty()).is_ok();
+        let memref = |v: ValueId| Shaped::memref(ssa.value(v).ty(), ctx).is_some();
         for o in ssa.op(root).preorder() {
             let op = ssa.op(o);
             if let Some(s) = op.get::<arith::Select>() {
-                a.depend(s.true_value, op.result(0));
-                a.depend(s.false_value, op.result(0));
+                a.depend(s.true_value, op.results()[0]);
+                a.depend(s.false_value, op.results()[0]);
                 continue;
             }
             if let Some(r) = op.get::<memref::ReallocOp>() {
-                a.depend(r.source, op.result(0));
-                a.terminals.insert(op.result(0));
+                a.depend(r.source, op.results()[0]);
+                a.terminals.insert(op.results()[0]);
                 continue;
             }
             if Effects::is_view(op.name()) {
-                a.depend(op.operand(0), op.result(0));
+                a.depend(op.operands()[0], op.results()[0]);
                 continue;
             }
             if behaviors.branch().is_branch(ssa, o) {
@@ -67,7 +68,7 @@ impl BufferOrigin {
             }
             if let Some(map) = behaviors.region().operand_inputs(&cx, o) {
                 for ((from, idx), inputs) in map {
-                    let v = ssa.op(from).operand(idx);
+                    let v = ssa.op(from).operands()[idx];
                     for i in inputs {
                         a.depend(v, i);
                     }
@@ -118,6 +119,7 @@ impl BufferOrigin {
     /// `v1`、`v2` 是否同一次分配：一定是为 `Some(true)`、一定不是为 `Some(false)`、说不准为 `None`
     /// （上游 `BufferOriginAnalysis::isSameAllocation`）
     fn same_allocation(&self, rw: &Rewriter<'_, '_>, v1: ValueId, v2: ValueId) -> Option<bool> {
+        let ctx = rw.ctx();
         let fx = Effects { rw };
         let (v1, v2) = (fx.view_base(v1), fx.view_base(v2));
         if v1 == v2 {
@@ -133,7 +135,7 @@ impl BufferOrigin {
         };
         // 终点，以及是否全是分配、是否全是分配或函数参数
         let gather = |v: ValueId| {
-            let terminals: BTreeSet<ValueId> = self.origins(v).into_iter().filter(|&x| Shaped::memref(ssa.value(x).ty()).is_ok() && self.terminals.contains(&x)).collect();
+            let terminals: BTreeSet<ValueId> = self.origins(v).into_iter().filter(|&x| Shaped::memref(ssa.value(x).ty(), ctx).is_some() && self.terminals.contains(&x)).collect();
             let all_allocs = terminals.iter().all(|&x| allocated(x));
             let all_allocs_or_args = terminals.iter().all(|&x| allocated(x) || func_arg(x));
             (terminals, all_allocs, all_allocs_or_args)
@@ -201,10 +203,10 @@ impl RemoveDeallocMemrefsContainedInRetained {
         }
         let mut at = At::After(op);
         for (i, _) in must.iter().enumerate().filter(|(_, s)| **s) {
-            let updated = rw.ssa().op(op).result(i);
+            let updated = rw.ssa().op(op).results()[i];
             let or = rw.create_at(&arith::OrI { lhs: updated, rhs: cond, result: Ty::I1, ..Default::default() }, at);
             at = At::After(or);
-            let v = rw.ssa().op(or).result(0);
+            let v = rw.ssa().op(or).results()[0];
             for u in rw.ssa().value(updated).uses().to_vec() {
                 if u.op != or {
                     rw.set_operand(u.op, u.index as usize, v);
@@ -332,7 +334,7 @@ impl<'a> Rule<'a> for RetainedMemrefAliasingAlwaysDeallocatedMemref {
             return false;
         }
         for (i, c) in uses {
-            let res = rw.ssa().op(op).result(i);
+            let res = rw.ssa().op(op).results()[i];
             rw.replace_all_uses(res, c);
         }
         DeallocUpdate::apply(rw, op, r, memrefs, conditions)

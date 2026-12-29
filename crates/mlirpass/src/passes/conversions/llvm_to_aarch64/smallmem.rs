@@ -16,8 +16,9 @@ use crate::{Rewriter, Rule, RuleTable};
 
 /// 常量长度、非 volatile、不到 8 字节：（每次的字节数，各次的偏移）
 fn small(rw: &Rewriter<'_, '_>, len: ValueId, volatile: Attr) -> Option<(u8, Vec<i32>)> {
+    let ctx = rw.ctx();
     let n = rw.ssa().const_int(len).and_then(mlirformat::ApInt::as_u64)?;
-    if n == 0 || n >= 8 || volatile.as_bool() != Some(false) {
+    if n == 0 || n >= 8 || ctx.attr_data(volatile).as_bool() != Some(false) {
         return None;
     }
     let w: u8 = match n {
@@ -55,7 +56,7 @@ impl<'a> Rule<'a> for Memcpy {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        copy(rw, op, r.dst, r.src, r.len, &r.is_volatile)
+        copy(rw, op, r.dst, r.src, r.len, r.is_volatile)
     }
 }
 
@@ -66,7 +67,7 @@ impl<'a> Rule<'a> for Memmove {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        copy(rw, op, r.dst, r.src, r.len, &r.is_volatile)
+        copy(rw, op, r.dst, r.src, r.len, r.is_volatile)
     }
 }
 
@@ -78,10 +79,11 @@ impl<'a> Rule<'a> for Memset {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MemsetOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((w, offs)) = small(rw, r.len, &r.is_volatile) else { return false };
+        let ctx = rw.ctx();
+        let Some((w, offs)) = small(rw, r.len, r.is_volatile) else { return false };
         let Some(k) = A64::narrow_kind(w) else { return false };
         let mut e = Emit::new(rw, op);
-        let Some(b) = e.const_int(r.val) else { return false };
+        let Some(b) = e.const_int(ctx, r.val) else { return false };
         let Some(dst) = e.get(r.dst) else { return false };
         let byte = (b as u64) & 0xff;
         let pattern = (0..8).fold(0u64, |acc, _| (acc << 8) | byte);

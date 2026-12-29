@@ -18,7 +18,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::Frontiers;
@@ -196,7 +196,7 @@ impl Mem2Reg {
     fn promote_one(&self, ssa: &mut StaticSingleAssignment<'_>, alloc: OpId, cfgs: &mut Cfgs, dialects: &mlirformat::Dialects) -> bool {
         let Some(plan) = self.plan(ssa, alloc, cfgs) else { return false };
         let entry = cfgs.0[&plan.root].blocks[0];
-        let Some(init) = self.promote.default_value(ssa, alloc, At::Start(entry), &plan.elem) else { return false };
+        let Some(init) = self.promote.default_value(ssa, alloc, At::Start(entry), plan.elem) else { return false };
         let mut at_end = BTreeMap::new();
         let mut args = Vec::new();
         self.promote_region(ssa, &plan, cfgs, plan.root, None, init, &mut at_end, &mut args, dialects);
@@ -451,7 +451,7 @@ impl Mem2Reg {
         let rp = &plan.regions[&r];
         let cfg = &cfgs.0[&r];
         let n = cfg.blocks.len();
-        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| { let h_ty = ssa.cfg().interners().legacy_ty(&plan.elem); ssa.block_mut(cfg.blocks[i]).add_arg(h_ty, None) })).collect();
+        let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| { let h_ty = plan.elem; ssa.block_mut(cfg.blocks[i]).add_arg(h_ty, None) })).collect();
         let children = &cfg.children;
         // 只走"有关"的块（编译速度：原来每个槽都沿整棵支配树走一遍、逐块看终结符，代价是槽数 × 块数——rust-analyzer 的
         // symbols::prefill 8 万 op 上 mem2reg 要 491 s）：槽的使用者 / 分配 / 区域 op 所在的块、加参数的块、给加参数的块传参的
@@ -499,13 +499,13 @@ impl Mem2Reg {
                 }
                 if let Some(has) = self.region_op(ssa, o, &plan.nested) {
                     let reaching = cur.unwrap_or(init);
-                    let entries = self.promote.setup_region(ssa, o, &plan.elem, reaching, has);
+                    let entries = self.promote.setup_region(ssa, o, plan.elem, reaching, has);
                     for (sub, def) in entries {
                         if plan.nested.contains_key(&sub) {
                             self.promote_region(ssa, plan, cfgs, sub, Some(def), init, at_end, args_out, dialects);
                         }
                     }
-                    cur = Some(self.promote.finalize_region(ssa, o, &plan.elem, reaching, has, at_end));
+                    cur = Some(self.promote.finalize_region(ssa, o, plan.elem, reaching, has, at_end));
                     continue;
                 }
                 if !ssa.op(o).operands().contains(&plan.slot) {
@@ -637,7 +637,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(func::FuncDialect::all());
         ds.add(arith::ArithDialect::all());
@@ -671,7 +671,7 @@ mod tests {
     /// 槽的地址经两万个下标为 0 的 `getelementptr` 一个接一个地传：都没有别的用处，在小栈的线程上也全删掉，槽照样提升
     #[test]
     #[cfg_attr(miri, ignore = "两万个 op，Miri 太慢")]
-    fn long_alias_chain_on_a_small_stack() {
+    fn long_alias_chain_on_a_small_stack(ctx: &Context) {
         let body: alloc::string::String = (1..=20_000).map(|i| alloc::format!("  %p{i} = llvm.getelementptr %p{}[0] : (!llvm.ptr) -> !llvm.ptr, i8\n", i - 1)).collect();
         let src = alloc::format!("llvm.func @f(%x: i64, %n: i64) -> i64 {{\n  %p0 = llvm.alloca %n x i64 : (i64) -> !llvm.ptr\n  llvm.store %x, %p0 : i64, !llvm.ptr\n{body}  %y = llvm.load %p0 : !llvm.ptr -> i64\n  llvm.return %y : i64\n}}\n").replace("%n x", "%c1 x").replace("-> i64 {\n", "-> i64 {\n  %c1 = llvm.mlir.constant(1 : i64) : i64\n");
         let mut ds = Dialects::new();

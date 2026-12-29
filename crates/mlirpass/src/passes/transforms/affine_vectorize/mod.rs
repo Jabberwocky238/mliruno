@@ -28,7 +28,7 @@ use alloc::vec::Vec;
 
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -92,6 +92,7 @@ impl Pass for AffineVectorize {
 
 impl AffineVectorize {
     fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, func: OpId) {
+        let ctx = cx.ctx();
         let an = AffineLoops { cx, ssa, combine: self.behaviors.combine() };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
@@ -99,7 +100,7 @@ impl AffineVectorize {
             if !ssa.op(l).is::<affine::ForOp>() {
                 continue;
             }
-            if let Some(reds) = an.parallel(l, self.reductions) {
+            if let Some(reds) = an.parallel(ctx, l, self.reductions) {
                 parallel.insert(l);
                 if !reds.is_empty() {
                     reductions.insert(l, reds);
@@ -115,7 +116,7 @@ impl AffineVectorize {
                 let mut loop_dim = BTreeMap::new();
                 m.assign(0, &mut loop_dim);
                 let mut v = Vectorizer::new(cx, ssa, &self.behaviors, &self.sizes, &loop_dim, &reductions);
-                if v.nest(m.op) {
+                if v.nest(ctx, m.op) {
                     break;
                 }
             }

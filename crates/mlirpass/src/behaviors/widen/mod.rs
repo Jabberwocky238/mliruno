@@ -107,7 +107,8 @@ impl WidenTable {
 
     /// 见 [`Widen::widen`]；没登记为 `None`
     pub(crate) fn widen(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, xs: &[ValueId], res: Ty, at: At) -> Option<ValueId> {
-        let name = String::from(&**ssa.op(op).data().name());
+        let ctx = &ssa.ctx().clone();
+        let name = String::from(ctx.sym_str(ssa.op(op).data().name()));
         self.ops.get(&name)?.widen(ssa, op, xs, res, at)
     }
 }

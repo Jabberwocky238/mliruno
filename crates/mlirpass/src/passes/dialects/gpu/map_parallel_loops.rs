@@ -8,9 +8,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Sym, OpId};
+use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Context};
 use mlirformat::dialects::scf;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -57,17 +57,18 @@ fn processor(level: usize, dim: usize) -> &'static str {
     }
 }
 
-fn dim_map(p: &str) -> Attr {
+fn dim_map(ctx: &Context, p: &str) -> Attr {
     let body = format!("<processor = {p}, map = (d0) -> (d0), bound = (d0) -> (d0)>");
-    AttrData::Extended { ext: Box::new(Extended { name: Str::from("gpu.loop_dim_map"), body: Some(Str::from(body)), params: Vec::new() }), ty: None }
+    crate::consts::raw_attr(ctx, "gpu.loop_dim_map", &body)
 }
 
 fn has_mapping(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-    ssa.op(o).data().has_attr(ssa.cfg().interners(), "mapping")
+    ssa.op(o).data().has_attr(ssa.ctx(), "mapping")
 }
 
 /// MLIR `mapParallelOp`
 fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: MappingPolicy) {
+    let ctx = &ssa.ctx().clone();
     let Some(p) = ssa.op(o).get::<scf::ParallelOp>() else { return };
     let nested_in_parallel = ssa.op(o).ancestors().any(|a| ssa.op(a).is::<scf::ParallelOp>());
     if has_mapping(ssa, o) || (level == 0 && nested_in_parallel) {
@@ -85,10 +86,10 @@ fn map(ssa: &mut StaticSingleAssignment<'_>, o: OpId, level: usize, policy: Mapp
             } else {
                 HW_IDS
             };
-            dim_map(processor(level, hw))
+            dim_map(ctx, processor(level, hw))
         })
         .collect();
-    ssa.op_mut(o).edit_attrs(|op, itn| op.push_attr(itn, NamedAttr { name: Str::from(String::from("mapping")), value: Some(AttrData::Array(attrs)) }));
+    ssa.op_mut(o).edit(|op, ctx| op.push_attr(ctx.sym("mapping"), AttrData::Array(attrs.into())));
     let next = (level + 1).min(2);
     let body: Vec<OpId> = ssa.region(p.region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
     for c in body {

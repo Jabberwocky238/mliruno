@@ -1,12 +1,13 @@
 //! `use-nvgpu`：换成 `nvgpu.ldmatrix` / `nvgpu.mma.sync` 与逐 lane 的读写（MLIR `convertVectorToNVVMCompatibleMMASync`，
 //! 片段推导照 `NVGPU/Utils/MMAUtils.cpp`）
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData};
-use mlirformat::{AffineExpr, AffineMap, Const, Scalar};
-use StaticSingleAssignment;
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, Context};
+use mlirformat::{AffineExpr, AffineMap, Const, Scalar, Shaped};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, gpu, memref, nvgpu, vector};
 
 use super::slice::user_contract;
@@ -39,17 +40,18 @@ struct Frag {
     regs: i64,
 }
 
-fn bits(t: Ty) -> i64 {
-    t.bit_width().map_or(0, i64::from)
+fn bits(ctx: &Context, t: Ty) -> i64 {
+    ctx.bit_width(t).map_or(0, i64::from)
 }
 
 /// op 的 warp 矩阵信息（MLIR `getWarpMatrixInfo`）
 fn warp_info(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Warp> {
+    let ctx = ssa.ctx();
     let r = ssa.op(o);
     let ty = if let Some(w) = r.get::<vector::TransferWriteOp>() {
-        ssa.value(w.value_to_store).ty().owned()
+        ssa.value(w.value_to_store).ty()
     } else if r.is::<vector::TransferReadOp>() || r.is::<vector::ContractionOp>() || r.is::<vector::ExtractStridedSliceOp>() || r.is::<arith::Constant>() {
-        ssa.value(r.result(0)).ty().owned()
+        ssa.value(r.results()[0]).ty()
     } else {
         return None;
     };
@@ -62,13 +64,13 @@ fn warp_info(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<Warp> {
             role = Role::B;
         }
     }
-    Some(Warp { shape: fixed_dims(&ty)?, elem: ty.element_type().owned(), role })
+    Some(Warp { shape: fixed_dims(ctx, ty)?, elem: ctx.elem(ty), role })
 }
 
 /// MLIR `inferTileWidthInBits`
-fn tile_width(w: &Warp) -> i64 {
+fn tile_width(ctx: &Context, w: &Warp) -> i64 {
     let acc = w.role == Role::C;
-    let b = bits(&w.elem);
+    let b = bits(ctx, w.elem);
     if acc && b == 32 {
         return 256;
     }
@@ -78,18 +80,18 @@ fn tile_width(w: &Warp) -> i64 {
     128
 }
 
-fn num_regs(w: &Warp) -> i64 {
-    (w.shape[0] / ROWS_PER_TILE) * (w.shape[1] * bits(&w.elem)) / tile_width(w)
+fn num_regs(ctx: &Context, w: &Warp) -> i64 {
+    (w.shape[0] / ROWS_PER_TILE) * (w.shape[1] * bits(ctx, w.elem)) / tile_width(ctx, w)
 }
 
 /// MLIR `getMmaSyncRegisterType`
-fn reg_type(w: &Warp) -> Option<Frag> {
+fn reg_type(ctx: &Context, w: &Warp) -> Option<Frag> {
     let acc = w.role == Role::C;
-    let n = num_regs(w);
-    let v = |k: i64, t: Ty| Type::vector(&[k], &[], t);
+    let n = num_regs(ctx, w);
+    let v = |k: i64, t: Ty| ctx.vector(&[k], t);
     let e = &w.elem;
     let f = |reg, per_reg, reg_bits| Some(Frag { reg, per_reg, reg_bits, regs: n });
-    match (e, bits(e)) {
+    match (e, bits(ctx, *e)) {
         (TypeData::Float(_), 16) if *e == Ty::F16 => f(v(2, Ty::F16), 2, 32),
         (TypeData::Float(_), 64) => {
             if acc {
@@ -98,9 +100,9 @@ fn reg_type(w: &Warp) -> Option<Frag> {
                 f(Ty::F64, 1, 64)
             }
         }
-        (_, 8) if e.int_width().is_some() => f(v(4, Ty::I8), 4, 32),
-        (_, 4) if e.int_width().is_some() => f(v(8, Type::int(4)), 8, 32),
-        (_, 32) if e.int_width().is_some() => f(v(2, Ty::I32), 2, 64),
+        (_, 8) if Shaped::int_width_of(*e, ctx).is_some() => f(v(4, Ty::I8), 4, 32),
+        (_, 4) if Shaped::int_width_of(*e, ctx).is_some() => f(v(8, ctx.int(4)), 8, 32),
+        (_, 32) if Shaped::int_width_of(*e, ctx).is_some() => f(v(2, Ty::I32), 2, 64),
         (TypeData::Float(_), 32) if *e == Ty::F32 => {
             if acc {
                 f(v(2, Ty::F32), 2, 64)
@@ -113,17 +115,17 @@ fn reg_type(w: &Warp) -> Option<Frag> {
 }
 
 /// mma.sync 的操作数向量类型：`寄存器数 x 每寄存器元素`（MLIR `getMmaSyncVectorOperandType`）
-fn operand_type(f: &Frag) -> Ty {
-    let elem = if is_vec(&f.reg) { f.reg.element_type().owned() } else { f.reg.clone() };
-    Type::vector(&[f.regs, f.per_reg], &[], elem)
+fn operand_type(ctx: &Context, f: &Frag) -> Ty {
+    let elem = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg.clone() };
+    ctx.vector(&[f.regs, f.per_reg], elem)
 }
 
 /// lane 号与值号 → 矩阵坐标（MLIR `getLaneIdAndValueIdToOperandCoord`）
-fn lane_value_coord(w: &Warp) -> Option<AffineMap> {
-    let f = reg_type(w)?;
-    let eb = bits(&w.elem);
+fn lane_value_coord(ctx: &Context, w: &Warp) -> Option<AffineMap> {
+    let f = reg_type(ctx, w)?;
+    let eb = bits(ctx, w.elem);
     let per_reg = f.reg_bits / eb;
-    let line = tile_width(w);
+    let line = tile_width(ctx, w);
     let per_line = line / eb;
     let tiles0 = w.shape[0] / ROWS_PER_TILE;
     let (lane, value) = (AffineExpr::Dim(0), AffineExpr::Dim(1));
@@ -139,7 +141,7 @@ fn lane_value_coord(w: &Warp) -> Option<AffineMap> {
 pub(super) fn extract_ok(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(w) = warp_info(ssa, o) else { return false };
     let Some(c) = user_contract(ssa, o).and_then(|c| ssa.op(c).get::<vector::ContractionOp>()) else { return false };
-    let res = ssa.value(ssa.op(o).result(0)).ty();
+    let res = ssa.value(ssa.op(o).results()[0]).ty();
     match w.role {
         Role::B => res == ssa.value(c.rhs).ty(),
         Role::C => res == ssa.value(c.acc).ty(),
@@ -147,12 +149,13 @@ pub(super) fn extract_ok(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     }
 }
 
-fn shared_memory(ty: Ty) -> bool {
-    let Ok(m) = Shaped::memref(ty) else { return false };
+fn shared_memory(ctx: &Context, ty: Ty) -> bool {
+    let Some(m) = Shaped::memref(ty, ctx) else { return false };
     matches!(m.memory_space(), Some(AttrData::Extended { ext, .. }) if &*ext.name == "gpu.address_space" && ext.body.as_deref().map(str::trim) == Some("<workgroup>"))
 }
 
 pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
+    let ctx = rw.ctx();
     let r = rw.ssa().op(op);
     if r.is::<vector::TransferReadOp>() {
         read(rw, map, op).is_some()
@@ -162,12 +165,12 @@ pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) ->
         extract(rw, map, op).is_some()
     } else if let Some(c) = r.get::<vector::ContractionOp>() {
         let (Some(a), Some(b), Some(acc)) = (map.get(c.lhs), map.get(c.rhs), map.get(c.acc)) else { return false };
-        let (ls, rs) = (fixed_dims(rw.ty_of(c.lhs)).unwrap_or_default(), fixed_dims(rw.ty_of(c.rhs)).unwrap_or_default());
+        let (ls, rs) = (fixed_dims(ctx, rw.ty_of(c.lhs)).unwrap_or_default(), fixed_dims(ctx, rw.ty_of(c.rhs)).unwrap_or_default());
         let (m, n, k) = (ls[0], rs[0], ls[1]);
-        let res = rw.ssa().cfg().interners().legacy_ty(rw.ty_of(acc));
-        let old = r.result(0);
-        let shape = AttrData::Array(vec![Attribute::integer(i128::from(m), Ty::I64), Attribute::integer(i128::from(n), Ty::I64), Attribute::integer(i128::from(k), Ty::I64)]);
-        let v = rw.create_value(&nvgpu::MmaSyncOp { matrix_a: a, matrix_b: b, matrix_c: acc, mma_shape: shape, res, ..Default::default() }, op);
+        let res = rw.ty_of(acc);
+        let old = r.results()[0];
+        let shape = AttrData::Array((vec![ctx.integer(i128::from(m), Ty::I64), ctx.integer(i128::from(n), Ty::I64), ctx.integer(i128::from(k), Ty::I64)]).into());
+        let v = rw.create_value(&nvgpu::MmaSyncOp { matrix_a: a, matrix_b: b, matrix_c: acc, mma_shape: ctx.attr(shape), res, ..Default::default() }, op);
         map.set(old, v);
         true
     } else if r.is::<arith::Constant>() {
@@ -178,24 +181,26 @@ pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) ->
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
+    let ctx = rw.ctx();
     let w = warp_info(rw.ssa(), op)?;
-    let f = reg_type(&w)?;
+    let f = reg_type(ctx, &w)?;
     let k = rw.ssa().op(op).get::<arith::Constant>()?;
-    let cv = Const::try_from(&k.value).ok().filter(|c| c.elements && c.is_splat())?;
-    let t = operand_type(&f);
-    let h_result = rw.ssa().cfg().interners().legacy_ty(&t);
-    let v = rw.create_value(&arith::Constant { value: Attribute::from(Const::splat(cv.values[0], t.clone())), result: h_result, ..Default::default() }, op);
-    map.set(rw.ssa().op(op).result(0), v);
+    let cv = Const::of(ctx, k.value).filter(|c| c.elements && c.is_splat())?;
+    let t = operand_type(ctx, &f);
+    let h_result = t;
+    let v = rw.create_value(&arith::Constant { value: Const::splat(cv.values[0], t.clone()).into_attr(ctx), result: h_result, ..Default::default() }, op);
+    map.set(rw.ssa().op(op).results()[0], v);
     Some(())
 }
 
 fn read(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
+    let ctx = rw.ctx();
     let w = warp_info(rw.ssa(), op)?;
     let t = rw.ssa().op(op).get::<vector::TransferReadOp>()?;
-    let pm = perm_map(&t.permutation_map)?;
-    let mut ld = shared_memory(rw.ty_of(t.base)) && tile_width(&w) == 128;
-    let shape = fixed_dims(rw.ssa().cfg().interners().legacy_type(t.vector))?;
-    let eb = bits(rw.ssa().cfg().interners().legacy_type(t.vector).element_type());
+    let pm = perm_map(ctx, t.permutation_map)?;
+    let mut ld = shared_memory(ctx, rw.ty_of(t.base)) && tile_width(ctx, &w) == 128;
+    let shape = fixed_dims(ctx, t.vector)?;
+    let eb = bits(ctx, ctx.elem(t.vector));
     if !minor_identity(&pm) && (eb != 16 || shape[1] < 8 || shape[0] * eb < 128) {
         ld = false;
     }
@@ -204,11 +209,12 @@ fn read(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
 
 /// `nvgpu.ldmatrix`（MLIR `creatLdMatrixCompatibleLoads`）
 fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
-    let f = reg_type(w)?;
+    let ctx = rw.ctx();
+    let f = reg_type(ctx, w)?;
     // 是否转置：两个结果都是维，前者位置更大
     let [AffineExpr::Dim(dm), AffineExpr::Dim(dn)] = pm.results[..] else { return None };
     let transpose = dm > dn;
-    let eb = bits(&w.elem);
+    let eb = bits(ctx, w.elem);
     let reduction_contig = !transpose;
     let tiles = if reduction_contig { (w.shape[0] / ROWS_PER_TILE) * ((w.shape[1] * eb) / 128) } else { (w.shape[1] / ROWS_PER_TILE) * ((w.shape[0] * eb) / 128) };
     if tiles == 0 {
@@ -228,71 +234,73 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
     let ld = nvgpu::LdMatrixOp {
         src_memref: t.base,
         indices,
-        transpose: AttrData::Bool(transpose),
-        num_tiles: Attribute::integer(i128::from(tiles), Ty::I32),
-        res: rw.ssa().cfg().interners().legacy_ty(&operand_type(&f)),
+        transpose: ctx.attr(AttrData::Bool(transpose)),
+        num_tiles: ctx.integer(i128::from(tiles), Ty::I32),
+        res: operand_type(ctx, &f),
         ..Default::default()
     };
     let v = rw.create_value(&ld, op);
-    map.set(rw.ssa().op(op).result(0), v);
+    map.set(rw.ssa().op(op).results()[0], v);
     Some(())
 }
 
 /// 逐寄存器（转置时逐元素）读（MLIR `createNonLdMatrixLoads`）
 fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
-    let f = reg_type(w)?;
+    let ctx = rw.ctx();
+    let f = reg_type(ctx, w)?;
     let result_ty = Ty::INDEX;
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
-    let vt = operand_type(&f);
-    let ve = vt.element_type().owned();
-    let h_result = rw.ssa().cfg().interners().legacy_ty(&ve);
-    let fill = rw.create_value(&arith::Constant { value: Attribute::from(Const { ty: ve.clone(), values: vec![Scalar::zero(&ve)?], elements: false }), result: h_result, ..Default::default() }, op);
-    let vector_ty = rw.ssa().cfg().interners().legacy_ty(&vt);
+    let vt = operand_type(ctx, &f);
+    let ve = ctx.elem(vt);
+    let h_result = ve;
+    let fill = rw.create_value(&arith::Constant { value: Const { ty: ve.clone(), values: vec![Scalar::zero(ctx, &ve)?], elements: false }.into_attr(ctx), result: h_result, ..Default::default() }, op);
+    let vector_ty = vt;
     let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vector_ty, ..Default::default() }, op);
-    let vshape = fixed_dims(&vt)?;
+    let vshape = fixed_dims(ctx, vt)?;
     if minor_identity(pm) {
-        let loaded = if is_vec(&f.reg) { f.reg.clone() } else { Type::vector(&[1], &[], f.reg.clone()) };
+        let loaded = if is_vec(ctx, f.reg) { f.reg.clone() } else { ctx.vector(&[1], f.reg.clone()) };
         for i in 0..vshape[0] {
-            let coords = lane_value_coord(w)?;
+            let coords = lane_value_coord(ctx, w)?;
             let id = index(rw, i * f.per_reg, op);
             let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
-            let result_ty = rw.ssa().cfg().interners().legacy_ty(&loaded);
+            let result_ty = loaded;
             let el = rw.create_value(&vector::LoadOp { base: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
-            result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().cfg().interners().legacy_ty(&vt), ..Default::default() }, op);
+            result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: ctx.dense_i64(&[i]), result: vt, ..Default::default() }, op);
         }
     } else {
-        let loaded = if is_vec(&f.reg) { f.reg.element_type().owned() } else { f.reg.clone() };
+        let loaded = if is_vec(ctx, f.reg) { ctx.elem(f.reg) } else { f.reg.clone() };
         for i in 0..vshape[0] {
             for j in 0..vshape[1] {
                 let id = index(rw, i * f.per_reg + j, op);
-                let coords = lane_value_coord(w)?;
+                let coords = lane_value_coord(ctx, w)?;
                 let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
-                let result_ty = rw.ssa().cfg().interners().legacy_ty(&loaded);
+                let result_ty = loaded;
                 let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
-                result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i, j]), result: rw.ssa().cfg().interners().legacy_ty(&vt), ..Default::default() }, op);
+                result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: ctx.dense_i64(&[i, j]), result: vt, ..Default::default() }, op);
             }
         }
     }
-    map.set(rw.ssa().op(op).result(0), result);
+    map.set(rw.ssa().op(op).results()[0], result);
     Some(())
 }
 
 /// 逐寄存器写（MLIR `convertTransferWriteToStores`）
 fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
+    let ctx = rw.ctx();
     let t = rw.ssa().op(op).get::<vector::TransferWriteOp>()?;
     let m = map.get(t.value_to_store)?;
     let w = warp_info(rw.ssa(), op)?;
-    let f = reg_type(&w)?;
-    let vt = operand_type(&f);
-    let pm = perm_map(&t.permutation_map)?;
+    let f = reg_type(ctx, &w)?;
+    let vt = operand_type(ctx, &f);
+    let pm = perm_map(ctx, t.permutation_map)?;
     let result_ty = Ty::INDEX;
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
-    let row = Type::vector(&[f.per_reg], &[], vt.element_type().owned());
-    for i in 0..fixed_dims(&vt)?[0] {
+    let row = ctx.vector(&[f.per_reg], ctx.elem(vt));
+    for i in 0..fixed_dims(ctx, vt)?[0] {
         let id = index(rw, i * f.per_reg, op);
-        let coords = lane_value_coord(&w)?;
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&row);
-        let el = rw.create_value(&vector::ExtractOp { source: m, static_position: Attribute::dense_i64(&[i]), result: result_ty, ..Default::default() }, op);
+        let coords = lane_value_coord(ctx, &w)?;
+        let result_ty = row;
+        let el = rw.create_value(&vector::ExtractOp { source: m, static_position: ctx.dense_i64(&[i]), result: result_ty, ..Default::default() }, op);
         let idx = xfer_indices(rw, &pm, &t.indices, &coords, &[lane, id], op);
         rw.create(&vector::StoreOp { value_to_store: el, base: t.base, indices: idx, ..Default::default() }, op);
     }
@@ -302,15 +310,16 @@ fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
 
 /// 从 ldmatrix 的结果里切出 mma.sync 片段（MLIR `convertExtractStridedSlice`）
 fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
+    let ctx = rw.ctx();
     let w = warp_info(rw.ssa(), op)?;
-    let f = reg_type(&w)?;
+    let f = reg_type(ctx, &w)?;
     let e = rw.ssa().op(op).get::<vector::ExtractStridedSliceOp>()?;
     let read = rw.ssa().value(e.source).defining_op().filter(|&d| rw.ssa().op(d).is::<vector::TransferReadOp>())?;
-    reg_type(&warp_info(rw.ssa(), read)?)?;
-    let src = map.get(rw.ssa().op(read).result(0))?;
-    let ints = |a: Attr| a.ints().unwrap_or_default();
-    let offs = ints(&e.offsets);
-    let warp_shape = fixed_dims(rw.ty_of(e.source))?;
+    reg_type(ctx, &warp_info(rw.ssa(), read)?)?;
+    let src = map.get(rw.ssa().op(read).results()[0])?;
+    let ints = |a: Attr| Const::ints_of(ctx, a).unwrap_or_default();
+    let offs = ints(e.offsets);
+    let warp_shape = fixed_dims(ctx, rw.ty_of(e.source))?;
     let mut slice_off = [0i64, 0];
     if offs[0] != 0 && offs[1] != 0 {
         return None;
@@ -321,17 +330,17 @@ fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()>
         slice_off[0] = warp_shape[1] / offs[1];
     }
     let shape = [f.regs, f.per_reg];
-    let result = Type::vector(&shape, &[], rw.ty_of(src).element_type().owned());
+    let result = ctx.vector(&shape, ctx.elem(rw.ty_of(src)));
     let n = vector::ExtractStridedSliceOp {
         source: src,
-        offsets: Attribute::int_array(&slice_off),
-        sizes: Attribute::int_array(&shape),
-        strides: Attribute::int_array(&[1, 1]),
-        result: rw.ssa().cfg().interners().legacy_ty(&result),
+        offsets: ctx.int_array(&slice_off),
+        sizes: ctx.int_array(&shape),
+        strides: ctx.int_array(&[1, 1]),
+        result: result,
         ..Default::default()
     };
     let v = rw.create_value(&n, op);
-    map.set(rw.ssa().op(op).result(0), v);
+    map.set(rw.ssa().op(op).results()[0], v);
     Some(())
 }
 

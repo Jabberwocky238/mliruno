@@ -1,10 +1,11 @@
 //! 同步：`amdgpu.memory_counter_wait`、`lds_barrier`、`sched_barrier`
 
+use crate::consts::CtxBuild;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, Sym, Op, OpId, Ty};
+use mlircontext::{Attr, AttrData, TypeData, Sym, Op, OpId, Ty, Context};
 use mlircontext::At;
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
@@ -15,8 +16,8 @@ pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
     t.add(MemoryCounterWait(chipset)).add(LdsBarrier(chipset)).add(SchedBarrier);
 }
 
-fn i16_attr(v: i64) -> Attr {
-    Attribute::integer(i128::from(v), Ty::I16)
+fn i16_attr(ctx: &Context, v: i64) -> Attr {
+    ctx.integer(i128::from(v), Ty::I16)
 }
 
 /// 老芯片的 `s_waitcnt` 立即数：vmcnt / expcnt / lgkmcnt 按各代的位段打包，超出上限的截到上限（MLIR `encodeWaitcnt`）
@@ -41,21 +42,22 @@ impl<'a> Rule<'a> for MemoryCounterWait {
     type Root = amdgpu::MemoryCounterWaitOp;
 
     fn rewrite(&self, r: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         if self.0.major >= 12 {
             if let Some(a) = &r.ds {
-                rw.create(&rocdl::WaitDscntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitDscntOp { count: i16_attr(ctx, ctx.attr_data(*a).as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.load {
-                rw.create(&rocdl::WaitLoadcntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitLoadcntOp { count: i16_attr(ctx, ctx.attr_data(*a).as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.store {
-                rw.create(&rocdl::WaitStorecntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitStorecntOp { count: i16_attr(ctx, ctx.attr_data(*a).as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.exp {
-                rw.create(&rocdl::WaitExpcntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitExpcntOp { count: i16_attr(ctx, ctx.attr_data(*a).as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.tensor {
-                rw.create(&rocdl::WaitTensorcntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitTensorcntOp { count: i16_attr(ctx, ctx.attr_data(*a).as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             rw.erase(op);
             return true;
@@ -64,7 +66,7 @@ impl<'a> Rule<'a> for MemoryCounterWait {
             return false;
         }
         // 没给的计数器按 1024：编码时截到该代的上限
-        let get = |a: &Option<Attr>| a.as_ref().map_or(1024, |a| a.as_i64().unwrap_or(0) as u32);
+        let get = |a: &Option<Attr>| a.as_ref().map_or(1024, |a| ctx.attr_data(*a).as_i64().unwrap_or(0) as u32);
         let vm = match (&r.load, &r.store) {
             (Some(_), Some(_)) => get(&r.load) + get(&r.store),
             (Some(_), None) => get(&r.load),
@@ -72,7 +74,7 @@ impl<'a> Rule<'a> for MemoryCounterWait {
             (None, None) => 1024,
         };
         let Some(w) = encode_waitcnt(self.0, vm, get(&r.exp), get(&r.ds)) else { return false };
-        rw.create(&rocdl::SWaitcntOp { bitfield: i32_attr(i64::from(w)), ..Default::default() }, op);
+        rw.create(&rocdl::SWaitcntOp { bitfield: i32_attr(ctx, i64::from(w)), ..Default::default() }, op);
         rw.erase(op);
         true
     }
@@ -80,10 +82,11 @@ impl<'a> Rule<'a> for MemoryCounterWait {
 
 /// 带 `llvm.mmra = #llvm.mmra_tag<"amdgpu-synchronize-as":"local">` 的 workgroup 栅栏
 fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: OpId) {
-    let fence = llvm::FenceOp { ordering, syncscope: Some(AttrData::Str { lit: Str::from("workgroup"), ty: None }), ..Default::default() };
-    let mut st = fence.state(rw.ctx().interners());
-    let tag = Extended { name: Str::from("llvm.mmra_tag"), body: Some(Str::from("<\"amdgpu-synchronize-as\":\"local\">")), params: Vec::new() };
-    st.push_attr(rw.ctx().interners(), NamedAttr { name: Str::from("llvm.mmra"), value: Some(AttrData::Extended { ext: Box::new(tag), ty: None }) });
+    let ctx = rw.ctx();
+    let fence = llvm::FenceOp { ordering, syncscope: Some(ctx.str_attr("workgroup")), ..Default::default() };
+    let mut st = fence.state(rw.ctx());
+    let tag = crate::consts::raw_attr(ctx, "llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"local\">");
+    st.push_attr(rw.ctx(), (ctx.sym("llvm.mmra"), tag));
     rw.create_state(String::from("llvm.fence"), st, At::Before(before));
 }
 
@@ -94,11 +97,12 @@ impl<'a> Rule<'a> for LdsBarrier {
     type Root = amdgpu::LDSBarrierOp;
 
     fn rewrite(&self, _: &amdgpu::LDSBarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         lds_fence(rw, llvm::AtomicOrdering::Release, op);
         if self.0 < Chipset::new(9, 0, 0xa) {
             let asm = llvm::InlineAsmOp {
-                asm_string: AttrData::Str { lit: Str::from(";;;WARNING: BREAKS DEBUG WATCHES\ns_barrier"), ty: None },
-                constraints: AttrData::Str { lit: Str::from(""), ty: None },
+                asm_string: ctx.str_attr(";;;WARNING: BREAKS DEBUG WATCHES\ns_barrier"),
+                constraints: ctx.str_attr(""),
                 has_side_effects: true,
                 asm_dialect: Some(llvm::AsmDialect::Att),
                 ..Default::default()
@@ -107,8 +111,8 @@ impl<'a> Rule<'a> for LdsBarrier {
         } else if self.0.major < 12 {
             rw.create(&rocdl::SBarrierOp::default(), op);
         } else {
-            rw.create(&rocdl::BarrierSignalOp { id: i32_attr(-1), ..Default::default() }, op);
-            rw.create(&rocdl::BarrierWaitOp { id: i16_attr(-1), ..Default::default() }, op);
+            rw.create(&rocdl::BarrierSignalOp { id: i32_attr(ctx, -1), ..Default::default() }, op);
+            rw.create(&rocdl::BarrierWaitOp { id: i16_attr(ctx, -1), ..Default::default() }, op);
         }
         lds_fence(rw, llvm::AtomicOrdering::Acquire, op);
         rw.erase(op);

@@ -10,12 +10,13 @@
 //! 溢出位放在原来加减的地方，是一个普通的 i1；合进跳转还是物化由选指令定（`behaviors/select/overflow.rs`）。
 //! 只给有设标志加减的目标用：riscv 没有标志，原来的写法已是最短。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
-use mlirformat::{ConstQuery, Dialects};
+use mlirformat::{ConstQuery, Dialects, Const};
 
 use super::arith_to_llvm::llvm_struct;
 use super::significant::{int_width, Sign};
@@ -144,7 +145,7 @@ impl Fits {
         if cint(ssa, a).is_some() && cint(ssa, b).is_some() {
             return None;
         }
-        let low = |u: OpId| u == cmp || Some(u) == self.probe || (ssa.op(u).is::<llvm::TruncOp>() && int_width(ssa, ssa.op(u).result(0)).is_some_and(|m| m <= self.n));
+        let low = |u: OpId| u == cmp || Some(u) == self.probe || (ssa.op(u).is::<llvm::TruncOp>() && int_width(ssa, ssa.op(u).results()[0]).is_some_and(|m| m <= self.n));
         (self.sign.bits(ssa, a)? <= self.n && self.sign.bits(ssa, b)? <= self.n && ssa.value(self.x).uses().iter().all(|u| low(u.op))).then_some((op, a, b, sub))
     }
 }
@@ -204,7 +205,7 @@ impl Carry {
 /// 换了合算：加减 `op`、比较、比较的唯一使用者都在一块。溢出位是一次性的标志，别的块要用、或进与 / 或链就得物化；
 /// 原来的比较能在各用处重算（`sink_cmps`）、能进 `ccmp` 链，更便宜
 fn local(ssa: &StaticSingleAssignment<'_>, op: OpId, cmp: OpId) -> bool {
-    let [u] = ssa.value(ssa.op(cmp).result(0)).uses() else { return false };
+    let [u] = ssa.value(ssa.op(cmp).results()[0]).uses() else { return false };
     let (home, user) = (ssa.op(op).parent_block(), ssa.op(u.op));
     ssa.op(cmp).parent_block() == home && user.parent_block() == home && !(user.is::<llvm::AndOp>() || user.is::<llvm::OrOp>() || user.is::<llvm::XOrOp>())
 }
@@ -217,28 +218,30 @@ struct Flagged {
 
 impl Flagged {
     fn build(b: &mut Build<'_, '_>, (lhs, rhs): (ValueId, ValueId), sub: bool, sign: Sign, at: OpId) -> Self {
+        let ctx = &b.ssa.ctx().clone();
         let (operand0, operand1, at) = (lhs, rhs, At::Before(at));
         let ty = b.ty(lhs);
-        let res = b.ssa.cfg().interners().legacy_ty(&llvm_struct(&[ty.clone(), Ty::I1]));
+        let res = llvm_struct(ctx, &[ty.clone(), Ty::I1]);
         let p = match (sign, sub) {
             (Sign::Signed, false) => b.value(&llvm::SAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Signed, true) => b.value(&llvm::SSubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Unsigned, false) => b.value(&llvm::UAddWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
             (Sign::Unsigned, true) => b.value(&llvm::USubWithOverflowOp { operand0, operand1, res, ..Default::default() }, at),
         };
-        let h = b.ssa.cfg().interners().legacy_ty(&ty);
-        let value = b.value(&llvm::ExtractValueOp { container: p, position: positions(&[0]), res: h, ..Default::default() }, at);
-        let bit = b.value(&llvm::ExtractValueOp { container: p, position: positions(&[1]), res: Ty::I1, ..Default::default() }, at);
+        let h = ty;
+        let value = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[0]), res: h, ..Default::default() }, at);
+        let bit = b.value(&llvm::ExtractValueOp { container: p, position: positions(ctx, &[1]), res: Ty::I1, ..Default::default() }, at);
         Self { value, bit }
     }
 }
 
 /// 只用到 `n` 位的 `v` 换成 `n` 位的值
 fn narrow(b: &mut Build<'_, '_>, v: ValueId, n: u32, sign: Sign, at: OpId) -> ValueId {
-    let ty = Type::int(n);
-    let res = b.ssa.cfg().interners().legacy_ty(&ty);
+    let ctx = &b.ssa.ctx().clone();
+    let ty = ctx.int(n);
+    let res = ty;
     if let Some(k) = cint(b.ssa, v) {
-        return b.value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(k), ty), res, ..Default::default() }, At::Before(at));
+        return b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(k), Some(ty))), res, ..Default::default() }, At::Before(at));
     }
     let src = match sign {
         Sign::Signed => b.ssa.value(v).defining::<llvm::SExtOp>().map(|x| x.arg),
@@ -283,7 +286,8 @@ fn prune(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
 
 /// 比较的结果换成溢出位（`not` 时取反）：只给一个 `cond_br` 当条件的，取反就是对调去向
 fn deliver(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId, bit: ValueId, not: bool) {
-    let old = ssa.op(cmp).result(0);
+    let ctx = &ssa.ctx().clone();
+    let old = ssa.op(cmp).results()[0];
     if !not {
         ssa.value_mut(old).replace_all_uses(bit);
         return;
@@ -295,15 +299,15 @@ fn deliver(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: OpId,
         c.condition = bit;
         core::mem::swap(&mut c.true_dest, &mut c.false_dest);
         core::mem::swap(&mut c.true_dest_operands, &mut c.false_dest_operands);
-        c.branch_weights = c.branch_weights.map(|w| match w.ints().as_deref() {
-            Some(&[t, f]) => Attribute::dense_array(32, &[f, t]),
+        c.branch_weights = c.branch_weights.map(|w| match Const::ints_of(ctx, w).as_deref() {
+            Some(&[t, f]) => ctx.dense_array(32, &[f, t]),
             _ => w,
         });
         ssa.op_mut(br).update(&c).expect("条件跳转只换条件、对调去向");
         return;
     }
     let mut b = Build::new(ssa, dialects);
-    let one = b.value(&llvm::ConstantOp { value: AttrData::Bool(true), res: Ty::I1, ..Default::default() }, At::Before(cmp));
+    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(true)), res: Ty::I1, ..Default::default() }, At::Before(cmp));
     let x = b.value(&llvm::XOrOp { lhs: bit, rhs: one, res: Ty::I1, ..Default::default() }, At::Before(cmp));
     ssa.value_mut(old).replace_all_uses(x);
 }
@@ -325,7 +329,7 @@ fn narrow_check(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: 
     deliver(b.ssa, dialects, cmp, new.bit, f.yes);
     prune(b.ssa, cmp);
     for t in truncs.into_iter().filter(|&t| b.ssa.op(t).exists()).collect::<Vec<_>>() {
-        let r = b.ssa.op(t).result(0);
+        let r = b.ssa.op(t).results()[0];
         if int_width(b.ssa, r) == Some(f.n) {
             let users: Vec<OpId> = b.ssa.value(r).uses().iter().map(|u| u.op).collect();
             exts.extend(users.into_iter().filter(|&u| b.ssa.op(u).is::<llvm::SExtOp>() || b.ssa.op(u).is::<llvm::ZExtOp>()));
@@ -346,7 +350,7 @@ fn carry_check(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, cmp: O
     let at = if ssa.op(c.op).is_before(cmp) { c.op } else { cmp };
     let new = Flagged::build(&mut Build::new(ssa, dialects), (c.lhs, c.rhs), c.sub, Sign::Unsigned, at);
     deliver(ssa, dialects, cmp, new.bit, c.not);
-    let r = ssa.op(c.op).result(0);
+    let r = ssa.op(c.op).results()[0];
     ssa.value_mut(r).replace_all_uses(new.value);
     prune(ssa, cmp);
     prune(ssa, c.op);
@@ -368,7 +372,7 @@ fn follows(ssa: &StaticSingleAssignment<'_>, home: BlockId, mut u: BlockId) -> b
 /// 扩展 `e` 的结果只在后面少数几个块里用（多半是冷出口存 64 位的值）：挪到那几个块里各算一份，主路上不算
 fn sink(ssa: &mut StaticSingleAssignment<'_>, e: OpId) {
     let Some(home) = ssa.op(e).parent_block() else { return };
-    let v = ssa.op(e).result(0);
+    let v = ssa.op(e).results()[0];
     let mut blocks: Vec<BlockId> = Vec::new();
     for u in ssa.value(v).uses() {
         let Some(b) = ssa.op(u.op).parent_block() else { return };
@@ -385,7 +389,7 @@ fn sink(ssa: &mut StaticSingleAssignment<'_>, e: OpId) {
     for b in blocks {
         let c = ssa.op_mut(e).clone_op(&mut Mapping::new());
         ssa.op_mut(c).insert(At::Start(b));
-        let x = ssa.op(c).result(0);
+        let x = ssa.op(c).results()[0];
         let here: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&u| ssa.op(u).parent_block() == Some(b)).collect();
         ssa.value_mut(v).replace_uses_if(x, |u| here.contains(&u.op));
     }
@@ -407,7 +411,7 @@ pub(super) fn recognize(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialect
         if !ssa.op(e).exists() {
             continue;
         }
-        if ssa.value(ssa.op(e).result(0)).has_uses() {
+        if ssa.value(ssa.op(e).results()[0]).has_uses() {
             sink(ssa, e);
         } else {
             ssa.op_mut(e).erase();

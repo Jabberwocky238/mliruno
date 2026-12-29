@@ -1,7 +1,7 @@
 //! complex 方言的折叠与常量物化（MLIR `ComplexOps.cpp`）：`complex.constant` 的值是 `[实部, 虚部]` 两个元素的数组。
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
-use StaticSingleAssignment;
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::complex;
 
 use alloc::vec;
@@ -19,42 +19,43 @@ fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性
-fn parts<'c, 'x>(a: Option<Attr>) -> Option<&'c [Attr]> {
-    match a? {
+fn parts<'c, 'x>(ctx: &Context, a: Option<Attr>) -> Option<&'c [Attr]> {
+    match ctx.attr_data(a?) {
         AttrData::Array(xs) if xs.len() == 2 => Some(xs),
         _ => None}
 }
 
 /// 复数一部分的类型：不带类型的浮点字面量是 f64
-fn part_type(a: Attr) -> Option<Ty> {
-    match a {
+fn part_type(ctx: &Context, a: Attr) -> Option<Ty> {
+    match ctx.attr_data(a) {
         AttrData::Float { ty: None, .. } => Some(Ty::F64),
-        a => a.own_type().map(IntoStatic::into_static)}
+        a => ctx.attr_data(a).own_type()}
 }
 
 /// 浮点常量的值（只用来判 0 / 1 / NaN）：按部件类型读；f80 / f128 经宽浮点读近似值
-fn float(a: Attr) -> Option<f64> {
-    if !matches!(a, AttrData::Float { .. } | AttrData::Int { .. }) {
+fn float(ctx: &Context, a: Attr) -> Option<f64> {
+    if !matches!(ctx.attr_data(a), AttrData::Float { .. } | AttrData::Int { .. }) {
         return None;
     }
-    if let Some(f) = a.float_at(&part_type(a)?) {
+    if let Some(f) = a.float_at(&part_type(ctx, a)?) {
         return Some(f.to_f64());
     }
-    match mlirformat::Const::try_from(a).ok()?.values.first()? {
+    match mlirformat::Const::of(ctx, a)?.values.first()? {
         mlirformat::Scalar::Wide(w) => Some(w.value),
         _ => None,
     }
 }
 
 /// 复数常量的 (实部, 虚部)
-fn floats(a: Option<Attr>) -> Option<(f64, f64)> {
-    let xs = parts(a)?;
-    Some((float(&xs[0])?, float(&xs[1])?))
+fn floats(ctx: &Context, a: Option<Attr>) -> Option<(f64, f64)> {
+    let xs = parts(ctx, a)?;
+    Some((float(ctx, xs[0])?, float(ctx, xs[1])?))
 }
 
 /// `v` 由 `complex.constant` 定义时的 (实部, 虚部)
 fn constant_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(f64, f64)> {
-    floats(Some(&def::<complex::ConstantOp>(ssa, v)?.value))
+    let ctx = ssa.ctx();
+    floats(ctx, Some(def::<complex::ConstantOp>(ssa, v)?.value))
 }
 
 impl<'a> Fold<'a> for complex::ConstantOp {
@@ -66,11 +67,12 @@ impl<'a> Fold<'a> for complex::ConstantOp {
 impl<'a> Materialize<'a> for complex::ConstantOp {
     /// `isBuildableWith`：类型是 complex，值是两个元素的数组，元素类型都是 complex 的元素类型
     fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, h: Ty) -> Option<Self> {
-        let ty = ssa.cfg().interners().legacy_type(h);
-        let TypeData::Complex(elem) = ty else { return None };
-        let AttrData::Array(parts) = value else { return None };
-        let elem = (**elem).clone().into_static();
-        (parts.len() == 2 && parts.iter().all(|p| part_type(p).as_ref() == Some(&elem))).then(|| Self {
+        let ctx = ssa.ctx();
+        let ty = h;
+        let TypeData::Complex(elem) = ctx.ty_data(ty) else { return None };
+        let AttrData::Array(parts) = ctx.attr_data(value) else { return None };
+        let elem = (*elem).clone();
+        (parts.len() == 2 && parts.iter().all(|p| part_type(ctx, *p).as_ref() == Some(&elem))).then(|| Self {
             value: value.clone(),
             complex: h,
             ..Default::default()
@@ -96,8 +98,9 @@ impl<'a> Fold<'a> for complex::CreateOp {
 
 /// re / im：常量取对应的部分；create(a, b) 取对应的操作数
 fn component(ssa: &StaticSingleAssignment<'_>, c: &[Option<Attr>], v: ValueId, i: usize) -> Option<Vec<Folded>> {
-    if let Some(xs) = parts(*c.first()?) {
-        return Some(vec![Folded::Attr(xs[i].clone().into_static())]);
+    let ctx = ssa.ctx();
+    if let Some(xs) = parts(ctx, *c.first()?) {
+        return Some(vec![Folded::Attr(xs[i].clone())]);
     }
     let create = def::<complex::CreateOp>(ssa, v)?;
     value(if i == 0 { create.real } else { create.imaginary })
@@ -163,18 +166,19 @@ impl<'a> Fold<'a> for complex::MulOp {
 }
 
 impl<'a> Fold<'a> for complex::DivOp {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // 左边是含 NaN 的常量 → <NaN, NaN>（用左边那个 NaN 部分）
-        let lhs = floats(*c.first()?);
+        let lhs = floats(ctx, *c.first()?);
         if let Some((re, im)) = lhs
             && (re.is_nan() || im.is_nan())
         {
-            let xs = parts(c[0])?;
-            let nan = xs[if re.is_nan() { 0 } else { 1 }].clone().into_static();
-            return Some(vec![Folded::Attr(AttrData::Array(vec![nan.clone(), nan]))]);
+            let xs = parts(ctx, c[0])?;
+            let nan = xs[if re.is_nan() { 0 } else { 1 }].clone();
+            return Some(vec![Folded::Attr(ctx.attr(AttrData::Array((vec![nan.clone(), nan]).into())))]);
         }
         // div(a, <1.0, 0.0>) → a：a 是（不含 NaN 的）常量，或带 nnan
-        let (re, im) = floats(*c.get(1)?)?;
+        let (re, im) = floats(ctx, *c.get(1)?)?;
         (im == 0.0 && re == 1.0).then_some(())?;
         (lhs.is_some() || has_flags(&self.fastmath, &["nnan"])).then_some(())?;
         value(self.lhs)

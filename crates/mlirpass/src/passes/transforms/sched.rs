@@ -25,9 +25,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Ty, TypeData, ValueId, Context};
 use mlircontext::{At, Def, OpRef, StaticSingleAssignment};
-use mlirformat::{Access, AccessKind, Entry, Table, Typed};
+use mlirformat::{Access, AccessKind, Entry, Table, Typed, Printer};
 use unoalloc::RegClass;
 
 use crate::analysis::live_through;
@@ -172,11 +172,11 @@ enum Res {
 }
 
 /// 值占的唯一资源；虚拟寄存器为 `None`
-fn resource(t: &dyn Target, ty: Ty) -> Option<Res> {
+fn resource(ctx: &Context, t: &dyn Target, ty: Ty) -> Option<Res> {
     match t.reg_of(ty) {
         Some((_, None)) => None,
         Some((c, Some(n))) => Some(Res::Phys(c.index() as u8, n)),
-        None => Some(Res::Other(format!("{ty}"))),
+        None => Some(Res::Other(format!("{ty}", ty = Printer::type_text(ctx, ty)))),
     }
 }
 
@@ -237,6 +237,7 @@ fn loop_carried(ssa: &StaticSingleAssignment<'_>, branches: &crate::BranchTable,
 
 #[allow(clippy::too_many_arguments)]
 fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
+    let ctx = ssa.ctx();
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -286,14 +287,14 @@ fn schedule(ssa: &StaticSingleAssignment<'_>, t: &dyn Target, ops: &[OpId], base
         }
         // 唯一的资源：先记使用，再记定义
         for &v in ssa.op(o).operands() {
-            let Some(r) = resource(t, ssa.value(v).ty()) else { continue };
+            let Some(r) = resource(ctx, t, ssa.value(v).ty()) else { continue };
             if let Some(&d) = res_def.get(&r) {
                 p.push(Edge { from: d, lat: 0 });
             }
             res_uses.entry(r).or_default().push(i);
         }
         for &v in ssa.op(o).results() {
-            let Some(r) = resource(t, ssa.value(v).ty()) else { continue };
+            let Some(r) = resource(ctx, t, ssa.value(v).ty()) else { continue };
             if let Some(&d) = res_def.get(&r) {
                 p.push(Edge { from: d, lat: 0 });
             }
@@ -537,7 +538,7 @@ mod tests {
     use crate::{PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64 的调度（Aarch64Sched，经 sched::run），再打印回汇编
-    fn run(asm: &str) -> String {
+    fn run(ctx: &Context, asm: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));

@@ -70,8 +70,8 @@ impl<'a> PromotableRegion<'a> for scf::ExecuteRegion {
             }
         }
         let mut x = self.clone();
-        x.result.push(ssa.cfg().interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.execute_region"), x.state(ssa.cfg().interners()))
+        x.result.push(elem);
+        replace_with_results(ssa, op, String::from("scf.execute_region"), x.state(ssa.ctx()))
     }
 }
 
@@ -88,7 +88,7 @@ impl<'a> PromotableRegion<'a> for scf::For {
         x.init_args.push(reaching);
         let _ = ssa.op_mut(op).update(&x);
         let Some(&body) = ssa.region(self.region).blocks().first() else { return Vec::new() };
-        let h_ty = ssa.cfg().interners().legacy_ty(&elem);
+        let h_ty = elem;
         let arg = ssa.block_mut(body).add_arg(h_ty, None);
         vec![(self.region, arg)]
     }
@@ -102,8 +102,8 @@ impl<'a> PromotableRegion<'a> for scf::For {
             update_terminator(ssa, body, reaching, at_end);
         }
         let mut x = x;
-        x.results.push(ssa.cfg().interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.for"), x.state(ssa.cfg().interners()))
+        x.results.push(elem);
+        replace_with_results(ssa, op, String::from("scf.for"), x.state(ssa.ctx()))
     }
 }
 
@@ -129,12 +129,12 @@ impl<'a> PromotableRegion<'a> for scf::If {
         } else {
             let b = ssa.region_mut(self.else_region).add_block();
             let y = scf::YieldOp { results: vec![reaching], ..Default::default() };
-            let o = ssa.create(String::from("scf.yield"), y.state(ssa.cfg().interners()));
+            let o = ssa.create(String::from("scf.yield"), y.state(ssa.ctx()));
             ssa.op_mut(o).insert(At::End(b));
         }
         let mut x = self.clone();
-        x.results.push(ssa.cfg().interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.if"), x.state(ssa.cfg().interners()))
+        x.results.push(elem);
+        replace_with_results(ssa, op, String::from("scf.if"), x.state(ssa.ctx()))
     }
 }
 
@@ -159,8 +159,8 @@ impl<'a> PromotableRegion<'a> for scf::IndexSwitch {
             }
         }
         let mut x = self.clone();
-        x.results.push(ssa.cfg().interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.index_switch"), x.state(ssa.cfg().interners()))
+        x.results.push(elem);
+        replace_with_results(ssa, op, String::from("scf.index_switch"), x.state(ssa.ctx()))
     }
 }
 
@@ -179,7 +179,7 @@ impl<'a> PromotableRegion<'a> for scf::While {
         let mut out = Vec::new();
         for r in [self.before, self.after] {
             let Some(&entry) = ssa.region(r).blocks().first() else { continue };
-            let h_ty = ssa.cfg().interners().legacy_ty(&elem);
+            let h_ty = elem;
             let arg = ssa.block_mut(entry).add_arg(h_ty, None);
             out.push((r, arg));
         }
@@ -199,8 +199,8 @@ impl<'a> PromotableRegion<'a> for scf::While {
             }
         }
         let mut x = x;
-        x.results.push(ssa.cfg().interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.while"), x.state(ssa.cfg().interners()))
+        x.results.push(elem);
+        replace_with_results(ssa, op, String::from("scf.while"), x.state(ssa.ctx()))
     }
 }
 

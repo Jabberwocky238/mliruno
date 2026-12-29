@@ -7,7 +7,7 @@
 //! 与源方言无关的部分（[`int_op`]、[`compare`]、[`select`] …）也给 `arith_to_riscv` 用（arith / index 的二元运算已走公共 Select）。
 
 use crate::passes::RvXlen;
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv;
@@ -90,11 +90,11 @@ pub(in crate::passes::conversions) fn branch_cond(p: ICmpPredicate, w: u32) -> (
 }
 
 /// 寄存器里的 `c ? a : b`（类 `class`），见 [`select`]：插在 `e` 的位置之前（用分支时位置所在块从那里拆开）
-pub(in crate::passes::conversions) fn select_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+pub(in crate::passes::conversions) fn select_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
     // 整数：同 LLVM 的 riscv 后端（没有 Zicond 时 `Select_GPR_Using_CC` 展开成短的前向分支），分支比
     // 无分支的 `b ^ ((a ^ b) & -c)` 少三条，同条件的几个 select 也不必各算一遍掩码
     if (class == Class::F64 && !X::FMV_D) || matches!(class, Class::X(_)) {
-        let z = e.zero();
+        let z = e.zero(ctx);
         return select_branch(e, (c, z, 1), a, b);
     }
     let (a, b) = match class {
@@ -102,7 +102,7 @@ pub(in crate::passes::conversions) fn select_value<X: RvXlen>(e: &mut Emit<'_, '
         Class::F32 => (e.v(&riscv::FmvXW { rs1: a, ..Default::default() }), e.v(&riscv::FmvXW { rs1: b, ..Default::default() })),
         Class::F64 => (e.v(&riscv::FmvXD { rs1: a, ..Default::default() }), e.v(&riscv::FmvXD { rs1: b, ..Default::default() })),
     };
-    let mask = e.neg(c);
+    let mask = e.neg(ctx, c);
     let d = e.xor(a, b);
     let d = e.and(d, mask);
     let v = e.xor(b, d);
@@ -121,7 +121,7 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
     let ty = e.rw.ty_of(a);
     let mid = e.rw.split_block(at);
     let join = e.rw.split_block(at);
-    let h_ty = e.rw.ssa().cfg().interners().legacy_ty(ty);
+    let h_ty = ty;
     let v = e.rw.add_arg(join, h_ty);
     e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest: join, dest_args: alloc::vec![a], fall: mid, fall_args: alloc::vec::Vec::new(), ..Default::default() }, At::End(from));
     e.rw.create_at(&riscv::Fallthrough { dest: join, dest_args: alloc::vec![b], ..Default::default() }, At::End(mid));
@@ -132,17 +132,18 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
 
 
 /// 整数最小 / 最大（`signed` 有符号，`max` 为最大，位宽 `w`）的值：`slt` / `sltu` 后用 [`select_value`] 选
-pub(in crate::passes::conversions) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
+pub(in crate::passes::conversions) fn min_max_value<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
     let lt = if signed { e.slt(a, b) } else { e.sltu(a, b) };
-    if max { select_value(e, Class::X(w), lt, b, a) } else { select_value(e, Class::X(w), lt, a, b) }
+    if max { select_value(ctx, e, Class::X(w), lt, b, a) } else { select_value(ctx, e, Class::X(w), lt, a, b) }
 }
 
 /// 整数最小 / 最大：转换并替换 `op`
 fn min_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, max: bool, lhs: ValueId, rhs: ValueId) -> bool {
-    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
+    let ctx = rw.ctx();
+    let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let v = min_max_value(&mut e, signed, max, w, a, b);
+    let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
+    let v = min_max_value(ctx, &mut e, signed, max, w, a, b);
     Cast::replace(e.rw, op, &[v]);
     true
 }

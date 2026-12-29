@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::Reifier;

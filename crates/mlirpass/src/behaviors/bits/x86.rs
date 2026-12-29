@@ -6,7 +6,7 @@
 //! `movzx r32, r8 | r16` 与 `movsx r64, r8 | r16` 的源宽按编码变体选的行（按宽度合并后的绝对行号，见 [`src_bits`]；没选行的不当扩展）。
 
 use mlirformat::dialects::x86::{self, Gpr, Size};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{Bits, BitsTable, Ext, Known, KnownMap};
 

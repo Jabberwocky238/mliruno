@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
 use crate::layout::{gep_offset_of, size_of, LlvmLayout, PtrWidth, P32, P64};
-use mlircontext::{Attr, AttrData, BlockId, IdSet, OpId, RegionId, Sym, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, IdSet, OpId, RegionId, Sym, ValueId, Context};
 use mlirformat::ApInt;
 use mlirformat::dialects::llvm;
 use mlircontext::{Def, StaticSingleAssignment};
@@ -133,6 +133,7 @@ struct Captures {
 impl<P: PtrWidth> FuncAlias<P> {
     /// 函数 `func` 的第 `region` 个 region（通常是函数体）；指针宽 `P::BITS` 位
     pub(crate) fn new(ssa: &StaticSingleAssignment<'_>, func: OpId, r: RegionId) -> Self {
+        let ctx = ssa.ctx();
         let args: Vec<ValueId> = ssa.region(r).blocks().first().map_or_else(Vec::new, |&b| ssa.block(b).args().to_vec());
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
@@ -141,15 +142,15 @@ impl<P: PtrWidth> FuncAlias<P> {
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
                 let Some(elem) = llvm::AllocaOp::elem_type_of(ssa, o) else { continue };
-                let a = ssa.op(o).result(0);
+                let a = ssa.op(o).results()[0];
                 if escapes(ssa, a) {
                     escaped.insert(a);
                     if only_passed(ssa, a, true) {
                         passed.insert(a);
                     }
                 }
-                let elem = match elem {
-                    AttrData::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
+                let elem = match ctx.attr_data(elem) {
+                    AttrData::Type(t) => size_of(ctx, &LlvmLayout::<P>::new(), *t),
                     _ => None,
                 };
                 if let (Some(e), Some(n)) = (elem, llvm::AllocaOp::array_size_of(ssa, o).and_then(|n| ssa.const_int(n)).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
@@ -160,10 +161,10 @@ impl<P: PtrWidth> FuncAlias<P> {
         let mut noalias = IdSet::default();
         if let Some(attrs) = llvm::LLVMFuncOp::arg_attrs_of(ssa, func) {
             for (i, &a) in args.iter().enumerate() {
-                if arg_has(Some(attrs), i, "llvm.noalias") && !escapes(ssa, a) {
+                if arg_has(ctx, Some(attrs), i, "llvm.noalias") && !escapes(ssa, a) {
                     noalias.insert(a);
                 }
-                if let Some(n) = arg_int(Some(attrs), i, "llvm.dereferenceable") {
+                if let Some(n) = arg_int(ctx, Some(attrs), i, "llvm.dereferenceable") {
                     deref.push((a, n));
                 }
             }
@@ -256,13 +257,14 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 值 `p` 作为基对象的种类
     fn classify(&self, ssa: &StaticSingleAssignment<'_>, p: ValueId) -> Base {
+        let ctx = ssa.ctx();
         if let Some(b) = machine::root(ssa, p) {
             b
         } else if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
             Base::Alloca(p)
         } else if let Some(a) = ssa.value(p).defining::<llvm::AddressOfOp>() {
-            match &a.global_name {
-                AttrData::SymbolRef(path) => Base::Global(Str::from(path.iter().map(|s| s.trim_matches('"')).collect::<Vec<_>>().join("::"))),
+            match ctx.attr_data(a.global_name) {
+                AttrData::SymbolRef(path) => Base::Global(ctx.sym(&path.iter().map(|s| s.trim_matches('"')).collect::<Vec<_>>().join("::"))),
                 _ => Base::Other(p),
             }
         } else if matches!(ssa.value(p).def(), Def::Arg(..)) && self.args.contains(&p) {
@@ -271,7 +273,7 @@ impl<P: PtrWidth> FuncAlias<P> {
             Base::Loaded(p)
         } else if ssa.value(p).defining::<llvm::ZeroOp>().is_some() {
             Base::Null
-        } else if ssa.value(p).defining::<llvm::CallOp>().is_some_and(|c| is_allocator(&c.callee)) {
+        } else if ssa.value(p).defining::<llvm::CallOp>().is_some_and(|c| is_allocator(ctx, &c.callee)) {
             Base::Fresh(p)
         } else {
             Base::Other(p)
@@ -280,8 +282,9 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 一处访存的位置
     pub(crate) fn loc(&self, ssa: &StaticSingleAssignment<'_>, a: &Access) -> MemLoc {
+        let ctx = ssa.ctx();
         let size = match &a.size {
-            AccessSize::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
+            AccessSize::Type(t) => size_of(ctx, &LlvmLayout::<P>::new(), *t),
             AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
             AccessSize::Fixed(n) => *n,
             AccessSize::Whole => None,
@@ -418,8 +421,8 @@ impl<P: PtrWidth> FuncAlias<P> {
 }
 
 /// 被调者是分配函数（同 LLVM MemoryBuiltins 认的 `__rust_alloc` 等）：返回的是新对象
-fn is_allocator(callee: &Option<Attr>) -> bool {
-    let Some(AttrData::SymbolRef(path)) = callee else { return false };
+fn is_allocator(ctx: &Context, callee: &Option<Attr>) -> bool {
+    let Some(AttrData::SymbolRef(path)) = callee.map(|x| ctx.attr_data(x)) else { return false };
     let Some(name) = path.last() else { return false };
     let name = name.trim_matches('"');
     ["___rust_alloc", "___rust_alloc_zeroed"].iter().any(|s| name.ends_with(s)) || matches!(name, "malloc" | "calloc" | "__rust_alloc" | "__rust_alloc_zeroed")
@@ -440,6 +443,7 @@ fn escapes(ssa: &StaticSingleAssignment<'_>, a: ValueId) -> bool {
 /// `through_args`（LOADPTR 开着时）：作分支操作数传进块参数也不算逃逸，接着看那个块参数的用处（同 LLVM 判捕获时
 /// 穿过 phi）。kern::map：HashMap::entry 的 Vacant 路把 map 经块参数传给 insert（items / growth_left 的读写）
 fn only_passed(ssa: &StaticSingleAssignment<'_>, a: ValueId, through_args: bool) -> bool {
+    let ctx = ssa.ctx();
     let mut work = vec![a];
     let mut seen: IdSet<ValueId> = IdSet::default();
     while let Some(p) = work.pop() {
@@ -452,7 +456,7 @@ fn only_passed(ssa: &StaticSingleAssignment<'_>, a: ValueId, through_args: bool)
             }
             if let Some(args) = llvm::CallOp::callee_operands_of(ssa, u.op) {
                 let at: Vec<usize> = args.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
-                if !at.is_empty() && at.iter().all(|&i| arg_has(llvm::CallOp::arg_attrs_of(ssa, u.op), i, "llvm.nocapture")) {
+                if !at.is_empty() && at.iter().all(|&i| arg_has(ctx, llvm::CallOp::arg_attrs_of(ssa, u.op), i, "llvm.nocapture")) {
                     continue;
                 }
                 return false;
@@ -542,17 +546,17 @@ fn derived_from(ssa: &StaticSingleAssignment<'_>, mut v: ValueId, roots: &[Value
 }
 
 /// 第 `i` 个参数有属性 `name`
-pub(crate) fn arg_has(attrs: Option<Attr>, i: usize, name: &str) -> bool {
-    let Some(AttrData::Array(all)) = attrs else { return false };
-    let Some(AttrData::Dict(d)) = all.get(i) else { return false };
-    d.iter().any(|n| &*n.name == name)
+pub(crate) fn arg_has(ctx: &Context, attrs: Option<Attr>, i: usize, name: &str) -> bool {
+    let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return false };
+    let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return false };
+    d.iter().any(|n| ctx.sym_str(n.0) == name)
 }
 
 /// 第 `i` 个参数的整数属性 `name`
-fn arg_int(attrs: Option<Attr>, i: usize, name: &str) -> Option<u64> {
-    let Some(AttrData::Array(all)) = attrs else { return None };
-    let Some(AttrData::Dict(d)) = all.get(i) else { return None };
-    match d.iter().find(|n| &*n.name == name)?.value.as_ref()? {
+fn arg_int(ctx: &Context, attrs: Option<Attr>, i: usize, name: &str) -> Option<u64> {
+    let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return None };
+    let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return None };
+    match d.iter().find(|n| ctx.sym_str(n.0) == name)?.1.as_ref()? {
         a @ AttrData::Int { .. } => a.as_i64().and_then(|v| u64::try_from(v).ok()),
         _ => None,
     }
@@ -598,7 +602,7 @@ pub(crate) fn underlying_objects(ssa: &StaticSingleAssignment<'_>, p: ValueId) -
                     work.push(*branch_operands(ssa, u.op, u.index as usize)?.get(i as usize)?);
                 }
             }
-            Def::Forward => return None,
+            Def::Forward(_) => return None,
         }
     }
     Some(out)

@@ -6,9 +6,8 @@
 //! 优先级是源模式里 op 的个数；同一根 op 的规则按 MLIR 登记的先后登记。
 
 use mlircontext::{OpId, Ty, TypeData, ValueId};
-use mlirformat::{ApInt, Const, Scalar};
-use mlirformat::dialects::arith::{self, CmpIPredicate};
-use mlirformat::OverflowFlags;
+use mlirformat::{ApInt, Const, Scalar, Shaped};
+use mlirformat::dialects::arith::{self, CmpIPredicate, IntegerOverflowFlags};
 
 use crate::behaviors::fold::{float_to_int, int_to_float};
 use super::{Rewriter, Rule, RuleTable};
@@ -69,8 +68,9 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 同上，并要求常量的类型就是 `ty`（DRR 的 `IntAttrTypeMatchesResult`）
 fn int_const_of(rw: &Rewriter<'_, '_>, v: ValueId, ty: Ty) -> Option<ApInt> {
-    let k = Const::try_from(&rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?).ok()?;
-    if k.elements || k.ty != *ty || k.ty.int_width().is_none() {
+    let ctx = rw.ctx();
+    let k = Const::of(ctx, rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?)?;
+    if k.elements || k.ty != ty || Shaped::int_width_of(k.ty, ctx).is_none() {
         return None;
     }
     k.values[0].int()
@@ -78,23 +78,25 @@ fn int_const_of(rw: &Rewriter<'_, '_>, v: ValueId, ty: Ty) -> Option<ApInt> {
 
 /// `v` 是值全为 -1 的整数常量（标量或 splat：`getIntOrSplatIntValue(..)->isAllOnes()`）
 fn is_all_ones(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
-    let Some(k) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v).and_then(|a| Const::try_from(&a).ok()) else { return false };
+    let ctx = rw.ctx();
+    let Some(k) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v).and_then(|a| Const::of(ctx, a)) else { return false };
     let Some(&first) = k.values.first() else { return false };
     k.values.iter().all(|x| *x == first) && first.int().is_some_and(ApInt::is_all_ones)
 }
 
 /// 在 `before` 之前新建值为 `k` 的 `arith.constant`，返回它的结果
-fn constant(rw: &mut Rewriter<'_, '_>, k: Const<'static>, before: OpId) -> ValueId {
+fn constant(rw: &mut Rewriter<'_, '_>, k: Const, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let result = k.ty.clone();
     let c = rw.create(
         &arith::Constant {
-            value: k.into(),
-            result: rw.ssa().cfg().interners().legacy_ty(&result),
+            value: k.into_attr(ctx),
+            result: result,
             ..Default::default()
         },
         before,
     );
-    rw.ssa().op(c).result(0)
+    rw.ssa().op(c).results()[0]
 }
 
 /// 在 `before` 之前新建类型为 `ty`、值为 `v` 的整数标量常量
@@ -103,35 +105,35 @@ fn int_constant(rw: &mut Rewriter<'_, '_>, v: ApInt, ty: Ty, before: OpId) -> Va
 }
 
 /// 新建 `addi(lhs, rhs)` 并替换根 `root`
-fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: OverflowFlags, ty: Ty) -> bool {
+fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
     let n = rw.create(
         &arith::AddI {
             lhs,
             rhs,
             overflow_flags: flags,
-            result: rw.ssa().cfg().interners().legacy_ty(&ty),
+            result: ty,
             ..Default::default()
         },
         root,
     );
-    let r = rw.ssa().op(n).result(0);
+    let r = rw.ssa().op(n).results()[0];
     rw.replace(root, &[r]);
     true
 }
 
 /// 新建 `subi(lhs, rhs)` 并替换根 `root`
-fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: OverflowFlags, ty: Ty) -> bool {
+fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, ty: Ty) -> bool {
     let n = rw.create(
         &arith::SubI {
             lhs,
             rhs,
             overflow_flags: flags,
-            result: rw.ssa().cfg().interners().legacy_ty(&ty),
+            result: ty,
             ..Default::default()
         },
         root,
     );
-    let r = rw.ssa().op(n).result(0);
+    let r = rw.ssa().op(n).results()[0];
     rw.replace(root, &[r]);
     true
 }
@@ -148,10 +150,10 @@ impl<'a> Rule<'a> for AddIAddConstant {
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let h34 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.add(c1), &h34, op);
-        let h33 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &h33)
+        let h34 = r.result.clone();
+        let c = int_constant(rw, c0.add(c1), h34, op);
+        let h33 = r.result.clone();
+        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), h33)
     }
 }
 
@@ -165,10 +167,10 @@ impl<'a> Rule<'a> for AddISubConstantRhs {
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let h32 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c1.sub(c0), &h32, op);
-        let h31 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &h31)
+        let h32 = r.result.clone();
+        let c = int_constant(rw, c1.sub(c0), h32, op);
+        let h31 = r.result.clone();
+        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), h31)
     }
 }
 
@@ -182,10 +184,10 @@ impl<'a> Rule<'a> for AddISubConstantLhs {
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let h30 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.add(c1), &h30, op);
-        let h29 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &h29)
+        let h30 = r.result.clone();
+        let c = int_constant(rw, c0.add(c1), h30, op);
+        let h29 = r.result.clone();
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), h29)
     }
 }
 
@@ -201,8 +203,8 @@ impl<'a> Rule<'a> for AddIMulNegativeOneRhs {
         if !is_all_ones(rw, m.rhs) {
             return false;
         }
-        let h28 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, r.lhs, m.lhs, OverflowFlags::NONE, &h28)
+        let h28 = r.result.clone();
+        replace_with_subi(rw, op, r.lhs, m.lhs, IntegerOverflowFlags::none, h28)
     }
 }
 
@@ -218,8 +220,8 @@ impl<'a> Rule<'a> for AddIMulNegativeOneLhs {
         if !is_all_ones(rw, m.rhs) {
             return false;
         }
-        let h27 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, r.rhs, m.lhs, OverflowFlags::NONE, &h27)
+        let h27 = r.result.clone();
+        replace_with_subi(rw, op, r.rhs, m.lhs, IntegerOverflowFlags::none, h27)
     }
 }
 
@@ -235,10 +237,10 @@ impl<'a> Rule<'a> for SubIRhsAddConstant {
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let h26 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.sub(c1), &h26, op);
-        let h25 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_addi(rw, op, inner.lhs, c, OverflowFlags::NONE, &h25)
+        let h26 = r.result.clone();
+        let c = int_constant(rw, c0.sub(c1), h26, op);
+        let h25 = r.result.clone();
+        replace_with_addi(rw, op, inner.lhs, c, IntegerOverflowFlags::none, h25)
     }
 }
 
@@ -253,10 +255,10 @@ impl<'a> Rule<'a> for SubILhsAddConstant {
         let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::AddI>() else { return false };
         let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs) else { return false };
-        let h24 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c1.sub(c0), &h24, op);
-        let h23 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), &h23)
+        let h24 = r.result.clone();
+        let c = int_constant(rw, c1.sub(c0), h24, op);
+        let h23 = r.result.clone();
+        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), h23)
     }
 }
 
@@ -270,10 +272,10 @@ impl<'a> Rule<'a> for SubIRhsSubConstantRhs {
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let h22 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.add(c1), &h22, op);
-        let h21 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &h21)
+        let h22 = r.result.clone();
+        let c = int_constant(rw, c0.add(c1), h22, op);
+        let h21 = r.result.clone();
+        replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), h21)
     }
 }
 
@@ -287,10 +289,10 @@ impl<'a> Rule<'a> for SubIRhsSubConstantLhs {
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
-        let h20 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.sub(c1), &h20, op);
-        let h19 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &h19)
+        let h20 = r.result.clone();
+        let c = int_constant(rw, c0.sub(c1), h20, op);
+        let h19 = r.result.clone();
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), h19)
     }
 }
 
@@ -305,10 +307,10 @@ impl<'a> Rule<'a> for SubILhsSubConstantRhs {
         let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
         let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs) else { return false };
-        let h18 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.add(c1), &h18, op);
-        let h17 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), &h17)
+        let h18 = r.result.clone();
+        let c = int_constant(rw, c0.add(c1), h18, op);
+        let h17 = r.result.clone();
+        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), h17)
     }
 }
 
@@ -323,10 +325,10 @@ impl<'a> Rule<'a> for SubILhsSubConstantLhs {
         let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
         let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs) else { return false };
-        let h16 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c1.sub(c0), &h16, op);
-        let h15 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags.intersection(r.overflow_flags), &h15)
+        let h16 = r.result.clone();
+        let c = int_constant(rw, c1.sub(c0), h16, op);
+        let h15 = r.result.clone();
+        replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags.intersection(r.overflow_flags), h15)
     }
 }
 
@@ -338,17 +340,18 @@ impl<'a> Rule<'a> for SubISubILhsRhsLhs {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         if inner.lhs != r.rhs {
             return false;
         }
         // 0 的类型取 b 的（vector / tensor 时是 splat）
-        let ty = IntoStatic::into_static(rw.ssa().value(inner.rhs).ty().clone());
-        let shaped = ty.shaped().is_some();
-        if shaped && ty.element_count().is_none() {
+        let ty = rw.ssa().value(inner.rhs).ty().clone();
+        let shaped = Shaped::of(ty, ctx).is_some();
+        if shaped && ctx.element_count(ty).is_none() {
             return false;
         }
-        let Some(z) = Scalar::zero(ty.element_type()) else { return false };
+        let Some(z) = Scalar::zero(ctx, ctx.elem(ty)) else { return false };
         let c = constant(
             rw,
             Const {
@@ -358,8 +361,8 @@ impl<'a> Rule<'a> for SubISubILhsRhsLhs {
             },
             op,
         );
-        let h14 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &h14)
+        let h14 = r.result.clone();
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), h14)
     }
 }
 
@@ -374,11 +377,11 @@ impl<'a> Rule<'a> for MulIMulIConstant {
 
     fn rewrite(&self, r: &arith::MulI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::MulI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, rw.ssa().cfg().interners().legacy_type(r.result)), int_const_of(rw, r.rhs, rw.ssa().cfg().interners().legacy_type(r.result))) else {
+        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
             return false;
         };
-        let h13 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.mul(c1), &h13, op);
+        let h13 = r.result.clone();
+        let c = int_constant(rw, c0.mul(c1), h13, op);
         let n = rw.create(
             &arith::MulI {
                 lhs: inner.lhs,
@@ -389,7 +392,7 @@ impl<'a> Rule<'a> for MulIMulIConstant {
             },
             op,
         );
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -406,11 +409,11 @@ impl<'a> Rule<'a> for AndIAndIConstant {
 
     fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AndI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, rw.ssa().cfg().interners().legacy_type(r.result)), int_const_of(rw, r.rhs, rw.ssa().cfg().interners().legacy_type(r.result))) else {
+        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
             return false;
         };
-        let h12 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.and(c1), &h12, op);
+        let h12 = r.result.clone();
+        let c = int_constant(rw, c0.and(c1), h12, op);
         let n = rw.create(
             &arith::AndI {
                 lhs: inner.lhs,
@@ -420,7 +423,7 @@ impl<'a> Rule<'a> for AndIAndIConstant {
             },
             op,
         );
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -435,11 +438,11 @@ impl<'a> Rule<'a> for OrIOrIConstant {
 
     fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::OrI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, rw.ssa().cfg().interners().legacy_type(r.result)), int_const_of(rw, r.rhs, rw.ssa().cfg().interners().legacy_type(r.result))) else {
+        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
             return false;
         };
-        let h11 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.or(c1), &h11, op);
+        let h11 = r.result.clone();
+        let c = int_constant(rw, c0.or(c1), h11, op);
         let n = rw.create(
             &arith::OrI {
                 lhs: inner.lhs,
@@ -449,7 +452,7 @@ impl<'a> Rule<'a> for OrIOrIConstant {
             },
             op,
         );
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -464,11 +467,11 @@ impl<'a> Rule<'a> for XOrIXOrIConstant {
 
     fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::XOrI>() else { return false };
-        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, rw.ssa().cfg().interners().legacy_type(r.result)), int_const_of(rw, r.rhs, rw.ssa().cfg().interners().legacy_type(r.result))) else {
+        let (Some(c0), Some(c1)) = (int_const_of(rw, inner.rhs, r.result), int_const_of(rw, r.rhs, r.result)) else {
             return false;
         };
-        let h10 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        let c = int_constant(rw, c0.xor(c1), &h10, op);
+        let h10 = r.result.clone();
+        let c = int_constant(rw, c0.xor(c1), h10, op);
         let n = rw.create(
             &arith::XOrI {
                 lhs: inner.lhs,
@@ -478,7 +481,7 @@ impl<'a> Rule<'a> for XOrIXOrIConstant {
             },
             op,
         );
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -511,7 +514,7 @@ impl<'a> Rule<'a> for XOrINotCmpI {
     fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(cmp) = rw.ssa().value(r.lhs).defining::<arith::CmpI>() else { return false };
         let i1 = Ty::I1;
-        if !int_const_of(rw, r.rhs, &i1).is_some_and(ApInt::is_one) {
+        if !int_const_of(rw, r.rhs, i1).is_some_and(ApInt::is_one) {
             return false;
         }
         let n = rw.create(
@@ -524,7 +527,7 @@ impl<'a> Rule<'a> for XOrINotCmpI {
             },
             op,
         );
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -534,7 +537,8 @@ impl<'a> Rule<'a> for XOrINotCmpI {
 
 /// 标量或元素的位宽（`getScalarOrElementWidth`）
 fn elem_width(rw: &Rewriter<'_, '_>, v: ValueId) -> u32 {
-    rw.ssa().value(v).ty().bit_width().unwrap_or(0)
+    let ctx = rw.ctx();
+    ctx.bit_width(rw.ssa().value(v).ty()).unwrap_or(0)
 }
 
 /// 两个值类型相同（DRR 的 `TypesMatch`）
@@ -544,7 +548,8 @@ fn same_type(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 
 /// `v` 是常量时的值（标量或 splat 取那个元素）
 fn splat_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
-    let k = Const::try_from(&rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?).ok()?;
+    let ctx = rw.ctx();
+    let k = Const::of(ctx, rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?)?;
     let first = *k.values.first()?;
     k.values.iter().all(|x| *x == first).then_some(first)
 }
@@ -565,13 +570,13 @@ impl<'a> Rule<'a> for AddUIExtendedToAddI {
     type Root = arith::AddUIExtended;
 
     fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::AddI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: OverflowFlags::NONE,
+                overflow_flags: IntegerOverflowFlags::none,
                 result: r.sum.clone(),
                 ..Default::default()
             }, op);
@@ -587,13 +592,13 @@ impl<'a> Rule<'a> for SubUIExtendedToSubI {
     type Root = arith::SubUIExtended;
 
     fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::SubI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: OverflowFlags::NONE,
+                overflow_flags: IntegerOverflowFlags::none,
                 result: r.diff.clone(),
                 ..Default::default()
             }, op);
@@ -609,13 +614,13 @@ impl<'a> Rule<'a> for MulSIExtendedToMulI {
     type Root = arith::MulSIExtended;
 
     fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::MulI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: OverflowFlags::NONE,
+                overflow_flags: IntegerOverflowFlags::none,
                 result: r.low.clone(),
                 ..Default::default()
             }, op);
@@ -631,15 +636,16 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
     type Root = arith::MulSIExtended;
 
     fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         // 值为 1 且严格为正（i1 的 1 是 -1，不算）
         let Some(one) = splat_of(rw, r.rhs).and_then(Scalar::int) else { return false };
         if !(one.is_one() && one.width > 1) {
             return false;
         }
         let ty = rw.ty_of(r.lhs);
-        let shaped = ty.shaped().is_some();
-        let Some(z) = Scalar::zero(ty.element_type()) else { return false };
-        if shaped && ty.element_count().is_none() {
+        let shaped = Shaped::of(ty, ctx).is_some();
+        let Some(z) = Scalar::zero(ctx, ctx.elem(ty)) else { return false };
+        if shaped && ctx.element_count(ty).is_none() {
             return false;
         }
         let zero = constant(
@@ -651,12 +657,12 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
             },
             op,
         );
-        let i1 = ty.with_element(Ty::I1);
+        let i1 = Shaped::with_elem(ty, Ty::I1, ctx);
         let cmp = rw.create_value(&arith::CmpI {
                 predicate: CmpIPredicate::slt,
                 lhs: r.lhs,
                 rhs: zero,
-                result: rw.ssa().cfg().interners().legacy_ty(&i1),
+                result: i1,
                 ..Default::default()
             }, op);
         let high = rw.create_value(&arith::ExtSI {
@@ -676,13 +682,13 @@ impl<'a> Rule<'a> for MulUIExtendedToMulI {
     type Root = arith::MulUIExtended;
 
     fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).results()[1]).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::MulI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: OverflowFlags::NONE,
+                overflow_flags: IntegerOverflowFlags::none,
                 result: r.low.clone(),
                 ..Default::default()
             }, op);
@@ -718,19 +724,19 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: Val
         Bitwise::And => rw.create_value(&arith::AndI {
                 lhs: x,
                 rhs: y,
-                result: rw.ssa().cfg().interners().legacy_ty(&result),
+                result: result,
                 ..Default::default()
             }, root),
         Bitwise::Or => rw.create_value(&arith::OrI {
                 lhs: x,
                 rhs: y,
-                result: rw.ssa().cfg().interners().legacy_ty(&result),
+                result: result,
                 ..Default::default()
             }, root),
         Bitwise::Xor => rw.create_value(&arith::XOrI {
                 lhs: x,
                 rhs: y,
-                result: rw.ssa().cfg().interners().legacy_ty(&result),
+                result: result,
                 ..Default::default()
             }, root),
     }
@@ -743,7 +749,7 @@ fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
     rw.replace_with(root, &arith::ExtUI {
             input: v,
             non_neg: nneg(n1, n2),
-            out: rw.ssa().cfg().interners().legacy_ty(&out),
+            out: out,
             ..Default::default()
         },)
 }
@@ -754,7 +760,7 @@ fn of_extsi(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
     let v = bitwise(rw, root, k, x, y);
     rw.replace_with(root, &arith::ExtSI {
             input: v,
-            out: rw.ssa().cfg().interners().legacy_ty(&out),
+            out: out,
             ..Default::default()
         },)
 }
@@ -767,8 +773,8 @@ impl<'a> Rule<'a> for AndOfExtUI {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h9 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        of_extui(rw, op, Bitwise::And, r.lhs, r.rhs, &h9, |a, b| a || b)
+        let h9 = r.result.clone();
+        of_extui(rw, op, Bitwise::And, r.lhs, r.rhs, h9, |a, b| a || b)
     }
 }
 
@@ -780,8 +786,8 @@ impl<'a> Rule<'a> for AndOfExtSI {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h8 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        of_extsi(rw, op, Bitwise::And, r.lhs, r.rhs, &h8)
+        let h8 = r.result.clone();
+        of_extsi(rw, op, Bitwise::And, r.lhs, r.rhs, h8)
     }
 }
 
@@ -793,8 +799,8 @@ impl<'a> Rule<'a> for OrOfExtUI {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h7 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        of_extui(rw, op, Bitwise::Or, r.lhs, r.rhs, &h7, |a, b| a && b)
+        let h7 = r.result.clone();
+        of_extui(rw, op, Bitwise::Or, r.lhs, r.rhs, h7, |a, b| a && b)
     }
 }
 
@@ -806,8 +812,8 @@ impl<'a> Rule<'a> for OrOfExtSI {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h6 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        of_extsi(rw, op, Bitwise::Or, r.lhs, r.rhs, &h6)
+        let h6 = r.result.clone();
+        of_extsi(rw, op, Bitwise::Or, r.lhs, r.rhs, h6)
     }
 }
 
@@ -819,8 +825,8 @@ impl<'a> Rule<'a> for XOrIOfExtUI {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h5 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        of_extui(rw, op, Bitwise::Xor, r.lhs, r.rhs, &h5, |a, b| a && b)
+        let h5 = r.result.clone();
+        of_extui(rw, op, Bitwise::Xor, r.lhs, r.rhs, h5, |a, b| a && b)
     }
 }
 
@@ -832,8 +838,8 @@ impl<'a> Rule<'a> for XOrIOfExtSI {
     const BENEFIT: u16 = 3;
 
     fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        of_extsi(rw, op, Bitwise::Xor, r.lhs, r.rhs, &h4)
+        let h4 = r.result.clone();
+        of_extsi(rw, op, Bitwise::Xor, r.lhs, r.rhs, h4)
     }
 }
 
@@ -866,7 +872,7 @@ impl<'a> Rule<'a> for TruncIExtSIToExtSI {
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtSI>() else { return false };
-        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).result(0)), elem_width(rw, e.input));
+        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).results()[0]), elem_width(rw, e.input));
         if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
             return false;
         }
@@ -887,7 +893,7 @@ impl<'a> Rule<'a> for TruncIExtUIToExtUI {
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).result(0)), elem_width(rw, e.input));
+        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).results()[0]), elem_width(rw, e.input));
         if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
             return false;
         }
@@ -908,22 +914,23 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(sh) = rw.ssa().value(r.input).defining::<arith::ShRSI>() else { return false };
         let Some(c) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), sh.rhs) else { return false };
         let Some(amount) = splat_of(rw, sh.rhs).and_then(Scalar::int) else { return false };
-        let diff = elem_width(rw, sh.lhs).wrapping_sub(elem_width(rw, rw.ssa().op(op).result(0)));
+        let diff = elem_width(rw, sh.lhs).wrapping_sub(elem_width(rw, rw.ssa().op(op).results()[0]));
         if amount.unsigned() != u128::from(diff) {
             return false;
         }
         // 移位量照原样再建一个常量
-        let Ok(k) = Const::try_from(&c) else { return false };
+        let Some(k) = Const::of(ctx, c) else { return false };
         let c = constant(rw, k, op);
         let result = rw.ty_of(sh.lhs);
         let shr = rw.create_value(&arith::ShRUI {
                 lhs: sh.lhs,
                 rhs: c,
                 is_exact: sh.is_exact,
-                result: rw.ssa().cfg().interners().legacy_ty(&result),
+                result: result,
                 ..Default::default()
             }, op);
         rw.replace_with(op, &arith::TruncI {
@@ -1202,7 +1209,7 @@ fn replace_with_select(rw: &mut Rewriter<'_, '_>, root: OpId, condition: ValueId
             condition,
             true_value: t,
             false_value: f,
-            result: rw.ssa().cfg().interners().legacy_ty(&result),
+            result: result,
             ..Default::default()
         },)
 }
@@ -1219,8 +1226,8 @@ impl<'a> Rule<'a> for RedundantSelectFalse {
         if inner.condition != r.condition {
             return false;
         }
-        let h3 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_select(rw, op, r.condition, r.true_value, inner.false_value, &h3)
+        let h3 = r.result.clone();
+        replace_with_select(rw, op, r.condition, r.true_value, inner.false_value, h3)
     }
 }
 
@@ -1236,8 +1243,8 @@ impl<'a> Rule<'a> for RedundantSelectTrue {
         if inner.condition != r.condition {
             return false;
         }
-        let h2 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_select(rw, op, r.condition, inner.true_value, r.false_value, &h2)
+        let h2 = r.result.clone();
+        replace_with_select(rw, op, r.condition, inner.true_value, r.false_value, h2)
     }
 }
 
@@ -1254,8 +1261,8 @@ impl<'a> Rule<'a> for SelectNotCond {
         if rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), x.rhs).is_none() || !is_all_ones(rw, x.rhs) {
             return false;
         }
-        let h1 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-        replace_with_select(rw, op, x.lhs, r.false_value, r.true_value, &h1)
+        let h1 = r.result.clone();
+        replace_with_select(rw, op, x.lhs, r.false_value, r.true_value, h1)
     }
 }
 
@@ -1267,18 +1274,18 @@ impl<'a> Rule<'a> for SelectI1ToNot {
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let i1 = Ty::I1;
-        let (Some(t), Some(f)) = (int_const_of(rw, r.true_value, &i1), int_const_of(rw, r.false_value, &i1)) else {
+        let (Some(t), Some(f)) = (int_const_of(rw, r.true_value, i1), int_const_of(rw, r.false_value, i1)) else {
             return false;
         };
         if !(t.is_zero() && f.is_one()) {
             return false;
         }
-        let one = int_constant(rw, ApInt::new(1, 1), &i1, op);
+        let one = int_constant(rw, ApInt::new(1, 1), i1, op);
         let result = rw.ty_of(r.condition);
         rw.replace_with(op, &arith::XOrI {
                 lhs: r.condition,
                 rhs: one,
-                result: rw.ssa().cfg().interners().legacy_ty(&result),
+                result: result,
                 ..Default::default()
             },)
     }
@@ -1348,7 +1355,8 @@ impl<'a> Rule<'a> for SelectToExtUI {
     type Root = arith::Select;
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !matches!(*rw.ssa().cfg().interners().legacy_type(r.result), TypeData::Integer { width, .. } if width != 1) {
+        let ctx = rw.ctx();
+        if !matches!(ctx.ty_data(r.result), TypeData::Integer { width, .. } if width != 1) {
             return false;
         }
         let int = |rw: &Rewriter<'_, '_>, v| splat_of(rw, v).and_then(Scalar::int);
@@ -1362,11 +1370,11 @@ impl<'a> Rule<'a> for SelectToExtUI {
                 },);
         }
         if t.is_some_and(ApInt::is_zero) && f.is_some_and(ApInt::is_one) {
-            let one = int_constant(rw, ApInt::new(1, 1), &cond_ty, op);
+            let one = int_constant(rw, ApInt::new(1, 1), cond_ty, op);
             let not = rw.create_value(&arith::XOrI {
                     lhs: r.condition,
                     rhs: one,
-                    result: rw.ssa().cfg().interners().legacy_ty(&cond_ty),
+                    result: cond_ty,
                     ..Default::default()
                 }, op);
             return rw.replace_with(op, &arith::ExtUI {
@@ -1471,8 +1479,9 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
     type Root = arith::CmpF;
 
     fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         use CmpIPredicate::*;
-        let Some(k) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), r.rhs).and_then(|a| Const::try_from(&a).ok()) else { return false };
+        let Some(k) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), r.rhs).and_then(|a| Const::of(ctx, a)) else { return false };
         if k.elements {
             return false;
         }
@@ -1489,10 +1498,10 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
             return false;
         };
         let int_ty = rw.ty_of(x);
-        let TypeData::Integer { width: w, .. } = *int_ty else { return false };
-        let value_bits = if unsigned { w } else { w - 1 } as i32;
+        let TypeData::Integer { width: w, .. } = ctx.ty_data(int_ty) else { return false };
+        let value_bits = if unsigned { w } else { &(w - 1) } as i32;
         // 整数比尾数宽：转换会丢精度，丢的精度可能影响比较时不做
-        if w > mant {
+        if w > &mant {
             match ilogb(rhs) {
                 Logb::Inf if max_exp < value_bits => return false,
                 Logb::Exp(e) if mant as i32 <= e && e <= value_bits => return false,
@@ -1518,9 +1527,9 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
         let less = |a: mlirformat::ApFloat, b: mlirformat::ApFloat| a.compare(b) == Some(core::cmp::Ordering::Less);
         // 常量超出整数的范围：结果是定的
         let (max, min) = if unsigned {
-            (ApInt::all_ones(w), ApInt::zero(w))
+            (ApInt::all_ones(*w), ApInt::zero(*w))
         } else {
-            (ApInt::signed_max(w), ApInt::signed_min(w))
+            (ApInt::signed_max(*w), ApInt::signed_min(*w))
         };
         let Some(max_f) = to_float(max) else { return false };
         if less(max_f, rhs) {
@@ -1531,7 +1540,7 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
             return Self::constant_bool(rw, op, matches!(pred, ne | sgt | sge | ugt | uge));
         }
         // 向零取整成整数；转不了（无效）不做
-        let Some(n) = float_to_int(rhs, w, !unsigned) else { return false };
+        let Some(n) = float_to_int(rhs, *w, !unsigned) else { return false };
         // 常量带小数：调整谓词（n 是向零取整的结果）。0 不算（-0.0 不是小数）
         if !rhs.is_zero() && to_float(n).is_none_or(|f| f.compare(rhs) != Some(core::cmp::Ordering::Equal)) {
             let neg = rhs.is_negative();

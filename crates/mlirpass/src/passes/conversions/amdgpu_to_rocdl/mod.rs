@@ -18,14 +18,16 @@ mod mfma;
 mod sync;
 mod wmma;
 
+use crate::consts::CtxBuild;
+use mlirformat::Shaped;
 use functable::MultiThreadExecutor;
 use crate::consts::IrBuild;
-use mlircontext::At;
+use mlircontext::{At, Context};
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId};
 use mlirformat::dialects::llvm;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Chipset, Pass, PassCx, PassError, Rewriter, RuleTable};
@@ -65,25 +67,25 @@ impl Pass for AmdgpuToRocdl {
     }
 }
 
-const I32: Ty = int(32);
+const I32: Ty = Ty::I32;
 
-const fn int(width: u32) -> Ty {
-    TypeData::Integer { signedness: Signedness::Signless, width }
+const fn int(ctx: &Context, width: u32) -> Ty {
+    ctx.ty(TypeData::Integer { signedness: Signedness::Signless, width })
 }
 
 /// 布尔属性（缺省 `false`）
-fn attr_bool(a: &Option<Attr>) -> bool {
-    matches!(a, Some(AttrData::Bool(true)))
+fn attr_bool(ctx: &Context, a: &Option<Attr>) -> bool {
+    matches!(a.map(|x| ctx.attr_data(x)), Some(AttrData::Bool(true)))
 }
 
 /// 一位整数属性
-fn i1(b: bool) -> Attr {
-    AttrData::Bool(b)
+fn i1(ctx: &Context, b: bool) -> Attr {
+    ctx.attr(AttrData::Bool(b))
 }
 
 /// 32 位整数属性
-fn i32_attr(v: i64) -> Attr {
-    Attribute::integer(i128::from(v), I32)
+fn i32_attr(ctx: &Context, v: i64) -> Attr {
+    ctx.integer(i128::from(v), I32)
 }
 
 /// 在 `op` 前建单结果 op，返回结果
@@ -95,92 +97,94 @@ where
 }
 
 fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Ty) -> ValueId {
-    let h_res = rw.ssa().cfg().interners().legacy_ty(&to);
+    let h_res = to;
     make(rw, op, &llvm::BitcastOp { arg: v, res: h_res, ..Default::default() })
 }
 
 /// 标量 / 向量的位宽
-fn bits(t: Ty) -> Option<u32> {
-    if t.shaped().is_some() {
-        return Some(t.element_type().bit_width()? * u32::try_from(t.element_count()?).ok()?);
+fn bits(ctx: &Context, t: Ty) -> Option<u32> {
+    if Shaped::of(t, ctx).is_some() {
+        return Some(ctx.bit_width(ctx.elem(t))? * u32::try_from(ctx.element_count(t)?).ok()?);
     }
-    t.bit_width()
+    ctx.bit_width(t)
 }
 
 /// 值拆成若干个 `dst` 类型的值（MLIR `LLVM::decomposeValue`；只支持整数、浮点、向量）
 fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: Ty) -> Option<Vec<ValueId>> {
+    let ctx = rw.ctx();
     let st = rw.ty_of(src);
-    if *st == *dst {
+    if st == dst {
         return Some(alloc::vec![src]);
     }
-    let (sb, db) = (bits(&st)?, bits(dst)?);
+    let (sb, db) = (bits(ctx, st)?, bits(ctx, dst)?);
     if sb == db {
         return Some(alloc::vec![bitcast(rw, op, src, dst.clone())]);
     }
     let mut src = src;
     if db > sb {
-        if *st != int(sb) {
-            src = bitcast(rw, op, src, int(sb));
+        if st != int(ctx, sb) {
+            src = bitcast(rw, op, src, int(ctx, sb));
         }
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(db));
+        let h_res = int(ctx, db);
         return Some(alloc::vec![make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() })]);
     }
     let n = sb.div_ceil(db);
     if n * db != sb {
-        if *st != int(sb) {
-            src = bitcast(rw, op, src, int(sb));
+        if st != int(ctx, sb) {
+            src = bitcast(rw, op, src, int(ctx, sb));
         }
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(n * db));
+        let h_res = int(ctx, n * db);
         src = make(rw, op, &llvm::ZExtOp { arg: src, res: h_res, ..Default::default() });
     }
-    let vt = Type::vector(&[i64::from(n)], &[], dst.clone());
+    let vt = ctx.vector(&[i64::from(n)], dst.clone());
     let v = bitcast(rw, op, src, vt);
     Some((0..n).map(|i| {
-        let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&dst);
+        let idx = rw.llvm_const_bits(ctx, 32, (i64::from(i)) as u64, At::Before(op));
+        let h_res = dst;
         make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: h_res, ..Default::default() })
     }).collect())
 }
 
 /// 若干值合成一个 `dst` 类型的值（MLIR `LLVM::composeValue`，[`decompose`] 的反操作）
 fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: Ty) -> ValueId {
+    let ctx = rw.ctx();
     let front = src[0];
     let ft = rw.ty_of(front);
-    if *ft == *dst {
+    if ft == dst {
         return front;
     }
-    let db = bits(dst).unwrap_or(32);
-    let fb = bits(&ft).unwrap_or(32);
+    let db = bits(ctx, dst).unwrap_or(32);
+    let fb = bits(ctx, ft).unwrap_or(32);
     if fb >= db {
         let mut res = front;
         if db < fb {
-            if *ft != int(fb) {
-                res = bitcast(rw, op, res, int(fb));
+            if ft != int(ctx, fb) {
+                res = bitcast(rw, op, res, int(ctx, fb));
             }
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&int(db));
+            let h_res = int(ctx, db);
             res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
         }
-        if *rw.ty_of(res) != *dst {
+        if rw.ty_of(res) != dst {
             res = bitcast(rw, op, res, dst.clone());
         }
         return res;
     }
     let n = db.div_ceil(fb);
-    let vt = Type::vector(&[i64::from(n)], &[], ft.clone());
-    let mut res = make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&vt), ..Default::default() });
+    let vt = ctx.vector(&[i64::from(n)], ft.clone());
+    let mut res = make(rw, op, &llvm::PoisonOp { res: vt, ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
-        let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&vt);
+        let idx = rw.llvm_const_bits(ctx, 32, (i as i64) as u64, At::Before(op));
+        let h_res = vt;
         res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: h_res, ..Default::default() });
     }
     if n * fb != db {
-        res = bitcast(rw, op, res, int(n * fb));
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(db));
+        res = bitcast(rw, op, res, int(ctx, n * fb));
+        let h_res = int(ctx, db);
         res = make(rw, op, &llvm::TruncOp { arg: res, res: h_res, ..Default::default() });
-        if *dst != int(db) {
+        if dst != int(ctx, db) {
             res = bitcast(rw, op, res, dst.clone());
         }
-    } else if *rw.ty_of(res) != *dst {
+    } else if rw.ty_of(res) != dst {
         res = bitcast(rw, op, res, dst.clone());
     }
     res

@@ -7,12 +7,13 @@
 //!   `ueq` / `one` 另调 `__unord*`）。`frem`、`sqrt`、`maxnum` / `minnum`、`fma` 调 libm 的同名函数；`fmuladd` 不融合（乘、加各调一次）。
 //! - 取负、`fabs`、`copysign` 是对符号位的整数运算；同宽的位转换就是原值；浮点常量换成它的位。
 
+use crate::consts::CtxBuild;
 use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use crate::passes::conversions::{Cast, Split};
@@ -54,7 +55,7 @@ pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
     }
     for v in values {
         if let Some(t) = soft_type(ssa.value(v).ty(), fpu) {
-            let h_ty = ssa.cfg().interners().legacy_ty(&t);
+            let h_ty = t;
             ssa.value_mut(v).set_ty(h_ty);
         }
     }
@@ -62,7 +63,8 @@ pub(super) fn retype(ssa: &mut StaticSingleAssignment<'_>, f: OpId, fpu: Fpu) {
 
 /// 软件做的浮点值（已换成整数）的位宽：32 / 64；不是为 `None`
 fn soft_width(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<u32> {
-    match rw.ssa().value(v).ty() {
+    let ctx = rw.ctx();
+    match ctx.ty_data(rw.ssa().value(v).ty()) {
         TypeData::Integer { width: w @ (32 | 64), .. } => Some(*w),
         _ => None,
     }
@@ -80,7 +82,8 @@ fn libm(name: &str, w: u32) -> String {
 
 /// 调 `name`（实参 `args`），结果的类型为 `res`，替换 `op`
 fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, name: String, args: &[ValueId], res: Ty) -> bool {
-    let Some(rets) = Class::parts::<X>(res) else { return false };
+    let ctx = rw.ctx();
+    let Some(rets) = Class::parts::<X>(ctx, res) else { return false };
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -109,8 +112,8 @@ impl<'a, X: RvXlen> Rule<'a> for FAdd<X> {
     type Root = llvm::FAddOp;
 
     fn rewrite(&self, r: &llvm::FAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        binary(rw, op, self.cc, Some("add"), r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        binary(rw, op, self.cc, Some("add"), r.lhs, r.rhs, res)
     }
 }
 
@@ -123,8 +126,8 @@ impl<'a, X: RvXlen> Rule<'a> for FSub<X> {
     type Root = llvm::FSubOp;
 
     fn rewrite(&self, r: &llvm::FSubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        binary(rw, op, self.cc, Some("sub"), r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        binary(rw, op, self.cc, Some("sub"), r.lhs, r.rhs, res)
     }
 }
 
@@ -137,8 +140,8 @@ impl<'a, X: RvXlen> Rule<'a> for FMul<X> {
     type Root = llvm::FMulOp;
 
     fn rewrite(&self, r: &llvm::FMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        binary(rw, op, self.cc, Some("mul"), r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        binary(rw, op, self.cc, Some("mul"), r.lhs, r.rhs, res)
     }
 }
 
@@ -151,8 +154,8 @@ impl<'a, X: RvXlen> Rule<'a> for FDiv<X> {
     type Root = llvm::FDivOp;
 
     fn rewrite(&self, r: &llvm::FDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        binary(rw, op, self.cc, Some("div"), r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        binary(rw, op, self.cc, Some("div"), r.lhs, r.rhs, res)
     }
 }
 
@@ -165,24 +168,25 @@ impl<'a, X: RvXlen> Rule<'a> for FRem<X> {
     type Root = llvm::FRemOp;
 
     fn rewrite(&self, r: &llvm::FRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        binary(rw, op, self.cc, None, r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        binary(rw, op, self.cc, None, r.lhs, r.rhs, res)
     }
 }
 
 /// 符号位的整数运算：`keep` 为保留的位（其余清零）、`flip` 为异或的位，都只作用在（RV32 `f64` 的高半）最高位所在的那个字上
 fn sign_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, f: &dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId, i64) -> ValueId) -> bool {
+    let ctx = rw.ctx();
     let Some(w) = soft_width(rw, x) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     // 符号位的掩码（RV64 的 `i32` 按约定符号扩展：掩码也符号扩展）
     let sign = if w.min(X::BITS) == 32 { i64::from(i32::MIN) } else { i64::MIN };
-    if wide::<X>(e.rw.ssa().value(x).ty()).is_some() {
-        let Some((lo, hi)) = e.pair(x) else { return false };
+    if wide::<X>(ctx, e.rw.ssa().value(x).ty()).is_some() {
+        let Some((lo, hi)) = e.pair(ctx, x) else { return false };
         let hi = f(&mut e, hi, sign);
         e.replace_pair(op, lo, hi);
         return true;
     }
-    let Some(a) = e.get(x) else { return false };
+    let Some(a) = e.get(ctx, x) else { return false };
     let v = f(&mut e, a, sign);
     Cast::replace(e.rw, op, &[v]);
     true
@@ -197,8 +201,9 @@ impl<'a, X: RvXlen> Rule<'a> for FNeg<X> {
     type Root = llvm::FNegOp;
 
     fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         sign_op::<X>(rw, op, r.operand, &|e, a, sign| {
-            let k = e.li(sign);
+            let k = e.li(ctx, sign);
             e.xor(a, k)
         })
     }
@@ -213,8 +218,9 @@ impl<'a, X: RvXlen> Rule<'a> for FAbs<X> {
     type Root = llvm::FAbsOp;
 
     fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         sign_op::<X>(rw, op, r.in_, &|e, a, sign| {
-            let k = e.li(!sign);
+            let k = e.li(ctx, !sign);
             e.and(a, k)
         })
     }
@@ -229,15 +235,16 @@ impl<'a, X: RvXlen> Rule<'a> for CopySign<X> {
     type Root = llvm::CopySignOp;
 
     fn rewrite(&self, r: &llvm::CopySignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let b = r.b;
         let mut e = Emit::<X>::new(rw, op);
         // `b` 里有符号位的那个字
-        let sb = if wide::<X>(e.rw.ssa().value(b).ty()).is_some() { e.pair(b).map(|p| p.1) } else { e.get(b) };
+        let sb = if wide::<X>(ctx, e.rw.ssa().value(b).ty()).is_some() { e.pair(ctx, b).map(|p| p.1) } else { e.get(ctx, b) };
         let Some(sb) = sb else { return false };
         sign_op::<X>(e.rw, op, r.a, &|e, a, sign| {
-            let k = e.li(sign);
+            let k = e.li(ctx, sign);
             let s = e.and(sb, k);
-            let nk = e.li(!sign);
+            let nk = e.li(ctx, !sign);
             let m = e.and(a, nk);
             e.or(m, s)
         })
@@ -253,6 +260,7 @@ impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
     type Root = llvm::FCmpOp;
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(w) = soft_width(rw, r.lhs) else { return false };
         let k = kind(w);
         let cc = self.cc;
@@ -261,10 +269,10 @@ impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
             let vals = call(rw, op, cc, Ok(alloc::format!("__{f}{k}2")), &[r.lhs, r.rhs], usize::MAX, &[alloc::vec![Class::X(32)]])?;
             let x = vals[0];
             let mut e = Emit::<X>::new(rw, op);
-            let z = e.zero();
+            let z = e.zero(ctx);
             Some(match how {
                 0 => e.seqz(x),
-                1 => e.snez(x),
+                1 => e.snez(ctx, x),
                 2 => e.slt(x, z),
                 3 => {
                     let t = e.slt(z, x);
@@ -280,7 +288,7 @@ impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
         let v = match r.predicate {
             FCmpPredicate::False | FCmpPredicate::True => {
                 let mut e = Emit::<X>::new(rw, op);
-                Some(if r.predicate == FCmpPredicate::True { e.li(1) } else { e.zero() })
+                Some(if r.predicate == FCmpPredicate::True { e.li(ctx, 1) } else { e.zero(ctx) })
             }
             FCmpPredicate::Oeq => one(rw, "eq", 0),
             FCmpPredicate::Une => one(rw, "ne", 1),
@@ -317,11 +325,12 @@ impl<'a, X: RvXlen> Rule<'a> for FPExt<X> {
     type Root = llvm::FPExtOp;
 
     fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !matches!(rw.ssa().cfg().interners().legacy_type(r.res), TypeData::Integer { width: 64, .. }) {
+        let ctx = rw.ctx();
+        if !matches!(ctx.ty_data(r.res), TypeData::Integer { width: 64, .. }) {
             return false;
         }
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        libcall(rw, op, self.cc, String::from("__extendsfdf2"), &[r.arg], &res)
+        let res = r.res.clone();
+        libcall(rw, op, self.cc, String::from("__extendsfdf2"), &[r.arg], res)
     }
 }
 
@@ -337,14 +346,15 @@ impl<'a, X: RvXlen> Rule<'a> for FPTrunc<X> {
         if soft_width(rw, r.arg) != Some(64) {
             return false;
         }
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        libcall(rw, op, self.cc, String::from("__truncdfsf2"), &[r.arg], &res)
+        let res = r.res.clone();
+        libcall(rw, op, self.cc, String::from("__truncdfsf2"), &[r.arg], res)
     }
 }
 
 /// 浮点转整数：`__fix{,uns}<sf|df><si|di>`；比 32 位窄的结果按约定扩展
 fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let (Some(fw), Some(iw)) = (soft_width(rw, arg), res.scalar_int_width()) else { return false };
+    let ctx = rw.ctx();
+    let (Some(fw), Some(iw)) = (soft_width(rw, arg), ctx.scalar_int_width(res)) else { return false };
     let name = alloc::format!("__fix{}{}{}", if signed { "" } else { "uns" }, kind(fw), if iw > 32 { "di" } else { "si" });
     if iw >= 32 {
         return libcall(rw, op, cc, name, &[arg], res);
@@ -358,7 +368,8 @@ fn to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, sig
 
 /// 整数转浮点：`__float{,un}<si|di><sf|df>`；比 32 位窄的实参先按有无符号扩展到 32 位
 fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, signed: bool, arg: ValueId, res: Ty) -> bool {
-    let (Some(fw), Some(iw)) = (res.scalar_int_width(), rw.ssa().value(arg).ty().scalar_int_width()) else { return false };
+    let ctx = rw.ctx();
+    let (Some(fw), Some(iw)) = (ctx.scalar_int_width(res), ctx.scalar_int_width(rw.ssa().value(arg).ty())) else { return false };
     if !matches!(fw, 32 | 64) {
         return false;
     }
@@ -367,9 +378,9 @@ fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, s
         return libcall(rw, op, cc, name, &[arg], res);
     }
     let mut e = Emit::<X>::new(rw, op);
-    let Some(a) = e.get(arg) else { return false };
+    let Some(a) = e.get(ctx, arg) else { return false };
     let x = e.zext(a, iw);
-    let Some(rets) = Class::parts::<X>(res) else { return false };
+    let Some(rets) = Class::parts::<X>(ctx, res) else { return false };
     let Some(vals) = call(rw, op, cc, Ok(name), &[x], usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -388,8 +399,8 @@ impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        to_int(rw, op, self.cc, true, r.arg, &res)
+        let res = r.res.clone();
+        to_int(rw, op, self.cc, true, r.arg, res)
     }
 }
 
@@ -402,8 +413,8 @@ impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
     type Root = llvm::FPToUIOp;
 
     fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        to_int(rw, op, self.cc, false, r.arg, &res)
+        let res = r.res.clone();
+        to_int(rw, op, self.cc, false, r.arg, res)
     }
 }
 
@@ -416,8 +427,8 @@ impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
     type Root = llvm::SIToFPOp;
 
     fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        from_int(rw, op, self.cc, true, r.arg, &res)
+        let res = r.res.clone();
+        from_int(rw, op, self.cc, true, r.arg, res)
     }
 }
 
@@ -430,8 +441,8 @@ impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
     type Root = llvm::UIToFPOp;
 
     fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        from_int(rw, op, self.cc, false, r.arg, &res)
+        let res = r.res.clone();
+        from_int(rw, op, self.cc, false, r.arg, res)
     }
 }
 
@@ -442,7 +453,8 @@ impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if *rw.ssa().value(r.arg).ty() != *rw.ssa().cfg().interners().legacy_type(r.res) || !matches!(rw.ssa().cfg().interners().legacy_type(r.res), TypeData::Integer { .. }) {
+        let ctx = rw.ctx();
+        if rw.ssa().value(r.arg).ty() != r.res || !matches!(ctx.ty_data(r.res), TypeData::Integer { .. }) {
             return false;
         }
         rw.replace(op, &[r.arg]);
@@ -459,22 +471,23 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !matches!(r.value, AttrData::Float { .. }) {
+        let ctx = rw.ctx();
+        if !matches!(ctx.attr_data(r.value), AttrData::Float { .. }) {
             return false;
         }
-        let w = match rw.ssa().cfg().interners().legacy_type(r.res) {
-            TypeData::Integer { width: w @ (32 | 64), .. } => *w,
+        let w = match ctx.ty_data(r.res) {
+            TypeData::Integer { width: w @ (32 | 64), .. } => w,
             _ => return false,
         };
-        let Some(bits) = super::float::const_bits(&r.value, if w == 64 { crate::behaviors::FpWidth::F64 } else { crate::behaviors::FpWidth::F32 }) else { return false };
+        let Some(bits) = super::float::const_bits(r.value, if w == 64 { crate::behaviors::FpWidth::F64 } else { crate::behaviors::FpWidth::F32 }) else { return false };
         let mut e = Emit::<X>::new(rw, op);
-        if w > X::BITS {
-            let lo = e.li(i64::from(bits as i32));
-            let hi = e.li(bits >> 32);
+        if w > &X::BITS {
+            let lo = e.li(ctx, i64::from(bits as i32));
+            let hi = e.li(ctx, bits >> 32);
             e.replace_pair(op, lo, hi);
             return true;
         }
-        let v = e.li(bits);
+        let v = e.li(ctx, bits);
         Cast::replace(e.rw, op, &[v]);
         true
     }
@@ -495,8 +508,8 @@ impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
     type Root = llvm::SqrtOp;
 
     fn rewrite(&self, r: &llvm::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        unary_libm(rw, op, self.cc, "sqrt", r.in_, &res)
+        let res = r.res.clone();
+        unary_libm(rw, op, self.cc, "sqrt", r.in_, res)
     }
 }
 
@@ -510,8 +523,8 @@ impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        libcall(rw, op, self.cc, libm("fmax", w), &[r.a, r.b], &res)
+        let res = r.res.clone();
+        libcall(rw, op, self.cc, libm("fmax", w), &[r.a, r.b], res)
     }
 }
 
@@ -525,8 +538,8 @@ impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        libcall(rw, op, self.cc, libm("fmin", w), &[r.a, r.b], &res)
+        let res = r.res.clone();
+        libcall(rw, op, self.cc, libm("fmin", w), &[r.a, r.b], res)
     }
 }
 
@@ -540,8 +553,8 @@ impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
 
     fn rewrite(&self, r: &llvm::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
-        let res = rw.ssa().cfg().interners().legacy_type(r.res).clone();
-        libcall(rw, op, self.cc, libm("fma", w), &[r.a, r.b, r.c], &res)
+        let res = r.res.clone();
+        libcall(rw, op, self.cc, libm("fma", w), &[r.a, r.b, r.c], res)
     }
 }
 
@@ -554,9 +567,10 @@ impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
     type Root = llvm::FMulAddOp;
 
     fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(w) = soft_width(rw, r.a) else { return false };
         let cc = self.cc;
-        let Some(rets) = Class::parts::<X>(rw.ssa().cfg().interners().legacy_type(r.res)) else { return false };
+        let Some(rets) = Class::parts::<X>(ctx, r.res) else { return false };
         let Some(prod) = call(rw, op, cc, Ok(alloc::format!("__mul{}3", kind(w))), &[r.a, r.b], usize::MAX, &[rets.clone()]) else { return false };
         // 积（一个或一对寄存器）作前几个实参
         let mut args = prod;

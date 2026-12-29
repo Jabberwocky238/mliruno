@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId};
 use mlirformat::ApInt;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::infer::CmpPred;
@@ -58,13 +58,14 @@ impl From<ICmpPredicate> for CmpPred {
 /// 整数 / `i1` 常量
 impl<'a> InferIntRange<'a> for llvm::ConstantOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res));
+        let ctx = ssa.ctx();
+        let w = ConstantIntRanges::storage_width(ctx, self.res);
         if w == 0 {
             return vec![None];
         }
-        let r = match &self.value {
+        let r = match ctx.attr_data(self.value) {
             AttrData::Bool(b) => Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(*b)))),
-            AttrData::Int { .. } => self.value.int_at(&Type::int(w)).map(ConstantIntRanges::constant),
+            AttrData::Int { .. } => ApInt::of_attr(ctx, self.value, ctx.int(w)).map(ConstantIntRanges::constant),
             _ => None,
         };
         vec![r.filter(|r| r.width() == w)]
@@ -73,19 +74,22 @@ impl<'a> InferIntRange<'a> for llvm::ConstantOp {
 
 impl<'a> InferIntRange<'a> for llvm::ZExtOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res))))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| r.ext_ui(ConstantIntRanges::storage_width(ctx, self.res)))]
     }
 }
 
 impl<'a> InferIntRange<'a> for llvm::SExtOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res))))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| r.ext_si(ConstantIntRanges::storage_width(ctx, self.res)))]
     }
 }
 
 impl<'a> InferIntRange<'a> for llvm::TruncOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res))))]
+        let ctx = ssa.ctx();
+        vec![args[0].map(|r| r.trunc(ConstantIntRanges::storage_width(ctx, self.res)))]
     }
 }
 
@@ -103,7 +107,8 @@ impl<'a> InferIntRange<'a> for llvm::ICmpOp {
 /// 条件已知时取那一边；否则两边的并（有一边还不知道时取整个范围）
 impl<'a> InferIntRange<'a> for llvm::SelectOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let w = ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res));
+        let ctx = ssa.ctx();
+        let w = ConstantIntRanges::storage_width(ctx, self.res);
         if w == 0 {
             return vec![None];
         }
@@ -119,7 +124,8 @@ impl<'a> InferIntRange<'a> for llvm::SelectOp {
 
 impl<'a> InferIntRange<'a> for llvm::AddOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -129,7 +135,8 @@ impl<'a> InferIntRange<'a> for llvm::AddOp {
 
 impl<'a> InferIntRange<'a> for llvm::SubOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -139,7 +146,8 @@ impl<'a> InferIntRange<'a> for llvm::SubOp {
 
 impl<'a> InferIntRange<'a> for llvm::MulOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -149,7 +157,8 @@ impl<'a> InferIntRange<'a> for llvm::MulOp {
 
 impl<'a> InferIntRange<'a> for llvm::ShlOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -159,7 +168,8 @@ impl<'a> InferIntRange<'a> for llvm::ShlOp {
 
 impl<'a> InferIntRange<'a> for llvm::UDivOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -169,7 +179,8 @@ impl<'a> InferIntRange<'a> for llvm::UDivOp {
 
 impl<'a> InferIntRange<'a> for llvm::SDivOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -179,7 +190,8 @@ impl<'a> InferIntRange<'a> for llvm::SDivOp {
 
 impl<'a> InferIntRange<'a> for llvm::URemOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -189,7 +201,8 @@ impl<'a> InferIntRange<'a> for llvm::URemOp {
 
 impl<'a> InferIntRange<'a> for llvm::SRemOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -199,7 +212,8 @@ impl<'a> InferIntRange<'a> for llvm::SRemOp {
 
 impl<'a> InferIntRange<'a> for llvm::AndOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -209,7 +223,8 @@ impl<'a> InferIntRange<'a> for llvm::AndOp {
 
 impl<'a> InferIntRange<'a> for llvm::OrOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -219,7 +234,8 @@ impl<'a> InferIntRange<'a> for llvm::OrOp {
 
 impl<'a> InferIntRange<'a> for llvm::XOrOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -229,7 +245,8 @@ impl<'a> InferIntRange<'a> for llvm::XOrOp {
 
 impl<'a> InferIntRange<'a> for llvm::LShrOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -239,7 +256,8 @@ impl<'a> InferIntRange<'a> for llvm::LShrOp {
 
 impl<'a> InferIntRange<'a> for llvm::AShrOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -249,7 +267,8 @@ impl<'a> InferIntRange<'a> for llvm::AShrOp {
 
 impl<'a> InferIntRange<'a> for llvm::SMaxOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -259,7 +278,8 @@ impl<'a> InferIntRange<'a> for llvm::SMaxOp {
 
 impl<'a> InferIntRange<'a> for llvm::SMinOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -269,7 +289,8 @@ impl<'a> InferIntRange<'a> for llvm::SMinOp {
 
 impl<'a> InferIntRange<'a> for llvm::UMaxOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };
@@ -279,7 +300,8 @@ impl<'a> InferIntRange<'a> for llvm::UMaxOp {
 
 impl<'a> InferIntRange<'a> for llvm::UMinOp {
     fn infer(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, args: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        if ConstantIntRanges::storage_width(ssa.cfg().interners().legacy_type(self.res)) == 0 {
+        let ctx = ssa.ctx();
+        if ConstantIntRanges::storage_width(ctx, self.res) == 0 {
             return vec![None];
         }
         let Some(a) = all(args) else { return vec![None] };

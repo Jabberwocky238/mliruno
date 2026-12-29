@@ -213,13 +213,15 @@ impl PromoteTable {
 
     /// 见 [`PromotableRegion::setup`]
     pub(crate) fn setup_region(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool) -> Vec<(RegionId, ValueId)> {
-        let name = String::from(&**ssa.op(op).data().name());
+        let ctx = &ssa.ctx().clone();
+        let name = String::from(ctx.sym_str(ssa.op(op).data().name()));
         self.regions.get(&name).map_or_else(Vec::new, |h| h.setup(ssa, op, elem, reaching, has_stores))
     }
 
     /// 见 [`PromotableRegion::finalize`]
     pub(crate) fn finalize_region(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, elem: Ty, reaching: ValueId, has_stores: bool, at_end: &BTreeMap<BlockId, ValueId>) -> ValueId {
-        let name = String::from(&**ssa.op(op).data().name());
+        let ctx = &ssa.ctx().clone();
+        let name = String::from(ctx.sym_str(ssa.op(op).data().name()));
         self.regions.get(&name).map_or(reaching, |h| h.finalize(ssa, op, elem, reaching, has_stores, at_end))
     }
 
@@ -230,7 +232,8 @@ impl PromoteTable {
 
     /// 由分配 op `op` 在 `at` 处建出槽的初值
     pub(crate) fn default_value(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, at: At, elem: Ty) -> Option<ValueId> {
-        let name = String::from(&**ssa.op(op).data().name());
+        let ctx = &ssa.ctx().clone();
+        let name = String::from(ctx.sym_str(ssa.op(op).data().name()));
         self.allocs.get(&name)?.default_value(ssa, op, at, elem)
     }
 
@@ -241,13 +244,15 @@ impl PromoteTable {
 
     /// 读 op `op` 读到的值（槽里当前是 `reaching`），见 [`SlotAccess::loaded`]
     pub(crate) fn loaded(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> ValueId {
-        let name = String::from(&**ssa.op(op).data().name());
+        let ctx = &ssa.ctx().clone();
+        let name = String::from(ctx.sym_str(ssa.op(op).data().name()));
         self.accesses.get(&name).map_or(reaching, |h| h.loaded(ssa, op, reaching))
     }
 
     /// 写 op `op` 写完后槽里的值，见 [`SlotAccess::stored`]
     pub(crate) fn stored(&self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, reaching: ValueId) -> Option<ValueId> {
-        let name = String::from(&**ssa.op(op).data().name());
+        let ctx = &ssa.ctx().clone();
+        let name = String::from(ctx.sym_str(ssa.op(op).data().name()));
         self.accesses.get(&name)?.stored(ssa, op, reaching)
     }
 }

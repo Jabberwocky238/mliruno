@@ -6,14 +6,15 @@
 //! 虚拟的由分配器挑；读改写 op 的结果复用绑定的 operand；调用破坏可分配的调用者保存寄存器（它自己固定定义的除外）。
 //! 跳转传给后继的实参（行为"分支"）不当 operand，走 unoalloc 的块参数。
 
+use mlirformat::Const;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::{BlockId, OpId, RegionId, ValueId, Context};
+use mlircontext::StaticSingleAssignment;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
 
@@ -389,13 +390,14 @@ impl Prog {
 
     /// 各块的相对频率（[`BlockFreq`]）：分支权重取选指令挂在条件跳转上的 [`WEIGHTS`](crate::behaviors::WEIGHTS)
     fn block_freqs(&self, ssa: &StaticSingleAssignment<'_>, roles: &Roles) -> Vec<f32> {
+        let ctx = ssa.ctx();
         let ids: Vec<BlockId> = self.blocks.iter().map(|b| b.id).collect();
         let succs: Vec<Vec<usize>> = self.blocks.iter().map(|b| b.succs.iter().map(|s| s.index()).collect()).collect();
         if ids.is_empty() {
             return Vec::new();
         }
         let weights = |t: OpId, i: usize| -> Option<u64> {
-            let w = ssa.op(t).data().attr(ssa.cfg().interners(), crate::behaviors::WEIGHTS)?.ints()?;
+            let w = Const::ints_of(ctx, ssa.op(t).data().attr(ssa.ctx(), crate::behaviors::WEIGHTS)?)?;
             w.get(i).map(|&x| x.max(0) as u64)
         };
         let bf = BlockFreq::new(ssa, &ids, &succs, |t| roles.is_ret(ssa, t), weights);
@@ -542,7 +544,7 @@ mod tests {
     const RET: &str = "aarch64.ret %arg1 : !aarch64.x<30>";
 
     /// 函数体 `body` 里活过调用的值：`add_imm %arg0, k` 的结果记成 `k`，第 i 块第 j 个参数记成 `-(10 * i + j)`
-    fn across(body: &str) -> Vec<i64> {
+    fn across(ctx: &Context, body: &str) -> Vec<i64> {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));

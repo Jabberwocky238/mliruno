@@ -4,7 +4,7 @@
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{llvm, ub};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -51,7 +51,8 @@ impl<'a> Rule<'a> for Poison {
     type Root = ub::PoisonOp;
 
     fn rewrite(&self, r: &ub::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&self.0.convert(rw.ssa().cfg().interners().legacy_type(r.result))), ..Default::default() })
+        let ctx = rw.ctx();
+        Cast::replace_with(rw, op, &llvm::PoisonOp { res: self.0.convert(ctx, r.result), ..Default::default() })
     }
 }
 

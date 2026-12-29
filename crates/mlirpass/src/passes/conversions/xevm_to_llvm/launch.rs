@@ -34,6 +34,7 @@ fn config(name: &str) -> Option<(&'static str, Option<i64>)> {
 
 /// 换掉了就返回 `true`
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
+    let ctx = &b.ssa.ctx().clone();
     let Some((base, dim)) = config(b.ssa.op(o).name()) else { return false };
     let [res] = b.ssa.op(o).results() else { return false };
     let ret = b.ty(*res);
@@ -41,14 +42,14 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
     let call = match dim {
         Some(d) => {
             let i32t = Ty::I32;
-            let h_res = b.ssa.cfg().interners().legacy_ty(&i32t);
-            let v = b.value(&llvm::ConstantOp { value: Attribute::of_int(d.into(), i32t.clone()), res: h_res, ..Default::default() }, At::Before(o));
-            device_call(b, o, &mangle(base, &[i32t.clone()], &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
+            let h_res = i32t;
+            let v = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(d.into(), Some(i32t.clone()))), res: h_res, ..Default::default() }, At::Before(o));
+            device_call(b, o, &mangle(ctx, base, &[i32t.clone()], &[true]), Some(ret), &[i32t], vec![v], &[], fa, true)
         }
-        None => device_call(b, o, &mangle(base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),
+        None => device_call(b, o, &mangle(ctx, base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),
     };
     let Some(c) = call else { return false };
-    let r = b.ssa.op(c).result(0);
+    let r = b.ssa.op(c).results()[0];
     b.ssa.op_mut(o).replace(&[r]);
     true
 }

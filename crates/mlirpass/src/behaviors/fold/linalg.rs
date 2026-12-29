@@ -4,9 +4,9 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, OpId};
+use mlircontext::{Context, Op, OpId, Attr};
 use mlirformat::dialects;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::memref::MemRefCastFold;
 use super::{FoldHandler, FoldOutcome, FoldTable, Folded};

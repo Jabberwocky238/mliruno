@@ -49,7 +49,7 @@ impl LoopInvariantCodeMotion {
     /// 上游循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
     pub(super) fn upstream_loop_regions(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<RegionId> {
         let regions = ssa.op(op).regions();
-        match &**ssa.op(op).data().name() {
+        match &ssa.op(op).data().name() {
             "scf.for" | "scf.forall" | "scf.parallel" | "affine.for" | "affine.parallel" => regions.iter().take(1).copied().collect(),
             "scf.while" => regions.iter().take(2).copied().collect(),
             _ => Vec::new(),
@@ -101,7 +101,7 @@ fn value_scope_op(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<OpId> 
     match ssa.value(v).def() {
         Def::Result(d, _) => ssa.op(d).parent_op(),
         Def::Arg(b, _) => ssa.region(ssa.block(b).parent()?).parent(),
-        Def::Forward => None,
+        Def::Forward(_) => None,
     }
 }
 

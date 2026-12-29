@@ -4,7 +4,7 @@
 use functable::MultiThreadExecutor;
 use mlircontext::{Attr, Sym, OpId};
 use mlirformat::dialects::func;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Split;
 use crate::{Pass, PassCx, PassError};
@@ -28,10 +28,11 @@ impl Pass for RequestCWrappers {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = _cx.ctx();
         let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !ssa.op(f).data().has_attr(ssa.cfg().interners(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None }));
+            if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {
+                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(&EMIT_C_INTERFACE), Attr::UNIT));
             }
         }
         Ok(())

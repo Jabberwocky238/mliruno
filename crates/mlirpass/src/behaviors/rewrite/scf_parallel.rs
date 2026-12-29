@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, ValueId, Ty};
 use mlirformat::dialects::scf;
 use mlircontext::{At, Mapping};
 
@@ -92,7 +92,7 @@ impl<'a> Rule<'a> for ParallelOpSingleOrZeroIterationDimsFolder {
             },
             op,
         );
-        let nr = rw.ssa().op(new_op).region(0);
+        let nr = rw.ssa().op(new_op).regions()[0];
         rw.clone_region(r.region, nr, &mut map);
         let res = rw.ssa().op(new_op).results().to_vec();
         rw.replace(op, &res);
@@ -135,10 +135,10 @@ impl<'a> Rule<'a> for MergeNestedParallelLoops {
             },
             op,
         );
-        let nr = rw.ssa().op(new_op).region(0);
+        let nr = rw.ssa().op(new_op).regions()[0];
         let nb = rw.add_block(nr);
-        let index = Ty::INDEX.into_static();
-        let ivs: Vec<ValueId> = (0..outer_args.len() + inner_args.len()).map(|_| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&index); rw.add_arg(nb, h_ty) }).collect();
+        let index = Ty::INDEX;
+        let ivs: Vec<ValueId> = (0..outer_args.len() + inner_args.len()).map(|_| { let h_ty = index; rw.add_arg(nb, h_ty) }).collect();
         let mut map = Mapping::default();
         for (&a, &v) in outer_args.iter().chain(&inner_args).zip(&ivs) {
             map.map_value(a, v);

@@ -4,9 +4,10 @@
 //! - 含多个块的 op（`func.func`、`scf.execute_region`）：非入口块的块参数与各前驱分支传来的操作数可能等价，
 //!   缓冲区类型取这些操作数的（不一致时用全动态布局）；缓冲化时块参数改成缓冲区类型（[`Bufferizer::bufferize_block_signature`]）。
 
+use mlirformat::Shaped;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{bufferization, cf, memref};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -55,22 +56,22 @@ pub(super) fn arg_aliasing_operands(a: &BufferAnalysis<'_, '_>, v: ValueId) -> V
 }
 
 /// 块参数 `v` 的缓冲区类型：调用者操作数的缓冲区类型，不一致时取全动态布局（上游默认的 `reconcileBufferTypeMismatchFn`）
-pub(super) fn arg_buffer_type(a: &BufferAnalysis<'_, '_>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+pub(super) fn arg_buffer_type(ctx: &Context, a: &BufferAnalysis<'_, '_>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
     let ssa = a.ssa();
     let mut out: Option<Ty> = None;
     for (op, i) in caller_operands(ssa, a.branch(), v) {
-        let x = ssa.op(op).operand(i);
+        let x = ssa.op(op).operands()[i];
         if stack.contains(&x) {
             continue;
         }
         let ty = ssa.value(x).ty();
-        let caller = if BufferAnalysis::is_tensor(ty) { a.buffer_type_in(x, stack)? } else { ty.owned() };
+        let caller = if BufferAnalysis::is_tensor(ctx, ty) { a.buffer_type_in(ctx, x, stack)? } else { ty };
         match &out {
             None => out = Some(caller),
             Some(t) if *t == caller => {}
             Some(t) => {
-                let space = t.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-                out = Some(BufferAnalysis::memref_of(&BufferAnalysis::tensor_of(t), LayoutMap::FullyDynamic, space));
+                let space = Shaped::of(*t, ctx).and_then(|s| s.memory_space(ctx));
+                out = Some(BufferAnalysis::memref_of(ctx, BufferAnalysis::tensor_of(ctx, *t), LayoutMap::FullyDynamic, space));
             }
         }
     }
@@ -80,27 +81,27 @@ pub(super) fn arg_buffer_type(a: &BufferAnalysis<'_, '_>, v: ValueId, stack: &mu
 impl<'s, 'a> Bufferizer<'_, 's, 'a> {
     /// 块 `blk` 的张量参数改成缓冲区类型（有使用时在块首 `to_tensor` 包回），前驱分支传来的张量改传 `to_buffer`
     /// （类型不同再 `memref.cast`）（上游 `bufferizeBlockSignature`）
-    pub(super) fn bufferize_block_signature(&mut self, blk: mlircontext::BlockId) -> Result<(), BufferizeError> {
+    pub(super) fn bufferize_block_signature(&mut self, ctx: &Context, blk: mlircontext::BlockId) -> Result<(), BufferizeError> {
         let args = self.ssa().block(blk).args().to_vec();
         let mut types = Vec::with_capacity(args.len());
         for &v in &args {
-            let ty = self.ssa().value(v).ty().owned();
-            types.push(if BufferAnalysis::is_tensor(&ty) { self.buffer_type(v)? } else { ty });
+            let ty = self.ssa().value(v).ty();
+            types.push(if BufferAnalysis::is_tensor(ctx, ty) { self.buffer_type(ctx, v)? } else { ty });
         }
         for (&v, ty) in args.iter().zip(&types) {
             let tensor_id = self.ssa().value(v).ty();
-            let tensor = self.ssa().value(v).ty().owned();
+            let tensor = self.ssa().value(v).ty();
             if tensor == *ty {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = self.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = self.rw().ssa().cfg().interners().legacy_ty(&ty);
-            self.rw().set_arg_type(v, h1);
+            let h1 = ty;
+            self.rw().set_arg_type(v, *h1);
             if uses.is_empty() {
                 continue;
             }
             let t = self.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, At::Start(blk));
-            let t = self.ssa().op(t).result(0);
+            let t = self.ssa().op(t).results()[0];
             for (u, i) in uses {
                 self.rw().set_operand(u, i, t);
             }
@@ -113,23 +114,23 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
             };
             let mut new = Vec::with_capacity(vs.len());
             for (&x, ty) in vs.iter().zip(&types) {
-                if self.ssa().value(x).ty() == ty {
+                if self.ssa().value(x).ty() == *ty {
                     new.push(x);
                     continue;
                 }
-                let buf_ty = self.buffer_type(x)?;
+                let buf_ty = self.buffer_type(ctx, x)?;
                 let at = match self.ssa().value(x).def() {
                     Def::Result(d, _) => At::After(d),
                     Def::Arg(b, _) => At::Start(b),
-                    Def::Forward => return Err(BufferizeError::from("")),
+                    Def::Forward(_) => return Err(BufferizeError::from("")),
                 };
-                let buffer_ty = self.rw().ssa().cfg().interners().legacy_ty(&buf_ty);
+                let buffer_ty = buf_ty;
                 let tb = self.rw().create_at(&bufferization::ToBufferOp { tensor: x, buffer: buffer_ty, ..Default::default() }, at);
-                let mut y = self.ssa().op(tb).result(0);
+                let mut y = self.ssa().op(tb).results()[0];
                 if buf_ty != *ty {
-                    let dest_ty = self.rw().ssa().cfg().interners().legacy_ty(&ty);
-                    let c = self.rw().create_at(&memref::CastOp { source: y, dest: dest_ty, ..Default::default() }, At::After(tb));
-                    y = self.ssa().op(c).result(0);
+                    let dest_ty = ty;
+                    let c = self.rw().create_at(&memref::CastOp { source: y, dest: *dest_ty, ..Default::default() }, At::After(tb));
+                    y = self.ssa().op(c).results()[0];
                 }
                 new.push(y);
             }

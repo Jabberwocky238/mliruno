@@ -1,9 +1,10 @@
 //! 访存：后变址、帧对象基址折叠、相邻读合成 `ldp`
 
+use mlirformat::Reg;
 use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 use crate::analysis::RegionDom;
@@ -14,6 +15,7 @@ use crate::BranchTable;
 /// 与 `a` 放同一个寄存器（`MachineOp::tied_def`）。只给这两条用，所以中间没有别的读 `a`
 #[inline(never)]
 pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    let ctx = &ssa.ctx().clone();
     use mlirformat::dialects::aarch64 as a64;
     // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
     // rust-analyzer hir-ty 两千块的函数一个就 300 秒
@@ -60,7 +62,7 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
                 let cur: Vec<OpId> = ssa.block(b).ops().collect();
                 let at = cur.iter().position(|&x| x == o)?;
                 let x = cur[..at].iter().rev().copied().find(|x| uses.contains(x) && (ssa.op(*x).is::<AddImm>() || ssa.op(*x).is::<a64::SubImm>()))?;
-                let r = ssa.op(x).result(0);
+                let r = ssa.op(x).results()[0];
                 ssa.value(r).uses().iter().all(|u| cur.iter().position(|&y| y == u.op).is_none_or(|p| p > at)).then_some(x)
             };
             let a = match after {
@@ -90,10 +92,10 @@ pub(super) fn post_index(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
             };
             let Some((k, wb)) = k else { continue };
             // 基址是虚拟的通用寄存器（不是 sp / 固定寄存器）
-            if !(-256..=255).contains(&k) || Gpr::try_from(ssa.value(base).ty()).ok().is_none_or(|g| g.num.is_some() || !g.wide) {
+            if !(-256..=255).contains(&k) || Gpr::from_type(ctx, ssa.value(base).ty()).ok().is_none_or(|g| g.num.is_some() || !g.wide) {
                 continue;
             }
-            let upd = ssa.op(a).result(0);
+            let upd = ssa.op(a).results()[0];
             let p = match kind {
                 0 => {
                     let l = ssa.op(o).get::<a64::Ldr>().unwrap_or_default();
@@ -178,6 +180,7 @@ pub(super) fn uniform_entry_args(ssa: &mut StaticSingleAssignment<'_>, region: R
 /// `ldp` / `stp [x29, …]`；这里不出 `sp` 基址的 `ldp`（分配器只认 `ldr` / `str` 那样用 `sp`）
 #[inline(never)]
 pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    let ctx = &ssa.ctx().clone();
     use mlirformat::dialects::aarch64::{DataKind, DataReg, FpSize, Ldr, Str, SubImm};
     let bytes = |k: DataKind| -> i64 {
         match k {
@@ -197,7 +200,7 @@ pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: Regi
     let fits = |t: i64, sz: i64| (t >= 0 && t % sz == 0 && t / sz < 4096) || (-256..256).contains(&t);
     // 帧对象：（sp_in，相对它的偏移）
     let frame = |ssa: &StaticSingleAssignment<'_>, v: ValueId| -> Option<(ValueId, i64)> {
-        let is_sp = |x: ValueId| Gpr::try_from(ssa.value(x).ty()).is_ok_and(|g| g.num == Some(31));
+        let is_sp = |x: ValueId| Gpr::from_type(ctx, ssa.value(x).ty()).is_ok_and(|g| g.num == Some(31));
         if let Some(s) = ssa.value(v).defining::<SubImm>()
             && !s.lsl12 && s.rd.num.is_none() && is_sp(s.rn)
         {
@@ -215,7 +218,7 @@ pub(super) fn frame_base_fold(ssa: &mut StaticSingleAssignment<'_>, region: Regi
                 && fits(d + k, bytes(kind_of(l.rt)))
             {
                 let n = dialects.create_op(ssa, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, mlircontext::At::Before(o));
-                let (old, new) = (ssa.op(o).result(0), ssa.op(n).result(0));
+                let (old, new) = (ssa.op(o).results()[0], ssa.op(n).results()[0]);
                 ssa.value_mut(old).replace_all_uses(new);
                 ssa.op_mut(o).erase();
             } else if let Some(s) = ssa.op(o).get::<Str>()
@@ -252,7 +255,7 @@ pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
         let (a64::DataReg::Gpr(g), Lo12::Imm(k)) = (l.rt, l.offset) else { return None };
         // 基址是 `sp`（帧槽的读，自身或经拷贝）的不配：分配器只认 `ldr` 那样用 `sp`。入参（物理的 x0..x7 经拷贝）照配
         let base = root(ssa, l.rn);
-        let is_sp = |v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|b| b.num == Some(31));
+        let is_sp = |v: ValueId| Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|b| b.num == Some(31));
         (!l.unscaled && g.num.is_none() && !is_sp(base) && !is_sp(l.rn)).then_some((base, k, g.wide))
     };
     let barrier = |ssa: &StaticSingleAssignment<'_>, o: OpId| match dialects.mem_access(ctx, ssa, o) {
@@ -298,8 +301,8 @@ pub(super) fn pair_loads(ssa: &mut StaticSingleAssignment<'_>, region: RegionId,
                 dialects.create_op(ssa, &a64::LdpW { rn, offset: mlirformat::PairOff(k), ..Default::default() }, at)
             };
             let (lo, hi) = if k1 < k2 { (o1, o2) } else { (o2, o1) };
-            let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
-            let (a, c) = (ssa.op(lo).result(0), ssa.op(hi).result(0));
+            let (r0, r1) = (ssa.op(p).results()[0], ssa.op(p).results()[1]);
+            let (a, c) = (ssa.op(lo).results()[0], ssa.op(hi).results()[0]);
             ssa.value_mut(a).replace_all_uses(r0);
             ssa.value_mut(c).replace_all_uses(r1);
             ssa.op_mut(o1).erase();

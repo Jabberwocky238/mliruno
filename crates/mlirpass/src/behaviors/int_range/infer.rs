@@ -1,9 +1,9 @@
 //! 各种整数运算的范围推导（MLIR `InferIntRangeCommon.cpp`）。
 
+use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::vec::Vec;
 
 use mlirformat::ApInt;
-use mlirformat::OverflowFlags;
 
 use super::{low_bits, sge, sgt, sle, slt, uge, ugt, ule, ult, ConstantIntRanges, INDEX_MAX_WIDTH, INDEX_MIN_WIDTH};
 
@@ -153,10 +153,10 @@ impl ConstantIntRanges {
         if equal { sixty_four } else { sixty_four.union(&as64) }
     }
 
-    pub fn add(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn add(a: &[ConstantIntRanges], f: IntegerOverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
-        let nuw = f.contains(OverflowFlags::NUW);
-        let nsw = f.contains(OverflowFlags::NSW);
+        let nuw = f.contains(IntegerOverflowFlags::nuw);
+        let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = bounds_by(
             |x, y| {
                 if nuw {
@@ -188,10 +188,10 @@ impl ConstantIntRanges {
         u.intersection(&s)
     }
 
-    pub fn sub(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn sub(a: &[ConstantIntRanges], f: IntegerOverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
-        let nuw = f.contains(OverflowFlags::NUW);
-        let nsw = f.contains(OverflowFlags::NSW);
+        let nuw = f.contains(IntegerOverflowFlags::nuw);
+        let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = bounds_by(
             |x, y| {
                 if nuw {
@@ -223,10 +223,10 @@ impl ConstantIntRanges {
         u.intersection(&s)
     }
 
-    pub fn mul(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn mul(a: &[ConstantIntRanges], f: IntegerOverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
-        let nuw = f.contains(OverflowFlags::NUW);
-        let nsw = f.contains(OverflowFlags::NSW);
+        let nuw = f.contains(IntegerOverflowFlags::nuw);
+        let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = min_max_by(
             |x, y| {
                 if nuw {
@@ -422,10 +422,10 @@ impl ConstantIntRanges {
         ConstantIntRanges::from_unsigned(res.and(mask.not()), res.or(mask))
     }
 
-    pub fn shl(a: &[ConstantIntRanges], f: OverflowFlags) -> ConstantIntRanges {
+    pub fn shl(a: &[ConstantIntRanges], f: IntegerOverflowFlags) -> ConstantIntRanges {
         let (l, r) = (a[0], a[1]);
-        let nuw = f.contains(OverflowFlags::NUW);
-        let nsw = f.contains(OverflowFlags::NSW);
+        let nuw = f.contains(IntegerOverflowFlags::nuw);
+        let nsw = f.contains(IntegerOverflowFlags::nsw);
         let u = min_max_by(
             |x, y| {
                 if nuw {

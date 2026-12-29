@@ -4,12 +4,13 @@
 //! - 只看模块顶层有函数体的 `func.func`；公开函数默认不动（`modify-public-functions` 打开时也动）。
 //! - 调用处新建不带返回值的 `func.call`，类型不同时给实参加 `memref.cast`。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::{func, memref};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::SymbolVisibility;
@@ -45,8 +46,9 @@ impl Pass for DropEquivalentBufferResults {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        Dropping { pass: self, rw: &mut rw }.run(op);
+        Dropping { pass: self, rw: &mut rw }.run(ctx, op);
         Ok(())
     }
 }
@@ -76,7 +78,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         v
     }
 
-    fn run(&mut self, module: OpId) {
+    fn run(&mut self, ctx: &Context, module: OpId) {
         let ssa = self.ssa();
         let mut funcs: Vec<OpId> = Vec::new();
         for &r in ssa.op(module).regions() {
@@ -91,18 +93,18 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             if ssa.op(c).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>()) != Some(module) {
                 continue;
             }
-            let AttrData::SymbolRef(path) = &call.callee else { continue };
-            let Some(&f) = path.last().and_then(|n| by_name.get(&**n)) else { continue };
+            let AttrData::SymbolRef(path) = ctx.attr_data(call.callee) else { continue };
+            let Some(&f) = path.last().and_then(|n| by_name.get(&*n)) else { continue };
             if ssa.op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
                 callers.entry(f).or_default().push(c);
             }
         }
         for f in funcs {
-            self.drop_results(f, callers.remove(&f).unwrap_or_default());
+            self.drop_results(ctx, f, callers.remove(&f).unwrap_or_default());
         }
     }
 
-    fn drop_results(&mut self, f: OpId, calls: Vec<OpId>) {
+    fn drop_results(&mut self, ctx: &Context, f: OpId, calls: Vec<OpId>) {
         let Some(mut fo) = self.ssa().op(f).get::<func::FuncOp>() else { return };
         if !self.modifiable(&fo) {
             return;
@@ -113,21 +115,21 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
             return;
         }
         let args = self.ssa().block(blocks[0]).args().to_vec();
-        let Some(ft) = fo.function_type.function().cloned() else { return };
+        let Some(ft) = Signature::of(ctx, fo.function_type).cloned() else { return };
         // 返回值下标 → 与之相同的参数下标
         let mut to_arg: BTreeMap<usize, usize> = BTreeMap::new();
         for i in 0..ft.results.len() {
-            let found = args.iter().position(|&a| returns.iter().all(|&r| self.uncast(self.ssa().op(r).operand(i)) == a));
+            let found = args.iter().position(|&a| returns.iter().all(|&r| self.uncast(self.ssa().op(r).operands()[i]) == a));
             if let Some(j) = found {
                 to_arg.insert(i, j);
             }
         }
         let keep = |i: &usize| !to_arg.contains_key(i);
         let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs: ft.inputs.clone(), results: results.clone() }));
-        if let Some(AttrData::Array(ds)) = fo.res_attrs.take() {
-            let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let AttrData::Dict(d) = d { d } else { Vec::new() }).collect();
-            fo.res_attrs = Attribute::dicts(ds);
+        fo.function_type = ctx.ty(TypeData::Function { inputs: ft.inputs.clone(), results: results.clone() });
+        if let Some(AttrData::Array(ds)) = fo.res_attrs.take().map(|x| ctx.attr_data(x)) {
+            let ds: Vec<_> = ds.into_iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| if let AttrData::Dict(d) = ctx.attr_data(*d) { d } else { Vec::new().into() }).collect();
+            fo.res_attrs = ctx.dicts(ds);
         }
         self.rw.update(f, &fo);
         for r in returns {
@@ -137,7 +139,7 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
         }
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+            let results_ty: Vec<Ty> = (&results).iter().map(|t| t).collect();
             let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands: call.operands.clone(), results: results_ty, ..Default::default() }, c);
             let new_results = self.ssa().op(new).results().to_vec();
             let old_results = self.ssa().op(c).results().to_vec();
@@ -150,8 +152,8 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
                 };
                 let mut v = call.operands[j];
                 let expected_id = self.ssa().value(old).ty();
-                let expected = self.ssa().value(old).ty().owned();
-                if self.ssa().value(v).ty() != &expected {
+                let expected = self.ssa().value(old).ty();
+                if self.ssa().value(v).ty() != expected {
                     v = self.rw.create_value(&memref::CastOp { source: v, dest: expected_id, ..Default::default() }, c);
                 }
                 with.push(v);

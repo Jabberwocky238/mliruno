@@ -22,7 +22,7 @@ use linearize::LowerLinearize;
 use unroll::VectorUnroll;
 
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{Canonicalize, LoopInvariantCodeMotion};
 use crate::{Pass, PassCx, PassError, RuleTable};

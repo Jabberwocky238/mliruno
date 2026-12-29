@@ -20,9 +20,9 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{Op, OpId, Ty, TypeData};
+use mlircontext::{Op, OpId, Ty, TypeData, Context};
 use mlirformat::ApInt;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{Entry, Table, Typed};
 
@@ -94,9 +94,9 @@ impl ConstantIntRanges {
     }
 
     /// 类型的存储位宽：整数的位宽，`index` 64 位，向量 / 张量看元素；别的类型 0（不推导）
-    pub fn storage_width(ty: Ty) -> u32 {
-        match ty.element_type() {
-            Ty::INDEX => INDEX_MAX_WIDTH,
+    pub fn storage_width(ctx: &Context, ty: Ty) -> u32 {
+        match ctx.ty_data(ctx.elem(ty)) {
+            &TypeData::Index => INDEX_MAX_WIDTH,
             TypeData::Integer { width, .. } => *width,
             _ => 0,
         }
@@ -295,10 +295,10 @@ impl IntRangeTable {
     }
 
     /// 推导用的位宽：内建的（[`ConstantIntRanges::storage_width`]），或方言登记的；不推导为 0
-    pub fn width(&self, ty: Ty) -> u32 {
+    pub fn width(&self, ctx: &Context, ty: Ty) -> u32 {
         match ty {
             TypeData::Extended(e) => self.widths.iter().find(|(n, _)| *n == &*e.name).map_or(0, |&(_, w)| w),
-            t => ConstantIntRanges::storage_width(t),
+            t => ConstantIntRanges::storage_width(ctx, t),
         }
     }
 

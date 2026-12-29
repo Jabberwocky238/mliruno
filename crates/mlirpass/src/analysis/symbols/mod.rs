@@ -95,8 +95,8 @@ fn symbol_uses(ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId, out: &m
     let mut walk = ssa.op(o).preorder();
     while let Some(x) = walk.next() {
         let op = ssa.op(x).data();
-        for (_, v) in op.prop_list(ssa.cfg().interners()).chain(op.attr_list(ssa.cfg().interners())) {
-            attr_refs(v, out);
+        for (_, v) in op.prop_list(ssa.ctx()).chain(op.attr_list(ssa.ctx())) {
+            attr_refs(ctx, v, out);
         }
         // 嵌套符号表本身的属性算，里面的不算
         if x != o && ctx.has_trait(op, Traits::SYMBOL_TABLE) {
@@ -106,25 +106,26 @@ fn symbol_uses(ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId, out: &m
 }
 
 /// 属性（递归进数组、字典、方言属性的参数）里的符号引用
-pub(crate) fn attr_refs(a: Attr, out: &mut Vec<Vec<String>>) {
-    match a {
-        AttrData::SymbolRef(path) => out.push(path.iter().map(|s| String::from(&**s)).collect()),
-        AttrData::Array(xs) => xs.iter().for_each(|x| attr_refs(x, out)),
-        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.value.as_ref()).for_each(|x| attr_refs(x, out)),
-        AttrData::Extended { ext, .. } => ext.params.iter().for_each(|x| attr_refs(x, out)),
+pub(crate) fn attr_refs(ctx: &Context, a: Attr, out: &mut Vec<Vec<String>>) {
+    match ctx.attr_data(a) {
+        AttrData::SymbolRef(path) => out.push(path.iter().map(|s| String::from(ctx.sym_str(*s))).collect()),
+        AttrData::Array(xs) => xs.iter().for_each(|x| attr_refs(ctx, *x, out)),
+        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.1.as_ref()).for_each(|x| attr_refs(ctx, x, out)),
+        AttrData::Extended { ext, .. } => ext.params.iter().for_each(|x| attr_refs(ctx, x, out)),
         _ => {}
     }
 }
 
 /// `o` 自己（不含内部 op）的属性里的符号引用
 pub(crate) fn own_refs(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Vec<Vec<String>> {
+    let ctx = ssa.ctx();
     let op = ssa.op(o).data();
     let mut out = Vec::new();
-    for (_, v) in op.prop_list(ssa.cfg().interners()) {
-        attr_refs(v, &mut out);
+    for (_, v) in op.prop_list(ssa.ctx()) {
+        attr_refs(ctx, v, &mut out);
     }
-    for (_, v) in op.attr_list(ssa.cfg().interners()) {
-        attr_refs(v, &mut out);
+    for (_, v) in op.attr_list(ssa.ctx()) {
+        attr_refs(ctx, v, &mut out);
     }
     out
 }

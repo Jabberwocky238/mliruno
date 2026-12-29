@@ -78,7 +78,7 @@ impl<P: PtrWidth> LoopMemory<'_, P> {
 fn plain_branch(ctx: &Context, ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     let name = op.name();
-    op.data().dialect() != "llvm"
+    op.data().dialect(ctx) != "llvm"
         && ctx.has_trait(op.data(), Traits::IS_TERMINATOR)
         && op.regions().is_empty()
         && !["tail", "ret", "invoke", "call", "table", "svc", "brk", "ecall", "ebreak", "trap", "unreachable"].iter().any(|k| name.contains(k))

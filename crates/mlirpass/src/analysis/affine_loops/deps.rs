@@ -19,8 +19,9 @@ pub(crate) struct Deps<'q, 'r, 's, 'a> {
 
 impl Deps<'_, '_, '_, '_> {
     pub(crate) fn may_depend(&self, a: OpId, b: OpId) -> bool {
+        let ctx = self.an.cx.ctx();
         let an = self.an;
-        let (Some((ma, map_a, ops_a, wa)), Some((mb, map_b, ops_b, wb))) = (an.access(a), an.access(b)) else { return true };
+        let (Some((ma, map_a, ops_a, wa)), Some((mb, map_b, ops_b, wb))) = (an.access(ctx, a), an.access(ctx, b)) else { return true };
         if ma != mb || (!wa && !wb) {
             return false;
         }
@@ -71,8 +72,9 @@ impl Deps<'_, '_, '_, '_> {
     }
 
     fn exprs(&self, m: &AffineMap, ops: &[ValueId], leaves: &mut Vec<ValueId>) -> Vec<AffineExpr> {
+        let ctx = self.an.cx.ctx();
         let nd = m.dims as usize;
-        let es: Vec<AffineExpr> = ops.iter().map(|&o| self.an.compose(o, leaves)).collect();
+        let es: Vec<AffineExpr> = ops.iter().map(|&o| self.an.compose(ctx, o, leaves)).collect();
         if es.len() < nd {
             return Vec::new();
         }

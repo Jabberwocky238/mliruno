@@ -1,10 +1,11 @@
 //! 常量：同值的常量物化合并、常量 0 直接读零寄存器
 
+use mlirformat::Reg;
 use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64 as a64;
 use mlirformat::dialects::aarch64::Gpr;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, RegionId, ValueId};
 
 use crate::behaviors::BitsTable;
@@ -15,9 +16,10 @@ use crate::passes::transforms::ext_replaceable as replaceable;
 /// 存数的数据（基址那个位置的 31 号是 sp，不换）。skip_to_escape 的 `movz x19, #0` 占着寄存器活全程，只给 csel / subs 用
 #[inline(never)]
 pub(super) fn zero_operands(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
+    let ctx = &ssa.ctx().clone();
     let blocks = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
-    let x31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.wide && g.num == Some(31));
+    let x31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|g| g.wide && g.num == Some(31));
     let args: Vec<ValueId> = ssa.block(entry).args().to_vec();
     let Some(zr) = args.iter().copied().filter(|&a| x31(ssa, a)).nth(1) else { return };
     for b in blocks {
@@ -29,7 +31,7 @@ pub(super) fn zero_operands(ssa: &mut StaticSingleAssignment<'_>, region: Region
             if m.imm16 != 0 || m.rd.num.is_some() {
                 continue;
             }
-            let v = ssa.op(o).result(0);
+            let v = ssa.op(o).results()[0];
             let uses: Vec<(OpId, usize)> = ssa.value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             for (u, i) in uses {
                 if zr_slots(ssa, u).contains(&i) {
@@ -95,7 +97,7 @@ pub(super) fn merge_consts(ssa: &mut StaticSingleAssignment<'_>, region: RegionI
                 continue;
             }
             let Some(v) = table.constant(ssa, o) else { continue };
-            let r = ssa.op(o).result(0);
+            let r = ssa.op(o).results()[0];
             // 链中间的（只给链上下一条用）不算
             if ssa.value(r).uses().iter().all(|u| table.constant(ssa, u.op).is_some()) {
                 continue;

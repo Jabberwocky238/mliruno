@@ -7,17 +7,18 @@
 //!   `slt` / `sltu` / `seqz` / `b<cond>`；浮点比较的条件码就是谓词本身（[`FISel::fcond`]），`setcc` 时按
 //!   `fcmp_value` 展开（与 `float.rs` 同一段）。
 
+use mlirformat::Reg;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Attr, StaticSingleAssignment, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
 use crate::passes::conversions::Cast;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use mlirformat::dialects::riscv::{FloatAbi, RiscvPsabi};
 use super::ctrl::call;
 use super::emit::{Class, Emit, fits12};
@@ -113,41 +114,41 @@ const FPREDS: [FCmpPredicate; 16] = [
 
 impl<X: RvXlen, W: IntForm> RvISel<'_, '_, '_, X, W> {
     /// 比较的右边放进寄存器（在 `at` 处；0 是 x0）
-    fn rhs_at(&mut self, rhs: Result<ValueId, i64>, at: At) -> ValueId {
+    fn rhs_at(&mut self, ctx: &Context, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         match rhs {
             Ok(b) => b,
-            Err(0) => self.e.zero(),
+            Err(0) => self.e.zero(ctx),
             Err(k) => {
-                let z = self.e.zero();
+                let z = self.e.zero(ctx);
                 let n = self.e.rw.create_at(&riscv::Addi { rs1: z, imm: Lo12::Imm(k), ..Default::default() }, at);
-                self.e.rw.ssa().op(n).result(0)
+                self.e.rw.ssa().op(n).results()[0]
             }
         }
     }
 
     /// 比较的右边放进寄存器（插在被转换的 op 前）
-    fn rhs(&mut self, rhs: Result<ValueId, i64>) -> ValueId {
+    fn rhs(&mut self, ctx: &Context, rhs: Result<ValueId, i64>) -> ValueId {
         match rhs {
             Ok(b) => b,
-            Err(0) => self.e.zero(),
-            Err(k) => self.e.li(k),
+            Err(0) => self.e.zero(ctx),
+            Err(k) => self.e.li(ctx, k),
         }
     }
 
     /// 整数比较 `a cc rhs` 的值（0 / 1）：同 `int.rs` 的 `compare`
-    fn int_value(&mut self, cc: u8, a: ValueId, rhs: Result<ValueId, i64>) -> ValueId {
+    fn int_value(&mut self, ctx: &Context, cc: u8, a: ValueId, rhs: Result<ValueId, i64>) -> ValueId {
         let (cond, swap) = (cc & 7, cc & SWAP != 0);
         if cond <= 1 {
             let d = match rhs {
                 Err(0) => a,
                 Err(c) if fits12(c.wrapping_neg()) => self.e.addi(a, c.wrapping_neg()),
                 Err(c) => {
-                    let k = self.e.li(c);
+                    let k = self.e.li(ctx, c);
                     self.e.xor(a, k)
                 }
                 Ok(b) => self.e.xor(a, b),
             };
-            return if cond == 0 { self.e.seqz(d) } else { self.e.snez(d) };
+            return if cond == 0 { self.e.seqz(d) } else { self.e.snez(ctx, d) };
         }
         let unsigned = cond >= 6;
         // `lt` 直接算；`ge` 是 `lt` 取反
@@ -160,7 +161,7 @@ impl<X: RvXlen, W: IntForm> RvISel<'_, '_, '_, X, W> {
                 }
             }
             _ => {
-                let b = self.rhs(rhs);
+                let b = self.rhs(ctx, rhs);
                 let (x, y) = if swap { (b, a) } else { (a, b) };
                 if unsigned { self.e.sltu(x, y) } else { self.e.slt(x, y) }
             }
@@ -170,10 +171,10 @@ impl<X: RvXlen, W: IntForm> RvISel<'_, '_, '_, X, W> {
 
     /// 取 / 存两倍寄存器宽的一半（`off` 是 0 或一个寄存器宽）：地址是 `addi` 来的、两半的偏移都放得进 12 位时折进
     /// 访存的偏移（两半一样折，同原来 `wide.rs` 的 `address`）
-    fn fold(&self, addr: ValueId, off: i32) -> (ValueId, i64) {
+    fn fold(&self, ctx: &Context, addr: ValueId, off: i32) -> (ValueId, i64) {
         let step = i64::from(X::BITS / 8);
         match self.e.rw.ssa().value(addr).defining::<riscv::Addi>() {
-            Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) && super::mem::foldable_base(&self.e, rs1) => (rs1, k + i64::from(off)),
+            Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) && super::mem::foldable_base(ctx, &self.e, rs1) => (rs1, k + i64::from(off)),
             _ => (addr, i64::from(off)),
         }
     }
@@ -231,12 +232,13 @@ impl<'s, 'a, X: RvXlen, W: IntForm> FISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
 
     /// 同 `float.rs` 的常量（`fmv`；RV32 的 `f64` 经 `fcvt` 或常量池）
     fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {
+        let ctx = self.e.rw.ctx();
         // `f32` 的位按 32 位有符号数放（`lui` + `addiw` 一类，同 `float.rs` 的 `const_bits`）
         let bits = match fw {
             FpWidth::F64 => bits,
             FpWidth::F32 => i64::from(bits as i32),
         };
-        fbits_value(&mut self.e, fw, bits)
+        fbits_value(ctx, &mut self.e, fw, bits)
     }
 
     fn fcmp(&mut self, fw: FpWidth, a: ValueId, b: ValueId) -> Cmp {
@@ -244,11 +246,12 @@ impl<'s, 'a, X: RvXlen, W: IntForm> FISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn fselect(&mut self, fw: FpWidth, c: ValueId, t: ValueId, f: ValueId) -> ValueId {
+        let ctx = self.e.rw.ctx();
         let class = match fw {
             FpWidth::F64 => Class::F64,
             FpWidth::F32 => Class::F32,
         };
-        select_value(&mut self.e, class, c, t, f)
+        select_value(ctx, &mut self.e, class, c, t, f)
     }
 
     /// `w` 不到 32 位的已扩展（无符号的已零扩展，在 32 位有符号的范围里）
@@ -331,18 +334,19 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
 
     /// `b<cond> rs1, rs2`：整数比较直接用两边；浮点比较先算出 0 / 1 再 `bnez`
     fn cond_jump(&mut self, test: Test<Cmp>, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
+        let ctx = self.e.rw.ctx();
         let (rs1, rs2, cond) = match test {
             Test::Flags(Cmp::Int(a, rhs), cc) => {
-                let b = self.rhs_at(rhs, at);
+                let b = self.rhs_at(ctx, rhs, at);
                 let (x, y) = if cc & SWAP != 0 { (b, a) } else { (a, b) };
                 (x, y, cc & 7)
             }
             Test::Flags(f @ Cmp::Float(..), cc) => {
                 let v = self.setcc(f, cc);
-                (v, self.e.zero(), 1)
+                (v, self.e.zero(ctx), 1)
             }
             // `i32` 在寄存器里是符号扩展的，整个比也一样
-            Test::Nonzero(c, _) => (c, self.e.zero(), 1),
+            Test::Nonzero(c, _) => (c, self.e.zero(ctx), 1),
             // BIT_TEST 为假：通用层不会给出
             Test::Bit(..) => unreachable!("riscv 不按一位跳转"),
         };
@@ -365,31 +369,33 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn to_virt(&mut self, x: ValueId) -> ValueId {
-        match Gpr::try_from(self.e.rw.ssa().value(x).ty()) {
+        let ctx = self.e.rw.ctx();
+        match Gpr::from_type(ctx, self.e.rw.ssa().value(x).ty()) {
             Ok(g) if g.num.is_some() => self.e.mv_to(x, Gpr::default()),
             _ => x,
         }
     }
 
-    fn width_of(t: Ty) -> Option<u32> {
-        Class::of_xlen::<X>(t).and_then(Class::width)
+    fn width_of(ctx: &Context, t: Ty) -> Option<u32> {
+        Class::of_xlen::<X>(ctx, t).and_then(Class::width)
     }
 
 
-    fn layout_ty(t: Ty) -> Option<Ty> {
-        Ty::of_xlen::<X::Ptr>(t)
+    fn layout_ty(ctx: &Context, t: Ty) -> Option<LlvmTy> {
+        LlvmTy::of_xlen::<X::Ptr>(ctx, t)
     }
 
     /// `slli` + `add`（元素大小是 2 的幂），否则乘了再加；两倍 XLEN 宽的下标（RV32 上的 `i64`）取低半：地址只有 XLEN 位
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
+        let ctx = self.e.rw.ctx();
         let e = &mut self.e;
-        let x = if super::emit::wide::<X>(e.rw.ssa().value(v).ty()).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
+        let x = if super::emit::wide::<X>(ctx, e.rw.ssa().value(v).ty()).is_some() { e.pair(ctx, v).map(|p| p.0) } else { e.get(ctx, v) };
         let x = x?;
         let scaled = match scale {
             1 => x,
             s if s > 0 && (s as u64).is_power_of_two() => e.slli(x, s.trailing_zeros() as u8),
             s => {
-                let k = e.li(s);
+                let k = e.li(ctx, s);
                 e.mul(x, k)
             }
         };
@@ -405,19 +411,23 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        self.e.get(v)
+        let ctx = self.e.rw.ctx();
+        self.e.get(ctx, v)
     }
 
     fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        self.e.pair(v)
+        let ctx = self.e.rw.ctx();
+        self.e.pair(ctx, v)
     }
 
     fn const_wide(&self, v: ValueId) -> Option<i128> {
-        self.e.const_wide(v)
+        let ctx = self.e.rw.ctx();
+        self.e.const_wide(ctx, v)
     }
 
     fn const_int(&self, v: ValueId) -> Option<i64> {
-        self.e.const_int(v)
+        let ctx = self.e.rw.ctx();
+        self.e.const_int(ctx, v)
     }
 
     /// `addi x, -d`（XLEN 宽，不是 `addiw`）
@@ -430,11 +440,13 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn li(&mut self, k: i64) -> ValueId {
-        self.e.li(k)
+        let ctx = self.e.rw.ctx();
+        self.e.li(ctx, k)
     }
 
     fn zero(&mut self) -> ValueId {
-        self.e.zero()
+        let ctx = self.e.rw.ctx();
+        self.e.zero(ctx)
     }
 
     fn add(&mut self, rs1: ValueId, rs2: ValueId) -> ValueId {
@@ -442,10 +454,11 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn add_imm(&mut self, a: ValueId, k: i64) -> ValueId {
+        let ctx = self.e.rw.ctx();
         if fits12(k) {
             return if self.w() { self.e.addiw(a, k) } else { self.e.addi(a, k) };
         }
-        let b = self.e.li(k);
+        let b = self.e.li(ctx, k);
         self.add(a, b)
     }
 
@@ -458,27 +471,30 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn and_imm(&mut self, a: ValueId, k: u64) -> ValueId {
+        let ctx = self.e.rw.ctx();
         let k = k.cast_signed();
         if fits12(k) {
             return self.e.andi(a, k);
         }
-        let b = self.e.li(k);
+        let b = self.e.li(ctx, k);
         self.e.and(a, b)
     }
 
     fn or_imm(&mut self, a: ValueId, k: i64) -> ValueId {
+        let ctx = self.e.rw.ctx();
         if fits12(k) {
             return self.e.v(&riscv::Ori { rs1: a, imm: Lo12::Imm(k), ..Default::default() });
         }
-        let b = self.e.li(k);
+        let b = self.e.li(ctx, k);
         self.e.or(a, b)
     }
 
     fn xor_imm(&mut self, a: ValueId, k: i64) -> ValueId {
+        let ctx = self.e.rw.ctx();
         if fits12(k) {
             return self.e.xori(a, k);
         }
-        let b = self.e.li(k);
+        let b = self.e.li(ctx, k);
         self.e.xor(a, b)
     }
 
@@ -495,7 +511,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn neg(&mut self, a: ValueId) -> ValueId {
-        let z = self.e.zero();
+        let ctx = self.e.rw.ctx();
+        let z = self.e.zero(ctx);
         self.sub(z, a)
     }
 
@@ -581,7 +598,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn ctz(&mut self, a: ValueId) -> ValueId {
-        ctz(&mut self.e, a)
+        let ctx = self.e.rw.ctx();
+        ctz(ctx, &mut self.e, a)
     }
 
     /// 没有 Zbb 的 `rev8`
@@ -602,11 +620,12 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn setcc(&mut self, flags: Cmp, cc: u8) -> ValueId {
+        let ctx = self.e.rw.ctx();
         match flags {
-            Cmp::Int(a, rhs) => self.int_value(cc, a, rhs),
+            Cmp::Int(a, rhs) => self.int_value(ctx, cc, a, rhs),
             Cmp::Float(fw, a, b) => {
                 let p = FPREDS[usize::from(cc - FLOAT)];
-                fcmp_value(&mut self.e, fw, p, a, b)
+                fcmp_value(ctx, &mut self.e, fw, p, a, b)
             }
         }
     }
@@ -614,15 +633,16 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     /// 整数用短的前向分支（`b<cond>` 直接比两边，见 `int.rs` 的 `select_branch`）；浮点比较先算出 0 / 1。
     /// 选出的值是汇合块的参数，`t` / `f` 是物理寄存器时先拷进虚拟寄存器
     fn select(&mut self, flags: Cmp, cc: u8, t: ValueId, f: ValueId) -> ValueId {
+        let ctx = self.e.rw.ctx();
         let (rs1, rs2, cond) = match flags {
             Cmp::Int(a, rhs) => {
-                let b = self.rhs(rhs);
+                let b = self.rhs(ctx, rhs);
                 let (x, y) = if cc & SWAP != 0 { (b, a) } else { (a, b) };
                 (x, y, cc & 7)
             }
             Cmp::Float(..) => {
                 let v = self.setcc(flags, cc);
-                (v, self.e.zero(), 1)
+                (v, self.e.zero(ctx), 1)
             }
         };
         // 两个值经块参数传：物理寄存器（零寄存器 x0 等）先拷进虚拟寄存器
@@ -664,8 +684,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
         super::atomic::cmpxchg::<X>(&mut *self.e.rw, op, r)
     }
 
-    fn mem_kind(t: Ty, _load: bool) -> Option<Class> {
-        super::mem::mem_kind::<X>(t)
+    fn mem_kind(ctx: &Context, t: Ty, _load: bool) -> Option<Class> {
+        super::mem::mem_kind::<X>(ctx, t)
     }
 
     fn symbol_addr(&mut self, name: &str) -> ValueId {
@@ -678,11 +698,13 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn addr(&mut self, p: ValueId, _k: Class) -> (ValueId, Lo12) {
-        super::mem::address(&self.e, p)
+        let ctx = self.e.rw.ctx();
+        super::mem::address(ctx, &self.e, p)
     }
 
     fn addr_imm(&mut self, p: ValueId, off: i32) -> (ValueId, Lo12) {
-        let (rs1, off) = self.fold(p, off);
+        let ctx = self.e.rw.ctx();
+        let (rs1, off) = self.fold(ctx, p, off);
         (rs1, Lo12::Imm(off))
     }
 
@@ -695,7 +717,8 @@ impl<'s, 'a, X: RvXlen, W: IntForm> ISel<'s, 'a> for RvISel<'_, 's, 'a, X, W> {
     }
 
     fn mem_fence(&mut self, o: Option<mlirformat::dialects::llvm::AtomicOrdering>, scope: Option<Attr>, load: bool, after: bool) {
-        super::mem::mem_fence(&mut self.e, o, scope, load, after);
+        let ctx = self.e.rw.ctx();
+        super::mem::mem_fence(ctx, &mut self.e, o, scope, load, after);
     }
 
     /// 实参是 llvm 值（按调用约定放进参数寄存器，见 `ctrl.rs` 的 `call`）

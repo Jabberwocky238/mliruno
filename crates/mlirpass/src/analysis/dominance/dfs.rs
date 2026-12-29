@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use std::collections::HashMap;
 
 use mlircontext::BlockId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use moremath::DomTree;
 
 /// 支配树（LLVM 的编号：先序 DFS，后继逆序入栈；子节点按编号）

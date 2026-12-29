@@ -4,7 +4,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{bufferization, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -47,11 +47,11 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
     }
 
     /// 非入口块的块参数取前驱传来的操作数的缓冲区类型
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+    fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         if crate::behaviors::bufferize::unstructured::non_entry_arg(a.ssa(), v) {
-            return crate::behaviors::bufferize::unstructured::arg_buffer_type(a, v, stack);
+            return crate::behaviors::bufferize::unstructured::arg_buffer_type(ctx, a, v, stack);
         }
-        a.default_buffer_type(op, v, stack)
+        a.default_buffer_type(ctx, op, v, stack)
     }
 
     /// 结果与唯一的 yield 的对应值等价；非入口块的块参数与前驱分支传来的操作数可能等价
@@ -74,15 +74,16 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
 
     /// 建结果为 yield 的值类型的新 op，region 挪过去；结果依次用 `to_tensor` 包回
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let y = UniqueYield::of(b.ssa(), self.region).ok_or_else(|| BufferizeError::from("'scf.execute_region' op op without unique scf.yield is not supported"))?;
         let types: Vec<Ty> = b.ssa().op(y).operands().iter().map(|&v| b.ssa().value(v).ty()).collect();
         let blocks = b.ssa().region(self.region).blocks().to_vec();
         let result_ty = types;
         let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: result_ty, ..Default::default() }, op);
-        let dst = b.ssa().op(new).region(0);
+        let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.region, dst);
         for blk in blocks {
-            b.bufferize_block_signature(blk)?;
+            b.bufferize_block_signature(ctx, blk)?;
         }
         let olds = b.ssa().op(op).results().to_vec();
         let news = b.ssa().op(new).results().to_vec();
@@ -90,14 +91,14 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
         let mut with = Vec::with_capacity(news.len());
         for (&o, &n) in olds.iter().zip(&news) {
             let ty_id = b.ssa().value(o).ty();
-            let ty = b.ssa().value(o).ty().owned();
-            if !BufferAnalysis::is_tensor(&ty) {
+            let ty = b.ssa().value(o).ty();
+            if !BufferAnalysis::is_tensor(ctx, ty) {
                 with.push(n);
                 continue;
             }
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: ty_id, ..Default::default() }, at);
             at = At::After(t);
-            with.push(b.ssa().op(t).result(0));
+            with.push(b.ssa().op(t).results()[0]);
         }
         b.rw().replace(op, &with);
         Ok(())

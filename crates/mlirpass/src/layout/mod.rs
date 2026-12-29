@@ -7,13 +7,14 @@
 //!
 //! 偏移全部用 `checked_*`，溢出即"不知道"（`None`）。
 
+use mlirformat::Shaped;
+use mlirformat::dialects::llvm::{LlvmArray, LlvmStruct};
 use core::marker::PhantomData;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, ShapedKind, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, ShapedKind, Ty, TypeData, Context, TypeTrait};
 use mlirformat::dialects::llvm;
-use mlirformat::dialects::llvm::LlvmType;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::consts::ConstQuery;
 
@@ -60,14 +61,14 @@ impl<P> LlvmLayout<P> {
 }
 
 impl<P: PtrWidth> DataLayout for LlvmLayout<P> {
-    fn scalar(&self, t: Ty) -> Option<(u64, u64)> {
+    fn scalar(&self, ctx: &Context, t: Ty) -> Option<(u64, u64)> {
         // 固定长度的一维向量：道数 × 元素字节，按大小向上取 2 的幂对齐（同 LLVM 的向量自然对齐）
-        if let Some((n, elem)) = fixed_vector(t) {
+        if let Some((n, elem)) = fixed_vector(ctx, t) {
             let (e, _) = self.scalar(elem)?;
             let size = e.checked_mul(n)?;
             return Some((size, size.next_power_of_two()));
         }
-        match LlvmTy::of_xlen::<P>(t)? {
+        match LlvmTy::of_xlen::<P>(ctx, t)? {
             LlvmTy::Array(..) | LlvmTy::Struct { .. } => None,
             ty => Some((ty.size(), ty.align())),
         }
@@ -79,21 +80,21 @@ impl<P: PtrWidth> DataLayout for LlvmLayout<P> {
 pub(crate) struct MlirDefaultLayout;
 
 impl DataLayout for MlirDefaultLayout {
-    fn scalar(&self, t: Ty) -> Option<(u64, u64)> {
-        match t {
+    fn scalar(&self, ctx: &Context, t: Ty) -> Option<(u64, u64)> {
+        match ctx.ty_data(t) {
             TypeData::Integer { width, .. } => {
-                let size = u64::from(*width).div_ceil(8);
-                Some((size, if *width < 64 { size.next_power_of_two() } else { 4 }))
+                let size = u64::from(width).div_ceil(8);
+                Some((size, if width < &64 { size.next_power_of_two() } else { 4 }))
             }
-            Ty::INDEX => Some((8, 4)),
+            &TypeData::Index => Some((8, 4)),
             TypeData::Float(k) => {
                 let size = u64::from(k.bits()).div_ceil(8);
                 Some((size, size.next_power_of_two()))
             }
-            TypeData::Shaped(s) if s.kind == ShapedKind::Vector => {
+            _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
                 let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-                let (es, _) = self.scalar(&s.elem)?;
-                let size = u64::try_from(*n).ok()?.next_power_of_two().checked_mul(es)?;
+                let (es, _) = self.scalar(s.elem)?;
+                let size = u64::try_from(n).ok()?.next_power_of_two().checked_mul(es)?;
                 Some((size, size.next_power_of_two()))
             }
             _ if is_llvm_ptr(t) => Some((8, 8)),
@@ -103,13 +104,13 @@ impl DataLayout for MlirDefaultLayout {
 }
 
 /// 固定长度的一维向量 `vector<N x T>`：（道数，元素类型）
-pub(crate) fn fixed_vector<'t>(t: Ty) -> Option<(u64, Ty)> {
-    let TypeData::Shaped(s) = t else { return None };
+pub(crate) fn fixed_vector<'t>(ctx: &Context, t: Ty) -> Option<(u64, Ty)> {
+    let Some(s) = Shaped::of(t, ctx) else { return None };
     if s.kind != ShapedKind::Vector {
         return None;
     }
     let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-    Some((u64::try_from(*n).ok()?, &s.elem))
+    Some((u64::try_from(n).ok()?, s.elem))
 }
 
 /// llvm 聚合类型
@@ -132,11 +133,11 @@ pub(crate) fn ext<'t>(t: Ty) -> Option<(&'t str, &'t str)> {
 }
 
 /// `!llvm.array` / `!llvm.struct` 拆成元素
-pub(crate) fn agg(t: Ty) -> Option<Agg> {
-    if let Some(n) = t.llvm_array_len() {
-        return Some(Agg::Array { n, elem: t.llvm_array_elem()? });
+pub(crate) fn agg(ctx: &Context, t: Ty) -> Option<Agg> {
+    if let Some(n) = LlvmArray::of(t, ctx).map(|a| a.len) {
+        return Some(Agg::Array { n, elem: LlvmArray::of(t, ctx).map(|a| a.elem)? });
     }
-    let s = t.llvm_struct_fields()?;
+    let s = LlvmStruct::of(t, ctx)?;
     Some(Agg::Struct { packed: s.packed, fields: s.fields? })
 }
 
@@ -145,22 +146,22 @@ fn align_to(x: u64, a: u64) -> Option<u64> {
 }
 
 /// （字节数，ABI 对齐）：标量问布局，聚合按通用规则
-pub(crate) fn size_align(l: &dyn DataLayout, t: Ty) -> Option<(u64, u64)> {
+pub(crate) fn size_align(ctx: &Context, l: &dyn DataLayout, t: Ty) -> Option<(u64, u64)> {
     if let Some(s) = l.scalar(t) {
         return Some(s);
     }
-    match agg(t)? {
+    match agg(ctx, t)? {
         Agg::Array { n, elem } => {
-            let (s, a) = size_align(l, &elem)?;
+            let (s, a) = size_align(ctx, l, elem)?;
             Some((align_to(s, a)?.checked_mul(n)?, a))
         }
-        Agg::Struct { packed, fields } => struct_layout(&fields, packed, |f| size_align(l, f)).map(|s| (s.size, s.align)),
+        Agg::Struct { packed, fields } => struct_layout(&fields, packed, |f| size_align(ctx, l, *f)).map(|s| (s.size, s.align)),
     }
 }
 
 /// 字节数
-pub(crate) fn size_of(l: &dyn DataLayout, t: Ty) -> Option<u64> {
-    size_align(l, t).map(|x| x.0)
+pub(crate) fn size_of(ctx: &Context, l: &dyn DataLayout, t: Ty) -> Option<u64> {
+    size_align(ctx, l, t).map(|x| x.0)
 }
 
 /// 结构体的布局：各字段的偏移、总字节数（含尾部填充）、对齐；packed 时字段不按对齐排、对齐为 1
@@ -202,29 +203,30 @@ pub(crate) fn gep_offset_of(ssa: &StaticSingleAssignment<'_>, gep: mlircontext::
 
 /// [`gep_offset`] 的计算：元素类型 `elem`、常量下标 `raw`（动态的位置为 `DYNAMIC`）、动态下标 `dynamic`
 fn offset_of(ssa: &StaticSingleAssignment<'_>, elem: Attr, raw: Attr, dynamic: &[mlircontext::ValueId], l: &dyn DataLayout) -> Option<i64> {
-    let AttrData::Type(t) = elem else { return None };
-    let AttrData::DenseArray { values, .. } = raw else { return None };
+    let ctx = ssa.ctx();
+    let AttrData::Type(t) = ctx.attr_data(elem) else { return None };
+    let AttrData::DenseArray { values, .. } = ctx.attr_data(raw) else { return None };
     let mut dynamic = dynamic.iter();
     let mut off: i64 = 0;
-    let mut cur: Ty = IntoStatic::into_static(t.clone());
+    let mut cur: Ty = t.clone();
     for (i, v) in values.iter().enumerate() {
         let mut k: i64 = *v;
         if k == DYNAMIC {
             k = ssa.const_int(*dynamic.next()?)?.as_i64()?;
         }
-        let scaled = |ty: Ty| -> Option<i64> { k.checked_mul(i64::try_from(size_of(l, ty)?).ok()?) };
+        let scaled = |ty: Ty| -> Option<i64> { k.checked_mul(i64::try_from(size_of(ctx, l, ty)?).ok()?) };
         if i == 0 {
-            off = off.checked_add(scaled(&cur)?)?;
+            off = off.checked_add(scaled(cur)?)?;
             continue;
         }
-        match agg(&cur)? {
+        match agg(ctx, cur)? {
             Agg::Array { elem, .. } => {
-                off = off.checked_add(scaled(&elem)?)?;
+                off = off.checked_add(scaled(elem)?)?;
                 cur = elem;
             }
             Agg::Struct { packed, fields } => {
                 let i = usize::try_from(k).ok()?;
-                let fo = *struct_layout(&fields, packed, |f| size_align(l, f))?.offsets.get(i)?;
+                let fo = *struct_layout(&fields, packed, |f| size_align(ctx, l, *f))?.offsets.get(i)?;
                 off = off.checked_add(i64::try_from(fo).ok()?)?;
                 cur = fields.into_iter().nth(i)?;
             }

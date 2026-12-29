@@ -10,6 +10,7 @@
 
 mod empty_tensors;
 
+use crate::consts::{CtxBuild, Signature};
 pub use empty_tensors::EliminateEmptyTensors;
 
 use alloc::collections::BTreeSet;
@@ -21,7 +22,7 @@ use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, TypeData, Sym, OpId, Ty, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, func, memref};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::Change;
 use crate::behaviors::ArgAttrs;
@@ -89,7 +90,7 @@ struct Run<'p, 'c> {
 }
 
 impl<'p, 'c> Run<'p, 'c> {
-    fn analysis<'r, 'a>(&self, ssa: &'r StaticSingleAssignment<'_>) -> BufferAnalysis<'r, 'a>
+    fn analysis<'r, 'a>(&self, ssa: &'r StaticSingleAssignment<'a>) -> BufferAnalysis<'r, 'a>
     where
         'p: 'r,
     {
@@ -97,7 +98,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// 在 `ssa` 上做一步改写，记下删掉、新建的 op；返回新建的 op
-    fn step<'a, R>(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
+    fn step<'a, R>(&mut self, ssa: &mut StaticSingleAssignment<'a>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
         let rw = Rewriter::new(ssa, self.cx.ctx(), self.cx.dialects(), &self.pass.behaviors);
         let mut b = Bufferizer::new(rw, &self.pass.options, &self.pass.table);
         if let Some(s) = &self.state {
@@ -119,13 +120,14 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     fn run(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor) -> Result<(), Failure> {
+        let ctx = &ssa.ctx().clone();
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
-                OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).run(root)?
+                OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).run(ctx, root)?
             } else {
                 let mut an = OneShotAnalyzer::new(ssa, self.pass.config(), self.cx.ctx());
-                an.run(root)?;
+                an.run(ctx, root)?;
                 (an.into_state(), alloc::vec![root])
             };
             if options.test_analysis_only {
@@ -158,7 +160,8 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 上游 `bufferizeModuleOp`：按调用顺序逐个缓冲化函数（不分析的函数每次写都先拷贝），
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
     fn bufferize_module(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId) -> Result<(), Failure> {
-        let (mut funcs, remaining) = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).ordered(module)?;
+        let ctx = &ssa.ctx().clone();
+        let (mut funcs, remaining) = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).ordered(ctx, module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
         for f in funcs {
@@ -184,7 +187,7 @@ impl<'p, 'c> Run<'p, 'c> {
         for f in OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).funcs(module) {
             let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
             let mut attrs = ArgAttrs::new(&mut fo);
-            let removed = attrs.remove("bufferization.buffer_layout") | attrs.remove("bufferization.writable");
+            let removed = attrs.remove(ctx, "bufferization.buffer_layout") | attrs.remove(ctx, "bufferization.writable");
             if removed {
                 self.step(ssa, |b| b.rw().update(f, &fo));
             }
@@ -194,6 +197,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 返回值是 `memref.cast` 的取转换前的值，函数结果类型随之改成更精确的（上游 `foldMemRefCasts`）
     fn fold_casts(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
+        let ctx = &ssa.ctx().clone();
         let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
         if ssa.region(fo.body).blocks().is_empty() {
             return;
@@ -202,30 +206,30 @@ impl<'p, 'c> Run<'p, 'c> {
         let Some(&first) = returns.first() else { return };
         // 上游 `unpackCast`：不从无秩转成有秩的转换
         let unpack = |v: ValueId| match ssa.value(v).defining::<memref::CastOp>() {
-            Some(c) if !(Shaped::memref(ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) && Shaped::memref(ssa.value(v).ty()).is_ok_and(|m| m.has_rank())) => c.source,
+            Some(c) if !(Shaped::memref(ssa.value(c.source).ty(), ctx).is_some_and(|m| !m.rank().is_some()) && Shaped::memref(ssa.value(v).ty(), ctx).is_some_and(|m| m.rank().is_some())) => c.source,
             _ => v,
         };
         let n = ssa.op(first).operands().len();
         let mut types: Vec<Option<Ty>> = Vec::with_capacity(n);
         for i in 0..n {
-            let t = ssa.value(unpack(ssa.op(first).operand(i))).ty().owned();
-            let same = returns.iter().all(|&r| ssa.value(unpack(ssa.op(r).operand(i))).ty() == &t);
+            let t = ssa.value(unpack(ssa.op(first).operands()[i])).ty();
+            let same = returns.iter().all(|&r| ssa.value(unpack(ssa.op(r).operands()[i])).ty() == t);
             types.push(same.then_some(t));
         }
         let mut sets = Vec::new();
         for &r in &returns {
             for (i, t) in types.iter().enumerate() {
-                let v = ssa.op(r).operand(i);
+                let v = ssa.op(r).operands()[i];
                 let u = unpack(v);
                 if t.is_some() && u != v {
                     sets.push((r, i, u));
                 }
             }
         }
-        let Some(ft) = fo.function_type.function() else { return };
-        let results: Vec<Ty> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or_else(|| old.owned())).collect();
+        let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
+        let results: Vec<Ty> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or_else(|| *old)).collect();
         let inputs = ft.inputs.clone();
-        fo.function_type = TypeData::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
+        fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.into(), results: results.into() });
         self.step(ssa, |b| {
             for (r, i, u) in sets {
                 b.rw().set_operand(r, i, u);
@@ -238,6 +242,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 参数上 `bufferization.access = "read" | "write" | "read-write" | "none"`，
     /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
     fn annotate_funcs(&mut self, ssa: &mut StaticSingleAssignment<'_>, module: OpId, state: &OneShotState) {
+        let ctx = &ssa.ctx().clone();
         let m = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx());
         let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
         let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
@@ -246,9 +251,9 @@ impl<'p, 'c> Run<'p, 'c> {
                 continue;
             }
             let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
-            let inputs = fo.function_type.function().map(|t| t.inputs.clone()).unwrap_or_default();
+            let inputs = Signature::of(ctx, fo.function_type).map(|t| t.inputs.clone()).unwrap_or_default();
             for (i, t) in inputs.iter().enumerate() {
-                if !BufferAnalysis::is_tensor(t) {
+                if !BufferAnalysis::is_tensor(ctx, *t) {
                     continue;
                 }
                 let access = match (state.funcs().reads(f, i), state.funcs().writes(f, i)) {
@@ -257,12 +262,12 @@ impl<'p, 'c> Run<'p, 'c> {
                     (false, true) => "write",
                     (false, false) => "none",
                 };
-                ArgAttrs::new(&mut fo).set(i, "bufferization.access", Attribute::str(access));
+                ArgAttrs::new(&mut fo).set(ctx, i, "bufferization.access", ctx.str_attr(&access));
             }
             funcs.push((f, fo));
             for r in m.returns(f) {
                 let n = ssa.op(r).operands().len();
-                let found: Vec<i64> = (0..n).map(|i| m.equivalent_arg(state, f, r, i).map_or(-1, |x| x as i64)).collect();
+                let found: Vec<i64> = (0..n).map(|i| m.equivalent_arg(ctx, state, f, r, i).map_or(-1, |x| x as i64)).collect();
                 if found.iter().any(|&x| x >= 0) {
                     equivalents.push((r, found));
                 }
@@ -273,17 +278,18 @@ impl<'p, 'c> Run<'p, 'c> {
         }
         for (r, found) in equivalents {
             // 属性字典按名字有序
-            let a = NamedAttr { name: Str::from("__equivalent_func_args__"), value: Some(AttrData::Array(found.into_iter().map(Attribute::i64).collect())) };
-            ssa.op_mut(r).edit_attrs(|o, itn| o.set_attr_sorted(itn, a));
+            let a = (ctx.sym("__equivalent_func_args__"), AttrData::Array(found.into_iter().map(|x| ctx.integer(i128::from(x), Ty::I64)).collect()));
+            ssa.op_mut(r).edit(|o, ctx| o.set_attr_sorted(ctx, a.0, a.1));
         }
     }
 
     /// 上游 `bufferizeOp`：按后序逐个缓冲化 `root` 之下的 op，化掉 `to_buffer(to_tensor)`，删没用的 `to_tensor`，检查遗漏
     fn bufferize_op(&mut self, ssa: &mut StaticSingleAssignment<'_>, root: OpId) -> Result<(), Failure> {
+        let ctx = &ssa.ctx().clone();
         let mut to_buffer: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::ToBufferOp>()).collect();
         let mut work: Vec<OpId> = {
             let a = self.analysis(ssa);
-            ssa.op(root).postorder().into_iter().filter(|&o| a.allowed(o) && a.tensor_semantics(o)).collect()
+            ssa.op(root).postorder().into_iter().filter(|&o| a.allowed(o) && a.tensor_semantics(ctx, o)).collect()
         };
         let mut i = 0;
         while i < work.len() {
@@ -295,7 +301,7 @@ impl<'p, 'c> Run<'p, 'c> {
             let name = String::from(ssa.op(o).name());
             let h = {
                 let a = self.analysis(ssa);
-                if !a.tensor_semantics(o) || !a.allowed(o) {
+                if !a.tensor_semantics(ctx, o) || !a.allowed(o) {
                     continue;
                 }
                 match self.pass.table.get(&name) {
@@ -312,7 +318,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 }
                 if ssa.op(n).is::<bufferization::ToBufferOp>() {
                     to_buffer.push(n);
-                } else if !ssa.op(n).is::<bufferization::ToTensorOp>() && a.tensor_semantics(n) && a.allowed(n) {
+                } else if !ssa.op(n).is::<bufferization::ToTensorOp>() && a.tensor_semantics(ctx, n) && a.allowed(n) {
                     work.push(n);
                 }
             }
@@ -328,7 +334,7 @@ impl<'p, 'c> Run<'p, 'c> {
         }
         let dead: Vec<OpId> = ssa.op(root).postorder().into_iter().filter(|&o| ssa.op(o).is::<bufferization::ToTensorOp>()).collect();
         for o in dead {
-            if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() {
+            if ssa.op(o).exists() && !ssa.value(ssa.op(o).results()[0]).has_uses() {
                 self.step(ssa, |b| b.rw().erase(o));
             }
         }
@@ -337,7 +343,7 @@ impl<'p, 'c> Run<'p, 'c> {
         }
         let a = self.analysis(ssa);
         for &o in &work {
-            if self.erased.contains(&o) || !ssa.op(o).exists() || !a.tensor_semantics(o) || !a.allowed(o) {
+            if self.erased.contains(&o) || !ssa.op(o).exists() || !a.tensor_semantics(ctx, o) || !a.allowed(o) {
                 continue;
             }
             if ssa.op(o).is::<bufferization::ToTensorOp>() || ssa.op(o).is::<bufferization::ToBufferOp>() {
@@ -355,46 +361,49 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 把各张量操作数是否原地标在 op 上：`__inplace_operands_attr__ = ["true" | "false" | "none", ..]`
     /// （上游 `annotateOpsWithBufferizationMarkers`）
     fn annotate(ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState) {
+        let ctx = &ssa.ctx().clone();
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         for o in ops {
             let operands = ssa.op(o).operands();
-            if !operands.iter().any(|&v| BufferAnalysis::is_tensor(ssa.value(v).ty())) {
+            if !operands.iter().any(|&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())) {
                 continue;
             }
             let marks: Vec<Attr> = operands
                 .iter()
                 .enumerate()
-                .map(|(i, &v)| match (BufferAnalysis::is_tensor(ssa.value(v).ty()), state.in_place(o, i)) {
-                    (false, _) => Attribute::str("none"),
-                    (true, true) => Attribute::str("true"),
-                    (true, false) => Attribute::str("false"),
+                .map(|(i, &v)| match (BufferAnalysis::is_tensor(ctx, ssa.value(v).ty()), state.in_place(o, i)) {
+                    (false, _) => ctx.str_attr("none"),
+                    (true, true) => ctx.str_attr("true"),
+                    (true, false) => ctx.str_attr("false"),
                 })
                 .collect();
-            Self::set_attr(ssa, o, "__inplace_operands_attr__", AttrData::Array(marks));
+            Self::set_attr(ssa, o, "__inplace_operands_attr__", ctx.attr(AttrData::Array(marks.into())));
         }
     }
 
     /// 按名字有序地设置 op 的属性（属性字典有序）
     fn set_attr(ssa: &mut StaticSingleAssignment<'_>, o: OpId, name: &str, value: Attr) {
-        let a = NamedAttr { name: Str::from(String::from(name)), value: Some(value) };
-        ssa.op_mut(o).edit_attrs(|op, itn| op.set_attr_sorted(itn, a));
+        let ctx = &ssa.ctx().clone();
+        let a = (ctx.sym(&name), value);
+        ssa.op_mut(o).edit(|op, ctx| op.set_attr_sorted(ctx, a.0, a.1));
     }
 
     /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、
     /// `__bbarg_alias_set_attr__ = [[[..], ..], ..]`（每个 region 每个块一组）（上游 `annotateOpsWithAliasSets`）
     fn annotate_aliases(&self, ssa: &mut StaticSingleAssignment<'_>, root: OpId, state: &OneShotState, exec: &MultiThreadExecutor) {
+        let ctx = &ssa.ctx().clone();
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut wanted: Vec<ValueId> = Vec::new();
         for &o in &ops {
             for &v in ssa.op(o).results() {
-                if BufferAnalysis::is_tensor(ssa.value(v).ty()) {
+                if BufferAnalysis::is_tensor(ctx, ssa.value(v).ty()) {
                     wanted.extend(state.aliases_of(v));
                 }
             }
             for &r in ssa.op(o).regions() {
                 for &b in ssa.region(r).blocks() {
                     for &v in ssa.block(b).args() {
-                        if BufferAnalysis::is_tensor(ssa.value(v).ty()) {
+                        if BufferAnalysis::is_tensor(ctx, ssa.value(v).ty()) {
                             wanted.extend(state.aliases_of(v));
                         }
                     }
@@ -405,12 +414,12 @@ impl<'p, 'c> Run<'p, 'c> {
         wanted.dedup();
         let texts = self.cx.dialects().value_names(ssa, &wanted, exec);
         let name = |v: ValueId| wanted.binary_search(&v).map_or_else(|_| String::new(), |i| texts[i].clone());
-        let set = |v: ValueId| AttrData::Array(state.aliases_of(v).into_iter().map(|a| Attribute::str(&name(a))).collect());
+        let set = |v: ValueId| AttrData::Array(state.aliases_of(v).into_iter().map(|a| ctx.str_attr(&name(a))).collect());
         let mut marks: Vec<(OpId, &str, Attr)> = Vec::new();
         for &o in &ops {
-            let results: Vec<Attr> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
+            let results: Vec<Attr> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())).map(|&v| set(v)).collect();
             if !results.is_empty() {
-                marks.push((o, "__opresult_alias_set_attr__", AttrData::Array(results)));
+                marks.push((o, "__opresult_alias_set_attr__", ctx.attr(AttrData::Array(results.into()))));
             }
             let mut any = false;
             let regions: Vec<Attr> = ssa
@@ -419,15 +428,15 @@ impl<'p, 'c> Run<'p, 'c> {
                 .iter()
                 .map(|&r| {
                     let blocks = ssa.region(r).blocks().iter().map(|&b| {
-                        let args: Vec<Attr> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
+                        let args: Vec<Attr> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ctx, ssa.value(v).ty())).map(|&v| set(v)).collect();
                         any |= !args.is_empty();
-                        AttrData::Array(args)
+                        AttrData::Array(args.into())
                     });
-                    AttrData::Array(blocks.collect())
+                    AttrData::Array(blocks.map(|a| ctx.attr(a)).collect())
                 })
                 .collect();
             if any {
-                marks.push((o, "__bbarg_alias_set_attr__", AttrData::Array(regions)));
+                marks.push((o, "__bbarg_alias_set_attr__", ctx.attr(AttrData::Array(regions.into()))));
             }
         }
         for (o, n, a) in marks {

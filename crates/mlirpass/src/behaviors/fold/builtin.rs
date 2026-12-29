@@ -1,7 +1,7 @@
 //! builtin 方言的折叠（MLIR `BuiltinDialect.cpp`）。
 
 use mlircontext::{Attr, AttrData, OpId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::builtin;
 
 use alloc::vec::Vec;

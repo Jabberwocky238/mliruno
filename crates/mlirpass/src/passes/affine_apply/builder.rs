@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap, ApInt, Const};
 use mlirformat::dialects::{affine, arith};
 
@@ -45,33 +45,33 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         AffineMap { dims: nd, syms: ns, results: alloc::vec![expr] }
     }
 
-    fn create_apply(&mut self, map: AffineMap, operands: Vec<ValueId>) -> ValueId {
-        let o = self.rw.create(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() }, self.before);
-        self.rw.ssa().op(o).result(0)
+    fn create_apply(&mut self, ctx: &Context, map: AffineMap, operands: Vec<ValueId>) -> ValueId {
+        let o = self.rw.create(&affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() }, self.before);
+        self.rw.ssa().op(o).results()[0]
     }
 
     /// 上游 `makeComposedAffineApply`：总是建 op
-    pub(crate) fn apply_op(&mut self, map: &AffineMap, operands: &[Ofr]) -> ValueId {
+    pub(crate) fn apply_op(&mut self, ctx: &Context, map: &AffineMap, operands: &[Ofr]) -> ValueId {
         let n = (map.dims + map.syms) as usize;
         let (mut map, mut values) = MapComposer::fold_attributes(map, &operands[..n]);
-        self.composer().compose(&mut map, &mut values);
-        self.create_apply(map, values)
+        self.composer().compose(ctx, &mut map, &mut values);
+        self.create_apply(ctx, map, values)
     }
 
     /// 上游 `makeComposedFoldedAffineApply`：能折叠时不建 op
-    pub(crate) fn apply(&mut self, map: &AffineMap, operands: &[Ofr]) -> Ofr {
-        match self.composer().composed(map, operands) {
+    pub(crate) fn apply(&mut self, ctx: &Context, map: &AffineMap, operands: &[Ofr]) -> Ofr {
+        match self.composer().composed(ctx, map, operands) {
             Ok(r) => r,
-            Err((map, values)) => Ofr::V(self.create_apply(map, values)),
+            Err((map, values)) => Ofr::V(self.create_apply(ctx, map, values)),
         }
     }
 
     /// 上游 `makeComposedFoldedAffineMax`：合并、规范化后各结果都是常量时取最大值，否则建 `affine.max`
-    pub(crate) fn max(&mut self, map: &AffineMap, operands: &[Ofr]) -> Ofr {
+    pub(crate) fn max(&mut self, ctx: &Context, map: &AffineMap, operands: &[Ofr]) -> Ofr {
         let n = (map.dims + map.syms) as usize;
         let (mut map, mut values) = MapComposer::fold_attributes(map, &operands[..n]);
         let composer = self.composer();
-        composer.compose(&mut map, &mut values);
+        composer.compose(ctx, &mut map, &mut values);
         let consts: Vec<Option<i64>> = values.iter().map(|&v| match composer.ofr(v) {
             Ofr::C(c) => Some(c),
             Ofr::V(_) => None,
@@ -81,32 +81,32 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         {
             return Ofr::C(m);
         }
-        let o = self.rw.create(&affine::MaxOp { map: Attribute::from(&map), operands: values, result: Ty::INDEX, ..Default::default() }, self.before);
-        Ofr::V(self.rw.ssa().op(o).result(0))
+        let o = self.rw.create(&affine::MaxOp { map: map.attr(ctx), operands: values, result: Ty::INDEX, ..Default::default() }, self.before);
+        Ofr::V(self.rw.ssa().op(o).results()[0])
     }
 
     /// 上游 `getValueOrCreateConstantIndexOp`
-    pub(crate) fn value(&mut self, x: Ofr) -> ValueId {
+    pub(crate) fn value(&mut self, ctx: &Context, x: Ofr) -> ValueId {
         match x {
             Ofr::V(v) => v,
             Ofr::C(c) => {
-                let value = Attribute::from(Const::int(ApInt::new(64, i128::from(c)), Ty::INDEX)).into_static();
+                let value = Const::int(ApInt::new(64, i128::from(c)), Ty::INDEX).into_attr(ctx);
                 let o = self.rw.create(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, self.before);
-                self.rw.ssa().op(o).result(0)
+                self.rw.ssa().op(o).results()[0]
             }
         }
     }
 
     /// 上游 `delinearizeIndex(.., ArrayRef<OpFoldResult> basis, hasOuterBound)`
-    pub(crate) fn delinearize(&mut self, linear: ValueId, basis: &[Ofr], has_outer_bound: bool) -> Vec<ValueId> {
+    pub(crate) fn delinearize(&mut self, ctx: &Context, linear: ValueId, basis: &[Ofr], has_outer_bound: bool) -> Vec<ValueId> {
         let basis = if has_outer_bound { &basis[1..] } else { basis };
         let mul = Self::infer(AffineExpr::Sym(0).mul(AffineExpr::Sym(1)));
         // 除数从内到外
         let mut divisors = Vec::with_capacity(basis.len());
         let mut prod = Ofr::C(1);
         for &e in basis.iter().rev() {
-            prod = self.apply(&mul, &[e, prod]);
-            divisors.push(self.value(prod));
+            prod = self.apply(ctx, &mul, &[e, prod]);
+            divisors.push(self.value(ctx, prod));
         }
         let div = Self::infer(AffineExpr::Dim(0).floor_div(AffineExpr::Dim(1)));
         let rem = Self::infer(AffineExpr::Dim(0).modulo(AffineExpr::Dim(1)));
@@ -114,15 +114,15 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         let mut residual = linear;
         for &d in divisors.iter().rev() {
             // 上游 `getDivMod`
-            results.push(self.apply_op(&div, &[Ofr::V(residual), Ofr::V(d)]));
-            residual = self.apply_op(&rem, &[Ofr::V(residual), Ofr::V(d)]);
+            results.push(self.apply_op(ctx, &div, &[Ofr::V(residual), Ofr::V(d)]));
+            residual = self.apply_op(ctx, &rem, &[Ofr::V(residual), Ofr::V(d)]);
         }
         results.push(residual);
         results
     }
 
     /// 上游 `linearizeIndex(.., multiIndex, basis)`：`basis` 可以少最外一维
-    pub(crate) fn linearize(&mut self, multi: &[Ofr], basis: &[Ofr]) -> Ofr {
+    pub(crate) fn linearize(&mut self, ctx: &Context, multi: &[Ofr], basis: &[Ofr]) -> Ofr {
         let mut sizes = Vec::with_capacity(multi.len());
         if multi.len() == basis.len() + 1 {
             sizes.push(AffineExpr::Const(1));
@@ -133,7 +133,7 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         for r in (0..sizes.len().saturating_sub(1)).rev() {
             strides[r] = strides[r + 1].clone().mul(sizes[r + 1].clone());
         }
-        let strides: Vec<Ofr> = strides.into_iter().map(|e| self.apply(&Self::infer(e), basis)).collect();
+        let strides: Vec<Ofr> = strides.into_iter().map(|e| self.apply(ctx, &Self::infer(e), basis)).collect();
         // 上游 `computeLinearIndex(0, strides, multi)`：s0 + Σ s(2i+1) * s(2i+2)
         let mut expr = AffineExpr::Sym(0);
         let mut values = alloc::vec![Ofr::C(0)];
@@ -143,6 +143,6 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
             values.push(x);
             values.push(s);
         }
-        self.apply(&Self::infer(expr), &values)
+        self.apply(ctx, &Self::infer(expr), &values)
     }
 }

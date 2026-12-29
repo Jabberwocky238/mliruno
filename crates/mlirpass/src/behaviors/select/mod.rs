@@ -21,12 +21,13 @@ mod overflow;
 mod rotate;
 mod wide;
 
+use mlirformat::{Const, ApInt};
 use core::marker::PhantomData;
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId, StaticSingleAssignment, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
@@ -310,10 +311,10 @@ pub(crate) trait ISel<'s, 'a>: FISel<'s, 'a> {
     fn const_wide(&self, v: ValueId) -> Option<i128>;
     /// `v` 是整数常量（`llvm.mlir.constant`）时按其位宽规范化后的值：先按 64 位读（负数、超出 i64 的无符号写法都按
     /// 2^64 回绕），再按 [`ISel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
-    fn const_int(&self, v: ValueId) -> Option<i64> {
+    fn const_int(&self, ctx: &Context, v: ValueId) -> Option<i64> {
         let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        let w = Self::width_of(self.ir().cfg().interners().legacy_type(c.res))?;
-        let raw = c.value.int_at(Ty::I64)?.signed() as i64;
+        let w = Self::width_of(c.res)?;
+        let raw = ApInt::of_attr(ctx, c.value, Ty::I64)?.signed() as i64;
         Some(crate::passes::normalize(raw, w))
     }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
@@ -491,15 +492,15 @@ pub(crate) fn int_cond<'s, 'a, E: ISel<'s, 'a>>(p: ICmpPredicate, w: u32) -> u8 
 /// `cmpxchg` 的结果只给 `extractvalue` 用时，这些使用者
 pub(crate) fn cmpxchg_users<'s, 'a, E: ISel<'s, 'a>>(e: &E, op: OpId) -> Option<Vec<OpId>> {
     let ssa = e.ir();
-    let users: Vec<OpId> = ssa.value(ssa.op(op).result(0)).uses().iter().map(|u| u.op).collect();
+    let users: Vec<OpId> = ssa.value(ssa.op(op).results()[0]).uses().iter().map(|u| u.op).collect();
     users.iter().all(|&u| ssa.op(u).is::<mlirformat::dialects::llvm::ExtractValueOp>()).then_some(users)
 }
 
 /// 把 `cmpxchg` 的 `extractvalue` 使用者换成旧值（第 0 项）/ 成功位（第 1 项）（`cmpxchg` 本身由调用方删）
-pub(crate) fn deliver_cmpxchg<'s, 'a, E: ISel<'s, 'a>>(e: &mut E, users: Vec<OpId>, old: ValueId, ok: ValueId) {
+pub(crate) fn deliver_cmpxchg<'s, 'a, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, users: Vec<OpId>, old: ValueId, ok: ValueId) {
     for u in users {
         let Some(x) = e.ir().op(u).get::<mlirformat::dialects::llvm::ExtractValueOp>() else { continue };
-        let v = match x.position.ints().and_then(|p| p.first().copied()) {
+        let v = match Const::ints_of(ctx, x.position).and_then(|p| p.first().copied()) {
             Some(0) => old,
             Some(1) => ok,
             _ => continue,
@@ -533,8 +534,8 @@ impl Features {
 }
 
 /// 寄存器宽 `E::XLEN` 两倍的整数（64 位目标的 `i128`、RV32 的 `i64`）：拆成一对放（见 `wide.rs`）
-pub(crate) fn wide_of<'s, 'a: 's, E: ISel<'s, 'a>>(t: Ty) -> bool {
-    matches!(t, TypeData::Integer { width, .. } if *width == 2 * E::XLEN)
+pub(crate) fn wide_of<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if width == 2 * E::XLEN)
 }
 
 /// 浮点二元运算

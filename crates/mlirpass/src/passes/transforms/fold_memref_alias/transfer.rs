@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, AttrTrait, Context};
 use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{memref, vector};
 
@@ -34,16 +34,16 @@ impl Transfer for vector::TransferReadOp {
         &self.indices
     }
     fn permutation_map(&self) -> Attr {
-        &self.permutation_map
+        self.permutation_map
     }
     fn in_bounds(&self) -> Attr {
-        &self.in_bounds
+        self.in_bounds
     }
     fn masked(&self) -> bool {
         !self.mask.is_empty()
     }
     fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty {
-        rw.ssa().cfg().interners().legacy_type(self.vector).clone()
+        self.vector.clone()
     }
     fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }
@@ -58,17 +58,16 @@ impl Transfer for vector::TransferWriteOp {
         &self.indices
     }
     fn permutation_map(&self) -> Attr {
-        &self.permutation_map
+        self.permutation_map
     }
     fn in_bounds(&self) -> Attr {
-        &self.in_bounds
+        self.in_bounds
     }
     fn masked(&self) -> bool {
         !self.mask.is_empty()
     }
     fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Ty {
-        use IntoStatic;
-        rw.ssa().value(self.value_to_store).ty().clone().into_static()
+        rw.ssa().value(self.value_to_store).ty().clone()
     }
     fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attr) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }
@@ -88,11 +87,11 @@ fn minor_identity(rank: usize, n: usize) -> AffineMap {
     AffineMap { dims: rank as u32, syms: 0, results: (rank - n..rank).map(|d| AffineExpr::Dim(d as u32)).collect() }
 }
 
-fn rank_of(t: Ty) -> Option<usize> {
-    if let Ok(m) = Shaped::memref(t) {
+fn rank_of(ctx: &Context, t: Ty) -> Option<usize> {
+    if let Some(m) = Shaped::memref(t, ctx) {
         return m.shape().map(<[Dim]>::len);
     }
-    Shaped::vector(t).ok()?.shape().map(<[Dim]>::len)
+    Shaped::vector(t, ctx)?.shape.map(<[Dim]>::len)
 }
 
 struct TransferOfAlias<T>(core::marker::PhantomData<fn() -> T>);
@@ -110,15 +109,15 @@ where
     type Root = T;
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(d) = rw.ssa().value(r.base()).defining_op() else { return false };
-        let Ok(perm) = AffineMap::try_from(r.permutation_map()) else { return false };
-        if perm.has_out_of_bounds_dim(r.in_bounds()) {
+        let Some(perm) = AffineMap::of(r.permutation_map(), ctx) else { return false };
+        if perm.has_out_of_bounds_dim(ctx, r.in_bounds()) {
             return false;
         }
-        let Some(vec_rank) = rank_of(&r.vector_type(rw)) else { return false };
+        let Some(vec_rank) = rank_of(ctx, r.vector_type(rw)) else { return false };
         let ty_of = |rw: &Rewriter<'_, 'a>, v: ValueId| {
-            use IntoStatic;
-            rw.ssa().value(v).ty().clone().into_static()
+            rw.ssa().value(v).ty().clone()
         };
         let def = rw.ssa().op(d);
         let (source, indices, map) = if let Some(x) = def.get::<memref::SubViewOp>() {
@@ -128,42 +127,42 @@ where
             }
             let map = expand_dims(&perm, p.offsets.len(), &p.dropped_dims());
             let mut f = AliasFolder::new(rw, op);
-            let Some(idx) = f.through_subview(&x, r.indices()) else { return false };
+            let Some(idx) = f.through_subview(ctx, &x, r.indices()) else { return false };
             (x.source, idx, map)
         } else if let Some(x) = def.get::<memref::ExpandShapeOp>() {
-            let Some(src_rank) = rank_of(&ty_of(rw, x.src)) else { return false };
-            let Some(g) = Reassociation::parse(&x.reassociation) else { return false };
+            let Some(src_rank) = rank_of(ctx, ty_of(rw, x.src)) else { return false };
+            let Some(g) = Reassociation::parse(ctx, x.reassociation) else { return false };
             if src_rank < vec_rank {
                 return false;
             }
             let mut results = Vec::with_capacity(perm.results.len());
             for e in &perm.results {
                 let AffineExpr::Dim(dim) = e else { return false };
-                let Some(s) = g.groups().iter().position(|grp| grp.last() == Some(&(*dim as usize))) else { return false };
+                let Some(s) = g.groups().iter().position(|grp| grp.last() == Some(&(dim as usize))) else { return false };
                 results.push(AffineExpr::Dim(s as u32));
             }
             let map = AffineMap { dims: src_rank as u32, syms: 0, results };
             let mut f = AliasFolder::new(rw, op);
-            let Some(idx) = f.through_expand(&x, r.indices(), !r.masked()) else { return false };
+            let Some(idx) = f.through_expand(ctx, &x, r.indices(), !r.masked()) else { return false };
             (x.src, idx, map)
         } else if let Some(x) = def.get::<memref::CollapseShapeOp>() {
-            let Some(base_rank) = rank_of(&ty_of(rw, r.base())) else { return false };
+            let Some(base_rank) = rank_of(ctx, ty_of(rw, r.base())) else { return false };
             if perm != minor_identity(base_rank, vec_rank) {
                 return false;
             }
-            let Some(src_rank) = rank_of(&ty_of(rw, x.src)) else { return false };
-            let Some(g) = Reassociation::parse(&x.reassociation) else { return false };
+            let Some(src_rank) = rank_of(ctx, ty_of(rw, x.src)) else { return false };
+            let Some(g) = Reassociation::parse(ctx, x.reassociation) else { return false };
             let gs = g.groups();
             if src_rank < vec_rank || vec_rank > gs.len() || !gs[gs.len() - vec_rank..].iter().all(|x| x.len() == 1) {
                 return false;
             }
             let mut f = AliasFolder::new(rw, op);
-            let Some(idx) = f.through_collapse(&x, r.indices(), !r.masked()) else { return false };
+            let Some(idx) = f.through_collapse(ctx, &x, r.indices(), !r.masked()) else { return false };
             (x.src, idx, minor_identity(src_rank, vec_rank))
         } else {
             return false;
         };
-        let new = r.moved(source, indices, Attribute::from(&map));
+        let new = r.moved(source, indices, map.attr(ctx));
         rw.update(op, &new)
     }
 }

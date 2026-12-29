@@ -15,11 +15,12 @@
 //! - 每个整数 `icmp`：两边在它所在的块里的范围能定出结果就换成常量（数组边界检查、溢出检查），之后由 instcombine 删分支；
 //!   `x + y` 与 `x` 比（无符号加法溢出检查）时，两边范围说明加法不回绕就按 `x + y ≥ x` 定。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, ValueId};
-use mlirformat::ApInt;
+use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, ValueId, Context, Ty};
+use mlirformat::{ApInt, Const};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{At, StaticSingleAssignment};
@@ -89,11 +90,11 @@ impl Pass for IndVarSimplify {
                 }
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let decided = InductionRanges::new(ssa, &cfg, r, &self.branches).decide();
+            let decided = InductionRanges::new(ssa, &cfg, r, &self.branches).decide(ctx);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
                 let ty = ssa.value(res).ty();
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: AttrData::Bool(k), res: ty, ..Default::default() }, At::Before(o));
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(k)), res: ty, ..Default::default() }, At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }
@@ -107,6 +108,7 @@ impl IndVarSimplify {
     /// 常数 C、进入值都是常量（相差 d）或是同一个值（d = 0）时，b 恒等于 a + d（模 2^w 精确，回绕也成立）：b 的用处换成
     /// a + d，之后 b 没人用、由区域化简删掉。bench 的 input()（Range 的下标与 Vec 的写入位置每圈都加 1）：每圈少一次 add、一个寄存器
     fn merge_ivs(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+        let ctx = cx.ctx();
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let [latch] = l.latches[..] else { continue };
@@ -137,9 +139,9 @@ impl IndVarSimplify {
             let affine: Vec<Option<u64>> = (0..args.len()).map(|j| offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)).collect();
             for i in 0..args.len() {
                 let Some(c) = affine[i] else { continue };
-                let Some(w) = ssa.value(args[i]).ty().scalar_int_width().filter(|&w| w <= 64) else { continue };
+                let Some(w) = ctx.scalar_int_width(ssa.value(args[i]).ty()).filter(|&w| w <= 64) else { continue };
                 for j in 0..args.len() {
-                    if j == i || affine[j].is_some() || ssa.value(args[j]).ty().scalar_int_width() != Some(w) {
+                    if j == i || affine[j].is_some() || ctx.scalar_int_width(ssa.value(args[j]).ty()) != Some(w) {
                         continue;
                     }
                     let Some(k) = offset_from(ssa, next[j], args[i]) else { continue };
@@ -154,13 +156,13 @@ impl IndVarSimplify {
                         continue;
                     }
                     let ty_id = ssa.value(b).ty();
-                    let ty = IntoStatic::into_static(ssa.value(b).ty().clone());
+                    let ty = ssa.value(b).ty().clone();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = if d == 0 {
                         args[i]
                     } else {
                         let mut bld = Build::new(ssa, cx.dialects());
-                        let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: ty_id, ..Default::default() }, at);
+                        let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, at);
                         bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty_id, ..Default::default() }, at)
                     };
                     // repl 只用到 a，不用 b：b 的用处全部换掉
@@ -218,8 +220,8 @@ impl IndVarSimplify {
                         let g = llvm::GEPOp {
                             base: args[i],
                             dynamic_indices: alloc::vec::Vec::new(),
-                            raw_constant_indices: Attribute::dense_array(32, &[d]),
-                            elem_type: AttrData::Type(Ty::I8),
+                            raw_constant_indices: ctx.dense_array(32, &[d]),
+                            elem_type: ctx.attr(AttrData::Type(Ty::I8)),
                             res: ty,
                             ..Default::default()
                         };
@@ -232,7 +234,7 @@ impl IndVarSimplify {
             // （下标，宽度，步长）
             let ivs: Vec<(usize, u32, u64)> = (0..args.len())
                 .filter_map(|j| {
-                    let w = ssa.value(args[j]).ty().scalar_int_width().filter(|&w| w <= 64)?;
+                    let w = ctx.scalar_int_width(ssa.value(args[j]).ty()).filter(|&w| w <= 64)?;
                     let st = offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)?;
                     Some((j, w, ApInt::low_bits(st, w)))
                 })
@@ -264,13 +266,13 @@ impl IndVarSimplify {
                         D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
                     };
                     let ty_id = ssa.value(b).ty();
-                    let ty = IntoStatic::into_static(ssa.value(b).ty().clone());
+                    let ty = ssa.value(b).ty().clone();
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                     let repl = match d {
                         D::Const(0) => a,
                         D::Const(d) => {
                             let mut bld = Build::new(ssa, cx.dialects());
-                            let dc = bld.value(&llvm::ConstantOp { value: Attribute::of_int((d as i64) as i128, ty.clone()), res: ty_id, ..Default::default() }, at);
+                            let dc = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((d as i64) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, at);
                             bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty_id, ..Default::default() }, at)
                         }
                         D::Value(dv) => {
@@ -293,6 +295,7 @@ impl IndVarSimplify {
     /// 范围分析能从出口分支的另一侧得到 `i < c0 + N / s`（切片迭代器 `chunks_exact` + `enumerate` 里的下标越界检查）。
     /// 改了返回真（CFG 要重算）
     fn lftr(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) -> bool {
+        let ctx = cx.ctx();
         let Some(cfg) = Cfg::new(ssa, r) else { return false };
         for l in loops(&cfg) {
             let [latch] = l.latches[..] else { continue };
@@ -323,7 +326,7 @@ impl IndVarSimplify {
                     if k == j {
                         return None;
                     }
-                    let w = ssa.value(a).ty().scalar_int_width()?;
+                    let w = ctx.scalar_int_width(ssa.value(a).ty())?;
                     let c0 = ssa.const_u64(init[k])?;
                     (offset_from(ssa, next[k], a) == Some(1)).then_some(())?;
                     let end = c0.checked_add(trip)?;
@@ -331,10 +334,10 @@ impl IndVarSimplify {
                 });
                 let Some((i, end)) = counter else { continue };
                 let ty_id = ssa.value(i).ty();
-                let ty = IntoStatic::into_static(ssa.value(i).ty().clone());
+                let ty = ssa.value(i).ty().clone();
                 let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
                 let mut b = Build::new(ssa, cx.dialects());
-                let k = b.value(&llvm::ConstantOp { value: Attribute::of_int(end as i128, ty.clone()), res: ty_id, ..Default::default() }, At::Before(term));
+                let k = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(end as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, At::Before(term));
                 let h_res = mlircontext::Ty::I1;
                 let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: h_res, ..Default::default() }, At::Before(term));
                 let old = br.condition;
@@ -354,7 +357,7 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

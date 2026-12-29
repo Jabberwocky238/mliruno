@@ -13,8 +13,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId};
-use mlirformat::{ABI, AbiCall, AbiClass, AbiLoc};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{ABI, AbiCall, AbiClass, AbiLoc, Const, Printer};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, SysV64, Vreg};
@@ -24,7 +24,7 @@ use mlirformat::Reg;
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
 use crate::passes::conversions::llvm_lower::{NarrowExt, leaf_value, leaves, var_fixed};
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
 use crate::passes::conversions::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};
@@ -40,21 +40,21 @@ fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<AbiLoc>> {
 }
 
 /// 返回值 / 结果寄存器（类型，[`SysV64`]）
-fn ret_regs(cs: &[Class]) -> Option<Vec<Ty>> {
+fn ret_regs(ctx: &Context, cs: &[Class]) -> Option<Vec<Ty>> {
     let vals: Vec<Vec<AbiClass>> = cs.iter().map(|&c| alloc::vec![c.abi()]).collect();
     let locs = SysV64.rets(&vals)?;
     Some(locs.iter().map(|l| match l[..] {
         [AbiLoc::Gpr(n)] => phys(n).into(),
-        [AbiLoc::Fpr(n)] => xmm(n).to_type(),
+        [AbiLoc::Fpr(n)] => xmm(n).ty(ctx),
         _ => unreachable!("x86-64 的返回值只放寄存器"),
     }).collect())
 }
 
 /// 把值 `x` 拷到物理寄存器（类型 `r`）
-fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: Ty) -> ValueId {
-    match Gpr::try_from(r) {
+fn copy_to(ctx: &Context, e: &mut Emit<'_, '_, '_>, x: ValueId, r: Ty) -> ValueId {
+    match Gpr::from_type(ctx, r) {
         Ok(g) => e.mv_to(x, g),
-        Err(_) => e.fmv_to(x, Vreg::from_type(r).expect("返回值寄存器是 gpr 或 xmm")),
+        Err(_) => e.fmv_to(x, Vreg::from_type(ctx, r).expect("返回值寄存器是 gpr 或 xmm")),
     }
 }
 
@@ -62,30 +62,30 @@ fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, r: Ty) -> ValueId {
 type LeafParts = (Vec<i64>, Vec<Class>);
 
 /// 聚合类型的各叶子：（位置，占的寄存器）；有放不进寄存器的叶子时为 `None`
-fn leaf_parts(t: Ty) -> Option<Vec<LeafParts>> {
-    let class = |t: Ty| match t {
-        Ty::Int(w) if w <= 64 => Some(alloc::vec![Class::X(w)]),
-        Ty::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
-        Ty::Ptr => Some(alloc::vec![Class::X(64)]),
-        Ty::F32 => Some(alloc::vec![Class::F32]),
-        Ty::F64 => Some(alloc::vec![Class::F64]),
+fn leaf_parts(ctx: &Context, t: Ty) -> Option<Vec<LeafParts>> {
+    let class = |t: LlvmTy| match t {
+        LlvmTy::Int(w) if w <= 64 => Some(alloc::vec![Class::X(w)]),
+        LlvmTy::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
+        LlvmTy::Ptr => Some(alloc::vec![Class::X(64)]),
+        LlvmTy::F32 => Some(alloc::vec![Class::F32]),
+        LlvmTy::F64 => Some(alloc::vec![Class::F64]),
         _ => None,
     };
-    leaves(&Ty::of(t)?).into_iter().map(|(at, t, _)| Some((at, class(t)?))).collect()
+    leaves(&LlvmTy::of(ctx, t)?).into_iter().map(|(at, t, _)| Some((at, class(t)?))).collect()
 }
 
 /// 返回值 `v` 的各部分：（类，值）。聚合按叶子拆，没填过的叶子（undef）值为 `None`；聚合不是 `insertvalue` 拼出来的为 `None`
-fn ret_parts(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Vec<(Class, Option<ValueId>)>> {
+fn ret_parts(ctx: &Context, e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Vec<(Class, Option<ValueId>)>> {
     let ty = e.rw.ty_of(v);
-    let fields = match Class::parts(ty) {
+    let fields = match Class::parts(ctx, ty) {
         Some(cs) => alloc::vec![(cs, Some(v))],
-        None => leaf_parts(ty)?.into_iter().map(|(at, cs)| Some((cs, leaf_value(e.rw.ssa(), v, &at)?))).collect::<Option<Vec<_>>>()?,
+        None => leaf_parts(ctx, ty)?.into_iter().map(|(at, cs)| Some((cs, leaf_value(e.rw.ssa(), v, &at)?))).collect::<Option<Vec<_>>>()?,
     };
     let mut out = Vec::with_capacity(fields.len());
     for (cs, x) in fields {
         match x {
             Some(x) => {
-                let xs = e.parts(x)?;
+                let xs = e.parts(ctx, x)?;
                 if xs.len() != cs.len() {
                     return None;
                 }
@@ -104,14 +104,15 @@ impl<'a> Rule<'a> for Return {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         let mut implicit = Vec::new();
         match r.arg[..] {
             [] => {}
             [v] => {
-                let Some(parts) = ret_parts(&mut e, v) else { return false };
+                let Some(parts) = ret_parts(ctx, &mut e, v) else { return false };
                 let (cs, mut xs): (Vec<Class>, Vec<Option<ValueId>>) = parts.into_iter().unzip();
-                let Some(regs) = ret_regs(&cs) else { return false };
+                let Some(regs) = ret_regs(ctx, &cs) else { return false };
                 let ext = NarrowExt::of_return(e.rw.ssa(), op);
                 if let Some(Some(x)) = xs.first_mut() {
                     *x = ext32(&mut e, *x, &cs, ext);
@@ -119,7 +120,7 @@ impl<'a> Rule<'a> for Return {
                 // 没填过的部分不管：那个寄存器里是什么都行
                 for (x, r) in xs.into_iter().zip(regs) {
                     if let Some(x) = x {
-                        implicit.push(copy_to(&mut e, x, &r));
+                        implicit.push(copy_to(ctx, &mut e, x, r));
                     }
                 }
             }
@@ -149,26 +150,26 @@ fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec
 
 /// 按 SysV 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`call`，
 /// 返回值（类 `rets`）拷回虚拟寄存器。`fixed`：变参调用的固定参数个数。实参类型不认识时为 `None`（什么也没生成）
-pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: Option<usize>, rets: &[Class]) -> Option<Vec<ValueId>> {
-    let ret_regs = ret_regs(rets)?;
+pub(super) fn emit_call(ctx: &Context, e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: Option<usize>, rets: &[Class]) -> Option<Vec<ValueId>> {
+    let ret_regs = ret_regs(ctx, rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
-        classes.push(Class::parts(e.rw.ssa().value(v).ty())?);
+        classes.push(Class::parts(ctx, e.rw.ssa().value(v).ty())?);
     }
-    let mut xs: Vec<Vec<ValueId>> = args.iter().map(|&v| e.parts(v)).collect::<Option<_>>()?;
+    let mut xs: Vec<Vec<ValueId>> = args.iter().map(|&v| e.parts(ctx, v)).collect::<Option<_>>()?;
     extend_args(e, &mut xs, &classes, ext);
     let callee = match target {
         Ok(name) => Ok(name),
         Err(f) => Err(e.get(f)?),
     };
-    emit_call_regs(e, callee, &xs, &classes, fixed, rets, ret_regs)
+    emit_call_regs(ctx, e, callee, &xs, &classes, fixed, rets, ret_regs)
 }
 
 /// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
-fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Ty>) -> Option<Vec<ValueId>> {
-    let (implicit_uses, cur_sp) = call_args(e, callee.is_err(), xs, classes, fixed);
+fn emit_call_regs(ctx: &Context, e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Ty>) -> Option<Vec<ValueId>> {
+    let (implicit_uses, cur_sp) = call_args(ctx, e, callee.is_err(), xs, classes, fixed);
     // 结果类型存驻留句柄（T45 S3b）
-    let implicit_defs: Vec<mlircontext::Ty> = ret_regs.iter().map(|t| e.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let implicit_defs: Vec<mlirformat::LlvmTy> = ret_regs.iter().map(|t| t).collect();
     let call = match callee {
         Ok(name) => e.op(&x86::Call { target: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
         Err(f) => e.op(&x86::CallR64 { src1: f, rsp: cur_sp.expect("间接调用备了 rsp"), implicit_uses, implicit_defs, ..Default::default() }),
@@ -178,7 +179,7 @@ fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs:
 
 /// 实参就位（栈上的先存，再拷进参数寄存器，拷贝紧挨着调用；变参调用另给 `al` = 向量寄存器个数）：返回隐式读与调用时的 rsp
 /// （经寄存器调用、或有栈上实参时有）
-fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>) -> (Vec<ValueId>, Option<ValueId>) {
+fn call_args(ctx: &Context, e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>) -> (Vec<ValueId>, Option<ValueId>) {
     let locs = assign_args(classes);
     let vector_regs = locs.iter().flatten().filter(|l| matches!(l, AbiLoc::Fpr(_))).count() as i64;
     let xs: Vec<ValueId> = xs.concat();
@@ -187,7 +188,7 @@ fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], clas
     // 调用时的 rsp：`mov rsp, rsp_in` 标出（寄存器分配时换成序言之后的 rsp）；栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
     let need_sp = indirect || locs.iter().any(|l| matches!(l, AbiLoc::Stack(_)));
     let cur_sp = need_sp.then(|| {
-        let sp_in = e.sp();
+        let sp_in = e.sp(ctx);
         e.mv_to(sp_in, phys(RSP))
     });
     let mut regs: Vec<(ValueId, Ty)> = Vec::with_capacity(xs.len());
@@ -203,10 +204,10 @@ fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], clas
                 };
             }
             AbiLoc::Gpr(n) => regs.push((x, phys(n).into())),
-            AbiLoc::Fpr(n) => regs.push((x, xmm(n).to_type())),
+            AbiLoc::Fpr(n) => regs.push((x, xmm(n).ty(ctx))),
         }
     }
-    let mut implicit_uses: Vec<ValueId> = regs.iter().map(|(x, r)| copy_to(e, *x, r)).collect();
+    let mut implicit_uses: Vec<ValueId> = regs.iter().map(|(x, r)| copy_to(ctx, e, *x, *r)).collect();
     if fixed.is_some() {
         implicit_uses.push(e.li_to(vector_regs, 0));
     }
@@ -217,7 +218,7 @@ fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], clas
 fn call_results(e: &mut Emit<'_, '_, '_>, call: OpId, rets: &[Class]) -> Vec<ValueId> {
     let mut vals = Vec::with_capacity(rets.len());
     for (i, &c) in rets.iter().enumerate() {
-        let phys = e.rw.ssa().op(call).result(i);
+        let phys = e.rw.ssa().op(call).results()[i];
         vals.push(match c {
             Class::X(1) => e.and_imm(phys, 1),
             Class::X(_) => e.mv_to(phys, XV),
@@ -244,38 +245,39 @@ struct CallShape {
 impl CallShape {
     /// 结果：一个标量 / `i128`，或这些组成的聚合（只被取叶子的 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
     fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Ty], callee: &Option<Attr>, callee_operands: &[ValueId], var_callee_type: &Option<Attr>, arg_attrs: Option<Attr>) -> Option<Self> {
+        let ctx = rw.ctx();
         if result.len() > 1 {
             return None;
         }
-        let fixed = match var_callee_type {
+        let fixed = match var_callee_type.map(|x| ctx.attr_data(x)) {
             None => None,
             Some(AttrData::Type(TypeData::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
             Some(_) => return None,
         };
         let leaves: Vec<LeafParts> = match result.first() {
             None => Vec::new(),
-            Some(t) => match Class::parts(t) {
+            Some(t) => match Class::parts(ctx, *t) {
                 Some(cs) => alloc::vec![(Vec::new(), cs)],
-                None => leaf_parts(t)?,
+                None => leaf_parts(ctx, *t)?,
             },
         };
-        let is_agg = result.first().is_some_and(|t| Class::parts(t).is_none());
+        let is_agg = result.first().is_some_and(|t| Class::parts(ctx, *t).is_none());
         if is_agg {
-            let res = rw.ssa().op(op).result(0);
-            let leaf = |u: OpId| rw.ssa().op(u).get::<llvm::ExtractValueOp>().and_then(|x| x.position.ints()).is_some_and(|p| leaves.iter().any(|(at, _)| *at == p));
+            let res = rw.ssa().op(op).results()[0];
+            let leaf = |u: OpId| rw.ssa().op(u).get::<llvm::ExtractValueOp>().and_then(|x| Const::ints_of(ctx, x.position)).is_some_and(|p| leaves.iter().any(|(at, _)| *at == p));
             if !rw.ssa().value(res).uses().iter().all(|u| leaf(u.op)) {
                 return None;
             }
         }
-        let (target, args) = match callee {
-            Some(AttrData::SymbolRef(path)) => (Ok(String::from(&**path.last()?)), callee_operands.to_vec()),
+        let (target, args) = match callee.map(|x| ctx.attr_data(x)) {
+            Some(AttrData::SymbolRef(path)) => (Ok(String::from(ctx.sym_str(*path.last()?))), callee_operands.to_vec()),
             Some(_) => return None,
             None => {
                 let (&f, rest) = callee_operands.split_first()?;
                 (Err(f), rest.to_vec())
             }
         };
-        let ext = NarrowExt::all(arg_attrs, args.len());
+        let ext = NarrowExt::all(ctx, arg_attrs, args.len());
         Some(Self { target, args, fixed, leaves, is_agg, ext })
     }
 
@@ -285,6 +287,7 @@ impl CallShape {
 
     /// 用拷回虚拟寄存器的结果 `vals` 替换 `op` 的结果（聚合时替换各 `extractvalue`），删掉 `op`
     fn replace(&self, rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId]) {
+        let ctx = rw.ctx();
         let mut parts = Vec::with_capacity(self.leaves.len());
         let mut pos = 0;
         for (_, g) in &self.leaves {
@@ -303,11 +306,11 @@ impl CallShape {
         } else if !self.is_agg {
             put(rw, op, &parts[0]);
         } else {
-            let res = rw.ssa().op(op).result(0);
+            let res = rw.ssa().op(op).results()[0];
             let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
             for u in users {
                 let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-                let Some(p) = x.position.ints().and_then(|p| self.leaves.iter().position(|(at, _)| *at == p)) else { continue };
+                let Some(p) = Const::ints_of(ctx, x.position).and_then(|p| self.leaves.iter().position(|(at, _)| *at == p)) else { continue };
                 put(rw, u, &parts[p]);
             }
             rw.erase(op);
@@ -322,14 +325,15 @@ impl<'a> Rule<'a> for Call {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         // 保证的尾调用还没做：报错，不退成普通调用
         if r.is_musttail() || !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<Ty> = r.result.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
-        let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
+        let results: Vec<Ty> = r.result.iter().map(|&t| t.clone()).collect();
+        let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs) else { return false };
         let mut e = Emit::new(rw, op);
-        let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, &shape.ext, shape.fixed, &shape.rets()) else { return false };
+        let Some(vals) = emit_call(ctx, &mut e, shape.target.clone(), &shape.args, &shape.ext, shape.fixed, &shape.rets()) else { return false };
         shape.replace(e.rw, op, &vals);
         true
     }
@@ -344,13 +348,14 @@ impl<'a> Rule<'a> for Invoke {
     type Root = llvm::InvokeOp;
 
     fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let results: Vec<Ty> = r.result.iter().map(|&t| rw.ssa().cfg().interners().legacy_type(t).clone()).collect();
-        let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
+        let results: Vec<Ty> = r.result.iter().map(|&t| t.clone()).collect();
+        let Some(shape) = CallShape::of(rw, op, &results, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs) else { return false };
         let rets = shape.rets();
-        let Some(mut implicit_defs) = ret_regs(&rets) else { return false };
+        let Some(mut implicit_defs) = ret_regs(ctx, &rets) else { return false };
         // rax / rdx 不是返回值时也作隐式写（排在返回值之后），落地块从这里取
         for n in [0, 2] {
             let t: Ty = phys(n).into();
@@ -370,10 +375,10 @@ impl<'a> Rule<'a> for Invoke {
         let mut e = Emit::new(rw, op);
         let mut classes = Vec::with_capacity(shape.args.len());
         for &v in &shape.args {
-            let Some(c) = Class::parts(e.rw.ssa().value(v).ty()) else { return false };
+            let Some(c) = Class::parts(ctx, e.rw.ssa().value(v).ty()) else { return false };
             classes.push(c);
         }
-        let Some(mut xs) = shape.args.iter().map(|&v| e.parts(v)).collect::<Option<Vec<_>>>() else { return false };
+        let Some(mut xs) = shape.args.iter().map(|&v| e.parts(ctx, v)).collect::<Option<Vec<_>>>() else { return false };
         extend_args(&mut e, &mut xs, &classes, &shape.ext);
         let rn = match &shape.target {
             Ok(_) => None,
@@ -388,11 +393,11 @@ impl<'a> Rule<'a> for Invoke {
         ) else {
             return false;
         };
-        let (implicit_uses, rsp) = call_args(&mut e, rn.is_some(), &xs, &classes, shape.fixed);
+        let (implicit_uses, rsp) = call_args(ctx, &mut e, rn.is_some(), &xs, &classes, shape.fixed);
         let callee = shape.target.clone().unwrap_or_default();
-        let implicit_defs: Vec<mlircontext::Ty> = implicit_defs.iter().map(|t| e.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let implicit_defs: Vec<mlirformat::LlvmTy> = implicit_defs.iter().map(|t| t).collect();
         let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
-        let (ptr, sel) = (e.rw.ssa().op(call).result(ptr_at), e.rw.ssa().op(call).result(sel_at));
+        let (ptr, sel) = (e.rw.ssa().op(call).results()[ptr_at], e.rw.ssa().op(call).results()[sel_at]);
         let mut e = Emit::new(e.rw, first);
         let vals = call_results(&mut e, call, &rets);
         shape.replace(e.rw, op, &vals);
@@ -404,14 +409,15 @@ impl<'a> Rule<'a> for Invoke {
 /// llvm.landingpad（`lp`）：`x86.landing_pad` 标记落地点；异常指针 / 选择子是 invoke 的隐式写 rax / rdx（`ptr` / `sel`），
 /// 拷回虚拟寄存器。结果的 `extractvalue` 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
 fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: ValueId, sel: ValueId) {
+    let ctx = rw.ctx();
     let mut e = Emit::new(rw, lp);
     e.op(pad);
     let parts = [e.mv_to(ptr, XV), e.mv_to(sel, XV)];
-    let res = e.rw.ssa().op(lp).result(0);
+    let res = e.rw.ssa().op(lp).results()[0];
     let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
+        let Some(i) = Const::ints_of(ctx, x.position).and_then(|p| p.first().copied()) else { continue };
         let Some(&p) = parts.get(i as usize) else { continue };
         Cast::replace(e.rw, u, &[p]);
     }
@@ -439,10 +445,11 @@ impl<'a> Rule<'a> for Resume {
     type Root = llvm::ResumeOp;
 
     fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
         let Some(ptr) = field0(&mut e, r.value) else { return false };
-        let Some(defs) = ret_regs(&[]) else { return false };
-        if emit_call_regs(&mut e, Ok(String::from("_Unwind_Resume")), &[alloc::vec![ptr]], &[alloc::vec![Class::X(64)]], None, &[], defs).is_none() {
+        let Some(defs) = ret_regs(ctx, &[]) else { return false };
+        if emit_call_regs(ctx, &mut e, Ok(String::from("_Unwind_Resume")), &[alloc::vec![ptr]], &[alloc::vec![Class::X(64)]], None, &[], defs).is_none() {
             return false;
         }
         e.rw.create(&x86::Ud2::default(), op);
@@ -486,13 +493,14 @@ pub(super) fn register(t: &mut RuleTable) {
 /// 入口块参数按调用约定换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的使用者）；`i128` 的高半添一个参数；
 /// 放在栈上的从 `rsp_in + 8 + 偏移` 读出，参数删掉
 pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> Result<(), PassError> {
+    let ctx = &b.ssa.ctx().clone();
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
-        match Class::parts(&ty) {
+        match Class::parts(ctx, ty) {
             Some(cs) => classes.push(cs),
-            None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
+            None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty)))),
         }
     }
     let locs = assign_args(&classes);
@@ -512,15 +520,15 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                 AbiLoc::Gpr(_) | AbiLoc::Fpr(_) => {
                     let phys_ty: Ty = match l {
                         AbiLoc::Gpr(n) => phys(n).into(),
-                        AbiLoc::Fpr(n) => xmm(n).to_type(),
+                        AbiLoc::Fpr(n) => xmm(n).ty(ctx),
                         AbiLoc::Stack(_) => unreachable!("寄存器"),
                     };
                     let x = if p == 0 {
-                        let h_ty = b.ssa.cfg().interners().legacy_ty(&phys_ty);
+                        let h_ty = phys_ty;
                         b.ssa.value_mut(a).set_ty(h_ty);
                         a
                     } else {
-                        let h_ty = b.ssa.cfg().interners().legacy_ty(&phys_ty);
+                        let h_ty = phys_ty;
                         b.ssa.block_mut(entry).add_arg(h_ty, None)
                     };
                     let v = if c.xmm() {
@@ -539,7 +547,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     if p == 0 {
                         gone.push(i);
                     }
-                    let sp = *sp.get_or_insert_with(|| { let h_ty = b.ssa.cfg().interners().legacy_ty(&Type::from(phys(RSP))); b.ssa.block_mut(entry).add_arg(h_ty, None) });
+                    let sp = *sp.get_or_insert_with(|| { let h_ty = phys(RSP).ty(ctx); b.ssa.block_mut(entry).add_arg(h_ty, None) });
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
                         // `i1` 取最低位（同寄存器里的）：调用方不保证其余各位
@@ -559,7 +567,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
             };
             vals.push(v);
         }
-        let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&old)];
+        let h_outputs = alloc::vec![old];
         let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, pos());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));

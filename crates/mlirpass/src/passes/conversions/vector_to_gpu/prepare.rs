@@ -1,24 +1,26 @@
 //! 预处理规则：contract 规整成 gemm 的标准下标形式，转置并进 `transfer_read`
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
-use mlirformat::{AffineExpr, AffineMap};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlirformat::{AffineExpr, AffineMap, Const};
 use mlirformat::dialects::{arith, vector};
 
 use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, perm_map};
 use crate::{Rewriter, Rule};
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let t = rw.ty_of(v);
-    let d = fixed_dims(&t).unwrap_or_default();
+    let d = fixed_dims(ctx, t).unwrap_or_default();
     let shape: Vec<i64> = d.iter().rev().copied().collect();
-    let result = Type::vector(&shape, &[], t.element_type().owned());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
+    let result = ctx.vector(&shape, ctx.elem(t));
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(&[1, 0]), result: result, ..Default::default() }, before)
 }
 
-fn maps_attr(ms: &[AffineMap]) -> Attr {
-    AttrData::Array(ms.iter().map(Attribute::from).collect())
+fn maps_attr(ctx: &Context, ms: &[AffineMap]) -> Attr {
+    ctx.attr(AttrData::Array(ms.iter().map(|m| m.attr(ctx)).collect()))
 }
 
 /// 换成 `(m,k)(k,n)(m,n)`（MLIR `PrepareContractToGPUMMA`）
@@ -28,11 +30,12 @@ impl<'a> Rule<'a> for ContractToMma {
     type Root = vector::ContractionOp;
 
     fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (mut lhs, mut rhs) = (c.lhs, c.rhs);
-        if !is_gemm(c) {
+        if !is_gemm(ctx, c) {
             return false;
         }
-        let Some(ms) = maps(c) else { return false };
+        let Some(ms) = maps(ctx, c) else { return false };
         let is = |r: [[u32; 2]; 3]| ms == mnk(&r);
         let canon = [[M, K], [K, N], [M, N]];
         if is(canon) {
@@ -60,22 +63,23 @@ impl<'a> Rule<'a> for ContractToMma {
         } else {
             return false;
         }
-        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: maps_attr(&mnk(&canon)), ..c.clone() })
+        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: maps_attr(ctx, &mnk(&canon)), ..c.clone() })
     }
 }
 
 /// 转置一个矩阵；`extsi` / `extui` 的先转置源再扩展
 fn transpose_ext(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     if let Some(e) = ssa.value(v).defining::<arith::ExtSI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().cfg().interners().legacy_type(e.out).element_type().owned());
-        return rw.create_value(&arith::ExtSI { input: t, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before);
+        let out = ctx.vector(&fixed_dims(ctx, rw.ty_of(t)).unwrap_or_default(), ctx.elem(e.out));
+        return rw.create_value(&arith::ExtSI { input: t, out: out, ..Default::default() }, before);
     }
     if let Some(e) = ssa.value(v).defining::<arith::ExtUI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(rw.ty_of(t)).unwrap_or_default(), &[], rw.ssa().cfg().interners().legacy_type(e.out).element_type().owned());
-        return rw.create_value(&arith::ExtUI { input: t, out: rw.ssa().cfg().interners().legacy_ty(&out), ..Default::default() }, before);
+        let out = ctx.vector(&fixed_dims(ctx, rw.ty_of(t)).unwrap_or_default(), ctx.elem(e.out));
+        return rw.create_value(&arith::ExtUI { input: t, out: out, ..Default::default() }, before);
     }
     transpose(rw, v, before)
 }
@@ -87,11 +91,12 @@ impl<'a> Rule<'a> for MatmulToMmt {
     type Root = vector::ContractionOp;
 
     fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (mut lhs, mut rhs) = (c.lhs, c.rhs);
-        if super::iterators(&c.iterator_types).len() != 3 || !is_gemm(c) {
+        if super::iterators(ctx, c.iterator_types).len() != 3 || !is_gemm(ctx, c) {
             return false;
         }
-        let Some(ms) = maps(c) else { return false };
+        let Some(ms) = maps(ctx, c) else { return false };
         let is = |r: [[u32; 2]; 3]| ms == mnk(&r);
         let canon = [[M, K], [N, K], [M, N]];
         if is(canon) {
@@ -119,7 +124,7 @@ impl<'a> Rule<'a> for MatmulToMmt {
         } else {
             return false;
         }
-        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: maps_attr(&mnk(&canon)), ..c.clone() })
+        rw.replace_with(op, &vector::ContractionOp { lhs, rhs, indexing_maps: maps_attr(ctx, &mnk(&canon)), ..c.clone() })
     }
 }
 
@@ -130,6 +135,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
     type Root = vector::TransposeOp;
 
     fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         let mut source = t.vector;
         let mut result_ty = t.result.clone();
@@ -146,18 +152,18 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         });
         if let Some((_, input)) = ext {
             source = input;
-            result_ty = rw.ssa().cfg().interners().legacy_ty(&Type::vector(&fixed_dims(rw.ssa().cfg().interners().legacy_type(t.result)).unwrap_or_default(), &[], rw.ty_of(source).element_type().owned()));
+            result_ty = ctx.vector(&fixed_dims(ctx, t.result).unwrap_or_default(), ctx.elem(rw.ty_of(source)));
         }
         let Some(read) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
-        let Some(map) = perm_map(&read.permutation_map) else { return false };
-        if map.results.is_empty() || !read.mask.is_empty() || map.has_out_of_bounds_dim(&read.in_bounds) {
+        let Some(map) = perm_map(ctx, read.permutation_map) else { return false };
+        if map.results.is_empty() || !read.mask.is_empty() || map.has_out_of_bounds_dim(ctx, &read.in_bounds) {
             return false;
         }
-        let Some(perm) = t.permutation.ints() else { return false };
+        let Some(perm) = Const::ints_of(ctx, t.permutation) else { return false };
         let pm = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
         let new_map = pm.compose(&map);
         let vector_ty = result_ty;
-        let mut v = rw.create_value(&vector::TransferReadOp { vector: vector_ty, permutation_map: Attribute::from(&new_map), ..read.clone() }, op);
+        let mut v = rw.create_value(&vector::TransferReadOp { vector: vector_ty, permutation_map: new_map.attr(ctx), ..read.clone() }, op);
         match ext {
             Some((0, _)) => v = rw.create_value(&arith::ExtSI { input: v, out: t.result, ..Default::default() }, op),
             Some((1, _)) => v = rw.create_value(&arith::ExtUI { input: v, out: t.result, ..Default::default() }, op),

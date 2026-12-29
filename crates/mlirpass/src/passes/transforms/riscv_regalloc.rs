@@ -19,13 +19,14 @@
 //! - [`RiscvRegAlloc::single_float`]：只有 F 没有 D：浮点的拷贝、溢出用 `fsgnj.s` / `flw` / `fsw`。
 //! - [`RiscvRegAlloc::caller_saved_only`]：没有被调用者保存的寄存器（`s0`–`s11`、`fs*` 全按调用者保存分配，序言不保存）。
 
+use mlirformat::Reg;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlircontext::{At, StaticSingleAssignment};
 use unoalloc::RegClass;
@@ -146,7 +147,7 @@ const BRANCH_RANGE: i64 = 4096;
 /// [`OP_BYTES`] 估上界，把超出的都改掉再重新估，直到都放得下（改了只会让别的更远，所以改哪些与次序无关）
 fn relax_branches(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, op: OpId) {
     for f in regalloc::funcs(ssa, op) {
-        let region = ssa.op(f).region(0);
+        let region = ssa.op(f).regions()[0];
         loop {
             let blocks = ssa.region(region).blocks().to_vec();
             let mut start = alloc::collections::BTreeMap::new();
@@ -182,11 +183,11 @@ fn relax_branches(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::D
 }
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-pub(super) fn reg_of(t: Ty) -> Option<(RegClass, Option<u8>)> {
-    if let Ok(g) = Gpr::try_from(t) {
+pub(super) fn reg_of(ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
+    if let Ok(g) = Gpr::from_type(ctx, t) {
         return Some((RegClass::Int, g.num));
     }
-    Fpr::try_from(t).ok().map(|f| (RegClass::Float, f.num))
+    Fpr::from_type(ctx, t).ok().map(|f| (RegClass::Float, f.num))
 }
 
 /// 立即数 / 偏移（`%lo` 等符号的为 `None`）
@@ -471,15 +472,15 @@ impl<X: RvXlen> Isa for Riscv<X> {
         &self.roles
     }
 
-    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
-        reg_of(t)
+    fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
+        reg_of(ctx, t)
     }
 
-    fn assign(&self, t: Ty, n: u8) -> Ty {
-        match reg_of(t) {
+    fn assign(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
+        match reg_of(ctx, t) {
             Some((RegClass::Float, _)) => Fpr::f(n).into(),
             Some(_) => Gpr::x(n).into(),
-            None => t.clone().into_static(),
+            None => t.clone(),
         }
     }
 
@@ -488,7 +489,7 @@ impl<X: RvXlen> Isa for Riscv<X> {
         let ops: Vec<OpId> = cx.ssa.region(region).blocks().iter().flat_map(|&b| cx.ssa.block(b).ops()).filter(|&o| cx.ssa.op(o).is::<riscv::Auipc>()).collect();
         for a in ops {
             let Some(op) = cx.ssa.op(a).get::<riscv::Auipc>() else { continue };
-            let v = cx.ssa.op(a).result(0);
+            let v = cx.ssa.op(a).results()[0];
             let mut users: Vec<OpId> = cx.ssa.value(v).uses().iter().map(|u| u.op).collect();
             users.dedup();
             for u in users {
@@ -501,7 +502,8 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        match reg_of(cx.ssa.value(src).ty()) {
+        let ctx = &cx.ssa.ctx().clone();
+        match reg_of(ctx, cx.ssa.value(src).ty()) {
             Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
             Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst), ..Default::default() }),
             _ => cx.val(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0), ..Default::default() }),
@@ -509,8 +511,9 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
+        let ctx = &cx.ssa.ctx().clone();
         let (base, off) = self.addr(cx, c, base, off);
-        match reg_of(ty) {
+        match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
             Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off), ..Default::default() }),
             _ => cx.val(c, &X::load_word(base, Gpr::x(rd), Lo12::Imm(off))),
@@ -518,8 +521,9 @@ impl<X: RvXlen> Isa for Riscv<X> {
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        let ctx = &cx.ssa.ctx().clone();
         let (base, off) = self.addr(cx, c, base, off);
-        match reg_of(cx.ssa.value(v).ty()) {
+        match reg_of(ctx, cx.ssa.value(v).ty()) {
             Some((RegClass::Float, _)) if self.single => cx.put(c, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
             Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off), ..Default::default() }),
             _ => cx.put(c, &X::store_word(v, base, Lo12::Imm(off))),
@@ -549,7 +553,8 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
     /// 整数 ↔ 浮点寄存器的位拷贝：`fmv.w.x` / `fmv.x.w`（RV64 为 `fmv.d.x` / `fmv.x.d`）
     fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: Ty, dst: u8) -> ValueId {
-        match reg_of(ty) {
+        let ctx = &cx.ssa.ctx().clone();
+        match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) => cx.val(c, &X::mv_to_fp(src, Fpr::f(dst))),
             _ => cx.val(c, &X::mv_to_gp(src, Gpr::x(dst))),
         }
@@ -558,8 +563,9 @@ impl<X: RvXlen> Isa for Riscv<X> {
 
 /// `v` 若是由 `x0` 起算的常量（`addi` / `addiw` / `lui` / `slli` 链），它的值
 pub(super) fn const_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<i64> {
+    let ctx = ssa.ctx();
     let Some(o) = ssa.value(v).defining_op() else {
-        return (reg_of(ssa.value(v).ty()) == Some((RegClass::Int, Some(0)))).then_some(0);
+        return (reg_of(ctx, ssa.value(v).ty()) == Some((RegClass::Int, Some(0)))).then_some(0);
     };
     if let Some(a) = ssa.op(o).get::<riscv::Addi>() {
         return Some(const_of(ssa, a.rs1)? + imm(&a.imm)?);

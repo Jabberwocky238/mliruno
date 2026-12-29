@@ -12,10 +12,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, Sym, OpId, Ty, TypeData};
+use mlircontext::{Attr, Sym, OpId, Ty, TypeData, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::func;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -118,6 +118,7 @@ pub struct EnableArmStreaming {
 impl EnableArmStreaming {
     /// 这个函数要不要标
     fn wanted(&self, ssa: &StaticSingleAssignment<'_>, f: OpId) -> bool {
+        let ctx = ssa.ctx();
         let ops: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
         if self.if_required_by_ops && !ops.iter().any(|&o| is_tile_op(ssa.op(o).name())) {
             return false;
@@ -126,7 +127,7 @@ impl EnableArmStreaming {
             if ops.iter().any(|&o| matches!(ssa.op(o).name(), "vector.gather" | "vector.scatter")) {
                 return false;
             }
-            let scalable = |t: Ty| Shaped::vector(t).is_ok_and(|v| v.is_scalable());
+            let scalable = |t: Ty| Shaped::vector(t, ctx).is_some_and(|v| v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))));
             let uses = ops.iter().any(|&o| {
                 let op = ssa.op(o);
                 op.operands().iter().any(|&v| scalable(ssa.value(v).ty())) || op.results().iter().any(|&v| scalable(ssa.value(v).ty()))
@@ -135,7 +136,7 @@ impl EnableArmStreaming {
                 return false;
             }
         }
-        !ssa.op(f).data().has_attr(ssa.cfg().interners(), IGNORE)
+        !ssa.op(f).data().has_attr(ssa.ctx(), IGNORE)
     }
 }
 
@@ -146,8 +147,8 @@ fn is_tile_op(name: &str) -> bool {
 
 /// 按名字排序插入一个单元属性（已有的不重复加）
 /// 单元属性 `name`
-fn unit(name: &str) -> (Sym, Attr) {
-    NamedAttr { name: Str::from(alloc::string::String::from(name)), value: None }
+fn unit(ctx: &Context, name: &str) -> (Sym, Attr) {
+    (ctx.sym(&alloc::string::String::from(name)), Attr::UNIT)
 }
 
 impl Pass for EnableArmStreaming {
@@ -166,10 +167,10 @@ impl Pass for EnableArmStreaming {
                 continue;
             }
             let za = self.za.attr();
-            ssa.op_mut(f).edit_attrs(|o, itn| {
-                o.insert_attr_sorted(itn, unit(&alloc::format!("llvm.{streaming}")));
+            ssa.op_mut(f).edit(|o, ctx| {
+                o.insert_attr_sorted(ctx, unit(ctx, &alloc::format!("llvm.{streaming}")).0, unit(ctx, &alloc::format!("llvm.{streaming}")).1);
                 if let Some(za) = za {
-                    o.insert_attr_sorted(itn, unit(&alloc::format!("llvm.{za}")));
+                    o.insert_attr_sorted(ctx, unit(ctx, &alloc::format!("llvm.{za}")).0, unit(ctx, &alloc::format!("llvm.{za}")).1);
                 }
             });
         }

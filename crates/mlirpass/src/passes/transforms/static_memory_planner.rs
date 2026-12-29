@@ -6,6 +6,7 @@
 //! - 竞技场：`allocate` 在第一个分配处建 `memref.alloc() {alignment = 各对齐的最小公倍数} : memref<总大小xi8>`；
 //!   `arg` 用函数第一个参数（须是一维 `memref<..xi8>`）。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,7 +15,7 @@ use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, func, memref};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -93,9 +94,10 @@ struct Planning<'r, 's, 'a> {
 
 impl Planning<'_, '_, '_> {
     fn run(&mut self) -> Result<(), String> {
+        let ctx = self.rw.ctx();
         let ssa = self.rw.ssa();
         let Some(fop) = ssa.op(self.func).get::<func::FuncOp>() else { return Ok(()) };
-        if fop.function_type.function().is_some_and(|ft| ft.results.iter().any(|t| Shaped::memref(t).is_ok())) {
+        if Signature::of(ctx, fop.function_type).is_some_and(|ft| ft.results.iter().any(|t| Shaped::memref(*t, ctx).is_some())) {
             return Err(String::from("static-memory-planner does not support functions with memref return types"));
         }
         let candidates = self.candidates();
@@ -110,8 +112,8 @@ impl Planning<'_, '_, '_> {
         let align = candidates.iter().fold(1i64, |l, c| Self::lcm(l, c.alignment));
         let arena = self.arena_value(candidates[0].alloc, total, align)?;
         for (c, &off) in candidates.iter().zip(&offsets) {
-            let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).result(0)).ty();
-            let shift = self.rw.create_value(&arith::Constant { value: Attribute::index(off), result: Ty::INDEX, ..Default::default() }, c.alloc);
+            let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).results()[0]).ty();
+            let shift = self.rw.create_value(&arith::Constant { value: ctx.integer(i128::from(off), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, c.alloc);
             let view = self.rw.create_value(&memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: ty, ..Default::default() }, c.alloc);
             self.rw.replace(c.alloc, &[view]);
             self.rw.erase(c.dealloc);
@@ -121,24 +123,25 @@ impl Planning<'_, '_, '_> {
 
     /// 静态形状、唯一释放在同一块里的分配（按出现次序）
     fn candidates(&self) -> Vec<Candidate> {
+        let ctx = self.rw.ctx();
         let ssa = self.rw.ssa();
         let mut out = Vec::new();
         for o in ssa.op(self.func).preorder() {
             let Some(a) = ssa.op(o).get::<memref::AllocOp>() else { continue };
-            let Ok(mt) = Shaped::memref(self.rw.ssa().cfg().interners().legacy_type(a.memref)) else { continue };
+            let Some(mt) = Shaped::memref(a.memref, ctx) else { continue };
             if !mt.has_static_shape() {
                 continue;
             }
-            let v = ssa.op(o).result(0);
+            let v = ssa.op(o).results()[0];
             let deallocs: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&u| ssa.op(u).is::<memref::DeallocOp>()).collect();
             let [d] = deallocs[..] else { continue };
             let blk = ssa.op(o).parent_block();
             if ssa.op(d).parent_block() != blk {
                 continue;
             }
-            let elems: i64 = mt.shape().unwrap_or_default().iter().map(|d| if let Dim::Static(n) = d { *n } else { 0 }).product();
-            let bits = mt.elem().bit_width().unwrap_or(0) as i64;
-            let alignment = a.alignment.as_ref().and_then(|x| x.as_i64()).map_or(1, |x| x as i64);
+            let elems: i64 = mt.shape().unwrap_or_default().iter().map(|d| if let Dim::Static(n) = d { n } else { 0 }).product();
+            let bits = ctx.bit_width(mt.elem()).unwrap_or(0) as i64;
+            let alignment = a.alignment.as_ref().and_then(|x| ctx.attr_data(*x).as_i64()).map_or(1, |x| x as i64);
             let (mut start, mut end) = (0, 0);
             if let Some(b) = blk {
                 for (i, x) in ssa.block(b).ops().enumerate() {
@@ -225,10 +228,11 @@ impl Planning<'_, '_, '_> {
 
     /// 竞技场：新建分配或取函数第一个参数
     fn arena_value(&mut self, first: OpId, total: i64, align: i64) -> Result<ValueId, String> {
+        let ctx = self.rw.ctx();
         match self.arena {
             ArenaMode::Allocate => {
-                let ty = TypeData::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![Dim::Static(total)]), elem: alloc::boxed::Box::new(Ty::I8), extras: Vec::new() }));
-                Ok(self.rw.create_value(&memref::AllocOp { alignment: Some(Attribute::i64(align)), memref: self.rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, first))
+                let ty = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![Dim::Static(total)].into()), elem: Ty::I8, extras: Default::default() });
+                Ok(self.rw.create_value(&memref::AllocOp { alignment: Some(ctx.integer(i128::from(align), Ty::I64)), memref: ty, ..Default::default() }, first))
             }
             ArenaMode::Arg => {
                 let ssa = self.rw.ssa();
@@ -236,7 +240,7 @@ impl Planning<'_, '_, '_> {
                 let Some(&arg) = entry.and_then(|b| ssa.block(b).args().first()) else {
                     return Err(String::from("arena-mode=arg requires at least one function argument"));
                 };
-                let ok = Shaped::memref(ssa.value(arg).ty()).is_ok_and(|m| m.rank() == Some(1) && *m.elem() == Ty::I8);
+                let ok = Shaped::memref(ssa.value(arg).ty(), ctx).is_some_and(|m| m.rank() == Some(1) && *m.elem == Ty::I8);
                 if !ok {
                     return Err(String::from("arena-mode=arg requires first argument to be memref<...xi8>"));
                 }

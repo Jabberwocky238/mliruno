@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::Reg;
@@ -95,14 +95,15 @@ impl Pass for X86RegAlloc {
 /// 的 MOV32ri），不用 7 字节的 `mov r64, imm32`（REX.W C7 /0）。只改结果的位宽，编号不变；读它的 op 按各自的宽度读。
 /// 放在分配之后：分配前改成 `r32` 的话与 64 位的拷贝不同宽，拷贝提示不认，实参寄存器前会多出拷贝
 fn short_consts(ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
+    let ctx = &ssa.ctx().clone();
     for region in bodies(ssa, op) {
         for o in ops(ssa, region) {
             let Some(m) = ssa.op(o).get::<x86::MovRi>() else { continue };
             if m.old.is_some() || m.rd.size != Size::Q || m.rd.num.is_none() || !(0..=i64::from(i32::MAX)).contains(&m.imm) {
                 continue;
             }
-            let r = ssa.op(o).result(0);
-            let ty = ssa.cfg().interners().legacy_ty(&Type::from(Gpr { size: Size::D, ..m.rd }));
+            let r = ssa.op(o).results()[0];
+            let ty = Gpr { size: Size::D, ..m.rd }.ty(ctx);
             ssa.value_mut(r).set_ty(ty);
         }
     }
@@ -167,11 +168,11 @@ const RSP: u8 = 4;
 const RBP: u8 = 5;
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-pub(super) fn reg_of(t: Ty) -> Option<(RegClass, Option<u8>)> {
-    if let Ok(g) = Gpr::try_from(t) {
+pub(super) fn reg_of(ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
+    if let Ok(g) = Gpr::from_type(ctx, t) {
         return Some((RegClass::Int, g.num));
     }
-    Vreg::from_type(t).ok().map(|v| (RegClass::Float, v.num))
+    Vreg::from_type(ctx, t).ok().map(|v| (RegClass::Float, v.num))
 }
 
 /// `[base + off]`
@@ -427,6 +428,7 @@ impl Isa for X86 {
     /// 可交换的两地址指令（add / and / or / xor / imul 的寄存器形式）：绑定结果的 src1 之后还要用、src2 在本块定义且在这里用完时，
     /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
     fn commute(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
+        let ctx = &cx.ssa.ctx().clone();
         for b in cx.ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
             // 各 op 在块里的次序。中途新建的 op 不在里面：它们都建在正处理的那条之前，不算"之后"
@@ -450,7 +452,7 @@ impl Isa for X86 {
                     && let [r, f] = cx.ssa.op(o).results()[..]
                     && !cx.ssa.value(r).has_uses()
                 {
-                    let width = Gpr::try_from(cx.ssa.value(r).ty()).ok().map(|g| match g.size {
+                    let width = Gpr::from_type(ctx, cx.ssa.value(r).ty()).ok().map(|g| match g.size {
                         Size::B => x86::OpWidth::W8,
                         Size::W => x86::OpWidth::W16,
                         Size::D => x86::OpWidth::W32,
@@ -471,7 +473,7 @@ impl Isa for X86 {
                 {
                     let local = cx.ssa.value(s2).block() == Some(b);
                     if later(cx.ssa, s1) && local && !later(cx.ssa, s2) && let Some(n) = invert_cmov(cx, o) {
-                        let old = cx.ssa.op(o).result(0);
+                        let old = cx.ssa.op(o).results()[0];
                         cx.ssa.value_mut(old).replace_all_uses(n);
                         cx.ssa.op_mut(o).erase();
                     }
@@ -512,7 +514,7 @@ impl Isa for X86 {
                 // `add r10, rax; mov rax, r10`
                 // 累加器是环头的块参数、add 常在环体块里：本块以无条件跳转把结果传回 s2 所在块、恰在 s2 的位置（回边重新定义 s2，
                 // s2 在本块末已死，即便环出口还用它），且 s2 在本块后面不再用
-                let res = cx.ssa.op(o).result(0);
+                let res = cx.ssa.op(o).results()[0];
                 let back = cx.ssa.block(b).last_op().and_then(|t| {
                     let t = cx.ssa.op(t);
                     t.get::<x86::JmpRel32>().map(|j| (j.dest, j.dest_args.clone())).or_else(|| t.get::<x86::Fallthrough>().map(|j| (j.dest, j.dest_args.clone())))
@@ -545,7 +547,7 @@ impl Isa for X86 {
         }
     }
 
-    fn regs(&self, with_fp: bool) -> RegFile {
+    fn regs(&self, ctx: &Context, with_fp: bool) -> RegFile {
         let mut callee = vec![3, 12, 13, 14, 15];
         if with_fp {
             callee.push(RBP);
@@ -553,7 +555,7 @@ impl Isa for X86 {
         RegFile {
             classes: vec![
                 ClassRegs { class: RegClass::Int, caller: vec![0, 1, 2, 6, 7, 8, 9, 10, 11], callee, sink: None, ty: Gpr::q(0).into() },
-                ClassRegs { class: RegClass::Float, caller: (0..16).collect(), callee: Vec::new(), sink: None, ty: Vreg::new(VecWidth::X, 0).to_type() },
+                ClassRegs { class: RegClass::Float, caller: (0..16).collect(), callee: Vec::new(), sink: None, ty: Vreg::new(VecWidth::X, 0).ty(ctx) },
             ],
             sp: RSP,
             fp: RBP,
@@ -565,37 +567,40 @@ impl Isa for X86 {
         &self.roles
     }
 
-    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
-        reg_of(t)
+    fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
+        reg_of(ctx, t)
     }
 
     /// 保留位宽（`Gpr`）、宽度与元素类型（`Vreg`）
-    fn assign(&self, t: Ty, n: u8) -> Ty {
-        if let Ok(g) = Gpr::try_from(t) {
+    fn assign(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
+        if let Ok(g) = Gpr::from_type(ctx, t) {
             return Gpr { num: Some(n), ..g }.into();
         }
-        if let Ok(v) = Vreg::from_type(t) {
-            return Vreg { num: Some(n), ..v }.to_type();
+        if let Ok(v) = Vreg::from_type(ctx, t) {
+            return Vreg { num: Some(n), ..v }.ty(ctx);
         }
-        t.clone().into_static()
+        t.clone()
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        match reg_of(cx.ssa.value(src).ty()) {
+        let ctx = &cx.ssa.ctx().clone();
+        match reg_of(ctx, cx.ssa.value(src).ty()) {
             Some((RegClass::Float, _)) => cx.val(c, &x86::MovapsRr { src1: src, dst: Vreg::new(VecWidth::X, dst), ..Default::default() }),
             _ => cx.val(c, &x86::MovRr { src, rd: Gpr::q(dst), ..Default::default() }),
         }
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
-        match reg_of(ty) {
+        let ctx = &cx.ssa.ctx().clone();
+        match reg_of(ctx, ty) {
             Some((RegClass::Float, _)) => cx.val(c, &x86::MovupsRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
             _ => cx.val(c, &x86::MovRm { base: Some(base), addr: disp(off), rd: Gpr::q(rd), ..Default::default() }),
         }
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        match reg_of(cx.ssa.value(v).ty()) {
+        let ctx = &cx.ssa.ctx().clone();
+        match reg_of(ctx, cx.ssa.value(v).ty()) {
             Some((RegClass::Float, _)) => cx.put(c, &x86::MovupsMr { src1: v, base: Some(base), index: None, addr: disp(off), ..Default::default() }),
             _ => cx.put(c, &x86::MovMr { base: Some(base), addr: disp(off), src: v, size: Size::Q, ..Default::default() }),
         };

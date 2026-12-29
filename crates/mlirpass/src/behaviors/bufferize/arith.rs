@@ -1,11 +1,12 @@
 //! arith 方言的可缓冲化（上游 `Arith/Transforms/BufferizableOpInterfaceImpl.cpp`）。
 
+use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Sym, Ty, TypeData};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Sym, Ty, TypeData, Context};
 use mlirformat::Shaped;
 use mlircontext::At;
 use mlirformat::dialects::{arith, memref};
@@ -32,16 +33,17 @@ impl<'a> Bufferize<'a> for arith::Constant {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let ty = &b.ssa().cfg().interners().legacy_type(self.result).clone();
-        if !Shaped::tensor(ty).is_ok_and(|t| t.has_rank()) {
+        let ctx = b.rw().ctx();
+        let ty = &self.result.clone();
+        if !Shaped::tensor(*ty, ctx).is_some_and(|t| t.rank().is_some()) {
             return Err(BufferizeError::from(""));
         }
-        let Some(space) = b.analysis().default_memory_space(ty) else { return Err(BufferizeError::from("could not infer memory space")) };
+        let Some(space) = b.analysis().default_memory_space(ctx, *ty) else { return Err(BufferizeError::from("could not infer memory space")) };
         let ssa = b.ssa();
         let Some(module) = ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>()) else { return Err(BufferizeError::from("")) };
         let Some(&top) = ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Err(BufferizeError::from("")) };
         let alignment = b.options().alignment;
-        let align_attr = (alignment != 0).then(|| Attribute::i64(alignment as i64));
+        let align_attr = (alignment != 0).then(|| ctx.integer(i128::from(alignment as i64), Ty::I64));
         // 已有初值、对齐相同的全局量直接用
         let found = ssa.block(top).ops().find_map(|o| {
             let g = ssa.op(o).get::<memref::GlobalOp>()?;
@@ -50,7 +52,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
         let global = match found {
             Some(g) => g,
             None => {
-                let s = ty.shaped().expect("有秩张量");
+                let s = Shaped::of(*ty, ctx).expect("有秩张量");
                 let dims: Vec<String> = s.shape.iter().flatten().map(|d| match d { Dim::Static(n) | Dim::Scalable(n) => format!("{n}"), Dim::Dynamic => String::from("?") }).collect();
                 let base = format!("__constant_{}x{}", dims.join("x"), s.elem);
                 let taken = |n: &str| ssa.block(top).ops().any(|o| ssa.op(o).get::<memref::GlobalOp>().is_some_and(|g| g.sym_name == n));
@@ -60,7 +62,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
                     name = format!("{base}_{k}");
                     k += 1;
                 }
-                let mut memref_ty = BufferAnalysis::memref_of(ty, LayoutMap::Identity, None);
+                let mut memref_ty = BufferAnalysis::memref_of(ctx, *ty, LayoutMap::Identity, None);
                 if let (TypeData::Shaped(m), Some(space)) = (&mut memref_ty, space) {
                     m.extras.push(space);
                 }
@@ -77,8 +79,8 @@ impl<'a> Bufferize<'a> for arith::Constant {
                 g
             }
         };
-        let get = memref::GetGlobalOp { name: AttrData::SymbolRef(alloc::vec![Str::from(global.sym_name)]), result: b.ssa().cfg().interners().legacy_ty(&global.type_), ..Default::default() };
-        b.replace_with(op, &get);
+        let get = memref::GetGlobalOp { name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&global.sym_name)]).into())), result: global.type_, ..Default::default() };
+        b.replace_with(ctx, op, &get);
         Ok(())
     }
 }
@@ -94,20 +96,16 @@ impl<'a> Bufferize<'a> for arith::IndexCast {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
-        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let source = b.buffer(self.input)?;
-        let Some(s) = b.ssa().value(source).ty().shaped() else { return Err(BufferizeError::from("")) };
-        let out = TypeData::Shaped(alloc::boxed::Box::new(Shaped {
-            kind: ShapedKind::MemRef,
-            shape: s.shape.clone(),
-            elem: alloc::boxed::Box::new(b.ssa().cfg().interners().legacy_type(self.out).element_type().clone()),
-            extras: s.extras.iter().map(Attribute::owned).collect(),
-        }));
-        let h = b.ssa().cfg().interners().legacy_ty(&out);
-        b.replace_with(op, &arith::IndexCast { input: source, out: h, ..Default::default() });
+        let ctx = b.rw().ctx();
+        let source = b.buffer(ctx, self.input)?;
+        let Some(s) = Shaped::of(b.ssa().value(source).ty(), ctx) else { return Err(BufferizeError::from("")) };
+        let out = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: ctx.elem(self.out), extras: s.extras.iter().collect().into() });
+        let h = out;
+        b.replace_with(ctx, op, &arith::IndexCast { input: source, out: h, ..Default::default() });
         Ok(())
     }
 }
@@ -123,27 +121,28 @@ impl<'a> Bufferize<'a> for arith::Select {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
-        alloc::vec![Alias { value: a.ssa().op(op).result(0), relation: Relation::Equivalent, definite: false }]
+        alloc::vec![Alias { value: a.ssa().op(op).results()[0], relation: Relation::Equivalent, definite: false }]
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId, stack: &mut Vec<mlircontext::ValueId>) -> Result<Ty, BufferizeError> {
-        let t = a.buffer_type_in(self.true_value, stack)?;
-        let f = a.buffer_type_in(self.false_value, stack)?;
+    fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId, stack: &mut Vec<mlircontext::ValueId>) -> Result<Ty, BufferizeError> {
+        let t = a.buffer_type_in(ctx, self.true_value, stack)?;
+        let f = a.buffer_type_in(ctx, self.false_value, stack)?;
         if t == f {
             return Ok(t);
         }
-        BufferAnalysis::reconcile(&t, &f).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))
+        BufferAnalysis::reconcile(ctx, &t, &f).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         if b.ssa().value(self.condition).ty() != mlircontext::Ty::I1 {
             return Err(BufferizeError::from("'arith.select' op only i1 condition values are supported"));
         }
-        let mut t = b.buffer(self.true_value)?;
-        let mut f = b.buffer(self.false_value)?;
-        let (tt, ft) = (b.ssa().value(t).ty().owned(), b.ssa().value(f).ty().owned());
+        let mut t = b.buffer(ctx, self.true_value)?;
+        let mut f = b.buffer(ctx, self.false_value)?;
+        let (tt, ft) = (b.ssa().value(t).ty(), b.ssa().value(f).ty());
         if tt != ft {
-            let target = BufferAnalysis::reconcile(&tt, &ft).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))?;
+            let target = BufferAnalysis::reconcile(ctx, &tt, &ft).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))?;
             if tt != target {
                 t = b.cast(target.clone(), t, op);
             }
@@ -152,7 +151,7 @@ impl<'a> Bufferize<'a> for arith::Select {
             }
         }
         let result_id = b.ssa().value(t).ty();
-        b.replace_with(op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result: result_id, ..Default::default() });
+        b.replace_with(ctx, op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result: result_id, ..Default::default() });
         Ok(())
     }
 }

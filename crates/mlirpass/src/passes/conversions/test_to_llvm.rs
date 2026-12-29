@@ -11,7 +11,7 @@ use mlirformat::Dialects;
 use super::{FuncToLlvm, LlvmTypes, MemRefToLlvm, ReconcileUnrealizedCasts};
 use crate::{Pass, PassCx};
 
-fn lower(src: &str) -> String {
+fn lower(ctx: &Context, src: &str) -> String {
     let mut ds = Dialects::new();
     ds.add(builtin::BuiltinDialect::all());
     ds.add(func::FuncDialect::all());

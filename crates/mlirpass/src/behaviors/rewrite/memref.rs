@@ -50,12 +50,13 @@ struct ConstSizes {
 
 impl ConstSizes {
     fn of(rw: &Rewriter<'_, '_>, ty: Ty, sizes: &[ValueId]) -> Option<Self> {
+        let ctx = rw.ctx();
         let konst = |v: ValueId| bound_int(rw, Bound::Value(v)).filter(|&n| n >= 0);
         if !sizes.iter().any(|&v| konst(v).is_some()) {
             return None;
         }
         let mut new = ty.clone();
-        let TypeData::Shaped(s) = &mut new else { return None };
+        let Some(s) = Shaped::of(mut new, ctx) else { return None };
         let shape = s.shape.as_mut()?;
         let mut it = sizes.iter();
         let mut dynamic = Vec::new();
@@ -65,7 +66,7 @@ impl ConstSizes {
             }
             let &v = it.next()?;
             match konst(v) {
-                Some(n) => *d = Dim::Static(n),
+                Some(n) => d = Dim::Static(n),
                 None => dynamic.push(v),
             }
         }
@@ -105,8 +106,8 @@ impl<'a> Rule<'a> for AllocConst {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = ConstSizes::of(rw, rw.ssa().cfg().interners().legacy_type(r.memref), &r.dynamic_sizes) else { return false };
-        let memref_ty = rw.ssa().cfg().interners().legacy_ty(&c.ty);
+        let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
+        let memref_ty = c.ty;
         let new = rw.create_value(&memref::AllocOp { dynamic_sizes: c.dynamic, memref: memref_ty, ..r.clone() }, op);
         let dest_ty = r.memref;
         let cast = rw.create_value(&memref::CastOp { source: new, dest: dest_ty, ..Default::default() }, op);
@@ -121,8 +122,8 @@ impl<'a> Rule<'a> for AllocaConst {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = ConstSizes::of(rw, rw.ssa().cfg().interners().legacy_type(r.memref), &r.dynamic_sizes) else { return false };
-        let memref_ty = rw.ssa().cfg().interners().legacy_ty(&c.ty);
+        let Some(c) = ConstSizes::of(rw, r.memref, &r.dynamic_sizes) else { return false };
+        let memref_ty = c.ty;
         let new = rw.create_value(&memref::AllocaOp { dynamic_sizes: c.dynamic, memref: memref_ty, ..r.clone() }, op);
         let dest_ty = r.memref;
         let cast = rw.create_value(&memref::CastOp { source: new, dest: dest_ty, ..Default::default() }, op);
@@ -137,7 +138,7 @@ impl<'a> Rule<'a> for DeadAlloc {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, _: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let v = rw.ssa().op(op).result(0);
+        let v = rw.ssa().op(op).results()[0];
         Dead::erase(rw, op, v)
     }
 }
@@ -148,7 +149,7 @@ impl<'a> Rule<'a> for DeadAlloca {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, _: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let v = rw.ssa().op(op).result(0);
+        let v = rw.ssa().op(op).results()[0];
         Dead::erase(rw, op, v)
     }
 }
@@ -159,7 +160,7 @@ impl<'a> Rule<'a> for DeadRealloc {
     type Root = memref::ReallocOp;
 
     fn rewrite(&self, _: &memref::ReallocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let v = rw.ssa().op(op).result(0);
+        let v = rw.ssa().op(op).results()[0];
         Dead::erase(rw, op, v)
     }
 }
@@ -184,7 +185,8 @@ impl<'a> Rule<'a> for FoldEmptyCopy {
     type Root = memref::CopyOp;
 
     fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let empty = |v: ValueId| rw.ssa().value(v).ty().shape().is_some_and(|s| s.contains(&Dim::Static(0)));
+        let ctx = rw.ctx();
+        let empty = |v: ValueId| Shaped::of(rw.ssa().value(v).ty(), ctx).and_then(|s| s.shape).is_some_and(|s| s.contains(&Dim::Static(0)));
         if !empty(r.source) && !empty(r.target) {
             return false;
         }
@@ -199,6 +201,7 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
     type Root = memref::DimOp;
 
     fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(reshape_op) = ssa.value(r.source).defining_op() else { return false };
         let Some(reshape) = ssa.op(reshape_op).get::<memref::ReshapeOp>() else { return false };
@@ -230,15 +233,15 @@ impl<'a> Rule<'a> for DimOfMemRefReshape {
                 }
             }
         }
-        let elem = ssa.value(reshape.shape).ty().element_type().owned();
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
+        let elem = ctx.elem(ssa.value(reshape.shape).ty());
+        let result_ty = elem;
         let load = rw.create_at(&memref::LoadOp { memref: reshape.shape, indices: alloc::vec![r.index], result: result_ty, ..Default::default() }, At::After(reshape_op));
-        let mut v = rw.ssa().op(load).result(0);
-        if &elem != rw.ssa().cfg().interners().legacy_type(r.result) {
-            let h1 = rw.ssa().cfg().interners().legacy_type(r.result).clone();
-            let out_ty = rw.ssa().cfg().interners().legacy_ty(&h1);
+        let mut v = rw.ssa().op(load).results()[0];
+        if &elem != r.result {
+            let h1 = r.result.clone();
+            let out_ty = h1;
             let c = rw.create_at(&arith::IndexCast { input: v, out: out_ty, ..Default::default() }, At::After(load));
-            v = rw.ssa().op(c).result(0);
+            v = rw.ssa().op(c).results()[0];
         }
         rw.replace(op, &[v]);
         true
@@ -251,21 +254,22 @@ struct SubViewType;
 
 impl SubViewType {
     fn infer(ssa: &StaticSingleAssignment<'_>, src: Ty, old: &memref::SubViewOp, bounds: [&[Bound]; 3]) -> Option<Ty> {
+        let ctx = ssa.ctx();
         let stat = |bs: &[Bound]| bs.iter().map(|b| if let Bound::Index(i) = b { *i } else { DYNAMIC }).collect::<Vec<i64>>();
         let (o, s, t) = (stat(bounds[0]), stat(bounds[1]), stat(bounds[2]));
-        let full = ViewTypes::subview(src, &o, &s, &t, &s)?;
+        let full = ViewTypes::subview(ctx, src, &o, &s, &t, &s)?;
         // `strided<..>` 不允许步长为 0（上游推不出类型，规则不改）
-        if Shaped::memref(&full).ok()?.strided()?.strides.contains(&0) {
+        if Shaped::memref(full, ctx)?.strided(ctx)?.strides.contains(&0) {
             return None;
         }
         let dropped = SubViewParts::of(ssa, old)?.dropped_dims();
         if dropped.is_empty() {
             return Some(full);
         }
-        let m = Shaped::memref(&full).ok()?;
-        let layout = m.strided()?;
+        let m = Shaped::memref(full, ctx)?;
+        let layout = m.strided(ctx)?;
         let mut out = full.clone();
-        let TypeData::Shaped(sh) = &mut out else { return None };
+        let Some(sh) = Shaped::of(mut out, ctx) else { return None };
         let shape = sh.shape.as_mut()?;
         let keep = |i: &usize| !dropped.contains(i);
         *shape = shape.iter().enumerate().filter(|(i, _)| keep(i)).map(|(_, d)| d.clone()).collect();
@@ -277,13 +281,14 @@ impl SubViewType {
 
     /// 在 `op` 前建子视图，类型与原结果不同时 `memref.cast` 回去，替换 `op`
     fn replace<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, old: &memref::SubViewOp, source: ValueId, bounds: [&[Bound]; 3], ty: Ty) {
-        let (offsets, static_offsets) = split(bounds[0]);
-        let (sizes, static_sizes) = split(bounds[1]);
-        let (strides, static_strides) = split(bounds[2]);
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
+        let ctx = rw.ctx();
+        let (offsets, static_offsets) = split(ctx, bounds[0]);
+        let (sizes, static_sizes) = split(ctx, bounds[1]);
+        let (strides, static_strides) = split(ctx, bounds[2]);
+        let result_ty = ty;
         let n = rw.create_value(&memref::SubViewOp { source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
         let dest_ty = old.result;
-        let v = if ty != *rw.ssa().cfg().interners().legacy_type(old.result) { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) } else { n };
+        let v = if ty != old.result { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) } else { n };
         rw.replace(op, &[v]);
     }
 }
@@ -294,9 +299,10 @@ impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
     type Root = memref::SubViewOp;
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut offsets = mixed(&r.static_offsets, &r.offsets);
-        let mut sizes = mixed(&r.static_sizes, &r.sizes);
-        let mut strides = mixed(&r.static_strides, &r.strides);
+        let ctx = rw.ctx();
+        let mut offsets = mixed(ctx, r.static_offsets, &r.offsets);
+        let mut sizes = mixed(ctx, r.static_sizes, &r.sizes);
+        let mut strides = mixed(ctx, r.static_strides, &r.strides);
         let a = fold_constants(rw, &mut offsets, true, false);
         let b = fold_constants(rw, &mut sizes, true, false);
         let c = fold_constants(rw, &mut strides, false, false);
@@ -304,7 +310,7 @@ impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
             return false;
         }
         let src = rw.ssa().value(r.source).ty();
-        let Some(shape) = src.shape().map(<[Dim]>::to_vec) else { return false };
+        let Some(shape) = Shaped::of(src, ctx).and_then(|s| s.shape).map(<[Dim]>::to_vec) else { return false };
         // 上游 `verifyInBoundsSlice`：静态切片要落在源形状之内
         for (i, d) in shape.iter().enumerate() {
             let (Dim::Static(n), Some(Bound::Index(o))) = (d, offsets.get(i)) else { continue };
@@ -330,19 +336,20 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
     type Root = memref::SubViewOp;
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         // 有常量操作数时先让常量折叠来
         if rw.ssa().op(op).operands().iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| c.result == mlircontext::Ty::INDEX)) {
             return false;
         }
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.source) else { return false };
         let src = rw.ssa().value(source).ty();
-        let (offsets, sizes, strides) = (mixed(&r.static_offsets, &r.offsets), mixed(&r.static_sizes, &r.sizes), mixed(&r.static_strides, &r.strides));
+        let (offsets, sizes, strides) = (mixed(ctx, r.static_offsets, &r.offsets), mixed(ctx, r.static_sizes, &r.sizes), mixed(ctx, r.static_strides, &r.strides));
         let Some(ty) = SubViewType::infer(rw.ssa(), src, r, [&offsets, &sizes, &strides]) else { return false };
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&ty);
+        let result_ty = ty;
         let n = rw.create_value(&memref::SubViewOp { source, result: result_ty, ..r.clone() }, op);
         // 同类型的 cast 会被折掉，不建
         let dest_ty = r.result;
-        let v = if ty == *rw.ssa().cfg().interners().legacy_type(r.result) { n } else { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) };
+        let v = if ty == r.result { n } else { rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -355,21 +362,22 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
 
     /// 秩不变、偏移全 0、步长全 1、大小等于源的静态形状
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let src = rw.ssa().value(r.source).ty();
-        let (Some(ss), Some(rs)) = (src.shape(), rw.ssa().cfg().interners().legacy_type(r.result).shape()) else { return false };
+        let (Some(ss), Some(rs)) = (Shaped::of(src, ctx).and_then(|s| s.shape), Shaped::of(r.result, ctx).and_then(|s| s.shape)) else { return false };
         if ss.len() != rs.len() {
             return false;
         }
         let k = |b: Bound| bound_int(rw, b);
         let all = |bs: Vec<Bound>, want: &dyn Fn(usize, Option<i64>) -> bool| bs.into_iter().enumerate().all(|(i, b)| want(i, k(b)));
-        if !all(mixed(&r.static_offsets, &r.offsets), &|_, x| x == Some(0)) || !all(mixed(&r.static_strides, &r.strides), &|_, x| x == Some(1)) {
+        if !all(mixed(ctx, r.static_offsets, &r.offsets), &|_, x| x == Some(0)) || !all(mixed(ctx, r.static_strides, &r.strides), &|_, x| x == Some(1)) {
             return false;
         }
-        if !all(mixed(&r.static_sizes, &r.sizes), &|i, x| matches!((x, ss.get(i)), (Some(n), Some(Dim::Static(m))) if n == *m)) {
+        if !all(mixed(ctx, r.static_sizes, &r.sizes), &|i, x| matches!((x, ss.get(i)), (Some(n), Some(Dim::Static(m))) if n == *m)) {
             return false;
         }
         let dest_ty = r.result;
-        let v = if *src == *rw.ssa().cfg().interners().legacy_type(r.result) { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if src == r.result { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -382,8 +390,8 @@ impl<'a> Rule<'a> for ViewOpShapeFolder {
     type Root = memref::ViewOp;
 
     fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = ConstSizes::of(rw, rw.ssa().cfg().interners().legacy_type(r.result), &r.sizes) else { return false };
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&c.ty);
+        let Some(c) = ConstSizes::of(rw, r.result, &r.sizes) else { return false };
+        let result_ty = c.ty;
         let n = rw.create_value(&memref::ViewOp { sizes: c.dynamic, result: result_ty, ..r.clone() }, op);
         let dest_ty = r.result;
         let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);

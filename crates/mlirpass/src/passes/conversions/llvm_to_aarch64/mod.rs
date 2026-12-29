@@ -37,8 +37,8 @@ pub(crate) use isel::Aarch64;
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData};
-use mlirformat::{ABI, AbiLoc};
+use mlircontext::{OpId, Ty, TypeData, Attr};
+use mlirformat::{ABI, AbiLoc, Reg, Printer};
 use mlirformat::dialects::aarch64::{self, Aapcs64, DarwinArm64, DataReg, FpSize, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
@@ -115,31 +115,32 @@ impl<A: ABI + 'static> SelectTarget for Aarch64Select<A> {
     }
 
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
-        let region = ssa.op(f).region(0);
+        let ctx = cx.ctx();
+        let region = ssa.op(f).regions()[0];
         super::overflow_idiom::recognize(ssa, cx.dialects(), region, false);
         super::llvm_lower::prepare(ssa, region);
         let blocks = ssa.region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
         let mut b = Build::new(ssa, cx.dialects());
         let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
-        entry_args::<A>(pass, &mut b, entry, attrs.as_ref())?;
+        entry_args::<A>(pass, &mut b, entry, attrs)?;
         for &blk in rest {
             for a in b.ssa.block(blk).args().to_vec() {
                 let ty = b.ty(a);
-                if let Some(c) = Class::of(&ty) {
+                if let Some(c) = Class::of(ctx, ty) {
                     b.retype_arg(a, c.virt());
                     continue;
                 }
-                if !emit::is_wide(&ty) {
-                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器")));
+                if !emit::is_wide(ctx, ty) {
+                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
                 }
                 // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
                 let g: Ty = XV.into();
-                let h_ty = b.ssa.cfg().interners().legacy_ty(&g);
+                let h_ty = g;
                 b.ssa.value_mut(a).set_ty(h_ty);
-                let h_ty = b.ssa.cfg().interners().legacy_ty(&g);
+                let h_ty = g;
                 let hi = b.ssa.block_mut(blk).add_arg(h_ty, None);
-                let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)];
+                let h_outputs = alloc::vec![ty];
                 let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
                 let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
                 b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
@@ -193,7 +194,7 @@ fn chain_splat(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     }
     if op.is::<llvm::InsertElementOp>() {
         let u = ssa.value(r).uses();
-        return !u.is_empty() && u.iter().all(|u| ssa.op(u.op).is::<llvm::ShuffleVectorOp>() && const_splat(ssa.op(u.op).result(0)));
+        return !u.is_empty() && u.iter().all(|u| ssa.op(u.op).is::<llvm::ShuffleVectorOp>() && const_splat(ssa.op(u.op).results()[0]));
     }
     false
 }
@@ -208,7 +209,8 @@ fn has_effects(name: &str) -> bool {
 /// 标量浮点是第 0 道）：
 /// 都是同一个 128 位寄存器，直接接上；虚拟的 `w` → `x` 同样直接接上；余下的交给 [`ReconcileUnrealizedCasts`]
 fn join_vectors(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-    let q = |t: Ty| aarch64::Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
+    let ctx = &ssa.ctx().clone();
+    let q = |t: Ty| aarch64::Fpr::from_type(ctx, t).is_ok_and(|f| f.size == FpSize::Q);
     for o in Split::ops_within(ssa, root, &[]) {
         let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { continue };
         let ([x], [out]) = (&c.inputs[..], ssa.op(o).results()) else { continue };
@@ -216,10 +218,10 @@ fn join_vectors(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
         let Some(first) = ssa.value(x).defining::<UnrealizedConversionCast>() else { continue };
         let [src] = first.inputs[..] else { continue };
         // 向量 ⇄ 标量浮点也是同一个寄存器：取出的第 0 道按读它的 op 的宽度读；写 `s` / `d` 的指令把高位清零，就是只有第 0 道的向量
-        let fp = |t: Ty| aarch64::Fpr::try_from(t).is_ok();
+        let fp = |t: Ty| aarch64::Fpr::from_type(ctx, t).is_ok();
         let (a, b) = (ssa.value(src).ty(), ssa.value(out).ty());
         // 虚拟的 w → x（零扩展的取数 `ldrb` / `ldrh` / `ldr w` 的结果在定义转换前就被当 x 取用了）：写 w 清零高 32 位，同一个寄存器
-        let virt_gpr = |t: Ty, wide: bool| Gpr::try_from(t).is_ok_and(|g| g.wide == wide && g.num.is_none());
+        let virt_gpr = |t: Ty, wide: bool| Gpr::from_type(ctx, t).is_ok_and(|g| g.wide == wide && g.num.is_none());
         if (fp(a) && fp(b) && (q(a) || q(b))) || (virt_gpr(a, false) && virt_gpr(b, true)) {
             ssa.value_mut(out).replace_all_uses(src);
         }
@@ -229,16 +231,17 @@ fn join_vectors(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
 /// 入口块参数按调用约定（[`ctrl::Conv::assign`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；`i128` 的高半添一个参数；放在栈上的从进入时的 `sp` 起读出，参数删掉。`attrs`：函数的 `arg_attrs`
 fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<Attr>) -> Result<(), PassError> {
+    let ctx = &b.ssa.ctx().clone();
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
-        match Class::parts(&ty) {
+        match Class::parts(ctx, ty) {
             Some(cs) => classes.push(cs),
-            None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
+            None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty)))),
         }
     }
-    let locs = ctrl::Conv::<A>::of_attrs(attrs, args.len()).assign(&classes);
+    let locs = ctrl::Conv::<A>::of_attrs(ctx, attrs, args.len()).assign(&classes);
     let first = b.ssa.block(entry).first_op();
     let at = move || match first {
         Some(o) => At::Before(o),
@@ -257,11 +260,11 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     let phys = ctrl::reg(c, n);
                     // 第一部分用原参数，其余的添新参数
                     let x = if p == 0 {
-                        let h_ty = b.ssa.cfg().interners().legacy_ty(&Type::from(phys));
+                        let h_ty = phys.ty(ctx);
                         b.ssa.value_mut(a).set_ty(h_ty);
                         a
                     } else {
-                        let h_ty = b.ssa.cfg().interners().legacy_ty(&Type::from(phys));
+                        let h_ty = phys.ty(ctx);
                         b.ssa.block_mut(entry).add_arg(h_ty, None)
                     };
                     // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
@@ -280,7 +283,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
                     }
                     let sp = *sp.get_or_insert_with(|| {
                         let sp_ty: Ty = Gpr::x(R31).into();
-                        let h_ty = b.ssa.cfg().interners().legacy_ty(&sp_ty);
+                        let h_ty = sp_ty;
                         b.ssa.block_mut(entry).add_arg(h_ty, None)
                     });
                     let offset = Lo12::Imm(off);
@@ -307,7 +310,7 @@ fn entry_args<A: ABI + 'static>(pass: &str, b: &mut Build<'_, '_>, entry: mlirco
             };
             vals.push(v);
         }
-        let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&old)];
+        let h_outputs = alloc::vec![old];
         let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, at());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));

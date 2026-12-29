@@ -2,7 +2,7 @@
 //! [`Reach`](super::Reach)。
 
 use mlircontext::{BlockId, OpId, RegionId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 各 region 里从入口块走得到的块（按 region 算一次、记下）
 #[derive(Default)]

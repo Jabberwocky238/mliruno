@@ -8,10 +8,11 @@
 //! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理；`svc` 的读写也就是约束给的这些。
 //! 不支持：模板读了约束没给的寄存器、引用段外符号、`i128` / 向量以外放不进一个寄存器的操作数。
 
+use mlirformat::Reg;
 use crate::behaviors::{AsmTemplate};
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr, Nzcv};
 use mlirformat::dialects::llvm;
 
@@ -40,9 +41,9 @@ fn reg_key(name: &str) -> Option<(bool, u8)> {
 }
 
 /// 把 `x` 拷进类型 `ty` 所指的物理寄存器（通用寄存器总按 64 位拷）
-fn copy_in(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
+fn copy_in(ctx: &Context, e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
     match r {
-        DataReg::Gpr(g) => e.mv_to(x, Gpr { wide: true, num: g.num }),
+        DataReg::Gpr(g) => e.mv_to(ctx, x, Gpr { wide: true, num: g.num }),
         DataReg::Fpr(f) => e.fmv_to(x, f),
     }
 }
@@ -53,8 +54,8 @@ impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
     fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(AsmTemplate { src, outs, ins }) = AsmTemplate::of(r, reg_key) else { return false };
-        let Some(classes) = r.res.iter().map(|&t| Class::of(rw.ssa().cfg().interners().legacy_type(t))).collect::<Option<Vec<_>>>() else { return false };
+        let Some(AsmTemplate { src, outs, ins }) = AsmTemplate::of(ctx, r, reg_key) else { return false };
+        let Some(classes) = r.res.iter().map(|&t| Class::of(ctx, t)).collect::<Option<Vec<_>>>() else { return false };
         // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
         let Ok((code, live_in, written)) = rw.assemble_asm("aarch64", &src) else { return false };
         let mut e = Emit::new(rw, op);
@@ -62,12 +63,12 @@ impl<'a> Rule<'a> for InlineAsm {
         let mut given: Vec<((bool, u8), ValueId)> = Vec::with_capacity(ins.len());
         for (&k, &v) in ins.iter().zip(&r.operands) {
             let Some(x) = e.get(v) else { return false };
-            let ty: DataReg = if k.0 { DataReg::Fpr(Fpr { size: fp_size(&e, x), num: Some(k.1) }) } else { DataReg::Gpr(Gpr { wide: true, num: Some(k.1) }) };
-            given.push((k, copy_in(&mut e, x, ty)));
+            let ty: DataReg = if k.0 { DataReg::Fpr(Fpr { size: fp_size(ctx, &e, x), num: Some(k.1) }) } else { DataReg::Gpr(Gpr { wide: true, num: Some(k.1) }) };
+            given.push((k, copy_in(ctx, &mut e, x, ty)));
         }
         // 段内先读后写的寄存器都要由约束给出（零寄存器不算）
         for t in &live_in {
-            let Ok(reg) = DataReg::try_from(t) else { return false };
+            let Ok(reg) = DataReg::from_type(ctx, *t) else { return false };
             let Some(k) = key(reg) else { return false };
             // 31 号通用寄存器（零寄存器 / sp）不是约束给的输入：`cset w1, ne` 即 `csinc w1, wzr, wzr, eq`
             if !k.0 && k.1 == 31 {
@@ -84,7 +85,7 @@ impl<'a> Rule<'a> for InlineAsm {
         }
         let mut seen: Vec<(bool, u8)> = outs.clone();
         for t in &written {
-            let Some(k) = DataReg::try_from(t).ok().and_then(key) else { continue };
+            let Some(k) = DataReg::from_type(ctx, *t).ok().and_then(key) else { continue };
             // 零寄存器 / SP 不是可分配的寄存器
             if !k.0 && k.1 == 31 || seen.contains(&k) {
                 continue;
@@ -95,17 +96,17 @@ impl<'a> Rule<'a> for InlineAsm {
         defs.push(Nzcv.into());
         // 结果类型存驻留句柄（T45 S3b）
         let defs: Vec<mlircontext::Ty> = {
-            let itn = e.rw.ssa().cfg().interners();
-            defs.iter().map(|t| itn.legacy_ty(t)).collect()
+            let ctx = e.rw.ssa().ctx();
+            defs.iter().map(|t| t).copied().collect()
         };
-        let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_attr(&code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
+        let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_attr(ctx, &code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
         let b = e.rw.create(&blob, op);
         let results = e.rw.ssa().op(b).results().to_vec();
         let mut vals = Vec::with_capacity(outs.len());
         for (&phys, c) in results.iter().zip(classes) {
             vals.push(match c {
                 Class::X(1) => e.and_imm(phys, 1),
-                Class::X(_) => e.mv_to(phys, XV),
+                Class::X(_) => e.mv_to(ctx, phys, XV),
                 Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, Fpr { size: c.fp_reg().expect("浮点"), num: None }),
             });
         }
@@ -115,8 +116,8 @@ impl<'a> Rule<'a> for InlineAsm {
 }
 
 /// 浮点 / 向量值所在寄存器的大小（取它的类型；不是浮点寄存器时按 `d`）
-fn fp_size(e: &Emit<'_, '_, '_>, x: ValueId) -> mlirformat::dialects::aarch64::FpSize {
-    Fpr::try_from(e.rw.ssa().value(x).ty()).map_or(mlirformat::dialects::aarch64::FpSize::D, |f| f.size)
+fn fp_size(ctx: &Context, e: &Emit<'_, '_, '_>, x: ValueId) -> mlirformat::dialects::aarch64::FpSize {
+    Fpr::from_type(ctx, e.rw.ssa().value(x).ty()).map_or(mlirformat::dialects::aarch64::FpSize::D, |f| f.size)
 }
 
 pub(super) fn register(t: &mut RuleTable) {

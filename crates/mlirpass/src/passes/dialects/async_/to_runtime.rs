@@ -13,12 +13,13 @@
 //! - `async-func-to-async-runtime`：`async.func` 换成带协程骨架的 `func.func`，`async.call` 换成 `func.call`，
 //!   `async.return` 同 `async.yield`；await 等只在这些协程函数里（且不在 `async.execute` 里）改写，不做阻塞等待。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, IdMap, IdSet, Sym, OpId, RegionId, Traits, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, IdMap, IdSet, Sym, OpId, RegionId, Traits, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, async_, cf, func};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::{Cursor, SymbolOp, Table};
@@ -30,8 +31,8 @@ use crate::{Pass, PassCx, PassError};
 /// 外提函数的名字前缀（上游 `kAsyncFnPrefix`）
 const ASYNC_FN_PREFIX: &str = "async_execute_fn";
 
-pub(super) fn token_ty() -> Ty {
-    Cursor::fixed_type("!async.token")
+pub(super) fn token_ty(ctx: &Context) -> Ty {
+    Cursor::fixed_type(ctx, "!async.token")
 }
 
 /// 一个协程函数的骨架（上游 `CoroMachinery`）
@@ -55,7 +56,7 @@ struct Lowering<'c> {
 }
 
 impl<'c> Lowering<'c> {
-    fn build<'s, 'a>(&self, ssa: &'s mut StaticSingleAssignment<'_>) -> Build<'s, 'a>
+    fn build<'s, 'a>(&self, ssa: &'s mut StaticSingleAssignment<'a>) -> Build<'s, 'a>
     where
         'c: 's,
     {
@@ -69,23 +70,24 @@ impl<'c> Lowering<'c> {
 
     /// 上游 `setupCoroMachinery`
     fn setup(&mut self, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
+        let ctx = &ssa.ctx().clone();
         let fo = ssa.op(f).get::<func::FuncOp>().expect("func.func");
         let entry = ssa.region(fo.body).blocks()[0];
         let first = ssa.block(entry).first_op().expect("函数体有 op");
         let original = ssa.op_mut(first).split_block();
         let results = match &fo.function_type {
-            TypeData::Function(t) => t.results.clone(),
+            _ if let Some(t) = Signature::of(ctx, fo.function_type) => t.results.clone(),
             _ => Vec::new(),
         };
-        let stateful = results.first().is_some_and(|t| *t == token_ty());
+        let stateful = results.first().is_some_and(|t| *t == token_ty(ctx));
         let mut b = self.build(ssa);
         let at = At::End(entry);
-        let result_ty = b.ssa.cfg().interners().legacy_ty(&token_ty());
+        let result_ty = token_ty(ctx);
         let token = stateful.then(|| b.value(&async_::RuntimeCreateOp { result: result_ty, ..Default::default() }, at));
-        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| { let result = b.ssa.cfg().interners().legacy_ty(t); b.value(&async_::RuntimeCreateOp { result, ..Default::default() }, at) }).collect();
-        let id_ty = b.ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.coro.id"));
+        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| { let result = t; b.value(&async_::RuntimeCreateOp { *result, ..Default::default() }, at) }).collect();
+        let id_ty = Cursor::fixed_type(ctx, "!async.coro.id");
         let id = b.value(&async_::CoroIdOp { id: id_ty, ..Default::default() }, at);
-        let handle_ty = b.ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.coro.handle"));
+        let handle_ty = Cursor::fixed_type(ctx, "!async.coro.handle");
         let handle = b.value(&async_::CoroBeginOp { id, handle: handle_ty, ..Default::default() }, at);
         b.op(&cf::Br { dest: original, ..Default::default() }, at);
         let cleanup = ssa.region_mut(fo.body).add_block();
@@ -97,9 +99,9 @@ impl<'c> Lowering<'c> {
         let ret: Vec<ValueId> = token.iter().copied().chain(values.iter().copied()).collect();
         b.op(&func::Return { operands: ret, ..Default::default() }, At::End(suspend));
         let mut fo = ssa.op(f).get::<func::FuncOp>().expect("func.func");
-        let pass = AttrData::Array(alloc::vec![AttrData::Str { lit: Str::from("presplitcoroutine"), ty: None }]);
-        fo.attrs.retain(|a| &*a.name != "llvm.passthrough");
-        fo.attrs.push(NamedAttr { name: Str::from("llvm.passthrough"), value: Some(pass) });
+        let pass = AttrData::Array((alloc::vec![ctx.str_attr("presplitcoroutine")]).into());
+        fo.attrs.retain(|a| ctx.sym_str(a.0) != "llvm.passthrough");
+        fo.attrs.push((ctx.sym("llvm.passthrough"), ctx.attr(pass)));
         ssa.op_mut(f).update(&fo).expect("同一个 func.func");
         self.coros.insert(f, Coro { token, values, id, handle, entry, set_error: None, cleanup, cleanup_for_destroy: None, suspend });
     }
@@ -150,6 +152,7 @@ impl<'c> Lowering<'c> {
 
     /// 上游 `outlineExecuteOp`
     fn outline(&mut self, ssa: &mut StaticSingleAssignment<'_>, module_body: BlockId, names: &mut Names, exec: OpId) {
+        let ctx = &ssa.ctx().clone();
         let e = ssa.op(exec).get::<async_::ExecuteOp>().expect("async.execute");
         let region = e.body_region;
         clone_constants_into(self.cx, ssa, region);
@@ -159,13 +162,13 @@ impl<'c> Lowering<'c> {
                 inputs.push(v);
             }
         }
-        let input_types: Vec<Ty> = inputs.iter().map(|&v| ssa.value(v).ty().clone().into_static()).collect();
-        let output_types: Vec<Ty> = ssa.op(exec).results().iter().map(|&r| ssa.value(r).ty().clone().into_static()).collect();
+        let input_types: Vec<Ty> = inputs.iter().map(|&v| ssa.value(v).ty().clone()).collect();
+        let output_types: Vec<Ty> = ssa.op(exec).results().iter().map(|&r| ssa.value(r).ty().clone()).collect();
         let name = names.unique(ASYNC_FN_PREFIX);
         let f = self.build(ssa).op(
             &func::FuncOp {
                 sym_name: name.clone(),
-                function_type: TypeData::Function(Box::new(FunctionType { inputs: input_types.clone(), results: output_types.clone() })),
+                function_type: ctx.ty(TypeData::Function { inputs: input_types.clone().into(), results: output_types.clone().into() }),
                 sym_visibility: Some(String::from("private")),
                 ..Default::default()
             },
@@ -173,7 +176,7 @@ impl<'c> Lowering<'c> {
         );
         let body = Self::body(ssa, f);
         let entry = ssa.region_mut(body).add_block();
-        let args: Vec<ValueId> = input_types.iter().map(|t| { let h_ty = ssa.cfg().interners().legacy_ty(&t); ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
+        let args: Vec<ValueId> = input_types.iter().map(|t| { let h_ty = t; ssa.block_mut(entry).add_arg(*h_ty, None) }).collect();
         let (nd, no) = (e.dependencies.len(), e.body_operands.len());
         let mut b = self.build(ssa);
         for &a in &args[..nd] {
@@ -181,7 +184,7 @@ impl<'c> Lowering<'c> {
         }
         let mut unwrapped = Vec::with_capacity(no);
         for &a in &args[nd..nd + no] {
-            let inner = value_inner(b.ssa.value(a).ty()).map(|t| b.ssa.cfg().interners().legacy_ty(&t));
+            let inner = value_inner(b.ssa.value(a).ty()).map(|t| t);
             unwrapped.push(b.value(&async_::AwaitOp { operand: a, result: inner, ..Default::default() }, At::End(entry)));
         }
         let mut map = Mapping::new();
@@ -203,15 +206,15 @@ impl<'c> Lowering<'c> {
         let dest = ssa.op(br).get::<cf::Br>().expect("cf.br").dest;
         let at = At::End(coro.entry);
         let mut b = self.build(ssa);
-        let state_ty = b.ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.coro.state"));
+        let state_ty = Cursor::fixed_type(ctx, "!async.coro.state");
         let state = b.value(&async_::CoroSaveOp { handle: coro.handle, state: state_ty, ..Default::default() }, at);
         b.op(&async_::RuntimeResumeOp { handle: coro.handle, ..Default::default() }, at);
         let destroy = self.destroy_block(ssa, f);
         self.build(ssa).op(&async_::CoroSuspendOp { state, suspend_dest: coro.suspend, resume_dest: dest, cleanup_dest: destroy, ..Default::default() }, at);
         ssa.op_mut(br).erase();
         // 原处换成调用
-        let results = output_types.iter().map(|t| ssa.cfg().interners().legacy_ty(t)).collect();
-        let call = self.build(ssa).op(&func::Call { callee: AttrData::SymbolRef(alloc::vec![Str::from(name)]), operands: inputs, results, ..Default::default() }, At::Before(exec));
+        let results = output_types.iter().map(|t| t).copied().collect();
+        let call = self.build(ssa).op(&func::Call { callee: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into())), operands: inputs, results, ..Default::default() }, At::Before(exec));
         let rs = ssa.op(call).results().to_vec();
         ssa.op_mut(exec).replace(&rs);
     }
@@ -233,6 +236,7 @@ impl<'c> Lowering<'c> {
 
     /// 上游 `AwaitOpLoweringBase`：`result` 是 `async.await` 的值结果（换成 `runtime.load`）
     fn await_op(&mut self, ssa: &mut StaticSingleAssignment<'_>, op: OpId, operand: ValueId, blocking: bool) {
+        let ctx = &ssa.ctx().clone();
         let f = Self::func_of(ssa, op);
         let in_coro = f.is_some_and(|f| self.coros.contains_key(&f));
         if !in_coro && !blocking {
@@ -243,7 +247,7 @@ impl<'c> Lowering<'c> {
             let f = f.expect("协程函数");
             let coro = self.coros[&f].clone();
             let mut b = self.build(ssa);
-            let state_ty = b.ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.coro.state"));
+            let state_ty = Cursor::fixed_type(ctx, "!async.coro.state");
             let state = b.value(&async_::CoroSaveOp { handle: coro.handle, state: state_ty, ..Default::default() }, At::Before(op));
             b.op(&async_::RuntimeAwaitAndResumeOp { operand, handle: coro.handle, ..Default::default() }, At::Before(op));
             let suspended = ssa.op(op).parent_block().expect("在块里");
@@ -260,7 +264,7 @@ impl<'c> Lowering<'c> {
             let mut b = self.build(ssa);
             b.op(&async_::RuntimeAwaitOp { operand, ..Default::default() }, At::Before(op));
             let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Ty::I1, ..Default::default() }, At::Before(op));
-            let one = b.value(&arith::Constant { value: AttrData::Bool(true), result: Ty::I1, ..Default::default() }, At::Before(op));
+            let one = b.value(&arith::Constant { value: ctx.attr(AttrData::Bool(true)), result: Ty::I1, ..Default::default() }, At::Before(op));
             let not_error = b.value(&arith::XOrI { lhs: is_error, rhs: one, result: Ty::I1, ..Default::default() }, At::Before(op));
             b.op(&cf::Assert { arg: not_error, msg: String::from("Awaited async operand is in error state"), ..Default::default() }, At::Before(op));
             at = At::Before(op);
@@ -309,16 +313,16 @@ impl<'c> Lowering<'c> {
 }
 
 /// `!async.value<T>` 的 `T`；不是时为 `None`
-fn value_inner(t: Ty) -> Option<Ty> {
+fn value_inner(ctx: &Context, t: Ty) -> Option<Ty> {
     let TypeData::Extended(e) = t else { return None };
     if &*e.name != "async.value" {
         return None;
     }
     if let Some(AttrData::Type(t)) = e.params.first() {
-        return Some(t.clone().into_static());
+        return Some(t.clone());
     }
     let body = e.body.as_deref()?.trim();
-    Some(Cursor::fixed_type(body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body)))
+    Some(Cursor::fixed_type(ctx, body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body)))
 }
 
 /// 上游 `cloneConstantsIntoTheRegion`：region 外定义、里面用到的常量复制到入口块开头，region 里的使用换成副本
@@ -332,7 +336,7 @@ pub(super) fn clone_constants_into(cx: PassCx<'_>, ssa: &mut StaticSingleAssignm
         }
         let c = ssa.op_mut(d).clone_op(&mut Mapping::new());
         ssa.op_mut(c).insert(first.map_or(At::End(entry), At::Before));
-        let nv = ssa.op(c).result(0);
+        let nv = ssa.op(c).results()[0];
         let ops: IdSet<OpId> = region_postorder(ssa, region).into_iter().collect();
         let uses: Vec<(OpId, usize)> = ssa.value(v).uses().iter().filter(|u| ops.contains(&u.op) && u.op != c).map(|u| (u.op, u.index as usize)).collect();
         for (o, i) in uses {

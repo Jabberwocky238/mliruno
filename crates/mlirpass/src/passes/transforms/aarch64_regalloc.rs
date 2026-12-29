@@ -9,14 +9,15 @@
 //!   调用是 `bl` / `blr`，返回是 `ret`；跳转经 `b` / 落空 / `b.cond` / `cbz` / `cbnz`（落空是第 1 个后继）。
 //! - 栈槽 8 字节，`ldr` / `str` 的偏移放不进缩放的 12 位时用 `x14` 现算地址。
 
+use mlirformat::Reg;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use unoalloc::{Bits, RegClass};
 
 use crate::behaviors::{MachineOp, Roles};
@@ -95,15 +96,15 @@ impl Pass for Aarch64RegAlloc {
 }
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-pub(super) fn reg_of(t: Ty) -> Option<(RegClass, Option<u8>)> {
+pub(super) fn reg_of(ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
     // 寄存器元组 `!aarch64.v<N>x<排列>`：N 个连号向量寄存器是第 N 类（Q2 / Q3 / Q4，见 [`Aarch64::tuples`]）
-    if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(t) {
+    if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, t) {
         return Some((RegClass::new(l.n), l.num));
     }
-    if let Ok(g) = Gpr::try_from(t) {
+    if let Ok(g) = Gpr::from_type(ctx, t) {
         return Some((RegClass::Int, g.num));
     }
-    Fpr::try_from(t).ok().map(|f| (RegClass::Float, f.num))
+    Fpr::from_type(ctx, t).ok().map(|f| (RegClass::Float, f.num))
 }
 
 /// 大偏移现算地址用的寄存器
@@ -132,11 +133,11 @@ fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rd: u8) -> ValueId {
 }
 
 /// 浮点 / 通用寄存器值的访存种类
-fn kind_of(t: Ty) -> DataKind {
-    if let Ok(g) = Gpr::try_from(t) {
+fn kind_of(ctx: &Context, t: Ty) -> DataKind {
+    if let Ok(g) = Gpr::from_type(ctx, t) {
         return if g.wide { DataKind::X } else { DataKind::W };
     }
-    match Fpr::try_from(t) {
+    match Fpr::from_type(ctx, t) {
         Ok(f) => DataKind::Fp(f.size),
         Err(()) => DataKind::X,
     }
@@ -1230,7 +1231,7 @@ impl Isa for Aarch64 {
                     let a = aarch64::AddImm { rn: to, rd: sb.rd, imm: Lo12::Imm(v), lsl12: false, ..Default::default() };
                     let mut c = Cursor { at: mlircontext::At::Before(op) };
                     let new = cx.val(&mut c, &a);
-                    let old = cx.ssa.op(op).result(0);
+                    let old = cx.ssa.op(op).results()[0];
                     cx.ssa.value_mut(old).replace_all_uses(new);
                     cx.ssa.op_mut(op).erase();
                 } else {
@@ -1262,6 +1263,7 @@ impl Isa for Aarch64 {
     /// `sxtw x, w; cmp x, #k` → `cmp w, #k`：符号扩展保持相等、有符号与（k 小于 2^31 时）无符号大小关系；N / V（mi / pl / vs / vc）
     /// 在 32 位溢出时会不同，标志有这类使用者（或 ccmp 一类接着改标志的）就不改
     fn narrow_ext_cmp(&self, cx: &mut Cx<'_, '_>, op: OpId) -> bool {
+        let ctx = &cx.ssa.ctx().clone();
         let ssa = &*cx.ssa;
         let Some(mut s) = ssa.op(op).get::<aarch64::SubsImm>() else { return false };
         let [r, flags] = ssa.op(op).results()[..] else { return false };
@@ -1303,9 +1305,9 @@ impl Isa for Aarch64 {
         if cx.ssa.op_mut(op).update(&s).is_err() {
             return false;
         }
-        let h_ty = cx.ssa.cfg().interners().legacy_ty(&Type::from(Gpr::w(31)));
+        let h_ty = Gpr::w(31).ty(ctx);
         cx.ssa.value_mut(r).set_ty(h_ty);
-        let ext = cx.ssa.op(d).result(0);
+        let ext = cx.ssa.op(d).results()[0];
         if !cx.ssa.value(ext).has_uses() {
             cx.ssa.op_mut(d).erase();
         }
@@ -1345,11 +1347,11 @@ impl Isa for Aarch64 {
         &[(RegClass::Int, 16), (RegClass::Int, 17)]
     }
 
-    fn narrow(&self, t: Ty) -> Option<(u64, u64)> {
-        if let Ok(g) = Gpr::try_from(t) {
+    fn narrow(&self, ctx: &Context, t: Ty) -> Option<(u64, u64)> {
+        if let Ok(g) = Gpr::from_type(ctx, t) {
             return (!g.wide).then_some((4, 8));
         }
-        match Fpr::try_from(t).ok()?.size {
+        match Fpr::from_type(ctx, t).ok()?.size {
             FpSize::B => Some((1, 16)),
             FpSize::H => Some((2, 16)),
             FpSize::S => Some((4, 16)),
@@ -1366,8 +1368,9 @@ impl Isa for Aarch64 {
     }
 
     fn regs_in(&self, ssa: &StaticSingleAssignment<'_>, region: RegionId, with_fp: bool) -> RegFile {
+        let ctx = ssa.ctx();
         let mut regs = self.regs(with_fp);
-        let wide = |t: Ty| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(t).is_ok();
+        let wide = |t: Ty| Fpr::from_type(ctx, t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, t).is_ok();
         // v8–v15 被调用方只保存低 64 位：只有调用之后还活着的 128 位值才不能放进它们（同 LLVM 按活跃区间看）。
         // 块级活跃分析（只看 128 位值；块参数在块头定义，跳转实参是终结符的 operand），再逐块从块末往前扫到每个调用。
         // 不返回的调用（`bl` panic 之后 `brk`）之后什么都不活，不算
@@ -1431,8 +1434,8 @@ impl Isa for Aarch64 {
         regs
     }
 
-    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
-        reg_of(t)
+    fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
+        reg_of(ctx, t)
     }
 
     /// `ld2..4` / `st2..4` / `tbl` 多表的连号向量寄存器：Q2 / Q3 / Q4 是第 2 / 3 / 4 类，模 32 绕回、不对齐
@@ -1448,34 +1451,38 @@ impl Isa for Aarch64 {
     }
 
     fn tuple_get(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, tuple: ValueId, i: u8) -> ValueId {
-        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(cx.ssa.value(tuple).ty()).expect("元组类型");
+        let ctx = &cx.ssa.ctx().clone();
+        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, cx.ssa.value(tuple).ty()).expect("元组类型");
         let rd = aarch64::VReg { q: l.q, size: l.size, num: l.num.map(|n| (n + i) % 32) };
         cx.val(c, &aarch64::VTupleGet { tuple, index: i, rd, ..Default::default() })
     }
 
     fn tuple_make(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: Ty) -> ValueId {
-        let rd = <aarch64::VRegList as mlirformat::Reg>::from_type(ty).expect("元组类型");
+        let ctx = &cx.ssa.ctx().clone();
+        let rd = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, ty).expect("元组类型");
         cx.val(c, &aarch64::VTuple { parts: parts.to_vec(), rd, ..Default::default() })
     }
 
-    fn tuple_part_ty(&self, t: Ty, n: u8) -> Ty {
-        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(t).expect("元组类型");
-        mlirformat::Reg::to_type(aarch64::VReg { q: l.q, size: l.size, num: Some(n) })
+    fn tuple_part_ty(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
+        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, t).expect("元组类型");
+        mlirformat::Reg::ty(aarch64::VReg { q: l.q, size: l.size, num: Some(n) }, ctx)
     }
 
     /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），`blr <Xn>` → `br x16 / x17`（`aarch64.tail_br`）；隐式读参数寄存器与读回的 x30
     /// `bl`，以及跳转地址在 x0–x17 的 `blr`（尾声不恢复这些寄存器，拆完栈帧地址还在）
     fn can_tail_call(&self, ssa: &StaticSingleAssignment<'_>, call: OpId) -> bool {
+        let ctx = ssa.ctx();
         if ssa.op(call).is::<aarch64::Bl>() {
             return true;
         }
-        ssa.op(call).get::<aarch64::Blr>().is_some_and(|blr| matches!(reg_of(ssa.value(blr.rn).ty()), Some((RegClass::Int, Some(n))) if n <= 17))
+        ssa.op(call).get::<aarch64::Blr>().is_some_and(|blr| matches!(reg_of(ctx, ssa.value(blr.rn).ty()), Some((RegClass::Int, Some(n))) if n <= 17))
     }
 
     fn tail_call(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, call: OpId, ra: Option<ValueId>) -> bool {
+        let ctx = &cx.ssa.ctx().clone();
         // 间接调用：`br` 经 x16 / x17 跳（同 LLVM TCRETURNri，兼容 BTI），地址不在这两个里先拷进 x16
         if let Some(blr) = cx.ssa.op(call).get::<aarch64::Blr>() {
-            let Some((RegClass::Int, Some(n))) = reg_of(cx.ssa.value(blr.rn).ty()) else { return false };
+            let Some((RegClass::Int, Some(n))) = reg_of(ctx, cx.ssa.value(blr.rn).ty()) else { return false };
             if n > 17 {
                 return false;
             }
@@ -1492,41 +1499,43 @@ impl Isa for Aarch64 {
         true
     }
 
-    fn assign(&self, t: Ty, n: u8) -> Ty {
-        if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(t) {
-            return mlirformat::Reg::to_type(aarch64::VRegList { num: Some(n), ..l });
+    fn assign(&self, ctx: &Context, t: Ty, n: u8) -> Ty {
+        if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(ctx, t) {
+            return mlirformat::Reg::ty(aarch64::VRegList { num: Some(n), ..l }, ctx);
         }
-        if let Ok(g) = Gpr::try_from(t) {
+        if let Ok(g) = Gpr::from_type(ctx, t) {
             return Gpr { num: Some(n), ..g }.into();
         }
         // 向量 `!aarch64.v<排列>`：保留排列
         if let TypeData::Extended(e) = t
             && e.name.starts_with("aarch64.v")
-            && let Ok(v) = <aarch64::VReg as mlirformat::Reg>::from_type(t)
+            && let Ok(v) = <aarch64::VReg as mlirformat::Reg>::from_type(ctx, t)
         {
-            return mlirformat::Reg::to_type(aarch64::VReg { num: Some(n), ..v });
+            return mlirformat::Reg::ty(aarch64::VReg { num: Some(n), ..v }, ctx);
         }
-        match Fpr::try_from(t) {
+        match Fpr::from_type(ctx, t) {
             Ok(f) => Fpr { num: Some(n), ..f }.into(),
-            Err(()) => t.clone().into_static(),
+            Err(()) => t.clone(),
         }
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
+        let ctx = &cx.ssa.ctx().clone();
         let t = cx.ssa.value(src).ty();
-        if let Ok(f) = Fpr::try_from(t) {
+        if let Ok(f) = Fpr::from_type(ctx, t) {
             if f.size == FpSize::Q {
                 return cx.val(c, &aarch64::OrrV { rn: src, rm: src, rd: aarch64::VBytes { q: true, num: Some(dst) }, ..Default::default() });
             }
             return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
         }
-        let wide = Gpr::try_from(t).map_or(true, |g| g.wide);
+        let wide = Gpr::from_type(ctx, t).map_or(true, |g| g.wide);
         cx.val(c, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false, ..Default::default() })
     }
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, rd: u8) -> ValueId {
+        let ctx = &cx.ssa.ctx().clone();
         let rd = Some(rd);
-        let rt = match (Gpr::try_from(ty), Fpr::try_from(ty)) {
+        let rt = match (Gpr::from_type(ctx, ty), Fpr::from_type(ctx, ty)) {
             (Ok(g), _) => DataReg::Gpr(Gpr { num: rd, ..g }),
             (_, Ok(f)) => DataReg::Fpr(Fpr { num: rd, ..f }),
             _ => DataReg::Gpr(Gpr { wide: true, num: rd }),
@@ -1542,7 +1551,8 @@ impl Isa for Aarch64 {
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let kind = kind_of(cx.ssa.value(v).ty());
+        let ctx = &cx.ssa.ctx().clone();
+        let kind = kind_of(ctx, cx.ssa.value(v).ty());
         let size = match kind {
             DataKind::W | DataKind::Fp(FpSize::S) => 4,
             DataKind::Fp(FpSize::Q) => 16,
@@ -1557,15 +1567,16 @@ impl Isa for Aarch64 {
     /// BTreeMap::insert 的搜索下标：块参数 64 位，"没找到"那条边传的是 `ldrh` 出来的 32 位节点长度，只写 4 字节时
     /// `ldr x` 读回的高半截是栈上的旧值，当下标写到野地址）
     fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let (kind, size) = if Fpr::try_from(cx.ssa.value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
+        let ctx = &cx.ssa.ctx().clone();
+        let (kind, size) = if Fpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok() { (DataKind::Fp(FpSize::Q), 16) } else { (DataKind::X, 8) };
         let (base, off) = self.addr(cx, c, base, off, size);
         cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false, ..Default::default() });
     }
 
     /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
-    fn reg_bytes(&self, t: Ty) -> u32 {
+    fn reg_bytes(&self, ctx: &Context, t: Ty) -> u32 {
         // 通用寄存器一律当 8（溢出写满 8 字节，读 `w` / `x` 都对；读回取头一个）
-        match (Gpr::try_from(t), Fpr::try_from(t)) {
+        match (Gpr::from_type(ctx, t), Fpr::from_type(ctx, t)) {
             (Ok(_), _) => 8,
             (_, Ok(f)) => match f.size {
                 FpSize::B => 1,
@@ -1579,10 +1590,11 @@ impl Isa for Aarch64 {
     }
 
     fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
-        let x = |v: ValueId| Gpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|g| g.wide);
+        let ctx = &cx.ssa.ctx().clone();
+        let x = |v: ValueId| Gpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok_and(|g| g.wide);
         // `stp` 的偏移：imm7 × 8，即 [-512, 504] 里 8 的倍数
         // d 寄存器（被调用者保存的 v8–v15 只保存低 64 位）：SIMD 与浮点的 `stp d`（同 LLVM 序言 `stp d8, d9`）
-        let d = |v: ValueId| Fpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
+        let d = |v: ValueId| Fpr::from_type(ctx, cx.ssa.value(v).ty()).is_ok_and(|f| f.size == FpSize::D);
         if x(a) && x(b) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::StpX { rt: a, rt2: b, rn: base, offset: mlirformat::PairOff(off), ..Default::default() });
         } else if d(a) && d(b) && off % 8 == 0 && (-512..=504).contains(&off) {
@@ -1594,9 +1606,10 @@ impl Isa for Aarch64 {
     }
 
     fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: Ty, base: ValueId, off: i64, ra: u8, rb: u8) {
-        if Gpr::try_from(ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
+        let ctx = &cx.ssa.ctx().clone();
+        if Gpr::from_type(ctx, ty).is_ok_and(|g| g.wide) && off % 8 == 0 && (-512..=504).contains(&off) {
             cx.put(c, &aarch64::LdpX { rn: base, rt: Gpr::x(ra).into(), rt2: Gpr::x(rb).into(), offset: mlirformat::PairOff(off), ..Default::default() });
-        } else if Fpr::try_from(ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
+        } else if Fpr::from_type(ctx, ty).is_ok_and(|f| f.size == FpSize::D) && off % 8 == 0 && (-512..=504).contains(&off) {
             let r = |n: u8| aarch64::FprD { num: Some(n), ..Default::default() };
             cx.put(c, &aarch64::LdpD { rn: base, rt: r(ra), rt2: r(rb), offset: mlirformat::PairOff::<8>(off), ..Default::default() });
         } else {
@@ -1636,6 +1649,7 @@ impl Isa for Aarch64 {
 
     /// `adrp`、`add :lo12:sym`（读 `adrp`，表地址）、`orr` 立即数读零寄存器（装常量）：不读会变的寄存器
     fn remat_op(&self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+        let ctx = ssa.ctx();
         if ssa.op(op).is::<aarch64::Adrp>() {
             return true;
         }
@@ -1643,12 +1657,12 @@ impl Isa for Aarch64 {
             return matches!(a.imm, Lo12::Symbol(_)) && !a.lsl12 && ssa.value(a.rn).defining::<aarch64::Adrp>().is_some();
         }
         if let Some(o) = ssa.op(op).get::<aarch64::OrrImm>() {
-            return Gpr::try_from(ssa.value(o.rn).ty()).is_ok_and(|g| g.num == Some(31));
+            return Gpr::from_type(ctx, ssa.value(o.rn).ty()).is_ok_and(|g| g.num == Some(31));
         }
         // 浮点零 `fmov s / d, wzr / xzr`、浮点立即数 `fmov s / d, #imm`：一条装出、不读会变的寄存器（同 LLVM 把 FMOV 立即数 /
         // 零当 isAsCheapAsAMove 的重算；寄存器分配前边上重装共用常量的初值，见 regalloc.rs remat_edge_consts）
         if let Some(f) = ssa.op(op).get::<aarch64::FmovToFp>() {
-            return Gpr::try_from(ssa.value(f.rn).ty()).is_ok_and(|g| g.num == Some(31));
+            return Gpr::from_type(ctx, ssa.value(f.rn).ty()).is_ok_and(|g| g.num == Some(31));
         }
         // 读浮点常量池（`adrp` + `add :lo12:__fp_pool.*` 之后 `ldr`，或 `ldr :lo12:` 直接接在 `adrp` 上）：池只读，读可以随处
         // 重做（同 LLVM 常量池读是 invariant load、可重算）；否则常量跨调用占被调用者保存的 d8，序言 / 尾声每次存取

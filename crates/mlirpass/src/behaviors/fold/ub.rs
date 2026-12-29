@@ -1,7 +1,8 @@
 //! ub 方言的折叠与常量物化（MLIR `UBOps.cpp`）：`ub.poison` 的值是它的属性，整个是 poison 的值物化成 `ub.poison`。
 
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty};
-use StaticSingleAssignment;
+use crate::consts::CtxBuild;
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty, Context};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::ub;
 
 use alloc::boxed::Box;
@@ -11,13 +12,8 @@ use alloc::vec::Vec;
 use super::{Fold,  Folded, Materialize};
 
 /// 整个值都是 poison：`#ub.poison`
-pub(super) fn poison() -> Attr {
-    AttrData::Extended {
-        ext: Box::new(Extended {
-            name: Str::Owned("ub.poison".into()),
-            body: None,
-            params: Vec::new()}),
-        ty: None}
+pub(super) fn poison(ctx: &Context) -> Attr {
+    crate::consts::raw_attr(ctx, "ub.poison", "")
 }
 
 impl<'a> Fold<'a> for ub::PoisonOp {
@@ -28,12 +24,13 @@ impl<'a> Fold<'a> for ub::PoisonOp {
 
 impl<'a> Materialize<'a> for ub::PoisonOp {
     /// 只物化 poison；`#ub.poison` 是缺省值，不写出来
-    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
-        if !value.is_poison() {
+    fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
+        let ctx = ssa.ctx();
+        if !ctx.is_poison(value) {
             return None;
         }
         Some(Self {
-            value: (*value != poison()).then(|| value.clone()),
+            value: (value != poison(ctx)).then(|| value.clone()),
             result: ty,
             ..Default::default()
         })

@@ -6,6 +6,7 @@
 //!   （或经指针）之后重算一遍，所以模块内基址寄存器总是本模块的池。基址寄存器整个模块归池用（`gp`、`tp` 本来就不分配），
 //!   宿主要保证别的代码不依赖它们。
 
+use mlirformat::Reg;
 use core::marker::PhantomData;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -56,6 +57,7 @@ impl<X: RvXlen> Pass for RiscvConstPool<X> {
 
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
 pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
+    let ctx = &ssa.ctx().clone();
     let funcs = funcs(ssa, op);
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
@@ -116,7 +118,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
         let Some(&i) = slot.get(&v) else { continue };
         let f = func_of(cx.ssa, o).ok_or("常量不在函数里")?;
         if !base_vals.contains_key(&f) {
-            let entry = cx.ssa.region(cx.ssa.op(f).region(0)).blocks()[0];
+            let entry = cx.ssa.region(cx.ssa.op(f).regions()[0]).blocks()[0];
             let mut c = Cursor { at: At::Start(entry) };
             let vals = bases.iter().enumerate().map(|(k, &b)| load_base(&mut cx, &mut c, k, b)).collect();
             base_vals.insert(f, vals);
@@ -154,10 +156,10 @@ pub(super) fn run<X: RvXlen>(ssa: &mut StaticSingleAssignment<'_>, dialects: &Di
         &GlobalOp {
             sym_name: String::from(POOL),
             sym_visibility: Some(String::from("private")),
-            type_: TypeCursor::fixed_type(&alloc::format!("memref<{}x{elem}>", words.len())),
-            initial_value: Some(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<[{}]>", words.join(", ")).into(), ty: None }),
+            type_: TypeCursor::fixed_type(ctx, &alloc::format!("memref<{}x{elem}>", words.len())),
+            initial_value: Some(ctx.attr(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<[{}]>", words.join(", ")).into(), ty: None })),
             constant: true,
-            alignment: Some(Attribute::of_int(w as i128, Ty::I64)),
+            alignment: Some(ctx.attr(AttrData::int(w as i128, Some(Ty::I64)))),
             ..Default::default()
         },
     );
@@ -205,7 +207,7 @@ fn near_bases(ssa: &StaticSingleAssignment<'_>, cands: &[(OpId, ValueId, i64)]) 
 
 /// 函数 `f` 里的 op（各块依次）
 fn ops_of(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Vec<OpId> {
-    ssa.region(ssa.op(f).region(0)).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect()
+    ssa.region(ssa.op(f).regions()[0]).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect()
 }
 
 /// op `o` 所在的函数
@@ -219,7 +221,8 @@ fn func_of(ssa: &StaticSingleAssignment<'_>, mut o: OpId) -> Option<OpId> {
 }
 
 fn is_virtual_gpr(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
-    Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num.is_none())
+    let ctx = ssa.ctx();
+    Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|g| g.num.is_none())
 }
 
 /// 拼出常量 `v` 的指令条数（从 `x0` / `lui` 起）

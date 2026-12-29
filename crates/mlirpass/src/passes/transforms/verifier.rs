@@ -8,13 +8,14 @@
 //!
 //! 不自动跑：需要时调 [`Verifier::verify`]（uno-opt 的选项、测试、调试某个 pass）。
 
+use crate::consts::Signature;
 use alloc::format;
 use alloc::string::String;
 
 use mlircontext::{Attr, AttrData, BlockId, Context, IdMap, OpId, RegionId, Traits, Ty, TypeData};
 use mlirformat::dialects::{func, llvm, memref};
 use mlircontext::{Def, StaticSingleAssignment};
-use mlirformat::{SymbolOp, SymbolTables, Table, VerifyMsg};
+use mlirformat::{SymbolOp, SymbolTables, Table, VerifyMsg, Printer};
 
 use crate::analysis::RegionDom;
 
@@ -66,7 +67,7 @@ impl Verifier {
 /// 一次校验：缓存 op 在块里的序号、各 region 的支配树与符号表
 struct Run<'v, 's, 'a> {
     ctx: &'v Context,
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     symbols: &'v Table<dyn SymbolOp>,
     tables: SymbolTables,
     /// op 在所在块里的序号（按块第一次用到时整块编号）
@@ -98,7 +99,7 @@ impl Run<'_, '_, '_> {
                 None => return false,
             },
             Def::Arg(b, _) => (b, None),
-            Def::Forward => return false,
+            Def::Forward(_) => return false,
         };
         let Some(region) = ssa.block(def_block).parent() else { return false };
         // 使用处提到定义所在的 region 里
@@ -151,45 +152,46 @@ impl Run<'_, '_, '_> {
 
     /// 符号引用
     fn symbol_uses(&mut self, op: OpId) -> Result<(), String> {
+        let ctx = self.ctx;
         let o = self.ssa.op(op);
         if let Some(call) = o.get::<func::Call>() {
-            let name = Self::leaf(&call.callee);
+            let name = Self::leaf(ctx, call.callee);
             let f = self.lookup(op, &name).and_then(|f| self.ssa.op(f).get::<func::FuncOp>());
             let Some(f) = f else { return Err(format!("'{name}' does not reference a valid function")) };
-            let Some(ft) = f.function_type.function() else { return Ok(()) };
+            let Some(ft) = Signature::of(ctx, f.function_type) else { return Ok(()) };
             if ft.inputs.len() != call.operands.len() {
                 return Err(String::from("incorrect number of operands for callee"));
             }
             for (i, (want, &v)) in ft.inputs.iter().zip(&call.operands).enumerate() {
                 let got = self.ssa.value(v).ty();
                 if want != got {
-                    return Err(format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}"));
+                    return Err(format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}", got = Printer::type_text(ctx, got), want = Printer::type_text(ctx, *want)));
                 }
             }
             if ft.results.len() != call.results.len() {
                 return Err(String::from("incorrect number of results for callee"));
             }
-            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| a != self.ssa.cfg().interners().legacy_type(b)) {
+            if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, &b)| a != b) {
                 return Err(format!("result type mismatch at index {i}"));
             }
         } else if let Some(c) = o.get::<func::Constant>() {
-            let name = Self::leaf(&c.value);
+            let name = Self::leaf(ctx, c.value);
             let f = self.lookup(op, &name).and_then(|f| self.ssa.op(f).get::<func::FuncOp>());
             let Some(f) = f else { return Err(format!("reference to undefined function '{name}'")) };
-            if &f.function_type != self.ssa.cfg().interners().legacy_type(c.result) {
+            if &f.function_type != c.result {
                 return Err(String::from("reference to function with mismatched type"));
             }
         } else if let Some(g) = o.get::<memref::GetGlobalOp>() {
-            let name = Self::leaf(&g.name);
+            let name = Self::leaf(ctx, g.name);
             let global = self.lookup(op, &name).and_then(|x| self.ssa.op(x).get::<memref::GlobalOp>());
             let Some(global) = global else { return Err(format!("'{name}' does not reference a valid global memref")) };
-            if global.type_ != self.ssa.cfg().interners().legacy_type(g.result).clone() {
-                return Err(format!("result type {} does not match type {} of the global memref @{name}", Self::quoted(self.ssa.cfg().interners().legacy_type(g.result)), Self::quoted(&global.type_)));
+            if global.type_ != g.result.clone() {
+                return Err(format!("result type {} does not match type {} of the global memref @{name}", Self::quoted(ctx, g.result), Self::quoted(ctx, global.type_)));
             }
         } else if let Some(call) = o.get::<llvm::CallOp>()
             && let Some(callee) = &call.callee
         {
-            let name = Self::leaf(callee);
+            let name = Self::leaf(ctx, *callee);
             // 同 MLIR：被调的可以是函数、别名或 ifunc
             let valid = self.lookup(op, &name).is_some_and(|x| {
                 let x = self.ssa.op(x);
@@ -209,15 +211,15 @@ impl Run<'_, '_, '_> {
     }
 
     /// 符号引用的最后一段（`@a::@b` 的 `b`）
-    fn leaf(a: Attr) -> String {
-        match a {
-            AttrData::SymbolRef(path) => path.last().map(|s| String::from(&**s)).unwrap_or_default(),
+    fn leaf(ctx: &Context, a: Attr) -> String {
+        match ctx.attr_data(a) {
+            AttrData::SymbolRef(path) => path.last().map(|s| String::from(ctx.sym_str(*s))).unwrap_or_default(),
             _ => String::new(),
         }
     }
 
-    fn quoted(t: Ty) -> String {
-        format!("'{t}'")
+    fn quoted(ctx: &Context, t: Ty) -> String {
+        format!("'{t}'", t = Printer::type_text(ctx, t))
     }
 }
 
@@ -229,7 +231,7 @@ mod tests {
 
     use super::*;
 
-    fn verify(src: &str) -> Result<(), String> {
+    fn verify(ctx: &Context, src: &str) -> Result<(), String> {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(func::FuncDialect::all());

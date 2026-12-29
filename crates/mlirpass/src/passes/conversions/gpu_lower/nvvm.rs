@@ -5,7 +5,8 @@
 //! - barrier：workgroup → `nvvm.barrier`，subgroup → `nvvm.bar.warp.sync -1`，具名屏障取 (id, 线程数) 两项；
 //! - shuffle → `nvvm.shfl.sync`（`valid` 有用处时要结构体结果再拆）；ballot → `nvvm.vote.sync ballot`（i64 再 zext）。
 
-use mlircontext::At;
+use mlirformat::dialects::llvm::IntegerOverflowFlags;
+use mlircontext::{At, Context};
 use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::format;
@@ -13,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Ty};
 use mlirformat::dialects::{gpu, llvm, nvvm};
-use mlirformat::{Cursor, OverflowFlags};
+use mlirformat::{Cursor, Printer};
 
 use crate::passes::conversions::{Cast, LlvmTypes};
 use super::index::{I32, known, range, to_index, upper_bound};
@@ -24,21 +25,21 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes) {
 }
 
 /// 扩展属性正文的最后一个词（`#gpu<dim x>` → `x`）
-fn word<'s>(a: Attr) -> &'s str {
-    let AttrData::Extended { ext, .. } = a else { return "" };
+fn word<'s>(ctx: &Context, a: Attr) -> &'s str {
+    let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return "" };
     ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next().unwrap_or("")
 }
 
-fn dim(a: Attr) -> usize {
-    match word(a) {
+fn dim(ctx: &Context, a: Attr) -> usize {
+    match word(ctx, a) {
         "y" => 1,
         "z" => 2,
         _ => 0,
     }
 }
 
-fn nvvm_attr(body: &str) -> Attr {
-    AttrData::Extended { ext: Box::new(Extended { name: Str::from("nvvm"), body: Some(Str::from(format!("<{body}>"))), params: Vec::new() }), ty: None }
+fn nvvm_attr(ctx: &Context, body: &str) -> Attr {
+    crate::consts::raw_attr(ctx, "nvvm", &format!("<{body}>"))
 }
 
 /// 四种索引类 op 合在一条规则里：先按 op 种类取（种类，维，上界）
@@ -54,14 +55,15 @@ enum Kind {
 
 impl Index {
     fn lower(&self, rw: &mut Rewriter<'_, '_>, op: OpId, kind: Kind, d: usize, ub: Option<i64>) {
+        let ctx = rw.ctx();
         let grid = matches!(kind, Kind::Ctaid | Kind::Nctaid);
         let is_dim = matches!(kind, Kind::Ntid | Kind::Nctaid);
         let k = known(rw, op, grid, d);
         let range = match (is_dim, k, ub) {
-            (true, Some(n), _) => Some(range(32, n, n + 1)),
-            (true, None, Some(u)) => Some(range(32, 1, u + 1)),
-            (false, _, Some(u)) => Some(range(32, 0, u)),
-            (false, Some(n), None) => Some(range(32, 0, n)),
+            (true, Some(n), _) => Some(range(ctx, 32, n, n + 1)),
+            (true, None, Some(u)) => Some(range(ctx, 32, 1, u + 1)),
+            (false, _, Some(u)) => Some(range(ctx, 32, 0, u)),
+            (false, Some(n), None) => Some(range(ctx, 32, 0, n)),
             _ => None,
         };
         let v = match (kind, d) {
@@ -87,7 +89,8 @@ impl<'a> Rule<'a> for Index {
     type Root = gpu::ThreadIdOp;
 
     fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        self.lower(rw, op, Kind::Tid, dim(&r.dimension), upper_bound(&r.upper_bound));
+        let ctx = rw.ctx();
+        self.lower(rw, op, Kind::Tid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -98,7 +101,8 @@ impl<'a> Rule<'a> for BlockId {
     type Root = gpu::BlockIdOp;
 
     fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Index(self.0).lower(rw, op, Kind::Ctaid, dim(&r.dimension), upper_bound(&r.upper_bound));
+        let ctx = rw.ctx();
+        Index(self.0).lower(rw, op, Kind::Ctaid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -109,7 +113,8 @@ impl<'a> Rule<'a> for BlockDim {
     type Root = gpu::BlockDimOp;
 
     fn rewrite(&self, r: &gpu::BlockDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Index(self.0).lower(rw, op, Kind::Ntid, dim(&r.dimension), upper_bound(&r.upper_bound));
+        let ctx = rw.ctx();
+        Index(self.0).lower(rw, op, Kind::Ntid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -120,7 +125,8 @@ impl<'a> Rule<'a> for GridDim {
     type Root = gpu::GridDimOp;
 
     fn rewrite(&self, r: &gpu::GridDimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Index(self.0).lower(rw, op, Kind::Nctaid, dim(&r.dimension), upper_bound(&r.upper_bound));
+        let ctx = rw.ctx();
+        Index(self.0).lower(rw, op, Kind::Nctaid, dim(ctx, &r.dimension), upper_bound(ctx, &r.upper_bound));
         true
     }
 }
@@ -134,8 +140,9 @@ impl<'a> Rule<'a> for LaneId {
     type Root = gpu::LaneIdOp;
 
     fn rewrite(&self, r: &gpu::LaneIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let hi = upper_bound(&r.upper_bound).unwrap_or(WARP_SIZE);
-        let v = Cast::make(rw, op, &nvvm::LaneIdOp { range: Some(range(32, 0, hi)), res: Ty::I32, ..Default::default() });
+        let ctx = rw.ctx();
+        let hi = upper_bound(ctx, &r.upper_bound).unwrap_or(WARP_SIZE);
+        let v = Cast::make(rw, op, &nvvm::LaneIdOp { range: Some(range(ctx, 32, 0, hi)), res: Ty::I32, ..Default::default() });
         let v = to_index(rw, op, v, 32, &self.0);
         Cast::replace(rw, op, &[v]);
         true
@@ -148,12 +155,13 @@ impl<'a> Rule<'a> for Barrier {
     type Root = gpu::BarrierOp;
 
     fn rewrite(&self, r: &gpu::BarrierOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         if let [named] = r.named_barrier[..] {
-            let named = Cast::to(rw, named, &Cursor::fixed_type("!llvm.struct<(i32, i32)>"), op);
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
-            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(&[0]), res: h_res, ..Default::default() });
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
-            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(&[1]), res: h_res, ..Default::default() });
+            let named = Cast::to(rw, named, Cursor::fixed_type(ctx, "!llvm.struct<(i32, i32)>"), op);
+            let h_res = I32;
+            let id = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[0]), res: h_res, ..Default::default() });
+            let h_res = I32;
+            let n = Cast::make(rw, op, &llvm::ExtractValueOp { container: named, position: crate::passes::conversions::positions(ctx, &[1]), res: h_res, ..Default::default() });
             rw.create(&nvvm::BarrierOp { barrier_id: Some(id), number_of_threads: Some(n), ..Default::default() }, op);
         } else {
             match r.scope.as_ref().map_or("workgroup", word) {
@@ -161,7 +169,7 @@ impl<'a> Rule<'a> for Barrier {
                     rw.create(&nvvm::BarrierOp::default(), op);
                 }
                 "subgroup" => {
-                    let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
+                    let mask = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
                     rw.create(&nvvm::SyncWarpOp { mask, ..Default::default() }, op);
                 }
                 _ => return false,
@@ -178,35 +186,36 @@ impl<'a> Rule<'a> for Shuffle {
     type Root = gpu::ShuffleOp;
 
     fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().cfg().interners().legacy_type(r.shuffle_result).clone();
-        let none = OverflowFlags::NONE;
-        let one = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
-        let minus1 = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
-        let thirty_two = rw.llvm_const_bits(32, (32) as u64, At::Before(op));
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
+        let ctx = rw.ctx();
+        let ty = r.shuffle_result.clone();
+        let none = IntegerOverflowFlags::none;
+        let one = rw.llvm_const_bits(ctx, 32, (1) as u64, At::Before(op));
+        let minus1 = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
+        let thirty_two = rw.llvm_const_bits(ctx, 32, (32) as u64, At::Before(op));
+        let h_res = I32;
         let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: h_res, ..Default::default() });
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
+        let h_res = I32;
         let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: h_res, ..Default::default() });
-        let mode = word(&r.mode);
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
+        let mode = word(ctx, &r.mode);
+        let h_res = I32;
         let clamp = if mode == "up" { lead } else { Cast::make(rw, op, &llvm::SubOp { lhs: r.width, rhs: one, overflow_flags: none, res: h_res, ..Default::default() }) };
-        let kind = nvvm_attr(&format!("shfl_kind {}", if mode == "xor" { "bfly" } else { mode }));
-        let valid = rw.ssa().op(op).result(1);
+        let kind = nvvm_attr(ctx, &format!("shfl_kind {}", if mode == "xor" { "bfly" } else { mode }));
+        let valid = rw.ssa().op(op).results()[1];
         let used = rw.ssa().value(valid).has_uses();
-        let res = if used { Cursor::fixed_type(&format!("!llvm.struct<({ty}, i1)>")) } else { ty.clone() };
+        let res = if used { Cursor::fixed_type(ctx, &format!("!llvm.struct<({ty}, i1)>", ty = Printer::type_text(ctx, ty))) } else { ty.clone() };
         let shfl = Cast::make(
             rw,
             op,
-            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() },
+            &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res: res, ..Default::default() },
         );
         if used {
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
-            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(&[0]), res: h_res, ..Default::default() });
-            let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() });
+            let h_res = ty;
+            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(ctx, &[0]), res: h_res, ..Default::default() });
+            let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: crate::passes::conversions::positions(ctx, &[1]), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[v, p]);
         } else {
             // valid 没有用处：随便给个值顶上（不会被用到）
-            let f = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), Ty::I1), res: mlircontext::Ty::I1, ..Default::default() });
+            let f = Cast::make(rw, op, &llvm::ConstantOp { value: ctx.attr(AttrData::int(0.into(), Some(Ty::I1))), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[shfl, f]);
         }
         true
@@ -219,13 +228,14 @@ impl<'a> Rule<'a> for Ballot {
     type Root = gpu::BallotOp;
 
     fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let wide = match rw.ssa().cfg().interners().legacy_type(r.result) {
+        let ctx = rw.ctx();
+        let wide = match ctx.ty_data(r.result) {
             TypeData::Integer { width: 32, .. } => false,
             TypeData::Integer { width: 64, .. } => true,
             _ => return false,
         };
-        let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
-        let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: Ty::I32, ..Default::default() });
+        let mask = rw.llvm_const_bits(ctx, 32, u64::MAX, At::Before(op));
+        let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr(ctx, "vote_sync_kind ballot"), res: Ty::I32, ..Default::default() });
         let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: r.result, ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);
         true

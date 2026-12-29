@@ -1,9 +1,10 @@
 //! bufferization 方言自身的可缓冲化（上游 `BufferizationOps.cpp` / `.td` 里的实现）。
 
+use mlirformat::Shaped;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::bufferization;
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap};
@@ -28,38 +29,39 @@ impl<'a> Bufferize<'a> for bufferization::AllocTensorOp {
     }
 
     /// 恒等布局；内存空间取属性，否则取 `copy` 的，否则默认
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
-        let result = a.ssa().cfg().interners().legacy_type(self.result).clone();
+    fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+        let result = self.result.clone();
         let space = if let Some(s) = &self.memory_space {
             Some(s.clone())
         } else if let Some(c) = self.copy {
-            let t = a.buffer_type_in(c, stack)?;
-            t.shaped().and_then(|s| s.memory_space()).map(Attribute::owned)
+            let t = a.buffer_type_in(ctx, c, stack)?;
+            Shaped::of(t, ctx).and_then(|s| s.memory_space(ctx))
         } else {
-            a.default_memory_space(&result).ok_or_else(|| BufferizeError::from("could not infer memory space"))?
+            a.default_memory_space(ctx, result).ok_or_else(|| BufferizeError::from("could not infer memory space"))?
         };
-        Ok(BufferAnalysis::memref_of(&result, LayoutMap::Identity, space))
+        Ok(BufferAnalysis::memref_of(ctx, result, LayoutMap::Identity, space))
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        if !b.ssa().value(b.ssa().op(op).result(0)).has_uses() {
+        let ctx = b.rw().ctx();
+        if !b.ssa().value(b.ssa().op(op).results()[0]).has_uses() {
             b.rw().erase(op);
             return Ok(());
         }
         let copy = match self.copy {
-            Some(c) => Some(b.buffer(c)?),
+            Some(c) => Some(b.buffer(ctx, c)?),
             None => None,
         };
-        let ty = b.buffer_type(b.ssa().op(op).result(0))?;
+        let ty = b.buffer_type(ctx, b.ssa().op(op).results()[0])?;
         let mut dynamic = self.dynamic_sizes.clone();
         if let Some(c) = copy {
-            dynamic = b.dynamic_dims(c, op);
+            dynamic = b.dynamic_dims(ctx, c, op);
         }
-        let alloc = b.alloc(ty, dynamic, op);
+        let alloc = b.alloc(ctx, ty, dynamic, op);
         if let Some(c) = copy {
             b.memcpy(c, alloc, op);
         }
-        b.replace(op, &[alloc]);
+        b.replace(ctx, op, &[alloc]);
         Ok(())
     }
 }
@@ -99,7 +101,7 @@ impl<'a> Bufferize<'a> for bufferization::ToTensorOp {
     }
 
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
-        Ok(a.ssa().value(self.buffer).ty().owned())
+        Ok(a.ssa().value(self.buffer).ty())
     }
 
     /// 带 `writable` 时才可写
@@ -141,17 +143,19 @@ impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
 
     /// 目的是张量时可写，否则看 `writable`
     fn writable(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
-        BufferAnalysis::is_tensor(a.ssa().value(self.dest).ty()) || self.writable
+        let ctx = a.ssa().ctx();
+        BufferAnalysis::is_tensor(ctx, a.ssa().value(self.dest).ty()) || self.writable
     }
 
     /// 拷贝到目的缓冲区
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let tensor_dest = BufferAnalysis::is_tensor(b.ssa().value(self.dest).ty());
-        let dest = if tensor_dest { b.buffer(self.dest)? } else { self.dest };
-        let src = b.buffer(self.source)?;
+        let ctx = b.rw().ctx();
+        let tensor_dest = BufferAnalysis::is_tensor(ctx, b.ssa().value(self.dest).ty());
+        let dest = if tensor_dest { b.buffer(ctx, self.dest)? } else { self.dest };
+        let src = b.buffer(ctx, self.source)?;
         b.memcpy(src, dest, op);
         if tensor_dest {
-            b.replace(op, &[dest]);
+            b.replace(ctx, op, &[dest]);
         } else {
             b.rw().erase(op);
         }
@@ -168,15 +172,16 @@ impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
 
     /// 目的是张量时就是目的；是带 `restrict` 的 memref 时 `to_tensor` 它（把 `restrict` 挪过去），否则做不出
     fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
-        let ty = b.ssa().value(self.dest).ty().owned();
-        if BufferAnalysis::is_tensor(&ty) {
+        let ctx = b.rw().ctx();
+        let ty = b.ssa().value(self.dest).ty();
+        if BufferAnalysis::is_tensor(ctx, ty) {
             return Some(self.dest);
         }
         if !self.restrict {
             return None;
         }
         b.rw().update(op, &bufferization::MaterializeInDestinationOp { restrict: false, ..self.clone() });
-        let t = bufferization::ToTensorOp { buffer: self.dest, restrict: true, writable: self.writable, result: b.ssa().cfg().interners().legacy_ty(&BufferAnalysis::tensor_of(&ty)), ..Default::default() };
+        let t = bufferization::ToTensorOp { buffer: self.dest, restrict: true, writable: self.writable, result: BufferAnalysis::tensor_of(ctx, ty), ..Default::default() };
         Some(b.rw().create_value(&t, before))
     }
 

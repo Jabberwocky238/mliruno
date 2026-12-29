@@ -4,12 +4,13 @@
 //! 2. `ldr [rn]` 后面的 `add rn, rn, #k` 合成后变址 `ldr [rn], #k`；
 //! 3. 剩下的拷贝 `add rd, rn, #0` 换成 `mov`（[`copies_to_mov`]）。
 
+use mlirformat::Reg;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, ValueId};
+use mlircontext::{BlockId, OpId, ValueId, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr, Lo12};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::aarch64_regalloc::{Aarch64RegAlloc, reg_of};
 use super::regalloc::{bodies, funcs};
@@ -87,7 +88,8 @@ impl Pass for Aarch64PostRaPeephole {
 /// 最后一步：两边都不是 sp 的拷贝 `add rd, rn, #0` 换成 `mov rd, rn`（`orr rd, xzr, rn`，同 LLVM）。前面各步按 `add #0`
 /// 认拷贝；核心在重命名时消掉 `mov`，`add` 却要占一拍执行
 fn copies_to_mov(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-    let is_31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    let ctx = &ssa.ctx().clone();
+    let is_31 = |ssa: &StaticSingleAssignment<'_>, v: ValueId| Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
     for f in funcs(ssa, root) {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let blocks = ssa.region(region).blocks().to_vec();
@@ -103,7 +105,7 @@ fn copies_to_mov(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
             if let Some(v) = found {
                 break v;
             }
-            let ty = ssa.cfg().interners().legacy_ty(&Type::from(Gpr::x(31)));
+            let ty = Gpr::x(31).ty(ctx);
             ssa.block_mut(entry).add_arg(ty, None);
         };
         for o in copies {
@@ -141,8 +143,8 @@ fn pair_ldst(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialec
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + sz { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
                 if fits(k, sz) {
                     let p = dialects.create_op(ssa, &aarch64::LdpX { rn: l1.rn, rt: lo.into(), rt2: hi.into(), offset: mlirformat::PairOff(k), ..Default::default() }, mlircontext::At::Before(o1));
-                    let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
-                    let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
+                    let (r0, r1) = (ssa.op(p).results()[0], ssa.op(p).results()[1]);
+                    let (a, c) = (ssa.op(lo_op).results()[0], ssa.op(hi_op).results()[0]);
                     ssa.value_mut(a).replace_all_uses(r0);
                     ssa.value_mut(c).replace_all_uses(r1);
                     ssa.op_mut(o1).erase();
@@ -160,8 +162,8 @@ fn pair_ldst(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialec
                 let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + 16 { (f1, f2, o1, o2, *k1) } else { (f2, f1, o2, o1, *k2) };
                 if mlirformat::PairOff::<16>::fits(k) {
                     let p = dialects.create_op(ssa, &aarch64::LdpQ { rn: l1.rn, offset: mlirformat::PairOff::<16>(k), rt: lo.into(), rt2: hi.into(), ..Default::default() }, mlircontext::At::Before(o1));
-                    let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
-                    let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
+                    let (r0, r1) = (ssa.op(p).results()[0], ssa.op(p).results()[1]);
+                    let (a, c) = (ssa.op(lo_op).results()[0], ssa.op(hi_op).results()[0]);
                     ssa.value_mut(a).replace_all_uses(r0);
                     ssa.value_mut(c).replace_all_uses(r1);
                     ssa.op_mut(o1).erase();
@@ -213,7 +215,8 @@ fn access_bytes(kind: aarch64::DataKind) -> i64 {
 /// 尾声 `ldp a, b, [sp]; add sp, sp, #n` 合成后变址的 `ldp a, b, [sp], #n`（同 LLVM 尾声；json 里小函数每次调用多一条）。
 /// 只认 64 位 ldp 偏移 0、紧接着以同一个 sp 为基址加 8 的倍数（≤ 504）且结果在 sp 的 add，ldp 的结果不占 sp
 fn epilogue_post(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
-    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    let ctx = &ssa.ctx().clone();
+    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ctx, ssa.value(v).ty()).and_then(|(_, n)| n);
     for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for w in ops.windows(2) {
@@ -229,12 +232,12 @@ fn epilogue_post(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Di
                 && !add.lsl12
                 && add.rn == l.rn
                 && num(ssa, l.rn) == Some(31)
-                && num(ssa, ssa.op(a).result(0)) == Some(31)
+                && num(ssa, ssa.op(a).results()[0]) == Some(31)
                 && (1..=255).contains(&n)
                 && ssa.op(o).results().iter().all(|&r| num(ssa, r) != Some(31))
             {
-                let res = ssa.op(a).result(0);
-                let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
+                let res = ssa.op(a).results()[0];
+                let Ok(wb) = aarch64::Gpr::from_type(ctx, ssa.value(res).ty()) else { continue };
                 let p = dialects.create_op(ssa, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: n, ..Default::default() }, mlircontext::At::Before(o));
                 let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
                 let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
@@ -252,7 +255,7 @@ fn epilogue_post(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Di
             }
             let Some(l) = ssa.op(o).get::<aarch64::LdpX>() else { continue };
             let Lo12::Imm(n) = add.imm else { continue };
-            let res = ssa.op(a).result(0);
+            let res = ssa.op(a).results()[0];
             if l.offset.0 != 0
                 || add.lsl12
                 || add.rn != l.rn
@@ -265,7 +268,7 @@ fn epilogue_post(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Di
             {
                 continue;
             }
-            let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
+            let Ok(wb) = aarch64::Gpr::from_type(ctx, ssa.value(res).ty()) else { continue };
             let p = dialects.create_op(ssa, &aarch64::LdpXPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb: wb.into(), offset: mlirformat::PairOff(n), ..Default::default() }, mlircontext::At::Before(o));
             let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
             let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
@@ -287,7 +290,8 @@ fn epilogue_post(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Di
 /// `stp a, b, [sp, #-n]!`（同 LLVM AArch64LoadStoreOpt 合并 sp 更新与存；`str x30, [sp]` 一类小帧每次调用少一条）。
 /// `str` 的 n ≤ 256（9 位有符号），`stp` 的 n ≤ 512、8 的倍数（7 位 × 8）；存的寄存器不是 sp
 fn prologue_pre(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
-    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    let ctx = &ssa.ctx().clone();
+    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ctx, ssa.value(v).ty()).and_then(|(_, n)| n);
     for &b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for w in ops.windows(2) {
@@ -296,12 +300,12 @@ fn prologue_pre(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dia
                 continue;
             }
             let Some(sub) = ssa.op(a).get::<aarch64::SubImm>() else { continue };
-            let sp1 = ssa.op(a).result(0);
+            let sp1 = ssa.op(a).results()[0];
             let n = i64::from(sub.imm12);
             if sub.lsl12 || num(ssa, sub.rn) != Some(31) || num(ssa, sp1) != Some(31) || n == 0 {
                 continue;
             }
-            let Ok(wb) = aarch64::Gpr::try_from(ssa.value(sp1).ty()) else { continue };
+            let Ok(wb) = aarch64::Gpr::from_type(ctx, ssa.value(sp1).ty()) else { continue };
             let pre = if let Some(st) = ssa.op(o).get::<aarch64::Str>() {
                 if st.rn != sp1 || st.offset != Lo12::Imm(0) || n > 256 || num(ssa, st.data) == Some(31) {
                     continue;
@@ -327,6 +331,7 @@ fn prologue_pre(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dia
 }
 
 fn post_index(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Dialects, blocks: &[BlockId]) {
+    let ctx = &ssa.ctx().clone();
     use aarch64::{Ldr, LdpQ};
     type QOff = mlirformat::PairOff<16>;
     /// 合成后变址的取数：`ldr`，或配好的 `ldp q`
@@ -335,7 +340,7 @@ fn post_index(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Diale
         One(Ldr),
         Pair(LdpQ),
     }
-    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    let num = |ssa: &StaticSingleAssignment<'_>, v: mlircontext::ValueId| reg_of(ctx, ssa.value(v).ty()).and_then(|(_, n)| n);
     // 中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
     // 它们改读回写后的基址、偏移减 `k`（同 LLVM 的 `ldp q, q, [x, #-32]` 配后变址）
     let load = |ssa: &StaticSingleAssignment<'_>, o: OpId| -> Option<Load> {
@@ -390,7 +395,7 @@ fn post_index(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Diale
                 None
             };
             let Some((k, wb)) = k else { continue };
-            let r1 = ssa.op(a).result(0);
+            let r1 = ssa.op(a).results()[0];
             let base = num(ssa, rn);
             let k_fits = match &head {
                 Load::One(_) => (-256..=255).contains(&k),
@@ -398,7 +403,7 @@ fn post_index(ssa: &mut StaticSingleAssignment<'_>, dialects: &mlirformat::Diale
             };
             // `ldr` / `ldp` 的结果占了基址的寄存器时不行（`ldp q` 的结果是 q 寄存器）
             let clobbers = match &head {
-                Load::One(l) => matches!(l.rt, DataReg::Gpr(_)) && num(ssa, ssa.op(o).result(0)) == base,
+                Load::One(l) => matches!(l.rt, DataReg::Gpr(_)) && num(ssa, ssa.op(o).results()[0]) == base,
                 Load::Pair(_) => false,
             };
             if !k_fits || base.is_none() || num(ssa, r1) != base || clobbers {
@@ -471,7 +476,7 @@ mod tests {
     use crate::{PassCx, PassManager};
 
     /// 汇编 `asm` 建成函数 `@f` 的体（先用后定义的寄存器成为入口块参数），跑 aarch64-post-ra，再打印回汇编
-    fn run(asm: &str) -> String {
+    fn run(ctx: &Context, asm: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));

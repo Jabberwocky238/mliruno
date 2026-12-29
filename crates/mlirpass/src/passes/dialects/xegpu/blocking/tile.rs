@@ -3,40 +3,42 @@
 use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims};
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Traits, Ty, TypeData, ValueId};
-use StaticSingleAssignment;
+use mlircontext::{OpId, Traits, Ty, TypeData, ValueId, TypeTrait, Context};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{vector, xegpu};
 
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
 use crate::PassCx;
 
 /// 值（向量或描述符）的形状
-pub(super) fn shape_of(ty: Ty) -> Option<Vec<i64>> {
-    fixed_vector_dims(ty).or_else(|| Some(TensorDesc::of(ty)?.shape))
+pub(super) fn shape_of(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
+    fixed_vector_dims(ctx, ty).or_else(|| Some(TensorDesc::of(ty, ctx)?.shape))
 }
 
 /// 布局给出的块形状：子组级布局的 `inst_data`，没有就是整个形状
-fn tile_of(layout: Option<&Layout>, ty: Ty) -> Option<Vec<i64>> {
+fn tile_of(ctx: &Context, layout: Option<&Layout>, ty: Ty) -> Option<Vec<i64>> {
     let l = layout.filter(|l| l.for_subgroup())?;
     let inst = l.inst_data();
-    if inst.is_empty() { shape_of(ty) } else { Some(inst) }
+    if inst.is_empty() { shape_of(ctx, ty) } else { Some(inst) }
 }
 
 fn ty(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Ty {
-    ssa.value(v).ty().owned()
+    ssa.value(v).ty()
 }
 
 /// 第 `idx` 个操作数的块形状
 pub(super) fn operand_tile(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, op: OpId, idx: usize) -> Option<Vec<i64>> {
-    let v = ssa.op(op).operand(idx);
+    let ctx = ssa.ctx();
+    let v = ssa.op(op).operands()[idx];
     let l = ls.operand(ssa, op, idx);
-    tile_of(l.as_ref(), &ty(ssa, v))
+    tile_of(ctx, l.as_ref(), ty(ssa, v))
 }
 
 /// 结果的块形状
 pub(super) fn result_tile(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, v: ValueId) -> Option<Vec<i64>> {
+    let ctx = ssa.ctx();
     let l = ls.value(ssa, v);
-    tile_of(l.as_ref(), &ty(ssa, v))
+    tile_of(ctx, l.as_ref(), ty(ssa, v))
 }
 
 /// 逐元素 op（MLIR `hasElementwiseMappableTraits`）
@@ -47,9 +49,10 @@ pub(super) fn elementwise(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: 
 
 /// op 的目标块形状（`dpas` 为 `[批.., M, K, N]`）
 pub(super) fn op_tile(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, op: OpId) -> Option<Vec<i64>> {
+    let ctx = cx.ctx();
     let r = ssa.op(op);
     if r.is::<xegpu::CreateNdDescOp>() {
-        return result_tile(ssa, ls, r.result(0));
+        return result_tile(ssa, ls, r.results()[0]);
     }
     if r.is::<xegpu::LoadNdOp>() || r.is::<xegpu::PrefetchNdOp>() {
         return operand_tile(ssa, ls, op, 0);
@@ -58,14 +61,14 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ls: &mut
         return operand_tile(ssa, ls, op, 1);
     }
     if r.is::<xegpu::LoadGatherOp>() || r.is::<xegpu::LoadMatrixOp>() {
-        return result_tile(ssa, ls, r.result(0));
+        return result_tile(ssa, ls, r.results()[0]);
     }
     if r.is::<xegpu::StoreScatterOp>() || r.is::<xegpu::StoreMatrixOp>() {
         return operand_tile(ssa, ls, op, 0);
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
-        let i = Layout::of(&c.input_layout).map(|l| l.inst_data()).unwrap_or_default();
-        let t = Layout::of(&c.target_layout).map(|l| l.inst_data()).unwrap_or_default();
+        let i = Layout::of(c.input_layout, ctx).map(|l| l.inst_data()).unwrap_or_default();
+        let t = Layout::of(c.target_layout, ctx).map(|l| l.inst_data()).unwrap_or_default();
         return Some(if i.iter().product::<i64>() >= t.iter().product::<i64>() { i } else { t });
     }
     if let Some(d) = r.get::<xegpu::DpasOp>() {
@@ -132,19 +135,20 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, ls: &mut
         return Some(t);
     }
     if elementwise(cx, ssa, op) {
-        return result_tile(ssa, ls, r.result(0));
+        return result_tile(ssa, ls, r.results()[0]);
     }
     if r.is::<vector::MultiDimReductionOp>() {
         return operand_tile(ssa, ls, op, 0);
     }
     if r.is::<vector::TransposeOp>() || r.is::<vector::BroadcastOp>() || r.is::<vector::StepOp>() || r.is::<vector::CreateMaskOp>() || r.is::<vector::ConstantMaskOp>() {
-        return result_tile(ssa, ls, r.result(0));
+        return result_tile(ssa, ls, r.results()[0]);
     }
     None
 }
 
 /// 是否要展开：有工作组级布局的不展开；有操作数或结果的块形状与本身形状不同（描述符则是布局带 `inst_data`）才展开
 pub(super) fn needs_unroll(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayouts, op: OpId) -> bool {
+    let ctx = ssa.ctx();
     let r = ssa.op(op);
     let n = r.operands().len();
     let results: Vec<ValueId> = r.results().to_vec();
@@ -154,14 +158,14 @@ pub(super) fn needs_unroll(ssa: &StaticSingleAssignment<'_>, ls: &mut XeGpuLayou
     }
     let unrollable = |v: ValueId, tile: &[i64]| {
         let t = ty(ssa, v);
-        if let Some(td) = TensorDesc::of(&t) {
+        if let Some(td) = TensorDesc::of(t, ctx) {
             return td.layout.is_some_and(|l| !l.inst_data().is_empty());
         }
-        fixed_vector_dims(&t).is_some_and(|d| d != tile)
+        fixed_vector_dims(ctx, t).is_some_and(|d| d != tile)
     };
-    let operands = (0..n).any(|i| operand_tile(ssa, ls, op, i).is_some_and(|t| unrollable(r.operand(i), &t)));
+    let operands = (0..n).any(|i| operand_tile(ssa, ls, op, i).is_some_and(|t| unrollable(r.operands()[i], &t)));
     let res = results.iter().any(|&v| result_tile(ssa, ls, v).is_some_and(|t| unrollable(v, &t)));
     // 带 `inst_data` 的 `convert_layout` 要去掉它；标量的直接用源（上游的展开规则也会处理）
-    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_vector_dims(ssa.cfg().interners().legacy_type(c.result)).is_none() || Layout::of(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
+    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_vector_dims(ctx, c.result).is_none() || Layout::of(c.target_layout, ctx).is_some_and(|l| !l.inst_data().is_empty()));
     operands || res || convert
 }

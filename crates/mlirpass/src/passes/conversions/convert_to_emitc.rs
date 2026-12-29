@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
 use super::emitc_lower::EmitcTypes;

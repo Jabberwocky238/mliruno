@@ -8,17 +8,18 @@
 //!   否则 -256..256 时用不缩放的编码（`ldur` / `stur`，op 按偏移自己挑）。
 //! - 整数访存的地址是 `add xd, xn, xm` 或 `add xd, xn, xm, lsl #log2(大小)` 时改用寄存器偏移 `[xn, xm{, lsl #n}]`
 //!   （`add` 没别的使用者时随后被删掉）。
-//! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
+//! - `getelementptr` 按 [`LlvmTy`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
+use mlirformat::Reg;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, GprW, GprX, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -28,10 +29,10 @@ fn encodable(off: i64, size: i64) -> bool {
 }
 
 /// `v` 是 `add` / `sub` 立即数（虚拟寄存器）时的（源，有符号的加数）
-fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
+fn plus_imm(ctx: &Context, e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
     // 基址是 sp 以外的物理寄存器（入口块把实参拷进虚拟寄存器的 `add x, x0..x8, #0`）时不折：折了访存就直接读实参寄存器，
     // 它的活跃区间越过调用，分配器只好把它本身另外溢出、拷贝也合并不掉（json BTreeMap insert 的 sret 指针一个值三个家）
-    let phys = |x: ValueId| aarch64::Gpr::try_from(e.rw.ssa().value(x).ty()).is_ok_and(|g| g.num.is_some_and(|n| n != 31));
+    let phys = |x: ValueId| aarch64::Gpr::from_type(ctx, e.rw.ssa().value(x).ty()).is_ok_and(|g| g.num.is_some_and(|n| n != 31));
     if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::AddImm>()
         && let Lo12::Imm(k) = a.imm
         && !a.lsl12
@@ -55,10 +56,10 @@ fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
 /// frame index + 常量偏移；按 SSA 值推，不按分配后的寄存器）。合起来放不下就只折外层。只折到 `sp`（帧对象）：别的基址上
 /// 折两层会让外层地址与里层基址同时活着（regex PikeVM::search 的 `self + 0x18` 还要当实参传，读却改成以 `self` 为基址，
 /// 寄存器不够就溢出到栈上，+16 ldr / +8 str）
-fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
-    let Some((b, k)) = plus_imm(e, v) else { return (v, Lo12::Imm(0)) };
-    if let Some((b2, k2)) = plus_imm(e, b)
-        && aarch64::Gpr::try_from(e.rw.ssa().value(b2).ty()).is_ok_and(|g| g.num == Some(31))
+fn address(ctx: &Context, e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
+    let Some((b, k)) = plus_imm(ctx, e, v) else { return (v, Lo12::Imm(0)) };
+    if let Some((b2, k2)) = plus_imm(ctx, e, b)
+        && aarch64::Gpr::from_type(ctx, e.rw.ssa().value(b2).ty()).is_ok_and(|g| g.num == Some(31))
         && let Some(t) = k.checked_add(k2)
         && encodable(t, size)
     {
@@ -87,7 +88,7 @@ pub(super) fn dmb(e: &mut Emit<'_, '_, '_>) {
 /// 地址是 `add xd, xn, xm{, lsl #log2(size)}`（虚拟结果、基址不是零寄存器）时的（基址，下标，是否移位）：
 /// 整数访存改用寄存器偏移的编码 `[xn, xm{, lsl #n}]`（同 LLVM 的 `ro_Xindexed`）
 /// 下标是 32 位扩展来的（`add x, x, w, sxtw|uxtw{ #n}`）时 option 为 6 / 2，即 `[xn, wm, sxtw{ #n}]`；否则 3（lsl）
-fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, ValueId, bool, u8)> {
+fn reg_offset(ctx: &Context, e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, ValueId, bool, u8)> {
     let val = e.rw.ssa().value(v);
     let (rn, rm, rd, amount, option) = if let Some(a) = val.defining::<aarch64::AddShift>() {
         if a.shift != 0 {
@@ -113,7 +114,7 @@ fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, V
         };
         (a.rn, a.rm, a.rd, a.amount, option)
     };
-    if !rd.wide || rd.num.is_some() || aarch64::Gpr::try_from(e.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num == Some(31)) {
+    if !rd.wide || rd.num.is_some() || aarch64::Gpr::from_type(ctx, e.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num == Some(31)) {
         return None;
     }
     // 下标是按访问宽度左移出来的（`lsl x, y, #log2 size`，只给这里用）：移位折进寻址；`y` 是 32 位零 / 符号扩展来的
@@ -145,7 +146,7 @@ fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, V
             if let Some(z) = yv.defining::<aarch64::Sbfm>().filter(|z| z.immr == 0 && z.imms == 31 && z.rd.wide) {
                 return Some((rn, z.rn, true, 6));
             }
-            if aarch64::Gpr::try_from(yv.ty()).is_ok_and(|g| !g.wide) {
+            if aarch64::Gpr::from_type(ctx, yv.ty()).is_ok_and(|g| !g.wide) {
                 return Some((rn, y, true, 2));
             }
             return Some((rn, y, true, 3));
@@ -173,10 +174,10 @@ const fn bytes(c: Class) -> Option<i64> {
 pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
-    let uses = ssa.value(ssa.op(op).result(0)).uses();
+    let uses = ssa.value(ssa.op(op).results()[0]).uses();
     // 相等 / 有符号比较也要符号扩展过的两边（窄整数比较先 `sxth`，见 `cmp_int`）：取数直接符号
     // 扩展，比较就不用再扩展（deflate compress_inner 的 `ldrh; sxth; cmp`）
-    let res = ssa.op(op).result(0);
+    let res = ssa.op(op).results()[0];
     // 相等比较的另一边已知零扩展（窄整数取数、`zext`，或已转换成 `ldrb` / `ldrh` / `ldr w` / `ubfm` / `and #mask` 的值）时
     // 两边都零扩展直接比更好，取数不改（memchr 搜索循环 `ldrb; cmp w, w17`）；否则两边要符号扩展，取数就直接 `ldrs*`
     let other_zero = |c: &llvm::ICmpOp| {
@@ -219,17 +220,18 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
     type Root = llvm::ThreadlocalAddressOp;
 
     fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
         let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };
-        let AttrData::SymbolRef(path) = &a.global_name else { return false };
+        let AttrData::SymbolRef(path) = ctx.attr_data(a.global_name) else { return false };
         let Some(name) = path.last() else { return false };
-        let sym = aarch64::Symbol { name: alloc::string::String::from(&**name), addend: 0 };
+        let sym = aarch64::Symbol { name: alloc::string::String::from(ctx.sym_str(*name)), addend: 0 };
         let mut e = Emit::new(rw, op);
         let tp = e.v(&aarch64::Mrs { rd: XV, sysreg: TPIDR_EL0, ..Default::default() });
         let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true, ..Default::default() });
         let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
-        if !rw.ssa().value(rw.ssa().op(def).result(0)).has_uses() {
+        if !rw.ssa().value(rw.ssa().op(def).results()[0]).has_uses() {
             rw.erase(def);
         }
         true
@@ -245,21 +247,21 @@ pub(crate) enum MemAddr {
 }
 
 /// 读写的种类：寄存器类，掩码向量与放不进寄存器的不做
-pub(super) fn mem_kind(t: Ty) -> Option<Class> {
-    let c = Class::of(t)?;
+pub(super) fn mem_kind(ctx: &Context, t: Ty) -> Option<Class> {
+    let c = Class::of(ctx, t)?;
     bytes(c)?;
-    (!is_mask(t)).then_some(c)
+    (!is_mask(ctx, t)).then_some(c)
 }
 
 /// 地址：整数能用寄存器偏移时用，否则基址 + 立即数（[`address`]）
-pub(super) fn mem_addr(e: &Emit<'_, '_, '_>, p: ValueId, c: Class) -> MemAddr {
+pub(super) fn mem_addr(ctx: &Context, e: &Emit<'_, '_, '_>, p: ValueId, c: Class) -> MemAddr {
     let size = bytes(c).unwrap_or(1);
-    if let Some((rn, rm, shift, option)) = reg_offset(e, p, size)
+    if let Some((rn, rm, shift, option)) = reg_offset(ctx, e, p, size)
         && let Class::X(_) = c
     {
         return MemAddr::Reg(rn, rm, shift, option);
     }
-    let (rn, offset) = address(e, p, size);
+    let (rn, offset) = address(ctx, e, p, size);
     MemAddr::Imm(rn, offset)
 }
 
@@ -378,24 +380,25 @@ pub(super) fn register(t: &mut RuleTable) {
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成帧指针。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
 pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
-    let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
+    let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
-        let AttrData::Type(elem) = &a.elem_type else { continue };
-        let Some((size, natural)) = Ty::slot::<crate::P64>(elem) else { continue };
+        let AttrData::Type(elem) = ctx.attr_data(a.elem_type) else { continue };
+        let Some((size, natural)) = LlvmTy::slot::<crate::P64>(ctx, *elem) else { continue };
         let mut e = Emit::new(rw, op);
-        let Some(count) = e.const_int(a.array_size) else { continue };
+        let Some(count) = e.const_int(ctx, a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
-        let align = match &a.alignment {
+        let align = match a.alignment.map(|x| ctx.attr_data(x)) {
             Some(a @ AttrData::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
             _ => natural,
         }
         .max(1);
         off = (off + size * count.max(1)).div_ceil(align) * align;
-        let sp = e.sp();
+        let sp = e.sp(ctx);
         let v = e.add_imm(sp, -(off as i64));
         Cast::replace(e.rw, op, &[v]);
     }

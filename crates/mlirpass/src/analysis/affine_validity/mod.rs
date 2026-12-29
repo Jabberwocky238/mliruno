@@ -11,12 +11,12 @@ use crate::Behaviors;
 pub(crate) struct AffineValidity<'c, 's, 'a> {
     ctx: &'c Context,
     dialects: &'c mlirformat::Dialects,
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     behaviors: &'c Behaviors,
 }
 
 impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
-    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s StaticSingleAssignment<'_>, behaviors: &'c Behaviors) -> Self {
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s StaticSingleAssignment<'a>, behaviors: &'c Behaviors) -> Self {
         Self { ctx, dialects, ssa, behaviors }
     }
 
@@ -45,7 +45,7 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         let parent = match self.ssa.value(v).def() {
             Def::Arg(b, _) => self.ssa.block(b).parent_op(),
             Def::Result(o, _) => self.ssa.op(o).parent_op(),
-            Def::Forward => None,
+            Def::Forward(_) => None,
         };
         parent.is_some_and(|p| self.has_trait(p, Traits::AFFINE_SCOPE))
     }
@@ -87,7 +87,7 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
     }
 
     /// 上游 `isValidSymbol(Value)`
-    pub(crate) fn is_valid_symbol(&self, v: ValueId) -> bool {
+    pub(crate) fn is_valid_symbol(&self, ctx: &Context, v: ValueId) -> bool {
         if !self.is_index(v) {
             return false;
         }
@@ -95,13 +95,13 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
             return true;
         }
         match self.ssa.value(v).defining_op() {
-            Some(d) => self.is_valid_symbol_in(v, self.affine_scope(d)),
+            Some(d) => self.is_valid_symbol_in(ctx, v, self.affine_scope(d)),
             None => false,
         }
     }
 
     /// 上游 `isValidSymbol(Value, Region *)`
-    pub(crate) fn is_valid_symbol_in(&self, v: ValueId, region: Option<RegionId>) -> bool {
+    pub(crate) fn is_valid_symbol_in(&self, ctx: &Context, v: ValueId, region: Option<RegionId>) -> bool {
         if !self.is_index(v) {
             return false;
         }
@@ -112,11 +112,11 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         if self.has_trait(d, Traits::CONSTANT_LIKE) {
             return true;
         }
-        if self.behaviors.speculation().pure(self.ctx, self.dialects, self.ssa, d) && self.ssa.op(d).operands().iter().all(|&o| self.is_valid_symbol_in(o, region)) {
+        if self.behaviors.speculation().pure(self.ctx, self.dialects, self.ssa, d) && self.ssa.op(d).operands().iter().all(|&o| self.is_valid_symbol_in(ctx, o, region)) {
             return true;
         }
         match self.dim_op(d) {
-            Some((source, index)) => self.dim_op_valid_symbol(source, index, region),
+            Some((source, index)) => self.dim_op_valid_symbol(ctx, source, index, region),
             None => false,
         }
     }
@@ -130,14 +130,14 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
     }
 
     /// 上游 `isDimOpValidSymbol`
-    fn dim_op_valid_symbol(&self, source: ValueId, index: ValueId, region: Option<RegionId>) -> bool {
+    fn dim_op_valid_symbol(&self, ctx: &Context, source: ValueId, index: ValueId, region: Option<RegionId>) -> bool {
         if self.is_top_level(source) {
             return true;
         }
         let Some(mut op) = self.ssa.value(source).defining_op() else { return false };
         let Some(i) = self.constant(index) else { return false };
         while let Some(c) = self.ssa.op(op).get::<memref::CastOp>() {
-            if Shaped::memref(self.ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) {
+            if Shaped::memref(self.ssa.value(c.source).ty(), ctx).is_some_and(|m| !m.rank().is_some()) {
                 return false;
             }
             let Some(d) = self.ssa.value(c.source).defining_op() else { return false };
@@ -153,12 +153,12 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         } else {
             return false;
         };
-        self.memref_size_valid_symbol(self.ssa.cfg().interners().legacy_type(ty), &dynamic, i, region)
+        self.memref_size_valid_symbol(ctx, ty, &dynamic, i, region)
     }
 
     /// 上游 `isMemRefSizeValidSymbol`
-    fn memref_size_valid_symbol(&self, ty: Ty, dynamic: &[ValueId], i: i64, region: Option<RegionId>) -> bool {
-        let Some(shape) = Shaped::memref(ty).ok().and_then(|m| m.shape().map(<[Dim]>::to_vec)) else { return false };
+    fn memref_size_valid_symbol(&self, ctx: &Context, ty: Ty, dynamic: &[ValueId], i: i64, region: Option<RegionId>) -> bool {
+        let Some(shape) = Shaped::memref(ty, ctx).and_then(|m| m.shape.map(<[Dim]>::to_vec)) else { return false };
         let Ok(i) = usize::try_from(i) else { return false };
         if i >= shape.len() {
             return false;
@@ -167,7 +167,7 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
             return true;
         }
         let pos = shape[..i].iter().filter(|d| !matches!(d, Dim::Static(_))).count();
-        dynamic.get(pos).is_some_and(|&v| self.is_valid_symbol_in(v, region))
+        dynamic.get(pos).is_some_and(|&v| self.is_valid_symbol_in(ctx, v, region))
     }
 
     /// 常量整数（上游 `getConstantIntValue`）
@@ -176,12 +176,12 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
     }
 
     /// 上游 `isValidDim(Value)`
-    pub(crate) fn is_valid_dim(&self, v: ValueId) -> bool {
+    pub(crate) fn is_valid_dim(&self, ctx: &Context, v: ValueId) -> bool {
         if !self.is_index(v) {
             return false;
         }
         if let Some(d) = self.ssa.value(v).defining_op() {
-            return self.is_valid_dim_in(v, self.affine_scope(d));
+            return self.is_valid_dim_in(ctx, v, self.affine_scope(d));
         }
         if self.is_induction_var(v) {
             return true;
@@ -191,17 +191,17 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
     }
 
     /// 上游 `isValidDim(Value, Region *)`
-    pub(crate) fn is_valid_dim_in(&self, v: ValueId, region: Option<RegionId>) -> bool {
+    pub(crate) fn is_valid_dim_in(&self, ctx: &Context, v: ValueId, region: Option<RegionId>) -> bool {
         if !self.is_index(v) {
             return false;
         }
-        if self.is_valid_symbol_in(v, region) {
+        if self.is_valid_symbol_in(ctx, v, region) {
             return true;
         }
         let Some(d) = self.ssa.value(v).defining_op() else { return self.is_induction_var(v) };
         let op = self.ssa.op(d);
         if op.is::<affine::ApplyOp>() || op.is::<affine::DelinearizeIndexOp>() || op.is::<affine::LinearizeIndexOp>() {
-            return op.operands().iter().all(|&o| self.is_valid_dim_in(o, region));
+            return op.operands().iter().all(|&o| self.is_valid_dim_in(ctx, o, region));
         }
         match self.dim_op(d) {
             Some((source, _)) => self.is_top_level(source),

@@ -4,11 +4,12 @@
 //! 输入向量按在 `from_elements` 里首次出现的先后两两配对（奇数个时末一个与自己配），逐层合并；每个向量记它在最终结果里
 //! 管的区间（首末位置），一层的宽度是该层最宽的区间，末层是结果长度；用不到的位置是 poison（-1）。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::vector;
 use mlircontext::{Def, StaticSingleAssignment};
@@ -60,8 +61,8 @@ fn dup_last_if_odd<T: Clone>(v: &mut Vec<T>) {
 }
 
 /// 一维向量的长度
-fn len1(ty: Ty) -> Option<usize> {
-    match ty.dims()?.as_slice() {
+fn len1(ctx: &Context, ty: Ty) -> Option<usize> {
+    match Shaped::dims_of(ty, ctx)?.as_slice() {
         [d] => usize::try_from(*d).ok(),
         _ => None,
     }
@@ -73,11 +74,12 @@ impl<'a> Rule<'a> for ShuffleTree {
     type Root = vector::FromElementsOp;
 
     fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
-        if rw.ssa().cfg().interners().legacy_type(r.dest).dims().is_none_or(|d| d.len() != 1) || Shaped::vector(rw.ssa().cfg().interners().legacy_type(r.dest)).is_ok_and(|v| v.is_scalable()) {
+        if Shaped::dims_of(r.dest, ctx).is_none_or(|d| d.len() != 1) || Shaped::vector(r.dest, ctx).is_some_and(|v| v.shape.is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_))))) {
             return false;
         }
-        let Some(out_len) = len1(rw.ssa().cfg().interners().legacy_type(r.dest)) else { return false };
+        let Some(out_len) = len1(ctx, r.dest) else { return false };
         // 每个元素：（来源 to_elements 在 `defs` 中的序号，结果序号）
         let mut defs: Vec<OpId> = Vec::new();
         let mut elems: Vec<(usize, usize)> = Vec::new();
@@ -93,12 +95,12 @@ impl<'a> Rule<'a> for ShuffleTree {
             elems.push((i, k as usize));
         }
         let Some(sources) = defs.iter().map(|&d| ssa.op(d).get::<vector::ToElementsOp>().map(|t| t.source)).collect::<Option<Vec<ValueId>>>() else { return false };
-        let Some(in_lens) = sources.iter().map(|&s| len1(ssa.value(s).ty())).collect::<Option<Vec<usize>>>() else { return false };
+        let Some(in_lens) = sources.iter().map(|&s| len1(ctx, ssa.value(s).ty())).collect::<Option<Vec<usize>>>() else { return false };
         // 只有一个输入、原样转发：不必洗牌（交给折叠）
         if defs.len() == 1 && elems.iter().enumerate().all(|(i, &(_, k))| i == k) && elems.len() == in_lens[0] {
             return false;
         }
-        let elem_ty = rw.ssa().cfg().interners().legacy_type(r.dest).element_type().clone();
+        let elem_ty = ctx.elem(r.dest).clone();
 
         // 各层的区间与宽度
         let levels = 1 + (usize::BITS - (defs.len() - 1).leading_zeros()).max(1) as usize;
@@ -166,9 +168,9 @@ impl<'a> Rule<'a> for ShuffleTree {
                         }
                     }
                 }
-                let vector = Type::vector(&[n as i64], &[], elem_ty.clone());
-                let vector_ty = rw.ssa().cfg().interners().legacy_ty(&vector);
-                let s = rw.create_value(&vector::Shuffle { v1: inputs[i], v2: inputs[i + 1], mask: Attribute::dense_i64(&mask), vector: vector_ty, ..Default::default() }, op);
+                let vector = ctx.vector(&[n as i64], elem_ty.clone());
+                let vector_ty = vector;
+                let s = rw.create_value(&vector::Shuffle { v1: inputs[i], v2: inputs[i + 1], mask: ctx.dense_i64(&mask), vector: vector_ty, ..Default::default() }, op);
                 outs.push(s);
                 out_masks.push(mask);
             }

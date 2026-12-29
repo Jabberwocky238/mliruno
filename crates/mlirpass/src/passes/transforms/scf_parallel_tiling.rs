@@ -15,7 +15,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, StaticSingleAssignment};
@@ -122,13 +122,14 @@ fn replace_except(rw: &mut Rewriter<'_, '_>, v: ValueId, new: ValueId, except: O
 
 /// 上游 `tileParallelLoop`
 fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64], no_min_max: bool) {
+    let ctx = rw.ctx();
     let before = At::Before(op);
-    let zero = rw.index_const(0, before);
+    let zero = rw.index_const(ctx, 0, before);
     let n = x.upper_bound.len();
     let tiles: Vec<(i64, ValueId)> = (0..n)
         .map(|i| {
             let k = sizes.get(i).copied().unwrap_or(1);
-            (k, rw.index_const(k, before))
+            (k, rw.index_const(ctx, k, before))
         })
         .collect();
     let new_steps: Vec<ValueId> =
@@ -155,7 +156,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
             need_check = true;
             continue;
         }
-        bounds.push(value(rw, &affine::MinOp { map: Attribute::from(&min_map), operands: vec![new_steps[i], ub, outer_ivs[i]], result: Ty::INDEX, ..Default::default() }, at));
+        bounds.push(value(rw, &affine::MinOp { map: min_map.attr(ctx), operands: vec![new_steps[i], ub, outer_ivs[i]], result: Ty::INDEX, ..Default::default() }, at));
     }
     let inner = rw.create_at(&scf::ParallelOp { lower_bound: vec![zero; n], upper_bound: bounds, step: x.step.clone(), ..Default::default() }, at);
     let inner_r = rw.ssa().op(inner).regions()[0];
@@ -166,7 +167,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
         let ivs: Vec<ValueId> = (0..n).map(|_| rw.add_arg(b, mlircontext::Ty::INDEX)).collect();
         let term = rw.create_at(&scf::ReduceOp::default(), At::End(b));
         let at = At::Before(term);
-        let mut inbound = value(rw, &arith::Constant { value: AttrData::Bool(true), result: Ty::I1, ..Default::default() }, at);
+        let mut inbound = value(rw, &arith::Constant { value: ctx.attr(AttrData::Bool(true)), result: Ty::I1, ..Default::default() }, at);
         for i in 0..n {
             let m = value(rw, &arith::MulI { lhs: ivs[i], rhs: x.step[i], result: Ty::INDEX, ..Default::default() }, at);
             let idx = value(rw, &arith::AddI { lhs: m, rhs: outer_ivs[i], result: Ty::INDEX, ..Default::default() }, at);

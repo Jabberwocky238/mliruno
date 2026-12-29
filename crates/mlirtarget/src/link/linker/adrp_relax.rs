@@ -62,9 +62,9 @@ impl AdrpRelax {
                     i += 2;
                     continue;
                 }
-                unsafe_got.insert(r.key.clone());
+                unsafe_got.insert(r.key);
             } else if r.r_type == R_AARCH64_LD64_GOT_LO12_NC {
-                unsafe_got.insert(r.key.clone());
+                unsafe_got.insert(r.key);
             }
             i += 1;
         }

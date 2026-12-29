@@ -268,10 +268,10 @@ impl BitsTable {
                 if ssa.op(o).results().len() != 1 {
                     continue;
                 }
-                let v = ssa.op(o).result(0);
+                let v = ssa.op(o).results()[0];
                 let mut d = 0u8;
                 for u in ssa.value(v).uses() {
-                    let r = if ssa.op(u.op).results().len() == 1 { dem.get(&ssa.op(u.op).result(0)).copied().unwrap_or(0) } else { 64 };
+                    let r = if ssa.op(u.op).results().len() == 1 { dem.get(&ssa.op(u.op).results()[0]).copied().unwrap_or(0) } else { 64 };
                     d = d.max(self.table.handler(ssa, u.op).map_or(64, |h| h.demand(ssa, u.op, v, r)));
                     if d >= 64 {
                         break;
@@ -314,7 +314,7 @@ impl BitsTable {
                 continue;
             }
             let Some(e) = self.ext(ssa, o) else { continue };
-            let r = ssa.op(o).result(0);
+            let r = ssa.op(o).results()[0];
             let src: Known = known.get(e.src);
             let redundant = if e.signed { src.sign <= e.width } else { src.zero <= e.width };
             if redundant && replaceable(ssa, r, e.src) {
@@ -343,7 +343,7 @@ impl BitsTable {
         let dem = self.demanded(ssa, region);
         for &o in &ops {
             let Some(e) = self.ext(ssa, o) else { continue };
-            let r = ssa.op(o).result(0);
+            let r = ssa.op(o).results()[0];
             if dem.get(&r).copied().unwrap_or(0) <= e.width && replaceable(ssa, r, e.src) {
                 ssa.value_mut(r).replace_all_uses(e.src);
                 ssa.op_mut(o).erase();

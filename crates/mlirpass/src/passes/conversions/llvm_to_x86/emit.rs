@@ -13,16 +13,16 @@ use crate::behaviors::{Full, IntForm, Word};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context};
 use mlirformat::dialects::x86::{self, Addr, Disp, EncVariant, Gpr, Size, Symbol, VecWidth, Vreg};
-use mlirformat::Reg;
+use mlirformat::{Reg, ApInt, Shaped};
 
 use crate::behaviors::{AnyExt, Dest, ISel, Ret, Test};
 use mlircontext::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use crate::passes::conversions::Cast;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器
@@ -62,21 +62,21 @@ pub(crate) enum Class {
 
 impl Class {
     /// llvm 类型放在哪类寄存器；放不下（向量、聚合、`i128` …）为 `None`
-    pub(super) fn of(t: Ty) -> Option<Self> {
-        match t {
-            TypeData::Integer { width, .. } if *width <= 64 => Some(Self::X(*width)),
-            Ty::INDEX => Some(Self::X(64)),
-            Ty::F32 => Some(Self::F32),
-            Ty::F64 => Some(Self::F64),
+    pub(super) fn of(ctx: &Context, t: Ty) -> Option<Self> {
+        match ctx.ty_data(t) {
+            TypeData::Integer { width, .. } if width <= &64 => Some(Self::X(*width)),
+            &TypeData::Index => Some(Self::X(64)),
+            &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
+            &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
             TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(64)),
-            TypeData::Shaped(s) if s.kind == ShapedKind::Vector => {
+            _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
                 let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-                let n = u32::try_from(*n).ok()?;
-                let (bits, float) = match &*s.elem {
+                let n = u32::try_from(n).ok()?;
+                let (bits, float) = match ctx.ty_data(s.elem) {
                     TypeData::Integer { width: 1, .. } => (128 / n.max(1), false),
-                    TypeData::Integer { width, .. } => (*width, false),
-                    Ty::F32 => (32, true),
-                    Ty::F64 => (64, true),
+                    TypeData::Integer { width, .. } => (width, false),
+                    &TypeData::Float(mlircontext::FloatKind::F32) => (32, true),
+                    &TypeData::Float(mlircontext::FloatKind::F64) => (64, true),
                     _ => return None,
                 };
                 let total = bits * n;
@@ -92,19 +92,19 @@ impl Class {
     }
 
     /// llvm 类型占的各个寄存器：标量一个；`i128` 两个（低半、高半）
-    pub(super) fn parts(t: Ty) -> Option<Vec<Self>> {
-        match Self::of(t) {
+    pub(super) fn parts(ctx: &Context, t: Ty) -> Option<Vec<Self>> {
+        match Self::of(ctx, t) {
             Some(c) => Some(alloc::vec![c]),
-            None if is_wide(t) => Some(alloc::vec![Self::X(64), Self::X(64)]),
+            None if is_wide(ctx, t) => Some(alloc::vec![Self::X(64), Self::X(64)]),
             None => None,
         }
     }
 
     /// 虚拟寄存器类型
-    pub(super) fn virt(self) -> Ty {
+    pub(super) fn virt(self, ctx: &Context) -> Ty {
         match self {
             Self::X(_) => XV.into(),
-            Self::F32 | Self::F64 | Self::V { .. } => VV.to_type(),
+            Self::F32 | Self::F64 | Self::V { .. } => VV.ty(ctx),
         }
     }
 
@@ -133,13 +133,13 @@ impl Class {
 }
 
 /// `i1` 向量（寄存器里每道展开成全 0 / 全 1，内存里是按位压紧的，不能直接存取）
-pub(super) fn is_mask(t: Ty) -> bool {
-    matches!(t, TypeData::Shaped(s) if s.kind == ShapedKind::Vector && matches!(&*s.elem, TypeData::Integer { width: 1, .. }))
+pub(super) fn is_mask(ctx: &Context, t: Ty) -> bool {
+    Shaped::of(t, ctx).is_some_and(|s| s.kind == ShapedKind::Vector && matches!(ctx.ty_data(s.elem), TypeData::Integer { width: 1, .. }))
 }
 
 /// `i128`
-pub(super) fn is_wide(t: Ty) -> bool {
-    matches!(t, TypeData::Integer { width: 128, .. })
+pub(super) fn is_wide(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { width: 128, .. })
 }
 
 /// 放得进符号扩展的 32 位立即数
@@ -211,7 +211,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     /// 插一条指令，返回第 `i` 个结果
     pub(super) fn nth<T: Op>(&mut self, t: &T, i: usize) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().op(n).result(i)
+        self.rw.ssa().op(n).results()[i]
     }
 
     /// 插一条指令，返回第一个结果
@@ -220,17 +220,17 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     }
 
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
-    pub(super) fn parts(&mut self, v: ValueId) -> Option<Vec<ValueId>> {
-        if Class::of(self.rw.ssa().value(v).ty()).is_some() {
+    pub(super) fn parts(&mut self, ctx: &Context, v: ValueId) -> Option<Vec<ValueId>> {
+        if Class::of(ctx, self.rw.ssa().value(v).ty()).is_some() {
             return Some(alloc::vec![self.get(v)?]);
         }
-        if !is_wide(self.rw.ssa().value(v).ty()) {
+        if !is_wide(ctx, self.rw.ssa().value(v).ty()) {
             return None;
         }
         if let Some(c) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [lo, hi] = c.inputs[..]
-            && Gpr::try_from(self.rw.ssa().value(lo).ty()).is_ok()
-            && Gpr::try_from(self.rw.ssa().value(hi).ty()).is_ok()
+            && Gpr::from_type(ctx, self.rw.ssa().value(lo).ty()).is_ok()
+            && Gpr::from_type(ctx, self.rw.ssa().value(hi).ty()).is_ok()
         {
             return Some(alloc::vec![lo, hi]);
         }
@@ -243,22 +243,22 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     fn entry(&self) -> mlircontext::BlockId {
         let ssa = self.rw.ssa();
         let f = ssa.op(self.at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
-        ssa.region(ssa.op(f).region(0)).blocks()[0]
+        ssa.region(ssa.op(f).regions()[0]).blocks()[0]
     }
 
     /// 入口块里物理寄存器 `r` 的 live-in（没有就添一个入口块参数）
-    pub(super) fn live_in(&mut self, r: Gpr) -> ValueId {
+    pub(super) fn live_in(&mut self, ctx: &Context, r: Gpr) -> ValueId {
         let entry = self.entry();
-        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
+        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&Type::from(r));
+        let h_ty = r.ty(ctx);
         self.rw.add_arg(entry, h_ty)
     }
 
     /// 进入函数时的 `rsp`（返回地址在 `[rsp]`）
-    pub(super) fn sp(&mut self) -> ValueId {
-        self.live_in(phys(RSP))
+    pub(super) fn sp(&mut self, ctx: &Context) -> ValueId {
+        self.live_in(ctx, phys(RSP))
     }
 
     // ---- 整数 ----
@@ -341,7 +341,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Test::Nonzero(v, low) => {
                 let width = if low { Some(x86::OpWidth::W32) } else { width };
                 let t = rw.create_at(&x86::TestRr { src1: v, src2: v, width, ..Default::default() }, at);
-                (rw.ssa().op(t).result(0), CC_NE)
+                (rw.ssa().op(t).results()[0], CC_NE)
             }
             // BIT_TEST 为假：通用层不会给出
             Test::Bit(..) => unreachable!("x86 不按一位跳转"),
@@ -356,14 +356,14 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             && let Some((x, k)) = and_only_for_flags(self.rw.ssa(), v)
         {
             let t = self.rw.create_at(&x86::TestRi { src1: x, imm: k, width, ..Default::default() }, at);
-            return self.rw.ssa().op(t).result(0);
+            return self.rw.ssa().op(t).results()[0];
         }
         let rw = &mut *self.rw;
         let cmp = match rhs {
             Ok(k) => rw.create_at(&x86::CmpRr { src1: v, src2: k, width, ..Default::default() }, at),
             Err(k) => rw.create_at(&x86::CmpRi { src1: v, imm: k, width, ..Default::default() }, at),
         };
-        rw.ssa().op(cmp).result(0)
+        rw.ssa().op(cmp).results()[0]
     }
 
     const EQ: u8 = CC_E;
@@ -380,8 +380,9 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        let c = Class::of(self.rw.ssa().value(v).ty())?;
-        let virt = c.virt();
+        let ctx = self.rw.ctx();
+        let c = Class::of(ctx, self.rw.ssa().value(v).ty())?;
+        let virt = c.virt(ctx);
         // 转换前已是同一类的寄存器值（物理寄存器的拷贝等）：直接用
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
@@ -390,12 +391,13 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         {
             return Some(input);
         }
-        Some(Cast::to(self.rw, v, &virt, self.at))
+        Some(Cast::to(self.rw, v, virt, self.at))
     }
 
     /// `i128` 值的（低半, 高半）；常量直接装
     fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        if !is_wide(self.rw.ssa().value(v).ty()) {
+        let ctx = self.rw.ctx();
+        if !is_wide(ctx, self.rw.ssa().value(v).ty()) {
             return None;
         }
         if let Some(k) = self.const_wide(v) {
@@ -403,21 +405,22 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             let hi = self.li((k >> 64) as i64);
             return Some((lo, hi));
         }
-        let p = self.parts(v)?;
+        let p = self.parts(ctx, v)?;
         Some((p[0], p[1]))
     }
 
     /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
     fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let ctx = self.rw.ctx();
         let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        if !is_wide(self.rw.ssa().cfg().interners().legacy_type(c.res)) {
+        if !is_wide(ctx, c.res) {
             return None;
         }
-        if !matches!(c.value, AttrData::Int { .. }) {
+        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. }) {
             return None;
         }
         // 按 128 位读（负数、超出 i128 的无符号写法都按 2^128 回绕）
-        Some(c.value.int_at(&Type::int(128))?.signed())
+        Some(ApInt::of_attr(ctx, c.value, ctx.int(128))?.signed())
     }
 
     fn zero(&mut self) -> ValueId {
@@ -476,6 +479,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let ctx = self.rw.ctx();
         // 一边是装出的常数（32 位有符号放得下）：`imul r, r, imm32`（同 LLVM），常数不占寄存器——kern::ops::div32_const 的
         // 魔数、除数原来各占一个寄存器，环里放不下就溢出到栈、每次 `mov rax, [rsp]` 读回来再乘
         // 常数可能还没选成 `mov r, imm`：还是包着 llvm 常量的 unrealized_conversion_cast（同 aarch64 splat 的 3b3c60702；
@@ -486,7 +490,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             let via_cast = || {
                 let c = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()?;
                 let [x] = c.inputs[..] else { return None };
-                e.const_int(x)
+                e.const_int(ctx, x)
             };
             direct.or_else(via_cast).filter(|&k| i32::try_from(k).is_ok())
         };
@@ -510,7 +514,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         } else {
             self.op(&x86::MulR64 { src1: b, rax, rax_out: ax, rdx_out: dx, ..Default::default() })
         };
-        let h = self.rw.ssa().op(m).result(1);
+        let h = self.rw.ssa().op(m).results()[1];
         self.mv_to(h, self.rd())
     }
 
@@ -523,7 +527,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         } else {
             self.op(&x86::ImulR64 { src1: b, rax, rax_out: ax, rdx_out: dx, ..Default::default() })
         };
-        let h = self.rw.ssa().op(m).result(1);
+        let h = self.rw.ssa().op(m).results()[1];
         Some(self.mv_to(h, self.rd()))
     }
 
@@ -612,8 +616,9 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 物理寄存器、窄的通用寄存器拷进 64 位虚拟寄存器
     fn to_virt(&mut self, x: ValueId) -> ValueId {
+        let ctx = self.rw.ctx();
         let ty = self.rw.ssa().value(x).ty();
-        match (Gpr::try_from(ty), Vreg::from_type(ty)) {
+        match (Gpr::from_type(ctx, ty), Vreg::from_type(ctx, ty)) {
             (Ok(g), _) if g.num.is_some() || g.size != Size::Q => self.mv_to(x, XV),
             (_, Ok(r)) if r.num.is_some() => self.fmv_to(x, VV),
             _ => x,
@@ -670,7 +675,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             (Err(imm), true) => self.v(&x86::SubRi { src1: a, imm, dst, ..Default::default() }),
         };
         let ssa = self.rw.ssa();
-        Some((v, ssa.op(ssa.value(v).defining_op()?).result(1)))
+        Some((v, ssa.op(ssa.value(v).defining_op()?).results()[1]))
     }
 
     /// OF；无符号是 CF
@@ -763,8 +768,8 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         super::atomic::cmpxchg(&mut *self.rw, op, r)
     }
 
-    fn mem_kind(t: Ty, _load: bool) -> Option<Class> {
-        super::mem::mem_kind(t)
+    fn mem_kind(ctx: &Context, t: Ty, _load: bool) -> Option<Class> {
+        super::mem::mem_kind(ctx, t)
     }
 
     fn symbol_addr(&mut self, name: &str) -> ValueId {
@@ -774,7 +779,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// 线程局部量的地址由 `threadlocal.address` 那条规则生成（TLS 序列，见 tls.rs）
     fn addr_of_skip(&self, op: OpId) -> bool {
         let ssa = self.rw.ssa();
-        let uses = ssa.value(ssa.op(op).result(0)).uses();
+        let uses = ssa.value(ssa.op(op).results()[0]).uses();
         !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::ThreadlocalAddressOp>())
     }
 
@@ -811,12 +816,13 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
+        let ctx = self.rw.ctx();
         let rets: Vec<Class> = rets.iter().map(|r| match r {
             Ret::X64 => Class::X(64),
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(&mut self.full(), Ok(name), args, &[], None, &rets)
+        emit_call(ctx, &mut self.full(), Ok(name), args, &[], None, &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -862,17 +868,18 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
     }
 
-    fn width_of(t: Ty) -> Option<u32> {
-        Class::of(t).and_then(Class::width)
+    fn width_of(ctx: &Context, t: Ty) -> Option<u32> {
+        Class::of(ctx, t).and_then(Class::width)
     }
 
 
-    fn layout_ty(t: Ty) -> Option<Ty> {
-        Ty::of(t)
+    fn layout_ty(ctx: &Context, t: Ty) -> Option<LlvmTy> {
+        LlvmTy::of(ctx, t)
     }
 
     /// `lea [acc + v·s]`（s = 1 / 2 / 4 / 8），否则乘了再加
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
+        let ctx = self.rw.ctx();
         let x = self.get(v)?;
         let x = match Self::width_of(self.rw.ssa().value(v).ty()) {
             Some(w) if w < 64 => self.sext(x, w),
@@ -889,7 +896,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             && l.dst.num.is_none()
             && l.src1.is_none()
             // b 是物理寄存器（rsp：帧对象的地址 `lea [rsp + k]`）时不折：分配器的帧改写只认不带变址的 sp lea
-            && Gpr::try_from(self.rw.ssa().value(b).ty()).is_ok_and(|g| g.num.is_none())
+            && Gpr::from_type(ctx, self.rw.ssa().value(b).ty()).is_ok_and(|g| g.num.is_none())
         {
             let k = *k;
             return Some(self.v(&x86::LeaRm { base: Some(b), index: Some(x), addr: Addr { scale: scale as u8, ..at(k) }, width: x86::OpWidth::W64, dst: XV, ..Default::default() }));
@@ -914,6 +921,7 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 被除数拷进 `rax`，有符号的 `cqo` 扩展进 `rdx`、无符号的 `rdx` 清零，`idiv` / `div` 后商在 `rax`、余数在 `rdx`
     fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId {
+        let ctx = self.rw.ctx();
         let (ax, dx) = (self.phys_w(0), self.phys_w(2));
         let rax = self.mv_to(a, ax);
         let (rax, rdx) = if signed {
@@ -922,17 +930,17 @@ impl<'s, 'a, W: IntForm> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             } else {
                 self.op(&x86::Cqo { rax, rax_out: ax, rdx_out: dx, ..Default::default() })
             };
-            (self.rw.ssa().op(c).result(0), self.rw.ssa().op(c).result(1))
+            (self.rw.ssa().op(c).results()[0], self.rw.ssa().op(c).results()[1])
         } else {
             (rax, self.li_to(0, 2))
         };
         let d = match (signed, W::W32) {
-            (true, true) => self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W32, rax_out: ax, rdx_out: Some(self.rw.ssa().cfg().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
-            (false, true) => self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W32, rax_out: ax, rdx_out: Some(self.rw.ssa().cfg().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
-            (true, false) => self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: ax, rdx_out: Some(self.rw.ssa().cfg().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
-            (false, false) => self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: ax, rdx_out: Some(self.rw.ssa().cfg().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
+            (true, true) => self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W32, rax_out: ax, rdx_out: Some(dx.ty(ctx)), ..Default::default() }),
+            (false, true) => self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W32, rax_out: ax, rdx_out: Some(dx.ty(ctx)), ..Default::default() }),
+            (true, false) => self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: ax, rdx_out: Some(dx.ty(ctx)), ..Default::default() }),
+            (false, false) => self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: ax, rdx_out: Some(dx.ty(ctx)), ..Default::default() }),
         };
-        let v = self.rw.ssa().op(d).result(usize::from(rem));
+        let v = self.rw.ssa().op(d).results()[usize::from(rem)];
         self.mv_to(v, self.rd())
     }
 }

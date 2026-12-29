@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::Dim;
+use mlircontext::{Dim, Ty, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::memref;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::passes::affine_apply::Ofr;
 
@@ -19,18 +19,19 @@ pub(crate) struct SubViewParts {
 
 impl SubViewParts {
     pub(crate) fn of(ssa: &StaticSingleAssignment<'_>, x: &memref::SubViewOp) -> Option<Self> {
-        let result = Shaped::memref(ssa.cfg().interners().legacy_type(x.result)).ok()?.shape()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
+        let ctx = ssa.ctx();
+        let result = Shaped::memref(x.result, ctx)?.shape?.iter().map(|d| if let Dim::Static(n) = d { Some(n) } else { None }).collect();
         Some(Self {
-            offsets: Ofr::mixed_attr(&x.static_offsets, &x.offsets),
-            sizes: Ofr::mixed_attr(&x.static_sizes, &x.sizes),
-            strides: Ofr::mixed_attr(&x.static_strides, &x.strides),
+            offsets: Ofr::mixed_attr(ctx, x.static_offsets, &x.offsets),
+            sizes: Ofr::mixed_attr(ctx, x.static_sizes, &x.sizes),
+            strides: Ofr::mixed_attr(ctx, x.static_strides, &x.strides),
             result,
         })
     }
 
     /// 由偏移、尺寸、步长与降维后的类型（extract_slice 的结果 / insert_slice 的源）给出（张量的切片用）
-    pub(crate) fn new(offsets: Vec<Ofr>, sizes: Vec<Ofr>, strides: Vec<Ofr>, reduced: Ty) -> Self {
-        let result = reduced.dims().unwrap_or_default().into_iter().map(|d| (d != i64::MIN).then_some(d)).collect();
+    pub(crate) fn new(ctx: &Context, offsets: Vec<Ofr>, sizes: Vec<Ofr>, strides: Vec<Ofr>, reduced: Ty) -> Self {
+        let result = Shaped::dims_of(reduced, ctx).unwrap_or_default().into_iter().map(|d| (d != i64::MIN).then_some(d)).collect();
         Self { offsets, sizes, strides, result }
     }
 

@@ -10,14 +10,15 @@
 //! - 结果：只给一个满足同样条件的 `vector.transfer_write` 用时直接 `tile_store` 到它的目标并删掉它；否则存进新缓冲
 //!   再 `vector.transfer_read` 出来。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId};
-use mlirformat::{AffineExpr, AffineMap, Shaped};
+use mlircontext::{Attr, AttrData, Dim, FloatKind, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlirformat::{AffineExpr, AffineMap, Shaped, Printer};
 use mlirformat::dialects::{arith, memref, ub, vector, x86};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::{strides_and_offset, ViewTypes};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -54,9 +55,9 @@ impl Pass for VectorToAmx {
 }
 
 /// 整数 / 浮点元素的位宽
-fn elem_bits(t: Ty) -> Option<i64> {
-    match t {
-        TypeData::Integer { width, .. } => Some(i64::from(*width)),
+fn elem_bits(ctx: &Context, t: Ty) -> Option<i64> {
+    match ctx.ty_data(t) {
+        TypeData::Integer { width, .. } => Some(i64::from(width)),
         TypeData::Float(k) => Some(match k {
             FloatKind::F16 | FloatKind::BF16 => 16,
             FloatKind::F32 => 32,
@@ -68,8 +69,8 @@ fn elem_bits(t: Ty) -> Option<i64> {
 }
 
 /// 形状放得进 AMX 瓦片（MLIR `verifyAmxShape`）
-fn amx_shape(t: Ty) -> bool {
-    let (Some(shape), Some(bits)) = (t.static_shape(), elem_bits(t.element_type())) else { return false };
+fn amx_shape(ctx: &Context, t: Ty) -> bool {
+    let (Some(shape), Some(bits)) = (ctx.static_shape(t), elem_bits(ctx, ctx.elem(t))) else { return false };
     if shape.len() != 2 && shape.len() != 3 {
         return false;
     }
@@ -94,26 +95,27 @@ fn dim_at(m: &AffineMap, i: usize) -> Option<u32> {
 
 /// `vector.contract` 是 VNNI 打包的 AMX 乘法（MLIR `validateOperands` + `isAmxVnniLayout`）
 fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> bool {
+    let ctx = ssa.ctx();
     if c.kind.as_ref().is_some_and(|k| k.enum_word() != Some("add")) {
         return false;
     }
     let (lt, rt, at) = (ssa.value(c.lhs).ty(), ssa.value(c.rhs).ty(), ssa.value(c.acc).ty());
-    if Shaped::vector(at).is_err() {
+    if Shaped::vector(at, ctx).is_none() {
         return false;
     }
-    let (le, re, ae) = (lt.element_type(), rt.element_type(), at.element_type());
-    let i = |t: Ty, w: u32| matches!(t, TypeData::Integer { width, .. } if *width == w);
-    let f = |t: Ty, k: FloatKind| *t == TypeData::Float(k);
+    let (le, re, ae) = (ctx.elem(lt), ctx.elem(rt), ctx.elem(at));
+    let i = |t: Ty, w: u32| matches!(ctx.ty_data(t), TypeData::Integer { width, .. } if width == w);
+    let f = |t: Ty, k: FloatKind| t == ctx.ty(TypeData::Float(k));
     let types = (i(ae, 32) && i(le, 8) && i(re, 8)) || (f(ae, FloatKind::F32) && ((f(le, FloatKind::F16) && f(re, FloatKind::F16)) || (f(le, FloatKind::BF16) && f(re, FloatKind::BF16))));
-    let ranks = at.static_shape().is_some_and(|s| s.len() == 2) && lt.static_shape().is_some_and(|s| s.len() == 3) && rt.static_shape().is_some_and(|s| s.len() == 3);
-    if !types || !ranks || !amx_shape(lt) || !amx_shape(rt) || !amx_shape(at) {
+    let ranks = ctx.static_shape(at).is_some_and(|s| s.len() == 2) && ctx.static_shape(lt).is_some_and(|s| s.len() == 3) && ctx.static_shape(rt).is_some_and(|s| s.len() == 3);
+    if !types || !ranks || !amx_shape(ctx, lt) || !amx_shape(ctx, rt) || !amx_shape(ctx, at) {
         return false;
     }
-    let AttrData::Array(ms) = &c.indexing_maps else { return false };
-    let maps: Option<Vec<AffineMap>> = ms.iter().map(|m| AffineMap::try_from(m).ok()).collect();
+    let AttrData::Array(ms) = ctx.attr_data(c.indexing_maps) else { return false };
+    let maps: Option<Vec<AffineMap>> = ms.iter().map(|m| AffineMap::of(*m, ctx)).collect();
     let Some(maps) = maps else { return false };
     let [a, b, acc] = &maps[..] else { return false };
-    let AttrData::Array(its) = &c.iterator_types else { return false };
+    let AttrData::Array(its) = ctx.attr_data(c.iterator_types) else { return false };
     let reduction: Vec<bool> = its.iter().map(|t| t.enum_word() == Some("reduction")).collect();
     if a.dims != 4 || a.results.len() != 3 || b.results.len() != 3 || reduction.len() != 4 || reduction.iter().filter(|&&r| r).count() != 2 {
         return false;
@@ -125,23 +127,23 @@ fn amx_contract(ssa: &StaticSingleAssignment<'_>, c: &vector::ContractionOp) -> 
 }
 
 /// 维分组属性（整数不带类型）
-fn groups_attr(gs: &[Vec<usize>]) -> Attr {
-    let int = |i: usize| Attribute::bare_int(i as i64);
-    AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).collect())
+fn groups_attr(ctx: &Context, gs: &[Vec<usize>]) -> Attr {
+    let int = |i: usize| ctx.attr(AttrData::Int { value: i as i64, ty: None });
+    ctx.attr(AttrData::Array(gs.iter().map(|g| AttrData::Array(g.iter().map(|&i| int(i)).collect())).map(|a| ctx.attr(a)).collect()))
 }
 
 /// 恒等布局的静态 memref
-fn memref_type(shape: &[i64], elem: Ty) -> Ty {
-    let mut t = Type::tensor(shape, elem);
-    if let TypeData::Shaped(s) = &mut t {
+fn memref_type(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
+    let mut t = ctx.tensor(shape, elem);
+    if let Some(s) = Shaped::of(mut t, ctx) {
         s.kind = ShapedKind::MemRef;
     }
     t
 }
 
 /// `!x86.amx.tile<行x列x元素>`
-fn tile_type(rows: i64, cols: i64, elem: Ty) -> Ty {
-    mlirformat::Cursor::fixed_type(&alloc::format!("!x86.amx.tile<{rows}x{cols}x{elem}>"))
+fn tile_type(ctx: &Context, rows: i64, cols: i64, elem: Ty) -> Ty {
+    mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!x86.amx.tile<{rows}x{cols}x{elem}>", elem = Printer::type_text(ctx, elem)))
 }
 
 /// 在 `before` 前插 op 的小工具
@@ -152,42 +154,45 @@ struct Emit<'r, 's, 'a> {
 
 impl Emit<'_, '_, '_> {
     fn index(&mut self, k: i64) -> ValueId {
-        let c = arith::Constant { value: Attribute::of_int(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() };
+        let ctx = self.rw.ctx();
+        let c = arith::Constant { value: ctx.attr(AttrData::int(i128::from(k), Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() };
         self.rw.create_value(&c, self.before)
     }
 
     fn ty(&self, v: ValueId) -> Ty {
-        self.rw.ssa().value(v).ty().clone().into_static()
+        self.rw.ssa().value(v).ty().clone()
     }
 
     /// 最后两维并成一维（MLIR `collapseLastDim`）
     fn collapse_last(&mut self, m: ValueId) -> Option<ValueId> {
+        let ctx = self.rw.ctx();
         let ty = self.ty(m);
-        let rank = ty.shape()?.len();
+        let rank = Shaped::of(ty, ctx).and_then(|s| s.shape)?.len();
         let mut gs: Vec<Vec<usize>> = (0..rank - 2).map(|i| vec![i]).collect();
         gs.push(vec![rank - 2, rank - 1]);
-        let result = ViewTypes::collapsed(&ty, &gs)?;
-        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(&gs), result: self.rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, self.before))
+        let result = ViewTypes::collapsed(ctx, ty, &gs)?;
+        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(ctx, &gs), result: result, ..Default::default() }, self.before))
     }
 
     /// 从 `base[indices]` 取出 `vshape` 的子视图（前面补 1 维到 memref 的秩），打包的再并最后两维
     fn view(&mut self, base: ValueId, indices: &[ValueId], vshape: &[i64], packed: bool) -> Option<ValueId> {
+        let ctx = self.rw.ctx();
         let mty = self.ty(base);
-        let rank = mty.shape()?.len();
+        let rank = Shaped::of(mty, ctx).and_then(|s| s.shape)?.len();
         let mut sizes = vec![1i64; rank - vshape.len()];
         sizes.extend_from_slice(vshape);
-        let consts: Vec<Option<i64>> = indices.iter().map(|&v| self.rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| attr_i64(&c.value))).collect();
-        let offs: Vec<i64> = consts.iter().map(|c| c.unwrap_or(Dim::DYNAMIC)).collect();
+        let consts: Vec<Option<i64>> = indices.iter().map(|&v| self.rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| attr_i64(ctx, c.value))).collect();
+        let offs: Vec<i64> = consts.iter().map(|c| c.unwrap_or(Shaped::DYNAMIC)).collect();
         let dyn_offs: Vec<ValueId> = indices.iter().zip(&consts).filter(|(_, c)| c.is_none()).map(|(&v, _)| v).collect();
         let ones = vec![1i64; rank];
-        let result = ViewTypes::subview(&mty, &offs, &sizes, &ones, &sizes)?;
+        let result = ViewTypes::subview(ctx, mty, &offs, &sizes, &ones, &sizes)?;
         let sub = memref::SubViewOp {
             source: base,
             offsets: dyn_offs,
-            static_offsets: Attribute::dense_i64(&offs),
-            static_sizes: Attribute::dense_i64(&sizes),
-            static_strides: Attribute::dense_i64(&ones),
-            result: self.rw.ssa().cfg().interners().legacy_ty(&result),
+            static_offsets: ctx.dense_i64(&offs),
+            static_sizes: ctx.dense_i64(&sizes),
+            static_strides: ctx.dense_i64(&ones),
+            result: result,
             ..Default::default()
         };
         let v = self.rw.create_value(&sub, self.before);
@@ -195,48 +200,49 @@ impl Emit<'_, '_, '_> {
     }
 }
 
-fn attr_i64(a: Attr) -> Option<i64> {
-    match a {
-        a @ AttrData::Int { .. } => a.as_i64(),
+fn attr_i64(ctx: &Context, a: Attr) -> Option<i64> {
+    match ctx.attr_data(a) {
+        a @ AttrData::Int { .. } => ctx.attr_data(a).as_i64(),
         _ => None,
     }
 }
 
 /// 界内、次恒等、不带掩码的 transfer 能直接对应瓦片存取（MLIR `loadStoreFromTransfer` 的检查）
 fn transfer_ok(ssa: &StaticSingleAssignment<'_>, base: ValueId, map: Attr, in_bounds: Attr, mask: &[ValueId], vshape: &[i64], packed: bool) -> bool {
+    let ctx = ssa.ctx();
     if !mask.is_empty() {
         return false;
     }
-    let Ok(m) = AffineMap::try_from(map) else { return false };
+    let Some(m) = AffineMap::of(map, ctx) else { return false };
     let (n, k) = (m.dims as usize, m.results.len());
-    let minor = k <= n && m.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if *d as usize == n - k + i));
-    let inb = matches!(in_bounds, AttrData::Array(xs) if xs.iter().all(|x| matches!(x, AttrData::Bool(true))));
+    let minor = k <= n && m.results.iter().enumerate().all(|(i, e)| matches!(e, AffineExpr::Dim(d) if d as usize == n - k + i));
+    let inb = matches!(ctx.attr_data(in_bounds), AttrData::Array(xs) if xs.iter().all(|x| matches!(ctx.attr_data(*x), AttrData::Bool(true))));
     if !minor || !inb {
         return false;
     }
     let mty = ssa.value(base).ty();
-    let Some(mshape) = mty.shape().map(|s| s.iter().map(|d| if let Dim::Static(x) = d { *x } else { Dim::DYNAMIC }).collect::<Vec<i64>>()) else { return false };
+    let Some(mshape) = Shaped::of(mty, ctx).and_then(|s| s.shape).map(|s| s.iter().map(|d| if let Dim::Static(x) = d { x } else { &Shaped::DYNAMIC }).collect::<Vec<i64>>()) else { return false };
     let r = mshape.len();
     if r < 2 {
         return false;
     }
     // 最内 1（打包时 2）维连续
-    let Some((strides, _)) = strides_and_offset(mty) else { return false };
+    let Some((strides, _)) = strides_and_offset(ctx, mty) else { return false };
     let inner = if packed { 2 } else { 1 };
     let mut expect = 1i64;
     for i in (r - inner..r).rev() {
-        if strides[i] != expect || mshape[i] == Dim::DYNAMIC {
+        if strides[i] != expect || mshape[i] == Shaped::DYNAMIC {
             return false;
         }
         expect *= mshape[i];
     }
     let (vl, ml) = (*vshape.last().unwrap_or(&0), mshape[r - 1]);
-    if ml == Dim::DYNAMIC || ml < vl {
+    if ml == Shaped::DYNAMIC || ml < vl {
         return false;
     }
     if packed {
         let (v2, m2) = (vshape[vshape.len() - 2], mshape[r - 2]);
-        if ml != vl || m2 == Dim::DYNAMIC || m2 < v2 {
+        if ml != vl || m2 == Shaped::DYNAMIC || m2 < v2 {
             return false;
         }
     }
@@ -244,12 +250,12 @@ fn transfer_ok(ssa: &StaticSingleAssignment<'_>, base: ValueId, map: Attr, in_bo
 }
 
 /// 向量 `v` 装进瓦片（MLIR `loadTile`）
-fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
+fn load_tile(ctx: &Context, e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
     let vty = e.ty(v);
-    let shape = vty.static_shape()?;
+    let shape = ctx.static_shape(vty)?;
     let packed = shape.len() == 3;
-    let elem = vty.element_type().clone().into_static();
-    let tile = tile_type(shape[0], shape[1..].iter().product(), &elem);
+    let elem = ctx.elem(vty).clone();
+    let tile = tile_type(ctx, shape[0], shape[1..].iter().product(), elem);
     // 由合适的 transfer_read 读来：在它前面直接从 memref 装（同上游插在 transfer 之前）
     let read = e.rw.ssa().value(v).defining_op().and_then(|d| Some((d, e.rw.ssa().op(d).get::<vector::TransferReadOp>()?)));
     if let Some((rop, r)) = read
@@ -257,13 +263,13 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
     {
         let mut at = Emit { rw: &mut *e.rw, before: rop };
         if let Some(src) = at.view(r.base, &r.indices, &shape, packed) {
-            let rank = at.ty(src).shape()?.len();
+            let rank = Shaped::of(at.ty(src), ctx).and_then(|s| s.shape)?.len();
             let z = at.index(0);
-            return Some(at.rw.create_value(&x86::TileLoadOp { base: src, indices: vec![z; rank], res: at.rw.ssa().cfg().interners().legacy_ty(&tile), ..Default::default() }, rop));
+            return Some(at.rw.create_value(&x86::TileLoadOp { base: src, indices: vec![z; rank], res: tile, ..Default::default() }, rop));
         }
     }
-    let buf_ty = memref_type(&shape, elem);
-    let buf_ty = e.rw.ssa().cfg().interners().legacy_ty(&buf_ty);
+    let buf_ty = memref_type(ctx, &shape, elem);
+    let buf_ty = buf_ty;
     let buf = e.rw.create_value(&memref::AllocaOp { memref: buf_ty, ..Default::default() }, e.before);
     let z = e.index(0);
     let id = AffineMap { dims: shape.len() as u32, syms: 0, results: (0..shape.len() as u32).map(AffineExpr::Dim).collect() };
@@ -271,13 +277,13 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
         value_to_store: v,
         base: buf,
         indices: vec![z; shape.len()],
-        permutation_map: Attribute::from(&id),
-        in_bounds: AttrData::Array(vec![AttrData::Bool(true); shape.len()]),
+        permutation_map: id.attr(ctx),
+        in_bounds: ctx.attr(AttrData::Array((vec![AttrData::Bool(true); shape.len()]).into())),
         ..Default::default()
     };
     e.rw.create(&w, e.before);
     let buf = if packed { e.collapse_last(buf)? } else { buf };
-    Some(e.rw.create_value(&x86::TileLoadOp { base: buf, indices: vec![z, z], res: e.rw.ssa().cfg().interners().legacy_ty(&tile), ..Default::default() }, e.before))
+    Some(e.rw.create_value(&x86::TileLoadOp { base: buf, indices: vec![z, z], res: tile, ..Default::default() }, e.before))
 }
 
 /// VNNI 的 `vector.contract` → AMX 瓦片乘（MLIR `ContractionToAMX`）
@@ -287,22 +293,23 @@ impl<'a> Rule<'a> for ContractionToAmx {
     type Root = vector::ContractionOp;
 
     fn rewrite(&self, c: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         if !amx_contract(rw.ssa(), c) {
             return false;
         }
         let mut e = Emit { rw, before: op };
-        let (Some(lhs), Some(rhs), Some(acc)) = (load_tile(&mut e, c.lhs), load_tile(&mut e, c.rhs), load_tile(&mut e, c.acc)) else { return false };
-        let res = e.rw.ssa().cfg().interners().legacy_ty(&e.ty(acc));
-        let res_ty = e.rw.ssa().cfg().interners().legacy_type(c.result).clone();
-        let float = matches!(res_ty.element_type(), TypeData::Float(_));
+        let (Some(lhs), Some(rhs), Some(acc)) = (load_tile(ctx, &mut e, c.lhs), load_tile(ctx, &mut e, c.rhs), load_tile(ctx, &mut e, c.acc)) else { return false };
+        let res = e.ty(acc);
+        let res_ty = c.result.clone();
+        let float = matches!(ctx.ty_data(ctx.elem(res_ty)), TypeData::Float(_));
         let mul = if float {
             e.rw.create_value(&x86::TileMulFOp { lhs, rhs, acc, res, ..Default::default() }, op)
         } else {
             e.rw.create_value(&x86::TileMulIOp { lhs, rhs, acc, res, ..Default::default() }, op)
         };
-        let shape = res_ty.static_shape().unwrap_or_default();
+        let shape = ctx.static_shape(res_ty).unwrap_or_default();
         // 只给一个合适的 transfer_write 用：直接存到它的目标
-        let out = e.rw.ssa().op(op).result(0);
+        let out = e.rw.ssa().op(op).results()[0];
         let uses = e.rw.ssa().value(out).uses().to_vec();
         if let [u] = &uses[..]
             && let Some(w) = e.rw.ssa().op(u.op).get::<vector::TransferWriteOp>()
@@ -314,7 +321,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
             e.before = wop;
             if let Some(dst) = e.view(w.base, &w.indices, &shape, false) {
                 let z = e.index(0);
-                let rank = e.ty(dst).shape().map_or(2, |s| s.len());
+                let rank = Shaped::of(e.ty(dst), ctx).and_then(|s| s.shape).map_or(2, |s| s.len());
                 e.rw.create(&x86::TileStoreOp { base: dst, indices: vec![z; rank], val: mul, ..Default::default() }, wop);
                 e.rw.erase(wop);
                 e.rw.erase(op);
@@ -323,20 +330,20 @@ impl<'a> Rule<'a> for ContractionToAmx {
             e.before = op;
         }
         // 存进新缓冲再读出来（MLIR `storeTile`）
-        let elem = res_ty.element_type().clone().into_static();
-        let h1 = e.rw.ssa().cfg().interners().legacy_ty(&memref_type(&shape, elem.clone()));
+        let elem = ctx.elem(res_ty).clone();
+        let h1 = memref_type(ctx, &shape, elem.clone());
         let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
-        let h1 = e.rw.ssa().cfg().interners().legacy_ty(&elem);
+        let h1 = elem;
         let pad = e.rw.create_value(&ub::PoisonOp { result: h1, ..Default::default() }, op);
         let id = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0), AffineExpr::Dim(1)] };
         let r = vector::TransferReadOp {
             base: buf,
             indices: vec![z, z],
             padding: pad,
-            permutation_map: Attribute::from(&id),
-            in_bounds: AttrData::Array(vec![AttrData::Bool(true); 2]),
+            permutation_map: id.attr(ctx),
+            in_bounds: ctx.attr(AttrData::Array((vec![AttrData::Bool(true); 2]).into())),
             vector: c.result.clone(),
             ..Default::default()
         };

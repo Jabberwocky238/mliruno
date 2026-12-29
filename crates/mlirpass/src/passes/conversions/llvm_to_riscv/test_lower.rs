@@ -7,7 +7,7 @@ use mlirformat::Dialects;
 use super::LlvmToRiscv;
 use crate::{Pass, PassCx};
 
-fn setup() -> (Context, Dialects) {
+fn setup(ctx: &Context) -> (Context, Dialects) {
     let mut d = Dialects::new();
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
@@ -18,7 +18,7 @@ fn setup() -> (Context, Dialects) {
     (ctx, d)
 }
 
-fn lower(src: &str) -> String {
+fn lower(ctx: &Context, src: &str) -> String {
     let (ctx, ds) = setup();
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let top = ssa.block(ssa.cfg().top()).first_op().unwrap();

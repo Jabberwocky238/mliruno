@@ -1,10 +1,11 @@
 //! 按下标访问 memref 的 op 折过别名 op（上游 `AccessOpOf{SubView,ExpandShape,CollapseShape}OpFolder`，
 //! 各 op 的访问描述见上游 `IndexedAccessOpInterface` 的各方言实现）。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, Op, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Dim, Op, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{amdgpu, gpu, memref, nvgpu, vector};
 
@@ -38,7 +39,7 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty().clone().into_static()
+    rw.ssa().value(v).ty().clone()
 }
 
 /// 按下标访问 memref 的 op（上游 `IndexedAccessOpInterface`）
@@ -277,8 +278,8 @@ impl<'a> IndexedAccess<'a> for amdgpu::MakeGatherDmaDescriptorOp {
 
 /// vector 读写：前导的静态单位维不算访问形状；不支持 0 维向量的 op 至少保留一维
 /// （上游 `getAccessedVectorShape`）
-fn vector_accessed_rank(t: Ty, rank_zero: bool) -> usize {
-    let Ok(v) = Shaped::vector(t) else { return 0 };
+fn vector_accessed_rank(ctx: &Context, t: Ty, rank_zero: bool) -> usize {
+    let Some(v) = Shaped::vector(t, ctx) else { return 0 };
     let shape = v.shape().unwrap_or(&[]);
     let mut lead = shape.iter().take_while(|d| matches!(d, Dim::Static(1))).count();
     if !rank_zero && lead == shape.len() && lead > 0 {
@@ -287,35 +288,36 @@ fn vector_accessed_rank(t: Ty, rank_zero: bool) -> usize {
     shape.len() - lead
 }
 
-fn rank_of(t: Ty) -> usize {
-    Shaped::vector(t).ok().and_then(|v| v.shape().map(<[Dim]>::len)).unwrap_or(0)
+fn rank_of(ctx: &Context, t: Ty) -> usize {
+    Shaped::vector(t, ctx).and_then(|v| v.shape.map(<[Dim]>::len)).unwrap_or(0)
 }
 
 /// 去掉前 `n` 维的 vector 类型
-fn drop_leading(t: Ty, n: usize) -> Option<Ty> {
-    let v = Shaped::vector(t).ok()?;
-    let (dims, scal): (Vec<i64>, Vec<bool>) = v.shape()?[n..]
+fn drop_leading(ctx: &Context, t: Ty, n: usize) -> Option<Ty> {
+    let v = Shaped::vector(t, ctx)?;
+    let (dims, scal): (Vec<i64>, Vec<bool>) = v.shape?[n..]
         .iter()
         .map(|d| match d {
-            Dim::Scalable(k) => (*k, true),
-            Dim::Static(k) => (*k, false),
+            Dim::Scalable(k) => (k, true),
+            Dim::Static(k) => (k, false),
             _ => (0, false),
         })
         .unzip();
-    Some(Type::vector(&dims, &scal, t.element_type().clone().into_static()))
+    Some(ctx.scalable_vector(&dims, &scal, ctx.elem(t).clone()))
 }
 
 /// 新下标比向量秩少时，把与向量同形的操作数 `shape_cast` 掉前 `n` 维
 fn cast_down(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> ValueId {
+    let ctx = rw.ctx();
     let t = ty(rw, v);
-    let Some(to) = drop_leading(&t, n) else { return v };
-    rw.create_value(&vector::ShapeCastOp { source: v, result: rw.ssa().cfg().interners().legacy_ty(&to), ..Default::default() }, op)
+    let Some(to) = drop_leading(ctx, t, n) else { return v };
+    rw.create_value(&vector::ShapeCastOp { source: v, result: to, ..Default::default() }, op)
 }
 
 /// 建降了秩的读，结果 `shape_cast` 回原类型并替换 `op`
 fn cast_back<'a, T: Op>(rw: &mut Rewriter<'_, 'a>, op: OpId, new: &T, orig: Ty) {
     let v = rw.create_value(new, op);
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&orig);
+    let result_ty = orig;
     let back = rw.create_value(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, op);
     rw.replace(op, &[back]);
 }
@@ -328,7 +330,8 @@ impl<'a> IndexedAccess<'a> for vector::LoadOp {
         &self.indices
     }
     fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(rw.ssa().cfg().interners().legacy_type(self.result), true)
+        let ctx = rw.ctx();
+        vector_accessed_rank(ctx, self.result, true)
     }
     fn inbounds(&self) -> bool {
         false
@@ -337,15 +340,16 @@ impl<'a> IndexedAccess<'a> for vector::LoadOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(rw.ssa().cfg().interners().legacy_type(self.result)).saturating_sub(indices.len());
-        let Some(result) = drop_leading(rw.ssa().cfg().interners().legacy_type(self.result), n).filter(|_| n > 0) else {
+        let ctx = rw.ctx();
+        let n = rank_of(ctx, self.result).saturating_sub(indices.len());
+        let Some(result) = drop_leading(ctx, self.result, n).filter(|_| n > 0) else {
             let new = self.moved(memref, indices);
             rw.update(op, &new);
             return;
         };
-        let new = Self { result: rw.ssa().cfg().interners().legacy_ty(&result), ..self.moved(memref, indices) };
-        let old = rw.ssa().cfg().interners().legacy_type(self.result).clone();
-        cast_back(rw, op, &new, &old);
+        let new = Self { result: result, ..self.moved(memref, indices) };
+        let old = self.result.clone();
+        cast_back(rw, op, &new, old);
     }
 }
 
@@ -357,7 +361,8 @@ impl<'a> IndexedAccess<'a> for vector::MaskedLoadOp {
         &self.indices
     }
     fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(rw.ssa().cfg().interners().legacy_type(self.result), false)
+        let ctx = rw.ctx();
+        vector_accessed_rank(ctx, self.result, false)
     }
     fn inbounds(&self) -> bool {
         false
@@ -366,17 +371,18 @@ impl<'a> IndexedAccess<'a> for vector::MaskedLoadOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(rw.ssa().cfg().interners().legacy_type(self.result)).saturating_sub(indices.len());
-        let Some(result) = drop_leading(rw.ssa().cfg().interners().legacy_type(self.result), n).filter(|_| n > 0) else {
+        let ctx = rw.ctx();
+        let n = rank_of(ctx, self.result).saturating_sub(indices.len());
+        let Some(result) = drop_leading(ctx, self.result, n).filter(|_| n > 0) else {
             let new = self.moved(memref, indices);
             rw.update(op, &new);
             return;
         };
         let mask = cast_down(rw, op, self.mask, n);
         let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result: rw.ssa().cfg().interners().legacy_ty(&result), ..self.moved(memref, indices) };
-        let old = rw.ssa().cfg().interners().legacy_type(self.result).clone();
-        cast_back(rw, op, &new, &old);
+        let new = Self { mask, pass_thru, result: result, ..self.moved(memref, indices) };
+        let old = self.result.clone();
+        cast_back(rw, op, &new, old);
     }
 }
 
@@ -388,7 +394,8 @@ impl<'a> IndexedAccess<'a> for vector::ExpandLoadOp {
         &self.indices
     }
     fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(rw.ssa().cfg().interners().legacy_type(self.result), false)
+        let ctx = rw.ctx();
+        vector_accessed_rank(ctx, self.result, false)
     }
     fn inbounds(&self) -> bool {
         false
@@ -397,17 +404,18 @@ impl<'a> IndexedAccess<'a> for vector::ExpandLoadOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(rw.ssa().cfg().interners().legacy_type(self.result)).saturating_sub(indices.len());
-        let Some(result) = drop_leading(rw.ssa().cfg().interners().legacy_type(self.result), n).filter(|_| n > 0) else {
+        let ctx = rw.ctx();
+        let n = rank_of(ctx, self.result).saturating_sub(indices.len());
+        let Some(result) = drop_leading(ctx, self.result, n).filter(|_| n > 0) else {
             let new = self.moved(memref, indices);
             rw.update(op, &new);
             return;
         };
         let mask = cast_down(rw, op, self.mask, n);
         let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result: rw.ssa().cfg().interners().legacy_ty(&result), ..self.moved(memref, indices) };
-        let old = rw.ssa().cfg().interners().legacy_type(self.result).clone();
-        cast_back(rw, op, &new, &old);
+        let new = Self { mask, pass_thru, result: result, ..self.moved(memref, indices) };
+        let old = self.result.clone();
+        cast_back(rw, op, &new, old);
     }
 }
 
@@ -419,7 +427,8 @@ impl<'a> IndexedAccess<'a> for vector::StoreOp {
         &self.indices
     }
     fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(&ty(rw, self.value_to_store), true)
+        let ctx = rw.ctx();
+        vector_accessed_rank(ctx, ty(rw, self.value_to_store), true)
     }
     fn inbounds(&self) -> bool {
         false
@@ -428,7 +437,8 @@ impl<'a> IndexedAccess<'a> for vector::StoreOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(&ty(rw, self.value_to_store)).saturating_sub(indices.len());
+        let ctx = rw.ctx();
+        let n = rank_of(ctx, ty(rw, self.value_to_store)).saturating_sub(indices.len());
         let mut new = self.moved(memref, indices);
         if n > 0 {
             new.value_to_store = cast_down(rw, op, self.value_to_store, n);
@@ -445,7 +455,8 @@ impl<'a> IndexedAccess<'a> for vector::MaskedStoreOp {
         &self.indices
     }
     fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(&ty(rw, self.value_to_store), false)
+        let ctx = rw.ctx();
+        vector_accessed_rank(ctx, ty(rw, self.value_to_store), false)
     }
     fn inbounds(&self) -> bool {
         false
@@ -454,7 +465,8 @@ impl<'a> IndexedAccess<'a> for vector::MaskedStoreOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(&ty(rw, self.value_to_store)).saturating_sub(indices.len());
+        let ctx = rw.ctx();
+        let n = rank_of(ctx, ty(rw, self.value_to_store)).saturating_sub(indices.len());
         let mut new = self.moved(memref, indices);
         if n > 0 {
             // 同上游按操作数顺序先 mask 后值
@@ -473,7 +485,8 @@ impl<'a> IndexedAccess<'a> for vector::CompressStoreOp {
         &self.indices
     }
     fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(&ty(rw, self.value_to_store), false)
+        let ctx = rw.ctx();
+        vector_accessed_rank(ctx, ty(rw, self.value_to_store), false)
     }
     fn inbounds(&self) -> bool {
         false
@@ -482,7 +495,8 @@ impl<'a> IndexedAccess<'a> for vector::CompressStoreOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(&ty(rw, self.value_to_store)).saturating_sub(indices.len());
+        let ctx = rw.ctx();
+        let n = rank_of(ctx, ty(rw, self.value_to_store)).saturating_sub(indices.len());
         let mut new = self.moved(memref, indices);
         if n > 0 {
             // 同上游按操作数顺序先 mask 后值

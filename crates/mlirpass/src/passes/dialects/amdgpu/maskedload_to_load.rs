@@ -11,8 +11,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Dim, Attr, Sym, OpId, Ty, TypeData, ValueId};
-use mlirformat::{AffineExpr, AffineMap};
+use mlircontext::{Dim, Attr, Sym, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -56,20 +56,21 @@ impl Pass for AmdgpuMaskedloadToLoad {
 }
 
 /// memref 在 fat raw buffer 地址空间里（MLIR `hasBufferAddressSpace`）
-fn in_buffer(ty: Ty) -> bool {
-    let Some(s) = ty.shaped().filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
-    s.memory_space().is_some_and(|a| a.case_of("amdgpu.address_space") == Some("fat_raw_buffer"))
+fn in_buffer(ctx: &Context, ty: Ty) -> bool {
+    let Some(s) = Shaped::of(ty, ctx).filter(|s| s.kind == mlircontext::ShapedKind::MemRef) else { return false };
+    s.memory_space(ctx).is_some_and(|a| a.case_of("amdgpu.address_space") == Some("fat_raw_buffer"))
 }
 
 /// 掩码是标量广播来的时给出那个标量（MLIR `matchFullMask`）
 fn full_mask(rw: &Rewriter<'_, '_>, mask: ValueId) -> Option<ValueId> {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     let b = ssa.op(ssa.value(mask).defining_op()?).get::<vector::BroadcastOp>()?;
-    ssa.value(b.source).ty().shaped().is_none().then_some(b.source)
+    Shaped::of(ssa.value(b.source).ty(), ctx).is_none().then_some(b.source)
 }
 
 fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
-    rw.ssa().op(o).result(0)
+    rw.ssa().op(o).results()[0]
 }
 
 /// `vector.load` 整读，`select` 时再按掩码与 passthru 合并（MLIR `createVectorLoadForMaskedLoad`）
@@ -88,7 +89,7 @@ fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: A
 /// `scf.if cond` 的两个块（`results` 为结果类型）；返回 if 与 then / else 块（无结果时 else 不建块）
 fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Ty>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
     let with_else = !results.is_empty();
-    let results_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
     let o = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, before);
     let regions = rw.ssa().op(o).regions().to_vec();
     let t = rw.add_block(regions[0]);
@@ -107,11 +108,12 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
     type Root = vector::MaskedLoadOp;
 
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.attrs.iter().any(|a| a.name.as_str() == NEEDS_MASK) {
+        let ctx = rw.ctx();
+        if r.attrs.iter().any(|a| a.0.as_str() == NEEDS_MASK) {
             return false;
         }
         let base_ty = rw.ty_of(r.base);
-        if !in_buffer(base_ty) {
+        if !in_buffer(ctx, base_ty) {
             return false;
         }
         if full_mask(rw, r.mask).is_some() {
@@ -119,12 +121,12 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
             rw.replace(op, &[v]);
             return true;
         }
-        let (Some((meta, rank)), Some((static_strides, _)), Some(shape)) = (StridedMetadata::op(rw.ssa(), r.base, base_ty), strides_and_offset(base_ty), base_ty.dims()) else { return false };
-        let n = rw.ssa().cfg().interners().legacy_type(r.result).element_count().unwrap_or(1) as i64;
-        let bits = i64::from(rw.ssa().cfg().interners().legacy_type(r.result).element_type().bit_width().unwrap_or(32));
+        let (Some((meta, rank)), Some((static_strides, _)), Some(shape)) = (StridedMetadata::op(rw.ssa(), r.base, base_ty), strides_and_offset(ctx, base_ty), Shaped::dims_of(base_ty, ctx)) else { return false };
+        let n = ctx.element_count(r.result).unwrap_or(1) as i64;
+        let bits = i64::from(ctx.bit_width(ctx.elem(r.result)).unwrap_or(32));
         let m = rw.create(&meta, op);
         let res = rw.ssa().op(m).results().to_vec();
-        let pick = |s: i64, v: ValueId| if s == Dim::DYNAMIC { Ofr::V(v) } else { Ofr::C(s) };
+        let pick = |s: i64, v: ValueId| if s == Shaped::DYNAMIC { Ofr::V(v) } else { Ofr::C(s) };
         let sizes: Vec<Ofr> = (0..rank).map(|i| pick(shape[i], res[2 + i])).collect();
         let strides: Vec<Ofr> = (0..rank).map(|i| pick(static_strides[i], res[2 + rank + i])).collect();
         // MLIR `getLinearizedMemRefOffsetAndSize`（源、目标位宽相同，缩放因子 1）
@@ -137,14 +139,14 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
             offs.push(strides[i]);
         }
         let mut b = ComposedApply::new(rw, op);
-        let linear = b.apply(&AffineMap { dims: 0, syms, results: vec![add_mul.floor_div(AffineExpr::Const(1))] }, &offs);
+        let linear = b.apply(ctx, &AffineMap { dims: 0, syms, results: vec![add_mul.floor_div(AffineExpr::Const(1))] }, &offs);
         let products = (0..rank).map(|i| AffineExpr::Sym(2 * i as u32).mul(AffineExpr::Sym(2 * i as u32 + 1)).floor_div(AffineExpr::Const(1))).collect();
         let vals: Vec<Ofr> = (0..rank).flat_map(|i| [strides[i], sizes[i]]).collect();
-        let size = b.max(&AffineMap { dims: 0, syms, results: products }, &vals);
+        let size = b.max(ctx, &AffineMap { dims: 0, syms, results: products }, &vals);
         // delta = 总大小 - 线性下标；越界（delta < 向量长度）且不按 32 位字对齐时才要掩码
-        let vsize = b.value(Ofr::C(n));
-        let linear = b.value(linear);
-        let total = b.value(size);
+        let vsize = b.value(ctx, Ofr::C(n));
+        let linear = b.value(ctx, linear);
+        let total = b.value(ctx, size);
         let rw = b.rw();
         let at = At::Before(op);
         let delta = rw.create_at(&arith::SubI { lhs: total, rhs: linear, result: Ty::INDEX, ..Default::default() }, at);
@@ -152,18 +154,18 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         let oob = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: delta, rhs: vsize, result: Ty::I1, ..Default::default() }, at);
         let oob = value(rw, oob);
         let mut b = ComposedApply::new(rw, op);
-        let per_word = b.value(Ofr::C((32 + bits - 1) / bits));
+        let per_word = b.value(ctx, Ofr::C((32 + bits - 1) / bits));
         let rw = b.rw();
         let rem = rw.create_at(&arith::RemUI { lhs: delta, rhs: per_word, result: Ty::INDEX, ..Default::default() }, at);
         let rem = value(rw, rem);
-        let zero = ComposedApply::new(rw, op).value(Ofr::C(0));
+        let zero = ComposedApply::new(rw, op).value(ctx, Ofr::C(0));
         let unaligned = rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ne, lhs: rem, rhs: zero, result: Ty::I1, ..Default::default() }, at);
         let unaligned = value(rw, unaligned);
         let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, at);
         let cond = value(rw, cond);
-        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().cfg().interners().legacy_type(r.result).clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
         let mut attrs = r.attrs.clone();
-        attrs.push(NamedAttr { name: Str::from(String::from(NEEDS_MASK)), value: None });
+        attrs.push((ctx.sym(&NEEDS_MASK), Attr::UNIT));
         let keep = rw.create_at(&vector::MaskedLoadOp { attrs, ..r.clone() }, At::End(t));
         let keep = value(rw, keep);
         yield_(rw, vec![keep], t);
@@ -183,11 +185,12 @@ impl<'a> Rule<'a> for FullMaskedLoad {
     type Root = vector::MaskedLoadOp;
 
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if in_buffer(rw.ssa().value(r.base).ty()) {
+        let ctx = rw.ctx();
+        if in_buffer(ctx, rw.ssa().value(r.base).ty()) {
             return false;
         }
         let Some(cond) = full_mask(rw, r.mask) else { return false };
-        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().cfg().interners().legacy_type(r.result).clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
         let l = load(rw, r, false, At::End(t));
         yield_(rw, vec![l], t);
         yield_(rw, vec![r.pass_thru], e.expect("有结果时建了 else 块"));

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{FloatKind, OpId, Ty, TypeData};
 use mlirformat::dialects::{emitc, math};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -36,15 +36,16 @@ impl Pass for MathToEmitC {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
             let Some(name) = callee(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();
-            let f32_or_f64 = |t: Ty| matches!(t, TypeData::Float(FloatKind::F32 | FloatKind::F64));
+            let f32_or_f64 = |t: Ty| matches!(ctx.ty_data(t), TypeData::Float(FloatKind::F32 | FloatKind::F64));
             let operands = ssa.op(o).operands().to_vec();
-            let results: Vec<Ty> = ssa.op(o).results().iter().map(|&r| ssa.value(r).ty().owned()).collect();
-            if !operands.iter().all(|&v| f32_or_f64(ssa.value(v).ty())) || !results.iter().all(|t| f32_or_f64(t)) {
+            let results: Vec<Ty> = ssa.op(o).results().iter().map(|&r| ssa.value(r).ty()).collect();
+            if !operands.iter().all(|&v| f32_or_f64(ssa.value(v).ty())) || !results.iter().all(|t| f32_or_f64(*t)) {
                 // 同上游：除 `roundeven` / `sqrt` 外都标成了非法，转不了就报错
                 if name != "roundeven" && name != "sqrt" {
                     let op_name = String::from(ssa.op(o).name());
@@ -57,7 +58,7 @@ impl Pass for MathToEmitC {
                 LanguageTarget::C99 if matches!(ssa.value(operands[0]).ty(), Ty::F32) => alloc::format!("{name}f"),
                 LanguageTarget::C99 => String::from(name),
             };
-            let result_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+            let result_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
             rw.replace_with(o, &emitc::CallOpaqueOp { callee, arg_operands: operands, result: result_ty, ..Default::default() });
         }
         Ok(())

@@ -11,8 +11,10 @@
 //! 转换后的值是 `builtin.unrealized_conversion_cast (低, 高) -> iN`；块参数、实参、返回值都按两个寄存器排
 //! （[`Class::parts`]）。
 
+use mlirformat::Reg;
+use mlirformat::{Shaped, ApInt};
 use crate::passes::RvXlen;
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrData};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
@@ -35,37 +37,37 @@ pub(crate) enum Class {
 
 impl Class {
     /// llvm 类型放在哪类寄存器；放不下（向量、聚合、`i128` …）为 `None`
-    pub(super) fn of(t: Ty) -> Option<Self> {
-        Self::of_xlen::<mlirformat::dialects::riscv::Rv64>(t)
+    pub(super) fn of(ctx: &Context, t: Ty) -> Option<Self> {
+        Self::of_xlen::<mlirformat::dialects::riscv::Rv64>(ctx, t)
     }
 
     /// 同 [`Class::of`]，寄存器宽 `X::BITS`（32 / 64）：`index`、指针占满，比 `xlen` 宽的整数放不下
-    pub(in crate::passes::conversions) fn of_xlen<X: Xlen>(t: Ty) -> Option<Self> {
+    pub(in crate::passes::conversions) fn of_xlen<X: Xlen>(ctx: &Context, t: Ty) -> Option<Self> {
         let xlen = X::BITS;
-        match t {
-            TypeData::Integer { width, .. } if *width <= xlen => Some(Self::X(*width)),
-            Ty::INDEX => Some(Self::X(xlen)),
+        match ctx.ty_data(t) {
+            TypeData::Integer { width, .. } if width <= &xlen => Some(Self::X(*width)),
+            &TypeData::Index => Some(Self::X(xlen)),
             TypeData::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::H),
-            Ty::F32 => Some(Self::F32),
-            Ty::F64 => Some(Self::F64),
+            &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
+            &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
             TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
             // 已经在通用寄存器里的值（如帧里的地址，作调用的实参）
-            _ if Gpr::try_from(t).is_ok() => Some(Self::X(xlen)),
+            _ if Gpr::from_type(ctx, t).is_ok() => Some(Self::X(xlen)),
             // 步长都是静态的有秩 memref：元素 0 的地址（偏移已算进去），见 `arith_to_riscv/memref.rs`
-            TypeData::Shaped(s) if s.kind == ShapedKind::MemRef => {
-                let (strides, _) = crate::behaviors::strides_and_offset(t)?;
-                strides.iter().all(|&s| s != Dim::DYNAMIC).then_some(Self::X(xlen))
+            _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::MemRef => {
+                let (strides, _) = crate::behaviors::strides_and_offset(ctx, t)?;
+                strides.iter().all(|&s| s != Shaped::DYNAMIC).then_some(Self::X(xlen))
             }
             _ => None,
         }
     }
 
     /// 类型 `t` 的值占的各个寄存器：放得下的一个；两倍 XLEN 宽的整数两个（低半、高半，见 [`wide`]）
-    pub(in crate::passes::conversions) fn parts<X: Xlen>(t: Ty) -> Option<alloc::vec::Vec<Self>> {
+    pub(in crate::passes::conversions) fn parts<X: Xlen>(ctx: &Context, t: Ty) -> Option<alloc::vec::Vec<Self>> {
         let xlen = X::BITS;
-        match Self::of_xlen::<X>(t) {
+        match Self::of_xlen::<X>(ctx, t) {
             Some(c) => Some(alloc::vec![c]),
-            None => wide::<X>(t).map(|_| alloc::vec![Self::X(xlen), Self::X(xlen)]),
+            None => wide::<X>(ctx, t).map(|_| alloc::vec![Self::X(xlen), Self::X(xlen)]),
         }
     }
 
@@ -102,9 +104,9 @@ pub(in crate::passes::conversions) fn symbol_name(s: &str) -> alloc::string::Str
 }
 
 /// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
-pub(in crate::passes::conversions) fn wide<X: Xlen>(t: Ty) -> Option<u32> {
-    match t {
-        TypeData::Integer { width, .. } if *width == 2 * X::BITS => Some(*width),
+pub(in crate::passes::conversions) fn wide<X: Xlen>(ctx: &Context, t: Ty) -> Option<u32> {
+    match ctx.ty_data(t) {
+        TypeData::Integer { width, .. } if width == 2 * X::BITS => Some(*width),
         _ => None,
     }
 }
@@ -132,7 +134,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 插在 `at` 之前（XLEN 是类型参数 `X`）
     pub(in crate::passes::conversions) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
         let ssa = rw.ssa();
-        let entry = ssa.op(at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).map(|f| ssa.region(ssa.op(f).region(0)).blocks()[0]);
+        let entry = ssa.op(at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).map(|f| ssa.region(ssa.op(f).regions()[0]).blocks()[0]);
         Self { rw, at, entry, _x: core::marker::PhantomData }
     }
 
@@ -152,8 +154,8 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 类型 `t` 放在哪类寄存器（按本处的寄存器宽）
-    pub(in crate::passes::conversions) fn class(&self, t: Ty) -> Option<Class> {
-        Class::of_xlen::<X>(t)
+    pub(in crate::passes::conversions) fn class(&self, ctx: &Context, t: Ty) -> Option<Class> {
+        Class::of_xlen::<X>(ctx, t)
     }
 
     /// 插一条指令，返回它
@@ -164,12 +166,12 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 插一条单结果的指令，返回结果
     pub(in crate::passes::conversions) fn v<T: Op>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().op(n).result(0)
+        self.rw.ssa().op(n).results()[0]
     }
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
-    pub(in crate::passes::conversions) fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        let c = self.class(self.rw.ssa().value(v).ty())?;
+    pub(in crate::passes::conversions) fn get(&mut self, ctx: &Context, v: ValueId) -> Option<ValueId> {
+        let c = self.class(ctx, self.rw.ssa().value(v).ty())?;
         let virt = c.virt();
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器 x0）：直接用，免得留下转不掉的 x0 → llvm → 虚拟寄存器
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
@@ -179,27 +181,27 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         {
             return Some(input);
         }
-        Some(Cast::to(self.rw, v, &virt, self.at))
+        Some(Cast::to(self.rw, v, virt, self.at))
     }
 
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
-    pub(in crate::passes::conversions) fn parts(&mut self, v: ValueId) -> Option<alloc::vec::Vec<ValueId>> {
-        if self.class(self.rw.ssa().value(v).ty()).is_some() {
-            return Some(alloc::vec![self.get(v)?]);
+    pub(in crate::passes::conversions) fn parts(&mut self, ctx: &Context, v: ValueId) -> Option<alloc::vec::Vec<ValueId>> {
+        if self.class(ctx, self.rw.ssa().value(v).ty()).is_some() {
+            return Some(alloc::vec![self.get(ctx, v)?]);
         }
-        let (lo, hi) = self.pair(v)?;
+        let (lo, hi) = self.pair(ctx, v)?;
         Some(alloc::vec![lo, hi])
     }
 
     /// 两倍 XLEN 宽的整数 `v`（见 [`wide`]）的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；
     /// 否则插一个一转二的转换（定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
-    pub(in crate::passes::conversions) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        wide::<X>(self.rw.ssa().value(v).ty())?;
-        if let Some(k) = self.const_wide(v) {
+    pub(in crate::passes::conversions) fn pair(&mut self, ctx: &Context, v: ValueId) -> Option<(ValueId, ValueId)> {
+        wide::<X>(ctx, self.rw.ssa().value(v).ty())?;
+        if let Some(k) = self.const_wide(ctx, v) {
             let x = X::BITS;
             let (lo, hi) = (normalize128(k, x), normalize128(k >> x, x));
-            let lo = if lo == 0 { self.zero() } else { self.li(lo) };
-            let hi = if hi == 0 { self.zero() } else { self.li(hi) };
+            let lo = if lo == 0 { self.zero(ctx) } else { self.li(ctx, lo) };
+            let hi = if hi == 0 { self.zero(ctx) } else { self.li(ctx, hi) };
             return Some((lo, hi));
         }
         let g: Ty = Gpr::default().into();
@@ -209,7 +211,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// 值 `v` 若是两倍 XLEN 宽的整数常量（`llvm.mlir.constant` / `arith.constant`），它的值
-    pub(in crate::passes::conversions) fn const_wide(&self, v: ValueId) -> Option<i128> {
+    pub(in crate::passes::conversions) fn const_wide(&self, ctx: &Context, v: ValueId) -> Option<i128> {
         let ssa = self.rw.ssa();
         let value = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
             c.value
@@ -218,11 +220,11 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         } else {
             return None;
         };
-        let w = wide::<X>(ssa.value(v).ty())?;
-        if !matches!(value, AttrData::Int { .. }) {
+        let w = wide::<X>(ctx, ssa.value(v).ty())?;
+        if !matches!(ctx.attr_data(value), AttrData::Int { .. }) {
             return None;
         }
-        let k = value.int_at(&Type::int(128))?.signed();
+        let k = ApInt::of_attr(ctx, value, ctx.int(128))?.signed();
         Some(if w >= 128 { k } else { (k << (128 - w)) >> (128 - w) })
     }
 
@@ -232,7 +234,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         let virt: Ty = Gpr::default().into();
         let mut parts = [lo, hi];
         for p in &mut parts {
-            if *self.rw.ssa().value(*p).ty() != virt {
+            if self.rw.ssa().value(*p).ty() != virt {
                 *p = self.mv_to(*p, Gpr::default());
             }
         }
@@ -241,7 +243,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 值 `v` 若是整数常量（`llvm.mlir.constant`、`arith.constant`、`index.constant`、`index.bool.constant`），
     /// 按其位宽规范化后的值
-    pub(in crate::passes::conversions) fn const_int(&self, v: ValueId) -> Option<i64> {
+    pub(in crate::passes::conversions) fn const_int(&self, ctx: &Context, v: ValueId) -> Option<i64> {
         let ssa = self.rw.ssa();
         let (value, ty) = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
             (c.value, c.res)
@@ -254,27 +256,27 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         } else {
             return None;
         };
-        let w = self.class(ssa.cfg().interners().legacy_type(ty))?.width()?;
+        let w = self.class(ctx, ty)?.width()?;
         // 先按 64 位读（负数、超出 i64 的无符号写法都按 2^64 回绕），再按位宽规范化
-        let raw = value.int_at(Ty::I64)?.signed() as i64;
+        let raw = ApInt::of_attr(ctx, value, Ty::I64)?.signed() as i64;
         Some(normalize(raw, w))
     }
 
     /// 所在函数入口块里物理寄存器 `r` 的 live-in（没有就添一个入口块参数）：x0、ra
-    pub(in crate::passes::conversions) fn live_in(&mut self, r: Gpr) -> ValueId {
+    pub(in crate::passes::conversions) fn live_in(&mut self, ctx: &Context, r: Gpr) -> ValueId {
         let entry = self.entry();
         let ty: Ty = r.into();
         // 按寄存器比（读入的类型与构造的类型表示不同）
-        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
+        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&ty);
+        let h_ty = ty;
         self.rw.add_arg(entry, h_ty)
     }
 
     /// x0
-    pub(in crate::passes::conversions) fn zero(&mut self) -> ValueId {
-        self.live_in(Gpr::ZERO)
+    pub(in crate::passes::conversions) fn zero(&mut self, ctx: &Context) -> ValueId {
+        self.live_in(ctx, Gpr::ZERO)
     }
 
     /// 所在函数的入口块（函数头还没换时是 `llvm.func`）
@@ -366,14 +368,14 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     }
 
     /// `x != 0`（`snez`）
-    pub(in crate::passes::conversions) fn snez(&mut self, a: ValueId) -> ValueId {
-        let z = self.zero();
+    pub(in crate::passes::conversions) fn snez(&mut self, ctx: &Context, a: ValueId) -> ValueId {
+        let z = self.zero(ctx);
         self.sltu(z, a)
     }
 
     /// `-x`
-    pub(in crate::passes::conversions) fn neg(&mut self, a: ValueId) -> ValueId {
-        let z = self.zero();
+    pub(in crate::passes::conversions) fn neg(&mut self, ctx: &Context, a: ValueId) -> ValueId {
+        let z = self.zero(ctx);
         self.sub(z, a)
     }
 
@@ -389,10 +391,10 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 常量放进寄存器（同 LLVM `RISCVMatInt` 的基本序列：`addi` / `lui`+`addiw` / 递归 + `slli` + `addi`）
     /// RV32 时 `v` 取低 32 位（`lui` + `addi`，见 [`RvXlen::li_value`]、[`RvXlen::add_imm_word`]）
-    pub(in crate::passes::conversions) fn li(&mut self, v: i64) -> ValueId {
+    pub(in crate::passes::conversions) fn li(&mut self, ctx: &Context, v: i64) -> ValueId {
         let v = X::li_value(v);
         if fits12(v) {
-            let z = self.zero();
+            let z = self.zero(ctx);
             return self.addi(z, v);
         }
         let lo = normalize(v, 12);
@@ -405,7 +407,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         let tz = hi52.trailing_zeros();
         let shift = 12 + tz;
         let hi = normalize((hi52 >> tz) as i64, 64 - shift);
-        let r = self.li(hi);
+        let r = self.li(ctx, hi);
         let r = self.slli(r, shift as u8);
         if lo == 0 { r } else { self.addi(r, lo) }
     }

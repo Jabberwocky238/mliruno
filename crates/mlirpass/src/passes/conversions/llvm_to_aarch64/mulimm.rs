@@ -20,6 +20,7 @@ impl<'a> Rule<'a> for MulByConst {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         // 只被同块一个 `add` / `sub` 用：留给乘加合成（公共规则）
         if fused_mul(rw, op, true).is_some() || wide_result::<A64>(rw, op) {
             return false;
@@ -28,7 +29,7 @@ impl<'a> Rule<'a> for MulByConst {
         // 高位不定义的约定：32 位及更窄的在 32 位里算；更宽、不满 64 位的算完补符号扩展
         let w32 = AnyExt::anyext(w);
         let mut e = Emit::new(rw, op);
-        let Some(m) = e.const_int(r.rhs).and_then(|c| MulImm::of(c, if w32 { 32 } else { 64 })) else { return false };
+        let Some(m) = e.const_int(ctx, r.rhs).and_then(|c| MulImm::of(c, if w32 { 32 } else { 64 })) else { return false };
         let Some(a) = e.get(r.lhs) else { return false };
         let v = if w32 { e.w32().mul_imm(a, m) } else { e.mul_imm(a, m) };
         let v = if !w32 && w < 64 { e.sext(v, w) } else { v };

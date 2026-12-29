@@ -7,7 +7,7 @@
 //! - `llvm.aarch64.neon.{sqdmulh,umaxp,tbl1}.<向量类型>(a, b)`：一条 `sqdmulh` / `umaxp` / `tbl`（排列取结果类型；64 位向量
 //!   放在寄存器低半，用 `.4h` / `.2s` / `.8b` 排列）。
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, ValueId, AttrData, StaticSingleAssignment};
 use mlirformat::dialects::aarch64::{self, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
 
@@ -18,7 +18,8 @@ use crate::{Rewriter, Rule, RuleTable};
 
 /// 浮点类的大小；不是 f32 / f64 时为 `None`
 fn fp(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<FloatReg> {
-    Class::of(rw.ssa().value(v).ty()).and_then(Class::fp).map(|size| FloatReg { size, num: None })
+    let ctx = rw.ctx();
+    Class::of(ctx, rw.ssa().value(v).ty()).and_then(Class::fp).map(|size| FloatReg { size, num: None })
 }
 
 struct FAbs;
@@ -68,7 +69,8 @@ impl<'a> Rule<'a> for FAbsBits {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(size) = Class::of(rw.ssa().cfg().interners().legacy_type(r.res)).and_then(Class::fp) else { return false };
+        let ctx = rw.ctx();
+        let Some(size) = Class::of(ctx, r.res).and_then(Class::fp) else { return false };
         let bits: u32 = match size {
             FpSize::S => 32,
             FpSize::D => 64,
@@ -100,7 +102,7 @@ impl<'a> Rule<'a> for FAbsBits {
         };
         // 源是同宽浮点数的 bitcast
         let Some(b) = ssa.value(src).defining::<llvm::BitcastOp>() else { return false };
-        if Class::of(ssa.value(b.arg).ty()).and_then(Class::fp) != Some(size) {
+        if Class::of(ctx, ssa.value(b.arg).ty()).and_then(Class::fp) != Some(size) {
             return false;
         }
         let x0 = b.arg;
@@ -149,7 +151,8 @@ impl<'a> Rule<'a> for Pmull64 {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !matches!(&r.intrin, AttrData::Str { lit, .. } if &**lit == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
+        let ctx = rw.ctx();
+        if !matches!(ctx.attr_data(r.intrin), AttrData::Str { text: lit, .. } if &*lit == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
             return false;
         }
         let d = Fpr { size: FpSize::D, num: None };
@@ -159,7 +162,7 @@ impl<'a> Rule<'a> for Pmull64 {
         let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true, ..Default::default() });
         let p = e.v(&aarch64::Pmull { rn: a, rm: b, rd: aarch64::V1q::default(), ..Default::default() });
         // LLVM 的签名是 `<16 x i8>`（向量放一个 q 寄存器）；`i128` 的放一对 x
-        if !r.results.first().is_some_and(|&t| super::emit::is_wide(e.rw.ssa().cfg().interners().legacy_type(t))) {
+        if !r.results.first().is_some_and(|&t| super::emit::is_wide(ctx, t)) {
             Cast::replace(e.rw, op, &[p]);
             return true;
         }
@@ -178,9 +181,10 @@ impl<'a> Rule<'a> for Unary {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let AttrData::Str { lit, .. } = &r.intrin else { return false };
+        let ctx = rw.ctx();
+        let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let &[a] = r.args.as_slice() else { return false };
-        let name = alloc::string::String::from(&**lit);
+        let name = alloc::string::String::from(ctx.sym_str(*lit));
         let mut e = Emit::new(rw, op);
         let rd = aarch64::Gpr { wide: false, num: None };
         let v = match name.as_str() {
@@ -208,7 +212,8 @@ impl<'a> Rule<'a> for Crc32 {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let AttrData::Str { lit, .. } = &r.intrin else { return false };
+        let ctx = rw.ctx();
+        let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let Some(insn) = lit.strip_prefix("llvm.aarch64.") else { return false };
         if r.args.len() != 2 {
             return false;
@@ -242,13 +247,14 @@ impl<'a> Rule<'a> for NeonBinary {
     type Root = llvm::CallIntrinsicOp;
 
     fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let AttrData::Str { lit, .. } = &r.intrin else { return false };
+        let ctx = rw.ctx();
+        let AttrData::Str { text: lit, .. } = ctx.attr_data(r.intrin) else { return false };
         let Some(rest) = lit.strip_prefix("llvm.aarch64.neon.") else { return false };
         let Some((name, _)) = rest.split_once('.') else { return false };
         let name = alloc::string::String::from(name);
         let (&[a, b], &[res]) = (r.args.as_slice(), r.results.as_slice()) else { return false };
-        let res = rw.ssa().cfg().interners().legacy_type(res);
-        let Some(Class::V { lane, float: false, bits }) = Class::of(&res) else { return false };
+        let res = res;
+        let Some(Class::V { lane, float: false, bits }) = Class::of(ctx, res) else { return false };
         let q = match bits {
             128 => true,
             64 => false,

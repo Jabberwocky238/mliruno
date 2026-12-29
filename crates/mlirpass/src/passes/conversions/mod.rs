@@ -42,6 +42,7 @@ mod llvm_const;
 mod llvm_lower;
 pub(crate) use self::llvm_lower::{case_values, case_values_wide, normalize};
 mod instruction_select;
+use crate::consts::{CtxBuild, Signature};
 pub use instruction_select::SelectAs;
 #[cfg(feature = "dialect-aarch64")]
 mod llvm_to_aarch64;
@@ -81,8 +82,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use functable::{Executor, MultiThreadExecutor};
-use mlircontext::{Attr, AttrData, BlockId, TypeData, FloatKind, Op, OpId, ShapedKind, Sym, Traits, Ty, ValueId};
-use mlirformat::Shaped;
+use mlircontext::{Lend, Attr, AttrData, BlockId, TypeData, FloatKind, Op, OpId, ShapedKind, Sym, Traits, Ty, ValueId, Context, ControlFlowGraph};
+use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlircontext::{At, Def, StaticSingleAssignment};
 use mlirformat::Dialects;
@@ -208,22 +209,28 @@ impl LlvmTypes {
     }
 
     /// 方言地址空间属性的编号
-    fn dialect_space(&self, ext: &Extended<'_>) -> Option<u32> {
-        let body = ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>' || c == ' ');
-        match (self.spaces, ext.name.as_ref(), body) {
-            (GpuSpaces::Rocdl, "gpu.address_space", "global") => Some(1),
-            (GpuSpaces::Rocdl, "gpu.address_space", "workgroup") => Some(3),
-            (GpuSpaces::Rocdl, "gpu.address_space", "constant") => Some(4),
-            (GpuSpaces::Rocdl, "gpu.address_space", "private") => Some(5),
-            (GpuSpaces::Rocdl, "amdgpu.address_space", "fat_raw_buffer") => Some(7),
-            (GpuSpaces::Nvvm, "gpu.address_space", "global") => Some(1),
-            (GpuSpaces::Nvvm, "gpu.address_space", "workgroup") => Some(3),
-            (GpuSpaces::Nvvm, "gpu.address_space", "constant") => Some(4),
-            (GpuSpaces::Nvvm, "gpu.address_space", "private") => Some(0),
-            (GpuSpaces::Rocdl, "amdgpu.address_space", "buffer_rsrc") => Some(8),
-            (GpuSpaces::Rocdl, "amdgpu.address_space", "fat_structured_buffer") => Some(9),
-            _ => None,
+    fn dialect_space(&self, ctx: &Context, space: Attr) -> Option<u32> {
+        use mlirformat::dialects::{amdgpu, gpu};
+        if self.spaces == GpuSpaces::Rocdl
+            && let Some(s) = amdgpu::AddressSpace::of(space, ctx)
+        {
+            return Some(match s {
+                amdgpu::AddressSpace::fat_raw_buffer => 7,
+                amdgpu::AddressSpace::buffer_rsrc => 8,
+                amdgpu::AddressSpace::fat_structured_buffer => 9,
+            });
         }
+        let private = match self.spaces {
+            GpuSpaces::Rocdl => 5,
+            GpuSpaces::Nvvm => 0,
+            GpuSpaces::None => return None,
+        };
+        Some(match gpu::AddressSpace::of(space, ctx)? {
+            gpu::AddressSpace::global => 1,
+            gpu::AddressSpace::workgroup => 3,
+            gpu::AddressSpace::private => private,
+            gpu::AddressSpace::constant => 4,
+        })
     }
 
     /// 直接指定指针位宽。不指定时同 MLIR：`convert-func-to-llvm` 取模块上 `llvm.data_layout`（LLVM 数据布局字符串，
@@ -235,10 +242,11 @@ impl LlvmTypes {
 
     /// 指针位宽没指定时，取 `module` 上 `llvm.data_layout` 给的（同 MLIR `ConvertFuncToLLVMPass`）
     pub(super) fn llvm_data_layout(mut self, ssa: &StaticSingleAssignment<'_>, module: OpId) -> Self {
+        let ctx = ssa.ctx();
         if self.pointer == 0 {
-            let dl = ssa.op(module).data().attr(ssa.cfg().interners(), "llvm.data_layout");
-            if let Some(AttrData::Str { lit, .. }) = dl {
-                self.pointer = dl_pointer_bits(lit).unwrap_or(0);
+            let dl = ssa.op(module).data().attr(ssa.ctx(), "llvm.data_layout");
+            if let Some(AttrData::Str { text: lit, .. }) = dl.map(|x| ctx.attr_data(x)) {
+                self.pointer = dl_pointer_bits(ctx.sym_str(*lit)).unwrap_or(0);
             }
         }
         self
@@ -267,14 +275,15 @@ impl LlvmTypes {
     /// `index` 位宽没指定时，取 `op` 及其祖先上最近的 `dlti.dl_spec` 里的 `index` 项（同 MLIR
     /// `DataLayoutAnalysis::getAtOrAbove`）
     pub(crate) fn data_layout(mut self, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Self {
+        let ctx = ssa.ctx();
         if self.index != 0 {
             return self;
         }
         let mut cur = Some(op);
         while let Some(o) = cur {
-            let spec = ssa.op(o).data().attr(ssa.cfg().interners(), "dlti.dl_spec");
+            let spec = ssa.op(o).data().attr(ssa.ctx(), "dlti.dl_spec");
             if let Some(spec) = spec {
-                if let Some(bits) = dl_index_bits(&alloc::format!("{spec}")) {
+                if let Some(bits) = dl_index_bits(&alloc::format!("{spec}", spec = Printer::attr_text(ctx, spec))) {
                     self.index = bits;
                 }
                 return self;
@@ -285,64 +294,64 @@ impl LlvmTypes {
     }
 
     /// `index` 转成的整数类型
-    pub fn index(&self) -> Ty {
-        Type::int(self.bits())
+    pub fn index(&self, ctx: &Context) -> Ty {
+        ctx.int(self.bits())
     }
 
     /// `!llvm.ptr`
-    pub fn ptr(&self) -> Ty {
-        mlirformat::Cursor::fixed_type("!llvm.ptr")
+    pub fn ptr(&self, ctx: &Context) -> Ty {
+        mlirformat::Cursor::fixed_type(ctx, "!llvm.ptr")
     }
 
     /// 地址空间 `space` 的指针：`!llvm.ptr<N>`（0 写成 `!llvm.ptr`）
-    pub fn ptr_in(&self, space: u32) -> Ty {
-        if space == 0 { self.ptr() } else { mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.ptr<{space}>")) }
+    pub fn ptr_in(&self, ctx: &Context, space: u32) -> Ty {
+        if space == 0 { self.ptr(ctx) } else { mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.ptr<{space}>")) }
     }
 
     /// memref（有秩或无秩）的地址空间，同 MLIR `getMemRefAddressSpace`：没写为 0，整数为它的值；
     /// 别的属性或不是 memref 为 `None`（转不了）
-    pub fn memref_space(&self, ty: Ty) -> Option<u32> {
-        let s = Shaped::memref(ty).ok()?.shaped();
+    pub fn memref_space(&self, ctx: &Context, ty: Ty) -> Option<u32> {
+        let s = Shaped::of(Shaped::memref(ty, ctx)?, ctx);
         match s.memory_space() {
             None => Some(0),
             Some(a @ AttrData::Int { ty: None | Some(Ty::INDEX | TypeData::Integer { signedness: mlircontext::Signedness::Signless, .. }), .. }) => a.as_i64().and_then(|v| u32::try_from(v).ok()),
-            Some(AttrData::Extended { ext, .. }) => self.dialect_space(ext),
+            Some(AttrData::Extended { ext, .. }) => self.dialect_space(ctx, ext),
             Some(_) => None,
         }
     }
 
     /// 无秩 memref（`memref<*xT>`）
-    pub fn is_unranked_memref(&self, ty: Ty) -> bool {
-        Shaped::memref(ty).is_ok_and(|m| !m.has_rank())
+    pub fn is_unranked_memref(&self, ctx: &Context, ty: Ty) -> bool {
+        Shaped::memref(ty, ctx).is_some_and(|m| !m.rank().is_some())
     }
 
     /// 无秩 memref 的描述符 `!llvm.struct<(iN, ptr)>`：秩与指向有秩描述符的指针（同 MLIR，不随地址空间变）
-    pub fn unranked_descriptor(&self) -> Ty {
-        mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<(i{}, ptr)>", self.bits()))
+    pub fn unranked_descriptor(&self, ctx: &Context) -> Ty {
+        mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.struct<(i{}, ptr)>", self.bits()))
     }
 
     /// memref 类型（有秩或无秩）转成的描述符；地址空间转不了为 `None`
-    pub fn memref_descriptor(&self, ty: Ty) -> Option<Ty> {
-        let space = self.memref_space(ty)?;
-        if self.is_unranked_memref(ty) {
+    pub fn memref_descriptor(&self, ctx: &Context, ty: Ty) -> Option<Ty> {
+        let space = self.memref_space(ctx, ty)?;
+        if self.is_unranked_memref(ctx, ty) {
             return Some(self.unranked_descriptor());
         }
-        Some(self.descriptor_in(self.memref_rank(ty)?, space))
+        Some(self.descriptor_in(ctx, self.memref_rank(ctx, ty)?, space))
     }
 
     /// 有秩 memref 的秩；不是有秩 memref 为 `None`
-    pub fn memref_rank(&self, ty: Ty) -> Option<usize> {
-        Shaped::memref(ty).ok()?.rank()
+    pub fn memref_rank(&self, ctx: &Context, ty: Ty) -> Option<usize> {
+        Shaped::memref(ty, ctx)?.rank()
     }
 
     /// 秩为 `rank` 的 memref 描述符：`!llvm.struct<(ptr, ptr, iN, array<R x iN>, array<R x iN>)>`
     /// （分配的指针、对齐的指针、偏移、各维大小、各维步长；秩 0 没有后两项）
-    pub fn descriptor(&self, rank: usize) -> Ty {
-        self.descriptor_in(rank, 0)
+    pub fn descriptor(&self, ctx: &Context, rank: usize) -> Ty {
+        self.descriptor_in(ctx, rank, 0)
     }
 
     /// 同 [`LlvmTypes::descriptor`]，两个指针在地址空间 `space`（`ptr<N>`）
-    pub fn descriptor_in(&self, rank: usize, space: u32) -> Ty {
+    pub fn descriptor_in(&self, ctx: &Context, rank: usize, space: u32) -> Ty {
         let i = self.bits();
         let p = if space == 0 { String::from("ptr") } else { alloc::format!("ptr<{space}>") };
         let text = if rank == 0 {
@@ -350,7 +359,7 @@ impl LlvmTypes {
         } else {
             alloc::format!("!llvm.struct<({p}, {p}, i{i}, array<{rank} x i{i}>, array<{rank} x i{i}>)>")
         };
-        mlirformat::Cursor::fixed_type(&text)
+        mlirformat::Cursor::fixed_type(ctx, &text)
     }
 
     /// 描述符展开后第 `k` 项在结构体里的位置：0..=2 是两个指针与偏移，之后依次是各维大小、各维步长
@@ -363,92 +372,92 @@ impl LlvmTypes {
     }
 
     /// 描述符展开成标量时各项的类型（函数签名里 memref 参数这样传）
-    pub fn descriptor_fields(&self, rank: usize) -> Vec<Ty> {
-        self.descriptor_fields_in(rank, 0)
+    pub fn descriptor_fields(&self, ctx: &Context, rank: usize) -> Vec<Ty> {
+        self.descriptor_fields_in(ctx, rank, 0)
     }
 
     /// 同 [`LlvmTypes::descriptor_fields`]，指针在地址空间 `space`
-    pub fn descriptor_fields_in(&self, rank: usize, space: u32) -> Vec<Ty> {
-        let mut v = alloc::vec![self.ptr_in(space), self.ptr_in(space), self.index()];
-        v.extend((0..2 * rank).map(|_| self.index()));
+    pub fn descriptor_fields_in(&self, ctx: &Context, rank: usize, space: u32) -> Vec<Ty> {
+        let mut v = alloc::vec![self.ptr_in(ctx, space), self.ptr_in(ctx, space), self.index(ctx)];
+        v.extend((0..2 * rank).map(|_| self.index(ctx)));
         v
     }
 
     /// `!llvm.func<ret (args..)>`：没有结果为 `void`，多个结果打包成结构体
-    pub fn func_type(&self, inputs: &[Ty], results: &[Ty]) -> Ty {
-        let args: Vec<String> = inputs.iter().map(alloc::string::ToString::to_string).collect();
-        let ret = self.packed(results).map_or_else(|| String::from("void"), |t| t.to_string());
-        mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.func<{ret} ({})>", args.join(", ")))
+    pub fn func_type(&self, ctx: &Context, inputs: &[Ty], results: &[Ty]) -> Ty {
+        let args: Vec<String> = inputs.iter().map(|&t| Printer::type_text(ctx, t)).collect();
+        let ret = self.packed(ctx, results).map_or_else(|| String::from("void"), |t| t.to_string());
+        mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.func<{ret} ({})>", args.join(", ")))
     }
 
     /// 多个值打包成的类型：没有为 `None`，一个就是它，多个为结构体
-    pub fn packed(&self, tys: &[Ty]) -> Option<Ty> {
+    pub fn packed(&self, ctx: &Context, tys: &[Ty]) -> Option<Ty> {
         match tys {
             [] => None,
             [t] => Some(t.clone()),
             _ => {
-                let fields: Vec<String> = tys.iter().map(alloc::string::ToString::to_string).collect();
-                Some(mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<({})>", fields.join(", "))))
+                let fields: Vec<String> = tys.iter().map(|&t| Printer::type_text(ctx, t)).collect();
+                Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.struct<({})>", fields.join(", "))))
             }
         }
     }
 
     /// 转换后的类型；不需要转的原样返回
-    pub fn convert(&self, ty: Ty) -> Ty {
-        if Shaped::memref(ty).is_ok() {
-            return self.memref_descriptor(ty).unwrap_or_else(|| ty.clone().into_static());
+    pub fn convert(&self, ctx: &Context, ty: Ty) -> Ty {
+        if Shaped::memref(ty, ctx).is_some() {
+            return self.memref_descriptor(ctx, ty).unwrap_or_else(|| ty.clone());
         }
-        match ty {
-            Ty::INDEX => self.index(),
-            TypeData::Integer { width, .. } => Type::int(*width),
+        match ctx.ty_data(ty) {
+            &TypeData::Index => self.index(ctx),
+            TypeData::Integer { width, .. } => ctx.int(*width),
             // f4 / f6 / f8 → 同宽整数（同 MLIR `convertFloatType`）
-            TypeData::Float(k) if !Self::float_native(*k) && Self::float_convertible(*k) => Type::int(Self::float_width(*k)),
-            TypeData::Shaped(s) if Shaped::vector(ty).is_ok() => self.vector(s),
+            TypeData::Float(k) if !Self::float_native(*k) && Self::float_convertible(*k) => ctx.int(Self::float_width(*k)),
+            _ if let Some(s) = Shaped::of(ty, ctx) && Shaped::vector(ty, ctx).is_some() => self.vector(ctx, s),
             // 函数类型的值是函数指针（同 MLIR `convertFunctionType`）
-            TypeData::Function(_) => self.ptr(),
+            _ if let Some(_s) = Signature::of(ctx, ty) => self.ptr(ctx),
             // complex<T> → `!llvm.struct<(T, T)>`（同 MLIR `convertComplexType`）
             // nvvm 下 `!gpu.mma_matrix` → wmma 片段（同 MLIR `convertMMAToLLVMType`）
-            TypeData::Extended(e) if self.spaces == GpuSpaces::Nvvm && e.name == "gpu.mma_matrix" => gpu_lower::mma_llvm_type(ty).unwrap_or_else(|| ty.clone().into_static()),
+            TypeData::Extended(e) if self.spaces == GpuSpaces::Nvvm && e.name == "gpu.mma_matrix" => gpu_lower::mma_llvm_type(ctx, ty).unwrap_or_else(|| ty.clone()),
             // 结构体按元素转，具名的改名为 `_Converted.<名>`（见 llvm_struct）
-            TypeData::Extended(e) if e.name == "llvm.struct" => self.convert_struct(ty).unwrap_or_else(|| ty.clone().into_static()),
+            TypeData::Extended(e) if e.name == "llvm.struct" => self.convert_struct(ctx, ty).unwrap_or_else(|| ty.clone()),
             TypeData::Complex(e) => {
-                let e = self.convert(e);
-                mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<({e}, {e})>"))
+                let e = self.convert(ctx, *e);
+                mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.struct<({e}, {e})>", e = Printer::type_text(ctx, e)))
             }
-            _ => ty.clone().into_static(),
+            _ => ty.clone(),
         }
     }
 
     /// 有没有转换规则（同 MLIR `LLVMTypeConverter` 给不给结果）：`tf32`、tensor、tuple、`none`、token、非 llvm 方言的
     /// 类型（含作 vector / memref / complex 的元素）没有
-    pub(super) fn convertible(&self, ty: Ty) -> bool {
-        match ty {
+    pub(super) fn convertible(&self, ctx: &Context, ty: Ty) -> bool {
+        match ctx.ty_data(ty) {
             TypeData::Float(k) => Self::float_convertible(*k),
-            _ if Shaped::tensor(ty).is_ok() => false,
-            TypeData::Shaped(s) => self.convertible(&s.elem),
-            TypeData::Complex(e) => self.convertible(e),
-            TypeData::Tuple(_) | Ty::NONE | TypeData::Token => false,
+            _ if Shaped::tensor(ty, ctx).is_some() => false,
+            _ if let Some(s) = Shaped::of(ty, ctx) => self.convertible(ctx, s.elem),
+            TypeData::Complex(e) => self.convertible(ctx, *e),
+            TypeData::Tuple(_) | &TypeData::NoneType | TypeData::Token => false,
             TypeData::Extended(e) => e.name.starts_with("llvm.") || (self.spaces == GpuSpaces::Nvvm && e.name == "gpu.mma_matrix"),
-            TypeData::Integer { .. } | Ty::INDEX | TypeData::Function(_) => true,
+            TypeData::Integer { .. } | &TypeData::Index | _ if let Some(_s) = Signature::of(ctx, ty) => true,
         }
     }
 
     /// 向量（同 MLIR `convertVectorType`）：0 维 → `vector<1xT>`；一维照转元素；n 维（固定长度的前几维）→
     /// 嵌套 `!llvm.array<d0 x array<.. x vector<dn x T>>>`
-    fn vector(&self, s: &mlirformat::Shaped<'_>) -> Ty {
-        let elem = self.convert(&s.elem);
+    fn vector(&self, ctx: &Context, s: &mlirformat::Shaped<'_>) -> Ty {
+        let elem = self.convert(ctx, s.elem);
         let dims = s.shape.as_deref().unwrap_or(&[]);
-        let one = |n: &mlircontext::Dim| TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![n.clone()]), elem: alloc::boxed::Box::new(elem.clone()), extras: s.extras.iter().cloned().map(IntoStatic::into_static).collect() }));
+        let one = |n: &mlircontext::Dim| ctx.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![n.clone()].into()), elem: elem, extras: s.extras.iter().cloned().collect().into() });
         match dims {
             [] => one(&mlircontext::Dim::Static(1)),
-            [_] => TypeData::Shaped(alloc::boxed::Box::new(s.clone().into_static())).with_element(elem),
+            [_] => Shaped::with_elem(TypeData::Shaped(alloc::boxed::Box::new(s.clone())), elem, ctx),
             [lead @ .., last] => {
                 let mut t = one(last).to_string();
                 for d in lead.iter().rev() {
-                    let mlircontext::Dim::Static(n) = d else { return TypeData::Shaped(alloc::boxed::Box::new(s.clone().into_static())) };
+                    let mlircontext::Dim::Static(n) = d else { return TypeData::Shaped(alloc::boxed::Box::new(s.clone())) };
                     t = alloc::format!("!llvm.array<{n} x {}>", t.strip_prefix("!llvm.").unwrap_or(&t));
                 }
-                mlirformat::Cursor::fixed_type(&t)
+                mlirformat::Cursor::fixed_type(ctx, &t)
             }
         }
     }
@@ -456,10 +465,11 @@ impl LlvmTypes {
     /// 浮点语义的 op 有操作数 / 结果是 LLVM 不支持的浮点（转成整数的 f4/f6/f8 或转不了的 tf32）：不转
     /// （同 MLIR `opHasUnsupportedFloatingPointTypes`）
     pub(super) fn unsupported_fp(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
-        let bad = |v: &ValueId| match ssa.value(*v).ty() {
+        let bad = |v: &ValueId| match ctx.ty_data(ssa.value(*v).ty()) {
             TypeData::Float(k) => !LlvmTypes::float_native(*k),
-            TypeData::Shaped(s) => matches!(*s.elem, TypeData::Float(k) if !LlvmTypes::float_native(k)),
+            _ if let Some(s) = Shaped::of(ssa.value(*v).ty(), ctx) => matches!(ctx.ty_data(s.elem), TypeData::Float(k) if !LlvmTypes::float_native(*k)),
             _ => false,
         };
         ssa.op(op).operands().iter().any(bad) || ssa.op(op).results().iter().any(bad)
@@ -487,53 +497,54 @@ impl LlvmTypes {
     }
 
     /// 属性里带的类型也转换（`42 : index` → `42 : i32`）；用于常量
-    pub fn convert_attr(&self, a: Attr) -> Attr {
-        let ty = |t: &Option<Ty>| t.as_ref().map(|t| self.convert(t));
-        match a {
-            AttrData::Int { ty: t, .. } | AttrData::Float { ty: t, .. } | AttrData::Builtin { ty: t, .. } | AttrData::Extended { ty: t, .. } => a.owned().retyped(ty(t)),
-            _ => a.clone().into_static(),
+    pub fn convert_attr(&self, ctx: &Context, a: Attr) -> Attr {
+        let ty = |t: &Option<Ty>| t.as_ref().map(|t| self.convert(ctx, *t));
+        match ctx.attr_data(a) {
+            AttrData::Int { ty: t, .. } | AttrData::Float { ty: t, .. } | AttrData::Builtin { ty: t, .. } | AttrData::Extended { ty: t, .. } => a.retyped(ty(t)),
+            _ => a.clone(),
         }
     }
 }
 
 /// 多级位置属性 `array<i64: i, j, ..>`
-pub(super) fn positions(p: &[i64]) -> Attr {
-    Attribute::dense_array(64, &p[..])
+pub(super) fn positions(ctx: &Context, p: &[i64]) -> Attr {
+    ctx.dense_array(64, &p[..])
 }
 
 /// n 维（≥ 2）向量；前几维都是固定长度时给出前几维
-pub(super) fn nd_lead(ty: Ty) -> Option<Vec<i64>> {
-    let dims = Shaped::vector(ty).ok()?.shape()?;
+pub(super) fn nd_lead(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
+    let dims = Shaped::vector(ty, ctx)?.shape?;
     if dims.len() < 2 {
         return None;
     }
-    dims[..dims.len() - 1].iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(*n) } else { None }).collect()
+    dims[..dims.len() - 1].iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(n) } else { None }).collect()
 }
 
 /// n 维向量的一行（最后一维的一维向量），转换后的类型
-fn nd_row(t: &LlvmTypes, ty: Ty) -> Ty {
-    let TypeData::Shaped(s) = ty else { return t.convert(ty) };
+fn nd_row(ctx: &Context, t: &LlvmTypes, ty: Ty) -> Ty {
+    let Some(s) = Shaped::of(ty, ctx) else { return t.convert(ctx, ty) };
     let last = s.shape.as_deref().and_then(|d| d.last()).cloned().unwrap_or(mlircontext::Dim::Static(1));
-    let row = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![last]), elem: s.elem.clone(), extras: s.extras.clone() }));
-    t.convert(&row)
+    let row = ctx.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![last].into()), elem: s.elem.clone(), extras: s.extras.clone().into() });
+    t.convert(ctx, row)
 }
 
 /// n 维向量上的逐元素 op 按行展开（同 MLIR `handleMultidimensionalVectors`）：操作数转成嵌套数组，结果从
 /// `llvm.mlir.poison` 起，对前几维的每个位置取出各操作数的一行、建一份一维的同名 op（随后由本转换再转）、
 /// 插回结果。不是 n 维向量、或操作数前几维对不上时不做
 pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool {
+    let ctx = rw.ctx();
     let [res] = rw.ssa().op(op).results()[..] else { return false };
     let res_ty = rw.ty_of(res);
-    let Some(lead) = nd_lead(res_ty) else { return false };
+    let Some(lead) = nd_lead(ctx, res_ty) else { return false };
     let operands = rw.ssa().op(op).operands().to_vec();
-    if operands.iter().any(|&v| nd_lead(rw.ssa().value(v).ty()).as_ref() != Some(&lead)) {
+    if operands.iter().any(|&v| nd_lead(ctx, rw.ssa().value(v).ty()).as_ref() != Some(&lead)) {
         return false;
     }
-    let rows: Vec<Ty> = operands.iter().map(|&v| nd_row(t, rw.ssa().value(v).ty())).collect();
+    let rows: Vec<Ty> = operands.iter().map(|&v| nd_row(ctx, t, rw.ssa().value(v).ty())).collect();
     let arrays: Vec<ValueId> = operands.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
-    let res_array = t.convert(res_ty);
-    let res_row = nd_row(t, res_ty);
-    let h_res = rw.ssa().cfg().interners().legacy_ty(&res_array);
+    let res_array = t.convert(ctx, res_ty);
+    let res_row = nd_row(ctx, t, res_ty);
+    let h_res = res_array;
     let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: h_res, ..Default::default() });
     let total: i64 = lead.iter().product();
     for k in 0..total {
@@ -544,19 +555,19 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
             *p = r % n;
             r /= n;
         }
-        let at = positions(&pos);
+        let at = positions(ctx, &pos);
         let parts: Vec<ValueId> = arrays.iter().zip(&rows).map(|(&a, row)| {
-            let h_res = rw.ssa().cfg().interners().legacy_ty(row);
-            Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at.clone(), res: h_res, ..Default::default() })
+            let h_res = row;
+            Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at.clone(), res: *h_res, ..Default::default() })
         }).collect();
         let c = rw.clone(op, &mut mlircontext::Mapping::new(), At::Before(op));
         for (i, &v) in parts.iter().enumerate() {
             rw.set_operand(c, i, v);
         }
-        let cr = rw.ssa().op(c).result(0);
-        let h_ty = rw.ssa().cfg().interners().legacy_ty(&res_row);
+        let cr = rw.ssa().op(c).results()[0];
+        let h_ty = res_row;
         rw.set_result_type(c, cr, h_ty);
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&res_array);
+        let h_res = res_array;
         desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: h_res, ..Default::default() });
     }
     Cast::replace(rw, op, &[desc]);
@@ -597,12 +608,12 @@ fn cast_site(ssa: &StaticSingleAssignment<'_>, v: ValueId, to: Ty, fallback: At,
     let (at, mut next) = match ssa.value(v).def() {
         Def::Result(d, _) => (At::After(d), ssa.op(d).next()),
         Def::Arg(b, _) => (At::Start(b), ssa.block(b).first_op()),
-        Def::Forward => return Err(fallback),
+        Def::Forward(_) => return Err(fallback),
     };
     while let Some(o) = next {
         let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { break };
-        if c.inputs[..] == [v] && c.outputs.len() == 1 && *ssa.cfg().interners().legacy_type(c.outputs[0]) == *to && old.binary_search(&o).is_err() {
-            return Ok(ssa.op(o).result(0));
+        if c.inputs[..] == [v] && c.outputs.len() == 1 && c.outputs[0] == to && old.binary_search(&o).is_err() {
+            return Ok(ssa.op(o).results()[0]);
         }
         next = ssa.op(o).next();
     }
@@ -616,12 +627,12 @@ impl Cast {
     /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 本身是从 `to` 类型转来的，取转换前的值；`v` 已有转成 `to` 的
     /// 转换就复用；否则紧跟 `v` 的定义插转换（块参数插在块首），同 MLIR 转换驱动物化的位置与缓存
     pub(super) fn to(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Ty, before: OpId) -> ValueId {
-        if *rw.ssa().value(v).ty() == *to {
+        if rw.ssa().value(v).ty() == to {
             return v;
         }
         if let Some(c) = rw.ssa().value(v).defining::<UnrealizedConversionCast>()
             && let [input] = c.inputs[..]
-            && *rw.ssa().value(input).ty() == *to
+            && rw.ssa().value(input).ty() == to
         {
             return input;
         }
@@ -632,12 +643,12 @@ impl Cast {
         let c = rw.create_at(
             &UnrealizedConversionCast {
                 inputs: alloc::vec![v],
-                outputs: alloc::vec![rw.ssa().cfg().interners().legacy_ty(to)],
+                outputs: alloc::vec![to],
                 ..Default::default()
             },
             at,
         );
-        rw.ssa().op(c).result(0)
+        rw.ssa().op(c).results()[0]
     }
 
     /// `v` 拆成 `to` 这几个类型的值（一转多，如 RV32 的 `i64` 拆成一对寄存器）：`v` 本身是从这几个类型合来的，
@@ -645,30 +656,30 @@ impl Cast {
     pub(super) fn to_many(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &[Ty], before: OpId) -> Vec<ValueId> {
         if let Some(c) = rw.ssa().value(v).defining::<UnrealizedConversionCast>()
             && c.inputs.len() == to.len()
-            && c.inputs.iter().zip(to).all(|(&i, t)| *rw.ssa().value(i).ty() == *t)
+            && c.inputs.iter().zip(to).all(|(&i, t)| rw.ssa().value(i).ty() == *t)
         {
             return c.inputs;
         }
         let (at, mut next) = match rw.ssa().value(v).def() {
             Def::Result(d, _) => (At::After(d), rw.ssa().op(d).next()),
             Def::Arg(b, _) => (At::Start(b), rw.ssa().block(b).first_op()),
-            Def::Forward => (At::Before(before), None),
+            Def::Forward(_) => (At::Before(before), None),
         };
         while let Some(o) = next {
             let Some(c) = rw.ssa().op(o).get::<UnrealizedConversionCast>() else { break };
-            if c.inputs[..] == [v] && c.outputs.len() == to.len() && c.outputs.iter().zip(to).all(|(&o, t)| *rw.ssa().cfg().interners().legacy_type(o) == *t) {
+            if c.inputs[..] == [v] && c.outputs.len() == to.len() && c.outputs.iter().zip(to).all(|(&o, t)| o == *t) {
                 return rw.ssa().op(o).results().to_vec();
             }
             next = rw.ssa().op(o).next();
         }
-        let h_outputs: Vec<mlircontext::Ty> = to.iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let h_outputs: Vec<mlircontext::Ty> = to.iter().map(|t| t).copied().collect();
         let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: h_outputs, ..Default::default() }, at);
         rw.ssa().op(c).results().to_vec()
     }
 
     /// 用几个转换后的值 `parts`（合起来是一个值，如 RV32 的 `i64` 的低半、高半）替换单结果 op `root` 并删掉它
     pub(super) fn replace_many(rw: &mut Rewriter<'_, '_>, root: OpId, parts: &[ValueId]) {
-        let old = rw.ssa().op(root).result(0);
+        let old = rw.ssa().op(root).results()[0];
         if !rw.ssa().value(old).has_uses() {
             rw.erase(root);
             return;
@@ -676,14 +687,15 @@ impl Cast {
         let ty = rw.ssa().value(old).ty();
         let h_outputs = alloc::vec![ty];
         let c = rw.create(&UnrealizedConversionCast { inputs: parts.to_vec(), outputs: h_outputs, ..Default::default() }, root);
-        let v = rw.ssa().op(c).result(0);
+        let v = rw.ssa().op(c).results()[0];
         rw.replace(root, &[v]);
     }
 
     /// 源 op 的操作数 `v` 换成转换后的类型
     pub(super) fn operand(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, v: ValueId, before: OpId) -> ValueId {
-        let to = types.convert(rw.ssa().value(v).ty());
-        Self::to(rw, v, &to, before)
+        let ctx = rw.ctx();
+        let to = types.convert(ctx, rw.ssa().value(v).ty());
+        Self::to(rw, v, to, before)
     }
 
     /// 用 `with`（转换后的值）替换 `root` 的各结果并删掉 `root`：类型不同的转回原类型再给还没转换的使用者（没有使用者的不转）
@@ -708,7 +720,7 @@ impl Cast {
         for<'b> T: mlircontext::Op,
     {
         let n = rw.create(t, root);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         Self::replace(rw, root, &[v]);
         true
     }
@@ -719,7 +731,7 @@ impl Cast {
         for<'b> T: mlircontext::Op,
     {
         let n = rw.create(t, before);
-        rw.ssa().op(n).result(0)
+        rw.ssa().op(n).results()[0]
     }
 }
 
@@ -738,6 +750,7 @@ fn dl_pointer_bits(dl: &str) -> Option<u32> {
 /// 声明用到的运行时函数（`malloc` / `free` / `memrefCopy` 等）：放进调用所在的最近一层符号表（同 MLIR
 /// `lookupOrCreateFn` 取 `SymbolTable::getNearestSymbolTable`），已有同名的不再声明
 pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, t: &LlvmTypes, needed: &alloc::collections::BTreeSet<&'static str>) {
+    let ctx = cx.ctx();
     use mlirformat::dialects::llvm;
     // 各符号表（调用所在的最近一层：模块、gpu.module 等）按第一次调用的先后列出用到的运行时函数
     let mut tables: Vec<(OpId, Vec<&'static str>)> = Vec::new();
@@ -745,7 +758,7 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'
     let calls: Vec<OpId> = ssa.op(root).preorder().collect();
     for o in calls {
         let Some(c) = ssa.op(o).get::<llvm::CallOp>() else { continue };
-        let Some(AttrData::SymbolRef(path)) = &c.callee else { continue };
+        let Some(AttrData::SymbolRef(path)) = c.callee.map(|x| ctx.attr_data(x)) else { continue };
         let Some(&name) = path.first().and_then(|n| needed.iter().find(|&&w| w == n.trim_start_matches('@'))) else { continue };
         let mut table = ssa.op(o).parent_op();
         while let Some(p) = table
@@ -778,8 +791,8 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'
             .block(top)
             .ops()
             .filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>())
-            .filter_map(|f| match f.sym_name {
-                AttrData::Str { lit, .. } => Some(String::from(&*lit)),
+            .filter_map(|f| match ctx.attr_data(f.sym_name) {
+                AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
                 _ => None,
             })
             .collect();
@@ -789,19 +802,19 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'
                 continue;
             }
             let ty = match name {
-                "malloc" | "_mlir_memref_to_llvm_alloc" => t.func_type(&[t.index()], &[t.ptr()]),
-                "aligned_alloc" | "_mlir_memref_to_llvm_aligned_alloc" => t.func_type(&[t.index(), t.index()], &[t.ptr()]),
-                "memrefCopy" => t.func_type(&[t.index(), t.ptr(), t.ptr()], &[]),
-                _ => t.func_type(&[t.ptr()], &[]),
+                "malloc" | "_mlir_memref_to_llvm_alloc" => t.func_type(ctx, &[t.index(ctx)], &[t.ptr(ctx)]),
+                "aligned_alloc" | "_mlir_memref_to_llvm_aligned_alloc" => t.func_type(ctx, &[t.index(ctx), t.index(ctx)], &[t.ptr(ctx)]),
+                "memrefCopy" => t.func_type(ctx, &[t.index(ctx), t.ptr(ctx), t.ptr(ctx)], &[]),
+                _ => t.func_type(ctx, &[t.ptr(ctx)], &[]),
             };
-            b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from(name), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, At::Start(top));
+            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
         }
     }
 }
 
 /// 方言属性改挂到另一个名字下（`#arith.overflow<nsw>` → `#llvm.overflow<nsw>`）；`<none>` 或空为 `None`
-pub(super) fn rename_flags(a: &Option<Attr>, name: &str) -> Option<Attr> {
-    let Some(AttrData::Extended { ext, .. }) = a else { return None };
+pub(super) fn rename_flags(ctx: &Context, a: &Option<Attr>, name: &str) -> Option<Attr> {
+    let Some(AttrData::Extended { ext, .. }) = a.map(|x| ctx.attr_data(x)) else { return None };
     let raw = ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>');
     // 按位枚举的规范写法（同 MLIR 打印 `FastmathFlags`）：固定顺序、`, ` 分隔，七个全有写 `fast`
     const ORDER: [&str; 7] = ["nnan", "ninf", "nsz", "arcp", "contract", "afn", "reassoc"];
@@ -811,14 +824,7 @@ pub(super) fn rename_flags(a: &Option<Attr>, name: &str) -> Option<Attr> {
     if flags.is_empty() {
         return None;
     }
-    Some(AttrData::Extended {
-        ext: alloc::boxed::Box::new(Extended {
-            name: Str::from(String::from(name)),
-            body: Some(Str::from(alloc::format!("<{}>", flags.join(", ")))),
-            params: Vec::new(),
-        }),
-        ty: None,
-    })
+    Some(crate::consts::raw_attr(ctx, &name, &alloc::format!("<{}>", flags.join(", "))))
 }
 
 /// 转换 pass 的公共部分：规则表、行为表、源方言
@@ -939,7 +945,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Static
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
                     let ty = ssa.op(o).data().result_types()[i];
-                    let state = behaviors.fold().materialize(ssa, &dialect, &a, ty).filter(|(name, _)| convertible(name));
+                    let state = behaviors.fold().materialize(ssa, &dialect, a, ty).filter(|(name, _)| convertible(name));
                     let Some((name, st)) = state else {
                         for c in made {
                             ssa.op_mut(c).erase();
@@ -948,7 +954,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Static
                     };
                     let c = cx.dialects().create_state(ssa, name, st, At::Before(o));
                     made.push(c);
-                    with.push(ssa.op(c).result(0));
+                    with.push(ssa.op(c).results()[0]);
                 }
             }
         }
@@ -959,10 +965,10 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Static
 }
 
 /// 一个转换任务：在 `ssa` 里 `root` 内部做转换；`skip` 里的 op 自己要处理，但它们的内部已由别的任务处理过
-pub(super) type Work<'f, 'a> = dyn Fn(&mut StaticSingleAssignment<'_>, OpId, &[OpId]) -> Result<(), PassError> + Sync + 'f;
+pub(super) type Work<'f, 'a> = dyn Fn(&mut StaticSingleAssignment<'a>, OpId, &[OpId]) -> Result<(), PassError> + Sync + 'f;
 
 /// 带产出的转换任务：另收到各子任务的产出（同 [`Work`]），交回自己的产出
-pub(super) type WorkWith<'f, 'a, T> = dyn Fn(&mut StaticSingleAssignment<'_>, OpId, &[OpId], Vec<T>) -> Result<T, PassError> + Sync + 'f;
+pub(super) type WorkWith<'f, 'a, T> = dyn Fn(&mut StaticSingleAssignment<'a>, OpId, &[OpId], Vec<T>) -> Result<T, PassError> + Sync + 'f;
 
 /// 转换的任务拆分：`root` 的直接子 op 中隔离的（`IsIsolatedFromAbove`，如 `func.func`）各自借出成独立的 IR，
 /// 一个子 op 一个任务交给 `exec` 并行（子 op 里还有隔离的 op 就再拆）；全部归还后，再在原地处理剩下的部分
@@ -970,12 +976,12 @@ pub(super) type WorkWith<'f, 'a, T> = dyn Fn(&mut StaticSingleAssignment<'_>, Op
 pub(super) struct Split;
 
 impl Split {
-    pub(super) fn run<'a>(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor, work: &Work<'_, 'a>) -> Result<(), PassError> {
+    pub(super) fn run<'a>(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'a>, root: OpId, exec: &MultiThreadExecutor, work: &Work<'_, 'a>) -> Result<(), PassError> {
         Self::run_with(pass, cx, ssa, root, exec, &|ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId], _: Vec<()>| work(ssa, root, skip))
     }
 
     /// 同 [`Split::run`]，各任务有产出：子任务的产出交给外层任务，外层的产出返回
-    pub(super) fn run_with<'a, T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, exec: &MultiThreadExecutor, work: &WorkWith<'_, 'a, T>) -> Result<T, PassError> {
+    pub(super) fn run_with<'a, T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'a>, root: OpId, exec: &MultiThreadExecutor, work: &WorkWith<'_, 'a, T>) -> Result<T, PassError> {
         let mut units = Vec::new();
         for &r in ssa.op(root).regions() {
             for &b in ssa.region(r).blocks() {
@@ -986,24 +992,27 @@ impl Split {
         if units.len() < 2 {
             return work(ssa, root, &[], Vec::new());
         }
-        let mut lent: Vec<(OpId, StaticSingleAssignment<'_>)> = Vec::with_capacity(units.len());
-        for &op in &units {
-            if let Ok(child) = ssa.lend(op) {
-                lent.push((op, child));
-            }
-        }
-        let mut results: Vec<Option<Result<T, PassError>>> = (0..lent.len()).map(|_| None).collect();
+        // 借不出的留给外层；借出的搬成单独的图，各在一个任务里做，做完依次归还
+        let mut results: Vec<Option<(ControlFlowGraph, Result<T, PassError>)>> = units.iter().map(|_| None).collect();
         exec.scope(|s| {
-            for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
-                let op = *op;
-                s.execute(move || *out = Some(Self::run_with(pass, cx, child, op, exec, work)), None);
+            for (loan, out) in ssa.lend(&units).into_iter().zip(results.iter_mut()) {
+                s.execute(move || {
+                    let op = loan.op();
+                    if let Ok(mut child) = loan.take() {
+                        let ran = Self::run_with(pass, cx, &mut StaticSingleAssignment::new(&mut child), op, exec, work);
+                        *out = Some((child, ran));
+                    }
+                }, None);
             }
         });
-        let done: Vec<OpId> = lent.iter().map(|(op, _)| *op).collect();
-        for (op, child) in lent {
-            ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e:?}")).at(op))?;
+        let (mut done, mut outs) = (Vec::new(), Vec::new());
+        for (&op, r) in units.iter().zip(results) {
+            let Some((child, ran)) = r else { continue };
+            ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e}")).at(op))?;
+            done.push(op);
+            outs.push(ran);
         }
-        let outs = results.into_iter().map(|r| r.expect("任务都跑完了")).collect::<Result<Vec<T>, PassError>>()?;
+        let outs = outs.into_iter().collect::<Result<Vec<T>, PassError>>()?;
         work(ssa, root, &done, outs)
     }
 
@@ -1043,14 +1052,14 @@ impl<'a> crate::consts::IrBuild<'a> for Build<'_, 'a> {
 
 /// 直接改 SSA 的结构性转换（拆块、挪 region、换终结符）用的小工具：按 op 结构体新建 op，登记的 op 编号由名字查出
 pub(in crate::passes) struct Build<'s, 'a> {
-    pub(in crate::passes) ssa: &'s mut StaticSingleAssignment<'_>,
+    pub(in crate::passes) ssa: &'s mut StaticSingleAssignment<'a>,
     dialects: &'s Dialects,
     /// 同 [`Rewriter::keep_old_casts`]
     old_casts: &'s [OpId],
 }
 
 impl<'s, 'a> Build<'s, 'a> {
-    pub(in crate::passes) fn new(ssa: &'s mut StaticSingleAssignment<'_>, dialects: &'s Dialects) -> Self {
+    pub(in crate::passes) fn new(ssa: &'s mut StaticSingleAssignment<'a>, dialects: &'s Dialects) -> Self {
         Self { ssa, dialects, old_casts: &[] }
     }
 
@@ -1068,13 +1077,13 @@ impl<'s, 'a> Build<'s, 'a> {
     /// 同 [`Build::op`]，另把 `extra` 写进 props（同名的替换）：用于按名字给出的固有属性
     pub(super) fn op_with_props<T: Op>(&mut self, t: &T, extra: Vec<(Sym, Attr)>, at: At) -> OpId {
         let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
-        let mut st = t.state(self.ssa.cfg().interners());
-        let itn = self.ssa.cfg().interners();
+        let mut st = t.state(self.ssa.ctx());
+        let ctx = self.ssa.ctx();
         for a in extra {
             // 固有属性按槽位放（同名的替换）；不是这个 op 的 property 的当可丢弃属性
-            match mlircontext::Slot::prop_index(T::SLOTS, T::SEGMENTS, &a.name) {
-                Some(k) => st.props[k] = Some(a.value.as_ref().map_or(mlircontext::Attr::UNIT, |v| itn.legacy_attr_id(v))),
-                None => st.push_attr(itn, a),
+            match mlircontext::Slot::prop_index(T::SLOTS, T::SEGMENTS, ctx.sym_str(a.0)) {
+                Some(k) => st.props[k] = Some(a.1.as_ref().map_or(mlircontext::Attr::UNIT, |v| v)),
+                None => st.push_attr(a.0, a.1),
             }
         }
         self.dialects.create_state(self.ssa, name, st, at)
@@ -1083,12 +1092,12 @@ impl<'s, 'a> Build<'s, 'a> {
     /// 同上，返回第一个结果
     pub(in crate::passes) fn value<T: Op>(&mut self, t: &T, at: At) -> ValueId {
         let op = self.op(t, at);
-        self.ssa.op(op).result(0)
+        self.ssa.op(op).results()[0]
     }
 
     /// 值的类型（'static 副本）
     pub(super) fn ty(&self, v: ValueId) -> Ty {
-        self.ssa.value(v).ty().clone().into_static()
+        self.ssa.value(v).ty().clone()
     }
 
     /// 块 `b` 在它所在 region 里的位置
@@ -1111,13 +1120,13 @@ impl<'s, 'a> Build<'s, 'a> {
     /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 是从 `to` 类型转来的，取转换前的值；已有就复用，否则紧跟
     /// `v` 的定义插转换（见 [`cast_site`]；`at` 只用于还没定义的占位值）
     pub(super) fn cast_to(&mut self, v: ValueId, to: Ty, at: At) -> ValueId {
-        if *self.ssa.value(v).ty() == *to {
+        if self.ssa.value(v).ty() == to {
             return v;
         }
         if let Some(d) = self.ssa.value(v).defining_op()
             && let Some(c) = self.ssa.op(d).get::<UnrealizedConversionCast>()
             && let [input] = c.inputs[..]
-            && *self.ssa.value(input).ty() == *to
+            && self.ssa.value(input).ty() == to
         {
             return input;
         }
@@ -1125,7 +1134,7 @@ impl<'s, 'a> Build<'s, 'a> {
             Ok(c) => return c,
             Err(at) => at,
         };
-        self.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.ssa.cfg().interners().legacy_ty(to)], ..Default::default() }, at)
+        self.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![to], ..Default::default() }, at)
     }
 
     /// 块参数 `a` 原地改成类型 `to`；已有的使用者经块开头的转换拿回原类型
@@ -1138,13 +1147,13 @@ impl<'s, 'a> Build<'s, 'a> {
             mlircontext::Def::Arg(b, _) => b,
             _ => return,
         };
-        let h_ty = self.ssa.cfg().interners().legacy_ty(&to);
+        let h_ty = to;
         self.ssa.value_mut(a).set_ty(h_ty);
         if !self.ssa.value(a).has_uses() {
             return;
         }
-        let c = self.op(&UnrealizedConversionCast { inputs: alloc::vec![a], outputs: alloc::vec![self.ssa.cfg().interners().legacy_ty(&old)], ..Default::default() }, At::Start(blk));
-        let back = self.ssa.op(c).result(0);
+        let c = self.op(&UnrealizedConversionCast { inputs: alloc::vec![a], outputs: alloc::vec![old], ..Default::default() }, At::Start(blk));
+        let back = self.ssa.op(c).results()[0];
         self.ssa.value_mut(a).replace_uses_if(back, |u| u.op != c);
     }
 

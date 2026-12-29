@@ -1,10 +1,11 @@
 //! 缓冲区访存：`amdgpu.fat_raw_buffer_cast` 与 `raw_buffer_{load,store,atomic_*}`
 
+use mlirformat::dialects::llvm::IntegerOverflowFlags;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
-use mlirformat::OverflowFlags;
+use mlirformat::{Shaped, Printer};
 
 use super::{I32, bitcast, int, make};
 use crate::passes::conversions::llvm_const::LlvmConst;
@@ -26,59 +27,62 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
 
 const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX1250: Chipset = Chipset::new(12, 5, 0);
-const I64: Ty = int(64);
+const I64: Ty = Ty::I64;
 
 /// `boundsCheck` 缺省为真
-fn bounds_check(a: &Option<Attr>) -> bool {
-    !matches!(a, Some(AttrData::Bool(false)))
+fn bounds_check(ctx: &Context, a: &Option<Attr>) -> bool {
+    !matches!(a.map(|x| ctx.attr_data(x)), Some(AttrData::Bool(false)))
 }
 
 fn extract(rw: &mut Rewriter<'_, '_>, op: OpId, d: ValueId, pos: &[i64], res: Ty) -> ValueId {
-    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
-    make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(pos), res: h_res, ..Default::default() })
+    let ctx = rw.ctx();
+    let h_res = res;
+    make(rw, op, &llvm::ExtractValueOp { container: d, position: positions(ctx, pos), res: h_res, ..Default::default() })
 }
 
 fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
-    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
-    make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() })
+    let h_res = res;
+    make(rw, op, &llvm::MulOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
 }
 
 fn add(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, res: Ty) -> ValueId {
-    let h_res = rw.ssa().cfg().interners().legacy_ty(&res);
-    make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: OverflowFlags::NONE, res: h_res, ..Default::default() })
+    let h_res = res;
+    make(rw, op, &llvm::AddOp { lhs: a, rhs: b, overflow_flags: IntegerOverflowFlags::none, res: h_res, ..Default::default() })
 }
 
 /// 元素字节数（`index` 按转换后的位宽）
-fn elem_bytes(t: &LlvmTypes, lay: &Layout) -> i64 {
+fn elem_bytes(ctx: &Context, t: &LlvmTypes, lay: &Layout) -> i64 {
     let bits = match &lay.elem {
-        Ty::INDEX => t.index_bits(),
-        e => bits_of(e).unwrap_or(0),
+        &Ty::INDEX => t.index_bits(),
+        e => bits_of(ctx, *e).unwrap_or(0),
     };
     i64::from(bits / 8)
 }
 
 /// 标量 / 向量的位宽
-fn bits_of(t: Ty) -> Option<u32> {
-    Some(t.element_type().bit_width()? * u32::try_from(t.element_count()?).ok()?)
+fn bits_of(ctx: &Context, t: Ty) -> Option<u32> {
+    Some(ctx.bit_width(ctx.elem(t))? * u32::try_from(ctx.element_count(t)?).ok()?)
 }
 
 /// 首元素地址（MLIR `MemRefDescriptor::bufferPtr`）：对齐指针，偏移非 0 时再 `gep 偏移`
 fn buffer_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, op: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let ptr = extract(rw, op, d, &[1], lay.ptr.clone());
     if lay.offset == Some(0) {
         return ptr;
     }
     let off = match lay.offset {
-        Some(o) => LlvmConst::new(rw, op).index(t, o),
-        None => extract(rw, op, d, &[2], t.index()),
+        Some(o) => LlvmConst::new(rw, op).index(ctx, t, o),
+        None => extract(rw, op, d, &[2], t.index(ctx)),
     };
     gep(rw, ptr, off, &lay.elem, &lay.ptr, 0, op)
 }
 
 /// 缓冲区记录数：最大合法下标后一个元素的字节偏移（MLIR `getNumRecords`）
 fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueId, bytes: i64, c: Chipset, bc: bool, op: OpId) -> ValueId {
+    let ctx = rw.ctx();
     if c >= GFX1250 && !bc {
-        return LlvmConst::new(rw, op).int(&I64, (1i64 << 45) - 1);
+        return LlvmConst::new(rw, op).int(ctx, &I64, (1i64 << 45) - 1);
     }
     let rank = lay.sizes.len();
     if lay.sizes.iter().chain(&lay.strides).all(Option::is_some) {
@@ -86,54 +90,56 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
         for (n, s) in lay.sizes.iter().zip(&lay.strides) {
             size = size.max(n.unwrap_or(0) * s.unwrap_or(0));
         }
-        return LlvmConst::new(rw, op).int(&I64, size * bytes);
+        return LlvmConst::new(rw, op).int(ctx, &I64, size * bytes);
     }
     let mut max: Option<ValueId> = None;
     for i in 0..rank {
-        let n = extract(rw, op, d, &[3, i as i64], t.index());
-        let s = extract(rw, op, d, &[4, i as i64], t.index());
-        let m = mul(rw, op, n, s, t.index());
+        let n = extract(rw, op, d, &[3, i as i64], t.index(ctx));
+        let s = extract(rw, op, d, &[4, i as i64], t.index(ctx));
+        let m = mul(rw, op, n, s, t.index(ctx));
         max = Some(match max {
             Some(a) => {
-                let h_res = rw.ssa().cfg().interners().legacy_ty(&t.index());
+                let h_res = t.index(ctx);
                 make(rw, op, &llvm::UMaxOp { a, b: m, res: h_res, ..Default::default() })
             }
             None => m,
         });
     }
-    let mut max = max.unwrap_or_else(|| LlvmConst::new(rw, op).int(&I64, 0));
+    let mut max = max.unwrap_or_else(|| LlvmConst::new(rw, op).int(ctx, &I64, 0));
     max = unsigned_to(rw, op, max, 64);
-    let b = LlvmConst::new(rw, op).int(&I64, bytes);
+    let b = LlvmConst::new(rw, op).int(ctx, &I64, bytes);
     mul(rw, op, max, b, I64)
 }
 
 /// 无符号整数截断 / 零扩展到 `w` 位（MLIR `convertUnsignedToI32` / `I64`）
 fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> ValueId {
-    let vw = rw.ty_of(v).bit_width().unwrap_or(w);
+    let ctx = rw.ctx();
+    let vw = ctx.bit_width(rw.ty_of(v)).unwrap_or(w);
     if vw == w {
         v
     } else if vw > w {
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(w));
+        let h_res = int(ctx, w);
         make(rw, op, &llvm::TruncOp { arg: v, res: h_res, ..Default::default() })
     } else {
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&int(w));
+        let h_res = int(ctx, w);
         make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() })
     }
 }
 
 /// 缓冲区资源描述符（MLIR `makeBufferRsrc`）
 fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: ValueId, bc: bool, c: Chipset, swizzle: Option<ValueId>, space: u32, op: OpId) -> ValueId {
-    let i16 = int(16);
+    let ctx = rw.ctx();
+    let i16 = int(ctx, 16);
     let stride = match swizzle {
         // MI-300 起：stride 字段第 14 位开 cache swizzle
         Some(s) if c.major == 9 && c >= GFX942 => {
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&i16);
+            let h_res = i16;
             let z = make(rw, op, &llvm::ZExtOp { arg: s, res: h_res, ..Default::default() });
-            let bit = LlvmConst::new(rw, op).int(&i16, 1 << 14);
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&i16);
+            let bit = LlvmConst::new(rw, op).int(ctx, &i16, 1 << 14);
+            let h_res = i16;
             make(rw, op, &llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: h_res, ..Default::default() })
         }
-        _ => LlvmConst::new(rw, op).int(&i16, 0),
+        _ => LlvmConst::new(rw, op).int(ctx, &i16, 0),
     };
     let mut flags: i64 = 0;
     if c < GFX1250 {
@@ -144,8 +150,8 @@ fn make_rsrc(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, base: ValueId, records: V
             flags |= (if bc { 3 } else { 2 }) << 28;
         }
     }
-    let flags = LlvmConst::new(rw, op).int(&I32, i64::from(flags as i32));
-    make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: rw.ssa().cfg().interners().legacy_ty(&t.ptr_in(space)), ..Default::default() })
+    let flags = LlvmConst::new(rw, op).int(ctx, &I32, i64::from(flags as i32));
+    make(rw, op, &rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, res: t.ptr_in(ctx, space), ..Default::default() })
 }
 
 /// `amdgpu.fat_raw_buffer_cast` → `rocdl.make.buffer.rsrc`（地址空间 7）装回 memref 描述符
@@ -155,30 +161,31 @@ impl<'a> Rule<'a> for FatRawBufferCast {
     type Root = amdgpu::FatRawBufferCastOp;
 
     fn rewrite(&self, r: &amdgpu::FatRawBufferCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let t = &self.0;
         let mty = rw.ty_of(r.source);
-        let Some(lay) = Layout::of(t, &mty) else { return false };
-        let Some(res_ty) = t.memref_descriptor(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
+        let Some(lay) = Layout::of(ctx, t, mty) else { return false };
+        let Some(res_ty) = t.memref_descriptor(ctx, r.result) else { return false };
         let d = Cast::operand(rw, t, r.source, op);
-        let bc = bounds_check(&r.bounds_check);
+        let bc = bounds_check(ctx, &r.bounds_check);
         let records = match r.valid_bytes {
             Some(v) => Cast::operand(rw, t, v, op),
             None => {
-                let bytes = elem_bytes(t, &lay);
+                let bytes = elem_bytes(ctx, t, &lay);
                 num_records(rw, t, &lay, d, bytes, self.1, bc, op)
             }
         };
         let base = if r.reset_offset { buffer_ptr(rw, t, &lay, d, op) } else { extract(rw, op, d, &[1], lay.ptr.clone()) };
-        let offset = if r.reset_offset { LlvmConst::new(rw, op).index(t, 0) } else { extract(rw, op, d, &[2], t.index()) };
+        let offset = if r.reset_offset { LlvmConst::new(rw, op).index(ctx, t, 0) } else { extract(rw, op, d, &[2], t.index(ctx)) };
         let rank = lay.sizes.len();
-        let arr = mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{rank} x {}>", t.index()));
+        let arr = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{rank} x {}>", Printer::type_text(ctx, t.index(ctx))));
         let shape = (rank > 0).then(|| (extract(rw, op, d, &[3], arr.clone()), extract(rw, op, d, &[4], arr)));
         let swizzle = r.cache_swizzle_stride.map(|s| Cast::operand(rw, t, s, op));
         let fat = make_rsrc(rw, t, base, records, bc, self.1, swizzle, 7, op);
-        let mut v = make(rw, op, &llvm::PoisonOp { res: rw.ssa().cfg().interners().legacy_ty(&res_ty), ..Default::default() });
+        let mut v = make(rw, op, &llvm::PoisonOp { res: res_ty, ..Default::default() });
         let set = |rw: &mut Rewriter<'_, '_>, v: ValueId, x: ValueId, p: i64| {
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&res_ty);
-            make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(&[p]), res: h_res, ..Default::default() })
+            let h_res = res_ty;
+            make(rw, op, &llvm::InsertValueOp { container: v, value: x, position: positions(ctx, &[p]), res: h_res, ..Default::default() })
         };
         v = set(rw, v, fat, 0);
         v = set(rw, v, fat, 1);
@@ -225,56 +232,56 @@ trait RawBufferOp {
     fn parts(&self) -> Parts;
 }
 
-fn index_offset(a: &Option<Attr>) -> i64 {
-    a.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0))
+fn index_offset(ctx: &Context, a: &Option<Attr>) -> i64 {
+    a.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0))
 }
 
 impl RawBufferOp for amdgpu::RawBufferLoadOp {
     const KIND: Kind = Kind::Load;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: None, cmp: None, result: Some(self.value) }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: None, cmp: None, result: Some(self.value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferStoreOp {
     const KIND: Kind = Kind::Store;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: None }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: None }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicFaddOp {
     const KIND: Kind = Kind::Fadd;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicFmaxOp {
     const KIND: Kind = Kind::Fmax;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicSmaxOp {
     const KIND: Kind = Kind::Smax;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicUminOp {
     const KIND: Kind = Kind::Umin;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.value), cmp: None, result: Some(self.old_value) }
     }
 }
 
 impl RawBufferOp for amdgpu::RawBufferAtomicCmpswapOp {
     const KIND: Kind = Kind::Cmpswap;
-    fn parts(&self) -> Parts {
-        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(&self.bounds_check), index_offset: index_offset(&self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.src), cmp: Some(self.cmp), result: Some(self.value.clone()) }
+    fn parts(&self, ctx: &Context) -> Parts {
+        Parts { memref: self.memref, indices: self.indices.clone(), bounds_check: bounds_check(ctx, &self.bounds_check), index_offset: index_offset(ctx, &self.index_offset), sgpr_offset: self.sgpr_offset, store: Some(self.src), cmp: Some(self.cmp), result: Some(self.value.clone()) }
     }
 }
 
@@ -297,6 +304,7 @@ where
     type Root = T;
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major < 9 {
             return false;
@@ -304,25 +312,25 @@ where
         let p = r.parts();
         let wanted = match (p.store, &p.result) {
             (Some(s), _) => rw.ty_of(s),
-            (None, Some(r)) => rw.ctx().interners().legacy_type(*r),
+            (None, Some(r)) => *r,
             (None, None) => return false,
         };
-        let llvm_wanted = t.convert(&wanted);
+        let llvm_wanted = t.convert(ctx, wanted);
         let mty = rw.ty_of(p.memref);
-        let Some(lay) = Layout::of(t, &mty) else { return false };
-        let bytes = elem_bytes(t, &lay);
-        let byte_width = LlvmConst::new(rw, op).int(&I32, bytes);
+        let Some(lay) = Layout::of(ctx, t, mty) else { return false };
+        let bytes = elem_bytes(ctx, t, &lay);
+        let byte_width = LlvmConst::new(rw, op).int(ctx, &I32, bytes);
 
         // 总宽 ≤ 32 位的向量按标量整数读写；元素不到 32 位而总宽更大的按 i32 向量；cmpswap 的浮点换成整数
         let mut val_ty = llvm_wanted.clone();
         if p.cmp.is_some()
-            && let TypeData::Float(_) = wanted
+            && let TypeData::Float(_) = ctx.ty_data(wanted)
         {
-            val_ty = int(wanted.bit_width().unwrap_or(32));
+            val_ty = int(ctx, ctx.bit_width(wanted).unwrap_or(32));
         }
-        if wanted.shaped().is_some() {
-            let n = wanted.element_count().unwrap_or(0) as u32;
-            let eb = wanted.element_type().bit_width().unwrap_or(0);
+        if Shaped::of(wanted, ctx).is_some() {
+            let n = ctx.element_count(wanted).unwrap_or(0) as u32;
+            let eb = ctx.bit_width(ctx.elem(wanted)).unwrap_or(0);
             let total = eb * n;
             let packed_f16 = T::KIND == Kind::Fadd && n == 2;
             if total > MAX_VECTOR_BITS {
@@ -333,14 +341,14 @@ where
                     if total % 32 != 0 {
                         return false;
                     }
-                    val_ty = Type::vector(&[i64::from(total / 32)], &[], I32);
+                    val_ty = ctx.vector(&[i64::from(total / 32)], I32);
                 } else {
-                    val_ty = int(total);
+                    val_ty = int(ctx, total);
                 }
             }
         }
-        if val_ty.shaped().is_some() && val_ty.element_count() == Some(1) {
-            val_ty = val_ty.element_type().clone();
+        if Shaped::of(val_ty, ctx).is_some() && ctx.element_count(val_ty) == Some(1) {
+            val_ty = ctx.elem(val_ty).clone();
         }
 
         let mut args = Vec::with_capacity(6);
@@ -361,9 +369,9 @@ where
             let stride = lay.strides.get(i).copied().flatten();
             if stride != Some(1) {
                 let s = match stride {
-                    Some(n) => LlvmConst::new(rw, op).int(&I32, n),
+                    Some(n) => LlvmConst::new(rw, op).int(ctx, &I32, n),
                     None => {
-                        let s = extract(rw, op, d, &[4, i as i64], t.index());
+                        let s = extract(rw, op, d, &[4, i as i64], t.index(ctx));
                         unsigned_to(rw, op, s, 32)
                     }
                 };
@@ -376,31 +384,31 @@ where
         }
         let mut voffset = match index {
             Some(v) => v,
-            None => LlvmConst::new(rw, op).int(&I32, 0),
+            None => LlvmConst::new(rw, op).int(ctx, &I32, 0),
         };
         if p.index_offset > 0 {
-            let k = LlvmConst::new(rw, op).int(&I32, p.index_offset);
+            let k = LlvmConst::new(rw, op).int(ctx, &I32, p.index_offset);
             voffset = add(rw, op, voffset, k, I32);
         }
         let voffset = mul(rw, op, voffset, byte_width, I32);
         let sgpr = match p.sgpr_offset {
             Some(s) => Cast::operand(rw, t, s, op),
-            None => LlvmConst::new(rw, op).int(&I32, 0),
+            None => LlvmConst::new(rw, op).int(ctx, &I32, 0),
         };
         let soffset = mul(rw, op, sgpr, byte_width, I32);
 
         let (offset, res) = (voffset, val_ty.clone());
         let v = match T::KIND {
-            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Load => Some(make(rw, op, &rocdl::RawPtrBufferLoadOp { rsrc, offset, soffset, res: res, ..Default::default() })),
             Kind::Store => {
                 rw.create(&rocdl::RawPtrBufferStoreOp { vdata: args[0], rsrc, offset, soffset, ..Default::default() }, op);
                 None
             }
-            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
-            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })),
+            Kind::Fadd => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFaddOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
+            Kind::Fmax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicFmaxOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
+            Kind::Smax => Some(make(rw, op, &rocdl::RawPtrBufferAtomicSmaxOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
+            Kind::Umin => Some(make(rw, op, &rocdl::RawPtrBufferAtomicUminOp { vdata: args[0], rsrc, offset, soffset, res: res, ..Default::default() })),
+            Kind::Cmpswap => Some(make(rw, op, &rocdl::RawPtrBufferAtomicCmpSwapOp { src: args[0], cmp: args[1], rsrc, offset, soffset, res: res, ..Default::default() })),
         };
         match v {
             Some(v) => {

@@ -4,19 +4,19 @@
 use core::cell::RefCell;
 
 use mlircontext::{BlockId, IdMap, RegionId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::RegionDom;
 
 /// 块支配关系的查询。各 region 的支配树第一次用到时建、之后复用（持有 `&StaticSingleAssignment`，存活期间 IR 不变）；原来每次查询都
 /// 重建整棵树、块序号还按线性查找，一次 O(块²)（编译速度）
 pub(crate) struct BlockDominance<'r, 'a> {
-    ssa: &'r StaticSingleAssignment<'_>,
+    ssa: &'r StaticSingleAssignment<'a>,
     trees: RefCell<IdMap<RegionId, RegionDom>>,
 }
 
 impl<'r, 'a> BlockDominance<'r, 'a> {
-    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'_>) -> Self {
+    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'a>) -> Self {
         Self { ssa, trees: RefCell::new(IdMap::default()) }
     }
 }

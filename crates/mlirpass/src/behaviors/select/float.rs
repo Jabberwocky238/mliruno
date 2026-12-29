@@ -10,7 +10,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
@@ -92,8 +92,8 @@ impl<'a> Select<'a> for llvm::FAddOp {
         'a: 's,
     {
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fbinary(e, op, FBin::Add, r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        fbinary(e, op, FBin::Add, r.lhs, r.rhs, res)
     }
 }
 
@@ -103,8 +103,8 @@ impl<'a> Select<'a> for llvm::FSubOp {
         'a: 's,
     {
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fbinary(e, op, FBin::Sub, r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        fbinary(e, op, FBin::Sub, r.lhs, r.rhs, res)
     }
 }
 
@@ -114,8 +114,8 @@ impl<'a> Select<'a> for llvm::FMulOp {
         'a: 's,
     {
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fbinary(e, op, FBin::Mul, r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        fbinary(e, op, FBin::Mul, r.lhs, r.rhs, res)
     }
 }
 
@@ -125,8 +125,8 @@ impl<'a> Select<'a> for llvm::FDivOp {
         'a: 's,
     {
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fbinary(e, op, FBin::Div, r.lhs, r.rhs, &res)
+        let res = r.res.clone();
+        fbinary(e, op, FBin::Div, r.lhs, r.rhs, res)
     }
 }
 
@@ -137,7 +137,7 @@ impl<'a> Select<'a> for llvm::FNegOp {
         'a: 's,
     {
         let r = self;
-        let Some(fw) = FpWidth::of(e.ir().cfg().interners().legacy_type(r.res)) else { return false };
+        let Some(fw) = FpWidth::of(r.res) else { return false };
         let Some(a) = e.get(r.operand) else { return false };
         let v = e.fneg(fw, a);
         e.replace(op, &[v]);
@@ -170,15 +170,15 @@ impl<'a> Select<'a> for llvm::FCmpOp {
 }
 
 /// llvm.select（浮点结果）：由 `llvm.select` 的 [`Select`] 转来
-pub(crate) fn fselect<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
+pub(crate) fn fselect<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
     {
-        let Some(fw) = FpWidth::of(e.ir().cfg().interners().legacy_type(r.res)) else { return false };
+        let Some(fw) = FpWidth::of(r.res) else { return false };
         // 条件是只当条件用的比较（[`flag_users`]）：跟前重发比较，`fcsel` 直接读标志；目标没有时先算成 0 / 1
         if let Some(d) = e.rw().ssa().value(r.condition).defining_op()
             && flag_users::<E>(e.rw(), d, false)
         {
             let (Some(t), Some(f)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
-            let Some((flags, cond)) = cond_flags(e, d) else { return false };
+            let Some((flags, cond)) = cond_flags(ctx, e, d) else { return false };
             let v = match e.fselect_flags(fw, flags, cond, t, f) {
                 Some(v) => v,
                 None => {
@@ -203,7 +203,7 @@ impl<'a> Select<'a> for llvm::FRemOp {
     where
         'a: 's,
     {
-        let Some(fw) = FpWidth::of(e.ir().cfg().interners().legacy_type(self.res)) else { return false };
+        let Some(fw) = FpWidth::of(self.res) else { return false };
         let (name, ret) = match fw {
             FpWidth::F64 => ("fmod", Ret::F64),
             FpWidth::F32 => ("fmodf", Ret::F32),
@@ -234,9 +234,9 @@ fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
 }
 
 /// `llvm::SIToFPOp`（`i128`）
-fn wide_sitofp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
-    let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-    wide::int_to_fp(e, op, true, r.arg, &res)
+fn wide_sitofp<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
+    let res = r.res.clone();
+    wide::int_to_fp(ctx, e, op, true, r.arg, res)
 }
 
 impl<'a> Select<'a> for llvm::SIToFPOp {
@@ -244,19 +244,20 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
     where
         'a: 's,
     {
-        if wide_sitofp(e, op, self) {
+        let ctx = &e.ir().ctx().clone();
+        if wide_sitofp(ctx, e, op, self) {
             return true;
         }
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        int_to_fp(e, op, true, r.arg, &res)
+        let res = r.res.clone();
+        int_to_fp(e, op, true, r.arg, res)
     }
 }
 
 /// `llvm::UIToFPOp`（`i128`）
-fn wide_uitofp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
-    let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-    wide::int_to_fp(e, op, false, r.arg, &res)
+fn wide_uitofp<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
+    let res = r.res.clone();
+    wide::int_to_fp(ctx, e, op, false, r.arg, res)
 }
 
 impl<'a> Select<'a> for llvm::UIToFPOp {
@@ -264,12 +265,13 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
     where
         'a: 's,
     {
-        if wide_uitofp(e, op, self) {
+        let ctx = &e.ir().ctx().clone();
+        if wide_uitofp(ctx, e, op, self) {
             return true;
         }
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        int_to_fp(e, op, false, r.arg, &res)
+        let res = r.res.clone();
+        int_to_fp(e, op, false, r.arg, res)
     }
 }
 
@@ -305,8 +307,8 @@ impl<'a> Select<'a> for llvm::FPToSIOp {
             return true;
         }
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fp_to_int(e, op, true, r.arg, &res)
+        let res = r.res.clone();
+        fp_to_int(e, op, true, r.arg, res)
     }
 }
 
@@ -324,8 +326,8 @@ impl<'a> Select<'a> for llvm::FPToUIOp {
             return true;
         }
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fp_to_int(e, op, false, r.arg, &res)
+        let res = r.res.clone();
+        fp_to_int(e, op, false, r.arg, res)
     }
 }
 
@@ -347,8 +349,8 @@ impl<'a> Select<'a> for llvm::FPExtOp {
         'a: 's,
     {
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fp_convert(e, op, r.arg, &res)
+        let res = r.res.clone();
+        fp_convert(e, op, r.arg, res)
     }
 }
 
@@ -358,8 +360,8 @@ impl<'a> Select<'a> for llvm::FPTruncOp {
         'a: 's,
     {
         let r = self;
-        let res = e.ir().cfg().interners().legacy_type(r.res).clone();
-        fp_convert(e, op, r.arg, &res)
+        let res = r.res.clone();
+        fp_convert(e, op, r.arg, res)
     }
 }
 
@@ -381,7 +383,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
         'a: 's,
     {
         let r = self;
-        let (Some(from), Some(to)) = (scalar::<E>(e.rw().ssa().value(r.arg).ty()), scalar::<E>(e.ir().cfg().interners().legacy_type(r.res))) else { return false };
+        let (Some(from), Some(to)) = (scalar::<E>(e.rw().ssa().value(r.arg).ty()), scalar::<E>(r.res)) else { return false };
         let Some(a) = e.get(r.arg) else { return false };
         let v = match (from, to) {
             (x, y) if x == y => a,
@@ -402,8 +404,8 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 /// llvm.mlir.constant（浮点）：浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
 pub(crate) fn fconst<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
     {
-        let Some(fw) = FpWidth::of(e.ir().cfg().interners().legacy_type(r.res)) else { return false };
-        let Some(bits) = fw.const_bits(&r.value) else { return false };
+        let Some(fw) = FpWidth::of(r.res) else { return false };
+        let Some(bits) = fw.const_bits(r.value) else { return false };
         let v = e.fbits(fw, bits);
         e.replace(op, &[v]);
         true
@@ -426,8 +428,8 @@ impl<'a> Select<'a> for arith::AddF {
     where
         'a: 's,
     {
-        let ty = e.ir().cfg().interners().legacy_type(self.result).clone();
-        fbinary(e, op, FBin::Add, self.lhs, self.rhs, &ty)
+        let ty = self.result.clone();
+        fbinary(e, op, FBin::Add, self.lhs, self.rhs, ty)
     }
 }
 
@@ -436,8 +438,8 @@ impl<'a> Select<'a> for arith::SubF {
     where
         'a: 's,
     {
-        let ty = e.ir().cfg().interners().legacy_type(self.result).clone();
-        fbinary(e, op, FBin::Sub, self.lhs, self.rhs, &ty)
+        let ty = self.result.clone();
+        fbinary(e, op, FBin::Sub, self.lhs, self.rhs, ty)
     }
 }
 
@@ -446,8 +448,8 @@ impl<'a> Select<'a> for arith::MulF {
     where
         'a: 's,
     {
-        let ty = e.ir().cfg().interners().legacy_type(self.result).clone();
-        fbinary(e, op, FBin::Mul, self.lhs, self.rhs, &ty)
+        let ty = self.result.clone();
+        fbinary(e, op, FBin::Mul, self.lhs, self.rhs, ty)
     }
 }
 
@@ -456,8 +458,8 @@ impl<'a> Select<'a> for arith::DivF {
     where
         'a: 's,
     {
-        let ty = e.ir().cfg().interners().legacy_type(self.result).clone();
-        fbinary(e, op, FBin::Div, self.lhs, self.rhs, &ty)
+        let ty = self.result.clone();
+        fbinary(e, op, FBin::Div, self.lhs, self.rhs, ty)
     }
 }
 
@@ -466,7 +468,7 @@ impl<'a> Select<'a> for arith::NegF {
     where
         'a: 's,
     {
-        let Some(fw) = FpWidth::of(e.ir().cfg().interners().legacy_type(self.result)) else { return false };
+        let Some(fw) = FpWidth::of(self.result) else { return false };
         let Some(a) = e.get(self.operand) else { return false };
         let v = e.fneg(fw, a);
         e.replace(op, &[v]);
@@ -479,8 +481,8 @@ impl<'a> Select<'a> for arith::ExtF {
     where
         'a: 's,
     {
-        let ty = e.ir().cfg().interners().legacy_type(self.out).clone();
-        fp_convert(e, op, self.input, &ty)
+        let ty = self.out.clone();
+        fp_convert(e, op, self.input, ty)
     }
 }
 
@@ -490,8 +492,8 @@ impl<'a> Select<'a> for arith::TruncF {
         'a: 's,
     {
         // 舍入模式只做缺省的
-        let ty = e.ir().cfg().interners().legacy_type(self.out).clone();
-        self.roundingmode.is_none() && fp_convert(e, op, self.input, &ty)
+        let ty = self.out.clone();
+        self.roundingmode.is_none() && fp_convert(e, op, self.input, ty)
     }
 }
 

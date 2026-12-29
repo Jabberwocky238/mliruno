@@ -2,6 +2,7 @@
 //! 相对 sp 的偏移、可重做的常量、加常量。由具体 op 结构体实现 [`MachineOp`]，各目标把自己的 op 登记进 [`Roles`]；
 //! 寄存器分配、调度与分配前后的机器层 pass 都查这一张表。
 
+use mlirformat::Reg;
 use alloc::boxed::Box;
 
 use mlircontext::{Op, OpId, Ty, TypeData, ValueId};
@@ -234,25 +235,25 @@ impl Roles {
 
 /// 值的类型是定死的寄存器：条件标志（aarch64 `nzcv`、x86 `eflags`）或带编号的物理寄存器。这样的值只在写它之后、
 /// 下一个写同一寄存器的 op 之前有效，不是普通的 SSA 值：定义它的 op 不能合并（CSE）也不能挪动（LICM）
-pub(crate) fn fixed_register(t: Ty) -> bool {
+pub(crate) fn fixed_register(ctx: &Context, t: Ty) -> bool {
     #[cfg(feature = "dialect-aarch64")]
     {
         use mlirformat::dialects::aarch64::{Fpr, Gpr, Nzcv};
-        if Nzcv::try_from(t).is_ok() || Gpr::try_from(t).is_ok_and(|g| g.num.is_some()) || Fpr::try_from(t).is_ok_and(|f| f.num.is_some()) {
+        if Nzcv::from_type(ctx, t).is_ok() || Gpr::from_type(ctx, t).is_ok_and(|g| g.num.is_some()) || Fpr::from_type(ctx, t).is_ok_and(|f| f.num.is_some()) {
             return true;
         }
     }
     #[cfg(feature = "dialect-x86")]
     {
         use mlirformat::dialects::x86::{Eflags, Gpr};
-        if Eflags::try_from(t).is_ok() || Gpr::try_from(t).is_ok_and(|g| g.num.is_some()) {
+        if Eflags::from_type(ctx, t).is_ok() || Gpr::from_type(ctx, t).is_ok_and(|g| g.num.is_some()) {
             return true;
         }
     }
     #[cfg(feature = "dialect-riscv")]
     {
         use mlirformat::dialects::riscv::{Fpr, Gpr};
-        if Gpr::try_from(t).is_ok_and(|g| g.num.is_some()) || Fpr::try_from(t).is_ok_and(|f| f.num.is_some()) {
+        if Gpr::from_type(ctx, t).is_ok_and(|g| g.num.is_some()) || Fpr::from_type(ctx, t).is_ok_and(|f| f.num.is_some()) {
             return true;
         }
     }

@@ -7,10 +7,11 @@
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
+use mlirformat::{Reg, ApInt, Shaped};
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Ty, TypeData, ValueId, AttrData, Attr, StaticSingleAssignment, Context};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
 use crate::behaviors::{AnyExt, Dest, Features, Full, IntForm, ISel, KnownBits, Ret, Test, Word};
@@ -20,7 +21,7 @@ use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::{AtomicOrdering, ICmpPredicate};
 use mlirformat::dialects::aarch64::GprX;
 use crate::passes::conversions::Cast;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use crate::Rewriter;
 
 /// 一块里循环移位不少于这么多条时 ror 不折进按位运算（见 shifted_logic）
@@ -47,25 +48,25 @@ pub(crate) enum Class {
 
 impl Class {
     /// llvm 类型放在哪类寄存器；放不下（向量、聚合、`i128` …）为 `None`
-    pub(super) fn of(t: Ty) -> Option<Self> {
-        match t {
-            TypeData::Integer { width, .. } if *width <= 64 => Some(Self::X(*width)),
-            Ty::INDEX => Some(Self::X(64)),
-            Ty::F32 => Some(Self::F32),
-            Ty::F64 => Some(Self::F64),
+    pub(super) fn of(ctx: &Context, t: Ty) -> Option<Self> {
+        match ctx.ty_data(t) {
+            TypeData::Integer { width, .. } if width <= &64 => Some(Self::X(*width)),
+            &TypeData::Index => Some(Self::X(64)),
+            &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
+            &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
             TypeData::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(64)),
-            TypeData::Shaped(s) if s.kind == ShapedKind::Vector => {
+            _ if let Some(s) = Shaped::of(t, ctx) && s.kind == ShapedKind::Vector => {
                 let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-                let n = u32::try_from(*n).ok()?;
-                let (bits, float) = match &*s.elem {
+                let n = u32::try_from(n).ok()?;
+                let (bits, float) = match ctx.ty_data(s.elem) {
                     TypeData::Integer { width: 1, .. } => (128 / n.max(1), false),
-                    TypeData::Integer { width, .. } => (*width, false),
-                    Ty::F32 => (32, true),
-                    Ty::F64 => (64, true),
+                    TypeData::Integer { width, .. } => (width, false),
+                    &TypeData::Float(mlircontext::FloatKind::F32) => (32, true),
+                    &TypeData::Float(mlircontext::FloatKind::F64) => (64, true),
                     _ => return None,
                 };
                 let total = bits * n;
-                let short = matches!(&*s.elem, TypeData::Integer { width: 1, .. }) && total != 128;
+                let short = matches!(ctx.ty_data(s.elem), TypeData::Integer { width: 1, .. }) && total != 128;
                 (matches!(bits, 8 | 16 | 32 | 64) && matches!(total, 16 | 32 | 64 | 128) && !short).then_some(Self::V { lane: bits, float, bits: total })
             }
             _ => None,
@@ -73,10 +74,10 @@ impl Class {
     }
 
     /// llvm 类型占的各个寄存器：标量一个；`i128` 两个 `x`（低半、高半，同 LLVM 类型合法化的 `ExpandInteger`）
-    pub(super) fn parts(t: Ty) -> Option<Vec<Self>> {
-        match Self::of(t) {
+    pub(super) fn parts(ctx: &Context, t: Ty) -> Option<Vec<Self>> {
+        match Self::of(ctx, t) {
             Some(c) => Some(alloc::vec![c]),
-            None if is_wide(t) => Some(alloc::vec![Self::X(64), Self::X(64)]),
+            None if is_wide(ctx, t) => Some(alloc::vec![Self::X(64), Self::X(64)]),
             None => None,
         }
     }
@@ -141,13 +142,13 @@ impl Class {
 }
 
 /// `i1` 向量（寄存器里每道展开成全 0 / 全 1，内存里是按位压紧的，不能直接存取）
-pub(super) fn is_mask(t: Ty) -> bool {
-    matches!(t, TypeData::Shaped(s) if s.kind == ShapedKind::Vector && matches!(&*s.elem, TypeData::Integer { width: 1, .. }))
+pub(super) fn is_mask(ctx: &Context, t: Ty) -> bool {
+    Shaped::of(t, ctx).is_some_and(|s| s.kind == ShapedKind::Vector && matches!(ctx.ty_data(s.elem), TypeData::Integer { width: 1, .. }))
 }
 
 /// `i128`：放在一对 `x` 寄存器里（见 `conversions/isel/wide.rs`）
-pub(super) fn is_wide(t: Ty) -> bool {
-    matches!(t, TypeData::Integer { width: 128, .. })
+pub(super) fn is_wide(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { width: 128, .. })
 }
 
 /// 浮点虚拟寄存器
@@ -266,8 +267,8 @@ impl Width for Full {
         e.li64(k)
     }
 
-    fn ext_src(e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)> {
-        e.ext_src(v)
+    fn ext_src(ctx: &Context, e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)> {
+        e.ext_src(ctx, v)
     }
 }
 
@@ -409,7 +410,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             self.rw.create(&aarch64::AddsShift { rn, rm, rd, shift, amount, ..Default::default() }, self.at)
         };
         let op = self.rw.ssa().op(n);
-        (op.result(0), op.result(1))
+        (op.results()[0], op.results()[1])
     }
 
     /// `adds lo, a0, b0` + `adc hi, a1, b1`（减：`subs` + `sbc`）；高半已知为 0 的用零寄存器（`adc hi, a1, xzr` 即
@@ -422,7 +423,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         } else {
             self.rw.create(&aarch64::AddsShift { rn: a0, rm: b0, rd: self.xv(), shift: 0, amount: 0, ..Default::default() }, self.at)
         };
-        let (lo, carry) = (self.rw.ssa().op(n).result(0), self.rw.ssa().op(n).result(1));
+        let (lo, carry) = (self.rw.ssa().op(n).results()[0], self.rw.ssa().op(n).results()[1]);
         let hi = if sub {
             self.v(&aarch64::Sbc { rn: a1, rm: b1, carry, rd: self.xv(), ..Default::default() })
         } else {
@@ -465,7 +466,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
     /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
     /// `ubfm x, x, #0, #31`（uxtw）的源；W 型虚拟寄存器的值（写 W 清零高 32 位，如 `ldr w`）就是它自己
-    pub(super) fn u32_src(&self, x: ValueId) -> Option<ValueId> {
+    pub(super) fn u32_src(&self, ctx: &Context, x: ValueId) -> Option<ValueId> {
         let v = self.rw.ssa().value(x);
         if let Some(u) = v.defining::<aarch64::Ubfm>()
             && u.immr == 0
@@ -474,7 +475,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         {
             return Some(u.rn);
         }
-        Gpr::try_from(v.ty()).is_ok_and(|g| !g.wide && g.num.is_none()).then_some(x)
+        Gpr::from_type(ctx, v.ty()).is_ok_and(|g| !g.wide && g.num.is_none()).then_some(x)
     }
 
     pub(super) fn umull(&mut self, a: ValueId, b: ValueId) -> ValueId {
@@ -505,7 +506,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             }
             Err(rm) => self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at),
         };
-        Some(self.rw.ssa().op(n).result(0))
+        Some(self.rw.ssa().op(n).results()[0])
     }
 
     /// 同一处、整数原语 `V` 位宽的发射器（重借用）
@@ -524,12 +525,12 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `v` 是全 1（`movn #0`，或还没转的 llvm 常量 `-1`）
-    fn is_ones(&self, v: ValueId) -> bool {
+    fn is_ones(&self, ctx: &Context, v: ValueId) -> bool {
         let ssa = self.rw.ssa();
         if let Some(m) = ssa.value(v).defining::<aarch64::Movn>() {
             return m.imm16 == 0 && m.hw == 0 && (m.rd.wide || W::BITS == 32);
         }
-        ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(x) == Some(-1)))
+        ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(ctx, x) == Some(-1)))
     }
 
     /// 变量移位的位数：`lslv` / `lsrv` / `asrv` 只看低 log2(位宽) 位，位数是 `and y, #imm`、`imm` 的这几位全是 1 时直接用 `y`
@@ -545,7 +546,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
     /// `v` 是只被一处用的按位取反（`eor x, 全1` 或 `orn zr, x`，同宽）时的 `x`：`and` / `orr` / `eor` 改成
     /// `bic` / `orn` / `eon`（同 LLVM）
-    fn inverted(&self, v: ValueId) -> Option<ValueId> {
+    fn inverted(&self, ctx: &Context, v: ValueId) -> Option<ValueId> {
         let ssa = self.rw.ssa();
         let val = ssa.value(v);
         if val.uses().len() != 1 {
@@ -557,15 +558,15 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             && x.rd.num.is_none()
             && x.rd.wide == wide
         {
-            if self.is_ones(x.rm) {
+            if self.is_ones(ctx, x.rm) {
                 return Some(x.rn);
             }
-            if self.is_ones(x.rn) {
+            if self.is_ones(ctx, x.rn) {
                 return Some(x.rm);
             }
         }
         let o = val.defining::<aarch64::OrnShift>()?;
-        (o.amount == 0 && o.rd.num.is_none() && o.rd.wide == wide && self.is_zero_reg(o.rn)).then_some(o.rm)
+        (o.amount == 0 && o.rd.num.is_none() && o.rd.wide == wide && self.is_zero_reg(ctx, o.rn)).then_some(o.rm)
     }
 
     /// 同 [`Self::shifted`]，再加循环右移（`ror` 即 `extr x, x, x, #r`，shift 字段 3）：`and` / `orr` / `eor` 用，`add` / `sub` 没有
@@ -718,18 +719,18 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     /// 插一条指令，返回第一个结果
     pub(super) fn v<T: Op>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().op(n).result(0)
+        self.rw.ssa().op(n).results()[0]
     }
 
     /// 插一条设标志的指令，返回标志（第二个结果）
     fn flags<T: Op>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().op(n).result(1)
+        self.rw.ssa().op(n).results()[1]
     }
 
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
-    pub(super) fn parts(&mut self, v: ValueId) -> Option<Vec<ValueId>> {
-        if Class::of(self.rw.ssa().value(v).ty()).is_some() {
+    pub(super) fn parts(&mut self, ctx: &Context, v: ValueId) -> Option<Vec<ValueId>> {
+        if Class::of(ctx, self.rw.ssa().value(v).ty()).is_some() {
             return Some(alloc::vec![self.get(v)?]);
         }
         let (lo, hi) = self.pair(v)?;
@@ -740,35 +741,35 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     fn entry(&self) -> mlircontext::BlockId {
         let ssa = self.rw.ssa();
         let f = ssa.op(self.at).ancestors().find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() || ssa.op(o).is::<mlirformat::dialects::llvm::LLVMFuncOp>()).expect("转换的 op 在函数里");
-        ssa.region(ssa.op(f).region(0)).blocks()[0]
+        ssa.region(ssa.op(f).regions()[0]).blocks()[0]
     }
 
     /// 入口块里第 `k` 个（从 0 起）`!aarch64.x<31>` 参数，不够就添
-    fn r31(&mut self, k: usize) -> ValueId {
+    fn r31(&mut self, ctx: &Context, k: usize) -> ValueId {
         let entry = self.entry();
         loop {
             let ssa = self.rw.ssa();
-            let found: alloc::vec::Vec<ValueId> = ssa.block(entry).args().iter().copied().filter(|&v| Gpr::try_from(ssa.value(v).ty()) == Ok(Gpr::x(R31))).collect();
+            let found: alloc::vec::Vec<ValueId> = ssa.block(entry).args().iter().copied().filter(|&v| Gpr::from_type(ctx, ssa.value(v).ty()) == Ok(Gpr::x(R31))).collect();
             if let Some(&v) = found.get(k) {
                 return v;
             }
-            let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&Type::from(Gpr::x(R31)));
+            let h_ty = Gpr::x(R31).ty(ctx);
             self.rw.add_arg(entry, h_ty);
         }
     }
 
     /// 进入函数时的 `sp`
-    pub(super) fn sp(&mut self) -> ValueId {
-        self.r31(0)
+    pub(super) fn sp(&mut self, ctx: &Context) -> ValueId {
+        self.r31(ctx, 0)
     }
 
     /// 入口块里物理寄存器 `r` 的 live-in（编号不为 31；没有就添一个入口块参数）
-    pub(super) fn live_in(&mut self, r: Gpr) -> ValueId {
+    pub(super) fn live_in(&mut self, ctx: &Context, r: Gpr) -> ValueId {
         let entry = self.entry();
-        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
+        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::from_type(ctx, self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
-        let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&Type::from(r));
+        let h_ty = r.ty(ctx);
         self.rw.add_arg(entry, h_ty)
     }
 
@@ -802,25 +803,25 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `v` 是只被一处用的取负（`sub zr, x` 或 `sub (movz #0), x`，宽 `wide`）时的 `x`：`a + v` 改成 `sub a, x`
-    fn negated(&self, v: ValueId, wide: bool) -> Option<ValueId> {
+    fn negated(&self, ctx: &Context, v: ValueId, wide: bool) -> Option<ValueId> {
         let ssa = self.rw.ssa();
         let val = ssa.value(v);
         let s = val.defining::<aarch64::SubShift>()?;
         // 常量最后一轮才转：这时 `0` 还是 llvm 常量接的类型转换
-        let cast_zero = ssa.value(s.rn).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(x) == Some(0)));
-        let zero = self.is_zero_reg(s.rn) || cast_zero || ssa.value(s.rn).defining::<aarch64::Movz>().is_some_and(|m| m.imm16 == 0);
+        let cast_zero = ssa.value(s.rn).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(ctx, x) == Some(0)));
+        let zero = self.is_zero_reg(ctx, s.rn) || cast_zero || ssa.value(s.rn).defining::<aarch64::Movz>().is_some_and(|m| m.imm16 == 0);
         (val.uses().len() == 1 && zero && s.amount == 0 && s.rd.num.is_none() && s.rd.wide == wide).then_some(s.rm)
     }
 
     /// `a + (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `add x, x, w, sxtw #sh`（同 LLVM）；`b` 是取负的
     /// `-x` 时 `sub a, x, lsl #sh`（同 LLVM）
-    pub(super) fn add_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
-        if let Some(x) = self.negated(b, true) {
+    pub(super) fn add_lsl(&mut self, ctx: &Context, a: ValueId, b: ValueId, sh: u8) -> ValueId {
+        if let Some(x) = self.negated(ctx, b, true) {
             return self.v(&aarch64::SubShift { rn: a, rm: x, rd: XV, shift: 0, amount: sh, ..Default::default() });
         }
         if sh <= 4
-            && !self.is_zero_reg(a)
-            && let Some((src, option)) = self.ext_src(b)
+            && !self.is_zero_reg(ctx, a)
+            && let Some((src, option)) = self.ext_src(ctx, b)
         {
             return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: sh, ..Default::default() });
         }
@@ -828,10 +829,10 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `a - (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `sub x, x, w, sxtw #sh`（同 LLVM）
-    pub(super) fn sub_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
+    pub(super) fn sub_lsl(&mut self, ctx: &Context, a: ValueId, b: ValueId, sh: u8) -> ValueId {
         if sh <= 4
-            && !self.is_zero_reg(a)
-            && let Some((src, option)) = self.ext_src(b)
+            && !self.is_zero_reg(ctx, a)
+            && let Some((src, option)) = self.ext_src(ctx, b)
         {
             return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: sh, ..Default::default() });
         }
@@ -840,7 +841,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
     /// `v` 是从低 8 / 16 / 32 位扩展到 64 位的（`ubfm` / `sbfm x, x, #0, #7|15|31`，即 uxtb … sxtw）时的
     /// （源，带扩展形式的 option）：`add` / `sub` / 寄存器偏移的取数存数直接读源
-    pub(super) fn ext_src(&self, v: ValueId) -> Option<(ValueId, u8)> {
+    pub(super) fn ext_src(&self, ctx: &Context, v: ValueId) -> Option<(ValueId, u8)> {
         let val = self.rw.ssa().value(v);
         let (rn, rd, signed, immr, imms) = if let Some(b) = val.defining::<aarch64::Ubfm>() {
             (b.rn, b.rd, false, b.immr, b.imms)
@@ -858,16 +859,16 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             _ => return None,
         };
         // 源是零寄存器时 31 号在带扩展的形式里也是零寄存器（Rm），但不值得：留给常量折叠
-        if Gpr::try_from(self.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num.is_some()) {
+        if Gpr::from_type(ctx, self.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num.is_some()) {
             return None;
         }
         Some((rn, size | u8::from(signed) << 2))
     }
 
     /// 寄存器拷贝（`mov`，即 `add rd, a, #0`），结果为 `rd`（虚拟或物理）
-    pub(super) fn mv_to(&mut self, a: ValueId, rd: Gpr) -> ValueId {
+    pub(super) fn mv_to(&mut self, ctx: &Context, a: ValueId, rd: Gpr) -> ValueId {
         // `add` 的编号 31 是 sp：零寄存器拷成 `movz #0`
-        if self.is_zero_reg(a) {
+        if self.is_zero_reg(ctx, a) {
             return self.v(&aarch64::Movz { rd, imm16: 0, hw: 0, ..Default::default() });
         }
         // 一条指令的常量（`movz` / `movn`、零寄存器上的 `orr #imm`）在目标寄存器里重新物化，
@@ -881,7 +882,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
             return self.v(&aarch64::Movn { rd, ..m });
         }
         if let Some(m) = ssa.value(a).defining::<aarch64::OrrImm>().filter(|m| m.rd.num.is_none() && wide(m.rd))
-            && self.is_zero_reg(m.rn)
+            && self.is_zero_reg(ctx, m.rn)
         {
             return self.v(&aarch64::OrrImm { rd, ..m });
         }
@@ -889,13 +890,13 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `v` 是零寄存器：入口块里不是第一个的 `!aarch64.x<31>` 参数
-    pub(super) fn is_zero_reg(&self, v: ValueId) -> bool {
+    pub(super) fn is_zero_reg(&self, ctx: &Context, v: ValueId) -> bool {
         let ssa = self.rw.ssa();
-        if Gpr::try_from(ssa.value(v).ty()) != Ok(Gpr::x(R31)) {
+        if Gpr::from_type(ctx, ssa.value(v).ty()) != Ok(Gpr::x(R31)) {
             return false;
         }
         let entry = self.entry();
-        ssa.block(entry).args().iter().copied().find(|&x| Gpr::try_from(ssa.value(x).ty()) == Ok(Gpr::x(R31))) != Some(v)
+        ssa.block(entry).args().iter().copied().find(|&x| Gpr::from_type(ctx, ssa.value(x).ty()) == Ok(Gpr::x(R31))) != Some(v)
     }
 
     /// 浮点寄存器拷贝（`fmov`），结果为 `rd`
@@ -981,7 +982,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Err(k) if k >= 0 => rw.create_at(&aarch64::SubsImm { rn, rd, imm12: k as u16, lsl12: false, ..Default::default() }, at),
             Err(k) => rw.create_at(&aarch64::AddsImm { rn, rd, imm12: (-k) as u16, lsl12: false, ..Default::default() }, at),
         };
-        rw.ssa().op(cmp).result(1)
+        rw.ssa().op(cmp).results()[1]
     }
 
     const FEATURES: Features = Features {
@@ -1004,30 +1005,32 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        let c = Class::of(self.rw.ssa().value(v).ty())?;
+        let ctx = self.rw.ctx();
+        let c = Class::of(ctx, self.rw.ssa().value(v).ty())?;
         let virt = c.virt();
         // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器）：直接用，免得留下转不掉的 物理 → llvm → 虚拟
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
             && let (TypeData::Extended(a), TypeData::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
             && (a.name == b.name
-                || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q))
+                || (c.is_vec() && Fpr::from_type(ctx, self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q))
                 // 虚拟的 w 寄存器（零扩展的取数 `ldrb` / `ldrh` / `ldr w`）：写 w 清零高 32 位，当 x 读就是零扩展的值
-                || (matches!(c, Class::X(_)) && Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| !g.wide && g.num.is_none())))
+                || (matches!(c, Class::X(_)) && Gpr::from_type(ctx, self.rw.ssa().value(input).ty()).is_ok_and(|g| !g.wide && g.num.is_none())))
         {
             // 零寄存器（一对寄存器里为 0 的半边）不能原样交出去：`add_imm` / `subs_imm` / 取数存数的基址里 31 号是 SP
-            if Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| g.num == Some(R31)) {
+            if Gpr::from_type(ctx, self.rw.ssa().value(input).ty()).is_ok_and(|g| g.num == Some(R31)) {
                 return Some(self.li(0));
             }
             return Some(input);
         }
-        Some(Cast::to(self.rw, v, &virt, self.at))
+        Some(Cast::to(self.rw, v, virt, self.at))
     }
 
     /// `i128` 值 `v` 的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；否则插一个一转二的转换
     /// （定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
     fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        if !is_wide(self.rw.ssa().value(v).ty()) {
+        let ctx = self.rw.ctx();
+        if !is_wide(ctx, self.rw.ssa().value(v).ty()) {
             return None;
         }
         if let Some(k) = self.const_wide(v) {
@@ -1046,8 +1049,8 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         // 已转换的：两半可能有物理寄存器（零寄存器），直接用
         if let Some(c) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [lo, hi] = c.inputs[..]
-            && Gpr::try_from(self.rw.ssa().value(lo).ty()).is_ok()
-            && Gpr::try_from(self.rw.ssa().value(hi).ty()).is_ok()
+            && Gpr::from_type(ctx, self.rw.ssa().value(lo).ty()).is_ok()
+            && Gpr::from_type(ctx, self.rw.ssa().value(hi).ty()).is_ok()
         {
             return Some((lo, hi));
         }
@@ -1059,40 +1062,43 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
     fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let ctx = self.rw.ctx();
         let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        if !is_wide(self.rw.ssa().cfg().interners().legacy_type(c.res)) {
+        if !is_wide(ctx, c.res) {
             return None;
         }
-        if !matches!(c.value, AttrData::Int { .. }) {
+        if !matches!(ctx.attr_data(c.value), AttrData::Int { .. }) {
             return None;
         }
         // 按 128 位读（负数、超出 i128 的无符号写法都按 2^128 回绕）
-        Some(c.value.int_at(&Type::int(128))?.signed())
+        Some(ApInt::of_attr(ctx, c.value, ctx.int(128))?.signed())
     }
 
     /// 零寄存器
     fn zero(&mut self) -> ValueId {
-        self.r31(1)
+        let ctx = self.rw.ctx();
+        self.r31(ctx, 1)
     }
 
     /// 64 位加扩展来的值用带扩展的形式（`add x, x, w, sxtw`）
     /// 带扩展的形式里编号 31 的 `Rn` 是 `sp` 不是零寄存器：`a` 是零寄存器时不用（`neg` 即 `sub zr, ..`）
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if !self.is_zero_reg(a)
+        let ctx = self.rw.ctx();
+        if !self.is_zero_reg(ctx, a)
             && let Some((src, option)) = W::ext_src(self, b)
         {
             return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: 0, ..Default::default() });
         }
-        if !self.is_zero_reg(b)
+        if !self.is_zero_reg(ctx, b)
             && let Some((src, option)) = W::ext_src(self, a)
         {
             return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0, ..Default::default() });
         }
         // `a + (-x)`：`sub a, x`（取负没人用了，收尾删掉）
-        if let Some(x) = self.negated(b, W::BITS == 64) {
+        if let Some(x) = self.negated(ctx, b, W::BITS == 64) {
             return self.v(&aarch64::SubShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
-        if let Some(x) = self.negated(a, W::BITS == 64) {
+        if let Some(x) = self.negated(ctx, a, W::BITS == 64) {
             return self.v(&aarch64::SubShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
         if let Some((rm, shift, amount)) = self.shifted(b) {
@@ -1111,7 +1117,8 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 带扩展的形式里编号 31 的 `Rn` 是 `sp`：`a` 是零寄存器（`neg`）时不用
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if !self.is_zero_reg(a)
+        let ctx = self.rw.ctx();
+        if !self.is_zero_reg(ctx, a)
             && let Some((src, option)) = W::ext_src(self, b)
         {
             return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: 0, ..Default::default() });
@@ -1123,10 +1130,11 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if let Some(x) = self.inverted(b) {
+        let ctx = self.rw.ctx();
+        if let Some(x) = self.inverted(ctx, b) {
             return self.v(&aarch64::BicShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
-        if let Some(x) = self.inverted(a) {
+        if let Some(x) = self.inverted(ctx, a) {
             return self.v(&aarch64::BicShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
         let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
@@ -1177,6 +1185,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let ctx = self.rw.ctx();
         // `(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
         // （同 LLVM 的位段插入；hex 解码把一个字节放进低 8 位：`and; ubfx; orr` → `bfxil`）
         {
@@ -1212,10 +1221,10 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
                 }
             }
         }
-        if let Some(x) = self.inverted(b) {
+        if let Some(x) = self.inverted(ctx, b) {
             return self.v(&aarch64::OrnShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
-        if let Some(x) = self.inverted(a) {
+        if let Some(x) = self.inverted(ctx, a) {
             return self.v(&aarch64::OrnShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
         let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
@@ -1227,15 +1236,16 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let ctx = self.rw.ctx();
         // 全 1：`mvn`（`orn rd, zr, a`），一条
-        if self.is_ones(b) && !self.is_ones(a) {
+        if self.is_ones(ctx, b) && !self.is_ones(ctx, a) {
             let z = self.zero();
             return self.v(&aarch64::OrnShift { rn: z, rm: a, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
-        if let Some(x) = self.inverted(b) {
+        if let Some(x) = self.inverted(ctx, b) {
             return self.v(&aarch64::EonShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
-        if let Some(x) = self.inverted(a) {
+        if let Some(x) = self.inverted(ctx, a) {
             return self.v(&aarch64::EonShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0, ..Default::default() });
         }
         let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
@@ -1439,8 +1449,9 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 物理寄存器（零寄存器等）拷进虚拟寄存器
     fn to_virt(&mut self, x: ValueId) -> ValueId {
-        match Gpr::try_from(self.rw.ssa().value(x).ty()) {
-            Ok(g) if g.num.is_some() => self.mv_to(x, XV),
+        let ctx = self.rw.ctx();
+        match Gpr::from_type(ctx, self.rw.ssa().value(x).ty()) {
+            Ok(g) if g.num.is_some() => self.mv_to(ctx, x, XV),
             _ => x,
         }
     }
@@ -1478,6 +1489,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 一边是全 1（`mov #-1` 即 `movn #0`）时 `csinv rd, 另一边, zr`（同 LLVM，省掉物化全 1）
     fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId {
+        let ctx = self.rw.ctx();
         let ones = |e: &Self, v: ValueId| {
             e.rw.ssa().value(v).defining::<aarch64::Movn>().is_some_and(|m| m.imm16 == 0 && m.hw == 0 && m.rd.num.is_none() && (m.rd.wide || W::BITS == 32))
         };
@@ -1493,7 +1505,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         // （K / K + 1）出 `csinc`（`select c, 1, 0` 即 `cset`、`select c, 0, 1` 即 `cset` 取反，K 为 0 时一个寄存器都不用）。
         // kern::regex 每字节的 `mov x1, #0; csel w2, w2, w1` 与 `mov x1, #1; mov x2, #2; csel x24, x1, x2`
         let k = |e: &Self, v: ValueId| -> Option<i64> {
-            if e.is_zero_reg(v) {
+            if e.is_zero_reg(ctx, v) {
                 return Some(0);
             }
             e.rw.ssa().value(v).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && (m.rd.wide || W::BITS == 32)).map(|m| i64::from(m.imm16) << (16 * u32::from(m.hw)))
@@ -1555,8 +1567,8 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
         super::atomic::cmpxchg(&mut *self.rw, op, r)
     }
 
-    fn mem_kind(t: Ty, _load: bool) -> Option<Class> {
-        super::mem::mem_kind(t)
+    fn mem_kind(ctx: &Context, t: Ty, _load: bool) -> Option<Class> {
+        super::mem::mem_kind(ctx, t)
     }
 
     fn symbol_addr(&mut self, name: &str) -> ValueId {
@@ -1566,7 +1578,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// 线程局部量的地址由 `threadlocal.address` 那条规则生成（TLS 序列）
     fn addr_of_skip(&self, op: OpId) -> bool {
         let ssa = self.rw.ssa();
-        let uses = ssa.value(ssa.op(op).result(0)).uses();
+        let uses = ssa.value(ssa.op(op).results()[0]).uses();
         !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::ThreadlocalAddressOp>())
     }
 
@@ -1580,7 +1592,8 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn addr(&mut self, p: ValueId, k: Class) -> super::mem::MemAddr {
-        super::mem::mem_addr(&self.view::<Full>(), p, k)
+        let ctx = self.rw.ctx();
+        super::mem::mem_addr(ctx, &self.view::<Full>(), p, k)
     }
 
     /// 偏移不是宽度的倍数时编码层自己用不缩放的（`ldur` 一类，偏移都很小）
@@ -1613,12 +1626,13 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
+        let ctx = self.rw.ctx();
         let rets: Vec<Class> = rets.iter().map(|r| match r {
             Ret::X64 => Class::X(64),
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(&mut self.view::<Full>(), Ok(name), args, &Conv::<Aapcs64>::default(), &rets)
+        emit_call(ctx, &mut self.view::<Full>(), Ok(name), args, &Conv::<Aapcs64>::default(), &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -1640,7 +1654,7 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             self.rw.create(&aarch64::AddsImm { rn: a, rd, imm12, lsl12: false, ..Default::default() }, self.at)
         };
         let op = self.rw.ssa().op(n);
-        Some((op.result(0), op.result(1)))
+        Some((op.results()[0], op.results()[1]))
     }
 
     /// 负立即数要换成反过来的运算，进位就不对了
@@ -1680,17 +1694,18 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
 
-    fn width_of(t: Ty) -> Option<u32> {
-        Class::of(t).and_then(Class::width)
+    fn width_of(ctx: &Context, t: Ty) -> Option<u32> {
+        Class::of(ctx, t).and_then(Class::width)
     }
 
 
-    fn layout_ty(t: Ty) -> Option<Ty> {
-        Ty::of(t)
+    fn layout_ty(ctx: &Context, t: Ty) -> Option<LlvmTy> {
+        LlvmTy::of(ctx, t)
     }
 
     /// `add x, x, w, lsl #s`（元素大小是不到 64 的 2 的幂），否则乘加
     fn gep_index(&mut self, acc: ValueId, v: ValueId, scale: i64) -> Option<ValueId> {
+        let ctx = self.rw.ctx();
         let mut e = self.view::<Full>();
         let x = e.get(v)?;
         // 窄下标的高位不定义：按 LLVM 语义符号扩展到 64 位（`sxtw` 由 `add_lsl` 折成 `add x, x, w, sxtw #s`）
@@ -1699,9 +1714,9 @@ impl<'s, 'a, W: Width> ISel<'s, 'a> for Emit<'_, 's, 'a, W> {
             _ => x,
         };
         Some(match scale {
-            s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
+            s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(ctx, acc, x, s.trailing_zeros() as u8),
             // 负的 2 的幂（倒着走的指针 `p - i * 16`）：`sub x, base, x, lsl #4`（同 LLVM），不装常量再乘
-            s if s < 0 && s.unsigned_abs().is_power_of_two() && s.unsigned_abs() < 1 << 6 => e.sub_lsl(acc, x, s.unsigned_abs().trailing_zeros() as u8),
+            s if s < 0 && s.unsigned_abs().is_power_of_two() && s.unsigned_abs() < 1 << 6 => e.sub_lsl(ctx, acc, x, s.unsigned_abs().trailing_zeros() as u8),
             // 拆得成移位加减的常量不用乘法；其余与基址合成一条 `madd`（同 LLVM）
             s => match MulImm::of(s, 64) {
                 Some(m) => {

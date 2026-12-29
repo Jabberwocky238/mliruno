@@ -4,13 +4,14 @@
 //! `cf.switch` 各登记一次，展开到每个分支 op 上时排在登记位置：`cf.cond_br` 上在它自己的规则之后，`cf.switch`
 //! 上在它自己的规则之前，`cf.br` 上在 `BranchOp::canonicalize` 之后（那里已经对唯一的后继做过同样的事，不再重复）。
 
+use crate::consts::CtxBuild;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashSet;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, Signedness, Ty, TypeData, ValueId};
-use mlirformat::{ApInt, Const};
-use StaticSingleAssignment;
+use mlircontext::{Attr, AttrData, BlockId, OpId, Signedness, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApInt, Const, Shaped, Printer};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::{arith, cf, ub};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -293,7 +294,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 },
                 op,
             );
-            merged.push(rw.ssa().op(s).result(0));
+            merged.push(rw.ssa().op(s).results()[0]);
         }
         replace_with_br(rw, op, dest, merged)
     }
@@ -326,6 +327,7 @@ struct CondBranchTruthPropagation;
 
 impl CondBranchTruthPropagation {
     fn propagate(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, dest: BlockId, value: bool) -> bool {
+        let ctx = rw.ctx();
         if single_pred(rw.ssa(), dest).is_none() {
             return false;
         }
@@ -340,13 +342,13 @@ impl CondBranchTruthPropagation {
             let k = *c.get_or_insert_with(|| {
                 let n = rw.create(
                     &arith::Constant {
-                        value: Const::int(ApInt::new(1, i128::from(value)), Ty::I1).into(),
+                        value: Const::int(ApInt::new(1, i128::from(value)), Ty::I1).into_attr(ctx),
                         result: mlircontext::Ty::I1,
                         ..Default::default()
                     },
                     op,
                 );
-                rw.ssa().op(n).result(0)
+                rw.ssa().op(n).results()[0]
             });
             rw.set_operand(u.op, u.index as usize, k);
         }
@@ -424,8 +426,8 @@ pub(crate) struct Case {
 }
 
 /// `case_values` 里各个值的写法（`dense<42>` 是 `n` 个 42）
-fn case_values(a: Option<Attr>, n: usize) -> Vec<String> {
-    let Some(AttrData::Builtin { body, .. }) = a else { return Vec::new() };
+fn case_values(ctx: &Context, a: Option<Attr>, n: usize) -> Vec<String> {
+    let Some(AttrData::Builtin { body, .. }) = a.map(|x| ctx.attr_data(x)) else { return Vec::new() };
     let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
     match inner.strip_prefix('[') {
         Some(list) => list.trim_end_matches(']').split(',').map(|v| v.trim().to_string()).collect(),
@@ -433,9 +435,9 @@ fn case_values(a: Option<Attr>, n: usize) -> Vec<String> {
     }
 }
 
-pub(crate) fn cases(s: &cf::Switch) -> Vec<Case> {
-    let values = case_values(s.case_values.as_ref(), s.case_destinations.len());
-    let sizes = s.case_operand_segments.ints().unwrap_or_default();
+pub(crate) fn cases(ctx: &Context, s: &cf::Switch) -> Vec<Case> {
+    let values = case_values(ctx, s.case_values, s.case_destinations.len());
+    let sizes = Const::ints_of(ctx, s.case_operand_segments).unwrap_or_default();
     let mut at = 0;
     let mut out = Vec::with_capacity(s.case_destinations.len());
     for (i, (&dest, value)) in s.case_destinations.iter().zip(values).enumerate() {
@@ -451,20 +453,21 @@ pub(crate) fn cases(s: &cf::Switch) -> Vec<Case> {
 }
 
 /// 分支值截断到 `ty` 位宽后的位模式（不是整数时按 64 位）
-pub(crate) fn case_bits(value: &str, ty: Ty) -> Option<u128> {
+pub(crate) fn case_bits(ctx: &Context, value: &str, ty: Ty) -> Option<u128> {
     let v: i128 = match value {
         "true" => 1,
         "false" => 0,
         s => s.parse().ok()?,
     };
-    let (w, _) = ty.int_width().unwrap_or((64, Signedness::Signless));
+    let (w, _) = Shaped::int_width_of(ty, ctx).unwrap_or((64, Signedness::Signless));
     let mask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
     Some(v as u128 & mask)
 }
 
 /// 按分支新建 `cf.switch`（分支值沿用原来的写法）
 pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
-    let flag_ty = ssa.value(flag).ty().clone().into_static();
+    let ctx = ssa.ctx();
+    let flag_ty = ssa.value(flag).ty().clone();
     let case_values = (!cases.is_empty()).then(|| {
         let vs: Vec<&str> = cases.iter().map(|c| c.value.as_str()).collect();
         let body = if vs.iter().all(|v| *v == vs[0]) {
@@ -475,7 +478,7 @@ pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, defau
         AttrData::Builtin {
             name: "dense".into(),
             body: body.into(),
-            ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), flag_ty))),
+            ty: Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{}x{}>", vs.len(), Printer::type_text(ctx, flag_ty)))),
         }
     });
     let sizes: Vec<usize> = cases.iter().map(|c| c.operands.len()).collect();
@@ -484,7 +487,7 @@ pub(crate) fn make_switch(ssa: &StaticSingleAssignment<'_>, flag: ValueId, defau
         default_operands,
         default_destination,
         case_values,
-        case_operand_segments: NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array"),
+        case_operand_segments: ctx.dense_array(32, &sizes),
         ..Default::default()
     };
     for c in cases {
@@ -502,8 +505,9 @@ fn replace_with_switch(rw: &mut Rewriter<'_, '_>, root: OpId, s: &cf::Switch) ->
 
 /// 按已知的分支值跳转（MLIR 的 `foldSwitch`）
 fn fold_switch(rw: &mut Rewriter<'_, '_>, op: OpId, r: &cf::Switch, bits: Option<u128>) -> bool {
+    let ctx = rw.ctx();
     let ty = rw.ssa().value(r.flag).ty();
-    match cases(r).into_iter().find(|c| bits.is_some() && case_bits(&c.value, ty) == bits) {
+    match cases(ctx, r).into_iter().find(|c| bits.is_some() && case_bits(ctx, &c.value, ty) == bits) {
         Some(c) => replace_with_br(rw, op, c.dest, c.operands),
         None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
     }
@@ -530,7 +534,8 @@ impl<'a> Rule<'a> for DropSwitchCasesThatMatchDefault {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let all = cases(r);
+        let ctx = rw.ctx();
+        let all = cases(ctx, r);
         let n = all.len();
         let kept: Vec<Case> = all.into_iter().filter(|c| c.dest != r.default_destination || c.operands != r.default_operands).collect();
         if kept.len() == n {
@@ -560,10 +565,11 @@ impl<'a> Rule<'a> for PassThroughSwitch {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         let mut changed = false;
         let mut new_cases = Vec::new();
-        for mut c in cases(r) {
+        for mut c in cases(ctx, r) {
             if let Some((d, ops)) = collapse(ssa, c.dest, &c.operands) {
                 (c.dest, c.operands) = (d, ops);
                 changed = true;
@@ -593,6 +599,7 @@ impl<'a> Rule<'a> for SwitchFromSwitchOnSameCondition {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(current) = ssa.op(op).parent_block() else { return false };
         let Some(pred) = single_pred(ssa, current) else { return false };
@@ -601,9 +608,9 @@ impl<'a> Rule<'a> for SwitchFromSwitchOnSameCondition {
             return false;
         }
         let ty = ssa.value(r.flag).ty();
-        match cases(&p).into_iter().find(|c| c.dest == current) {
+        match cases(ctx, &p).into_iter().find(|c| c.dest == current) {
             Some(c) => {
-                let bits = case_bits(&c.value, ty);
+                let bits = case_bits(ctx, &c.value, ty);
                 fold_switch(rw, op, r, bits)
             }
             None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
@@ -618,6 +625,7 @@ impl<'a> Rule<'a> for SwitchFromDefaultSwitchOnSameCondition {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         let Some(current) = ssa.op(op).parent_block() else { return false };
         let Some(pred) = single_pred(ssa, current) else { return false };
@@ -626,10 +634,10 @@ impl<'a> Rule<'a> for SwitchFromDefaultSwitchOnSameCondition {
             return false;
         }
         let ty = ssa.value(r.flag).ty();
-        let remove: HashSet<Option<u128>> = cases(&p).iter().filter(|c| c.dest != current).map(|c| case_bits(&c.value, ty)).collect();
-        let all = cases(r);
+        let remove: HashSet<Option<u128>> = cases(ctx, &p).iter().filter(|c| c.dest != current).map(|c| case_bits(ctx, &c.value, ty)).collect();
+        let all = cases(ctx, r);
         let n = all.len();
-        let kept: Vec<Case> = all.into_iter().filter(|c| !remove.contains(&case_bits(&c.value, ty))).collect();
+        let kept: Vec<Case> = all.into_iter().filter(|c| !remove.contains(&case_bits(ctx, &c.value, ty))).collect();
         if kept.len() == n {
             return false;
         }

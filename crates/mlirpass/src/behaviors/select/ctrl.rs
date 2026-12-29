@@ -7,9 +7,11 @@
 //! - 传给后继块的值换成寄存器里的值（[`pass_args`]）；`switch` 的各分支先在原块里备好比较值与块参数，
 //!   再逐个拆块比较（`i128` 先算 `(lo ^ klo) | (hi ^ khi)` 再与 0 比）。
 
+use crate::consts::CtxBuild;
+use mlirformat::{Shaped, Const};
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, ValueId};
+use mlircontext::{BlockId, OpId, ValueId, Context, AttrData, StaticSingleAssignment};
 use mlircontext::At;
 use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
@@ -28,11 +30,11 @@ pub(crate) fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
 
 /// 传给后继块的值换成寄存器里的值：与块参数的展开次序一致（见各目标的 `mod.rs`），各值的第一部分依次在前，
 /// `i128` 的高半依次添在最后；物理寄存器先拷进虚拟寄存器（[`ISel::to_virt`]）
-pub(crate) fn pass_args<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+pub(crate) fn pass_args<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, vs: &[ValueId]) -> Option<Vec<ValueId>> {
     let mut out = Vec::with_capacity(vs.len());
     let mut his = Vec::new();
     for &v in vs {
-        if wide_of::<E>(e.rw().ssa().value(v).ty()) {
+        if wide_of::<E>(ctx, e.rw().ssa().value(v).ty()) {
             let (lo, hi) = e.pair(v)?;
             out.push(e.to_virt(lo));
             his.push(e.to_virt(hi));
@@ -54,7 +56,7 @@ pub(crate) fn jump<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, from: BlockId, dest: 
 /// 条件跳转：在块 `from` 末尾按 `test` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
 /// `weights`：llvm `cond_br` 的（真去向，假去向）权重，按机器条件跳转的后继次序（跳转目标，落空目标）挂成可丢弃属性
 /// [`WEIGHTS`]，给机器层的块频率（`BlockFreq`）用
-pub(crate) fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
+pub(crate) fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
     let next = next_block(e.rw(), from);
     // 条件跳转所在的块与（跳转目标，落空目标）的权重
     let (at, w) = if next == Some(f.0) {
@@ -74,7 +76,7 @@ pub(crate) fn branch<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: Blo
     if let Some((a, b)) = w
         && let Some(j) = e.rw().ssa().block(at).ops().filter(|&o| o != op).last()
     {
-        e.rw().set_attr(j, WEIGHTS, Attribute::dense_array(32, &[a, b]));
+        e.rw().set_attr(j, WEIGHTS, ctx.dense_array(32, &[a, b]));
     }
     e.rw().erase(op);
 }
@@ -87,9 +89,10 @@ impl<'a> Select<'a> for llvm::BrOp {
     where
         'a: 's,
     {
+        let ctx = &e.ir().ctx().clone();
         let r = self;
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
-        let Some(args) = pass_args(e, &r.dest_operands) else { return false };
+        let Some(args) = pass_args(ctx, e, &r.dest_operands) else { return false };
         jump(e, from, (r.dest, args), At::Before(op));
         e.rw().erase(op);
         true
@@ -101,8 +104,9 @@ impl<'a> Select<'a> for llvm::CondBrOp {
     where
         'a: 's,
     {
+        let ctx = &e.ir().ctx().clone();
         let r = self;
-        if super::overflow::select_branch(e, op, r) {
+        if super::overflow::select_branch(ctx, e, op, r) {
             return true;
         }
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
@@ -114,8 +118,8 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             let logic = e.rw().ssa().value(r.condition).defining_op();
             let (Some(dx), Some(dy)) = (e.rw().ssa().value(x).defining_op(), e.rw().ssa().value(y).defining_op()) else { return false };
             let (Some(cx), Some(cy)) = (int_compare(e.rw().ssa(), dx), int_compare(e.rw().ssa(), dy)) else { return false };
-            let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
-            let Some((fx, condx)) = icmp(e, &cx) else { return false };
+            let (Some(ta), Some(fa)) = (pass_args(ctx, e, &r.true_dest_operands), pass_args(ctx, e, &r.false_dest_operands)) else { return false };
+            let Some((fx, condx)) = icmp(ctx, e, &cx) else { return false };
             let testx = e.settle(Test::Flags(fx, condx));
             let cont = e.rw().split_block(op);
             if and {
@@ -123,9 +127,9 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             } else {
                 e.cond_jump(testx, false, (r.true_dest, ta.clone()), (cont, Vec::new()), At::End(from));
             }
-            let Some((fy, condy)) = icmp(e, &cy) else { return false };
-            let weights = r.branch_weights.as_ref().and_then(|a| a.ints()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
-            branch(e, op, cont, Test::Flags(fy, condy), (r.true_dest, ta), (r.false_dest, fa), weights);
+            let Some((fy, condy)) = icmp(ctx, e, &cy) else { return false };
+            let weights = r.branch_weights.as_ref().and_then(|a| Const::ints_of(ctx, *a)).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
+            branch(ctx, e, op, cont, Test::Flags(fy, condy), (r.true_dest, ta), (r.false_dest, fa), weights);
             if let Some(d) = logic {
                 erase_if_dead(e, d);
             }
@@ -172,9 +176,9 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                 ICmpPredicate::Ne => false,
                 _ => return None,
             };
-            let x = if e.const_int(c.rhs) == Some(0) {
+            let x = if e.const_int(ctx, c.rhs) == Some(0) {
                 c.lhs
-            } else if e.const_int(c.lhs) == Some(0) {
+            } else if e.const_int(ctx, c.lhs) == Some(0) {
                 c.rhs
             } else {
                 return None;
@@ -191,12 +195,12 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                 let w = value_width(e, c.lhs)?;
                 match c.predicate {
                     ICmpPredicate::Eq | ICmpPredicate::Ne => {
-                        let (x, z) = if e.const_int(c.rhs) == Some(0) { (c.lhs, true) } else { (c.rhs, e.const_int(c.lhs) == Some(0)) };
+                        let (x, z) = if e.const_int(ctx, c.rhs) == Some(0) { (c.lhs, true) } else { (c.rhs, e.const_int(ctx, c.lhs) == Some(0)) };
                         if !z {
                             return None;
                         }
                         let a = e.rw().ssa().value(x).defining::<llvm::AndOp>()?;
-                        let (y, m) = match (e.const_int(a.rhs), e.const_int(a.lhs)) {
+                        let (y, m) = match (e.const_int(ctx, a.rhs), e.const_int(ctx, a.lhs)) {
                             (Some(m), _) => (a.lhs, m),
                             (_, Some(m)) => (a.rhs, m),
                             _ => return None,
@@ -208,8 +212,8 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                         }
                         Some((e.get(y)?, m.trailing_zeros() as u8, c.predicate == ICmpPredicate::Ne, Some(x)))
                     }
-                    ICmpPredicate::Slt if e.const_int(c.rhs) == Some(0) => Some((e.get(c.lhs)?, (w - 1) as u8, true, None)),
-                    ICmpPredicate::Sgt if e.const_int(c.rhs) == Some(-1) => Some((e.get(c.lhs)?, (w - 1) as u8, false, None)),
+                    ICmpPredicate::Slt if e.const_int(ctx, c.rhs) == Some(0) => Some((e.get(c.lhs)?, (w - 1) as u8, true, None)),
+                    ICmpPredicate::Sgt if e.const_int(ctx, c.rhs) == Some(-1) => Some((e.get(c.lhs)?, (w - 1) as u8, false, None)),
                     _ => None,
                 }
             })
@@ -231,7 +235,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
                 _ => Test::Bit(v, 0),
             }
         } else if let Some(c) = ic {
-            let Some((flags, cond)) = icmp(e, &c) else { return false };
+            let Some((flags, cond)) = icmp(ctx, e, &c) else { return false };
             Test::Flags(flags, cond)
         } else if let Some((c, cond, swap)) = fc {
             let Some(flags) = fcmp_flags(e, &c, swap) else { return false };
@@ -242,12 +246,12 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         };
         let dead = if matches!(test, Test::Flags(..) | Test::Bit(..)) || zero_test.is_some() || bit_test.is_some() { cmp } else { None };
         // 块参数的拷贝不改标志，可以放在比较之后
-        let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
-        let weights = r.branch_weights.as_ref().and_then(|a| a.ints()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
+        let (Some(ta), Some(fa)) = (pass_args(ctx, e, &r.true_dest_operands), pass_args(ctx, e, &r.false_dest_operands)) else { return false };
+        let weights = r.branch_weights.as_ref().and_then(|a| Const::ints_of(ctx, *a)).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
         if i1bit.is_some_and(|(_, neg, _)| neg) || zero_test.is_some_and(|(_, eq, _)| eq) || bit_test.is_some_and(|(_, _, set_true, _)| !set_true) {
-            branch(e, op, from, test, (r.false_dest, fa), (r.true_dest, ta), weights.map(|(x, y)| (y, x)));
+            branch(ctx, e, op, from, test, (r.false_dest, fa), (r.true_dest, ta), weights.map(|(x, y)| (y, x)));
         } else {
-            branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa), weights);
+            branch(ctx, e, op, from, test, (r.true_dest, ta), (r.false_dest, fa), weights);
         }
         // 剥掉的取反没人用了就删
         if let Some((_, _, Some(x))) = i1bit {
@@ -275,11 +279,12 @@ impl<'a> Select<'a> for llvm::SwitchOp {
     where
         'a: 's,
     {
-        let s = match switch_prepare(e, op, self) {
+        let ctx = &e.ir().ctx().clone();
+        let s = match switch_prepare(ctx, e, op, self) {
             Ok(s) => s,
             Err(done) => return done,
         };
-        let Some(s) = switch_clusters(e, op, s) else { return true };
+        let Some(s) = switch_clusters(ctx, e, op, s) else { return true };
         switch_compare(e, op, s);
         true
     }
@@ -310,20 +315,20 @@ impl Switch {
 
 /// switch 下降的前半：放好比较值、出好各 case 的比较值与块参数。三路比较的 switch（[`three_way_switch`]）当场选完，
 /// 和放不进寄存器的一样给 `Err`（选完与否）
-pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SwitchOp) -> Result<Switch, bool> {
+pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::SwitchOp) -> Result<Switch, bool> {
         let ty = e.rw().ssa().value(r.value).ty();
-        let wide = wide_of::<E>(ty);
+        let wide = wide_of::<E>(ctx, ty);
         let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ty) }) else { return Err(false) };
-        let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
+        let Some(ks) = (if wide { case_values_wide(ctx, &r.case_values) } else { case_values(ctx, &r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
             return Err(false);
         };
-        let sizes = r.case_operand_segments.ints().unwrap_or_default();
+        let sizes = Const::ints_of(ctx, r.case_operand_segments).unwrap_or_default();
         if ks.len() != r.case_destinations.len() {
             return Err(false);
         }
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return Err(false) };
         if !wide && let Some(t) = three_way_switch(e.rw().ssa(), op) {
-            return Err(switch_three_way(e, op, from, r, t, &ks, w, &sizes));
+            return Err(switch_three_way(ctx, e, op, from, r, t, &ks, w, &sizes));
         }
         // 比较值已经零扩展（json parse_whitespace 的 `match b { b' ' | b'\n' | … }`）
         let mut zx = false;
@@ -352,7 +357,7 @@ pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r
         let mut pos = 0usize;
         for (i, (&k, &d)) in ks.iter().zip(&r.case_destinations).enumerate() {
             let n = usize::try_from(sizes.get(i).copied().unwrap_or(0)).unwrap_or(0);
-            let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(e, vs)) else { return Err(false) };
+            let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(ctx, e, vs)) else { return Err(false) };
             pos += n;
             let key = if halves.is_some() { 0 } else { norm(k as i64) };
             let (lhs, rhs) = match halves {
@@ -376,18 +381,18 @@ pub(crate) fn switch_prepare<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r
             };
             cases.push((lhs, rhs, d, args, key));
         }
-        let Some(default_args) = pass_args(e, &r.default_operands) else { return Err(false) };
+        let Some(default_args) = pass_args(ctx, e, &r.default_operands) else { return Err(false) };
         // 区间比较只在比较值已按位宽规范（符号扩展过，或本来就是整宽）时
         let extended = ks.len() > BISECT_MIN || E::HighBits::ANYEXT || w >= E::XLEN;
         Ok(Switch { from, v, cases, default: (r.default_destination, default_args), wide, extended })
 }
 
 /// 值连成少数几段（[`clusters`]）或都去同一处（位测试）的 switch 按段比较 / 按位测试选完（给 `None`）；否则原样交回
-pub(crate) fn switch_clusters<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, s: Switch) -> Option<Switch> {
+pub(crate) fn switch_clusters<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, s: Switch) -> Option<Switch> {
     let Switch { from, v, cases, default, wide, extended } = s;
     // 所有 case 去同一处、值在 64 位之内时按位测试（同 LLVM SwitchLowering 的 bit test）
     if !wide && extended && let Some((base, top, mask)) = bit_cluster::<E>(&cases) {
-        switch_bits(e, op, from, v, cases, default, base, top, mask);
+        switch_bits(ctx, e, op, from, v, cases, default, base, top, mask);
         return None;
     }
     if !wide && extended && let Some(rs) = clusters(&cases) {
@@ -441,12 +446,13 @@ fn three_way(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(ValueId, V
 /// （json BTreeMap insert 按键比较后 `match ord { Less => .., Equal => .., Greater => .. }`）：（x，c，有符号）。不物化
 /// `Ordering`，直接 `cmp x, c` 按 `lt` / `eq` / `gt` 跳（`cset; cset; sub; sxtb; cmn; b.eq; cmp; b.eq` → `cmp; b.lt; cmp; b.eq`）
 fn three_way_switch(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<(ValueId, ValueId, bool)> {
+    let ctx = ssa.ctx();
     let s = ssa.op(op).get::<llvm::SwitchOp>()?;
     if ssa.value(s.value).uses().len() != 1 {
         return None;
     }
-    let w = ssa.value(s.value).ty().int_width()?.0;
-    let ks = case_values(&s.case_values)?;
+    let w = Shaped::int_width_of(ssa.value(s.value).ty(), ctx)?.0;
+    let ks = case_values(ctx, &s.case_values)?;
     ks.iter().all(|&k| (-1..=1).contains(&normalize(k, w))).then_some(())?;
     three_way(ssa, s.value)
 }
@@ -476,9 +482,9 @@ pub(crate) fn three_way_part(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool 
 /// [`three_way_switch`] 认出的 `switch`：每个 case 一次 `cmp x, c` + 条件跳（-1 → 小于、0 → 相等、1 → 大于），都不中走 default；
 /// 三路比较的 sub / zext / icmp 没人用了删掉
 #[allow(clippy::too_many_arguments)]
-fn switch_three_way<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, r: &llvm::SwitchOp, (x, c, signed): (ValueId, ValueId, bool), ks: &[i128], w: u32, sizes: &[i64]) -> bool {
+fn switch_three_way<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, mut from: BlockId, r: &llvm::SwitchOp, (x, c, signed): (ValueId, ValueId, bool), ks: &[i128], w: u32, sizes: &[i64]) -> bool {
     let Some(xv) = e.get(x) else { return false };
-    let rhs = match e.const_int(c) {
+    let rhs = match e.const_int(ctx, c) {
         Some(k) if E::imm_arith(k) => Err(k),
         _ => match e.get(c) {
             Some(v) => Ok(v),
@@ -489,7 +495,7 @@ fn switch_three_way<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: 
     let mut pos = 0usize;
     for (i, (&k, &d)) in ks.iter().zip(&r.case_destinations).enumerate() {
         let n = usize::try_from(sizes.get(i).copied().unwrap_or(0)).unwrap_or(0);
-        let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(e, vs)) else { return false };
+        let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(ctx, e, vs)) else { return false };
         pos += n;
         let cond = match normalize(k as i64, w) {
             -1 => E::cc(if signed { ICmpPredicate::Slt } else { ICmpPredicate::Ult }),
@@ -498,7 +504,7 @@ fn switch_three_way<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: 
         };
         cases.push((cond, d, args));
     }
-    let Some(default_args) = pass_args(e, &r.default_operands) else { return false };
+    let Some(default_args) = pass_args(ctx, e, &r.default_operands) else { return false };
     let sub = e.rw().ssa().value(r.value).defining_op();
     for (cond, d, args) in cases {
         let cont = e.rw().split_block(op);
@@ -572,7 +578,7 @@ fn bit_cluster<'s, 'a: 's, E: ISel<'s, 'a>>(cases: &[Case]) -> Option<(i64, i64,
 /// 按位测试：`idx = v - base`，无符号大于 `top` 走 default；否则看掩码的第 `idx` 位，是 1 去 case 的去向（同 LLVM 的
 /// `cmp; b.hi; lsr; tst; b.ne`）。不在范围里的值大多比一次就出去（json 跳空白时非空白字符一条比较一条跳转）
 #[allow(clippy::too_many_arguments)]
-fn switch_bits<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, base: i64, top: i64, mask: u64) {
+fn switch_bits<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, base: i64, top: i64, mask: u64) {
     let (_, _, d, args, _) = cases[0].clone();
     let idx = if base == 0 {
         v
@@ -593,7 +599,7 @@ fn switch_bits<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, 
     let bit = e.and_imm(t, 1);
     let test = e.branch_test(bit);
     // `default` 不一定是布局上的下一块：由 [`branch`] 决定落空还是另补一条跳转（它也删掉 op）
-    branch(e, op, body, test, (d, args), default, None);
+    branch(ctx, e, op, body, test, (d, args), default, None);
 }
 
 fn ranges<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, v: ValueId, cases: Vec<Case>, rs: Vec<(usize, i64, i64)>, default: Dest) {
@@ -749,15 +755,17 @@ pub(crate) fn register<T: ISelTarget>(t: &mut RuleTable, target: T) {
 
 /// 落地块 `lp`（llvm.landingpad）所在函数的 personality 与是否 catch-all（有 catch 子句）；各目标据此建自己的落地标记
 pub(crate) fn landing_info(ssa: &StaticSingleAssignment<'_>, lp: OpId) -> Option<(alloc::string::String, bool)> {
+    let ctx = ssa.ctx();
     let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
     let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
-    let Some(AttrData::SymbolRef(path)) = &f.personality else { return None };
-    Some((alloc::string::String::from(&**path.last()?), !r.operand.is_empty()))
+    let Some(AttrData::SymbolRef(path)) = f.personality.map(|x| ctx.attr_data(x)) else { return None };
+    Some((alloc::string::String::from(ctx.sym_str(*path.last()?)), !r.operand.is_empty()))
 }
 
 /// 结构体 `v` 的第 0 个字段从哪来（看至多 8 层 `insertvalue`）：`Ok` 是已转换的值（落地块结果的类型转换的第 0 个输入），
 /// `Err` 是还要取转换后值的 llvm 值（`insertvalue` 放进第 0 项的值）
 pub(crate) fn field0_source(ssa: &StaticSingleAssignment<'_>, mut v: ValueId) -> Option<Result<ValueId, ValueId>> {
+    let ctx = ssa.ctx();
     for _ in 0..8 {
         if let Some(c) = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [p, _] = c.inputs[..]
@@ -765,7 +773,7 @@ pub(crate) fn field0_source(ssa: &StaticSingleAssignment<'_>, mut v: ValueId) ->
             return Some(Ok(p));
         }
         let iv = ssa.value(v).defining::<llvm::InsertValueOp>()?;
-        if iv.position.ints().and_then(|p| p.first().copied()) == Some(0) {
+        if Const::ints_of(ctx, iv.position).and_then(|p| p.first().copied()) == Some(0) {
             return Some(Err(iv.value));
         }
         v = iv.container;

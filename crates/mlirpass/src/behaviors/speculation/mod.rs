@@ -44,7 +44,7 @@ impl Speculatability {
 /// 判断时可用的查询：常量操作数、类型
 pub struct SpecCx<'c, 's> {
     ctx: &'c Context,
-    ssa: &'c StaticSingleAssignment<'_>,
+    ssa: &'c StaticSingleAssignment<'s>,
     fold: &'c FoldTable,
 }
 
@@ -54,22 +54,22 @@ impl<'c, 's> SpecCx<'c, 's> {
     }
 
     /// 值 `v` 是整数常量（标量或 splat）时它的有符号值
-    pub fn int(&self, v: ValueId) -> Option<i128> {
+    pub fn int(&self, ctx: &Context, v: ValueId) -> Option<i128> {
         let d = self.ssa.value(v).defining_op()?;
-        int_of(&self.fold.constant_value(self.ctx, self.ssa, d)?)
+        int_of(ctx, self.fold.constant_value(self.ctx, self.ssa, d)?)
     }
 
     /// 操作数、结果里都没有 memref（上游 `hasPureTensorSemantics`）
-    pub fn tensor_semantics(&self, o: OpId) -> bool {
-        let memref = |v: &ValueId| Shaped::memref(self.ssa.value(*v).ty()).is_ok();
+    pub fn tensor_semantics(&self, ctx: &Context, o: OpId) -> bool {
+        let memref = |v: &ValueId| Shaped::memref(self.ssa.value(*v).ty(), ctx).is_some();
         !self.ssa.op(o).operands().iter().any(memref) && !self.ssa.op(o).results().iter().any(memref)
     }
 
     /// 张量操作数、结果的形状都是静态的
-    pub fn all_static(&self, o: OpId) -> bool {
+    pub fn all_static(&self, ctx: &Context, o: OpId) -> bool {
         self.ssa.op(o).operands().iter().chain(self.ssa.op(o).results()).all(|&v| {
             let ty = self.ssa.value(v).ty();
-            ty.shaped().is_none() || ty.shape().is_some_and(|d| d.iter().all(|x| matches!(x, mlircontext::Dim::Static(_))))
+            Shaped::of(ty, ctx).is_none() || Shaped::of(ty, ctx).and_then(|s| s.shape).is_some_and(|d| d.iter().all(|x| matches!(x, mlircontext::Dim::Static(_))))
         })
     }
 }
@@ -149,7 +149,7 @@ impl<'b> Speculation<'b> {
         }
         let cx = SpecCx { ctx, ssa, fold: self.behaviors.fold() };
         let s = if ctx.has_trait(op, Traits::LINALG_OP) {
-            Speculatability::recursive_when(cx.tensor_semantics(o))
+            Speculatability::recursive_when(cx.tensor_semantics(ctx, o))
         } else {
             self.behaviors.speculate().table.handler(ssa, o).map_or(Speculatability::Not, |h| h.speculatability(&cx, o))
         };
@@ -167,8 +167,8 @@ impl<'b> Speculation<'b> {
 }
 
 /// 整数常量（标量或 splat）的有符号值
-fn int_of(a: Attr) -> Option<i128> {
-    let k = Const::try_from(a).ok()?;
+fn int_of(ctx: &Context, a: Attr) -> Option<i128> {
+    let k = Const::of(ctx, a)?;
     let v = *k.values.first()?;
     if k.values.iter().any(|x| *x != v) {
         return None;

@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Ty, TypeData, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{decompose, root_alloca, uses_of, UseKind};
 use crate::layout::{fixed_vector, size_of, LlvmLayout, PtrWidth, P64};
@@ -19,13 +19,14 @@ pub(crate) struct SlotUses {
 
 impl SlotUses {
     fn of<P: PtrWidth>(&mut self, ssa: &StaticSingleAssignment<'_>, slot: OpId) -> &[SlotUse] {
+        let ctx = ssa.ctx();
         self.slots.entry(slot).or_insert_with(|| {
             let l = LlvmLayout::<P>::new();
-            uses_of(ssa, ssa.op(slot).result(0), &l)
+            uses_of(ssa, ssa.op(slot).results()[0], &l)
                 .into_iter()
                 .filter_map(|u| match u.kind {
                     UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => {
-                        let n = size_of(&l, &ty);
+                        let n = size_of(ctx, &l, ty);
                         Some((u.off, ty, n))
                     }
                     _ => None,
@@ -36,9 +37,10 @@ impl SlotUses {
 
     /// 地址 `p` 处 `size` 字节的向量读写用的类型
     pub(crate) fn vector_at<P: PtrWidth>(&mut self, ssa: &StaticSingleAssignment<'_>, p: ValueId, size: u64) -> Option<Ty> {
+        let ctx = ssa.ctx();
         let (base, off) = decompose(ssa, p);
         let root = root_alloca(ssa, base)?;
-        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && fixed_vector(t).is_some()).map(|(_, t, _)| t.clone())
+        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && fixed_vector(ctx, *t).is_some()).map(|(_, t, _)| t.clone())
     }
 
     /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
@@ -51,12 +53,14 @@ impl SlotUses {
 
     /// 槽 `slot` 上的读写都是整数（没有向量 / 浮点 / 指针）
     pub(crate) fn int_only(&mut self, ssa: &StaticSingleAssignment<'_>, slot: OpId) -> bool {
-        self.of::<P64>(ssa, slot).iter().all(|(_, t, _)| matches!(t, TypeData::Integer { .. }))
+        let ctx = ssa.ctx();
+        self.of::<P64>(ssa, slot).iter().all(|(_, t, _)| matches!(ctx.ty_data(*t), TypeData::Integer { .. }))
     }
 
     /// 槽 `slot` 上有没有比 `bits` 位窄的读写
     pub(crate) fn has_narrower(&mut self, ssa: &StaticSingleAssignment<'_>, slot: OpId, bits: u32) -> bool {
-        self.of::<P64>(ssa, slot).iter().any(|(_, t, _)| match t {
+        let ctx = ssa.ctx();
+        self.of::<P64>(ssa, slot).iter().any(|(_, t, _)| match ctx.ty_data(*t) {
             TypeData::Integer { width, .. } => *width < bits,
             TypeData::Float(_) => 64 < bits,
             _ => false,

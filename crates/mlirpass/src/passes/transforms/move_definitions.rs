@@ -11,7 +11,7 @@ use crate::Behaviors;
 
 /// 挪动值定义的规划
 pub(super) struct DefinitionMover<'r, 'a> {
-    pub(super) ssa: &'r StaticSingleAssignment<'_>,
+    pub(super) ssa: &'r StaticSingleAssignment<'a>,
     pub(super) ctx: &'r Context,
     pub(super) dialects: &'r mlirformat::Dialects,
     pub(super) behaviors: &'r Behaviors,
@@ -24,7 +24,7 @@ impl DefinitionMover<'_, '_> {
         match self.ssa.value(v).def() {
             Def::Result(d, _) => !self.ssa.op(p).ancestors().any(|x| x == d) && dom.op_properly_dominates(d, p),
             Def::Arg(b, _) => self.ssa.op(p).parent_block().is_some_and(|pb| dom.dominates(b, pb)),
-            Def::Forward => false,
+            Def::Forward(_) => false,
         }
     }
 

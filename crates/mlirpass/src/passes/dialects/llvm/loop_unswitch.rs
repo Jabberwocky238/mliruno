@@ -8,10 +8,11 @@
 //! - 条件：`llvm.cond_br` 的条件在循环外定义（循环不变）、不是常量。
 //! - hashbrown 的 `get` 在循环里：`items == 0`（空表）每次查找都判；拆出去后另一份循环里的读种子等也成了必经、可以提出循环。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId, Context, AttrData};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment, Use};
@@ -93,7 +94,7 @@ fn outside(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, v: mlircontext
     let b = match ssa.value(v).def() {
         Def::Arg(b, _) => Some(b),
         Def::Result(o, _) => ssa.op(o).parent_block(),
-        Def::Forward => None,
+        Def::Forward(_) => None,
     };
     b.and_then(|b| cfg.index(b)).is_some_and(|i| !l.contains(i))
 }
@@ -258,6 +259,7 @@ fn try_trivial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
 
 /// `c` 是 and（`and_tree` 为真）/ or 树时，叶子里循环不变的条件（见 [`invariant_cond`]）：（条件，要挪到入口的 op）
 fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop, c: ValueId, and_tree: bool, depth: u32) -> Option<(ValueId, Option<OpId>)> {
+    let ctx = cx.ctx();
     let d = ssa.value(c).defining_op()?;
     let (a, b) = if and_tree {
         let x = ssa.op(d).get::<llvm::AndOp>()?;
@@ -267,7 +269,7 @@ fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l
         (x.lhs, x.rhs)
     };
     for x in [a, b] {
-        if ssa.value(x).ty().scalar_int_width() != Some(1) || ssa.const_u64(x).is_some() {
+        if ctx.scalar_int_width(ssa.value(x).ty()) != Some(1) || ssa.const_u64(x).is_some() {
             continue;
         }
         if let Some(h) = invariant_cond(cx, ssa, cfg, l, x) {
@@ -289,6 +291,7 @@ fn invariant_leaf(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l
 /// 全换成常量。所有出口实参都在循环外定义。deflate 的 `match_len - 1 >= 258` 在探测环里不变（LLVM 提到环外），
 /// 原来每次探测都 `cmp; cset; and`
 fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
+    let ctx = cx.ctx();
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     if live_outs(ssa, cfg, l) {
         return false;
@@ -356,7 +359,7 @@ fn try_partial(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, 
             llvm::CondBrOp { condition: inv, true_dest: exit, true_dest_operands: exit_ops, false_dest: p.dest, false_dest_operands: p.dest_operands.clone(), ..Default::default() }
         };
         let dialects = cx.dialects();
-        let k = Build::new(ssa, dialects).value(&llvm::ConstantOp { value: AttrData::Bool(and_tree), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(pt));
+        let k = Build::new(ssa, dialects).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(and_tree)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(pt));
         Build::new(ssa, dialects).op(&n, At::Before(pt));
         ssa.op_mut(pt).erase();
         // 循环里的 inv 换成常量（进了循环 inv 就是 and 时的真 / or 时的假）
@@ -487,7 +490,7 @@ mod tests {
         run_with(src, LoopUnswitch::new())
     }
 
-    fn run_with(src: &str, pass: LoopUnswitch) -> String {
+    fn run_with(ctx: &Context, src: &str, pass: LoopUnswitch) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

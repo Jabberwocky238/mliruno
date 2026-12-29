@@ -4,7 +4,7 @@
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
 use mlirformat::dialects::{bufferization, tensor};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};

@@ -2,15 +2,16 @@
 //! [`Accesses`]。
 
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Ty, TypeData, ValueId, Context};
 use crate::analysis::{overlaps, Accesses, LiveBytes, Slots, SpAddrs};
 use crate::behaviors::{same_kind, Roles};
 use unoalloc::RegClass;
 use mlircontext::StaticSingleAssignment;
-use mlirformat::{AccessKind, AccessSize};
+use mlirformat::{AccessKind, AccessSize, Const};
 
 /// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
 /// `plain` 认可的 op（operand 寄存器可任意换）读 `b` 的改读 `a`；拷贝没人用了就删。调用之后全部作废
@@ -55,7 +56,7 @@ pub(super) fn copy_prop(
                 !defs.iter().any(|r| Some(*r) == d || Some(*r) == s)
             });
             if let Some(src) = roles.copy_src(ssa, o) {
-                let dst = ssa.op(o).result(0);
+                let dst = ssa.op(o).results()[0];
                 let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
                 // 两端须是同一种寄存器（同宽）：aarch64 的 w / x 是同一个寄存器编号，但 w 的拷贝清高 32 位，把源当 x 读就错了
                 if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s && same_kind(ssa.value(dst).ty(), ssa.value(src).ty()) {
@@ -68,7 +69,7 @@ pub(super) fn copy_prop(
     // 分配后的值可以不经 SSA 使用、经物理寄存器流到汇合块（汇合块读的是另一个前驱里同一寄存器的名字），
     // 所以没人用的拷贝还要目标寄存器在块末已死才删
     for o in copies {
-        if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() && phys(ssa, ssa.op(o).result(0)).is_some_and(|d| dead_at_end(ssa, roles, o, d, &phys, &saved)) {
+        if ssa.op(o).exists() && !ssa.value(ssa.op(o).results()[0]).has_uses() && phys(ssa, ssa.op(o).results()[0]).is_some_and(|d| dead_at_end(ssa, roles, o, d, &phys, &saved)) {
             ssa.op_mut(o).erase();
         }
     }
@@ -81,7 +82,7 @@ pub(super) fn copy_prop(
                 continue;
             }
             let Some(src) = roles.copy_src(ssa, c) else { continue };
-            let dst = ssa.op(c).result(0);
+            let dst = ssa.op(c).results()[0];
             let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
             if d.0 != s.0 || d.1 == sp || s.1 == sp || !same_kind(ssa.value(dst).ty(), ssa.value(src).ty()) {
                 continue;
@@ -186,15 +187,17 @@ pub(super) const OUTGOING_ARGS: &str = "outgoing_args";
 
 /// 删掉 [`OUTGOING_ARGS`]：看栈槽的几步都跑完之后
 pub(super) fn drop_outgoing_args(ssa: &mut StaticSingleAssignment<'_>, region: RegionId) {
+    let ctx = &ssa.ctx().clone();
     if let Some(f) = ssa.region(region).parent() {
-        ssa.op_mut(f).edit_attrs(|o, itn| o.remove_attr(itn, OUTGOING_ARGS));
+        ssa.op_mut(f).edit(|o, ctx| o.remove_attr(ctx.sym(OUTGOING_ARGS)));
     }
 }
 
 /// 分配器挂在函数上的 [`OUTGOING_ARGS`]：（出参区的字节数，保存区的起点）
 fn outgoing_args(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Option<(i64, i64)> {
+    let ctx = ssa.ctx();
     let f = ssa.region(region).parent()?;
-    match ssa.op(f).data().attr(ssa.cfg().interners(), OUTGOING_ARGS)?.ints()?[..] {
+    match Const::ints_of(ctx, ssa.op(f).data().attr(ssa.ctx(), OUTGOING_ARGS)?)?[..] {
         [a, b] => Some((a, b)),
         _ => None,
     }
@@ -249,7 +252,7 @@ pub(super) fn redundant_slot_stores(
             match addrs.access(ssa, o) {
                 Some((k, true)) => {
                     st.retain(|(x, _)| !overlaps(x, &k));
-                    let r = ssa.op(o).result(0);
+                    let r = ssa.op(o).results()[0];
                     st.push((k, r));
                     // 高位为 0 的槽窄着读：读出的寄存器（其余位清零）也就是整个槽
                     if let Some(full) = zero_upper(&k)
@@ -356,7 +359,7 @@ pub(super) fn redundant_slot_loads(
             }
             match addrs.access(ssa, o) {
                 Some((k, true)) => {
-                    let r = ssa.op(o).result(0);
+                    let r = ssa.op(o).results()[0];
                     let rt = ssa.value(r).ty();
                     // 只读基址一个 operand 的（x86 8 / 16 位读并入旧值、带变址的不算）
                     if ssa.op(o).operands().len() == 1
@@ -414,7 +417,7 @@ pub(super) fn redundant_slot_loads(
     }
     dead.extend(forward);
     for &(o, v) in &dead {
-        let r = ssa.op(o).result(0);
+        let r = ssa.op(o).results()[0];
         ssa.value_mut(r).replace_all_uses(v);
     }
     ssa.erase_ops(&dead.into_iter().map(|(o, _)| o).collect::<Vec<_>>());
@@ -615,7 +618,7 @@ mod tests {
     }
 
     /// 同 [`run`]；`outgoing`：分配器记的（出参区字节数，保存区起点）
-    fn run_with(asm: &str, outgoing: Option<[i64; 2]>) -> String {
+    fn run_with(ctx: &Context, asm: &str, outgoing: Option<[i64; 2]>) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));
@@ -628,8 +631,8 @@ mod tests {
         let region = ssa.op(f).region(0);
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
         if let Some(v) = outgoing {
-            let a = NamedAttr { name: super::OUTGOING_ARGS.into(), value: Some(Attribute::dense_array(64, &v)) };
-            ssa.op_mut(f).edit_attrs(|o, itn| o.set_attr(itn, a));
+            let a = (super::OUTGOING_ARGS.into(), ctx.dense_array(64, &v));
+            ssa.op_mut(f).edit_attrs(|o, ctx| o.set_attr(a.0, a.1));
         }
         PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print_asm(&ctx, &ssa, region).unwrap()

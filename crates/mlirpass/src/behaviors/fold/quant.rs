@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, OpId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::quant;
 
 use super::{Fold, Folded};
@@ -14,7 +14,7 @@ use super::{Fold, Folded};
 fn inverse<'a, T: mlircontext::Op>(ssa: &StaticSingleAssignment<'_>, op: OpId, input: ValueId, src: impl Fn(&T) -> ValueId) -> Option<Vec<Folded>> {
     let d = ssa.value(input).defining::<T>()?;
     let v = src(&d);
-    (ssa.value(v).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| vec![Folded::Value(v)])
+    (ssa.value(v).ty() == ssa.value(ssa.op(op).results()[0]).ty()).then(|| vec![Folded::Value(v)])
 }
 
 impl<'a> Fold<'a> for quant::DequantizeCastOp {

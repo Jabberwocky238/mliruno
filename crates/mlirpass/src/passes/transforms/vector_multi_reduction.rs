@@ -2,10 +2,11 @@
 //! `LowerVectorMultiReduction.cpp`）。同上游分三轮贪心改写：先转置把归约维挪到最内（或最外），再摊平成二维，最后按行展开。
 //! 被 `vector.mask` 包着时遮罩跟着转置、摊平、取行。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::{Const, Scalar, Shaped};
 use mlirformat::dialects::{arith, vector};
 use mlircontext::{At, StaticSingleAssignment};
@@ -69,8 +70,8 @@ impl Pass for LowerVectorMultiReduction {
 // ---------------------------------------------------------------- 辅助
 
 /// 向量的（各维长度，各维是否可伸缩）
-fn shape(ty: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
-    let s = Shaped::vector(ty).ok()?.shaped();
+fn shape(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, Vec<bool>)> {
+    let s = Shaped::of(Shaped::vector(ty, ctx)?, ctx);
     let dims = s.shape.as_ref()?;
     Some((dims.iter().map(i64::from).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
 }
@@ -82,51 +83,55 @@ fn root(rw: &Rewriter<'_, '_>, op: OpId) -> (OpId, Option<ValueId>) {
 
 /// 把刚建的 `inner` 包进 `vector.mask %mask { .. }`（MLIR `maskOperation`）；没有遮罩时原样
 fn mask_op(rw: &mut Rewriter<'_, '_>, inner: OpId, mask: Option<ValueId>) -> ValueId {
-    let v = rw.ssa().op(inner).result(0);
+    let v = rw.ssa().op(inner).results()[0];
     let Some(mask) = mask else { return v };
     let ty = rw.ty_of(v);
-    let results_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| t).copied().collect();
     let results_ty: Vec<Ty> = (&results_ty).iter().map(|t| *t).collect();
     let m = rw.create(&vector::MaskOp { mask, results: results_ty, ..Default::default() }, inner);
-    let b = rw.add_block(rw.ssa().op(m).region(0));
+    let b = rw.add_block(rw.ssa().op(m).regions()[0]);
     let y = rw.create_at(&vector::YieldOp { operands: alloc::vec![v], ..Default::default() }, At::End(b));
     rw.move_before(inner, y);
-    rw.ssa().op(m).result(0)
+    rw.ssa().op(m).results()[0]
 }
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perm: &[i64], before: OpId) -> ValueId {
-    let (d, s) = shape(rw.ssa().value(v).ty()).unwrap_or_default();
+    let ctx = rw.ctx();
+    let (d, s) = shape(ctx, rw.ssa().value(v).ty()).unwrap_or_default();
     let d: Vec<i64> = perm.iter().map(|&p| d[p as usize]).collect();
     let s: Vec<bool> = perm.iter().map(|&p| s[p as usize]).collect();
-    let result = Type::vector(&d, &s, rw.ty_of(v).element_type().clone());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(perm), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
+    let result = ctx.scalable_vector(&d, &s, ctx.elem(rw.ty_of(v)).clone());
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: ctx.dense_i64(perm), result: result, ..Default::default() }, before)
 }
 
 fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Ty, before: OpId) -> ValueId {
-    rw.create_value(&vector::ShapeCastOp { source, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
+    rw.create_value(&vector::ShapeCastOp { source, result: result, ..Default::default() }, before)
 }
 
 /// `v[i]`
 fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let ty = rw.ty_of(v);
-    let (d, s) = shape(&ty).unwrap_or_default();
-    let result = if d.len() <= 1 { ty.element_type().clone() } else { Type::vector(&d[1..], &s[1..], ty.element_type().clone()) };
-    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before)
+    let (d, s) = shape(ctx, ty).unwrap_or_default();
+    let result = if d.len() <= 1 { ctx.elem(ty).clone() } else { ctx.scalable_vector(&d[1..], &s[1..], ctx.elem(ty).clone()) };
+    rw.create_value(&vector::ExtractOp { source: v, static_position: ctx.dense_i64(&[i]), result: result, ..Default::default() }, before)
 }
 
 /// 新的 `multi_reduction`（`red` 是各维是否归约），被遮罩时包进 `vector.mask`
 fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, source: ValueId, acc: ValueId, red: &[bool], mask: Option<ValueId>, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let dims: Vec<i64> = red.iter().enumerate().filter(|&(_, &b)| b).map(|(i, _)| i as i64).collect();
     let dest = rw.ty_of(acc);
-    let dest_ty = rw.ssa().cfg().interners().legacy_ty(&dest);
-    let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: Attribute::dense_i64(&dims), dest: dest_ty, ..Default::default() }, before);
+    let dest_ty = dest;
+    let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: ctx.dense_i64(&dims), dest: dest_ty, ..Default::default() }, before);
     mask_op(rw, o, mask)
 }
 
 /// 源的秩与归约维
 fn reduction(rw: &Rewriter<'_, '_>, r: &vector::MultiDimReductionOp) -> Option<(usize, Vec<i64>)> {
-    let rank = shape(rw.ssa().value(r.source).ty())?.0.len();
-    Some((rank, r.reduction_dims.ints()?))
+    let ctx = rw.ctx();
+    let rank = shape(ctx, rw.ssa().value(r.source).ty())?.0.len();
+    Some((rank, Const::ints_of(ctx, r.reduction_dims)?))
 }
 
 // ---------------------------------------------------------------- 规则
@@ -166,9 +171,10 @@ impl<'a> Rule<'a> for Flatten {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let src_ty = rw.ty_of(r.source);
-        let Some((d, s)) = shape(&src_ty) else { return false };
-        let Some(red) = r.reduction_dims.ints() else { return false };
+        let Some((d, s)) = shape(ctx, src_ty) else { return false };
+        let Some(red) = Const::ints_of(ctx, r.reduction_dims) else { return false };
         let rank = d.len();
         if rank < 2 || s.iter().filter(|&&x| x).count() > 1 {
             return false;
@@ -205,16 +211,16 @@ impl<'a> Rule<'a> for Flatten {
             shape2.reverse();
             scal2.reverse();
         }
-        let elem = src_ty.element_type().clone().into_static();
+        let elem = ctx.elem(src_ty).clone();
         let (root, mask) = root(rw, op);
         let mask = mask.map(|m| {
-            let mt = Type::vector(&shape2, &[], rw.ty_of(m).element_type().clone());
+            let mt = ctx.vector(&shape2, ctx.elem(rw.ty_of(m)).clone());
             shape_cast(rw, m, mt, root)
         });
-        let cast = shape_cast(rw, r.source, Type::vector(&shape2, &scal2, elem.clone()), root);
-        let acc = if par.is_empty() { r.acc } else { shape_cast(rw, r.acc, Type::vector(&[par_len], &[par_scal.contains(&true)], elem.clone()), root) };
+        let cast = shape_cast(rw, r.source, ctx.scalable_vector(&shape2, &scal2, elem.clone()), root);
+        let acc = if par.is_empty() { r.acc } else { shape_cast(rw, r.acc, ctx.scalable_vector(&[par_len], &[par_scal.contains(&true)], elem.clone()), root) };
         let v = multi_reduction(rw, r, cast, acc, &flags, mask, root);
-        let v = if par.is_empty() { v } else { shape_cast(rw, v, Type::vector(&par_shape, &par_scal, elem), root) };
+        let v = if par.is_empty() { v } else { shape_cast(rw, v, ctx.scalable_vector(&par_shape, &par_scal, elem), root) };
         rw.replace(root, &[v]);
         true
     }
@@ -227,8 +233,9 @@ impl<'a> Rule<'a> for TwoDimToElementWise {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((d, _)) = shape(rw.ssa().value(r.source).ty()) else { return false };
-        if d.len() != 2 || r.reduction_dims.ints().as_deref() != Some(&[0]) {
+        let ctx = rw.ctx();
+        let Some((d, _)) = shape(ctx, rw.ssa().value(r.source).ty()) else { return false };
+        if d.len() != 2 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[0]) {
             return false;
         }
         let Some(kind) = r.kind.case_of("vector.kind").map(alloc::string::String::from) else { return false };
@@ -252,25 +259,26 @@ impl<'a> Rule<'a> for TwoDimToReduction {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((d, _)) = shape(rw.ssa().value(r.source).ty()) else { return false };
-        if d.len() != 2 || r.reduction_dims.ints().as_deref() != Some(&[1]) {
+        let ctx = rw.ctx();
+        let Some((d, _)) = shape(ctx, rw.ssa().value(r.source).ty()) else { return false };
+        if d.len() != 2 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[1]) {
             return false;
         }
         let dest = r.dest.clone();
-        let Some(z) = Scalar::zero(rw.ssa().cfg().interners().legacy_type(dest).element_type()) else { return false };
+        let Some(z) = Scalar::zero(ctx, ctx.elem(dest)) else { return false };
         let (root, mask) = root(rw, op);
-        let value = Attribute::from(Const::splat(z, rw.ssa().cfg().interners().legacy_type(dest).clone()));
-        let h_result = rw.ssa().cfg().interners().legacy_ty(&rw.ssa().cfg().interners().legacy_type(dest));
+        let value = Const::splat(z, dest.clone()).into_attr(ctx);
+        let h_result = dest;
         let mut result = rw.create_value(&arith::Constant { value, result: h_result, ..Default::default() }, root);
-        let elem = rw.ssa().cfg().interners().legacy_type(dest).element_type().clone();
+        let elem = ctx.elem(dest).clone();
         for i in 0..d[0] {
             let v = extract(rw, r.source, i, root);
             let a = extract(rw, r.acc, i, root);
             let m = mask.map(|m| extract(rw, m, i, root));
-            let dest_ty = rw.ssa().cfg().interners().legacy_ty(&elem);
+            let dest_ty = elem;
             let o = rw.create(&vector::ReductionOp { vector: v, acc: alloc::vec![a], kind: r.kind.clone(), dest: dest_ty, ..Default::default() }, root);
             let x = mask_op(rw, o, m);
-            result = rw.create_value(&vector::InsertOp { value_to_store: x, dest: result, static_position: Attribute::dense_i64(&[i]), result: dest, ..Default::default() }, root);
+            result = rw.create_value(&vector::InsertOp { value_to_store: x, dest: result, static_position: ctx.dense_i64(&[i]), result: dest, ..Default::default() }, root);
         }
         rw.replace(root, &[result]);
         true
@@ -284,8 +292,9 @@ impl<'a> Rule<'a> for OneDimToReduction {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((d, _)) = shape(rw.ssa().value(r.source).ty()) else { return false };
-        if d.len() != 1 || r.reduction_dims.ints().as_deref() != Some(&[0]) {
+        let ctx = rw.ctx();
+        let Some((d, _)) = shape(ctx, rw.ssa().value(r.source).ty()) else { return false };
+        if d.len() != 1 || Const::ints_of(ctx, r.reduction_dims).as_deref() != Some(&[0]) {
             return false;
         }
         let (root, mask) = root(rw, op);

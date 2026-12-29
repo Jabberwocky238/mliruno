@@ -19,6 +19,7 @@ mod layout;
 mod pass;
 mod passes;
 
+use mlircontext::StaticSingleAssignment;
 pub use behaviors::{Access, Alias, AliasingOperand, Allocation, Behaviors, BufferAnalysis, Branch, Bufferize, BufferizeError, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal, BranchCx, BranchTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Point, PromotableRegion, PromoteTable, RegionBranch, RegionBranchTable, RegionTerminator, Rewriter, Rule, RuleTable, SlotAccess, Successor};
 pub(crate) use behaviors::Change;
 pub use error::PassError;

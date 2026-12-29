@@ -26,13 +26,14 @@ mod shmem;
 mod subgroup;
 mod wmma;
 
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, Sym, OpId};
 use mlirformat::dialects::{func, gpu};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{AmdgpuToRocdl, ConvertToLlvm, Lowering, LlvmTypes, ReconcileUnrealizedCasts};
 use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, RuleTable};
@@ -76,16 +77,17 @@ impl Lower {
 
     /// 模块 `m` 的准备：（rocdl）数据布局、C 包装
     fn prepare(ssa: &mut StaticSingleAssignment<'_>, m: OpId, v: Vendor) {
-        if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).data().has_attr(ssa.cfg().interners(), DATA_LAYOUT) {
-            let dl = AttrData::Str { lit: Str::from(AMDGCN_DATA_LAYOUT), ty: None };
-            ssa.op_mut(m).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(DATA_LAYOUT), value: Some(dl) }));
+        let ctx = &ssa.ctx().clone();
+        if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).data().has_attr(ssa.ctx(), DATA_LAYOUT) {
+            let dl = ctx.str_attr(&AMDGCN_DATA_LAYOUT);
+            ssa.op_mut(m).edit(|o, ctx| o.push_attr(ctx.sym(&DATA_LAYOUT), dl));
         }
         let Some(&r) = ssa.op(m).regions().first() else { return };
         let Some(&top) = ssa.region(r).blocks().first() else { return };
         let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !ssa.op(f).data().has_attr(ssa.cfg().interners(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None }));
+            if !ssa.op(f).data().has_attr(ssa.ctx(), EMIT_C_INTERFACE) {
+                ssa.op_mut(f).edit(|o, ctx| o.push_attr(ctx.sym(&EMIT_C_INTERFACE), Attr::UNIT));
             }
         }
     }

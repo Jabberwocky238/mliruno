@@ -422,11 +422,11 @@ impl Cluster {
             let old = ssa.block(leader).args().len();
             for &(i, k) in &self.operands {
                 for (c, block_ops) in ops.iter().enumerate() {
-                    let v = ssa.op(block_ops[i]).operand(k);
+                    let v = ssa.op(block_ops[i]).operands()[k];
                     new_args[c].push(v);
                     if c == 0 {
                         let ty = ssa.value(v).ty();
-                        let loc = ssa.value(v).loc().cloned();
+                        let loc = ssa.value(v).loc();
                         let a = ssa.block_mut(leader).add_arg(ty, loc);
                         ssa.op_mut(block_ops[i]).set_operand(k, a);
                     }

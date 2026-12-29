@@ -10,15 +10,15 @@
 //! - 定向舍入（upward / downward / toward_zero）只对 f16 / bf16 / f32 / f64 折叠，`nearest_away` 只折精确结果；
 //! - `flush_denormals` 只认 f16 / bf16 / tf32 / f32 / f64 的非规格数。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId};
-use mlirformat::{ApFloat, ApInt, Const, Scalar};
+use mlircontext::{Attr, AttrData, FloatKind, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlircontext::StaticSingleAssignment;
-use mlirformat::OverflowFlags;
-use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode};
+use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode, IntegerOverflowFlags};
 
 
 use super::{Fold,  Folded, Materialize, poison};
@@ -31,8 +31,9 @@ impl<'a> Fold<'a> for arith::Constant {
 
 impl<'a> Materialize<'a> for arith::Constant {
     /// `isBuildableWith`：只收整数、浮点、元素常量（`complex` 的 `[实部, 虚部]`、poison 等交给别的常量 op）
-    fn materialize(_: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
-        if !matches!(value, AttrData::Bool(_) | AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
+    fn materialize(ssa: &StaticSingleAssignment<'_>, value: Attr, ty: Ty) -> Option<Self> {
+        let ctx = ssa.ctx();
+        if !matches!(ctx.attr_data(value), AttrData::Bool(_) | AttrData::Int { .. } | AttrData::Float { .. } | AttrData::Builtin { .. }) {
             return None;
         }
         Some(Self {
@@ -46,55 +47,56 @@ impl<'a> Materialize<'a> for arith::Constant {
 // ---- 常量的取用与构造 ----
 
 /// 第 `i` 个操作数的常量值
-pub(super) fn konst<'c>(c: &[Option<Attr>], i: usize) -> Option<Const<'c>> {
-    Const::try_from((*c.get(i)?)?).ok()
+pub(super) fn konst<'c>(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<Const> {
+    Const::of(ctx, (*c.get(i)?)?)
 }
 
 /// 常量的值都相同时取出它（标量、splat）
-fn splat(k: &Const<'_>) -> Option<Scalar> {
+fn splat(k: &Const) -> Option<Scalar> {
     let v = *k.values.first()?;
     k.values.iter().all(|x| *x == v).then_some(v)
 }
 
 /// 第 `i` 个操作数是整数常量（标量或 splat）时的值：MLIR 的 `m_ConstantInt`
-pub(super) fn int_at(c: &[Option<Attr>], i: usize) -> Option<ApInt> {
-    scalar_at(c, i)?.int()
+pub(super) fn int_at(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<ApInt> {
+    scalar_at(ctx, c, i)?.int()
 }
 
 /// 整数 / 浮点标量常量按它的类型读出的值（浮点类型按浮点读，含 `0x` 位型；其余按整数读）
-fn literal_scalar(a: Attr, ty: Ty) -> Option<Scalar> {
-    match ty {
+fn literal_scalar(ctx: &Context, a: Attr, ty: Ty) -> Option<Scalar> {
+    match ctx.ty_data(ty) {
         // f80 / f128：float_at 只给窄浮点，经 Const 读成宽浮点标量
-        TypeData::Float(k) if mlirformat::WideFloat::wide(*k) => Const::try_from(a).ok()?.values.first().copied(),
+        TypeData::Float(k) if mlirformat::WideFloat::wide(*k) => Const::of(ctx, a)?.values.first().copied(),
         TypeData::Float(_) => a.float_at(ty).map(Scalar::Float),
-        _ => a.int_at(ty).map(Scalar::Int),
+        _ => ApInt::of_attr(ctx, a, ty).map(Scalar::Int),
     }
 }
 
 /// 第 `i` 个操作数是常量（标量或 splat）时的值；标量直接解析，不做出 [`Const`]（不分配）
-fn scalar_at(c: &[Option<Attr>], i: usize) -> Option<Scalar> {
-    match (*c.get(i)?)? {
-        x @ (AttrData::Int { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. }) => literal_scalar(x, ty),
-        a => splat(&Const::try_from(a).ok()?),
+fn scalar_at(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<Scalar> {
+    match ctx.attr_data((*c.get(i)?)?) {
+        x @ (AttrData::Int { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. }) => literal_scalar(ctx, x, ty),
+        a => splat(&Const::of(ctx, a)?),
     }
 }
 
 /// 第 `i` 个操作数是标量字面量（整数、浮点）时的值与类型；直接解析，不做出 [`Const`]（不分配）
-fn literal_at<'c>(c: &[Option<Attr>], i: usize) -> Option<(Scalar, Ty)> {
-    match (*c.get(i)?)? {
-        x @ (AttrData::Int { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. }) => Some((literal_scalar(x, ty)?, ty)),
+fn literal_at<'c>(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<(Scalar, Ty)> {
+    match ctx.attr_data((*c.get(i)?)?) {
+        x @ (AttrData::Int { ty: Some(ty), .. } | AttrData::Float { ty: Some(ty), .. }) => Some((literal_scalar(ctx, x, ty)?, *ty)),
         _ => None,
     }
 }
 
 /// 第 `i` 个操作数是浮点常量（标量或 splat）时的值
-fn float_at(c: &[Option<Attr>], i: usize) -> Option<ApFloat> {
-    scalar_at(c, i)?.float()
+fn float_at(ctx: &Context, c: &[Option<Attr>], i: usize) -> Option<ApFloat> {
+    scalar_at(ctx, c, i)?.float()
 }
 
 /// 值 `v` 由 `arith.constant` 定义、是整数（标量或 splat）时的值
 fn int_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ApInt> {
-    let k = Const::try_from(&def::<arith::Constant>(ssa, v)?.value).ok()?;
+    let ctx = ssa.ctx();
+    let k = Const::of(ctx, def::<arith::Constant>(ssa, v)?.value)?;
     splat(&k)?.int()
 }
 
@@ -106,69 +108,69 @@ pub(super) fn value(v: ValueId) -> Option<Vec<Folded>> {
     one(Folded::Value(v))
 }
 
-pub(super) fn attr(k: Const<'_>) -> Option<Vec<Folded>> {
-    one(Folded::Attr(Attribute::from(k).into_static()))
+pub(super) fn attr(ctx: &Context, k: Const) -> Option<Vec<Folded>> {
+    one(Folded::Attr(k.into_attr(ctx)))
 }
 
 /// 类型为 `ty`、每个元素都是 `v` 的常量；动态形状做不出（MLIR 的 `getZeroAttr` / `getBoolAttribute`）
-pub(super) fn filled(v: Scalar, ty: Ty) -> Option<Vec<Folded>> {
-    let shaped = ty.shaped().is_some();
-    if shaped && ty.element_count().is_none() {
+pub(super) fn filled(ctx: &Context, v: Scalar, ty: Ty) -> Option<Vec<Folded>> {
+    let shaped = Shaped::of(ty, ctx).is_some();
+    if shaped && ctx.element_count(ty).is_none() {
         return None;
     }
-    attr(Const {
+    attr(ctx, Const {
         ty: ty.clone(),
         values: vec![v],
         elements: shaped})
 }
 
-fn zero(ty: Ty) -> Option<Vec<Folded>> {
-    filled(Scalar::zero(ty.element_type())?, ty)
+fn zero(ctx: &Context, ty: Ty) -> Option<Vec<Folded>> {
+    filled(ctx, Scalar::zero(ctx, ctx.elem(ty))?, ty)
 }
 
 /// 第 `i` 个操作数整个是 poison
-fn is_poison(c: &[Option<Attr>], i: usize) -> bool {
-    c.get(i).copied().flatten().is_some_and(Attribute::is_poison)
+fn is_poison(ctx: &Context, c: &[Option<Attr>], i: usize) -> bool {
+    c.get(i).copied().flatten().is_some_and(|a| ctx.is_poison(a))
 }
 
 /// 前 `n` 个操作数里第一个 poison（MLIR `constFold*Op` 直接返回 poison 操作数）
-pub(super) fn poisoned(c: &[Option<Attr>], n: usize) -> Option<Vec<Folded>> {
-    (0..n).find(|&i| is_poison(c, i)).and_then(|_| one(Folded::Attr(poison())))
+pub(super) fn poisoned(ctx: &Context, c: &[Option<Attr>], n: usize) -> Option<Vec<Folded>> {
+    (0..n).find(|&i| is_poison(ctx, c, i)).and_then(|_| one(Folded::Attr(poison(ctx))))
 }
 
 /// 两个操作数都是常量时逐元素算，结果类型 `out`；任一元素算不出就不折叠；有 poison 操作数则结果是 poison
-pub(super) fn binary(c: &[Option<Attr>], out: Ty, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
-    if let Some(p) = poisoned(c, 2) {
+pub(super) fn binary(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+    if let Some(p) = poisoned(ctx, c, 2) {
         return Some(p);
     }
     // 两个都是标量字面量（多数）：直接算，不做出 `Const`
-    if let (Some((x, tx)), Some((y, ty))) = (literal_at(c, 0), literal_at(c, 1)) {
-        return if tx == ty { one(Folded::Attr(f(x, y)?.into_attr(out.clone()))) } else { None };
+    if let (Some((x, tx)), Some((y, ty))) = (literal_at(ctx, c, 0), literal_at(ctx, c, 1)) {
+        return if tx == ty { one(Folded::Attr(f(x, y)?.into_attr(ctx, out.clone()))) } else { None };
     }
-    let (a, b) = (konst(c, 0)?, konst(c, 1)?);
+    let (a, b) = (konst(ctx, c, 0)?, konst(ctx, c, 1)?);
     if a.elements != b.elements || a.ty != b.ty {
         return None;
     }
     let values = if a.is_splat() && b.is_splat() {
         vec![f(a.values[0], b.values[0])?]
     } else {
-        (0..a.ty.element_count()?).map(|i| f(a.at(i), b.at(i))).collect::<Option<Vec<_>>>()?
+        (0..ctx.element_count(a.ty)?).map(|i| f(a.at(i), b.at(i))).collect::<Option<Vec<_>>>()?
     };
-    attr(Const {
+    attr(ctx, Const {
         ty: out.clone(),
         values,
         elements: a.elements})
 }
 
 /// 唯一的操作数是常量时逐元素算，结果类型 `out`；操作数是 poison 则结果是 poison
-pub(super) fn unary(c: &[Option<Attr>], out: Ty, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
-    if let Some(p) = poisoned(c, 1) {
+pub(super) fn unary(ctx: &Context, c: &[Option<Attr>], out: Ty, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+    if let Some(p) = poisoned(ctx, c, 1) {
         return Some(p);
     }
-    if let Some((x, _)) = literal_at(c, 0) {
-        return one(Folded::Attr(f(x)?.into_attr(out.clone())));
+    if let Some((x, _)) = literal_at(ctx, c, 0) {
+        return one(Folded::Attr(f(x)?.into_attr(ctx, out.clone())));
     }
-    attr(konst(c, 0)?.map(out.clone(), f)?)
+    attr(ctx, konst(ctx, c, 0)?.map(out.clone(), f)?)
 }
 
 fn ints(f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> impl Fn(Scalar, Scalar) -> Option<Scalar> {
@@ -179,8 +181,8 @@ fn floats(f: impl Fn(ApFloat, ApFloat) -> Option<ApFloat>) -> impl Fn(Scalar, Sc
     move |a, b| Some(Scalar::Float(f(a.float()?, b.float()?)?))
 }
 
-pub(super) fn float_kind(ty: Ty) -> Option<FloatKind> {
-    ty.elem_float_kind().filter(|k| ApFloat::supported(*k))
+pub(super) fn float_kind(ctx: &Context, ty: Ty) -> Option<FloatKind> {
+    ctx.ty_data(ctx.elem(ty)).float().filter(|k| ApFloat::supported(*k))
 }
 
 /// `v` 由 op `T` 定义时取出它
@@ -189,12 +191,12 @@ pub(super) fn def<'a, T: Fold<'a>>(ssa: &StaticSingleAssignment<'_>, v: ValueId)
 }
 
 /// 可选的位标志属性（`overflow<nsw, nuw>`、`fastmath<nnan,nsz>`）含有 `want` 的全部标志；`fast` 含全部快速数学标志
-pub(in crate::behaviors) fn has_flags(a: &Option<Attr>, want: &[&str]) -> bool {
+pub(in crate::behaviors) fn has_flags(ctx: &Context, a: &Option<Attr>, want: &[&str]) -> bool {
     let Some(a) = a else { return want.is_empty() };
-    let text = match a {
+    let text = match ctx.attr_data(*a) {
         AttrData::Extended { ext, .. } => ext.body.as_deref().unwrap_or(""),
         AttrData::Builtin { body, .. } => body,
-        AttrData::Str { lit, .. } => lit,
+        AttrData::Str { text: lit, .. } => lit,
         _ => ""};
     let words: Vec<&str> = text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').filter(|w| !w.is_empty()).collect();
     want.iter().all(|w| words.contains(w) || words.contains(&"fast"))
@@ -204,7 +206,8 @@ pub(in crate::behaviors) fn has_flags(a: &Option<Attr>, want: &[&str]) -> bool {
 
 impl<'a> Fold<'a> for arith::AddI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_zero) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_zero) {
             return value(self.lhs);
         }
         // addi(subi(a, b), b) → a；addi(b, subi(a, b)) → a
@@ -218,18 +221,19 @@ impl<'a> Fold<'a> for arith::AddI {
         {
             return value(s.lhs);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(|a, b| Some(a.add(b))))
+        binary(ctx, c, self.result, ints(|a, b| Some(a.add(b))))
     }
 }
 
 impl<'a> Fold<'a> for arith::SubI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         if self.lhs == self.rhs
-            && let Some(z) = zero(ssa.cfg().interners().legacy_type(self.result))
+            && let Some(z) = zero(ctx, self.result)
         {
             return Some(z);
         }
-        if int_at(c, 1).is_some_and(ApInt::is_zero) {
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_zero) {
             return value(self.lhs);
         }
         // subi(addi(a, b), b) → a；subi(addi(a, b), a) → b
@@ -247,25 +251,26 @@ impl<'a> Fold<'a> for arith::SubI {
         {
             return value(s.rhs);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(|a, b| Some(a.sub(b))))
+        binary(ctx, c, self.result, ints(|a, b| Some(a.sub(b))))
     }
 }
 
 impl<'a> Fold<'a> for arith::MulI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        match int_at(c, 1) {
+        let ctx = ssa.ctx();
+        match int_at(ctx, c, 1) {
             Some(b) if b.is_zero() => return value(self.rhs),
             Some(b) if b.is_one() => return value(self.lhs),
             _ => {}
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(|a, b| Some(a.mul(b))))
+        binary(ctx, c, self.result, ints(|a, b| Some(a.mul(b))))
     }
 }
 
 // ---- 除法、取余 ----
 
 /// `div(muli(x, y), y) → x`（乘法带 `flag` 溢出标志时）
-fn div_of_mul(ssa: &StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, flag: OverflowFlags) -> Option<Vec<Folded>> {
+fn div_of_mul(ssa: &StaticSingleAssignment<'_>, lhs: ValueId, rhs: ValueId, flag: IntegerOverflowFlags) -> Option<Vec<Folded>> {
     let m = def::<arith::MulI>(ssa, lhs)?;
     if !m.overflow_flags.contains(flag) {
         return None;
@@ -293,36 +298,39 @@ fn sneg(x: ApInt) -> Option<ApInt> {
 
 impl<'a> Fold<'a> for arith::DivUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, OverflowFlags::NUW) {
+        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, IntegerOverflowFlags::nuw) {
             return Some(v);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(ApInt::udiv))
+        binary(ctx, c, self.result, ints(ApInt::udiv))
     }
 }
 
 impl<'a> Fold<'a> for arith::DivSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, OverflowFlags::NSW) {
+        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, IntegerOverflowFlags::nsw) {
             return Some(v);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(sdiv))
+        binary(ctx, c, self.result, ints(sdiv))
     }
 }
 
 impl<'a> Fold<'a> for arith::CeilDivUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        binary(
+        binary(ctx, 
             c,
-            ssa.cfg().interners().legacy_type(self.result),
+            self.result,
             ints(|a, b| {
                 let q = a.udiv(b)?;
                 if a.urem(b)?.is_zero() {
@@ -337,12 +345,13 @@ impl<'a> Fold<'a> for arith::CeilDivUI {
 
 impl<'a> Fold<'a> for arith::CeilDivSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        binary(
+        binary(ctx, 
             c,
-            ssa.cfg().interners().legacy_type(self.result),
+            self.result,
             ints(|a, b| {
                 if b.is_zero() {
                     return None;
@@ -371,12 +380,13 @@ impl<'a> Fold<'a> for arith::CeilDivSI {
 
 impl<'a> Fold<'a> for arith::FloorDivSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        binary(
+        binary(ctx, 
             c,
-            ssa.cfg().interners().legacy_type(self.result),
+            self.result,
             ints(|a, b| {
                 let q = sdiv(a, b)?;
                 Some(if q.mul(b) != a && a.is_negative() != b.is_negative() { q.sub(ApInt::new(a.width, 1)) } else { q })
@@ -387,19 +397,21 @@ impl<'a> Fold<'a> for arith::FloorDivSI {
 
 impl<'a> Fold<'a> for arith::RemUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
-            return zero(ssa.cfg().interners().legacy_type(self.result));
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
+            return zero(ctx, self.result);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(ApInt::urem))
+        binary(ctx, c, self.result, ints(ApInt::urem))
     }
 }
 
 impl<'a> Fold<'a> for arith::RemSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_one) {
-            return zero(ssa.cfg().interners().legacy_type(self.result));
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_one) {
+            return zero(ctx, self.result);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(ApInt::srem))
+        binary(ctx, c, self.result, ints(ApInt::srem))
     }
 }
 
@@ -413,14 +425,15 @@ fn not_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(ValueId, Valu
 
 impl<'a> Fold<'a> for arith::AndI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        match int_at(c, 1) {
+        let ctx = ssa.ctx();
+        match int_at(ctx, c, 1) {
             Some(b) if b.is_zero() => return value(self.rhs),
             Some(b) if b.is_all_ones() => return value(self.lhs),
             _ => {}
         }
         // x & ~x → 0
         if not_of(ssa, self.rhs).is_some_and(|(x, _)| x == self.lhs) || not_of(ssa, self.lhs).is_some_and(|(x, _)| x == self.rhs) {
-            return zero(ssa.cfg().interners().legacy_type(self.result));
+            return zero(ctx, self.result);
         }
         // andi(andi(x, y), y) → andi(x, y)（两边任一是 andi，另一边是它的操作数）
         for (prev, other) in [(self.lhs, self.rhs), (self.rhs, self.lhs)] {
@@ -430,15 +443,16 @@ impl<'a> Fold<'a> for arith::AndI {
                 return value(prev);
             }
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(|a, b| Some(a.and(b))))
+        binary(ctx, c, self.result, ints(|a, b| Some(a.and(b))))
     }
 }
 
 impl<'a> Fold<'a> for arith::OrI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        match int_at(c, 1) {
+        let ctx = ssa.ctx();
+        match int_at(ctx, c, 1) {
             Some(b) if b.is_zero() => return value(self.lhs),
-            Some(b) if b.is_all_ones() => return one(Folded::Attr(c[1]?.clone().into_static())),
+            Some(b) if b.is_all_ones() => return one(Folded::Attr(c[1]?.clone())),
             _ => {}
         }
         // x | ~x → -1（取 xori 的那个 -1）
@@ -452,17 +466,18 @@ impl<'a> Fold<'a> for arith::OrI {
         {
             return value(ones);
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(|a, b| Some(a.or(b))))
+        binary(ctx, c, self.result, ints(|a, b| Some(a.or(b))))
     }
 }
 
 impl<'a> Fold<'a> for arith::XOrI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        if int_at(c, 1).is_some_and(ApInt::is_zero) {
+        let ctx = ssa.ctx();
+        if int_at(ctx, c, 1).is_some_and(ApInt::is_zero) {
             return value(self.lhs);
         }
         if self.lhs == self.rhs {
-            return zero(ssa.cfg().interners().legacy_type(self.result));
+            return zero(ctx, self.result);
         }
         // xori(xori(x, a), a) → x，各种摆法
         if let Some(p) = def::<arith::XOrI>(ssa, self.lhs) {
@@ -481,33 +496,36 @@ impl<'a> Fold<'a> for arith::XOrI {
                 return value(p.rhs);
             }
         }
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(|a, b| Some(a.xor(b))))
+        binary(ctx, c, self.result, ints(|a, b| Some(a.xor(b))))
     }
 }
 
 /// 移位：移 0 位 → x；移位量不小于位宽时结果是 poison，不折叠
-fn shift(lhs: ValueId, out: Ty, c: &[Option<Attr>], f: fn(ApInt, u32) -> ApInt) -> Option<Vec<Folded>> {
-    if int_at(c, 1).is_some_and(ApInt::is_zero) {
+fn shift(ctx: &Context, lhs: ValueId, out: Ty, c: &[Option<Attr>], f: fn(ApInt, u32) -> ApInt) -> Option<Vec<Folded>> {
+    if int_at(ctx, c, 1).is_some_and(ApInt::is_zero) {
         return value(lhs);
     }
-    binary(c, out, ints(|a, b| (b.unsigned() < u128::from(b.width)).then(|| f(a, b.unsigned() as u32))))
+    binary(ctx, c, out, ints(|a, b| (b.unsigned() < u128::from(b.width)).then(|| f(a, b.unsigned() as u32))))
 }
 
 impl<'a> Fold<'a> for arith::ShLI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shift(self.lhs, ssa.cfg().interners().legacy_type(self.result), c, ApInt::shl)
+        let ctx = ssa.ctx();
+        shift(ctx, self.lhs, self.result, c, ApInt::shl)
     }
 }
 
 impl<'a> Fold<'a> for arith::ShRUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shift(self.lhs, ssa.cfg().interners().legacy_type(self.result), c, ApInt::lshr)
+        let ctx = ssa.ctx();
+        shift(ctx, self.lhs, self.result, c, ApInt::lshr)
     }
 }
 
 impl<'a> Fold<'a> for arith::ShRSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        shift(self.lhs, ssa.cfg().interners().legacy_type(self.result), c, ApInt::ashr)
+        let ctx = ssa.ctx();
+        shift(ctx, self.lhs, self.result, c, ApInt::ashr)
     }
 }
 
@@ -521,16 +539,16 @@ struct MinMax {
     a_wins: fn(ApInt, ApInt) -> bool}
 
 impl MinMax {
-    fn fold(&self, lhs: ValueId, rhs: ValueId, out: Ty, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ctx: &Context, lhs: ValueId, rhs: ValueId, out: Ty, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
         if lhs == rhs {
             return value(rhs);
         }
-        match int_at(c, 1) {
+        match int_at(ctx, c, 1) {
             Some(b) if (self.absorb)(b) => return value(rhs),
             Some(b) if (self.ident)(b) => return value(lhs),
             _ => {}
         }
-        binary(c, out, ints(|a, b| Some(if (self.a_wins)(a, b) { a } else { b })))
+        binary(ctx, c, out, ints(|a, b| Some(if (self.a_wins)(a, b) { a } else { b })))
     }
 }
 
@@ -540,41 +558,45 @@ fn is_smax(x: ApInt) -> bool {
 
 impl<'a> Fold<'a> for arith::MaxSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         MinMax {
             absorb: is_smax,
             ident: ApInt::is_signed_min,
             a_wins: |a, b| a.scmp(b) != Ordering::Less}
-        .fold(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c)
+        .fold(ctx, self.lhs, self.rhs, self.result, c)
     }
 }
 
 impl<'a> Fold<'a> for arith::MinSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         MinMax {
             absorb: ApInt::is_signed_min,
             ident: is_smax,
             a_wins: |a, b| a.scmp(b) != Ordering::Greater}
-        .fold(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c)
+        .fold(ctx, self.lhs, self.rhs, self.result, c)
     }
 }
 
 impl<'a> Fold<'a> for arith::MaxUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         MinMax {
             absorb: ApInt::is_all_ones,
             ident: ApInt::is_zero,
             a_wins: |a, b| a.ucmp(b) != Ordering::Less}
-        .fold(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c)
+        .fold(ctx, self.lhs, self.rhs, self.result, c)
     }
 }
 
 impl<'a> Fold<'a> for arith::MinUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         MinMax {
             absorb: ApInt::is_zero,
             ident: ApInt::is_all_ones,
             a_wins: |a, b| a.ucmp(b) != Ordering::Greater}
-        .fold(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c)
+        .fold(ctx, self.lhs, self.rhs, self.result, c)
     }
 }
 
@@ -600,38 +622,39 @@ pub(super) fn bool_scalar(b: bool) -> Scalar {
     Scalar::Int(ApInt::new(1, i128::from(b)))
 }
 
-fn is_i1(ty: Ty) -> bool {
-    matches!(ty.element_type(), TypeData::Integer { width: 1, .. })
+fn is_i1(ctx: &Context, ty: Ty) -> bool {
+    matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Integer { width: 1, .. })
 }
 
 impl<'a> Fold<'a> for arith::CmpI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         use CmpIPredicate::*;
         // 与自己比：eq / sle / sge / ule / uge 为真，其余为假
         if self.lhs == self.rhs {
-            return filled(bool_scalar(matches!(self.predicate, eq | sle | sge | ule | uge)), ssa.cfg().interners().legacy_type(self.result));
+            return filled(ctx, bool_scalar(matches!(self.predicate, eq | sle | sge | ule | uge)), self.result);
         }
-        match int_at(c, 1) {
+        match int_at(ctx, c, 1) {
             Some(b) if b.is_zero() && self.predicate == ne => {
                 // extsi / extui(x: i1) != 0 → x；x: i1 != 0 → x
                 let ext = def::<arith::ExtSI>(ssa, self.lhs).map(|e| e.input).or_else(|| def::<arith::ExtUI>(ssa, self.lhs).map(|e| e.input));
                 if let Some(x) = ext
-                    && is_i1(ssa.value(x).ty())
+                    && is_i1(ctx, ssa.value(x).ty())
                 {
                     return value(x);
                 }
-                if is_i1(ssa.value(self.lhs).ty()) {
+                if is_i1(ctx, ssa.value(self.lhs).ty()) {
                     return value(self.lhs);
                 }
             }
             // x: i1 == 1 → x
-            Some(b) if b.is_one() && self.predicate == eq && is_i1(ssa.value(self.lhs).ty()) => return value(self.lhs),
+            Some(b) if b.is_one() && self.predicate == eq && is_i1(ctx, ssa.value(self.lhs).ty()) => return value(self.lhs),
             _ => {}
         }
         // 左边是常量时右边必然也是（常量已由 fold_in_place 挪到右边）
-        konst(c, 0)?;
+        konst(ctx, c, 0)?;
         let p = self.predicate;
-        binary(c, ssa.cfg().interners().legacy_type(self.result), ints(move |a, b| Some(ApInt::new(1, i128::from(cmpi(p, a, b))))))
+        binary(ctx, c, self.result, ints(move |a, b| Some(ApInt::new(1, i128::from(cmpi(p, a, b))))))
     }
 
     /// 常量挪到右边，谓词随之对调（不是取反）
@@ -661,26 +684,27 @@ impl<'a> Fold<'a> for arith::CmpI {
 
 impl<'a> Fold<'a> for arith::Select {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let (t, f) = (self.true_value, self.false_value);
         if t == f {
             return value(t);
         }
-        match int_at(c, 0) {
+        match int_at(ctx, c, 0) {
             Some(b) if b.is_one() => return value(t),
             Some(b) if b.is_zero() => return value(f),
             _ => {}
         }
         // 一边整个是 poison：取另一边（在常量条件之后，同 MLIR）
-        if is_poison(c, 1) {
+        if is_poison(ctx, c, 1) {
             return value(f);
         }
-        if is_poison(c, 2) {
+        if is_poison(ctx, c, 2) {
             return value(t);
         }
         // select(c, true, false) → c（结果是 i1 标量）
         if self.result == mlircontext::Ty::I1
-            && int_at(c, 1).is_some_and(ApInt::is_one)
-            && int_at(c, 2).is_some_and(ApInt::is_zero)
+            && int_at(ctx, c, 1).is_some_and(ApInt::is_one)
+            && int_at(ctx, c, 2).is_some_and(ApInt::is_zero)
         {
             return value(self.condition);
         }
@@ -692,14 +716,14 @@ impl<'a> Fold<'a> for arith::Select {
             return value(if cmp.predicate == CmpIPredicate::ne { t } else { f });
         }
         // 三个都是元素常量：逐元素选
-        let (cond, tv, fv) = (konst(c, 0)?, konst(c, 1)?, konst(c, 2)?);
+        let (cond, tv, fv) = (konst(ctx, c, 0)?, konst(ctx, c, 1)?, konst(ctx, c, 2)?);
         if !(cond.elements && tv.elements && fv.elements) {
             return None;
         }
-        let values = (0..tv.ty.element_count()?)
+        let values = (0..ctx.element_count(tv.ty)?)
             .map(|i| Some(if cond.at(i).int()?.is_zero() { fv.at(i) } else { tv.at(i) }))
             .collect::<Option<Vec<_>>>()?;
-        attr(Const { ty: tv.ty, values, elements: true })
+        attr(ctx, Const { ty: tv.ty, values, elements: true })
     }
 }
 
@@ -707,8 +731,9 @@ impl<'a> Fold<'a> for arith::Select {
 
 impl<'a> Fold<'a> for arith::ExtSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let w = ssa.cfg().interners().legacy_type(self.out).elem_int_width()?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Int(s.int()?.sext(w))))
+        let ctx = ssa.ctx();
+        let w = Shaped::int_width_of(ctx.elem(self.out), ctx).map(|w| w.0)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Int(s.int()?.sext(w))))
     }
 
     /// extsi(extsi(x)) → extsi(x)
@@ -720,8 +745,9 @@ impl<'a> Fold<'a> for arith::ExtSI {
 
 impl<'a> Fold<'a> for arith::ExtUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let w = ssa.cfg().interners().legacy_type(self.out).elem_int_width()?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Int(s.int()?.zext(w))))
+        let ctx = ssa.ctx();
+        let w = Shaped::int_width_of(ctx.elem(self.out), ctx).map(|w| w.0)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Int(s.int()?.zext(w))))
     }
 
     /// extui(extui(x)) → extui(x)
@@ -738,20 +764,22 @@ fn ext_source(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ValueId> {
 
 impl<'a> Fold<'a> for arith::TruncI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // trunci(ext(x)) → x（x 的元素类型就是结果的）
         if let Some(x) = ext_source(ssa, self.input)
-            && ssa.value(x).ty().element_type() == ssa.cfg().interners().legacy_type(self.out).element_type()
+            && ctx.elem(ssa.value(x).ty()) == ctx.elem(self.out)
         {
             return value(x);
         }
-        let w = ssa.cfg().interners().legacy_type(self.out).elem_int_width()?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Int(s.int()?.trunc(w))))
+        let w = Shaped::int_width_of(ctx.elem(self.out), ctx).map(|w| w.0)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Int(s.int()?.trunc(w))))
     }
 
     /// trunci(ext(x)) → trunci(x)（x 比结果宽）；trunci(trunci(x)) → trunci(x)
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
+        let ctx = ssa.ctx();
         if let Some(x) = ext_source(ssa, self.input) {
-            return (ssa.value(x).ty().elem_int_width()? > ssa.cfg().interners().legacy_type(self.out).elem_int_width()?).then(|| Self { input: x, ..self.clone() });
+            return (Shaped::int_width_of(ctx.elem(ssa.value(x).ty()), ctx).map(|w| w.0)? > Shaped::int_width_of(ctx.elem(self.out), ctx).map(|w| w.0)?).then(|| Self { input: x, ..self.clone() });
         }
         let inner = def::<arith::TruncI>(ssa, self.input)?;
         Some(Self { input: inner.input, ..self.clone() })
@@ -759,44 +787,47 @@ impl<'a> Fold<'a> for arith::TruncI {
 }
 
 /// index_cast 的位宽：整数是自己的位宽，`index` 为 64
-fn cast_width(ty: Ty) -> u32 {
-    match ty.element_type() {
+fn cast_width(ctx: &Context, ty: Ty) -> u32 {
+    match ctx.ty_data(ctx.elem(ty)) {
         TypeData::Integer { width, .. } => *width,
         _ => 64}
 }
 
 /// index_cast(index_cast(x)) → x：x 与结果同类型，且中间类型不比 x 窄
 fn cast_round_trip(ssa: &StaticSingleAssignment<'_>, mid: ValueId, inner_input: ValueId, out: Ty) -> Option<Vec<Folded>> {
+    let ctx = ssa.ctx();
     let x_ty = ssa.value(inner_input).ty();
-    (x_ty == out && cast_width(ssa.value(mid).ty()) >= cast_width(x_ty)).then_some(())?;
+    (x_ty == out && cast_width(ctx, ssa.value(mid).ty()) >= cast_width(ctx, x_ty)).then_some(())?;
     value(inner_input)
 }
 
 impl<'a> Fold<'a> for arith::IndexCast {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let w = cast_width(ssa.cfg().interners().legacy_type(self.out));
-        if let Some(r) = unary(c, ssa.cfg().interners().legacy_type(self.out), |s| {
+        let ctx = ssa.ctx();
+        let w = cast_width(ctx, self.out);
+        if let Some(r) = unary(ctx, c, self.out, |s| {
             let a = s.int()?;
             Some(Scalar::Int(if w > a.width { a.sext(w) } else { a.trunc(w) }))
         }) {
             return Some(r);
         }
         let inner = def::<arith::IndexCast>(ssa, self.input)?;
-        cast_round_trip(ssa, self.input, inner.input, ssa.cfg().interners().legacy_type(self.out))
+        cast_round_trip(ssa, self.input, inner.input, self.out)
     }
 }
 
 impl<'a> Fold<'a> for arith::IndexCastUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let w = cast_width(ssa.cfg().interners().legacy_type(self.out));
-        if let Some(r) = unary(c, ssa.cfg().interners().legacy_type(self.out), |s| {
+        let ctx = ssa.ctx();
+        let w = cast_width(ctx, self.out);
+        if let Some(r) = unary(ctx, c, self.out, |s| {
             let a = s.int()?;
             Some(Scalar::Int(if w > a.width { a.zext(w) } else { a.trunc(w) }))
         }) {
             return Some(r);
         }
         let inner = def::<arith::IndexCastUI>(ssa, self.input)?;
-        cast_round_trip(ssa, self.input, inner.input, ssa.cfg().interners().legacy_type(self.out))
+        cast_round_trip(ssa, self.input, inner.input, self.out)
     }
 }
 
@@ -927,61 +958,67 @@ fn is_one(x: ApFloat) -> bool {
 }
 
 /// 浮点二元算术：右边满足 `ident` → x；否则两边常量按舍入方式 `rm` 算
-fn float_arith(lhs: ValueId, out: Ty, rm: Option<RoundingMode>, c: &[Option<Attr>], ident: fn(ApFloat) -> bool, op: FloatOp) -> Option<Vec<Folded>> {
-    if float_at(c, 1).is_some_and(ident) {
+fn float_arith(ctx: &Context, lhs: ValueId, out: Ty, rm: Option<RoundingMode>, c: &[Option<Attr>], ident: fn(ApFloat) -> bool, op: FloatOp) -> Option<Vec<Folded>> {
+    if float_at(ctx, c, 1).is_some_and(ident) {
         return value(lhs);
     }
-    binary(c, out, floats(|a, b| round_with(op, a, b, rm)))
+    binary(ctx, c, out, floats(|a, b| round_with(op, a, b, rm)))
 }
 
 impl<'a> Fold<'a> for arith::AddF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // x + -0.0 → x
-        float_arith(self.lhs, ssa.cfg().interners().legacy_type(self.result), self.roundingmode, c, is_neg_zero, FloatOp::Add)
+        float_arith(ctx, self.lhs, self.result, self.roundingmode, c, is_neg_zero, FloatOp::Add)
     }
 }
 
 impl<'a> Fold<'a> for arith::SubF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // x - +0.0 → x
-        float_arith(self.lhs, ssa.cfg().interners().legacy_type(self.result), self.roundingmode, c, is_pos_zero, FloatOp::Sub)
+        float_arith(ctx, self.lhs, self.result, self.roundingmode, c, is_pos_zero, FloatOp::Sub)
     }
 }
 
 impl<'a> Fold<'a> for arith::MulF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // x * 1.0 → x；nnan + nsz 下 x * ±0.0 → 右边
-        if float_at(c, 1).is_some_and(is_one) {
+        if float_at(ctx, c, 1).is_some_and(is_one) {
             return value(self.lhs);
         }
-        if has_flags(&self.fastmath, &["nnan", "nsz"]) && float_at(c, 1).is_some_and(ApFloat::is_zero) {
+        if has_flags(&self.fastmath, &["nnan", "nsz"]) && float_at(ctx, c, 1).is_some_and(ApFloat::is_zero) {
             return value(self.rhs);
         }
-        float_arith(self.lhs, ssa.cfg().interners().legacy_type(self.result), self.roundingmode, c, |_| false, FloatOp::Mul)
+        float_arith(ctx, self.lhs, self.result, self.roundingmode, c, |_| false, FloatOp::Mul)
     }
 }
 
 impl<'a> Fold<'a> for arith::DivF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // x / 1.0 → x
-        float_arith(self.lhs, ssa.cfg().interners().legacy_type(self.result), self.roundingmode, c, is_one, FloatOp::Div)
+        float_arith(ctx, self.lhs, self.result, self.roundingmode, c, is_one, FloatOp::Div)
     }
 }
 
 impl<'a> Fold<'a> for arith::RemF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // fmod：结果精确，与舍入方式无关
-        binary(c, ssa.cfg().interners().legacy_type(self.result), floats(|a, b| Some(a.binary(b, |x, y| x % y, |x, y| x % y))))
+        binary(ctx, c, self.result, floats(|a, b| Some(a.binary(b, |x, y| x % y, |x, y| x % y))))
     }
 }
 
 impl<'a> Fold<'a> for arith::NegF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // negf(negf(x)) → x
         if let Some(inner) = def::<arith::NegF>(ssa, self.operand) {
             return value(inner.operand);
         }
-        unary(c, ssa.cfg().interners().legacy_type(self.result), |s| Some(Scalar::Float(s.float()?.neg())))
+        unary(ctx, c, self.result, |s| Some(Scalar::Float(s.float()?.neg())))
     }
 }
 
@@ -1085,39 +1122,43 @@ fn minimum(a: ApFloat, b: ApFloat) -> ApFloat {
 }
 
 /// 浮点最大最小：x 与自己 → x；右边满足 `ident` → x；否则两边常量用 `f` 算
-fn float_minmax(lhs: ValueId, rhs: ValueId, out: Ty, c: &[Option<Attr>], ident: fn(ApFloat) -> bool, f: fn(ApFloat, ApFloat) -> ApFloat) -> Option<Vec<Folded>> {
+fn float_minmax(ctx: &Context, lhs: ValueId, rhs: ValueId, out: Ty, c: &[Option<Attr>], ident: fn(ApFloat) -> bool, f: fn(ApFloat, ApFloat) -> ApFloat) -> Option<Vec<Folded>> {
     if lhs == rhs {
         return value(rhs);
     }
-    if float_at(c, 1).is_some_and(ident) {
+    if float_at(ctx, c, 1).is_some_and(ident) {
         return value(lhs);
     }
-    binary(c, out, floats(|a, b| Some(f(a, b))))
+    binary(ctx, c, out, floats(|a, b| Some(f(a, b))))
 }
 
 impl<'a> Fold<'a> for arith::MaxNumF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        float_minmax(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c, ApFloat::is_nan, maxnum)
+        let ctx = ssa.ctx();
+        float_minmax(ctx, self.lhs, self.rhs, self.result, c, ApFloat::is_nan, maxnum)
     }
 }
 
 impl<'a> Fold<'a> for arith::MinNumF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        float_minmax(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c, ApFloat::is_nan, minnum)
+        let ctx = ssa.ctx();
+        float_minmax(ctx, self.lhs, self.rhs, self.result, c, ApFloat::is_nan, minnum)
     }
 }
 
 impl<'a> Fold<'a> for arith::MaximumF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // maximumf(x, -inf) → x
-        float_minmax(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c, |x| x.is_inf() && x.is_negative(), maximum)
+        float_minmax(ctx, self.lhs, self.rhs, self.result, c, |x| x.is_inf() && x.is_negative(), maximum)
     }
 }
 
 impl<'a> Fold<'a> for arith::MinimumF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // minimumf(x, +inf) → x
-        float_minmax(self.lhs, self.rhs, ssa.cfg().interners().legacy_type(self.result), c, |x| x.is_inf() && !x.is_negative(), minimum)
+        float_minmax(ctx, self.lhs, self.rhs, self.result, c, |x| x.is_inf() && !x.is_negative(), minimum)
     }
 }
 
@@ -1147,7 +1188,8 @@ fn cmpf(p: CmpFPredicate, a: ApFloat, b: ApFloat) -> bool {
 }
 
 impl<'a> Fold<'a> for arith::CmpF {
-    fn fold(&self, _: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // 只折标量；一边是 NaN 时两边都当 NaN
         let scalar = |i| konst(c, i).filter(|k| !k.elements).and_then(|k| k.values[0].float());
         let (mut a, mut b) = (scalar(0), scalar(1));
@@ -1157,7 +1199,7 @@ impl<'a> Fold<'a> for arith::CmpF {
         if let Some(x) = b.filter(|x| x.is_nan()) {
             a = Some(x);
         }
-        one(Folded::Attr(AttrData::Bool(cmpf(self.predicate, a?, b?))))
+        one(Folded::Attr(ctx.attr(AttrData::Bool(cmpf(self.predicate, a?, b?)))))
     }
 }
 
@@ -1199,8 +1241,9 @@ fn libm_trunc(v: f64) -> f64 {
 
 impl<'a> Fold<'a> for arith::SIToFP {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let kind = float_kind(ssa.cfg().interners().legacy_type(self.out))?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| {
+        let ctx = ssa.ctx();
+        let kind = float_kind(ctx, self.out)?;
+        unary(ctx, c, self.out, |s| {
             let a = s.int()?;
             let v = a.signed();
             Some(Scalar::Float(int_to_float(v < 0, v.unsigned_abs(), kind)?))
@@ -1210,22 +1253,25 @@ impl<'a> Fold<'a> for arith::SIToFP {
 
 impl<'a> Fold<'a> for arith::UIToFP {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let kind = float_kind(ssa.cfg().interners().legacy_type(self.out))?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Float(int_to_float(false, s.int()?.unsigned(), kind)?)))
+        let ctx = ssa.ctx();
+        let kind = float_kind(ctx, self.out)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Float(int_to_float(false, s.int()?.unsigned(), kind)?)))
     }
 }
 
 impl<'a> Fold<'a> for arith::FPToSI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let w = ssa.cfg().interners().legacy_type(self.out).elem_int_width()?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Int(float_to_int(s.float()?, w, true)?)))
+        let ctx = ssa.ctx();
+        let w = Shaped::int_width_of(ctx.elem(self.out), ctx).map(|w| w.0)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Int(float_to_int(s.float()?, w, true)?)))
     }
 }
 
 impl<'a> Fold<'a> for arith::FPToUI {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let w = ssa.cfg().interners().legacy_type(self.out).elem_int_width()?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Int(float_to_int(s.float()?, w, false)?)))
+        let ctx = ssa.ctx();
+        let w = Shaped::int_width_of(ctx.elem(self.out), ctx).map(|w| w.0)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Int(float_to_int(s.float()?, w, false)?)))
     }
 }
 
@@ -1237,6 +1283,7 @@ fn convert_exact(x: ApFloat, kind: FloatKind) -> Option<ApFloat> {
 
 impl<'a> Fold<'a> for arith::ExtF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // extf(truncf(x)) → x：x 与结果同类型，且两个 op 都带 contract
         if let Some(t) = def::<arith::TruncF>(ssa, self.input)
             && ssa.value(t.input).ty() == self.out
@@ -1245,8 +1292,8 @@ impl<'a> Fold<'a> for arith::ExtF {
         {
             return value(t.input);
         }
-        let kind = float_kind(ssa.cfg().interners().legacy_type(self.out))?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Float(convert_exact(s.float()?, kind)?)))
+        let kind = float_kind(ctx, self.out)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Float(convert_exact(s.float()?, kind)?)))
     }
 }
 
@@ -1258,17 +1305,18 @@ fn representable_by(a: FloatKind, b: FloatKind) -> bool {
 
 impl<'a> Fold<'a> for arith::TruncF {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // truncf(extf(x)) → x：x 的元素类型就是结果的
         if let Some(e) = def::<arith::ExtF>(ssa, self.input)
-            && let (Some(src), Some(mid)) = (float_kind(ssa.value(e.input).ty()), float_kind(ssa.cfg().interners().legacy_type(e.out)))
+            && let (Some(src), Some(mid)) = (float_kind(ctx, ssa.value(e.input).ty()), float_kind(ctx, e.out))
             && representable_by(src, mid)
-            && ssa.value(e.input).ty().element_type() == ssa.cfg().interners().legacy_type(self.out).element_type()
+            && ctx.elem(ssa.value(e.input).ty()) == ctx.elem(self.out)
         {
             return value(e.input);
         }
         // 只折精确的截断（与舍入方式无关）
-        let kind = float_kind(ssa.cfg().interners().legacy_type(self.out))?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| {
+        let kind = float_kind(ctx, self.out)?;
+        unary(ctx, c, self.out, |s| {
             let x = s.float()?;
             (!x.is_nan()).then_some(())?;
             Some(Scalar::Float(convert_exact(x, kind)?))
@@ -1277,9 +1325,10 @@ impl<'a> Fold<'a> for arith::TruncF {
 
     /// truncf(extf(x)) → truncf(x)：x 比结果宽
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
+        let ctx = ssa.ctx();
         let e = def::<arith::ExtF>(ssa, self.input)?;
-        let (src, mid) = (float_kind(ssa.value(e.input).ty())?, float_kind(ssa.cfg().interners().legacy_type(e.out))?);
-        let wider = ssa.value(e.input).ty().bit_width()? > ssa.cfg().interners().legacy_type(self.out).bit_width()?;
+        let (src, mid) = (float_kind(ctx, ssa.value(e.input).ty())?, float_kind(ctx, e.out)?);
+        let wider = ctx.bit_width(ssa.value(e.input).ty())? > ctx.bit_width(self.out)?;
         (representable_by(src, mid) && wider).then(|| Self { input: e.input, ..self.clone() })
     }
 }
@@ -1287,8 +1336,9 @@ impl<'a> Fold<'a> for arith::TruncF {
 impl<'a> Fold<'a> for arith::ConvertF {
     /// 只折精确的转换（MLIR 的 `convertFloatValue` 丢信息就失败，所以舍入方式不起作用）
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let kind = float_kind(ssa.cfg().interners().legacy_type(self.out))?;
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| Some(Scalar::Float(convert_exact(s.float()?, kind)?)))
+        let ctx = ssa.ctx();
+        let kind = float_kind(ctx, self.out)?;
+        unary(ctx, c, self.out, |s| Some(Scalar::Float(convert_exact(s.float()?, kind)?)))
     }
 }
 
@@ -1303,13 +1353,14 @@ pub(super) fn min_normal(kind: FloatKind) -> Option<f64> {
 
 impl<'a> Fold<'a> for arith::FlushDenormals {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // flush_denormals(flush_denormals(x)) → flush_denormals(x)
         if def::<arith::FlushDenormals>(ssa, self.operand).is_some() {
             return value(self.operand);
         }
         // 非规格数 → 同号的零
-        let min = min_normal(float_kind(ssa.cfg().interners().legacy_type(self.result))?)?;
-        unary(c, ssa.cfg().interners().legacy_type(self.result), |s| {
+        let min = min_normal(float_kind(ctx, self.result)?)?;
+        unary(ctx, c, self.result, |s| {
             let x = s.float()?;
             let f = x.to_f64();
             let denormal = f != 0.0 && f.abs() < min;
@@ -1321,24 +1372,25 @@ impl<'a> Fold<'a> for arith::FlushDenormals {
 // ---- bitcast ----
 
 /// 按位重解释成 `out` 的元素类型
-fn bitcast_scalar(s: Scalar, out: Ty) -> Option<Scalar> {
+fn bitcast_scalar(ctx: &Context, s: Scalar, out: Ty) -> Option<Scalar> {
     let bits = match s {
         Scalar::Int(i) => i.bits(),
         Scalar::Float(f) => u128::from(f.bits),
         _ => return None};
-    Some(match out {
+    Some(match ctx.ty_data(out) {
         TypeData::Float(kind) => Scalar::Float(ApFloat::from_bits(*kind, u64::try_from(bits).ok()?)?),
-        t => Scalar::Int(ApInt::from_bits(t.int_width()?.0, bits))})
+        t => Scalar::Int(ApInt::from_bits(Shaped::int_width_of(t, ctx)?.0, bits))})
 }
 
 impl<'a> Fold<'a> for arith::Bitcast {
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         // 输入输出类型相同（MLIR 在 CastOpInterface 一层折掉）
         if ssa.value(self.input).ty() == self.out {
             return value(self.input);
         }
         // 常量（标量、dense 元素）逐元素按位重解释；poison → poison
-        let elem = ssa.cfg().interners().legacy_type(self.out).element_type().clone();
-        unary(c, ssa.cfg().interners().legacy_type(self.out), |s| bitcast_scalar(s, &elem))
+        let elem = ctx.elem(self.out).clone();
+        unary(ctx, c, self.out, |s| bitcast_scalar(ctx, s, elem))
     }
 }

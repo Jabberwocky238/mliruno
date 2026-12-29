@@ -1,8 +1,9 @@
 //! llvm 方言的分支
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, ValueId};
+use mlircontext::{Attr, AttrData, ValueId, Context};
 use mlirformat::Const;
 use mlirformat::dialects::llvm;
 
@@ -40,29 +41,29 @@ impl<'a> Branch<'a> for llvm::CondBrOp {
     }
 
     /// 条件是常量时走真 / 假分支
-    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
-        let k = Const::try_from(&konst(self.condition)?).ok()?;
+    fn taken_successor(&self, ctx: &Context, konst: &dyn Fn(ValueId) -> Option<Attr>) -> Option<usize> {
+        let k = Const::of(ctx, konst(self.condition)?)?;
         Some(if k.values.first()?.int()?.is_zero() { 1 } else { 0 })
     }
 }
 
 /// 后继 0 是默认分支，之后依次是各个分支；分支的操作数平铺，个数记在 `case_operand_segments`
-fn case_range(s: &llvm::SwitchOp, case: usize) -> core::ops::Range<usize> {
-    let sizes = s.case_operand_segments.ints().unwrap_or_default();
+fn case_range(ctx: &Context, s: &llvm::SwitchOp, case: usize) -> core::ops::Range<usize> {
+    let sizes = Const::ints_of(ctx, s.case_operand_segments).unwrap_or_default();
     let at = |k: usize| sizes.iter().take(k).map(|&n| n as usize).sum::<usize>();
     at(case)..at(case + 1)
 }
 
 impl<'a> Branch<'a> for llvm::SwitchOp {
-    fn successor_operands(&self, i: usize) -> &[ValueId] {
+    fn successor_operands(&self, ctx: &Context, i: usize) -> &[ValueId] {
         match i {
             0 => &self.default_operands,
-            i => &self.case_operands[case_range(self, i - 1)]}
+            i => &self.case_operands[case_range(ctx, self, i - 1)]}
     }
 
-    fn all_successor_operands(&self, n: usize) -> Vec<Vec<ValueId>> {
+    fn all_successor_operands(&self, ctx: &Context, n: usize) -> Vec<Vec<ValueId>> {
         // 分段只解析一次、按段切开（同逐个 successor_operands）
-        let sizes = self.case_operand_segments.ints().unwrap_or_default();
+        let sizes = Const::ints_of(ctx, self.case_operand_segments).unwrap_or_default();
         let mut out = Vec::with_capacity(n);
         let mut at = 0usize;
         for i in 0..n {
@@ -77,16 +78,16 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
         out
     }
 
-    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+    fn set_successor_operands(&mut self, ctx: &Context, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.default_operands = vs;
             return;
         }
-        let mut sizes: Vec<usize> = self.case_operand_segments.ints().unwrap_or_default().into_iter().map(|n| n as usize).collect();
-        let r = case_range(self, i - 1);
+        let mut sizes: Vec<usize> = Const::ints_of(ctx, self.case_operand_segments).unwrap_or_default().into_iter().map(|n| n as usize).collect();
+        let r = case_range(ctx, self, i - 1);
         sizes[i - 1] = vs.len();
         self.case_operands.splice(r, vs);
-        self.case_operand_segments = NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array");
+        self.case_operand_segments = ctx.dense_array(32, &sizes);
     }
 }
 

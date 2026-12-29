@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Sym, OpId, Ty, ValueId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -66,12 +66,12 @@ impl Pass for ForLoopPeeling {
     }
 }
 
-fn has_label(a: &(Sym, Attr)) -> bool {
-    &*a.name == PEELED || &*a.name == PARTIAL
+fn has_label(ctx: &Context, a: &(Sym, Attr)) -> bool {
+    ctx.sym_str(a.0) == PEELED || ctx.sym_str(a.0) == PARTIAL
 }
 
-fn label(name: &'static str) -> (Sym, Attr) {
-    NamedAttr { name: Str::from(name), value: Some(AttrData::Unit) }
+fn label(ctx: &Context, name: &'static str) -> (Sym, Attr) {
+    (ctx.sym(&name), ctx.attr(AttrData::Unit))
 }
 
 /// 上游 `ForLoopPeelingPattern`
@@ -91,7 +91,8 @@ impl Peel {
 
     /// `affine.apply map(operands)`（之后由驱动折叠）
     fn apply(rw: &mut Rewriter<'_, '_>, map: AffineMap, operands: Vec<ValueId>, before: OpId) -> ValueId {
-        rw.create_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() }, before)
+        let ctx = rw.ctx();
+        rw.create_value(&affine::ApplyOp { map: map.attr(ctx), map_operands: operands, result: Ty::INDEX, ..Default::default() }, before)
     }
 
     /// 克隆循环 `op` 放到 `at`
@@ -103,6 +104,7 @@ impl Peel {
 
     /// 上游 `peelForLoopFirstIteration`
     fn peel_front(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, '_>) -> Option<OpId> {
+        let ctx = rw.ctx();
         let (lb, ub, step) = (Self::konst(rw, r.lower_bound), Self::konst(rw, r.upper_bound), Self::konst(rw, r.step));
         if let (Some(l), Some(u), Some(s)) = (lb, ub, step) {
             if s != 0 && (u - l) as f64 / s as f64 <= 1.0 {
@@ -114,19 +116,20 @@ impl Peel {
         let split = Self::apply(rw, map, alloc::vec![r.lower_bound, r.step], op);
         let (first, mut f) = Self::clone_loop(rw, op, At::Before(op));
         f.upper_bound = split;
-        f.attrs.push(label(PEELED));
-        f.attrs.push(label(PARTIAL));
+        f.attrs.push(label(ctx, PEELED));
+        f.attrs.push(label(ctx, PARTIAL));
         rw.update(first, &f);
         let mut m = r.clone();
         m.init_args = rw.ssa().op(first).results().to_vec();
         m.lower_bound = split;
-        m.attrs.push(label(PEELED));
+        m.attrs.push(label(ctx, PEELED));
         rw.update(op, &m);
         Some(first)
     }
 
     /// 上游 `peelForLoop`（不含之后的 `affine.min` / `affine.max` 化简）
     fn peel_back(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, '_>) -> Option<OpId> {
+        let ctx = rw.ctx();
         let (lb, ub, step) = (Self::konst(rw, r.lower_bound), Self::konst(rw, r.upper_bound), Self::konst(rw, r.step));
         if step.is_some_and(|s| s <= 1) {
             return None;
@@ -154,12 +157,12 @@ impl Peel {
         }
         p.lower_bound = split;
         p.init_args = results;
-        p.attrs.push(label(PEELED));
-        p.attrs.push(label(PARTIAL));
+        p.attrs.push(label(ctx, PEELED));
+        p.attrs.push(label(ctx, PARTIAL));
         rw.update(partial, &p);
         let mut m = r.clone();
         m.upper_bound = split;
-        m.attrs.push(label(PEELED));
+        m.attrs.push(label(ctx, PEELED));
         rw.update(op, &m);
         Some(partial)
     }
@@ -169,7 +172,8 @@ impl<'a> Rule<'a> for Peel {
     type Root = scf::For;
 
     fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.unsigned_cmp || r.attrs.iter().any(|a| &*a.name == PEELED) {
+        let ctx = rw.ctx();
+        if r.unsigned_cmp || r.attrs.iter().any(|a| ctx.sym_str(a.0) == PEELED) {
             return false;
         }
         // 界不是 index 时 affine.apply 不能用
@@ -180,7 +184,7 @@ impl<'a> Rule<'a> for Peel {
             return self.peel_front(r, op, rw).is_some();
         }
         if self.skip_partial {
-            let inside_partial = rw.ssa().op(op).ancestors().any(|a| rw.ssa().op(a).get::<scf::For>().is_some_and(|f| f.attrs.iter().any(|x| &*x.name == PARTIAL)));
+            let inside_partial = rw.ssa().op(op).ancestors().any(|a| rw.ssa().op(a).get::<scf::For>().is_some_and(|f| f.attrs.iter().any(|x| ctx.sym_str(x.0) == PARTIAL)));
             if inside_partial {
                 return false;
             }

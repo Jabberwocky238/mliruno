@@ -20,16 +20,17 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
     type Root = llvm::ThreadlocalAddressOp;
 
     fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
         let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };
-        let AttrData::SymbolRef(path) = &a.global_name else { return false };
+        let AttrData::SymbolRef(path) = ctx.attr_data(a.global_name) else { return false };
         let Some(name) = path.last() else { return false };
-        let sym = Symbol { name: alloc::string::String::from(&**name), addend: 0 };
+        let sym = Symbol { name: alloc::string::String::from(ctx.sym_str(*name)), addend: 0 };
         let mut e = Emit::new(rw, op);
         let tp = e.v(&x86::MovRm { base: None, index: None, addr: Addr { seg: Some(FS), ..Addr::default() }, rd: XV, ..Default::default() });
         let v = e.v(&x86::LeaTpoff { base: tp, target: PcRel::Symbol(sym), dst: XV, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
-        if !rw.ssa().value(rw.ssa().op(def).result(0)).has_uses() {
+        if !rw.ssa().value(rw.ssa().op(def).results()[0]).has_uses() {
             rw.erase(def);
         }
         true

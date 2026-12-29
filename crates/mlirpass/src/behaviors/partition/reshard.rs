@@ -6,13 +6,14 @@
 //! - split_last_axis：某一维再多切一根网格轴——`shard.all_slice`；
 //! - unsplit_last_axes：某一维去掉末尾几根网格轴——`shard.all_gather`。
 
+use crate::consts::CtxBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, Sym, Ty, TypeData, ValueId};
-use mlirformat::{ApInt, Const};
+use mlircontext::{Attr, AttrData, Dim, Sym, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApInt, Const, Shaped, Printer};
 use mlirformat::dialects::{shard, tensor};
 
 use super::{Partitioner, Sharding};
@@ -22,35 +23,34 @@ type Step = (ValueId, Sharding);
 
 /// 上游 `gatherDimension`
 fn gather_dim(d: i64, n: i64) -> i64 {
-    if d == Dim::DYNAMIC || n == Dim::DYNAMIC { Dim::DYNAMIC } else { d.saturating_mul(n) }
+    if d == Shaped::DYNAMIC || n == Shaped::DYNAMIC { Shaped::DYNAMIC } else { d.saturating_mul(n) }
 }
 
 /// 上游 `shardDimension`
 fn shard_dim(d: i64, n: i64) -> i64 {
-    if d == Dim::DYNAMIC || n == Dim::DYNAMIC || n == 0 { Dim::DYNAMIC } else { d / n }
+    if d == Shaped::DYNAMIC || n == Shaped::DYNAMIC || n == 0 { Shaped::DYNAMIC } else { d / n }
 }
 
-fn index_attr(x: i64) -> Attr {
-    Attribute::from(Const::int(ApInt::new(64, i128::from(x)), Ty::INDEX))
+fn index_attr(ctx: &Context, x: i64) -> Attr {
+    Const::int(ApInt::new(64, i128::from(x)), Ty::INDEX).into_attr(ctx)
 }
 
-fn grid_attr(name: &str) -> Attr {
-    AttrData::SymbolRef(vec![Str::from(String::from(name))])
+fn grid_attr(ctx: &Context, name: &str) -> Attr {
+    ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))
 }
 
 /// `[[0], [], [1, 2]]` 形式的网格轴组属性（上游 `GridAxesArrayAttr`）
-fn axes_attr(groups: &[Vec<i64>]) -> Attr {
-    AttrData::Array(groups.iter().map(|g| AttrData::Array(g.iter().map(|&x| Attribute::bare_int(x)).collect())).collect())
+fn axes_attr(ctx: &Context, groups: &[Vec<i64>]) -> Attr {
+    ctx.attr(AttrData::Array(groups.iter().map(|g| AttrData::Array(g.iter().map(|&x| ctx.attr(AttrData::Int { value: x, ty: None })).collect())).map(|a| ctx.attr(a)).collect()))
 }
 
 /// 网格第 `axis` 维的大小
 fn grid_size(grid: &[i64], axis: i64) -> i64 {
-    usize::try_from(axis).ok().and_then(|a| grid.get(a)).copied().unwrap_or(Dim::DYNAMIC)
+    usize::try_from(axis).ok().and_then(|a| grid.get(a)).copied().unwrap_or(Shaped::DYNAMIC)
 }
 
-fn tensor_of(dims: &[i64], elem: Ty) -> Ty {
-    use IntoStatic;
-    Type::tensor(dims, elem.clone()).into_static()
+fn tensor_of(ctx: &Context, dims: &[i64], elem: Ty) -> Ty {
+    ctx.tensor(dims, elem.clone())
 }
 
 impl Sharding {
@@ -87,24 +87,24 @@ fn has_offsets_or_halos(a: &Sharding, b: &Sharding) -> bool {
 
 impl<'a> Partitioner<'_, 'a> {
     /// 把已按 `from` 切好的 `sharded`（原值类型为 `unsharded`）重分片成 `to`（上游 `reshard`）
-    pub fn reshard(&mut self, sharded: ValueId, unsharded: Ty, from: &Sharding, to: &Sharding) -> Result<ValueId, String> {
+    pub fn reshard(&mut self, ctx: &Context, sharded: ValueId, unsharded: Ty, from: &Sharding, to: &Sharding) -> Result<ValueId, String> {
         if from == to || (from.is_full_replication() && to.is_full_replication()) {
             return Ok(sharded);
         }
         let name = from.grid().or(to.grid()).map(String::from).unwrap_or_default();
         let grid = self.grid(&name).unwrap_or_default();
-        let target_ty = to.shard_type(unsharded, &grid);
-        let rank = target_ty.dims().map_or(0, |d| d.len());
+        let target_ty = to.shard_type(ctx, unsharded, &grid);
+        let rank = Shaped::dims_of(target_ty, ctx).map_or(0, |d| d.len());
         let (mut cur, mut cs) = (sharded, from.clone());
         for dim in 0..rank {
             if cs == *to {
                 break;
             }
             let step = self
-                .update_halo(&name, dim, &cs, to, cur)
-                .or_else(|| self.move_last_split_axis(&name, &grid, dim, &cs, to, unsharded, cur))
-                .or_else(|| self.split_last_axis(&name, &grid, dim, &cs, to, cur))
-                .or_else(|| self.unsplit_last_axes(&name, &grid, dim, &cs, to, unsharded, cur));
+                .update_halo(ctx, &name, dim, &cs, to, cur)
+                .or_else(|| self.move_last_split_axis(ctx, &name, &grid, dim, &cs, to, unsharded, cur))
+                .or_else(|| self.split_last_axis(ctx, &name, &grid, dim, &cs, to, cur))
+                .or_else(|| self.unsplit_last_axes(ctx, &name, &grid, dim, &cs, to, unsharded, cur));
             if let Some((v, s)) = step {
                 cur = v;
                 cs = s;
@@ -112,31 +112,30 @@ impl<'a> Partitioner<'_, 'a> {
         }
         let got = self.ssa.value(cur).ty().clone();
         if cs != *to || got != target_ty {
-            return Err(format!("Failed to reshard; probably hitting an unknown resharding pattern: got {cs} expected {to} got type {got} expected {target_ty}"));
+            return Err(format!("Failed to reshard; probably hitting an unknown resharding pattern: got {cs} expected {to} got type {got} expected {target_ty}", got = Printer::type_text(ctx, got), target_ty = Printer::type_text(ctx, target_ty)));
         }
         Ok(cur)
     }
 
     /// 当前值 `v` 的形状与元素类型
-    fn shape_of(&self, v: ValueId) -> (Vec<i64>, Ty) {
-        use IntoStatic;
+    fn shape_of(&self, ctx: &Context, v: ValueId) -> (Vec<i64>, Ty) {
         let ty = self.ssa.value(v).ty();
-        (ty.dims().unwrap_or_default(), ty.element_type().clone().into_static())
+        (Shaped::dims_of(ty, ctx).unwrap_or_default(), ctx.elem(ty).clone())
     }
 
     /// 新建 op `t`，返回它的第一个结果
     fn create_value<T: mlircontext::Op>(&mut self, t: &T) -> ValueId {
         let o = self.create(t);
-        self.ssa.op(o).result(0)
+        self.ssa.op(o).results()[0]
     }
 
     /// 上游 `UpdateHaloPattern`：只在第 0 维触发、一次处理全部维；切法相同、没有分片偏移、halo 不同
-    fn update_halo(&mut self, name: &str, dim: usize, src: &Sharding, tgt: &Sharding, cur: ValueId) -> Option<Step> {
+    fn update_halo(&mut self, ctx: &Context, name: &str, dim: usize, src: &Sharding, tgt: &Sharding, cur: ValueId) -> Option<Step> {
         if dim != 0 || !src.equal_split_axes(tgt) || has_offsets(src, tgt) || src.equal_halo_sizes(tgt) {
             return None;
         }
-        let (shape, elem) = self.shape_of(cur);
-        if shape.contains(&Dim::DYNAMIC) || tgt.halo_sizes.contains(&Dim::DYNAMIC) {
+        let (shape, elem) = self.shape_of(ctx, cur);
+        if shape.contains(&Shaped::DYNAMIC) || tgt.halo_sizes.contains(&Shaped::DYNAMIC) {
             return None;
         }
         let rank = shape.len();
@@ -155,34 +154,34 @@ impl<'a> Partitioner<'_, 'a> {
             }
         }
         let strides = vec![1i64; rank];
-        let out_ty = tensor_of(&out, &elem);
-        let core_ty = tensor_of(&core, &elem);
-        let init = self.create_value(&tensor::EmptyOp { dynamic_sizes: Vec::new(), result: self.ssa.cfg().interners().legacy_ty(&out_ty), ..Default::default() });
+        let out_ty = tensor_of(ctx, &out, elem);
+        let core_ty = tensor_of(ctx, &core, elem);
+        let init = self.create_value(&tensor::EmptyOp { dynamic_sizes: Vec::new(), result: out_ty, ..Default::default() });
         let piece = self.create_value(&tensor::ExtractSliceOp {
             source: cur,
-            static_offsets: Attribute::dense_i64(&src_offs),
-            static_sizes: Attribute::dense_i64(&core),
-            static_strides: Attribute::dense_i64(&strides),
-            result: self.ssa().cfg().interners().legacy_ty(&core_ty),
+            static_offsets: ctx.dense_i64(&src_offs),
+            static_sizes: ctx.dense_i64(&core),
+            static_strides: ctx.dense_i64(&strides),
+            result: core_ty,
             ..Default::default()
         });
         let ins = self.create_value(&tensor::InsertSliceOp {
             source: piece,
             dest: init,
-            static_offsets: Attribute::dense_i64(&tgt_offs),
-            static_sizes: Attribute::dense_i64(&core),
-            static_strides: Attribute::dense_i64(&strides),
-            result: self.ssa().cfg().interners().legacy_ty(&out_ty),
+            static_offsets: ctx.dense_i64(&tgt_offs),
+            static_sizes: ctx.dense_i64(&core),
+            static_strides: ctx.dense_i64(&strides),
+            result: out_ty,
             ..Default::default()
         });
         let halo_sizes: Vec<ValueId> = tgt.dynamic_halo_sizes.iter().map(|&v| self.mapped(v)).collect();
         let res = self.create_value(&shard::UpdateHaloOp {
             destination: ins,
-            grid: grid_attr(name),
-            split_axes: axes_attr(&src.split_axes),
+            grid: grid_attr(ctx, name),
+            split_axes: axes_attr(ctx, &src.split_axes),
             halo_sizes,
-            static_halo_sizes: Some(Attribute::dense_i64(th)),
-            result: self.ssa().cfg().interners().legacy_ty(&out_ty),
+            static_halo_sizes: Some(ctx.dense_i64(th)),
+            result: out_ty,
             ..Default::default()
         });
         Some((res, tgt.clone()))
@@ -190,7 +189,7 @@ impl<'a> Partitioner<'_, 'a> {
 
     /// 上游 `MoveLastSplitAxisPattern`：第 `dim` 维的最后一根网格轴挪到另一维最前（`shard.all_to_all`）
     #[allow(clippy::too_many_arguments)]
-    fn move_last_split_axis(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: Ty, cur: ValueId) -> Option<Step> {
+    fn move_last_split_axis(&mut self, ctx: &Context, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: Ty, cur: ValueId) -> Option<Step> {
         if has_offsets_or_halos(src, tgt) || dim >= src.split_axes.len() || dim >= tgt.split_axes.len() {
             return None;
         }
@@ -210,26 +209,26 @@ impl<'a> Partitioner<'_, 'a> {
         axes[dim].pop();
         axes[to_dim].insert(0, moved);
         let result = src.with_axes(axes);
-        let (mut shape, elem) = self.shape_of(cur);
+        let (mut shape, elem) = self.shape_of(ctx, cur);
         let n = grid_size(grid, moved);
         shape[dim] = gather_dim(shape[dim], n);
         shape[to_dim] = shard_dim(shape[to_dim], n);
         let a2a = self.create_value(&shard::AllToAllOp {
-            grid: grid_attr(name),
-            grid_axes: Some(Attribute::dense_array(16, &[moved])),
+            grid: grid_attr(ctx, name),
+            grid_axes: Some(ctx.dense_array(16, &[moved])),
             input: cur,
-            split_axis: index_attr(to_dim as i64),
-            concat_axis: index_attr(dim as i64),
-            result: self.ssa().cfg().interners().legacy_ty(&tensor_of(&shape, &elem)),
+            split_axis: index_attr(ctx, to_dim as i64),
+            concat_axis: index_attr(ctx, dim as i64),
+            result: tensor_of(ctx, &shape, elem),
             ..Default::default()
         });
-        let dest = result.shard_type(unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: a2a, dest: self.ssa.cfg().interners().legacy_ty(&dest), ..Default::default() });
+        let dest = result.shard_type(ctx, unsharded, grid);
+        let c = self.create_value(&tensor::CastOp { source: a2a, dest: dest, ..Default::default() });
         Some((c, result))
     }
 
     /// 上游 `SplitLastAxisPattern`：第 `dim` 维末尾再多切一根网格轴（`shard.all_slice`）
-    fn split_last_axis(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, cur: ValueId) -> Option<Step> {
+    fn split_last_axis(&mut self, ctx: &Context, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, cur: ValueId) -> Option<Step> {
         if has_offsets_or_halos(src, tgt) || dim >= tgt.split_axes.len() {
             return None;
         }
@@ -249,14 +248,14 @@ impl<'a> Partitioner<'_, 'a> {
         }
         axes[dim].push(axis);
         let result = src.with_axes(axes);
-        let (mut shape, elem) = self.shape_of(cur);
+        let (mut shape, elem) = self.shape_of(ctx, cur);
         shape[dim] = shard_dim(shape[dim], grid_size(grid, axis));
         let v = self.create_value(&shard::AllSliceOp {
-            grid: grid_attr(name),
-            grid_axes: Some(Attribute::dense_array(16, &[axis])),
+            grid: grid_attr(ctx, name),
+            grid_axes: Some(ctx.dense_array(16, &[axis])),
             input: cur,
-            slice_axis: index_attr(dim as i64),
-            result: self.ssa().cfg().interners().legacy_ty(&tensor_of(&shape, &elem)),
+            slice_axis: index_attr(ctx, dim as i64),
+            result: tensor_of(ctx, &shape, elem),
             ..Default::default()
         });
         Some((v, result))
@@ -264,7 +263,7 @@ impl<'a> Partitioner<'_, 'a> {
 
     /// 上游 `UnsplitLastAxesPattern`：第 `dim` 维去掉末尾几根网格轴（`shard.all_gather`）
     #[allow(clippy::too_many_arguments)]
-    fn unsplit_last_axes(&mut self, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: Ty, cur: ValueId) -> Option<Step> {
+    fn unsplit_last_axes(&mut self, ctx: &Context, name: &str, grid: &[i64], dim: usize, src: &Sharding, tgt: &Sharding, unsharded: Ty, cur: ValueId) -> Option<Step> {
         if has_offsets_or_halos(src, tgt) || dim >= src.split_axes.len() {
             return None;
         }
@@ -285,20 +284,20 @@ impl<'a> Partitioner<'_, 'a> {
         let mut axes = src.split_axes.clone();
         axes[dim].truncate(keep);
         let result = src.with_axes(axes);
-        let (mut shape, elem) = self.shape_of(cur);
+        let (mut shape, elem) = self.shape_of(ctx, cur);
         for &a in &unsplit {
             shape[dim] = gather_dim(shape[dim], grid_size(grid, a));
         }
         let ag = self.create_value(&shard::AllGatherOp {
-            grid: grid_attr(name),
-            grid_axes: Some(Attribute::dense_array(16, &unsplit)),
+            grid: grid_attr(ctx, name),
+            grid_axes: Some(ctx.dense_array(16, &unsplit)),
             input: cur,
-            gather_axis: index_attr(dim as i64),
-            result: self.ssa().cfg().interners().legacy_ty(&tensor_of(&shape, &elem)),
+            gather_axis: index_attr(ctx, dim as i64),
+            result: tensor_of(ctx, &shape, elem),
             ..Default::default()
         });
-        let dest = result.shard_type(unsharded, grid);
-        let c = self.create_value(&tensor::CastOp { source: ag, dest: self.ssa.cfg().interners().legacy_ty(&dest), ..Default::default() });
+        let dest = result.shard_type(ctx, unsharded, grid);
+        let c = self.create_value(&tensor::CastOp { source: ag, dest: dest, ..Default::default() });
         Some((c, result))
     }
 }

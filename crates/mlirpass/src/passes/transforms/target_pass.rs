@@ -8,7 +8,7 @@ use core::marker::PhantomData;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{OpId, Ty, TypeData};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::Accesses;
 use super::machine::{copy_prop, dead_slot_stores, drop_outgoing_args, redundant_slot_loads, redundant_slot_stores};

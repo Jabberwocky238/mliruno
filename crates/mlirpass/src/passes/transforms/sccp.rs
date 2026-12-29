@@ -57,7 +57,7 @@ impl Pass for Sccp {
         let ctx = cx.ctx();
         let lat = {
             let mut s = ConstProp::new(ctx, &self.behaviors, ssa);
-            s.run(op);
+            s.run(ctx, op);
             s.lat
         };
         Rewrite { ctx, dialects: cx.dialects(), b: &self.behaviors, root: op, lat, made: IdMap::default() }.run(ssa, op);
@@ -129,13 +129,13 @@ impl<'s, 'a> Rewrite<'s, 'a> {
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
             None => {
-                let Some((name, st)) = self.b.fold().materialize(ssa, dialect, a, ty_id) else { return false };
+                let Some((name, st)) = self.b.fold().materialize(ssa, dialect, *a, ty_id) else { return false };
                 let c = self.dialects.create_state(ssa, name, st, At::Start(ib));
                 if !self.ctx.has_trait(ssa.op(c).data(), Traits::CONSTANT_LIKE) || ssa.op(c).results().len() != 1 {
                     ssa.op_mut(c).erase();
                     return false;
                 }
-                let r = ssa.op(c).result(0);
+                let r = ssa.op(c).results()[0];
                 made.push((dialect.clone(), a.clone(), ty, r));
                 r
             }
@@ -155,7 +155,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));

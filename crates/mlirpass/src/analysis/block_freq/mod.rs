@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use moremath::DomTree;
 

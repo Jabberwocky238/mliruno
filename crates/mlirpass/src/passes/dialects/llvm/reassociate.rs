@@ -10,10 +10,11 @@
 //! - 新 op 放在树根的位置（叶子都支配它）；溢出标志（nsw / nuw）、`or disjoint` 重排后不一定成立，一律去掉。
 //! - 叶子顺序本来就是这样、也没有常量可合时不动。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{IdMap, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{IdMap, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context, AttrData};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -75,6 +76,7 @@ enum Kind {
 
 /// `o` 是可结合可交换的整数二元运算：（种类，两个操作数）
 fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(Kind, ValueId, ValueId)> {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     let (k, a, b) = if let Some(x) = op.get::<llvm::AddOp>() {
         (Kind::Add, x.lhs, x.rhs)
@@ -93,7 +95,7 @@ fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(Kind, ValueId, 
         return None;
     };
     // 只做标量整数（向量另说）
-    ssa.value(op.result(0)).ty().scalar_int_width().filter(|&w| w <= 64)?;
+    ctx.scalar_int_width(ssa.value(op.results()[0]).ty()).filter(|&w| w <= 64)?;
     Some((k, a, b))
 }
 
@@ -105,6 +107,7 @@ fn interior(ssa: &StaticSingleAssignment<'_>, v: ValueId, k: Kind, ty: Ty) -> Op
 }
 
 fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: RegionId) {
+    let ctx = cx.ctx();
     let Some(cfg) = Cfg::new(ssa, r) else { return };
     // 秩（同 LLVM BuildRankMap / getRank）：块按支配树先序给基础秩（每块隔 RANK_STEP），块参数取所在块的基础秩；不可移动的
     // 指令（读、调用、alloca、除法 / 取余、带 region 的 op）取基础秩 + 它们之间的次序；其余指令取操作数秩的最大值（至少是
@@ -161,10 +164,10 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
     for &bi in &order {
         for o in ssa.block(cfg.blocks[bi]).ops() {
             let Some((k, _, _)) = kind_of(ssa, o) else { continue };
-            let res = ssa.op(o).result(0);
+            let res = ssa.op(o).results()[0];
             let ty = ssa.value(res).ty();
             let used_by_same = match ssa.value(res).uses() {
-                [u] => kind_of(ssa, u.op).is_some_and(|(ku, _, _)| ku == k) && *ssa.value(ssa.op(u.op).result(0)).ty() == *ty,
+                [u] => kind_of(ssa, u.op).is_some_and(|(ku, _, _)| ku == k) && ssa.value(ssa.op(u.op).results()[0]).ty() == ty,
                 _ => false,
             };
             if !used_by_same {
@@ -177,10 +180,10 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
             continue;
         }
         let Some((k, a, b)) = kind_of(ssa, root) else { continue };
-        let res = ssa.op(root).result(0);
+        let res = ssa.op(root).results()[0];
         let ty_id = ssa.value(res).ty();
-        let ty: Ty = IntoStatic::into_static(ssa.value(res).ty().clone());
-        let Some(w) = ty.scalar_int_width() else { continue };
+        let ty: Ty = ssa.value(res).ty().clone();
+        let Some(w) = ctx.scalar_int_width(ty) else { continue };
         // 展开叶子（保持原来从左到右的次序；加法链里的叶子带符号：sub 的右边取反）
         let neg_root = ssa.op(root).is::<llvm::SubOp>();
         let mut leaves: Vec<(ValueId, bool)> = Vec::new();
@@ -190,7 +193,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         let mut too_many = false;
         let mut right_nested = false;
         while let Some((v, neg, right)) = stack.pop() {
-            if let Some(d) = interior(ssa, v, k, &ty) {
+            if let Some(d) = interior(ssa, v, k, ty) {
                 let (_, x, y) = kind_of(ssa, d).expect("interior 查过");
                 let sub = ssa.op(d).is::<llvm::SubOp>();
                 right_nested |= right;
@@ -243,17 +246,17 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         let mk = |bld: &mut Build<'_, '_>, x: ValueId, y: ValueId, neg: bool| -> ValueId {
             let t = ty.clone();
             match k {
-                Kind::Add if neg => bld.value(&llvm::SubOp { lhs: x, rhs: y, res: bld.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at),
-                Kind::Add => bld.value(&llvm::AddOp { lhs: x, rhs: y, res: bld.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at),
-                Kind::Mul => bld.value(&llvm::MulOp { lhs: x, rhs: y, res: bld.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at),
-                Kind::And => bld.value(&llvm::AndOp { lhs: x, rhs: y, res: bld.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at),
-                Kind::Or => bld.value(&llvm::OrOp { lhs: x, rhs: y, res: bld.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at),
-                Kind::Xor => bld.value(&llvm::XOrOp { lhs: x, rhs: y, res: bld.ssa.cfg().interners().legacy_ty(&t), ..Default::default() }, at),
+                Kind::Add if neg => bld.value(&llvm::SubOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Add => bld.value(&llvm::AddOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Mul => bld.value(&llvm::MulOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::And => bld.value(&llvm::AndOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Or => bld.value(&llvm::OrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
+                Kind::Xor => bld.value(&llvm::XOrOp { lhs: x, rhs: y, res: t, ..Default::default() }, at),
             }
         };
         let mut items: Vec<(ValueId, bool)> = rest;
         if let Some(c) = folded.filter(|&c| !(k == Kind::Add && ApInt::low_bits(c, w) == 0)) {
-            let cv = bld.value(&llvm::ConstantOp { value: Attribute::of_int((ApInt::low_bits(c, w) as i64) as i128, ty.clone()), res: ty_id, ..Default::default() }, at);
+            let cv = bld.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((ApInt::low_bits(c, w) as i64) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, at);
             // 常量秩最低、最先合进来（同 LLVM：秩高的最后加，常量在最里层）——sha1 每轮 K 先和 e + w 加好，
             // 依赖上一轮 a 的 rotl(a, 5) 最后一次加上，不再拖着 + K
             items.insert(items.len().min(1), (cv, false));
@@ -274,7 +277,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, r: R
         ssa.op_mut(root).erase();
         // 内部结点没人用了
         for d in inner {
-            if ssa.op(d).exists() && !ssa.value(ssa.op(d).result(0)).has_uses() {
+            if ssa.op(d).exists() && !ssa.value(ssa.op(d).results()[0]).has_uses() {
                 ssa.op_mut(d).erase();
             }
         }
@@ -289,7 +292,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

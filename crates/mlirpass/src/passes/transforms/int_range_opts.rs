@@ -14,8 +14,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, IdSet, OpId, Traits, Ty, TypeData, ValueId};
-use mlirformat::{ApInt, Const, Scalar};
+use mlircontext::{Attr, AttrData, IdSet, OpId, Traits, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 
@@ -31,18 +31,19 @@ fn analyze(b: &Behaviors, table: &IntRangeTable, cx: PassCx<'_>, ssa: &StaticSin
     IntRanges::solve(b, table, ssa, root, Some(&reach.live))
 }
 
-fn int_like(t: Ty) -> bool {
-    matches!(t.element_type(), TypeData::Integer { .. } | Ty::INDEX)
+fn int_like(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(ctx.elem(t)), TypeData::Integer { .. } | &TypeData::Index)
 }
 
 /// 范围只有一个值时它的值
 fn known_constant(ranges: &IntRanges, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ApInt> {
+    let ctx = ssa.ctx();
     let t = ssa.value(v).ty();
-    if !int_like(t) || !ssa.value(v).has_uses() {
+    if !int_like(ctx, t) || !ssa.value(v).has_uses() {
         return None;
     }
     let c = ranges.get(v)?.constant_value()?;
-    (c.width == ConstantIntRanges::storage_width(t)).then_some(c)
+    (c.width == ConstantIntRanges::storage_width(ctx, t)).then_some(c)
 }
 
 /// 按范围优化
@@ -97,17 +98,18 @@ impl Pass for IntRangeOptimizations {
 
 /// 值换成常量（上游 `maybeReplaceWithConstant`）；常量按值所在方言物化，不行时用 arith
 fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: ValueId, at: At) -> bool {
+    let ctx = rw.ctx();
     let Some(c) = known_constant(ranges, rw.ssa(), v) else { return false };
     let ssa = rw.ssa();
     let ty_id = ssa.value(v).ty();
-    let ty = ssa.value(v).ty().owned();
+    let ty = ssa.value(v).ty();
     let owner = ssa.value(v).defining_op().or_else(|| ssa.value(v).block().and_then(|b| ssa.block(b).parent_op()));
     let dialect = owner.map_or_else(|| String::from("arith"), |o| String::from(ssa.op(o).dialect()));
-    let value = if ty.dims().is_some() { Attribute::from(Const::splat(Scalar::Int(c), ty.clone())) } else { Attribute::from(Const::scalar(Scalar::Int(c), ty.clone())) };
+    let value = if Shaped::dims_of(ty, ctx).is_some() { Const::splat(Scalar::Int(c), ty.clone()).into_attr(ctx) } else { Const::scalar(Scalar::Int(c), ty.clone()).into_attr(ctx) };
     let fold = rw.behaviors().fold();
-    let Some((name, st)) = fold.materialize(ssa, &dialect, &value, ty_id).or_else(|| fold.materialize(ssa, "arith", &value, ty_id)) else { return false };
+    let Some((name, st)) = fold.materialize(ssa, &dialect, value, ty_id).or_else(|| fold.materialize(ssa, "arith", value, ty_id)) else { return false };
     let k = rw.create_state(name, st, at);
-    let n = rw.ssa().op(k).result(0);
+    let n = rw.ssa().op(k).results()[0];
     ranges.remove(n);
     ranges.copy(v, n);
     rw.replace_all_uses(v, n);
@@ -151,6 +153,7 @@ fn materialize_known(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId)
 
 /// 上游 `DeleteTrivialRem`：模是正的常量、被除数的范围已在 `[0, 模)` 里
 fn delete_trivial_rem(rw: &mut Rewriter<'_, '_>, ranges: &IntRanges, o: OpId) -> bool {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     let (lhs, rhs, unsigned) = if let Some(x) = ssa.op(o).get::<arith::RemUI>() {
         (x.lhs, x.rhs, true)
@@ -159,7 +162,7 @@ fn delete_trivial_rem(rw: &mut Rewriter<'_, '_>, ranges: &IntRanges, o: OpId) ->
     } else {
         return false;
     };
-    let Some(m) = rw.behaviors().fold().constant_attr(rw.ctx(), ssa, rhs).and_then(|a| a.as_i64()) else { return false };
+    let Some(m) = rw.behaviors().fold().constant_attr(rw.ctx(), ssa, rhs).and_then(|a| ctx.attr_data(a).as_i64()) else { return false };
     if m <= 0 {
         return false;
     }
@@ -212,32 +215,33 @@ impl CastKind {
 }
 
 /// 换成 `w` 位整数（形状不变）
-fn narrow_type(t: Ty, w: u32) -> Ty {
+fn narrow_type(ctx: &Context, t: Ty, w: u32) -> Ty {
     let e = TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: w };
-    if t.dims().is_some() { t.owned().with_element(e) } else { e }
+    if Shaped::dims_of(t, ctx).is_some() { Shaped::with_elem(t, ctx.ty(e), ctx) } else { ctx.ty(e) }
 }
 
 /// 插截断 / 扩展（上游 `doCast`）
 fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: Ty, kind: CastKind, at: At) -> ValueId {
+    let ctx = rw.ctx();
     let st = rw.ssa().value(src).ty();
-    if *st == *dst {
+    if st == dst {
         return src;
     }
-    let index = matches!(st.element_type(), Ty::INDEX) || matches!(dst.element_type(), Ty::INDEX);
+    let index = matches!(ctx.elem(st), Ty::INDEX) || matches!(ctx.elem(dst), Ty::INDEX);
     let o = if index {
         if kind == CastKind::Signed {
-            rw.create_at(&arith::IndexCast { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
+            rw.create_at(&arith::IndexCast { input: src, out: dst, ..Default::default() }, at)
         } else {
-            rw.create_at(&arith::IndexCastUI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
+            rw.create_at(&arith::IndexCastUI { input: src, out: dst, ..Default::default() }, at)
         }
-    } else if ConstantIntRanges::storage_width(dst) < ConstantIntRanges::storage_width(st) {
-        rw.create_at(&arith::TruncI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
+    } else if ConstantIntRanges::storage_width(ctx, dst) < ConstantIntRanges::storage_width(ctx, st) {
+        rw.create_at(&arith::TruncI { input: src, out: dst, ..Default::default() }, at)
     } else if kind == CastKind::Signed {
-        rw.create_at(&arith::ExtSI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
+        rw.create_at(&arith::ExtSI { input: src, out: dst, ..Default::default() }, at)
     } else {
-        rw.create_at(&arith::ExtUI { input: src, out: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() }, at)
+        rw.create_at(&arith::ExtUI { input: src, out: dst, ..Default::default() }, at)
     };
-    rw.ssa().op(o).result(0)
+    rw.ssa().op(o).results()[0]
 }
 
 /// 按范围把运算缩到更窄的位宽
@@ -303,6 +307,7 @@ impl IntRangeNarrowing {
 
     /// 上游 `NarrowElementwise`
     fn narrow_elementwise(&self, rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         if !rw.ctx().has_trait(ssa.op(o).data(), Traits::ELEMENTWISE) {
             return false;
@@ -315,8 +320,8 @@ impl IntRangeNarrowing {
         let (Some(mut rs), Some(res_rs)) = (Self::collect(ranges, &operands), Self::collect(ranges, &results)) else { return false };
         let n_operands = rs.len();
         rs.extend(res_rs);
-        let src = ssa.value(results[0]).ty().owned();
-        if results.iter().any(|&r| *ssa.value(r).ty() != src) || operands.iter().any(|&v| *ssa.value(v).ty() != src) {
+        let src = ssa.value(results[0]).ty();
+        if results.iter().any(|&r| ssa.value(r).ty() != src) || operands.iter().any(|&v| ssa.value(v).ty() != src) {
             return false;
         }
         let op = ssa.op(o);
@@ -333,7 +338,7 @@ impl IntRangeNarrowing {
             if kind == CastKind::None {
                 continue;
             }
-            let target = narrow_type(&src, w);
+            let target = narrow_type(ctx, src, w);
             if target == src {
                 continue;
             }
@@ -341,17 +346,17 @@ impl IntRangeNarrowing {
             let mut map = Mapping::new();
             for (&a, r) in operands.iter().zip(&rs[..n_operands]) {
                 let k = if kind == CastKind::Signed && r.is_known_nonneg() { CastKind::Both } else { kind };
-                let n = do_cast(rw, a, &target, k, at);
+                let n = do_cast(rw, a, target, k, at);
                 map.map_value(a, n);
             }
             let new = rw.clone(o, &mut map, at);
             for r in rw.ssa().op(new).results().to_vec() {
-                let h_ty = rw.ssa().cfg().interners().legacy_ty(&target);
+                let h_ty = target;
                 rw.set_result_type(new, r, h_ty);
             }
             let mut outs = Vec::new();
             for (n, &old) in rw.ssa().op(new).results().to_vec().into_iter().zip(&results) {
-                let back = do_cast(rw, n, &src, kind, at);
+                let back = do_cast(rw, n, src, kind, at);
                 ranges.copy(old, back);
                 outs.push(back);
             }
@@ -363,6 +368,7 @@ impl IntRangeNarrowing {
 
     /// 上游 `NarrowCmpI`
     fn narrow_cmpi(&self, rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId) -> bool {
+        let ctx = rw.ctx();
         let Some(x) = rw.ssa().op(o).get::<arith::CmpI>() else { return false };
         let Some(rs) = Self::collect(ranges, &[x.lhs, x.rhs]) else { return false };
         let signed = matches!(x.predicate, CmpIPredicate::sge | CmpIPredicate::sgt | CmpIPredicate::sle | CmpIPredicate::slt);
@@ -373,19 +379,19 @@ impl IntRangeNarrowing {
             if kind == CastKind::None {
                 continue;
             }
-            let target = narrow_type(src, w);
-            if target == *src {
+            let target = narrow_type(ctx, src, w);
+            if target == src {
                 continue;
             }
             let at = At::Before(o);
-            let l = do_cast(rw, x.lhs, &target, lk, at);
-            let r = do_cast(rw, x.rhs, &target, rk, at);
+            let l = do_cast(rw, x.lhs, target, lk, at);
+            let r = do_cast(rw, x.rhs, target, rk, at);
             let mut map = Mapping::new();
             map.map_value(x.lhs, l);
             map.map_value(x.rhs, r);
             let new = rw.clone(o, &mut map, at);
-            let nr = rw.ssa().op(new).result(0);
-            ranges.copy(rw.ssa().op(o).result(0), nr);
+            let nr = rw.ssa().op(new).results()[0];
+            ranges.copy(rw.ssa().op(o).results()[0], nr);
             rw.replace(o, &[nr]);
             return true;
         }
@@ -394,6 +400,7 @@ impl IntRangeNarrowing {
 
     /// 上游 `FoldIndexCastChain`：`index_cast(index_cast(x : iN → index) : index → iN)` → `x`（`N` 是支持的位宽）
     fn fold_index_cast_chain(&self, rw: &mut Rewriter<'_, '_>, o: OpId) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
         let (input, out, src) = if let Some(x) = ssa.op(o).get::<arith::IndexCast>() {
             let Some(s) = ssa.value(x.input).defining::<arith::IndexCast>() else { return false };
@@ -404,11 +411,11 @@ impl IntRangeNarrowing {
         } else {
             return false;
         };
-        let out = ssa.cfg().interners().legacy_type(out);
+        let out = out;
         if ssa.value(src).ty() != out || !matches!(ssa.value(input).ty(), Ty::INDEX) {
             return false;
         }
-        let TypeData::Integer { width, .. } = *out else { return false };
+        let TypeData::Integer { width, .. } = ctx.ty_data(out) else { return false };
         if !self.widths.contains(&width) {
             return false;
         }

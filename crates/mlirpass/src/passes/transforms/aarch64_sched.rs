@@ -7,7 +7,7 @@
 
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::aarch64;
-use StaticSingleAssignment;
+use mlircontext::{StaticSingleAssignment, Context};
 use mlircontext::{OpId, Ty, TypeData};
 use unoalloc::RegClass;
 
@@ -50,8 +50,8 @@ impl Target for Aarch64Sched {
         &self.model
     }
 
-    fn reg_of(&self, t: Ty) -> Option<(RegClass, Option<u8>)> {
-        super::aarch64_regalloc::reg_of(t)
+    fn reg_of(&self, ctx: &Context, t: Ty) -> Option<(RegClass, Option<u8>)> {
+        super::aarch64_regalloc::reg_of(ctx, t)
     }
 
     fn copy_roles(&self) -> crate::behaviors::Roles {

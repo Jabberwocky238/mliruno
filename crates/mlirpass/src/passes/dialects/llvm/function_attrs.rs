@@ -16,9 +16,9 @@ use alloc::vec::Vec;
 use std::collections::HashMap;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Sym, OpId, Traits, ValueId};
+use mlircontext::{Attr, AttrData, Sym, OpId, Traits, ValueId, Context, TypeData};
 use mlirformat::dialects::llvm;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::{symbol_ref_name, ParamCapture};
 use crate::{Pass, PassCx, PassError};
@@ -37,15 +37,15 @@ impl FunctionAttrs {
 }
 
 /// 第 `i` 个参数已有属性 `name`
-fn has_arg_attr(attrs: &Option<Attr>, i: usize, name: &str) -> bool {
-    let Some(AttrData::Array(all)) = attrs else { return false };
-    let Some(AttrData::Dict(d)) = all.get(i) else { return false };
-    d.iter().any(|n| &*n.name == name)
+fn has_arg_attr(ctx: &Context, attrs: &Option<Attr>, i: usize, name: &str) -> bool {
+    let Some(AttrData::Array(all)) = attrs.map(|x| ctx.attr_data(x)) else { return false };
+    let Some(AttrData::Dict(d)) = all.get(i).map(|x| ctx.attr_data(*x)) else { return false };
+    d.iter().any(|n| ctx.sym_str(n.0) == name)
 }
 
 /// 函数 `f` 的各参数是否已知不被捕获
-fn nocapture_of(f: &llvm::LLVMFuncOp, n: usize) -> Vec<bool> {
-    (0..n).map(|i| has_arg_attr(&f.arg_attrs, i, NOCAPTURE)).collect()
+fn nocapture_of(ctx: &Context, f: &llvm::LLVMFuncOp, n: usize) -> Vec<bool> {
+    (0..n).map(|i| has_arg_attr(ctx, &f.arg_attrs, i, NOCAPTURE)).collect()
 }
 
 impl Pass for FunctionAttrs {
@@ -66,14 +66,14 @@ impl Pass for FunctionAttrs {
         let mut known: HashMap<String, Vec<bool>> = HashMap::new();
         for o in ssa.block(top).ops().collect::<Vec<_>>() {
             let Some(f) = ssa.op(o).get::<llvm::LLVMFuncOp>() else { continue };
-            let Some(name) = symbol_ref_name(&f.sym_name) else { continue };
+            let Some(name) = symbol_ref_name(ctx, f.sym_name) else { continue };
             let body = ssa.op(o).regions().first().and_then(|&fr| ssa.region(fr).blocks().first().copied());
             let args: Vec<ValueId> = body.map_or_else(Vec::new, |b| ssa.block(b).args().to_vec());
-            let n = match &f.function_type {
+            let n = match ctx.attr_data(f.function_type) {
                 AttrData::Type(TypeData::Function(ft)) => ft.inputs.len(),
                 _ => args.len(),
             };
-            known.insert(name.clone(), nocapture_of(&f, n));
+            known.insert(name.clone(), nocapture_of(ctx, &f, n));
             if body.is_some() && !ctx.has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
                 continue;
             }
@@ -94,24 +94,24 @@ impl Pass for FunctionAttrs {
                     continue;
                 }
                 let Some(mut call) = ssa.op(c).get::<llvm::CallOp>() else { continue };
-                let mut all: Vec<Attr> = match call.arg_attrs.take() {
+                let mut all: Vec<Attr> = match call.arg_attrs.take().map(|x| ctx.attr_data(x)) {
                     Some(AttrData::Array(a)) => a,
                     _ => Vec::new(),
                 };
                 while all.len() < n {
-                    all.push(AttrData::Dict(Vec::new()));
+                    all.push(AttrData::Dict(Vec::new().into()));
                 }
                 let mut changed = false;
                 for (i, d) in all.iter_mut().enumerate().take(n) {
                     if flags.get(i).copied().unwrap_or(false)
                         && let AttrData::Dict(d) = d
-                        && !d.iter().any(|x| &*x.name == NOCAPTURE)
+                        && !d.iter().any(|x| ctx.sym_str(x.0) == NOCAPTURE)
                     {
-                        d.push(NamedAttr { name: Str::from(NOCAPTURE), value: None });
+                        d.push((ctx.sym(&NOCAPTURE), Attr::UNIT));
                         changed = true;
                     }
                 }
-                call.arg_attrs = Some(AttrData::Array(all));
+                call.arg_attrs = Some(ctx.attr(AttrData::Array(all)));
                 if changed {
                     let _ = ssa.op_mut(c).update(&call);
                 }
@@ -121,19 +121,19 @@ impl Pass for FunctionAttrs {
         for (o, i) in changed_any {
             let Some(mut f) = ssa.op(o).get::<llvm::LLVMFuncOp>() else { continue };
             let n = ssa.op(o).regions().first().and_then(|&fr| ssa.region(fr).blocks().first().copied()).map_or(0, |b| ssa.block(b).args().len());
-            let mut all: Vec<Attr> = match f.arg_attrs.take() {
+            let mut all: Vec<Attr> = match f.arg_attrs.take().map(|x| ctx.attr_data(x)) {
                 Some(AttrData::Array(a)) => a,
                 _ => Vec::new(),
             };
             while all.len() < n {
-                all.push(AttrData::Dict(Vec::new()));
+                all.push(AttrData::Dict(Vec::new().into()));
             }
             if let Some(AttrData::Dict(d)) = all.get_mut(i)
-                && !d.iter().any(|x| &*x.name == NOCAPTURE)
+                && !d.iter().any(|x| ctx.sym_str(x.0) == NOCAPTURE)
             {
-                d.push(NamedAttr { name: Str::from(NOCAPTURE), value: None });
+                d.push((ctx.sym(&NOCAPTURE), Attr::UNIT));
             }
-            f.arg_attrs = Some(AttrData::Array(all));
+            f.arg_attrs = Some(ctx.attr(AttrData::Array(all)));
             let _ = ssa.op_mut(o).update(&f);
         }
         Ok(())
@@ -149,7 +149,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());

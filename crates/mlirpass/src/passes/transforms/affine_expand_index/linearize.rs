@@ -1,11 +1,12 @@
 //! `affine.linearize_index` → `Σ idx[i] * stride[i]`（上游 `lowerAffineLinearizeIndexOp`）：
 //! 加法按各项在外层循环里不变的层数从多到少排（稳定排序），便于之后外提。
 
+use mlirformat::Const;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::affine;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{IndexBuilder, LoopInvariantCodeMotion};
 use crate::{Rewriter, Rule};
@@ -16,20 +17,21 @@ impl<'a> Rule<'a> for LowerLinearize {
     type Root = affine::LinearizeIndexOp;
 
     fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().op(op).result(0);
-        let ty = rw.ssa().value(ty).ty().owned();
+        let ctx = rw.ctx();
+        let ty = rw.ssa().op(op).results()[0];
+        let ty = rw.ssa().value(ty).ty();
         let mut b = IndexBuilder::new(rw, op, ty);
         if x.multi_index.is_empty() {
-            let z = b.zero();
+            let z = b.zero(ctx);
             b.rw().replace(op, &[z]);
             return true;
         }
         let n = x.multi_index.len();
-        let statics = x.static_basis.ints().unwrap_or_default();
+        let statics = Const::ints_of(ctx, x.static_basis).unwrap_or_default();
         let statics = if n == statics.len() { &statics[1..] } else { &statics[..] };
-        let mut strides = b.strides(&x.dynamic_basis, statics, x.disjoint);
+        let mut strides = b.strides(ctx, &x.dynamic_basis, statics, x.disjoint);
         for s in &mut strides {
-            *s = b.broadcast(*s);
+            *s = b.broadcast(ctx, *s);
         }
         let mut scaled: Vec<(ValueId, usize)> = Vec::with_capacity(n);
         for (&stride, &idx) in strides.iter().zip(&x.multi_index) {

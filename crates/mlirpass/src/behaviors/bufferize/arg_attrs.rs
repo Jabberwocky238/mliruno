@@ -1,9 +1,10 @@
 //! `func.func` 参数上的属性（`arg_attrs`：每个参数一个字典）：缓冲化读 `bufferization.writable`、
 //! `bufferization.buffer_layout`，分析时写 `bufferization.access`，结束时去掉。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Sym};
+use mlircontext::{Attr, AttrData, Sym, Context};
 use mlirformat::dialects::func::FuncOp;
 
 /// 函数 `f` 的参数属性
@@ -17,17 +18,17 @@ impl<'f> ArgAttrs<'f> {
     }
 
     /// 第 `i` 个参数的属性 `name`
-    pub(crate) fn get<'x>(f: &'x FuncOp, i: usize, name: &str) -> Option<Attr> {
-        let Some(AttrData::Array(ds)) = &f.arg_attrs else { return None };
-        let Some(AttrData::Dict(d)) = ds.get(i) else { return None };
-        d.iter().find(|a| a.name == name)?.value.as_ref()
+    pub(crate) fn get<'x>(ctx: &Context, f: &'x FuncOp, i: usize, name: &str) -> Option<Attr> {
+        let Some(AttrData::Array(ds)) = f.arg_attrs.map(|x| ctx.attr_data(x)) else { return None };
+        let Some(AttrData::Dict(d)) = ds.get(i).map(|x| ctx.attr_data(*x)) else { return None };
+        d.iter().find(|a| a.0 == ctx.sym(name))?.1.as_ref()
     }
 
     /// 各参数的字典，补齐到参数个数
-    fn dicts(&mut self) -> Vec<Vec<(Sym, Attr)>> {
-        let n = self.f.function_type.function().map_or(0, |t| t.inputs.len());
-        let mut out: Vec<Vec<(Sym, Attr)>> = match self.f.arg_attrs.take() {
-            Some(AttrData::Array(ds)) => ds.into_iter().map(|d| if let AttrData::Dict(d) = d { d } else { Vec::new() }).collect(),
+    fn dicts(&mut self, ctx: &Context) -> Vec<Vec<(Sym, Attr)>> {
+        let n = Signature::of(ctx, self.f.function_type).map_or(0, |t| t.inputs.len());
+        let mut out: Vec<Vec<(Sym, Attr)>> = match self.f.arg_attrs.take().map(|x| ctx.attr_data(x)) {
+            Some(AttrData::Array(ds)) => ds.into_iter().map(|d| if let AttrData::Dict(d) = ctx.attr_data(*d) { d } else { Vec::new().into() }).collect(),
             _ => Vec::new(),
         };
         out.resize_with(n.max(out.len()), Vec::new);
@@ -35,24 +36,24 @@ impl<'f> ArgAttrs<'f> {
     }
 
     /// 设第 `i` 个参数的属性 `name`（字典按名字有序）
-    pub(crate) fn set(&mut self, i: usize, name: &str, value: Attr) {
-        let mut ds = self.dicts();
+    pub(crate) fn set(&mut self, ctx: &Context, i: usize, name: &str, value: Attr) {
+        let mut ds = self.dicts(ctx);
         let d = &mut ds[i];
-        d.retain(|a| a.name != name);
-        let at = d.iter().position(|a| &*a.name > name).unwrap_or(d.len());
-        d.insert(at, NamedAttr { name: Str::from(alloc::string::String::from(name)), value: Some(value) });
-        self.f.arg_attrs = Attribute::dicts(ds);
+        d.retain(|a| a.0 != ctx.sym(name));
+        let at = d.iter().position(|a| &a.0 > name).unwrap_or(d.len());
+        d.insert(at, (ctx.sym(&alloc::string::String::from(name)), value));
+        self.f.arg_attrs = ctx.dicts(ds);
     }
 
     /// 去掉各参数的属性 `name`；返回有没有去掉
-    pub(crate) fn remove(&mut self, name: &str) -> bool {
-        let mut ds = self.dicts();
+    pub(crate) fn remove(&mut self, ctx: &Context, name: &str) -> bool {
+        let mut ds = self.dicts(ctx);
         let before: usize = ds.iter().map(Vec::len).sum();
         for d in &mut ds {
-            d.retain(|a| a.name != name);
+            d.retain(|a| a.0 != ctx.sym(name));
         }
         let after: usize = ds.iter().map(Vec::len).sum();
-        self.f.arg_attrs = Attribute::dicts(ds);
+        self.f.arg_attrs = ctx.dicts(ds);
         before != after
     }
 }

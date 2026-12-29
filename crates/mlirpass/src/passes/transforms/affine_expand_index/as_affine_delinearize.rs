@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId};
-use mlirformat::Shaped;
+use mlircontext::{OpId, ValueId, Context};
+use mlirformat::{Shaped, Const};
 use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
@@ -15,8 +15,8 @@ pub(super) struct DelinearizeAsAffine;
 
 impl DelinearizeAsAffine {
     /// 上游 `getEffectiveBasis`：有最外界时去掉它
-    fn effective_basis(x: &affine::DelinearizeIndexOp) -> Vec<Ofr> {
-        let statics = x.static_basis.ints().unwrap_or_default();
+    fn effective_basis(ctx: &Context, x: &affine::DelinearizeIndexOp) -> Vec<Ofr> {
+        let statics = Const::ints_of(ctx, x.static_basis).unwrap_or_default();
         if x.multi_index.len() == statics.len() {
             let dynamic = if statics[0] == i64::MIN { &x.dynamic_basis[1..] } else { &x.dynamic_basis[..] };
             return Ofr::mixed(&statics[1..], dynamic);
@@ -29,10 +29,11 @@ impl<'a> Rule<'a> for DelinearizeAsAffine {
     type Root = affine::DelinearizeIndexOp;
 
     fn rewrite(&self, x: &affine::DelinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let basis = Self::effective_basis(x);
-        let ty = rw.ssa().value(x.linear_index).ty().owned();
-        let Ok(vty) = Shaped::vector(&ty) else {
-            let results = ComposedApply::new(rw, op).delinearize(x.linear_index, &basis, false);
+        let ctx = rw.ctx();
+        let basis = Self::effective_basis(ctx, x);
+        let ty = rw.ssa().value(x.linear_index).ty();
+        let Some(vty) = Shaped::vector(ty, ctx) else {
+            let results = ComposedApply::new(rw, op).delinearize(ctx, x.linear_index, &basis, false);
             rw.replace(op, &results);
             return true;
         };
@@ -42,11 +43,11 @@ impl<'a> Rule<'a> for DelinearizeAsAffine {
         let mut u = VectorUnroll::new(rw, op, ty.clone());
         let poison = u.poison();
         let mut vecs: Vec<ValueId> = alloc::vec![poison; x.multi_index.len()];
-        for pos in u.positions() {
-            let scalar = u.extract(x.linear_index, &pos);
-            let scalars = ComposedApply::new(u.rw(), op).delinearize(scalar, &basis, false);
+        for pos in u.positions(ctx) {
+            let scalar = u.extract(ctx, x.linear_index, &pos);
+            let scalars = ComposedApply::new(u.rw(), op).delinearize(ctx, scalar, &basis, false);
             for (r, s) in vecs.iter_mut().zip(scalars) {
-                *r = u.insert(s, *r, &pos);
+                *r = u.insert(ctx, s, *r, &pos);
             }
         }
         rw.replace(op, &vecs);

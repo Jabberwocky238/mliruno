@@ -5,7 +5,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Traits, ValueId};
-use mlirformat::AffineExpr;
+use mlirformat::{AffineExpr, Shaped};
 use mlirformat::dialects::{arith, scf, vector};
 use mlircontext::{Def, StaticSingleAssignment};
 
@@ -32,11 +32,13 @@ impl SetVec {
 }
 
 fn has_vector_result(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-    ssa.op(o).results().iter().any(|&r| super::is_vec(ssa.value(r).ty()))
+    let ctx = ssa.ctx();
+    ssa.op(o).results().iter().any(|&r| super::is_vec(ctx, ssa.value(r).ty()))
 }
 
 fn has_vector_operand(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-    ssa.op(o).operands().iter().any(|&v| super::is_vec(ssa.value(v).ty()))
+    let ctx = ssa.ctx();
+    ssa.op(o).operands().iter().any(|&v| super::is_vec(ctx, ssa.value(v).ty()))
 }
 
 /// 后向切片（MLIR `getBackwardSlice`，不含自身；块参数经父 op）
@@ -68,12 +70,12 @@ fn backward_impl(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId, vis
             Def::Arg(b, _) => {
                 let Some(p) = ssa.block(b).parent_op() else { continue };
                 let r = ssa.op(p);
-                let single = r.regions().len() == 1 && ssa.region(r.region(0)).blocks().len() == 1;
+                let single = r.regions().len() == 1 && ssa.region(r.regions()[0]).blocks().len() == 1;
                 if !out.contains(p) && single && !cx.ctx().has_trait(r.data(), Traits::IS_ISOLATED_FROM_ABOVE) {
                     backward_impl(cx, ssa, p, visited, out, false);
                 }
             }
-            Def::Forward => {}
+            Def::Forward(_) => {}
         }
     }
     out.insert(op);
@@ -148,9 +150,10 @@ fn slice_of(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<O
 
 /// 静态已知的行步长（MLIR `getStaticallyKnownRowStride`）
 pub(super) fn row_stride(ssa: &StaticSingleAssignment<'_>, base: ValueId, perm: &mlirformat::AffineMap) -> Option<i64> {
+    let ctx = ssa.ctx();
     let ty = ssa.value(base).ty();
-    let rank = ty.dims()?.len();
-    let st = strides(ty)?;
+    let rank = Shaped::dims_of(ty, ctx)?.len();
+    let st = strides(ctx, ty)?;
     if rank < 2 {
         return Some(0);
     }
@@ -169,20 +172,21 @@ pub(super) fn row_stride(ssa: &StaticSingleAssignment<'_>, base: ValueId, perm: 
         return None;
     }
     let s = st[idx];
-    (s != mlircontext::Dim::DYNAMIC).then_some(s)
+    (s != Shaped::DYNAMIC).then_some(s)
 }
 
 fn read_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+    let ctx = ssa.ctx();
     let Some(r) = ssa.op(o).get::<vector::TransferReadOp>() else { return false };
-    let Some(map) = perm_map(&r.permutation_map) else { return false };
-    if !r.mask.is_empty() || map.has_out_of_bounds_dim(&r.in_bounds) || fixed_dims(ssa.cfg().interners().legacy_type(r.vector)).is_none_or(|d| d.len() != 2) {
+    let Some(map) = perm_map(ctx, r.permutation_map) else { return false };
+    if !r.mask.is_empty() || map.has_out_of_bounds_dim(ctx, &r.in_bounds) || fixed_dims(ctx, r.vector).is_none_or(|d| d.len() != 2) {
         return false;
     }
     if row_stride(ssa, r.base, &map).is_none() {
         return false;
     }
-    if ssa.cfg().interners().legacy_type(r.vector).element_type().int_width().is_some_and(|(w, _)| w == 8) {
-        let res = ssa.op(o).result(0);
+    if Shaped::int_width_of(ctx.elem(r.vector), ctx).is_some_and(|(w, _)| w == 8) {
+        let res = ssa.op(o).results()[0];
         let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
         if users.len() != 1 || !(ssa.op(users[0]).is::<arith::ExtSI>() || ssa.op(users[0]).is::<arith::ExtUI>()) {
             return false;
@@ -192,12 +196,13 @@ fn read_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 fn write_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+    let ctx = ssa.ctx();
     let Some(w) = ssa.op(o).get::<vector::TransferWriteOp>() else { return false };
-    let Some(map) = perm_map(&w.permutation_map) else { return false };
-    if map.results.is_empty() || !w.mask.is_empty() || map.has_out_of_bounds_dim(&w.in_bounds) {
+    let Some(map) = perm_map(ctx, w.permutation_map) else { return false };
+    if map.results.is_empty() || !w.mask.is_empty() || map.has_out_of_bounds_dim(ctx, &w.in_bounds) {
         return false;
     }
-    if fixed_dims(ssa.value(w.value_to_store).ty()).is_none_or(|d| d.len() != 2) {
+    if fixed_dims(ctx, ssa.value(w.value_to_store).ty()).is_none_or(|d| d.len() != 2) {
         return false;
     }
     if row_stride(ssa, w.base, &map).is_none_or(|s| s == 0) {
@@ -208,22 +213,23 @@ fn write_ok_wmma(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 
 /// 能在 nvgpu 路径上换成 warp 矩阵读写（MLIR `canLowerToWarpMatrixOperation`）
 fn xfer_ok_nvgpu(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+    let ctx = ssa.ctx();
     let r = ssa.op(o);
     let (base, vec_ty, map, mask, in_bounds, write) = if let Some(x) = r.get::<vector::TransferReadOp>() {
-        (x.base, ssa.cfg().interners().legacy_type(x.vector).clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
+        (x.base, x.vector.clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
     } else if let Some(x) = r.get::<vector::TransferWriteOp>() {
-        (x.base, ssa.value(x.value_to_store).ty().owned(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), true)
+        (x.base, ssa.value(x.value_to_store).ty(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), true)
     } else {
         return false;
     };
-    let Some(map) = perm_map(&map) else { return false };
-    if !mask.is_empty() || map.has_out_of_bounds_dim(&in_bounds) || (write && map.results.is_empty()) {
+    let Some(map) = perm_map(ctx, map) else { return false };
+    if !mask.is_empty() || map.has_out_of_bounds_dim(ctx, &in_bounds) || (write && map.results.is_empty()) {
         return false;
     }
-    if fixed_dims(&vec_ty).is_none_or(|d| d.len() != 2) || (write && !minor_identity(&map)) {
+    if fixed_dims(ctx, vec_ty).is_none_or(|d| d.len() != 2) || (write && !minor_identity(&map)) {
         return false;
     }
-    strides(ssa.value(base).ty()).is_some_and(|s| s.last() == Some(&1))
+    strides(ctx, ssa.value(base).ty()).is_some_and(|s| s.last() == Some(&1))
 }
 
 /// 第一个 contract 使用者
@@ -233,6 +239,7 @@ pub(super) fn user_contract(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option
 }
 
 fn supported(_cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, nv: bool) -> bool {
+    let ctx = _cx.ctx();
     let r = ssa.op(o);
     if r.is::<scf::For>() || r.is::<scf::YieldOp>() {
         return true;
@@ -248,22 +255,22 @@ fn supported(_cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, o: OpId, nv: boo
     }
     if let Some(c) = r.get::<vector::ContractionOp>() {
         let want = if nv { mnk(&[[M, K], [N, K], [M, N]]) } else { mnk(&[[M, K], [K, N], [M, N]]) };
-        return is_gemm(&c) && maps(&c).is_some_and(|m| m == want);
+        return is_gemm(ctx, &c) && maps(ctx, &c).is_some_and(|m| m == want);
     }
     if let Some(k) = r.get::<arith::Constant>() {
-        return fixed_dims(ssa.cfg().interners().legacy_type(k.result)).is_some_and(|d| d.len() == 2) && mlirformat::Const::try_from(&k.value).is_ok_and(|c| c.elements && c.is_splat());
+        return fixed_dims(ctx, k.result).is_some_and(|d| d.len() == 2) && mlirformat::Const::of(ctx, k.value).is_some_and(|c| c.elements && c.is_splat());
     }
     if let Some(b) = r.get::<vector::BroadcastOp>() {
-        return fixed_dims(ssa.cfg().interners().legacy_type(b.vector)).is_some_and(|d| d.len() == 2);
+        return fixed_dims(ctx, b.vector).is_some_and(|d| d.len() == 2);
     }
     let int_ext = |input: ValueId, res: ValueId| {
         ssa.value(input).defining::<vector::TransferReadOp>().is_some() && ssa.value(res).uses().iter().all(|u| ssa.op(u.op).is::<vector::ContractionOp>())
     };
     if let Some(e) = r.get::<arith::ExtSI>() {
-        return int_ext(e.input, r.result(0));
+        return int_ext(e.input, r.results()[0]);
     }
     if let Some(e) = r.get::<arith::ExtUI>() {
-        return int_ext(e.input, r.result(0));
+        return int_ext(e.input, r.results()[0]);
     }
     if r.is::<arith::ExtF>() || r.is::<arith::TruncF>() {
         return true;

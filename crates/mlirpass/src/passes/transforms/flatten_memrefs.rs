@@ -9,14 +9,15 @@
 //!
 //! 只处理恒等或步长布局、元素为整数 / 浮点的多维 memref。同上游用贪心驱动（折叠、自底向上）。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, ValueId};
-use mlirformat::{AffineExpr, AffineMap, StridedLayout};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlirformat::{AffineExpr, AffineMap, StridedLayout, Shaped};
 use mlirformat::dialects::{memref, vector};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::behaviors::MemRefCast;
@@ -51,40 +52,41 @@ impl Pass for FlattenMemRefs {
 }
 
 /// 要展平：多维、恒等或步长布局、元素是整数 / 浮点（上游 `checkFlattenableMemref`）
-fn flattenable(ty: Ty) -> bool {
-    let TypeData::Shaped(s) = ty else { return false };
-    if s.kind != ShapedKind::MemRef || ty.dims().is_none_or(|d| d.len() <= 1) {
+fn flattenable(ctx: &Context, ty: Ty) -> bool {
+    let Some(s) = Shaped::of(ty, ctx) else { return false };
+    if s.kind != ShapedKind::MemRef || Shaped::dims_of(ty, ctx).is_none_or(|d| d.len() <= 1) {
         return false;
     }
-    let layout_ok = s.layout().is_none_or(|l| l.is_identity_map() || StridedLayout::try_from(l).is_ok());
-    layout_ok && matches!(ty.element_type(), TypeData::Integer { .. } | TypeData::Float(_))
+    let layout_ok = s.layout(ctx).is_none_or(|l| AffineMap::of(l, ctx).is_some_and(|m| m.is_identity()) || StridedLayout::of(l, ctx).is_some());
+    layout_ok && matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Integer { .. } | TypeData::Float(_))
 }
 
 /// 最内维步长为 1
-fn unit_trailing_stride(ty: Ty) -> bool {
-    MemRefCast::strides_offset(ty).is_some_and(|(s, _)| s.last() == Some(&1))
+fn unit_trailing_stride(ctx: &Context, ty: Ty) -> bool {
+    MemRefCast::strides_offset(ctx, ty).is_some_and(|(s, _)| s.last() == Some(&1))
 }
 
 /// 一维、`strided<[1], offset: off>` 的 memref 类型
-fn flat_type(src: Ty, size: i64, offset: i64) -> Ty {
-    let mut t = Type::tensor(&[size], src.element_type().owned());
+fn flat_type(ctx: &Context, src: Ty, size: i64, offset: i64) -> Ty {
+    let mut t = ctx.tensor(&[size], ctx.elem(src));
     if let (TypeData::Shaped(n), TypeData::Shaped(s)) = (&mut t, src) {
         n.kind = ShapedKind::MemRef;
-        n.extras = vec![Attribute::from(StridedLayout { strides: vec![1], offset })];
-        n.extras.extend(s.memory_space().map(Attribute::owned));
+        n.extras = vec![(StridedLayout { strides: vec![1], offset }).into_attr(ctx)];
+        n.extras.extend(s.memory_space());
     }
     t
 }
 
 /// 源 memref 展平成一维、下标线性化（上游 `getFlattenMemrefAndOffset`）：给出（一维 memref，线性下标）
 fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId]) -> Option<(ValueId, ValueId)> {
+    let ctx = rw.ctx();
     let ty = rw.ty_of(src);
-    let (strides, offset) = MemRefCast::strides_offset(ty)?;
-    let shape = ty.dims()?;
+    let (strides, offset) = MemRefCast::strides_offset(ctx, ty)?;
+    let shape = Shaped::dims_of(ty, ctx)?;
     let rank = shape.len();
-    let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-    let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], ty.element_type().owned()), crate::LayoutMap::Identity, space);
-    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: rw.ssa().cfg().interners().legacy_ty(&base), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
+    let space = Shaped::of(ty, ctx).and_then(|s| s.memory_space(ctx));
+    let base = crate::BufferAnalysis::memref_of(ctx, ctx.tensor(&[], ctx.elem(ty)), crate::LayoutMap::Identity, space);
+    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: base, offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
     let md = rw.create(&md, op);
     let res = rw.ssa().op(md).results().to_vec();
     // 静态的用常量（上游 `getConstifiedMixed*`）
@@ -101,20 +103,20 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
         offs.push(strides[i]);
     }
     let mut b = ComposedApply::new(rw, op);
-    let linear = b.apply(&AffineMap { dims: 0, syms, results: vec![add_mul.floor_div(AffineExpr::Const(1))] }, &offs);
+    let linear = b.apply(ctx, &AffineMap { dims: 0, syms, results: vec![add_mul.floor_div(AffineExpr::Const(1))] }, &offs);
     let products = (0..rank).map(|i| AffineExpr::Sym(2 * i as u32).mul(AffineExpr::Sym(2 * i as u32 + 1)).floor_div(AffineExpr::Const(1))).collect();
     let vals: Vec<Ofr> = (0..rank).flat_map(|i| [strides[i], sizes[i]]).collect();
-    let size = b.max(&AffineMap { dims: 0, syms, results: products }, &vals);
-    let off = b.apply(&AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0).floor_div(AffineExpr::Const(1))] }, &[off]);
+    let size = b.max(ctx, &AffineMap { dims: 0, syms, results: products }, &vals);
+    let off = b.apply(ctx, &AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0).floor_div(AffineExpr::Const(1))] }, &[off]);
     let static_of = |x: Ofr| if let Ofr::C(k) = x { k } else { DYNAMIC };
-    let flat_ty = flat_type(ty, static_of(size), static_of(off));
-    let (offsets, static_offsets) = Ofr::split(&[off]);
-    let (sizes, static_sizes) = Ofr::split(&[size]);
-    let h5 = b.rw().ssa().cfg().interners().legacy_ty(&flat_ty);
-    let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&[1]), result: h5, ..Default::default() };
+    let flat_ty = flat_type(ctx, ty, static_of(size), static_of(off));
+    let (offsets, static_offsets) = Ofr::split(ctx, &[off]);
+    let (sizes, static_sizes) = Ofr::split(ctx, &[size]);
+    let h5 = flat_ty;
+    let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&[1]), result: h5, ..Default::default() };
     let cast = b.rw().create(&cast, op);
-    let flat = b.rw().ssa().op(cast).result(0);
-    let index = b.value(linear);
+    let flat = b.rw().ssa().op(cast).results()[0];
+    let index = b.value(ctx, linear);
     Some((flat, index))
 }
 
@@ -124,7 +126,8 @@ impl<'a> Rule<'a> for LoadFlatten {
     type Root = memref::LoadOp;
 
     fn rewrite(&self, x: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !flattenable(rw.ssa().value(x.memref).ty()) {
+        let ctx = rw.ctx();
+        if !flattenable(ctx, rw.ssa().value(x.memref).ty()) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.memref, &x.indices) else { return false };
@@ -138,7 +141,8 @@ impl<'a> Rule<'a> for StoreFlatten {
     type Root = memref::StoreOp;
 
     fn rewrite(&self, x: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !flattenable(rw.ssa().value(x.memref).ty()) {
+        let ctx = rw.ctx();
+        if !flattenable(ctx, rw.ssa().value(x.memref).ty()) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.memref, &x.indices) else { return false };
@@ -152,10 +156,10 @@ impl<'a> Rule<'a> for StoreFlatten {
 }
 
 /// 向量访问的形状至多一维，一维时最内维步长为 1（上游 `canLinearizeAccessedShape`）
-fn vector_ok(vec_ty: Ty, mem_ty: Ty) -> bool {
-    match vec_ty.dims().map(|d| d.len()) {
+fn vector_ok(ctx: &Context, vec_ty: Ty, mem_ty: Ty) -> bool {
+    match Shaped::dims_of(vec_ty, ctx).map(|d| d.len()) {
         Some(0) | None => true,
-        Some(1) => unit_trailing_stride(mem_ty),
+        Some(1) => unit_trailing_stride(ctx, mem_ty),
         _ => false,
     }
 }
@@ -166,8 +170,9 @@ impl<'a> Rule<'a> for VectorLoadFlatten {
     type Root = vector::LoadOp;
 
     fn rewrite(&self, x: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(mt) || !vector_ok(rw.ssa().cfg().interners().legacy_type(x.result), mt) {
+        if !flattenable(ctx, mt) || !vector_ok(ctx, x.result, mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
@@ -181,9 +186,10 @@ impl<'a> Rule<'a> for VectorStoreFlatten {
     type Root = vector::StoreOp;
 
     fn rewrite(&self, x: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
-        if !flattenable(mt) || !vector_ok(vt, mt) {
+        if !flattenable(ctx, mt) || !vector_ok(ctx, vt, mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
@@ -197,17 +203,17 @@ impl<'a> Rule<'a> for VectorStoreFlatten {
 }
 
 /// 读写可以展平：次恒等映射、不越界、至多一维（一维时最内维步长为 1）（上游 `canFlattenTransferOp`）
-fn transfer_ok(map: Attr, in_bounds: Attr, vec_ty: Ty, mem_ty: Ty) -> bool {
-    let Ok(m) = AffineMap::try_from(map) else { return false };
+fn transfer_ok(ctx: &Context, map: Attr, in_bounds: Attr, vec_ty: Ty, mem_ty: Ty) -> bool {
+    let Some(m) = AffineMap::of(map, ctx) else { return false };
     let minor_identity = m.results.iter().enumerate().all(|(i, e)| *e == AffineExpr::Dim(m.dims - m.results.len() as u32 + i as u32));
-    let in_b = matches!(in_bounds, AttrData::Array(xs) if xs.iter().all(|x| matches!(x, AttrData::Bool(true))));
-    minor_identity && in_b && vector_ok(vec_ty, mem_ty)
+    let in_b = matches!(ctx.attr_data(in_bounds), AttrData::Array(xs) if xs.iter().all(|x| matches!(ctx.attr_data(*x), AttrData::Bool(true))));
+    minor_identity && in_b && vector_ok(ctx, vec_ty, mem_ty)
 }
 
 /// 新的置换映射：一维的次恒等（`(d0) -> (d0)`，零维时 `(d0) -> ()`）
-fn flat_map(rank: usize) -> Attr {
+fn flat_map(ctx: &Context, rank: usize) -> Attr {
     let results = if rank == 0 { Vec::new() } else { vec![AffineExpr::Dim(0)] };
-    Attribute::from(&AffineMap { dims: 1, syms: 0, results })
+    (AffineMap { dims: 1, syms: 0, results }).attr(ctx)
 }
 
 struct TransferReadFlatten;
@@ -216,13 +222,14 @@ impl<'a> Rule<'a> for TransferReadFlatten {
     type Root = vector::TransferReadOp;
 
     fn rewrite(&self, x: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(mt) || !transfer_ok(&x.permutation_map, &x.in_bounds, rw.ssa().cfg().interners().legacy_type(x.vector), mt) {
+        if !flattenable(ctx, mt) || !transfer_ok(ctx, &x.permutation_map, &x.in_bounds, x.vector, mt) {
             return false;
         }
-        let rank = rw.ssa().cfg().interners().legacy_type(x.vector).dims().map_or(0, |d| d.len());
+        let rank = Shaped::dims_of(x.vector, ctx).map_or(0, |d| d.len());
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
-        rw.replace_with(op, &vector::TransferReadOp { base: flat, indices: vec![index], permutation_map: flat_map(rank), ..x.clone() })
+        rw.replace_with(op, &vector::TransferReadOp { base: flat, indices: vec![index], permutation_map: flat_map(ctx, rank), ..x.clone() })
     }
 }
 
@@ -232,16 +239,17 @@ impl<'a> Rule<'a> for TransferWriteFlatten {
     type Root = vector::TransferWriteOp;
 
     fn rewrite(&self, x: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
-        if !flattenable(mt) || !transfer_ok(&x.permutation_map, &x.in_bounds, vt, mt) {
+        if !flattenable(ctx, mt) || !transfer_ok(ctx, &x.permutation_map, &x.in_bounds, vt, mt) {
             return false;
         }
-        let rank = vt.dims().map_or(0, |d| d.len());
+        let rank = Shaped::dims_of(vt, ctx).map_or(0, |d| d.len());
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
         {
             // 没有结果：建新的、删旧的
-            rw.create(&vector::TransferWriteOp { base: flat, indices: vec![index], permutation_map: flat_map(rank), ..x.clone() }, op);
+            rw.create(&vector::TransferWriteOp { base: flat, indices: vec![index], permutation_map: flat_map(ctx, rank), ..x.clone() }, op);
             rw.erase(op);
             true
         }
@@ -250,14 +258,15 @@ impl<'a> Rule<'a> for TransferWriteFlatten {
 
 /// 分配一维的再 `reinterpret_cast` 回原类型（上游 `AllocLikeFlattenPattern`）；给出（新分配的类型, 动态长度, 原大小 / 步长 / 偏移）
 fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[ValueId]) -> Option<(Ty, Vec<ValueId>, Vec<Ofr>, Vec<i64>, i64)> {
-    if !flattenable(ty) {
+    let ctx = rw.ctx();
+    if !flattenable(ctx, ty) {
         return None;
     }
-    let (strides, offset) = MemRefCast::strides_offset(ty)?;
+    let (strides, offset) = MemRefCast::strides_offset(ctx, ty)?;
     if offset == DYNAMIC || strides.contains(&DYNAMIC) {
         return None;
     }
-    let shape = ty.dims()?;
+    let shape = Shaped::dims_of(ty, ctx)?;
     let mut dyn_iter = dynamic_sizes.iter();
     let sizes: Vec<Ofr> = shape.iter().map(|&d| if d == DYNAMIC { dyn_iter.next().map_or(Ofr::C(0), |&v| Ofr::V(v)) } else { Ofr::C(d) }).collect();
     let rank = shape.len();
@@ -265,20 +274,21 @@ fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: Ty, dynamic_sizes: &[Valu
     let products = (0..rank).map(|i| AffineExpr::Sym(2 * i as u32).mul(AffineExpr::Sym(2 * i as u32 + 1)).floor_div(AffineExpr::Const(1))).collect();
     let vals: Vec<Ofr> = (0..rank).flat_map(|i| [Ofr::C(strides[i]), sizes[i]]).collect();
     let mut b = ComposedApply::new(rw, op);
-    let mut size = b.max(&AffineMap { dims: 0, syms, results: products }, &vals);
+    let mut size = b.max(ctx, &AffineMap { dims: 0, syms, results: products }, &vals);
     if offset != 0 {
-        size = b.apply(&AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0).add(AffineExpr::Const(offset))] }, &[size]);
+        size = b.apply(ctx, &AffineMap { dims: 0, syms: 1, results: vec![AffineExpr::Sym(0).add(AffineExpr::Const(offset))] }, &[size]);
     }
     let (flat_size, dyn_sizes) = match size {
         Ofr::C(k) => (k, Vec::new()),
         Ofr::V(v) => (DYNAMIC, vec![v]),
     };
-    Some((flat_type(ty, flat_size, 0), dyn_sizes, sizes, strides, offset))
+    Some((flat_type(ctx, ty, flat_size, 0), dyn_sizes, sizes, strides, offset))
 }
 
 fn cast_back(rw: &mut Rewriter<'_, '_>, op: OpId, flat: ValueId, ty: Ty, sizes: &[Ofr], strides: &[i64], offset: i64) -> bool {
-    let (dyn_sizes, static_sizes) = Ofr::split(sizes);
-    let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: Attribute::dense_i64(&[offset]), static_sizes, static_strides: Attribute::dense_i64(strides), result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() };
+    let ctx = rw.ctx();
+    let (dyn_sizes, static_sizes) = Ofr::split(ctx, sizes);
+    let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: ctx.dense_i64(&[offset]), static_sizes, static_strides: ctx.dense_i64(strides), result: ty, ..Default::default() };
     rw.replace_with(op, &cast)
 }
 
@@ -288,13 +298,13 @@ impl<'a> Rule<'a> for AllocFlatten {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h4 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
-        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &h4, &x.dynamic_sizes) else { return false };
-        let memref_ty = rw.ssa().cfg().interners().legacy_ty(&flat_ty);
+        let h4 = x.memref.clone();
+        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, h4, &x.dynamic_sizes) else { return false };
+        let memref_ty = flat_ty;
         let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
-        let flat = rw.ssa().op(n).result(0);
-        let h3 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
-        cast_back(rw, op, flat, &h3, &sizes, &strides, offset)
+        let flat = rw.ssa().op(n).results()[0];
+        let h3 = x.memref.clone();
+        cast_back(rw, op, flat, h3, &sizes, &strides, offset)
     }
 }
 
@@ -304,13 +314,13 @@ impl<'a> Rule<'a> for AllocaFlatten {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let h2 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
-        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &h2, &x.dynamic_sizes) else { return false };
-        let memref_ty = rw.ssa().cfg().interners().legacy_ty(&flat_ty);
+        let h2 = x.memref.clone();
+        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, h2, &x.dynamic_sizes) else { return false };
+        let memref_ty = flat_ty;
         let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
-        let flat = rw.ssa().op(n).result(0);
-        let h1 = rw.ssa().cfg().interners().legacy_type(x.memref).clone();
-        cast_back(rw, op, flat, &h1, &sizes, &strides, offset)
+        let flat = rw.ssa().op(n).results()[0];
+        let h1 = x.memref.clone();
+        cast_back(rw, op, flat, h1, &sizes, &strides, offset)
     }
 }
 
@@ -320,8 +330,9 @@ impl<'a> Rule<'a> for MaskedLoadFlatten {
     type Root = vector::MaskedLoadOp;
 
     fn rewrite(&self, x: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
-        if !flattenable(mt) || !vector_ok(rw.ssa().cfg().interners().legacy_type(x.result), mt) {
+        if !flattenable(ctx, mt) || !vector_ok(ctx, x.result, mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
@@ -335,9 +346,10 @@ impl<'a> Rule<'a> for MaskedStoreFlatten {
     type Root = vector::MaskedStoreOp;
 
     fn rewrite(&self, x: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mt = rw.ssa().value(x.base).ty();
         let vt = rw.ssa().value(x.value_to_store).ty();
-        if !flattenable(mt) || !vector_ok(vt, mt) {
+        if !flattenable(ctx, mt) || !vector_ok(ctx, vt, mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
@@ -354,7 +366,8 @@ impl<'a> Rule<'a> for PrefetchFlatten {
     type Root = memref::PrefetchOp;
 
     fn rewrite(&self, x: &memref::PrefetchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !flattenable(rw.ssa().value(x.memref).ty()) {
+        let ctx = rw.ctx();
+        if !flattenable(ctx, rw.ssa().value(x.memref).ty()) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.memref, &x.indices) else { return false };

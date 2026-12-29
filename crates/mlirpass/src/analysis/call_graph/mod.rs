@@ -26,12 +26,13 @@ pub(crate) fn is_node(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
 }
 
 pub(crate) fn callee_name(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<String> {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     if !(op.is::<func::Call>() || op.is::<llvm::CallOp>()) {
         return None;
     }
     let d = op.data();
-    match d.prop_or_attr(ssa.cfg().interners(), "callee")? {
+    match ctx.attr_data(d.prop_or_attr(ssa.ctx(), "callee")?) {
         AttrData::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
         _ => None,
     }

@@ -29,6 +29,7 @@ pub(super) struct Branches {
 /// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）；只在规则开头、改 IR 之前调用，
 /// 同一次 `RuleTable::apply` 里重复的查询直接取上次的结果
 fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op: OpId) -> Option<BranchMap> {
+    let ctx = rw.ctx();
     if let Some((o, m)) = &rw.branch_map
         && *o == op
     {
@@ -102,7 +103,7 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
                     }
                     Some(e) => {
                         for &(o, i) in &e.1 {
-                            let v = rw.ssa().op(o).operand(i);
+                            let v = rw.ssa().op(o).operands()[i];
                             if !visited.contains(&v) {
                                 visited.push(v);
                                 work.push(v);
@@ -126,7 +127,7 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
 fn number(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> u32 {
     match ssa.value(v).def() {
         Def::Arg(_, i) | Def::Result(_, i) => i,
-        Def::Forward => 0,
+        Def::Forward(_) => 0,
     }
 }
 
@@ -141,7 +142,7 @@ fn owner(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Owner> {
     match ssa.value(v).def() {
         Def::Arg(b, _) => Some(Owner::Block(b)),
         Def::Result(o, _) => Some(Owner::Op(o)),
-        Def::Forward => None,
+        Def::Forward(_) => None,
     }
 }
 
@@ -177,7 +178,7 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDuplicateSuccessorInput
         let mut canonical: Vec<(Signature, Owner, ValueId)> = Vec::new();
         let mut changed = false;
         for (input, operands) in inputs {
-            let mut sig: Vec<(OpId, ValueId)> = operands.iter().map(|&(o, i)| (o, rw.ssa().op(o).operand(i))).collect();
+            let mut sig: Vec<(OpId, ValueId)> = operands.iter().map(|&(o, i)| (o, rw.ssa().op(o).operands()[i])).collect();
             sig.sort();
             let Some(own) = owner(rw.ssa(), *input) else { continue };
             match canonical.iter().find(|c| c.0 == sig && c.1 == own) {
@@ -281,7 +282,7 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> 
                     None => args.push((b, alloc::vec![i as usize])),
                 },
                 Def::Result(_, i) => results.push(i as usize),
-                Def::Forward => {}
+                Def::Forward(_) => {}
             }
         }
         for (o, idxs) in operands {
@@ -308,6 +309,7 @@ impl<T> InlineRegionBranch<T> {
 
 /// 从 op 出发、回到 op 的唯一无环路径（按操作数的常量缩小去向）；没有或不止一条时为 `None`
 fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op: OpId) -> Option<SmallVec<[Successor; 4]>> {
+    let ctx = rw.ctx();
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
     let (fold, ctx) = (rw.behaviors().fold(), rw.ctx());

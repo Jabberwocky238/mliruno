@@ -9,7 +9,7 @@ use alloc::vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData};
 use mlirformat::dialects::{arith, vector};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::register_mask_folds;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -83,7 +83,7 @@ impl<'a> Rule<'a> for MaskedTransferWrite {
         let tensor = !w.result.is_empty();
         let n = rw.create(&vector::TransferWriteOp { mask: vec![m.mask], ..w }, op);
         if tensor {
-            let v = rw.ssa().op(n).result(0);
+            let v = rw.ssa().op(n).results()[0];
             rw.replace(op, &[v]);
         } else {
             rw.erase(op);
@@ -99,15 +99,16 @@ impl<'a> Rule<'a> for MaskedGather {
     type Root = vector::MaskOp;
 
     fn rewrite(&self, m: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(i) = inner(rw, m) else { return false };
         let Some(g) = rw.ssa().op(i).get::<vector::GatherOp>() else { return false };
         let pass_thru = match m.passthru.first() {
             Some(&p) => p,
             None => {
-                let ty = rw.ssa().cfg().interners().legacy_type(g.result).clone();
-                let zero = if matches!(ty.element_type(), TypeData::Float(_)) { "0.000000e+00" } else { "0" };
-                let value = AttrData::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(ty.clone()) };
-                rw.create_value(&arith::Constant { value, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() }, op)
+                let ty = g.result.clone();
+                let zero = if matches!(ctx.ty_data(ctx.elem(ty)), TypeData::Float(_)) { "0.000000e+00" } else { "0" };
+                let value = AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<{zero}>")), ty: Some(ty.clone()) };
+                rw.create_value(&arith::Constant { value: ctx.attr(value), result: ty, ..Default::default() }, op)
             }
         };
         let v = rw.create_value(&vector::GatherOp { mask: m.mask, pass_thru, ..g }, op);

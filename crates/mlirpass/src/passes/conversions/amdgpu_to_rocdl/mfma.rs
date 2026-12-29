@@ -1,7 +1,8 @@
 //! 矩阵乘：`amdgpu.mfma`、`scaled_mfma`、`sparse_mfma` → `rocdl.mfma.*` / `mfma.scale.*` / `smfmac.*`
 
+use mlirformat::Shaped;
 use crate::consts::IrBuild;
-use mlircontext::At;
+use mlircontext::{At, Context};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -24,13 +25,12 @@ const GFX942: Chipset = Chipset::new(9, 4, 2);
 const GFX950: Chipset = Chipset::new(9, 5, 0);
 
 /// 元素类型（标量就是自己）
-fn elem(t: Ty) -> Ty {
-    use IntoStatic;
-    t.element_type().clone().into_static()
+fn elem(ctx: &Context, t: Ty) -> Ty {
+    ctx.elem(t).clone()
 }
 
-fn is(t: Ty, k: FloatKind) -> bool {
-    matches!(t, TypeData::Float(x) if *x == k)
+fn is(ctx: &Context, t: Ty, k: FloatKind) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Float(x) if x == k)
 }
 
 fn ocp_fp8(c: Chipset) -> bool {
@@ -38,24 +38,24 @@ fn ocp_fp8(c: Chipset) -> bool {
 }
 
 /// `_bf8` 指令的 E5M2 变体（MLIR `typeIsExpectedBf8ForChipset`）
-fn bf8(c: Chipset, t: Ty) -> bool {
-    (c == GFX942 && is(t, FloatKind::F8E5M2FNUZ)) || (ocp_fp8(c) && is(t, FloatKind::F8E5M2))
+fn bf8(ctx: &Context, c: Chipset, t: Ty) -> bool {
+    (c == GFX942 && is(ctx, t, FloatKind::F8E5M2FNUZ)) || (ocp_fp8(c) && is(ctx, t, FloatKind::F8E5M2))
 }
 
 /// `_fp8` 指令的 E4M3 变体（MLIR `typeIsExpectedFp8ForChipset`）
-fn fp8(c: Chipset, t: Ty) -> bool {
-    (c == GFX942 && is(t, FloatKind::F8E4M3FNUZ)) || (ocp_fp8(c) && is(t, FloatKind::F8E4M3FN))
+fn fp8(ctx: &Context, c: Chipset, t: Ty) -> bool {
+    (c == GFX942 && is(ctx, t, FloatKind::F8E4M3FNUZ)) || (ocp_fp8(c) && is(ctx, t, FloatKind::F8E4M3FN))
 }
 
 /// `#rocdl<mnemonic value>` 形式的枚举属性
-fn rocdl_enum(mnemonic: &str, value: &str) -> Attr {
-    let ext = Extended { name: Str::from("rocdl"), body: Some(Str::from(format!("<{mnemonic} {value}>"))), params: Vec::new() };
-    AttrData::Extended { ext: Box::new(ext), ty: None }
+fn rocdl_enum(ctx: &Context, mnemonic: &str, value: &str) -> Attr {
+    let ext = crate::consts::raw_attr(ctx, "rocdl", &format!("<{mnemonic} {value}>"));
+    ext
 }
 
 /// 方言枚举属性的取值名（`#rocdl<mfma_perm_b none>` → `none`）
-fn enum_case(a: &Option<Attr>) -> String {
-    match a {
+fn enum_case(ctx: &Context, a: &Option<Attr>) -> String {
+    match a.map(|x| ctx.attr_data(x)) {
         Some(AttrData::Extended { ext, .. }) => {
             let b = ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>');
             String::from(b.rsplit(' ').next().unwrap_or("none"))
@@ -68,9 +68,9 @@ const PERM_B: [&str; 8] = ["none", "bcast_first_32", "bcast_second_32", "rotate_
 
 /// MFMA 内建名（MLIR `mfmaOpToIntrinsic`）
 #[allow(clippy::too_many_arguments)]
-fn mfma_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty, reduce: bool) -> Option<&'static str> {
+fn mfma_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty, reduce: bool) -> Option<&'static str> {
     let is_ = |mm, nn, kk, bb| m == mm && n == nn && k == kk && b == bb;
-    if is(a, FloatKind::F32) && is(d, FloatKind::F32) {
+    if is(ctx, a, FloatKind::F32) && is(ctx, d, FloatKind::F32) {
         if reduce && c >= GFX942 {
             if is_(32, 32, 4, 1) { return Some("rocdl.mfma.f32.32x32x4.xf32"); }
             if is_(16, 16, 8, 1) { return Some("rocdl.mfma.f32.16x16x8.xf32"); }
@@ -81,7 +81,7 @@ fn mfma_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty, r
         if is_(32, 32, 2, 1) { return Some("rocdl.mfma.f32.32x32x2f32"); }
         if is_(16, 16, 4, 1) { return Some("rocdl.mfma.f32.16x16x4f32"); }
     }
-    if is(a, FloatKind::F16) && is(d, FloatKind::F32) {
+    if is(ctx, a, FloatKind::F16) && is(ctx, d, FloatKind::F32) {
         if c >= GFX950 {
             if is_(32, 32, 16, 1) { return Some("rocdl.mfma.f32.32x32x16.f16"); }
             if is_(16, 16, 32, 1) { return Some("rocdl.mfma.f32.16x16x32.f16"); }
@@ -92,7 +92,7 @@ fn mfma_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty, r
         if is_(32, 32, 8, 1) { return Some("rocdl.mfma.f32.32x32x8f16"); }
         if is_(16, 16, 16, 1) { return Some("rocdl.mfma.f32.16x16x16f16"); }
     }
-    if is(a, FloatKind::BF16) && is(d, FloatKind::F32) {
+    if is(ctx, a, FloatKind::BF16) && is(ctx, d, FloatKind::F32) {
         if c >= GFX950 {
             if is_(32, 32, 16, 1) { return Some("rocdl.mfma.f32.32x32x16.bf16"); }
             if is_(16, 16, 32, 1) { return Some("rocdl.mfma.f32.16x16x32.bf16"); }
@@ -110,7 +110,7 @@ fn mfma_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty, r
         if is_(32, 32, 4, 1) { return Some("rocdl.mfma.f32.32x32x4bf16"); }
         if is_(16, 16, 8, 1) { return Some("rocdl.mfma.f32.16x16x8bf16"); }
     }
-    if a.is_int(8) && d.is_int(32) {
+    if ctx.ty_data(a).is_int(8) && ctx.ty_data(d).is_int(32) {
         if c >= GFX950 {
             if is_(32, 32, 32, 1) { return Some("rocdl.mfma.i32.32x32x32.i8"); }
             if is_(16, 16, 64, 1) { return Some("rocdl.mfma.i32.16x16x64.i8"); }
@@ -123,36 +123,36 @@ fn mfma_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty, r
         if is_(32, 32, 16, 1) && c >= GFX942 { return Some("rocdl.mfma.i32.32x32x16.i8"); }
         if is_(16, 16, 32, 1) && c >= GFX942 { return Some("rocdl.mfma.i32.16x16x32.i8"); }
     }
-    if is(a, FloatKind::F64) && is(d, FloatKind::F64) && c >= GFX90A {
+    if is(ctx, a, FloatKind::F64) && is(ctx, d, FloatKind::F64) && c >= GFX90A {
         if is_(16, 16, 4, 1) { return Some("rocdl.mfma.f64.16x16x4f64"); }
         if is_(4, 4, 4, 4) { return Some("rocdl.mfma.f64.4x4x4f64"); }
     }
-    if is(d, FloatKind::F32) && bf8(c, a) {
+    if is(ctx, d, FloatKind::F32) && bf8(ctx, c, a) {
         if is_(16, 16, 32, 1) {
-            if bf8(c, bt) { return Some("rocdl.mfma.f32.16x16x32.bf8.bf8"); }
-            if fp8(c, bt) { return Some("rocdl.mfma.f32.16x16x32.bf8.fp8"); }
+            if bf8(ctx, c, bt) { return Some("rocdl.mfma.f32.16x16x32.bf8.bf8"); }
+            if fp8(ctx, c, bt) { return Some("rocdl.mfma.f32.16x16x32.bf8.fp8"); }
         }
         if is_(32, 32, 16, 1) {
-            if bf8(c, bt) { return Some("rocdl.mfma.f32.32x32x16.bf8.bf8"); }
-            if fp8(c, bt) { return Some("rocdl.mfma.f32.32x32x16.bf8.fp8"); }
+            if bf8(ctx, c, bt) { return Some("rocdl.mfma.f32.32x32x16.bf8.bf8"); }
+            if fp8(ctx, c, bt) { return Some("rocdl.mfma.f32.32x32x16.bf8.fp8"); }
         }
     }
-    if is(d, FloatKind::F32) && fp8(c, a) {
+    if is(ctx, d, FloatKind::F32) && fp8(ctx, c, a) {
         if is_(16, 16, 32, 1) {
-            if bf8(c, bt) { return Some("rocdl.mfma.f32.16x16x32.fp8.bf8"); }
-            if fp8(c, bt) { return Some("rocdl.mfma.f32.16x16x32.fp8.fp8"); }
+            if bf8(ctx, c, bt) { return Some("rocdl.mfma.f32.16x16x32.fp8.bf8"); }
+            if fp8(ctx, c, bt) { return Some("rocdl.mfma.f32.16x16x32.fp8.fp8"); }
         }
         if is_(32, 32, 16, 1) {
-            if bf8(c, bt) { return Some("rocdl.mfma.f32.32x32x16.fp8.bf8"); }
-            if fp8(c, bt) { return Some("rocdl.mfma.f32.32x32x16.fp8.fp8"); }
+            if bf8(ctx, c, bt) { return Some("rocdl.mfma.f32.32x32x16.fp8.bf8"); }
+            if fp8(ctx, c, bt) { return Some("rocdl.mfma.f32.32x32x16.fp8.fp8"); }
         }
     }
     None
 }
 
 /// 小浮点的矩阵格式名（MLIR `smallFloatTypeToMatrixFormat`）
-fn matrix_format(t: Ty) -> Option<&'static str> {
-    match t {
+fn matrix_format(ctx: &Context, t: Ty) -> Option<&'static str> {
+    match ctx.ty_data(t) {
         TypeData::Float(FloatKind::F8E4M3FN) => Some("fp8_e4m3"),
         TypeData::Float(FloatKind::F8E5M2) => Some("fp8_e5m2"),
         TypeData::Float(FloatKind::F6E2M3FN) => Some("fp6_e2m3"),
@@ -164,11 +164,11 @@ fn matrix_format(t: Ty) -> Option<&'static str> {
 
 /// 带缩放的 MFMA：内建名与 A、B 的矩阵格式（MLIR `mfmaOpToScaledIntrinsic`）
 #[allow(clippy::too_many_arguments)]
-fn scaled_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty) -> Option<(&'static str, &'static str, &'static str)> {
-    if c < GFX950 || !is(d, FloatKind::F32) {
+fn scaled_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty) -> Option<(&'static str, &'static str, &'static str)> {
+    if c < GFX950 || !is(ctx, d, FloatKind::F32) {
         return None;
     }
-    let (fa, fb) = (matrix_format(a)?, matrix_format(bt)?);
+    let (fa, fb) = (matrix_format(ctx, a)?, matrix_format(ctx, bt)?);
     match (m, n, k, b) {
         (32, 32, 64, 1) => Some(("rocdl.mfma.scale.f32.32x32x64.f8f6f4", fa, fb)),
         (16, 16, 128, 1) => Some(("rocdl.mfma.scale.f32.16x16x128.f8f6f4", fa, fb)),
@@ -179,23 +179,24 @@ fn scaled_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: Ty, bt: Ty, d: Ty)
 /// 小浮点向量操作数打包（MLIR `packSmallFloatVectorOperand`）：bf16 不允许时转 i16，
 /// ≤ 8 个 i8 转成整数，更窄 / 更多的转成 i32 向量
 fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
+    let ctx = rw.ctx();
     let t = rw.ty_of(v);
-    if t.shaped().is_none() {
+    if Shaped::of(t, ctx).is_none() {
         return v;
     }
-    let n = t.element_count().unwrap_or(0) as i64;
-    let e = t.element_type().clone();
-    if is(&e, FloatKind::BF16) && !allow_bf16 {
-        return bitcast(rw, op, v, Type::vector(&[n], &[], int(16)));
+    let n = ctx.element_count(t).unwrap_or(0) as i64;
+    let e = ctx.elem(t).clone();
+    if is(ctx, e, FloatKind::BF16) && !allow_bf16 {
+        return bitcast(rw, op, v, ctx.vector(&[n], int(ctx, 16)));
     }
-    if e.is_int(8) && n <= 8 {
-        return bitcast(rw, op, v, int((n * 8) as u32));
+    if ctx.ty_data(e).is_int(8) && n <= 8 {
+        return bitcast(rw, op, v, int(ctx, (n * 8) as u32));
     }
-    if let TypeData::Integer { width, .. } = e
-        && width <= 8
+    if let TypeData::Integer { width, .. } = ctx.ty_data(e)
+        && width <= &8
     {
         let words = (n * i64::from(width) + 31) / 32;
-        return bitcast(rw, op, v, Type::vector(&[words], &[], I32));
+        return bitcast(rw, op, v, ctx.vector(&[words], I32));
     }
     v
 }
@@ -204,51 +205,51 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
 #[allow(clippy::too_many_arguments)]
 fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, cbsz: Attr, abid: Attr, blgp: Attr, res: Ty) -> Option<ValueId> {
     Some(match name {
-        "rocdl.mfma.f32.16x16x16bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x16bf161kOp { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x16f16" => make(rw, op, &rocdl::MfmaF3216x16x16f16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x1f32" => make(rw, op, &rocdl::MfmaF3216x16x1f32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x2bf16" => make(rw, op, &rocdl::MfmaF3216x16x2bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.bf16" => make(rw, op, &rocdl::MfmaF3216x16x32Bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.bf8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.bf8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.f16" => make(rw, op, &rocdl::MfmaF3216x16x32F16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.fp8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x32.fp8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x4bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x4bf161kOp { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x4f16" => make(rw, op, &rocdl::MfmaF3216x16x4f16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x4f32" => make(rw, op, &rocdl::MfmaF3216x16x4f32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x8.xf32" => make(rw, op, &rocdl::MfmaF3216x16x8Xf32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.16x16x8bf16" => make(rw, op, &rocdl::MfmaF3216x16x8bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.bf16" => make(rw, op, &rocdl::MfmaF3232x32x16Bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.bf8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.bf8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.f16" => make(rw, op, &rocdl::MfmaF3232x32x16F16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.fp8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x16.fp8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x1f32" => make(rw, op, &rocdl::MfmaF3232x32x1f32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x2bf16" => make(rw, op, &rocdl::MfmaF3232x32x2bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x2f32" => make(rw, op, &rocdl::MfmaF3232x32x2f32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4.xf32" => make(rw, op, &rocdl::MfmaF3232x32x4Xf32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4bf16" => make(rw, op, &rocdl::MfmaF3232x32x4bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x4bf161kOp { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x4f16" => make(rw, op, &rocdl::MfmaF3232x32x4f16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x8bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x8bf161kOp { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.32x32x8f16" => make(rw, op, &rocdl::MfmaF3232x32x8f16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.4x4x1f32" => make(rw, op, &rocdl::MfmaF324x4x1f32Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.4x4x2bf16" => make(rw, op, &rocdl::MfmaF324x4x2bf16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.4x4x4bf16.1k" => make(rw, op, &rocdl::MfmaF324x4x4bf161kOp { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f32.4x4x4f16" => make(rw, op, &rocdl::MfmaF324x4x4f16Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f64.16x16x4f64" => make(rw, op, &rocdl::MfmaF6416x16x4f64Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.f64.4x4x4f64" => make(rw, op, &rocdl::MfmaF644x4x4f64Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.16x16x16i8" => make(rw, op, &rocdl::MfmaI3216x16x16i8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.16x16x32.i8" => make(rw, op, &rocdl::MfmaI3216x16x32I8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.16x16x4i8" => make(rw, op, &rocdl::MfmaI3216x16x4i8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.16x16x64.i8" => make(rw, op, &rocdl::MfmaI3216x16x64I8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.32x32x16.i8" => make(rw, op, &rocdl::MfmaI3232x32x16I8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.32x32x32.i8" => make(rw, op, &rocdl::MfmaI3232x32x32I8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.32x32x4i8" => make(rw, op, &rocdl::MfmaI3232x32x4i8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.32x32x8i8" => make(rw, op, &rocdl::MfmaI3232x32x8i8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.mfma.i32.4x4x4i8" => make(rw, op, &rocdl::MfmaI324x4x4i8Op { a, b, c, cbsz, abid, blgp, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+        "rocdl.mfma.f32.16x16x16bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x16bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x16f16" => make(rw, op, &rocdl::MfmaF3216x16x16f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x1f32" => make(rw, op, &rocdl::MfmaF3216x16x1f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x2bf16" => make(rw, op, &rocdl::MfmaF3216x16x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.bf16" => make(rw, op, &rocdl::MfmaF3216x16x32Bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.bf8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.bf8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.f16" => make(rw, op, &rocdl::MfmaF3216x16x32F16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.fp8.bf8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x32.fp8.fp8" => make(rw, op, &rocdl::MfmaF3216x16x32Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x4bf16.1k" => make(rw, op, &rocdl::MfmaF3216x16x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x4f16" => make(rw, op, &rocdl::MfmaF3216x16x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x4f32" => make(rw, op, &rocdl::MfmaF3216x16x4f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x8.xf32" => make(rw, op, &rocdl::MfmaF3216x16x8Xf32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.16x16x8bf16" => make(rw, op, &rocdl::MfmaF3216x16x8bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.bf16" => make(rw, op, &rocdl::MfmaF3232x32x16Bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.bf8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.bf8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Bf8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.f16" => make(rw, op, &rocdl::MfmaF3232x32x16F16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.fp8.bf8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Bf8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x16.fp8.fp8" => make(rw, op, &rocdl::MfmaF3232x32x16Fp8Fp8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x1f32" => make(rw, op, &rocdl::MfmaF3232x32x1f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x2bf16" => make(rw, op, &rocdl::MfmaF3232x32x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x2f32" => make(rw, op, &rocdl::MfmaF3232x32x2f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4.xf32" => make(rw, op, &rocdl::MfmaF3232x32x4Xf32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4bf16" => make(rw, op, &rocdl::MfmaF3232x32x4bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x4f16" => make(rw, op, &rocdl::MfmaF3232x32x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x8bf16.1k" => make(rw, op, &rocdl::MfmaF3232x32x8bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.32x32x8f16" => make(rw, op, &rocdl::MfmaF3232x32x8f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x1f32" => make(rw, op, &rocdl::MfmaF324x4x1f32Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x2bf16" => make(rw, op, &rocdl::MfmaF324x4x2bf16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x4bf16.1k" => make(rw, op, &rocdl::MfmaF324x4x4bf161kOp { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f32.4x4x4f16" => make(rw, op, &rocdl::MfmaF324x4x4f16Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f64.16x16x4f64" => make(rw, op, &rocdl::MfmaF6416x16x4f64Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.f64.4x4x4f64" => make(rw, op, &rocdl::MfmaF644x4x4f64Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x16i8" => make(rw, op, &rocdl::MfmaI3216x16x16i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x32.i8" => make(rw, op, &rocdl::MfmaI3216x16x32I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x4i8" => make(rw, op, &rocdl::MfmaI3216x16x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.16x16x64.i8" => make(rw, op, &rocdl::MfmaI3216x16x64I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x16.i8" => make(rw, op, &rocdl::MfmaI3232x32x16I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x32.i8" => make(rw, op, &rocdl::MfmaI3232x32x32I8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x4i8" => make(rw, op, &rocdl::MfmaI3232x32x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.32x32x8i8" => make(rw, op, &rocdl::MfmaI3232x32x8i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
+        "rocdl.mfma.i32.4x4x4i8" => make(rw, op, &rocdl::MfmaI324x4x4i8Op { a, b, c, cbsz, abid, blgp, res: res, ..Default::default() }),
         _ => return None,
     })
 }
@@ -257,34 +258,34 @@ fn build_mfma(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: Va
 #[allow(clippy::too_many_arguments)]
 fn build_smfmac(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, index: ValueId, cbsz: Attr, abid: Attr, res: Ty) -> Option<ValueId> {
     Some(match name {
-        "rocdl.smfmac.f32.16x16x128.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x128.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x128.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x128.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x32.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x32Bf16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x32.f16" => make(rw, op, &rocdl::SmfmacF3216x16x32F16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.f16" => make(rw, op, &rocdl::SmfmacF3216x16x64F16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.16x16x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x16.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x16Bf16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x16.f16" => make(rw, op, &rocdl::SmfmacF3232x32x16F16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.f16" => make(rw, op, &rocdl::SmfmacF3232x32x32F16Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x32.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.f32.32x32x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.i32.16x16x128.i8" => make(rw, op, &rocdl::SmfmacI3216x16x128I8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.i32.16x16x64.i8" => make(rw, op, &rocdl::SmfmacI3216x16x64I8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.i32.32x32x32.i8" => make(rw, op, &rocdl::SmfmacI3232x32x32I8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
-        "rocdl.smfmac.i32.32x32x64.i8" => make(rw, op, &rocdl::SmfmacI3232x32x64I8Op { a, b, c, index, cbsz, abid, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x128.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x128Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x32.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x32Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x32.f16" => make(rw, op, &rocdl::SmfmacF3216x16x32F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.bf16" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.f16" => make(rw, op, &rocdl::SmfmacF3216x16x64F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.16x16x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3216x16x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x16.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x16Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x16.f16" => make(rw, op, &rocdl::SmfmacF3232x32x16F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.bf16" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.f16" => make(rw, op, &rocdl::SmfmacF3232x32x32F16Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x32.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x32Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.bf8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.bf8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Bf8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.fp8.bf8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Bf8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.f32.32x32x64.fp8.fp8" => make(rw, op, &rocdl::SmfmacF3232x32x64Fp8Fp8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.i32.16x16x128.i8" => make(rw, op, &rocdl::SmfmacI3216x16x128I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.i32.16x16x64.i8" => make(rw, op, &rocdl::SmfmacI3216x16x64I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.i32.32x32x32.i8" => make(rw, op, &rocdl::SmfmacI3232x32x32I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
+        "rocdl.smfmac.i32.32x32x64.i8" => make(rw, op, &rocdl::SmfmacI3232x32x64I8Op { a, b, c, index, cbsz, abid, res: res, ..Default::default() }),
         _ => return None,
     })
 }
@@ -292,13 +293,14 @@ fn build_smfmac(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: 
 /// 按名字建 `rocdl.mfma.scale.*`
 #[allow(clippy::too_many_arguments)]
 fn build_scaled(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, a: ValueId, b: ValueId, c: ValueId, fa: &str, fb: &str, scale: [(ValueId, i64); 2], res: Ty) -> ValueId {
-    let (cbsz, blgp) = (rocdl_enum("matrix_format", fa), rocdl_enum("matrix_format", fb));
+    let ctx = rw.ctx();
+    let (cbsz, blgp) = (rocdl_enum(ctx, "matrix_format", fa), rocdl_enum(ctx, "matrix_format", fb));
     let (sa, sb) = (scale[0].0, scale[1].0);
-    let (opsel_a, opsel_b) = (i32_attr(scale[0].1), i32_attr(scale[1].1));
+    let (opsel_a, opsel_b) = (i32_attr(ctx, scale[0].1), i32_attr(ctx, scale[1].1));
     if name == "rocdl.mfma.scale.f32.32x32x64.f8f6f4" {
-        make(rw, op, &rocdl::MfmaScaleF3232x32x64F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })
+        make(rw, op, &rocdl::MfmaScaleF3232x32x64F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res: res, ..Default::default() })
     } else {
-        make(rw, op, &rocdl::MfmaScaleF3216x16x128F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res: rw.ssa().cfg().interners().legacy_ty(&res), ..Default::default() })
+        make(rw, op, &rocdl::MfmaScaleF3216x16x128F8f6f4Op { a, b, c, cbsz, blgp, opsel_a, scale_a: sa, opsel_b, scale_b: sb, res: res, ..Default::default() })
     }
 }
 
@@ -309,15 +311,16 @@ impl<'a> Rule<'a> for Mfma {
     type Root = amdgpu::MFMAOp;
 
     fn rewrite(&self, r: &amdgpu::MFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major != 9 || c < GFX908 {
             return false;
         }
-        let (at, bt) = (elem(rw.ty_of(r.source_a)), elem(rw.ty_of(r.source_b)));
-        let dt = elem(rw.ssa().cfg().interners().legacy_type(r.dest_d));
-        let out = t.convert(rw.ssa().cfg().interners().legacy_type(r.dest_d));
-        let out_i = if out.shaped().is_some() && is(out.element_type(), FloatKind::BF16) {
-            Type::vector(&[out.element_count().unwrap_or(0) as i64], &[], int(16))
+        let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
+        let dt = elem(ctx, r.dest_d);
+        let out = t.convert(ctx, r.dest_d);
+        let out_i = if Shaped::of(out, ctx).is_some() && is(ctx, ctx.elem(out), FloatKind::BF16) {
+            ctx.vector(&[ctx.element_count(out).unwrap_or(0) as i64], int(ctx, 16))
         } else {
             out.clone()
         };
@@ -328,12 +331,12 @@ impl<'a> Rule<'a> for Mfma {
             }
             blgp_bits |= i64::from(r.negate_a) | (i64::from(r.negate_b) << 1) | (i64::from(r.negate_c) << 2);
         }
-        let (m, n, k) = (r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0));
-        let b = r.blocks.as_ref().map_or(1, |a| a.as_i64().unwrap_or(0));
-        let cbsz = r.cbsz.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
-        let abid = r.abid.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
-        let plain = mfma_name(c, m, n, k, b, &at, &bt, &dt, r.reduce_precision);
-        let scaled = scaled_name(c, m, n, k, b, &at, &bt, &dt);
+        let (m, n, k) = (ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0));
+        let b = r.blocks.as_ref().map_or(1, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
+        let cbsz = r.cbsz.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
+        let abid = r.abid.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0));
+        let plain = mfma_name(ctx, c, m, n, k, b, &at, &bt, &dt, r.reduce_precision);
+        let scaled = scaled_name(ctx, c, m, n, k, b, &at, &bt, &dt);
         let name = match (plain, scaled) {
             (Some(p), _) => p,
             (None, Some((s, ..))) => {
@@ -352,21 +355,21 @@ impl<'a> Rule<'a> for Mfma {
         let bv = pack_small(rw, op, bv, allow_bf16);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let v = if let (true, Some((_, fa, fb))) = (is_scaled, scaled) {
-            let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
+            let zero = rw.llvm_const_bits(ctx, 32, (0) as u64, At::Before(op));
             build_scaled(rw, op, name, a, bv, cv, fa, fb, [(zero, 0), (zero, 0)], out_i.clone())
         } else {
-            let blgp = if is(&dt, FloatKind::F64) {
+            let blgp = if is(ctx, dt, FloatKind::F64) {
                 let mut names = Vec::new();
                 for (bit, s) in [(1, "neg_a"), (2, "neg_b"), (4, "neg_c")] {
                     if blgp_bits & bit != 0 {
                         names.push(s);
                     }
                 }
-                rocdl_enum("mfma_neg_modifier", &if names.is_empty() { String::from("none") } else { names.join("|") })
+                rocdl_enum(ctx, "mfma_neg_modifier", &if names.is_empty() { String::from("none") } else { names.join("|") })
             } else {
-                rocdl_enum("mfma_perm_b", PERM_B.get(blgp_bits as usize).copied().unwrap_or("none"))
+                rocdl_enum(ctx, "mfma_perm_b", PERM_B.get(blgp_bits as usize).copied().unwrap_or("none"))
             };
-            let Some(v) = build_mfma(rw, op, name, a, bv, cv, i32_attr(cbsz), i32_attr(abid), blgp, out_i.clone()) else { return false };
+            let Some(v) = build_mfma(rw, op, name, a, bv, cv, i32_attr(ctx, cbsz), i32_attr(ctx, abid), blgp, out_i.clone()) else { return false };
             v
         };
         let v = if out != out_i { bitcast(rw, op, v, out) } else { v };
@@ -377,13 +380,14 @@ impl<'a> Rule<'a> for Mfma {
 
 /// 缩放操作数（MLIR `castScaleOperand`）：i8 零扩展成 i32，4 / 8 个 i8 的向量转成 i32 / i64
 fn cast_scale(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
+    let ctx = rw.ctx();
     let t = rw.ty_of(v);
-    if t.shaped().is_none() {
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&I32);
+    if Shaped::of(t, ctx).is_none() {
+        let h_res = I32;
         return make(rw, op, &llvm::ZExtOp { arg: v, res: h_res, ..Default::default() });
     }
-    let w = if t.element_count() == Some(4) { 32 } else { 64 };
-    bitcast(rw, op, v, int(w))
+    let w = if ctx.element_count(t) == Some(4) { 32 } else { 64 };
+    bitcast(rw, op, v, int(ctx, w))
 }
 
 /// `amdgpu.scaled_mfma` → `rocdl.mfma.scale.*`
@@ -393,14 +397,15 @@ impl<'a> Rule<'a> for ScaledMfma {
     type Root = amdgpu::ScaledMFMAOp;
 
     fn rewrite(&self, r: &amdgpu::ScaledMFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major != 9 || c < GFX950 {
             return false;
         }
-        let (at, bt) = (elem(rw.ty_of(r.source_a)), elem(rw.ty_of(r.source_b)));
-        let dt = elem(rw.ssa().cfg().interners().legacy_type(r.dest_d));
-        let Some((name, fa, fb)) = scaled_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), 1, &at, &bt, &dt) else { return false };
-        let out = t.convert(rw.ssa().cfg().interners().legacy_type(r.dest_d));
+        let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
+        let dt = elem(ctx, r.dest_d);
+        let Some((name, fa, fb)) = scaled_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), 1, &at, &bt, &dt) else { return false };
+        let out = t.convert(ctx, r.dest_d);
         let a = Cast::operand(rw, t, r.source_a, op);
         let a = pack_small(rw, op, a, true);
         let b = Cast::operand(rw, t, r.source_b, op);
@@ -410,19 +415,19 @@ impl<'a> Rule<'a> for ScaledMfma {
         let sa = cast_scale(rw, op, sa);
         let sb = Cast::operand(rw, t, r.scales_b, op);
         let sb = cast_scale(rw, op, sb);
-        let v = build_scaled(rw, op, name, a, b, cv, fa, fb, [(sa, r.scales_idx_a.as_i64().unwrap_or(0)), (sb, r.scales_idx_b.as_i64().unwrap_or(0))], out);
+        let v = build_scaled(rw, op, name, a, b, cv, fa, fb, [(sa, ctx.attr_data(r.scales_idx_a).as_i64().unwrap_or(0)), (sb, ctx.attr_data(r.scales_idx_b).as_i64().unwrap_or(0))], out);
         Cast::replace(rw, op, &[v]);
         true
     }
 }
 
 /// 稀疏 MFMA 内建名（MLIR `smfmacOpToIntrinsic`）
-fn smfmac_name(c: Chipset, m: i64, n: i64, k: i64, a: Ty, b: Ty, d: Ty) -> Option<&'static str> {
+fn smfmac_name(ctx: &Context, c: Chipset, m: i64, n: i64, k: i64, a: Ty, b: Ty, d: Ty) -> Option<&'static str> {
     let g950 = c >= GFX950;
-    let f32d = is(d, FloatKind::F32);
-    let both = |k: FloatKind| is(a, k) && is(b, k);
-    let i8i32 = a.is_int(8) && b.is_int(8) && d.is_int(32);
-    let f8 = |sa: bool, sb: bool| f32d && (if sa { fp8(c, a) } else { bf8(c, a) }) && (if sb { fp8(c, b) } else { bf8(c, b) });
+    let f32d = is(ctx, d, FloatKind::F32);
+    let both = |k: FloatKind| is(ctx, a, k) && is(ctx, b, k);
+    let i8i32 = ctx.ty_data(a).is_int(8) && ctx.ty_data(b).is_int(8) && ctx.ty_data(d).is_int(32);
+    let f8 = |sa: bool, sb: bool| f32d && (if sa { fp8(ctx, c, a) } else { bf8(ctx, c, a) }) && (if sb { fp8(ctx, c, b) } else { bf8(ctx, c, b) });
     match (m, n, k) {
         (16, 16, 32) if both(FloatKind::F16) && f32d => Some("rocdl.smfmac.f32.16x16x32.f16"),
         (16, 16, 32) if both(FloatKind::BF16) && f32d => Some("rocdl.smfmac.f32.16x16x32.bf16"),
@@ -458,17 +463,18 @@ fn smfmac_name(c: Chipset, m: i64, n: i64, k: i64, a: Ty, b: Ty, d: Ty) -> Optio
 
 /// 打包向量操作数（MLIR `convertPackedVectorOperand`）：bf16 不允许时转 i16，≤ 8 位整数转成 i32（多个字时 i32 向量）
 fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
+    let ctx = rw.ctx();
     let t = rw.ty_of(v);
-    let n = t.element_count().unwrap_or(0) as i64;
-    let e = t.element_type().clone();
-    if is(&e, FloatKind::BF16) && !allow_bf16 {
-        return bitcast(rw, op, v, Type::vector(&[n], &[], int(16)));
+    let n = ctx.element_count(t).unwrap_or(0) as i64;
+    let e = ctx.elem(t).clone();
+    if is(ctx, e, FloatKind::BF16) && !allow_bf16 {
+        return bitcast(rw, op, v, ctx.vector(&[n], int(ctx, 16)));
     }
-    if let TypeData::Integer { width, .. } = e
-        && width <= 8
+    if let TypeData::Integer { width, .. } = ctx.ty_data(e)
+        && width <= &8
     {
         let words = (n * i64::from(width) + 31) / 32;
-        let to = if words > 1 { Type::vector(&[words], &[], I32) } else { I32 };
+        let to = if words > 1 { ctx.vector(&[words], I32) } else { I32 };
         return bitcast(rw, op, v, to);
     }
     v
@@ -481,14 +487,15 @@ impl<'a> Rule<'a> for SparseMfma {
     type Root = amdgpu::SparseMFMAOp;
 
     fn rewrite(&self, r: &amdgpu::SparseMFMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (t, c) = (&self.0, self.1);
         if c.major != 9 || c < GFX942 {
             return false;
         }
-        let (at, bt) = (elem(rw.ty_of(r.source_a)), elem(rw.ty_of(r.source_b)));
+        let (at, bt) = (elem(ctx, rw.ty_of(r.source_a)), elem(ctx, rw.ty_of(r.source_b)));
         let dc = rw.ty_of(r.dest_c);
-        let Some(name) = smfmac_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), &at, &bt, &elem(&dc)) else { return false };
-        let out = t.convert(&dc);
+        let Some(name) = smfmac_name(ctx, c, ctx.attr_data(r.m).as_i64().unwrap_or(0), ctx.attr_data(r.n).as_i64().unwrap_or(0), ctx.attr_data(r.k).as_i64().unwrap_or(0), &at, &bt, &elem(ctx, dc)) else { return false };
+        let out = t.convert(ctx, dc);
         let bf16_942 = name == "rocdl.smfmac.f32.16x16x32.bf16" || name == "rocdl.smfmac.f32.32x32x16.bf16";
         let g950 = c >= GFX950 && !bf16_942;
         let a = Cast::operand(rw, t, r.source_a, op);
@@ -497,11 +504,11 @@ impl<'a> Rule<'a> for SparseMfma {
         let b = pack_vector(rw, op, b, g950);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let mut idx = Cast::operand(rw, t, r.sparse_idx, op);
-        if *rw.ty_of(idx) != I32 {
+        if rw.ty_of(idx) != I32 {
             idx = bitcast(rw, op, idx, I32);
         }
-        let cbsz = i32_attr(r.cbsz.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0)));
-        let abid = i32_attr(r.abid.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0)));
+        let cbsz = i32_attr(ctx, r.cbsz.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0)));
+        let abid = i32_attr(ctx, r.abid.as_ref().map_or(0, |a| ctx.attr_data(*a).as_i64().unwrap_or(0)));
         let Some(v) = build_smfmac(rw, op, name, a, b, cv, idx, cbsz, abid, out) else { return false };
         Cast::replace(rw, op, &[v]);
         true

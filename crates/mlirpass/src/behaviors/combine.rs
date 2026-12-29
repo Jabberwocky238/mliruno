@@ -7,10 +7,10 @@
 
 use alloc::boxed::Box;
 
-use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData};
-use mlirformat::{ApFloat, ApInt, Scalar};
+use mlircontext::{Attr, AttrData, Op, OpId, Ty, TypeData, Context};
+use mlirformat::{ApFloat, ApInt, Scalar, Shaped};
 use mlirformat::dialects::arith;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{Entry, Table, Typed};
 
@@ -176,8 +176,8 @@ impl Combiner {
     }
 
     /// 单位元做成类型为 `ty` 的标量常量属性；没有时为 `None`
-    pub(crate) fn identity_attr(self, ty: Ty) -> Option<Attr> {
-        Some(self.identity(ty)?.into_attr(ty.clone()).into_static())
+    pub(crate) fn identity_attr(self, ctx: &Context, ty: Ty) -> Option<Attr> {
+        Some(self.identity(ctx, ty)?.into_attr(ctx, ty.clone()))
     }
 
     /// `shard` 方言的归约种类助记符（上游 `getReductionKind`；没有对应的为 `generic`）
@@ -214,11 +214,11 @@ impl Combiner {
     }
 
     /// 单位元（MLIR `getIdentityValueAttr`）
-    pub(crate) fn identity(self, ty: Ty) -> Option<Scalar> {
-        if let TypeData::Float(k) = ty {
+    pub(crate) fn identity(self, ctx: &Context, ty: Ty) -> Option<Scalar> {
+        if let TypeData::Float(k) = ctx.ty_data(ty) {
             let f = |x: f64| ApFloat::from_f64(*k, x).map(Scalar::Float);
             return match self {
-                Combiner::AddF => Scalar::zero(ty),
+                Combiner::AddF => Scalar::zero(ctx, ty),
                 Combiner::MulF => f(1.0),
                 Combiner::MaximumF => f(f64::NEG_INFINITY),
                 Combiner::MinimumF => f(f64::INFINITY),
@@ -227,7 +227,7 @@ impl Combiner {
                 _ => None,
             };
         }
-        let (w, _) = ty.int_width()?;
+        let (w, _) = Shaped::int_width_of(ty, ctx)?;
         let i = |v: ApInt| Some(Scalar::Int(v));
         match self {
             Combiner::AddI | Combiner::MaxUI | Combiner::OrI | Combiner::XOrI => i(ApInt::zero(w)),

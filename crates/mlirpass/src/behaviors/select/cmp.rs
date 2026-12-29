@@ -2,8 +2,8 @@
 //! `cf.cond_br`）与条件选择（`llvm.select` / `arith.select`）。各 op 自己实现，公共选指令按类型列表静态派发查（[`int_compare`]、[`cond_branch_condition`]），
 //! 不按某一个源方言的 op 写死。
 
-use mlircontext::{Op, OpId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::{Op, OpId, ValueId, Context, Ty};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, cf, index};
 
@@ -112,18 +112,18 @@ pub(crate) struct Choice {
 
 /// 条件选择的 op
 pub(crate) trait Choose<'a>: Op {
-    fn choice(&self, itn: &mlircontext::Interners) -> Choice;
+    fn choice(&self, ctx: &Context) -> Choice;
 }
 
 impl Choose<'_> for llvm::SelectOp {
-    fn choice(&self, itn: &mlircontext::Interners) -> Choice {
-        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: itn.legacy_type(self.res).clone() }
+    fn choice(&self, ctx: &Context) -> Choice {
+        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.res.clone() }
     }
 }
 
 impl Choose<'_> for arith::Select {
-    fn choice(&self, itn: &mlircontext::Interners) -> Choice {
-        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: itn.legacy_type(self.result).clone() }
+    fn choice(&self, ctx: &Context) -> Choice {
+        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result.clone() }
     }
 }
 
@@ -131,7 +131,7 @@ impl Choose<'_> for arith::Select {
 pub(crate) fn choice(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Choice> {
     let o = ssa.op(op);
     if let Some(s) = o.get::<llvm::SelectOp>() {
-        return Some(s.choice(ssa.cfg().interners()));
+        return Some(s.choice(ssa.ctx()));
     }
-    o.get::<arith::Select>().map(|s| s.choice(ssa.cfg().interners()))
+    o.get::<arith::Select>().map(|s| s.choice(ssa.ctx()))
 }

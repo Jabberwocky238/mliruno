@@ -103,9 +103,9 @@ pub(crate) fn reaching<P: PtrWidth>(
                 && !l.volatile_
                 && l.ordering.is_none()
                 && same(l.addr)
-                && ssa.cfg().interners().legacy_type(l.res) == ty
+                && l.res == ty
             {
-                return Reach::Value(ssa.op(o).result(0));
+                return Reach::Value(ssa.op(o).results()[0]);
             }
             if let Some(st) = ssa.op(o).get::<llvm::StoreOp>()
                 && !st.volatile_

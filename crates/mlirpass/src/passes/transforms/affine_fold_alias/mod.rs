@@ -9,7 +9,7 @@ use load::LoadOfAlias;
 use store::StoreOfAlias;
 
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};

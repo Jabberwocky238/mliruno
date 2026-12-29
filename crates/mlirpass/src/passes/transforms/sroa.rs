@@ -12,13 +12,14 @@
 //! - 拆出来的子槽是新的分配，会接着再拆，直到不再变化。
 //! - 数据布局用 MLIR 的缺省值（不读 `dlti`）：整数 `ceil(w/8)` 字节、对齐 `w < 64` 时取 2 的幂否则 4；指针 8 / 8。
 
+use crate::consts::CtxBuild;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId, Context};
 use mlirformat::{ApInt, Shaped};
 use mlirformat::dialects::{llvm, memref};
 use mlircontext::{At, StaticSingleAssignment};
@@ -85,13 +86,13 @@ struct Slot {
 }
 
 /// 类型的子元素（上游 `DestructurableTypeInterface::getSubelementIndexMap`）
-fn subelements(t: Ty) -> Option<BTreeMap<Index, Ty>> {
-    if let TypeData::Shaped(s) = t {
+fn subelements(ctx: &Context, t: Ty) -> Option<BTreeMap<Index, Ty>> {
+    if let Some(s) = Shaped::of(t, ctx) {
         if s.kind != ShapedKind::MemRef {
             return None;
         }
         let dims: Vec<u64> = s.shape.as_deref()?.iter().map(|d| match d {
-            Dim::Static(n) => u64::try_from(*n).ok(),
+            Dim::Static(n) => u64::try_from(n).ok(),
             _ => None,
         }).collect::<Option<_>>()?;
         let n: u64 = dims.iter().product();
@@ -106,11 +107,11 @@ fn subelements(t: Ty) -> Option<BTreeMap<Index, Ty>> {
                 c[i] = r % d;
                 r /= d;
             }
-            out.insert(Index::Coords(c), IntoStatic::into_static((*s.elem).clone()));
+            out.insert(Index::Coords(c), (*s.elem).clone());
         }
         return Some(out);
     }
-    match agg(t)? {
+    match agg(ctx, t)? {
         Agg::Struct { fields, .. } if !fields.is_empty() => Some(fields.into_iter().enumerate().map(|(i, f)| (Index::Field(i as u32), f)).collect()),
         Agg::Array { n, elem } if n <= 16 => Some((0..n as u32).map(|i| (Index::Field(i), elem.clone())).collect()),
         _ => None,
@@ -120,8 +121,8 @@ fn subelements(t: Ty) -> Option<BTreeMap<Index, Ty>> {
 // ---------------------------------------------------------------- 常量
 
 /// `getelementptr` 的常量下标（有动态下标为 `None`）
-fn gep_indices(g: &llvm::GEPOp) -> Option<Vec<i64>> {
-    let AttrData::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
+fn gep_indices(ctx: &Context, g: &llvm::GEPOp) -> Option<Vec<i64>> {
+    let AttrData::DenseArray { values, .. } = ctx.attr_data(g.raw_constant_indices) else { return None };
     let v: Vec<i64> = values.to_vec();
     (!v.contains(&(i64::from(i32::MIN)))).then_some(v)
 }
@@ -136,27 +137,27 @@ fn gep_offset(ssa: &StaticSingleAssignment<'_>, g: &llvm::GEPOp) -> Option<u64> 
 }
 
 /// 下标全是 0
-fn gep_all_zero(g: &llvm::GEPOp) -> bool {
-    g.dynamic_indices.is_empty() && gep_indices(g).is_some_and(|v| v.iter().all(|&i| i == 0))
+fn gep_all_zero(ctx: &Context, g: &llvm::GEPOp) -> bool {
+    g.dynamic_indices.is_empty() && gep_indices(ctx, g).is_some_and(|v| v.iter().all(|&i| i == 0))
 }
 
 /// 访问落在槽的哪个子元素、子元素里的偏移（上游 `getSubslotAccessInfo`）
-fn subslot_access(slot: &Slot, off: u64) -> Option<(u32, u64)> {
+fn subslot_access(ctx: &Context, slot: &Slot, off: u64) -> Option<(u32, u64)> {
     const GEP_LIMIT: u64 = 1 << 29;
-    if off >= size_of(&MlirDefaultLayout, &slot.elem)? {
+    if off >= size_of(ctx, &MlirDefaultLayout, slot.elem)? {
         return None;
     }
-    match agg(&slot.elem)? {
+    match agg(ctx, slot.elem)? {
         Agg::Array { n, elem } => {
-            let es = size_of(&MlirDefaultLayout, &elem)?;
+            let es = size_of(ctx, &MlirDefaultLayout, elem)?;
             let i = off / es;
             (i < GEP_LIMIT && i < n).then(|| (i as u32, off - i * es))
         }
         Agg::Struct { packed, fields } => {
             // 落在字段里（不在填充里）
-            let starts = struct_layout(&fields, packed, |f| size_align(&MlirDefaultLayout, f))?.offsets;
+            let starts = struct_layout(&fields, packed, |f| size_align(ctx, &MlirDefaultLayout, *f))?.offsets;
             let i = starts.iter().rposition(|&o| o <= off)?;
-            let end = starts[i].checked_add(size_of(&MlirDefaultLayout, &fields[i])?)?;
+            let end = starts[i].checked_add(size_of(ctx, &MlirDefaultLayout, fields[i])?)?;
             (off < end && (i as u64) < GEP_LIMIT).then(|| (i as u32, off - starts[i]))
         }
     }
@@ -179,17 +180,18 @@ struct Info {
 }
 
 fn slot_of(ssa: &StaticSingleAssignment<'_>, a: OpId) -> Option<Slot> {
+    let ctx = ssa.ctx();
     if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
         if !ssa.const_int(x.array_size).is_some_and(ApInt::is_one) {
             return None;
         }
-        let AttrData::Type(elem) = &x.elem_type else { return None };
-        let subs = subelements(elem)?;
+        let AttrData::Type(elem) = ctx.attr_data(x.elem_type) else { return None };
+        let subs = subelements(ctx, *elem)?;
         return Some(Slot { ptr: ssa.op(a).results()[0], elem: elem.clone(), subs });
     }
     let x = ssa.op(a).get::<memref::AllocaOp>()?;
-    let subs = subelements(ssa.cfg().interners().legacy_type(x.memref))?;
-    Some(Slot { ptr: ssa.op(a).results()[0], elem: ssa.cfg().interners().legacy_type(x.memref).clone(), subs })
+    let subs = subelements(ctx, x.memref)?;
+    Some(Slot { ptr: ssa.op(a).results()[0], elem: x.memref.clone(), subs })
 }
 
 /// memset / memcpy 一类：写的范围一定在槽里（上游 `definitelyWritesOnlyWithinSlot`）
@@ -199,18 +201,19 @@ fn writes_within(ssa: &StaticSingleAssignment<'_>, dst: ValueId, len: Option<u64
 
 /// 内存内建的（目的，源，长度，volatile）；不是为 `None`
 fn mem_intr(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(ValueId, Option<ValueId>, Option<u64>, bool)> {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     let len = |v: ValueId| ssa.const_int(v).and_then(ApInt::as_u64);
     if let Some(x) = op.get::<llvm::MemsetOp>() {
-        Some((x.dst, None, len(x.len), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, None, len(x.len), (ctx.attr_data(x.is_volatile).as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemsetInlineOp>() {
-        Some((x.dst, None, x.len.as_i64().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, None, ctx.attr_data(x.len).as_i64().and_then(|l| u64::try_from(l).ok()), (ctx.attr_data(x.is_volatile).as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemcpyOp>() {
-        Some((x.dst, Some(x.src), len(x.len), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, Some(x.src), len(x.len), (ctx.attr_data(x.is_volatile).as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemcpyInlineOp>() {
-        Some((x.dst, Some(x.src), x.len.as_i64().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, Some(x.src), ctx.attr_data(x.len).as_i64().and_then(|l| u64::try_from(l).ok()), (ctx.attr_data(x.is_volatile).as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemmoveOp>() {
-        Some((x.dst, Some(x.src), len(x.len), (x.is_volatile.as_bool() == Some(true))))
+        Some((x.dst, Some(x.src), len(x.len), (ctx.attr_data(x.is_volatile).as_bool() == Some(true))))
     } else {
         None
     }
@@ -218,7 +221,8 @@ fn mem_intr(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<(ValueId, Optio
 
 /// memref 访问的常量下标；越界或不是常量为 `None`
 fn memref_index(ssa: &StaticSingleAssignment<'_>, mem: ValueId, indices: &[ValueId]) -> Option<Index> {
-    let TypeData::Shaped(s) = ssa.value(mem).ty() else { return None };
+    let ctx = ssa.ctx();
+    let Some(s) = Shaped::of(ssa.value(mem).ty(), ctx) else { return None };
     let shape = s.shape.as_deref()?;
     if shape.len() != indices.len() {
         return None;
@@ -227,7 +231,7 @@ fn memref_index(ssa: &StaticSingleAssignment<'_>, mem: ValueId, indices: &[Value
     for (&i, d) in indices.iter().zip(shape) {
         let Dim::Static(n) = d else { return None };
         let k = u64::try_from(ssa.const_int(i)?.as_i64()?).ok()?;
-        if k >= u64::try_from(*n).ok()? {
+        if k >= u64::try_from(n).ok()? {
             return None;
         }
         c.push(k);
@@ -237,14 +241,15 @@ fn memref_index(ssa: &StaticSingleAssignment<'_>, mem: ValueId, indices: &[Value
 
 /// accessor 能否改接到子槽（上游 `canRewire`）
 fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>, safe: &mut Vec<Safe>) -> bool {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
-    let sub0 = || slot.subs.get(&Index::Field(0)).and_then(|t| size_of(&MlirDefaultLayout, t));
+    let sub0 = || slot.subs.get(&Index::Field(0)).and_then(|t| size_of(ctx, &MlirDefaultLayout, *t));
     if let Some(g) = op.get::<llvm::GEPOp>() {
         if !is_llvm_ptr(ssa.value(g.base).ty()) || g.base != slot.ptr || !g.dynamic_indices.is_empty() {
             return false;
         }
-        let Some((i, off)) = gep_offset(ssa, &g).and_then(|off| subslot_access(slot, off)) else { return false };
-        let Some(size) = slot.subs.get(&Index::Field(i)).and_then(|t| size_of(&MlirDefaultLayout, t)) else { return false };
+        let Some((i, off)) = gep_offset(ssa, &g).and_then(|off| subslot_access(ctx, slot, off)) else { return false };
+        let Some(size) = slot.subs.get(&Index::Field(i)).and_then(|t| size_of(ctx, &MlirDefaultLayout, *t)) else { return false };
         used.insert(Index::Field(i));
         safe.push(Safe { ptr: op.results()[0], size: size - off });
         return true;
@@ -253,7 +258,7 @@ fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut
         if l.volatile_ {
             return false;
         }
-        let ok = matches!((sub0(), size_of(&MlirDefaultLayout, ssa.value(op.results()[0]).ty())), (Some(s), Some(a)) if a <= s);
+        let ok = matches!((sub0(), size_of(ctx, &MlirDefaultLayout, ssa.value(op.results()[0]).ty())), (Some(s), Some(a)) if a <= s);
         if ok {
             used.insert(Index::Field(0));
         }
@@ -263,7 +268,7 @@ fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut
         if s.volatile_ || s.value == slot.ptr {
             return false;
         }
-        let ok = matches!((sub0(), size_of(&MlirDefaultLayout, ssa.value(s.value).ty())), (Some(t), Some(a)) if a <= t);
+        let ok = matches!((sub0(), size_of(ctx, &MlirDefaultLayout, ssa.value(s.value).ty())), (Some(t), Some(a)) if a <= t);
         if ok {
             used.insert(Index::Field(0));
         }
@@ -274,9 +279,9 @@ fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut
         if volatile || slot.subs.is_empty() || !all_fields {
             return false;
         }
-        let Some(size) = size_of(&MlirDefaultLayout, &slot.elem) else { return false };
+        let Some(size) = size_of(ctx, &MlirDefaultLayout, slot.elem) else { return false };
         return match src {
-            None => ext(&slot.elem).is_some_and(|(n, _)| n.starts_with("llvm.")) && writes_within(ssa, dst, len, slot.ptr, size),
+            None => ext(slot.elem).is_some_and(|(n, _)| n.starts_with("llvm.")) && writes_within(ssa, dst, len, slot.ptr, size),
             Some(src) => {
                 if dst == src || len != Some(size) {
                     return false;
@@ -309,12 +314,13 @@ fn can_rewire(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Slot, used: &mut
 
 /// 对必须界内访问的指针 `slot`，使用者 `o` 的访问是否安全（上游 `ensureOnlySafeAccesses`）
 fn only_safe(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Safe, safe: &mut Vec<Safe>) -> bool {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     if let Some(l) = op.get::<llvm::LoadOp>() {
-        return l.addr != slot.ptr || size_of(&MlirDefaultLayout, ssa.value(op.results()[0]).ty()).is_some_and(|a| a <= slot.size);
+        return l.addr != slot.ptr || size_of(ctx, &MlirDefaultLayout, ssa.value(op.results()[0]).ty()).is_some_and(|a| a <= slot.size);
     }
     if let Some(s) = op.get::<llvm::StoreOp>() {
-        return s.addr != slot.ptr || size_of(&MlirDefaultLayout, ssa.value(s.value).ty()).is_some_and(|a| a <= slot.size);
+        return s.addr != slot.ptr || size_of(ctx, &MlirDefaultLayout, ssa.value(s.value).ty()).is_some_and(|a| a <= slot.size);
     }
     if let Some(g) = op.get::<llvm::GEPOp>() {
         if g.base != slot.ptr {
@@ -335,6 +341,7 @@ fn only_safe(ssa: &StaticSingleAssignment<'_>, o: OpId, slot: &Safe, safe: &mut 
 
 /// 挡路的 op 能否把这些使用去掉；能时把要连带去掉的使用（结果的使用）放进 `more`（上游 `canUsesBeRemoved`）
 fn can_remove(ssa: &StaticSingleAssignment<'_>, o: OpId, blocking: &BTreeSet<usize>, more: &mut Vec<(OpId, usize)>) -> bool {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     let forward = |more: &mut Vec<(OpId, usize)>| {
         for &r in op.results() {
@@ -346,7 +353,7 @@ fn can_remove(ssa: &StaticSingleAssignment<'_>, o: OpId, blocking: &BTreeSet<usi
         return forward(more);
     }
     if let Some(g) = op.get::<llvm::GEPOp>() {
-        return gep_all_zero(&g) && forward(more);
+        return gep_all_zero(ctx, &g) && forward(more);
     }
     if op.is::<llvm::LifetimeStartOp>() || op.is::<llvm::LifetimeEndOp>() || op.is::<llvm::InvariantStartOp>() || op.is::<llvm::InvariantEndOp>() || op.is::<llvm::DbgDeclareOp>() {
         return true;
@@ -435,12 +442,13 @@ fn info(ssa: &StaticSingleAssignment<'_>, slot: &Slot) -> Option<Info> {
 
 // ---------------------------------------------------------------- 改写
 
-fn i32_indices(v: &[i64]) -> Attr {
-    Attribute::dense_array(32, &v[..])
+fn i32_indices(ctx: &Context, v: &[i64]) -> Attr {
+    ctx.dense_array(32, &v[..])
 }
 
 /// 拆一个槽（上游 `destructureSlot`）：返回新的分配
 fn destructure(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, a: OpId, slot: &Slot, info: &Info) -> Vec<OpId> {
+    let ctx = cx.ctx();
     // 子槽：按下标顺序建在原分配之后
     let mut subs: BTreeMap<Index, (ValueId, Ty)> = BTreeMap::new();
     let mut news = Vec::new();
@@ -449,10 +457,10 @@ fn destructure(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, a: OpId, sl
         let Some(ty) = slot.subs.get(i).cloned() else { continue };
         let o = if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
             let res_id = ssa.value(slot.ptr).ty();
-            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: AttrData::Type(ty.clone()), res: res_id, ..Default::default() }, At::After(at))
+            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: ctx.attr(AttrData::Type(ty.clone())), res: res_id, ..Default::default() }, At::After(at))
         } else {
-            let mt = TypeData::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));
-            let h1 = ssa.cfg().interners().legacy_ty(&mt);
+            let mt = ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new().into()), elem: ty, extras: Default::default() });
+            let h1 = mt;
             Build::new(ssa, cx.dialects()).op(&memref::AllocaOp { memref: h1, ..Default::default() }, At::After(at))
         };
         at = o;
@@ -491,15 +499,16 @@ fn remove_blocking(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId
 
 /// 改接到子槽；返回要不要删这个 op（上游 `rewire`）
 fn rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Ty)>) -> bool {
+    let ctx = cx.ctx();
     if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
-        let (i, off) = gep_offset(ssa, &g).and_then(|off| subslot_access(slot, off)).expect("checked in can_rewire");
+        let (i, off) = gep_offset(ssa, &g).and_then(|off| subslot_access(ctx, slot, off)).expect("checked in can_rewire");
         let (ptr, _) = subs[&Index::Field(i)];
         let res = ssa.op(o).results()[0];
         let new = if off == 0 {
             ptr
         } else {
             let h_res = g.res;
-            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(&[off as i64]), elem_type: AttrData::Type(Ty::I8), no_wrap_flags: g.no_wrap_flags.clone(), res: h_res, ..Default::default() };
+            let gep = llvm::GEPOp { base: ptr, raw_constant_indices: i32_indices(ctx, &[off as i64]), elem_type: ctx.attr(AttrData::Type(Ty::I8)), no_wrap_flags: g.no_wrap_flags.clone(), res: h_res, ..Default::default() };
             Build::new(ssa, cx.dialects()).value(&gep, At::Before(o))
         };
         ssa.value_mut(res).replace_all_uses(new);
@@ -538,10 +547,11 @@ fn rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &
 
 /// memset 按子槽切开（上游 `memsetRewire`）
 fn memset_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Ty)>, len: u64) {
-    let packed = matches!(agg(&slot.elem), Some(Agg::Struct { packed: true, .. }));
+    let ctx = cx.ctx();
+    let packed = matches!(agg(ctx, slot.elem), Some(Agg::Struct { packed: true, .. }));
     let mut covered = 0u64;
     for (i, ty) in &slot.subs {
-        let Some((size, align)) = size_align(&MlirDefaultLayout, ty) else { return };
+        let Some((size, align)) = size_align(ctx, &MlirDefaultLayout, *ty) else { return };
         if !packed {
             covered = covered.next_multiple_of(align.max(1));
         }
@@ -552,15 +562,15 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, 
             let n = (len - covered).min(size);
             if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
                 let lt_id = ssa.value(m.len).ty();
-                let lt = IntoStatic::into_static(ssa.value(m.len).ty().clone());
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt_id, ..Default::default() }, At::Before(o));
+                let lt = ssa.value(m.len).ty().clone();
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt.clone()))), res: lt_id, ..Default::default() }, At::Before(o));
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
-                let lt = match &m.len {
+                let lt = match ctx.attr_data(m.len) {
                     AttrData::Int { ty: Some(t), .. } => t.clone(),
                     _ => Ty::I64,
                 };
-                Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: Attribute::of_int(i128::from(n), lt), ..m.clone() }, At::Before(o));
+                Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m.clone() }, At::Before(o));
             }
         }
         covered += size;
@@ -569,31 +579,32 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, 
 
 /// memcpy / memmove 按子槽切开（只处理整个槽的复制；上游 `memcpyRewire`）
 fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Ty)>, dst: ValueId, src: ValueId) {
+    let ctx = cx.ctx();
     let is_dst = dst == slot.ptr;
     let other = if is_dst { src } else { dst };
     let ptr_ty = ssa.value(slot.ptr).ty();
     for (i, (sub, ty)) in subs {
         let Index::Field(k) = i else { continue };
-        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: AttrData::Type(slot.elem.clone()), res: ptr_ty, ..Default::default() };
+        let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(ctx, &[0, i64::from(*k)]), elem_type: ctx.attr(AttrData::Type(slot.elem.clone())), res: ptr_ty, ..Default::default() };
         let p = Build::new(ssa, cx.dialects()).value(&gep, At::Before(o));
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
-        let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);
+        let n = size_of(ctx, &MlirDefaultLayout, *ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
             let lt_id = ssa.value(m.len).ty();
-            let lt = IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: lt_id, ..Default::default() }, At::Before(o));
+            let lt = ssa.value(m.len).ty().clone();
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt))), res: lt_id, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
             let lt_id = ssa.value(m.len).ty();
-            let lt = IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: lt_id, ..Default::default() }, At::Before(o));
+            let lt = ssa.value(m.len).ty().clone();
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(i128::from(n), Some(lt))), res: lt_id, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
-            let lt = match &m.len {
+            let lt = match ctx.attr_data(m.len) {
                 AttrData::Int { ty: Some(t), .. } => t.clone(),
                 _ => Ty::I64,
             };
-            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: Attribute::of_int(i128::from(n), lt), ..m.clone() }, At::Before(o));
+            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: ctx.attr(AttrData::int(i128::from(n), Some(lt))), ..m.clone() }, At::Before(o));
         }
     }
 }
@@ -608,7 +619,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

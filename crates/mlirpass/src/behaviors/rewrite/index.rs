@@ -37,18 +37,19 @@ fn combine(c2: ApInt, c1: ApInt, checked: bool, f: fn(ApInt, ApInt) -> ApInt) ->
 
 /// 在 `before` 之前建 `index.constant v`
 fn constant(rw: &mut Rewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
+    let ctx = rw.ctx();
     let k = Const {
         ty: Ty::INDEX,
         values: alloc::vec![Scalar::Int(v)],
         elements: false,
     };
     let c = index::ConstantOp {
-        value: Attribute::from(k).into_static(),
+        value: k.into_attr(ctx),
         result: mlircontext::Ty::INDEX,
         ..Default::default()
     };
     let o = rw.create(&c, before);
-    rw.ssa().op(o).result(0)
+    rw.ssa().op(o).results()[0]
 }
 
 /// 匹配 `op(op(x, c1), c2)`（内层由 `inner` 取出 `(x, c1)`）：返回 `(x, c)`，`c` 是新建的合并常量
@@ -86,7 +87,7 @@ impl<'a> Rule<'a> for AddConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::AddOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::add) else { return false };
         let n = rw.create(&index::AddOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -102,7 +103,7 @@ impl<'a> Rule<'a> for MulConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::MulOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::mul) else { return false };
         let n = rw.create(&index::MulOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -118,7 +119,7 @@ impl<'a> Rule<'a> for MaxSConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::MaxSOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, smax) else { return false };
         let n = rw.create(&index::MaxSOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -134,7 +135,7 @@ impl<'a> Rule<'a> for MaxUConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::MaxUOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, umax) else { return false };
         let n = rw.create(&index::MaxUOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -150,7 +151,7 @@ impl<'a> Rule<'a> for MinSConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::MinSOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, smin) else { return false };
         let n = rw.create(&index::MinSOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -166,7 +167,7 @@ impl<'a> Rule<'a> for MinUConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::MinUOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, true, umin) else { return false };
         let n = rw.create(&index::MinUOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -182,7 +183,7 @@ impl<'a> Rule<'a> for AndConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::AndOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::and) else { return false };
         let n = rw.create(&index::AndOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -198,7 +199,7 @@ impl<'a> Rule<'a> for OrConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::OrOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::or) else { return false };
         let n = rw.create(&index::OrOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -214,7 +215,7 @@ impl<'a> Rule<'a> for XOrConstants {
         let inner = rw.ssa().value(r.lhs).defining::<index::XOrOp>().map(|i| (i.lhs, i.rhs));
         let Some((x, c)) = match_constants(rw, r.rhs, inner, op, false, ApInt::xor) else { return false };
         let n = rw.create(&index::XOrOp { lhs: x, rhs: c, result: Ty::INDEX, ..Default::default() }, op);
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }
@@ -244,7 +245,7 @@ impl<'a> Rule<'a> for CmpOfSub {
             },
             op,
         );
-        let v = rw.ssa().op(n).result(0);
+        let v = rw.ssa().op(n).results()[0];
         rw.replace(op, &[v]);
         true
     }

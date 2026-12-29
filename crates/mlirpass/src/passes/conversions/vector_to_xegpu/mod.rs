@@ -14,13 +14,14 @@ mod contract;
 mod slm;
 mod transfer;
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, memref, xegpu};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
 use crate::passes::memref_view::StridedMetadata;
@@ -72,7 +73,7 @@ impl Pass for VectorToXeGPU {
     }
 }
 
-const DYNAMIC: i64 = Dim::DYNAMIC;
+const DYNAMIC: i64 = Shaped::DYNAMIC;
 
 
 /// 静态值或 SSA 值（MLIR `OpFoldResult`）
@@ -83,40 +84,42 @@ enum Ofr {
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
+    let ctx = rw.ctx();
+    rw.create_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, before)
 }
 
 /// 常量定义的 index 值取成常数（MLIR `getAsOpFoldResult`）
 fn as_ofr(rw: &Rewriter<'_, '_>, v: ValueId) -> Ofr {
-    let k = rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.value.as_i64()).and_then(|i| i64::try_from(i).ok());
+    let ctx = rw.ctx();
+    let k = rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| ctx.attr_data(c.value).as_i64()).and_then(|i| i64::try_from(i).ok());
     k.map_or(Ofr::V(v), Ofr::C)
 }
 
 /// (动态值, 静态数组)：动态处为 `DYNAMIC`
-fn split_mixed(xs: &[Ofr]) -> (Vec<ValueId>, Attr) {
+fn split_mixed(ctx: &Context, xs: &[Ofr]) -> (Vec<ValueId>, Attr) {
     let dynamic = xs.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
     let statics: Vec<i64> = xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
-    (dynamic, Attribute::dense_i64(&statics))
+    (dynamic, ctx.dense_i64(&statics))
 }
 
-fn int_or_float(t: Ty) -> bool {
-    matches!(t, TypeData::Integer { .. } | TypeData::Float(_))
+fn int_or_float(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { .. } | TypeData::Float(_))
 }
 
 /// `!xegpu.tensor_desc<..>`（数组长 1、全局内存；`boundary_check` 默认 true，为 false 时写出）
-fn tensor_desc(shape: &[i64], elem: Ty, boundary_check: bool) -> Ty {
-    xegpu::TensorDesc { shape: shape.to_vec(), elem: elem.to_static(), slm: false, array_length: 1, boundary_check, layout: None }.ty()
+fn tensor_desc(ctx: &Context, shape: &[i64], elem: Ty, boundary_check: bool) -> Ty {
+    xegpu::TensorDesc { shape: shape.to_vec(), elem: elem.to_static(), slm: false, array_length: 1, boundary_check, layout: None }.ty(ctx)
 }
 
 /// `!xegpu.mem_desc<..>`
-fn mem_desc(shape: &[i64], elem: Ty) -> Ty {
-    xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty()
+fn mem_desc(ctx: &Context, shape: &[i64], elem: Ty) -> Ty {
+    xegpu::MemDesc { shape: shape.to_vec(), elem: elem.to_static(), mem_layout: None }.ty(ctx)
 }
 
 /// 共享内存（MLIR `XeGPUDialect::isSharedMemory`）：地址空间 3、`#xegpu.memory_space<slm>`、`#xevm.addr_space<shared>`、
 /// `#gpu.address_space<workgroup>`
-fn shared_memory(ty: Ty) -> bool {
-    let Ok(m) = Shaped::memref(ty) else { return false };
+fn shared_memory(ctx: &Context, ty: Ty) -> bool {
+    let Some(m) = Shaped::memref(ty, ctx) else { return false };
     match m.memory_space() {
         None => false,
         Some(a @ AttrData::Int { .. }) => a.as_i64() == Some(3),
@@ -138,8 +141,9 @@ fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(Va
 
 /// 把 n 维 memref 降到 `target` 维：前面几维按给的偏移取大小 1 的子视图（MLIR `convertMemrefAndOffsetsToTargetRank`）
 fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, target: usize, before: OpId) -> Option<(ValueId, Vec<Ofr>)> {
+    let ctx = rw.ctx();
     let ty = rw.ty_of(src);
-    let shape = ty.dims()?;
+    let shape = Shaped::dims_of(ty, ctx)?;
     let rank = shape.len();
     if rank <= target {
         return Some((src, offsets));
@@ -159,27 +163,28 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
         result_shape.push(shape[i]);
     }
     let stat = |xs: &[Ofr]| xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect::<Vec<i64>>();
-    let result = ViewTypes::subview(&ty, &stat(&sub_offsets), &stat(&sub_sizes), &alloc::vec![1; rank], &result_shape)?;
-    let (offs, static_offsets) = split_mixed(&sub_offsets);
-    let (sizes, static_sizes) = split_mixed(&sub_sizes);
-    let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&alloc::vec![1; rank]), result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() };
+    let result = ViewTypes::subview(ctx, ty, &stat(&sub_offsets), &stat(&sub_sizes), &alloc::vec![1; rank], &result_shape)?;
+    let (offs, static_offsets) = split_mixed(ctx, &sub_offsets);
+    let (sizes, static_sizes) = split_mixed(ctx, &sub_sizes);
+    let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: ctx.dense_i64(&alloc::vec![1; rank]), result: result, ..Default::default() };
     let v = rw.create_value(&sv, before);
     Some((v, offsets[combined..].to_vec()))
 }
 
 /// `xegpu.create_nd_tdesc`：静态 memref 直接传；否则传 i64 基址（加上偏移字节数）与大小、步长（MLIR `createNdDescriptor`）
 fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> Option<ValueId> {
+    let ctx = rw.ctx();
     let ty = rw.ty_of(src);
-    let m = Shaped::memref(ty).ok()?;
-    let (strides, offset) = m.strides_and_offset()?;
-    let shape = ty.dims()?;
+    let m = Shaped::memref(ty, ctx)?;
+    let (strides, offset) = m.strides_and_offset(ctx)?;
+    let shape = Shaped::dims_of(ty, ctx)?;
     let dynamic = shape.contains(&DYNAMIC) || offset == DYNAMIC || strides.contains(&DYNAMIC);
     if !dynamic {
-        return Some(rw.create_value(&xegpu::CreateNdDescOp { source: src, tensor_desc: rw.ssa().cfg().interners().legacy_ty(&desc), ..Default::default() }, before));
+        return Some(rw.create_value(&xegpu::CreateNdDescOp { source: src, tensor_desc: desc, ..Default::default() }, before));
     }
     let (base, off, sizes_v, strides_v) = metadata(rw, src, before)?;
     let addr = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
-    let bytes = i64::from(ty.element_type().bit_width()? / 8);
+    let bytes = i64::from(ctx.bit_width(ctx.elem(ty))? / 8);
     let k = index(rw, bytes, before);
     let off_bytes = rw.create_value(&arith::MulI { lhs: off, rhs: k, result: Ty::INDEX, ..Default::default() }, before);
     let adj = rw.create_value(&arith::AddI { lhs: addr, rhs: off_bytes, result: Ty::INDEX, ..Default::default() }, before);
@@ -187,20 +192,21 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Ty, src: ValueId, before: OpId) -> O
     let ptr = rw.create_value(&arith::IndexCast { input: adj, out: out_ty, ..Default::default() }, before);
     // `getConstifiedMixedSizes` / `Strides`：类型里静态的取常数
     let mixed = |vals: &[ValueId], stat: &[i64]| -> Vec<Ofr> { vals.iter().zip(stat).map(|(&v, &s)| if s == DYNAMIC { Ofr::V(v) } else { Ofr::C(s) }).collect() };
-    let (shape_d, const_shape) = split_mixed(&mixed(&sizes_v, &shape));
-    let (strides_d, const_strides) = split_mixed(&mixed(&strides_v, &strides));
-    let op = xegpu::CreateNdDescOp { source: ptr, shape: shape_d, strides: strides_d, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: rw.ssa().cfg().interners().legacy_ty(&desc), ..Default::default() };
+    let (shape_d, const_shape) = split_mixed(ctx, &mixed(&sizes_v, &shape));
+    let (strides_d, const_strides) = split_mixed(ctx, &mixed(&strides_v, &strides));
+    let op = xegpu::CreateNdDescOp { source: ptr, shape: shape_d, strides: strides_d, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: desc, ..Default::default() };
     Some(rw.create_value(&op, before))
 }
 
 /// memref 的各步长与偏移的值（MLIR `computeMemrefMeta`）：静态形状且步长、偏移都静态时建常量，否则取 `extract_strided_metadata`
 fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option<(Vec<ValueId>, ValueId)> {
+    let ctx = rw.ctx();
     let ty = rw.ty_of(base);
-    let shape = ty.dims()?;
+    let shape = Shaped::dims_of(ty, ctx)?;
     let mut strides = Vec::new();
     let mut offset = None;
     if !shape.contains(&DYNAMIC) {
-        let (ss, off) = Shaped::memref(ty).ok()?.strides_and_offset()?;
+        let (ss, off) = Shaped::memref(ty, ctx)?.strides_and_offset(ctx)?;
         if !ss.contains(&DYNAMIC) {
             for s in ss {
                 strides.push(index(rw, s, before));
@@ -227,7 +233,7 @@ fn index_ptr(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> ValueId 
 }
 
 /// 1D / 2D 向量、元素与 memref 元素都是整数或浮点（MLIR `storeLoadPreconditions`）
-fn store_load_ok(vec: Ty, mem: Ty) -> bool {
-    let rank = vec.dims().map_or(0, |d| d.len());
-    (rank == 1 || rank == 2) && int_or_float(vec.element_type()) && int_or_float(mem.element_type())
+fn store_load_ok(ctx: &Context, vec: Ty, mem: Ty) -> bool {
+    let rank = Shaped::dims_of(vec, ctx).map_or(0, |d| d.len());
+    (rank == 1 || rank == 2) && int_or_float(ctx, ctx.elem(vec)) && int_or_float(ctx, ctx.elem(mem))
 }

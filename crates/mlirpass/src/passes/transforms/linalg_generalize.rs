@@ -13,8 +13,8 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, Op, OpId, RegionId, Sym, Ty, ValueId};
-use mlirformat::AffineMap;
+use mlircontext::{Attr, AttrData, TypeData, Op, OpId, RegionId, Sym, Ty, ValueId, Context, AttrTrait};
+use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -135,47 +135,49 @@ impl Pass for LinalgGeneralize {
 }
 
 /// `#linalg.iterator_type<kind>`
-pub(super) fn iterator(kind: &str) -> Attr {
-    AttrData::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from(alloc::format!("<{kind}>"))), params: Vec::new() }), ty: None }
+pub(super) fn iterator(ctx: &Context, kind: &str) -> Attr {
+    crate::consts::raw_attr(ctx, "linalg.iterator_type", &alloc::format!("<{kind}>"))
 }
 
 /// 把命名 op `op`（部件 `p`）换成 `linalg.generic`
 /// 各操作数的 indexing map：定义里没有 maps 的逐元素 op 按秩取恒等（标量、0 维取空）
 pub(super) fn maps_of(ssa: &StaticSingleAssignment<'_>, p: &Parts) -> Vec<AffineMap> {
+    let ctx = ssa.ctx();
     p.maps.clone().unwrap_or_else(|| {
-        let n = p.outputs.first().map_or(0, |&o| ssa.value(o).ty().shape().map_or(0, |d| d.len() as u32));
-        p.inputs.iter().chain(&p.outputs).map(|&v| if ssa.value(v).ty().shape().map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
+        let n = p.outputs.first().map_or(0, |&o| Shaped::of(ssa.value(o).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32));
+        p.inputs.iter().chain(&p.outputs).map(|&v| if Shaped::of(ssa.value(v).ty(), ctx).and_then(|s| s.shape).map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     })
 }
 
 pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, p: Parts) {
+    let ctx = cx.ctx();
     let maps = maps_of(ssa, &p);
     let dims = maps.first().map_or(0, |m| m.dims);
     let outs = &maps[p.inputs.len().min(maps.len())..];
-    let iterators = (0..dims).map(|d| iterator(if outs.iter().any(|m| m.uses_dim(d)) { "parallel" } else { "reduction" })).collect();
+    let iterators = (0..dims).map(|d| iterator(ctx, if outs.iter().any(|m| m.uses_dim(d)) { "parallel" } else { "reduction" })).collect();
     let g = linalg::Generic {
         inputs: p.inputs,
         outputs: p.outputs,
-        indexing_maps: AttrData::Array(maps.iter().map(Attribute::from).collect()),
-        iterator_types: AttrData::Array(iterators),
+        indexing_maps: ctx.attr(AttrData::Array(maps.iter().map(|m| m.attr(ctx)).collect())),
+        iterator_types: ctx.attr(AttrData::Array(iterators)),
         result_tensors: p.result_tensors,
         ..Default::default()
     };
     let name = alloc::format!("{}.{}", <linalg::Generic as Op>::DIALECT, <linalg::Generic as Op>::NAME);
-    let mut st = g.state(ssa.cfg().interners());
+    let mut st = g.state(ssa.ctx());
     // 同 MLIR：属性字典按名字有序
     st.attrs = ssa.op(op).attrs().to_vec();
-    st.sort_attrs(ssa.cfg().interners());
-    st.loc = ssa.op(op).loc().cloned();
+    st.sort_attrs(ssa.ctx());
+    st.loc = ssa.op(op).data().loc();
     let new = cx.dialects().create_state(ssa, name, st, At::Before(op));
-    let body = ssa.op(new).region(0);
+    let body = ssa.op(new).regions()[0];
     ssa.region_mut(p.region).splice(body, 0);
     // 函数体少了输出的入口参数（`linalg.map`）：按输出的元素类型补在后面
     if let Some(&entry) = ssa.region(body).blocks().first() {
         let operands: Vec<ValueId> = ssa.op(new).operands().to_vec();
         for &v in &operands[ssa.block(entry).args().len().min(operands.len())..] {
-            let ty = ssa.value(v).ty().element_type().clone();
-            let h_ty = ssa.cfg().interners().legacy_ty(&ty);
+            let ty = ctx.elem(ssa.value(v).ty()).clone();
+            let h_ty = ty;
             ssa.block_mut(entry).add_arg(h_ty, None);
         }
     }

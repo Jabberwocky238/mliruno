@@ -1,11 +1,138 @@
 //! pass 层建常量（12.17.4-2）：新建常量挂在改 IR 的句柄上；常量查询是 mlirformat 的 [`ConstQuery`]。所有 pass 只经这两个操作 trait，不各写一份。
 
-use mlircontext::{Attr, AttrData, Op, Ty, TypeData, ValueId};
+use alloc::vec::Vec;
+
+use mlircontext::{Attr, AttrData, Context, Dim, Op, ShapedKind, Sym, Ty, TypeData, ValueId};
+use mlirformat::Shaped;
 use mlirformat::dialects::{arith, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
 /// 常量查询在数据层（mlirformat），这里只取个短路径
 pub(crate) use mlirformat::ConstQuery;
+
+/// 在 [`Context`] 上建常用的类型与属性
+pub(crate) trait CtxBuild {
+    /// 有秩张量；动态维为 [`Shaped::DYNAMIC`]
+    fn tensor(&self, dims: &[i64], elem: Ty) -> Ty;
+
+    /// 向量；`scalable` 为真的维是可伸缩的，没写的不是
+    fn scalable_vector(&self, dims: &[i64], scalable: &[bool], elem: Ty) -> Ty;
+
+    /// 整数属性；类型是 `i1` 时为 `true` / `false`
+    fn integer(&self, v: i128, ty: Ty) -> Attr;
+
+    /// `array<i<width>: ..>`；放不进 `i64` 的取上限
+    fn dense_array<T: Copy>(&self, width: u32, v: &[T]) -> Attr
+    where
+        i64: TryFrom<T>;
+
+    /// `array<i64: ..>`
+    fn dense_i64(&self, v: &[i64]) -> Attr;
+
+    /// 不带类型的整数的数组 `[1, 2]`
+    fn int_array(&self, v: &[i64]) -> Attr;
+
+    /// 字符串属性
+    fn str_attr(&self, s: &str) -> Attr;
+
+    /// 各项一个字典的数组（函数参数、结果的属性）；都是空的时没有
+    fn dicts(&self, ds: Vec<Vec<(Sym, Attr)>>) -> Option<Attr>;
+
+    /// `#ub.poison`
+    fn is_poison(&self, a: Attr) -> bool;
+
+    /// 1 到 64 位整数类型的位宽
+    fn scalar_int_width(&self, t: Ty) -> Option<u32>;
+
+    /// 各维都是静态（也不可伸缩）时的形状
+    fn static_shape(&self, t: Ty) -> Option<Vec<i64>>;
+}
+
+impl CtxBuild for Context {
+    fn tensor(&self, dims: &[i64], elem: Ty) -> Ty {
+        self.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: Some(dims.iter().map(|&d| Shaped::dim(d)).collect()), elem, extras: Default::default() })
+    }
+
+    fn scalable_vector(&self, dims: &[i64], scalable: &[bool], elem: Ty) -> Ty {
+        let dim = |(i, &n): (usize, &i64)| if scalable.get(i) == Some(&true) { Dim::Scalable(n) } else { Dim::Static(n) };
+        self.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape: Some(dims.iter().enumerate().map(dim).collect()), elem, extras: Default::default() })
+    }
+
+    fn integer(&self, v: i128, ty: Ty) -> Attr {
+        self.attr(if self.ty_data(ty).is_int(1) { AttrData::Bool(v != 0) } else { AttrData::int(v, Some(ty)) })
+    }
+
+    fn dense_array<T: Copy>(&self, width: u32, v: &[T]) -> Attr
+    where
+        i64: TryFrom<T>,
+    {
+        self.attr(AttrData::DenseArray { elem: self.int(width), values: v.iter().map(|&x| i64::try_from(x).unwrap_or(i64::MAX)).collect() })
+    }
+
+    fn dense_i64(&self, v: &[i64]) -> Attr {
+        self.dense_array(64, v)
+    }
+
+    fn int_array(&self, v: &[i64]) -> Attr {
+        self.attr(AttrData::Array(v.iter().map(|&value| self.attr(AttrData::Int { value, ty: None })).collect()))
+    }
+
+    fn str_attr(&self, s: &str) -> Attr {
+        self.attr(AttrData::Str { text: self.sym(s), ty: None })
+    }
+
+    fn dicts(&self, ds: Vec<Vec<(Sym, Attr)>>) -> Option<Attr> {
+        ds.iter().any(|d| !d.is_empty()).then(|| self.attr(AttrData::Array(ds.into_iter().map(|d| self.attr(AttrData::Dict(d.into()))).collect())))
+    }
+
+    fn is_poison(&self, a: Attr) -> bool {
+        matches!(self.attr_data(a), AttrData::Extended { name, .. } if self.sym_str(*name) == "ub.poison")
+    }
+
+    fn scalar_int_width(&self, t: Ty) -> Option<u32> {
+        match self.ty_data(t) {
+            TypeData::Integer { width: width @ 1..=64, .. } => Some(*width),
+            _ => None,
+        }
+    }
+
+    fn static_shape(&self, t: Ty) -> Option<Vec<i64>> {
+        Shaped::of(t, self)?.shape?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect()
+    }
+}
+
+/// 函数的参数与结果类型
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Signature {
+    pub(crate) inputs: Vec<Ty>,
+    pub(crate) results: Vec<Ty>,
+}
+
+impl Signature {
+    /// `t` 是函数类型时
+    pub(crate) fn of(ctx: &Context, t: Ty) -> Option<Self> {
+        match ctx.ty_data(t) {
+            TypeData::Function { inputs, results } => Some(Self { inputs: inputs.to_vec(), results: results.to_vec() }),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ty(&self, ctx: &Context) -> Ty {
+        ctx.ty(TypeData::Function { inputs: self.inputs.clone().into(), results: self.results.clone().into() })
+    }
+}
+
+/// 迁移用：按「名字、尖括号正文」建的方言属性，都要换成方言的属性结构体
+#[deprecated(note = "换成方言的属性结构体")]
+pub(crate) fn raw_attr(ctx: &Context, name: &str, body: &str) -> Attr {
+    mlirformat::Cursor::parse_attr(ctx, &alloc::format!("#{name}{body}")).unwrap_or(Attr::UNIT)
+}
+
+/// 迁移用，同 [`raw_attr`]
+#[deprecated(note = "换成方言的类型结构体")]
+pub(crate) fn raw_type(ctx: &Context, name: &str, body: &str) -> Ty {
+    mlirformat::Cursor::parse_type(ctx, &alloc::format!("!{name}{body}")).unwrap_or(Ty::NONE)
+}
 
 /// 改 IR 的句柄（[`crate::Rewriter`]、转换用的 `Build`）上新建常量
 pub(crate) trait IrBuild<'a> {
@@ -16,28 +143,28 @@ pub(crate) trait IrBuild<'a> {
     fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId;
 
     /// `arith.constant k : index`
-    fn index_const(&mut self, k: i64, at: At) -> ValueId {
-        self.new_value(&arith::Constant { value: Attribute::index(k), result: Ty::INDEX, ..Default::default() }, at)
+    fn index_const(&mut self, ctx: &Context, k: i64, at: At) -> ValueId {
+        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at)
     }
 
     /// `arith.constant k : i<w>`（`i1` 写成 `true` / `false`）
-    fn int_const(&mut self, w: u32, k: i64, at: At) -> ValueId {
-        let ty = Type::int(w);
-        self.new_value(&arith::Constant { value: Attribute::integer(i128::from(k), ty.clone()), result: self.ir().cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
+    fn int_const(&mut self, ctx: &Context, w: u32, k: i64, at: At) -> ValueId {
+        let ty = ctx.int(w);
+        self.new_value(&arith::Constant { value: ctx.integer(i128::from(k), ty.clone()), result: ty, ..Default::default() }, at)
     }
 
     /// `llvm.mlir.constant`：`w` 位整数常量，值取位模式 `v` 的低 `w` 位，按有符号写；`i1` 写成 `true` / `false`
     /// （各 pass 建 llvm 整数常量只经这一处）
-    fn llvm_const_bits(&mut self, w: u32, v: u64, at: At) -> ValueId {
-        let ty = Type::int(w);
+    fn llvm_const_bits(&mut self, ctx: &Context, w: u32, v: u64, at: At) -> ValueId {
+        let ty = ctx.int(w);
         let low = if w >= 64 { v } else { v & ((1u64 << w) - 1) };
         let value = if w == 1 {
             AttrData::Bool(low & 1 == 1)
         } else {
             let signed = if w >= 64 { low as i64 } else { ((low << (64 - w)) as i64) >> (64 - w) };
-            Attribute::of_int(i128::from(signed), ty.clone())
+            ctx.attr(AttrData::int(i128::from(signed), Some(ty.clone())))
         };
-        self.new_value(&llvm::ConstantOp { value, res: self.ir().cfg().interners().legacy_ty(&ty), ..Default::default() }, at)
+        self.new_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, at)
     }
 }
 
@@ -48,6 +175,6 @@ impl<'a> IrBuild<'a> for crate::Rewriter<'_, 'a> {
 
     fn new_value<T: Op>(&mut self, t: &T, at: At) -> ValueId {
         let o = self.create_at(t, at);
-        self.ssa().op(o).result(0)
+        self.ssa().op(o).results()[0]
     }
 }

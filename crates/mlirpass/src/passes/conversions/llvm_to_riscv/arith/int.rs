@@ -35,23 +35,24 @@ enum Expand {
 
 /// 展开的二元运算：转换并替换 `op`；`i1` 与放不进寄存器的类型不做
 fn expand<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Expand, lhs: ValueId, rhs: ValueId) -> bool {
-    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
+    let ctx = rw.ctx();
+    let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
     let v = match k {
-        Expand::MinS => min_max_value(&mut e, true, false, w, a, b),
-        Expand::MaxS => min_max_value(&mut e, true, true, w, a, b),
-        Expand::MinU => min_max_value(&mut e, false, false, w, a, b),
-        Expand::MaxU => min_max_value(&mut e, false, true, w, a, b),
+        Expand::MinS => min_max_value(ctx, &mut e, true, false, w, a, b),
+        Expand::MaxS => min_max_value(ctx, &mut e, true, true, w, a, b),
+        Expand::MinU => min_max_value(ctx, &mut e, false, false, w, a, b),
+        Expand::MaxU => min_max_value(ctx, &mut e, false, true, w, a, b),
         Expand::CeilDivU => {
             let am1 = int_op(&mut e, Bin::Add, w, a, a, Some(-1));
             let q = int_op(&mut e, Bin::UDiv, w, am1, b, None);
             let q1 = int_op(&mut e, Bin::Add, w, q, q, Some(1));
-            let nz = e.snez(a);
-            let mask = e.neg(nz);
+            let nz = e.snez(ctx, a);
+            let mask = e.neg(ctx, nz);
             e.and(q1, mask)
         }
         Expand::CeilDivS | Expand::FloorDivS => {
@@ -59,9 +60,9 @@ fn expand<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Expand, lhs: ValueI
             let r = int_op(&mut e, Bin::SRem, w, a, b, None);
             // 两边异号：`(a ^ b) < 0`（值都符号扩展到 XLEN）
             let d = e.xor(a, b);
-            let z = e.zero();
+            let z = e.zero(ctx);
             let neg = e.slt(d, z);
-            let nz = e.snez(r);
+            let nz = e.snez(ctx, r);
             if k == Expand::CeilDivS {
                 let same = e.xori(neg, 1);
                 let adj = e.and(nz, same);
@@ -230,8 +231,9 @@ impl<'a, X: RvXlen> Rule<'a> for SizeOf<X> {
     type Root = index::SizeOfOp;
 
     fn rewrite(&self, _: &index::SizeOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut e = Emit::<X>::new(rw, op);
-        let v = e.li(i64::from(X::BITS / 8));
+        let v = e.li(ctx, i64::from(X::BITS / 8));
         Cast::replace(e.rw, op, &[v]);
         true
     }
@@ -248,12 +250,13 @@ impl<'a, X: RvXlen> Rule<'a> for AddUIExtended<X> {
     type Root = arith::AddUIExtended;
 
     fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = Class::of_xlen::<X>(rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
+        let ctx = rw.ctx();
+        let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         if w == 1 {
             return false;
         }
         let mut e = Emit::<X>::new(rw, op);
-        let (Some(a), Some(b)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
+        let (Some(a), Some(b)) = (e.get(ctx, r.lhs), e.get(ctx, r.rhs)) else { return false };
         let sum = int_op(&mut e, Bin::Add, w, a, b, None);
         let carry = e.sltu(sum, a);
         Cast::replace(e.rw, op, &[sum, carry]);
@@ -270,12 +273,13 @@ impl<'a, X: RvXlen> Rule<'a> for SubUIExtended<X> {
     type Root = arith::SubUIExtended;
 
     fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = Class::of_xlen::<X>(rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
+        let ctx = rw.ctx();
+        let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         if w == 1 {
             return false;
         }
         let mut e = Emit::<X>::new(rw, op);
-        let (Some(a), Some(b)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
+        let (Some(a), Some(b)) = (e.get(ctx, r.lhs), e.get(ctx, r.rhs)) else { return false };
         let diff = int_op(&mut e, Bin::Sub, w, a, b, None);
         let borrow = e.sltu(a, b);
         Cast::replace(e.rw, op, &[diff, borrow]);
@@ -286,13 +290,14 @@ impl<'a, X: RvXlen> Rule<'a> for SubUIExtended<X> {
 /// 全宽乘积的低半与高半（`signed` 为有符号）：与 XLEN 等宽用 `mul` + `mulh[u]`；不到一半宽的乘积放得下，乘完拆；
 /// 其余（RV64 上 33..63 位）不做
 fn mul_extended<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, lhs: ValueId, rhs: ValueId) -> bool {
+    let ctx = rw.ctx();
     let xlen = X::BITS;
-    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(ctx, rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 || (w != xlen && 2 * w > xlen) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let (Some(a), Some(b)) = (e.get(ctx, lhs), e.get(ctx, rhs)) else { return false };
     let (low, high) = if w == xlen {
         let low = e.mul(a, b);
         let high = if signed { e.v(&riscv::Mulh { rs1: a, rs2: b, ..Default::default() }) } else { e.v(&riscv::Mulhu { rs1: a, rs2: b, ..Default::default() }) };

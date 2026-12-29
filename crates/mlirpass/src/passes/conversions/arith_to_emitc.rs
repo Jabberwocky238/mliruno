@@ -4,15 +4,16 @@
 //! 位运算、无符号除余与无符号移位在无符号类型上做，前后用 `emitc.cast` 转；移位另外判断移位量不超过位宽（超过给 0，
 //! 包在一个 `emitc.expression` 里）。浮点比较按有序 / 无序补上 NaN 判断。转不了的 op 报错（arith 是非法方言）。
 
+use mlirformat::dialects::arith::IntegerOverflowFlags;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Signedness, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{arith, emitc};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::OverflowFlags;
+use mlirformat::Shaped;
 
 use super::emitc_lower::{EmitcTypes, adapt, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
 use super::{Cast, Lowering};
@@ -90,31 +91,33 @@ pub(super) fn add_rules(t: &mut RuleTable) {
 }
 
 /// arith 的类型转换带 `index` → `!emitc.size_t`
-fn convert(t: Ty) -> Option<Ty> {
-    EmitcTypes::SIZE_T.convert(t)
+fn convert(ctx: &Context, t: Ty) -> Option<Ty> {
+    EmitcTypes::SIZE_T.convert(ctx, t)
 }
 
 /// 操作数换成转换后的类型（上游 adaptor 的操作数）
 fn operand(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
-    let t = convert(rw.ssa().value(v).ty())?;
-    Some(Cast::to(rw, v, &t, before))
+    let ctx = rw.ctx();
+    let t = convert(ctx, rw.ssa().value(v).ty())?;
+    Some(Cast::to(rw, v, t, before))
 }
 
 /// 第一个结果转换后的类型
 fn result_ty(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Ty> {
-    convert(rw.ssa().value(rw.ssa().op(op).result(0)).ty())
+    let ctx = rw.ctx();
+    convert(ctx, rw.ssa().value(rw.ssa().op(op).results()[0]).ty())
 }
 
 fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
-    rw.ssa().op(o).result(0)
+    rw.ssa().op(o).results()[0]
 }
 
-fn is_i1(t: Ty) -> bool {
-    matches!(t, TypeData::Integer { width: 1, .. })
+fn is_i1(ctx: &Context, t: Ty) -> bool {
+    matches!(ctx.ty_data(t), TypeData::Integer { width: 1, .. })
 }
 
 fn constant(rw: &mut Rewriter<'_, '_>, attr: Attr, result: Ty, before: OpId) -> ValueId {
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&result);
+    let result_ty = result;
     let c = rw.create(&emitc::ConstantOp { value: attr, result: result_ty, ..Default::default() }, before);
     value(rw, c)
 }
@@ -142,46 +145,49 @@ fn in_type(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, arit
 }
 
 /// 上游 `IntegerOpConversion`：没有 `nsw` 的有符号 / 无符号性不定的整数在无符号类型上算
-fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flags: OverflowFlags, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flags: IntegerOverflowFlags, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+    let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !(matches!(&ty, TypeData::Integer { .. }) || is_pointer_wide(&ty)) || is_i1(&ty) {
+    if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ty)) || is_i1(ctx, ty) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
-    let arith_ty = match &ty {
-        TypeData::Integer { signedness: Signedness::Signless | Signedness::Signed, width } if !flags.contains(OverflowFlags::NSW) => TypeData::Integer { signedness: Signedness::Unsigned, width: *width },
+    let arith_ty = match ctx.ty_data(ty) {
+        TypeData::Integer { signedness: Signedness::Signless | Signedness::Signed, width } if !flags.contains(IntegerOverflowFlags::nsw) => TypeData::Integer { signedness: Signedness::Unsigned, width: *width },
         t => t.clone(),
     };
     let t2 = arith_ty.clone();
-    in_type(rw, op, l, r, &arith_ty, &ty, |rw, l, r| make(rw, l, r, t2))
+    in_type(rw, op, l, r, &arith_ty, ty, |rw, l, r| make(rw, l, r, ctx.ty(t2)))
 }
 
 /// 上游 `BitwiseOpConversion`：i1 直接做，其余在无符号类型上做
 fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+    let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !matches!(&ty, TypeData::Integer { .. }) {
+    if !matches!(ctx.ty_data(ty), TypeData::Integer { .. }) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
-    if is_i1(&ty) {
+    if is_i1(ctx, ty) {
         let n = make(rw, l, r, ty);
         let v = value(rw, n);
         Cast::replace(rw, op, &[v]);
         return true;
     }
-    let arith_ty = with_signedness(&ty, true);
+    let arith_ty = with_signedness(ctx, ty, true);
     let t2 = arith_ty.clone();
     in_type(rw, op, l, r, &arith_ty, &ty, |rw, l, r| make(rw, l, r, t2))
 }
 
 /// 上游 `BinaryUIOpConversion`：在无符号类型上做（无符号除、余）
 fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty) -> OpId) -> bool {
+    let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !matches!(&ty, TypeData::Integer { .. }) {
+    if !matches!(ctx.ty_data(ty), TypeData::Integer { .. }) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
-    let arith_ty = with_signedness(&ty, true);
+    let arith_ty = with_signedness(ctx, ty, true);
     let t2 = arith_ty.clone();
     in_type(rw, op, l, r, &arith_ty, &ty, |rw, l, r| make(rw, l, r, t2))
 }
@@ -189,44 +195,45 @@ fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, ma
 /// 上游 `ShiftOpConversion`：`(rhs < 位宽) ? lhs op rhs : 0`，包在一个 `emitc.expression` 里；位宽对 `size_t` 一类是
 /// `8 * sizeof(8)`
 fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsigned: bool, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Ty, At) -> OpId) -> bool {
+    let ctx = rw.ctx();
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !(matches!(&ty, TypeData::Integer { .. }) || is_pointer_wide(&ty)) || is_i1(&ty) {
+    if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ty)) || is_i1(ctx, ty) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
-    let arith_ty = with_signedness(&ty, unsigned);
-    let l = adapt(rw, l, &arith_ty, op);
-    let rhs_ty = with_signedness(rw.ty_of(r), true);
-    let r = adapt(rw, r, &rhs_ty, op);
-    let width = if is_pointer_wide(&ty) {
-        let eight = constant(rw, Attribute::of_int(8, Ty::INDEX), rhs_ty.clone(), op);
-        let result_ty: Vec<Ty> = (&vec![rhs_ty.clone()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+    let arith_ty = with_signedness(ctx, ty, unsigned);
+    let l = adapt(rw, l, arith_ty, op);
+    let rhs_ty = with_signedness(ctx, rw.ty_of(r), true);
+    let r = adapt(rw, r, rhs_ty, op);
+    let width = if is_pointer_wide(ty) {
+        let eight = constant(rw, ctx.attr(AttrData::int(8, Some(Ty::INDEX))), rhs_ty.clone(), op);
+        let result_ty: Vec<Ty> = (&vec![rhs_ty.clone()]).iter().map(|t| t).copied().collect();
         let call = rw.create(&emitc::CallOpaqueOp { callee: String::from("sizeof"), arg_operands: vec![eight], result: result_ty, ..Default::default() }, op);
         let size = value(rw, call);
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&rhs_ty);
+        let result_ty = rhs_ty;
         let m = rw.create(&emitc::MulOp { lhs: eight, rhs: size, result: result_ty, ..Default::default() }, op);
         value(rw, m)
     } else {
-        let TypeData::Integer { width, .. } = ty else { return false };
-        constant(rw, Attribute::of_int(width.into(), rhs_ty.clone()), rhs_ty.clone(), op)
+        let TypeData::Integer { width, .. } = ctx.ty_data(ty) else { return false };
+        constant(rw, ctx.attr(AttrData::int(width.into(), Some(rhs_ty.clone()))), rhs_ty.clone(), op)
     };
     let cmp = rw.create(&emitc::CmpOp { predicate: emitc::CmpPredicate::lt, lhs: r, rhs: width, result: Ty::I1, ..Default::default() }, op);
     let excess = value(rw, cmp);
-    let zero = if matches!(&arith_ty, TypeData::Integer { .. }) { Attribute::of_int(0, arith_ty.clone()) } else { Attribute::of_int(0, Ty::INDEX) };
+    let zero = if matches!(ctx.ty_data(arith_ty), TypeData::Integer { .. }) { ctx.attr(AttrData::int(0, Some(arith_ty.clone()))) } else { ctx.attr(AttrData::int(0, Some(Ty::INDEX))) };
     let poison = constant(rw, zero, arith_ty.clone(), op);
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&arith_ty);
+    let result_ty = arith_ty;
     let e = rw.create(&emitc::ExpressionOp { defs: vec![l, r, excess, poison], result: result_ty, ..Default::default() }, op);
     let region = rw.ssa().op(e).regions()[0];
     let b = rw.add_block(region);
-    let args: Vec<ValueId> = [arith_ty.clone(), rhs_ty, Ty::I1, arith_ty.clone()].into_iter().map(|t| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&t); rw.add_arg(b, h_ty) }).collect();
+    let args: Vec<ValueId> = [arith_ty.clone(), rhs_ty, Ty::I1, arith_ty.clone()].into_iter().map(|t| { let h_ty = t; rw.add_arg(b, h_ty) }).collect();
     let n = make(rw, args[0], args[1], arith_ty.clone(), At::End(b));
     let res = value(rw, n);
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&arith_ty);
+    let result_ty = arith_ty;
     let c = rw.create_at(&emitc::ConditionalOp { condition: args[2], true_value: res, false_value: args[3], result: result_ty, ..Default::default() }, At::End(b));
     let c = value(rw, c);
     rw.create_at(&emitc::YieldOp { result: Some(c), ..Default::default() }, At::End(b));
     let ev = value(rw, e);
-    let out = adapt(rw, ev, &ty, op);
+    let out = adapt(rw, ev, ty, op);
     Cast::replace(rw, op, &[out]);
     true
 }
@@ -234,76 +241,79 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
 
 /// 上游 `CastConversion`：整数之间（含 `size_t` 一类）的转换；`unsigned` 为零扩展一类
 fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
+    let ctx = rw.ctx();
     let Some(ret) = result_ty(rw, op) else { return false };
-    if !(matches!(&ret, TypeData::Integer { .. }) || is_pointer_wide(&ret)) {
+    if !(matches!(ctx.ty_data(ret), TypeData::Integer { .. }) || is_pointer_wide(ret)) {
         return false;
     }
     let Some(input) = operand(rw, input, op) else { return false };
     let in_ty = rw.ty_of(input);
-    if !(matches!(&in_ty, TypeData::Integer { .. }) || is_pointer_wide(&in_ty)) || (is_i1(&in_ty) && !unsigned) {
+    if !(matches!(ctx.ty_data(in_ty), TypeData::Integer { .. }) || is_pointer_wide(in_ty)) || (is_i1(ctx, in_ty) && !unsigned) {
         return false;
     }
-    if is_i1(&ret) {
-        let attr_ty = if is_pointer_wide(&in_ty) { Ty::INDEX } else { in_ty.clone() };
-        let one = constant(rw, Attribute::of_int(1, attr_ty), in_ty.clone(), op);
-        let result_ty = rw.ssa().cfg().interners().legacy_ty(&in_ty);
+    if is_i1(ctx, ret) {
+        let attr_ty = if is_pointer_wide(in_ty) { Ty::INDEX } else { in_ty.clone() };
+        let one = constant(rw, ctx.attr(AttrData::int(1, Some(attr_ty))), in_ty.clone(), op);
+        let result_ty = in_ty;
         let and = rw.create(&emitc::BitwiseAndOp { lhs: input, rhs: one, result: result_ty, ..Default::default() }, op);
         let and = value(rw, and);
-        return Cast::replace_with(rw, op, &emitc::CastOp { source: and, dest: rw.ssa().cfg().interners().legacy_ty(&ret), ..Default::default() });
+        return Cast::replace_with(rw, op, &emitc::CastOp { source: and, dest: ret, ..Default::default() });
     }
     let trunc = matches!((&in_ty, &ret), (TypeData::Integer { width: a, .. }, TypeData::Integer { width: b, .. }) if a > b);
     let unsigned = unsigned || trunc;
-    let dest = with_signedness(&ret, unsigned);
-    let src = with_signedness(&in_ty, unsigned);
-    let actual = adapt(rw, input, &src, op);
-    let dest_ty = rw.ssa().cfg().interners().legacy_ty(&dest);
+    let dest = with_signedness(ctx, ret, unsigned);
+    let src = with_signedness(ctx, in_ty, unsigned);
+    let actual = adapt(rw, input, src, op);
+    let dest_ty = dest;
     let c = rw.create(&emitc::CastOp { source: actual, dest: dest_ty, ..Default::default() }, op);
     let c = value(rw, c);
-    let out = adapt(rw, c, &ret, op);
+    let out = adapt(rw, c, ret, op);
     Cast::replace(rw, op, &[out]);
     true
 }
 
 /// 上游 `ItoFCastOpConversion`：`unsigned` 时先转成同宽的无符号整数
 fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
+    let ctx = rw.ctx();
     let Some(input) = operand(rw, input, op) else { return false };
     let in_ty = rw.ty_of(input);
-    if !is_supported_int(&in_ty) {
+    if !is_supported_int(ctx, in_ty) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
-    if !is_supported_float(&dst) {
+    if !is_supported_float(ctx, dst) {
         return false;
     }
     let mut v = input;
-    if unsigned && let TypeData::Integer { width, .. } = in_ty {
+    if unsigned && let TypeData::Integer { width, .. } = ctx.ty_data(in_ty) {
         let actual = TypeData::Integer { signedness: Signedness::Unsigned, width: *width };
-        if actual != *in_ty {
-            let dest_ty = rw.ssa().cfg().interners().legacy_ty(&actual);
-            let c = rw.create(&emitc::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
+        if actual != in_ty {
+            let dest_ty = actual;
+            let c = rw.create(&emitc::CastOp { source: v, dest: ctx.ty(dest_ty), ..Default::default() }, op);
             v = value(rw, c);
         }
     }
-    Cast::replace_with(rw, op, &emitc::CastOp { source: v, dest: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() })
+    Cast::replace_with(rw, op, &emitc::CastOp { source: v, dest: dst, ..Default::default() })
 }
 
 /// 上游 `FtoICastOpConversion`：`unsigned` 时先转成同宽的无符号整数再转回
 fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
+    let ctx = rw.ctx();
     let Some(input) = operand(rw, input, op) else { return false };
-    if !is_supported_float(rw.ty_of(input)) {
+    if !is_supported_float(ctx, rw.ty_of(input)) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
-    let TypeData::Integer { width, .. } = dst else { return false };
-    if !is_supported_int(&dst) || width == 1 {
+    let TypeData::Integer { width, .. } = ctx.ty_data(dst) else { return false };
+    if !is_supported_int(ctx, dst) || width == 1 {
         return false;
     }
-    let actual = if unsigned { TypeData::Integer { signedness: Signedness::Unsigned, width } } else { dst.clone() };
-    let dest_ty = rw.ssa().cfg().interners().legacy_ty(&actual);
+    let actual = if unsigned { TypeData::Integer { signedness: Signedness::Unsigned, *width } } else { dst.clone() };
+    let dest_ty = actual;
     let c = rw.create(&emitc::CastOp { source: input, dest: dest_ty, ..Default::default() }, op);
     let mut v = value(rw, c);
     if unsigned {
-        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&dst);
+        let dest_ty = dst;
         let c = rw.create(&emitc::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
         v = value(rw, c);
     }
@@ -313,15 +323,16 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 
 /// 上游 `FpCastOpConversion`：浮点之间；带舍入方式的不转
 fn float_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId) -> bool {
+    let ctx = rw.ctx();
     let Some(input) = operand(rw, input, op) else { return false };
-    if !is_supported_float(rw.ty_of(input)) {
+    if !is_supported_float(ctx, rw.ty_of(input)) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
-    if !is_supported_float(&dst) {
+    if !is_supported_float(ctx, dst) {
         return false;
     }
-    Cast::replace_with(rw, op, &emitc::CastOp { source: input, dest: rw.ssa().cfg().interners().legacy_ty(&dst), ..Default::default() })
+    Cast::replace_with(rw, op, &emitc::CastOp { source: input, dest: dst, ..Default::default() })
 }
 
 struct ConstantRule;
@@ -330,11 +341,12 @@ impl<'a> Rule<'a> for ConstantRule {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if rw.ssa().cfg().interners().legacy_type(r.result).shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::MemRef) {
+        let ctx = rw.ctx();
+        if Shaped::of(r.result, ctx).is_some_and(|s| s.kind == mlircontext::ShapedKind::MemRef) {
             return false;
         }
-        let Some(ty) = convert(rw.ssa().cfg().interners().legacy_type(r.result)) else { return false };
-        Cast::replace_with(rw, op, &emitc::ConstantOp { value: r.value.clone(), result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
+        let Some(ty) = convert(ctx, r.result) else { return false };
+        Cast::replace_with(rw, op, &emitc::ConstantOp { value: r.value.clone(), result: ty, ..Default::default() })
     }
 }
 
@@ -346,7 +358,7 @@ impl<'a> Rule<'a> for AddFRule {
     type Root = arith::AddF;
 
     fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -357,7 +369,7 @@ impl<'a> Rule<'a> for DivFRule {
     type Root = arith::DivF;
 
     fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -368,7 +380,7 @@ impl<'a> Rule<'a> for DivSIRule {
     type Root = arith::DivSI;
 
     fn rewrite(&self, r: &arith::DivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -379,7 +391,7 @@ impl<'a> Rule<'a> for MulFRule {
     type Root = arith::MulF;
 
     fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -390,7 +402,7 @@ impl<'a> Rule<'a> for RemSIRule {
     type Root = arith::RemSI;
 
     fn rewrite(&self, r: &arith::RemSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -401,7 +413,7 @@ impl<'a> Rule<'a> for SubFRule {
     type Root = arith::SubF;
 
     fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        plain(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -412,7 +424,7 @@ impl<'a> Rule<'a> for DivUIRule {
     type Root = arith::DivUI;
 
     fn rewrite(&self, r: &arith::DivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::DivOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -423,7 +435,7 @@ impl<'a> Rule<'a> for RemUIRule {
     type Root = arith::RemUI;
 
     fn rewrite(&self, r: &arith::RemUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        binary_ui(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::RemOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -434,7 +446,7 @@ impl<'a> Rule<'a> for AddIRule {
     type Root = arith::AddI;
 
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::AddOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -445,7 +457,7 @@ impl<'a> Rule<'a> for MulIRule {
     type Root = arith::MulI;
 
     fn rewrite(&self, r: &arith::MulI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::MulOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -456,7 +468,7 @@ impl<'a> Rule<'a> for SubIRule {
     type Root = arith::SubI;
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        integer(rw, op, r.lhs, r.rhs, r.overflow_flags, |rw, l, r, t| rw.create(&emitc::SubOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -467,7 +479,7 @@ impl<'a> Rule<'a> for AndIRule {
     type Root = arith::AndI;
 
     fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseAndOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseAndOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -478,7 +490,7 @@ impl<'a> Rule<'a> for OrIRule {
     type Root = arith::OrI;
 
     fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseOrOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseOrOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -489,7 +501,7 @@ impl<'a> Rule<'a> for XOrIRule {
     type Root = arith::XOrI;
 
     fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseXorOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, op))
+        bitwise(rw, op, r.lhs, r.rhs, |rw, l, r, t| rw.create(&emitc::BitwiseXorOp { lhs: l, rhs: r, result: t, ..Default::default() }, op))
     }
 }
 
@@ -500,7 +512,7 @@ impl<'a> Rule<'a> for ShLIRule {
     type Root = arith::ShLI;
 
     fn rewrite(&self, r: &arith::ShLI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseLeftShiftOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, at))
+        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseLeftShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
     }
 }
 
@@ -511,7 +523,7 @@ impl<'a> Rule<'a> for ShRSIRule {
     type Root = arith::ShRSI;
 
     fn rewrite(&self, r: &arith::ShRSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        shift(rw, op, r.lhs, r.rhs, false, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, at))
+        shift(rw, op, r.lhs, r.rhs, false, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
     }
 }
 
@@ -522,7 +534,7 @@ impl<'a> Rule<'a> for ShRUIRule {
     type Root = arith::ShRUI;
 
     fn rewrite(&self, r: &arith::ShRUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() }, at))
+        shift(rw, op, r.lhs, r.rhs, true, |rw, l, r, t, at| rw.create_at(&emitc::BitwiseRightShiftOp { lhs: l, rhs: r, result: t, ..Default::default() }, at))
     }
 }
 
@@ -654,12 +666,13 @@ impl<'a> Rule<'a> for NegFRule {
     type Root = arith::NegF;
 
     fn rewrite(&self, r: &arith::NegF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(v) = operand(rw, r.operand, op) else { return false };
         let t = rw.ty_of(v);
-        if !is_supported_float(&t) {
+        if !is_supported_float(ctx, t) {
             return false;
         }
-        Cast::replace_with(rw, op, &emitc::UnaryMinusOp { operand: v, result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::UnaryMinusOp { operand: v, result: t, ..Default::default() })
     }
 }
 
@@ -670,12 +683,13 @@ impl<'a> Rule<'a> for SelectRule {
     type Root = arith::Select;
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(ty) = result_ty(rw, op) else { return false };
         let (Some(c), Some(t), Some(f)) = (operand(rw, r.condition, op), operand(rw, r.true_value, op), operand(rw, r.false_value, op)) else { return false };
-        if !is_i1(rw.ty_of(c)) {
+        if !is_i1(ctx, rw.ty_of(c)) {
             return false;
         }
-        Cast::replace_with(rw, op, &emitc::ConditionalOp { condition: c, true_value: t, false_value: f, result: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
+        Cast::replace_with(rw, op, &emitc::ConditionalOp { condition: c, true_value: t, false_value: f, result: ty, ..Default::default() })
     }
 }
 
@@ -686,11 +700,12 @@ impl<'a> Rule<'a> for CmpIRule {
     type Root = arith::CmpI;
 
     fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         use arith::CmpIPredicate as P;
         use emitc::CmpPredicate as E;
         let (Some(l), Some(rh)) = (operand(rw, r.lhs, op), operand(rw, r.rhs, op)) else { return false };
         let ty = rw.ty_of(l);
-        if !(matches!(&ty, TypeData::Integer { .. }) || is_pointer_wide(&ty)) {
+        if !(matches!(ctx.ty_data(ty), TypeData::Integer { .. }) || is_pointer_wide(ty)) {
             return false;
         }
         let unsigned = matches!(r.predicate, P::ult | P::ule | P::ugt | P::uge);
@@ -702,9 +717,9 @@ impl<'a> Rule<'a> for CmpIRule {
             P::sgt | P::ugt => E::gt,
             P::sge | P::uge => E::ge,
         };
-        let arith_ty = with_signedness(&ty, unsigned);
-        let l = adapt(rw, l, &arith_ty, op);
-        let rh = adapt(rw, rh, &arith_ty, op);
+        let arith_ty = with_signedness(ctx, ty, unsigned);
+        let l = adapt(rw, l, arith_ty, op);
+        let rh = adapt(rw, rh, arith_ty, op);
         Cast::replace_with(rw, op, &emitc::CmpOp { predicate, lhs: l, rhs: rh, result: r.result, ..Default::default() })
     }
 }
@@ -736,15 +751,16 @@ impl<'a> Rule<'a> for CmpFRule {
     type Root = arith::CmpF;
 
     fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         use arith::CmpFPredicate as P;
         use emitc::CmpPredicate as E;
         let (Some(l), Some(rh)) = (operand(rw, r.lhs, op), operand(rw, r.rhs, op)) else { return false };
-        if !matches!(rw.ty_of(rh), TypeData::Float(_)) {
+        if !matches!(ctx.ty_data(rw.ty_of(rh)), TypeData::Float(_)) {
             return false;
         }
         let (unordered, predicate) = match r.predicate {
             P::AlwaysFalse | P::AlwaysTrue => {
-                let v = constant(rw, AttrData::Bool(r.predicate == P::AlwaysTrue), Ty::I1, op);
+                let v = constant(rw, ctx.attr(AttrData::Bool(r.predicate == P::AlwaysTrue)), Ty::I1, op);
                 rw.replace(op, &[v]);
                 return true;
             }

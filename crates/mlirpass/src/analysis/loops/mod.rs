@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use moremath::DomTree;
 
@@ -226,13 +226,14 @@ pub(crate) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<u
 
 /// `from` 块的终结符经唯一一条边跳到 `to` 时传的操作数；有多条边或查不到分支行为时为 `None`
 pub(crate) fn edge_operands(ssa: &StaticSingleAssignment<'_>, branches: &BranchTable, from: BlockId, to: BlockId) -> Option<(OpId, usize, Vec<ValueId>)> {
+    let ctx = ssa.ctx();
     let term = ssa.block(from).last_op()?;
     let mut slots = ssa.op(term).successors().iter().enumerate().filter(|&(_, &s)| s == to).map(|(i, _)| i);
     let i = slots.next()?;
     if slots.next().is_some() {
         return None;
     }
-    let ops = branches.get(ssa.op(term).data().name())?.operands(ssa, term, i)?;
+    let ops = branches.get(ctx.sym_str(ssa.op(term).data().name()))?.operands(ssa, term, i)?;
     Some((term, i, ops))
 }
 

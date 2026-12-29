@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{OpId, Ty, TypeData};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Split;
 use crate::{Pass, PassCx, PassError};
@@ -50,11 +50,11 @@ impl ReconcileUnrealizedCasts {
         let is_cast = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).exists() && ssa.op(o).name() == NAME;
         // 1. 沿转换链找类型对得上的输入
         for &c in casts.iter().rev() {
-            let results: Vec<Ty> = ssa.op(c).results().iter().map(|&v| IntoStatic::into_static(ssa.value(v).ty().clone())).collect();
+            let results: Vec<Ty> = ssa.op(c).results().iter().map(|&v| ssa.value(v).ty().clone()).collect();
             let mut next = Some(c);
             while let Some(n) = next {
                 let inputs = ssa.op(n).operands().to_vec();
-                if inputs.len() == results.len() && inputs.iter().zip(&results).all(|(&v, t)| ssa.value(v).ty() == t) {
+                if inputs.len() == results.len() && inputs.iter().zip(&results).all(|(&v, t)| ssa.value(v).ty() == *t) {
                     if inputs.iter().any(|&v| ssa.value(v).defining_op() == Some(c)) {
                         break;
                     }

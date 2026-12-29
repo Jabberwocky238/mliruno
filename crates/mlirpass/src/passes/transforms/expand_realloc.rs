@@ -18,6 +18,8 @@
 //!
 //! 同上游的部分转换：只改 `realloc`，不折叠、不删死代码；静态的大小建成 `arith.constant`。
 
+use mlirformat::Shaped;
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -73,24 +75,26 @@ struct Expansion<'r, 's, 'a> {
 
 impl Expansion<'_, '_, '_> {
     fn constant(&mut self, n: i64, at: At) -> ValueId {
-        let c = self.rw.create_at(&arith::Constant { value: Attribute::index(n), result: Ty::INDEX, ..Default::default() }, at);
-        self.rw.ssa().op(c).result(0)
+        let ctx = self.rw.ctx();
+        let c = self.rw.create_at(&arith::Constant { value: ctx.integer(i128::from(n), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at);
+        self.rw.ssa().op(c).results()[0]
     }
 
     /// op 的唯一结果
     fn result(&self, o: OpId) -> ValueId {
-        self.rw.ssa().op(o).result(0)
+        self.rw.ssa().op(o).results()[0]
     }
 
     fn expand(&mut self, r: &memref::ReallocOp) -> Result<(), String> {
+        let ctx = self.rw.ctx();
         let at = At::Before(self.op);
-        let dim0 = |t: Ty| match t.shape().and_then(|s| s.first().cloned()) {
+        let dim0 = |t: Ty| match Shaped::of(t, ctx).and_then(|s| s.shape).and_then(|s| s.first().cloned()) {
             Some(Dim::Static(n)) => Some(Some(n)),
             Some(_) => Some(None),
             None => None,
         };
         let src_ty = self.rw.ssa().value(r.source).ty();
-        let (Some(in_size), Some(out_size)) = (dim0(src_ty), dim0(self.rw.ssa().cfg().interners().legacy_type(r.result))) else {
+        let (Some(in_size), Some(out_size)) = (dim0(src_ty), dim0(r.result)) else {
             return Err(String::from("'memref.realloc' 的源与结果须是一维 memref"));
         };
         // 旧大小：静态的建常量，动态的取 `memref.dim`
@@ -118,15 +122,15 @@ impl Expansion<'_, '_, '_> {
             Some(n) => (Vec::new(), n),
             None => (alloc::vec![curr], i64::MIN),
         };
-        let sub_ty = ViewTypes::subview(self.rw.ssa().cfg().interners().legacy_type(r.result), &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
+        let sub_ty = ViewTypes::subview(ctx, r.result, &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
         let sub = { let o = self.rw.create_at(
             &memref::SubViewOp {
                 source: new,
                 sizes,
-                static_offsets: Attribute::dense_i64(&[0]),
-                static_sizes: Attribute::dense_i64(&[static_size]),
-                static_strides: Attribute::dense_i64(&[1]),
-                result: self.rw.ssa().cfg().interners().legacy_ty(&sub_ty),
+                static_offsets: ctx.dense_i64(&[0]),
+                static_sizes: ctx.dense_i64(&[static_size]),
+                static_strides: ctx.dense_i64(&[1]),
+                result: sub_ty,
                 ..Default::default()
             },
             t,
@@ -146,16 +150,16 @@ impl Expansion<'_, '_, '_> {
             &memref::ReinterpretCastOp {
                 source: r.source,
                 sizes,
-                static_offsets: Attribute::dense_i64(&[0]),
-                static_sizes: Attribute::dense_i64(&[static_size]),
-                static_strides: Attribute::dense_i64(&[1]),
+                static_offsets: ctx.dense_i64(&[0]),
+                static_sizes: ctx.dense_i64(&[static_size]),
+                static_strides: ctx.dense_i64(&[1]),
                 result: r.result.clone(),
                 ..Default::default()
             },
             e,
         ); self.result(o) };
         self.rw.create_at(&scf::YieldOp { results: alloc::vec![cast], ..Default::default() }, e);
-        let v = self.rw.ssa().op(iff).result(0);
+        let v = self.rw.ssa().op(iff).results()[0];
         self.rw.replace(self.op, &[v]);
         Ok(())
     }

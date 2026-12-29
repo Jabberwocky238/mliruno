@@ -2,13 +2,15 @@
 //! （MLIR 的 `--simplify-depthwise-conv`，`SimplifyDepthwiseConv.cpp`）：核的最后两维、init 的最后两维先 collapse，
 //! 算完再 expand 回原形状。只管张量语义。
 
+use mlirformat::Shaped;
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{linalg, tensor};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::behaviors::groups_attr;
@@ -39,29 +41,30 @@ impl Pass for SimplifyDepthwiseConv {
     }
 }
 
-fn is_tensor(t: Ty) -> bool {
-    matches!(t, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)
+fn is_tensor(ctx: &Context, t: Ty) -> bool {
+    Shaped::tensor(t, ctx).is_some()
 }
 
 /// 核 `[h, w, c, 1]` → `[h, w, c]`、init `[n, h, w, c, 1]` → `[n, h, w, c]`；不合要求为 `None`
 fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, kernel: ValueId, init: ValueId, result: &[Ty]) -> Option<(ValueId, ValueId, Ty)> {
+    let ctx = rw.ctx();
     let &[rt] = result else { return None };
-    let rt = rw.ssa().cfg().interners().legacy_type(rt);
+    let rt = rt;
     let kt = rw.ty_of(kernel);
     let it = rw.ty_of(init);
-    if !is_tensor(kt) || !is_tensor(it) || !is_tensor(rt) {
+    if !is_tensor(ctx, kt) || !is_tensor(ctx, it) || !is_tensor(ctx, rt) {
         return None;
     }
-    let (kd, id) = (kt.dims()?, it.dims()?);
+    let (kd, id) = (Shaped::dims_of(kt, ctx)?, Shaped::dims_of(it, ctx)?);
     if kd.len() != 4 || id.len() != 5 || kd[3] != 1 {
         return None;
     }
-    let new_kt = Type::tensor(&kd[..3], kt.element_type().clone());
-    let new_it = Type::tensor(&id[..4], it.element_type().clone());
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&new_kt);
-    let k = rw.create_value(&tensor::CollapseShapeOp { src: kernel, reassociation: groups_attr(&[vec![0], vec![1], vec![2, 3]]), result: result_ty, ..Default::default() }, op);
-    let result_ty = rw.ssa().cfg().interners().legacy_ty(&new_it);
-    let i = rw.create_value(&tensor::CollapseShapeOp { src: init, reassociation: groups_attr(&init_groups()), result: result_ty, ..Default::default() }, op);
+    let new_kt = ctx.tensor(&kd[..3], ctx.elem(kt).clone());
+    let new_it = ctx.tensor(&id[..4], ctx.elem(it).clone());
+    let result_ty = new_kt;
+    let k = rw.create_value(&tensor::CollapseShapeOp { src: kernel, reassociation: groups_attr(ctx, &[vec![0], vec![1], vec![2, 3]]), result: result_ty, ..Default::default() }, op);
+    let result_ty = new_it;
+    let i = rw.create_value(&tensor::CollapseShapeOp { src: init, reassociation: groups_attr(ctx, &init_groups()), result: result_ty, ..Default::default() }, op);
     Some((k, i, new_it))
 }
 
@@ -71,8 +74,9 @@ fn init_groups() -> Vec<Vec<usize>> {
 
 /// 新卷积的结果 expand 回原形状，替换 `op`
 fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: Ty) -> bool {
-    let v = rw.ssa().op(conv).result(0);
-    let dims = rw.ssa().cfg().interners().legacy_type(result).dims().unwrap_or_default();
+    let ctx = rw.ctx();
+    let v = rw.ssa().op(conv).results()[0];
+    let dims = Shaped::dims_of(result, ctx).unwrap_or_default();
     // 动态维：前四维与卷积结果一一对应（最后一维是静态的 1），取 `tensor.dim`
     let mut output_shape = Vec::new();
     for (d, &n) in dims.iter().enumerate() {
@@ -80,11 +84,11 @@ fn expand_back(rw: &mut Rewriter<'_, '_>, op: OpId, conv: OpId, result: Ty) -> b
             continue;
         }
         let src_dim = d.min(3);
-        let c = rw.create_value(&mlirformat::dialects::arith::Constant { value: Attribute::from(mlirformat::Const::int(mlirformat::ApInt::new(64, src_dim as i128), Ty::INDEX)), result: Ty::INDEX, ..Default::default() }, op);
+        let c = rw.create_value(&mlirformat::dialects::arith::Constant { value: mlirformat::Const::int(mlirformat::ApInt::new(64, src_dim as i128), Ty::INDEX).into_attr(ctx), result: Ty::INDEX, ..Default::default() }, op);
         output_shape.push(rw.create_value(&tensor::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, op));
     }
-    let static_output_shape = Attribute::dense_i64(&dims);
-    rw.replace_with(op, &tensor::ExpandShapeOp { src: v, output_shape, reassociation: groups_attr(&init_groups()), static_output_shape, result, ..Default::default() })
+    let static_output_shape = ctx.dense_i64(&dims);
+    rw.replace_with(op, &tensor::ExpandShapeOp { src: v, output_shape, reassociation: groups_attr(ctx, &init_groups()), static_output_shape, result, ..Default::default() })
 }
 
 struct SimplifyHwcm;
@@ -95,7 +99,7 @@ impl<'a> Rule<'a> for SimplifyHwcm {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcm, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![rw.ssa().cfg().interners().legacy_ty(&new_ty)], attrs: r.attrs.clone(), ..Default::default() }, op);
+        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwc { inputs: vec![*input, k], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
         expand_back(rw, op, conv, r.result_tensors[0])
     }
 }
@@ -108,7 +112,7 @@ impl<'a> Rule<'a> for SimplifyHwcmQ {
     fn rewrite(&self, r: &linalg::DepthwiseConv2dNhwcHwcmQ, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ([input, kernel, izp, kzp], [init]) = (&r.inputs[..], &r.outputs[..]) else { return false };
         let Some((k, i, new_ty)) = collapse(rw, op, *kernel, *init, &r.result_tensors) else { return false };
-        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![rw.ssa().cfg().interners().legacy_ty(&new_ty)], attrs: r.attrs.clone(), ..Default::default() }, op);
+        let conv = rw.create(&linalg::DepthwiseConv2dNhwcHwcQ { inputs: vec![*input, k, *izp, *kzp], outputs: vec![i], strides: r.strides.clone(), dilations: r.dilations.clone(), result_tensors: vec![new_ty], attrs: r.attrs.clone(), ..Default::default() }, op);
         expand_back(rw, op, conv, r.result_tensors[0])
     }
 }

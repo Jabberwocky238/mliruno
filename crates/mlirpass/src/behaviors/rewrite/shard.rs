@@ -7,9 +7,11 @@
 //! - `shard.shard`：同一个值在前面已有一个 `shard.shard`：分片相同就用前面那个的结果，否则改以前面那个的结果为源
 //!   （`FoldDuplicateShardOp`）。
 
+use mlirformat::{Const, Printer};
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, Context};
 use mlirformat::dialects::shard;
 
 use crate::behaviors::region_branch::Bound;
@@ -34,7 +36,8 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// `grid_axes` 为空（没写或空数组）且结果类型同输入：结果换成输入，删掉 `op`
 fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<Attr>, input: ValueId, result: &Ty) -> bool {
-    if axes.and_then(Attribute::ints).is_some_and(|v| !v.is_empty()) {
+    let ctx = rw.ctx();
+    if axes.and_then(|a| Const::ints_of(ctx, a)).is_some_and(|v| !v.is_empty()) {
         return false;
     }
     if rw.ssa().value(input).ty() != *result {
@@ -50,7 +53,7 @@ impl<'a> Rule<'a> for EmptyAllGather {
     type Root = shard::AllGatherOp;
 
     fn rewrite(&self, r: &shard::AllGatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -60,7 +63,7 @@ impl<'a> Rule<'a> for EmptyAllReduce {
     type Root = shard::AllReduceOp;
 
     fn rewrite(&self, r: &shard::AllReduceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -70,7 +73,7 @@ impl<'a> Rule<'a> for EmptyAllSlice {
     type Root = shard::AllSliceOp;
 
     fn rewrite(&self, r: &shard::AllSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -80,7 +83,7 @@ impl<'a> Rule<'a> for EmptyAllToAll {
     type Root = shard::AllToAllOp;
 
     fn rewrite(&self, r: &shard::AllToAllOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -90,7 +93,7 @@ impl<'a> Rule<'a> for EmptyBroadcast {
     type Root = shard::BroadcastOp;
 
     fn rewrite(&self, r: &shard::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -100,7 +103,7 @@ impl<'a> Rule<'a> for EmptyGather {
     type Root = shard::GatherOp;
 
     fn rewrite(&self, r: &shard::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -110,7 +113,7 @@ impl<'a> Rule<'a> for EmptyRecv {
     type Root = shard::RecvOp;
 
     fn rewrite(&self, r: &shard::RecvOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -120,7 +123,7 @@ impl<'a> Rule<'a> for EmptyReduce {
     type Root = shard::ReduceOp;
 
     fn rewrite(&self, r: &shard::ReduceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -130,7 +133,7 @@ impl<'a> Rule<'a> for EmptyReduceScatter {
     type Root = shard::ReduceScatterOp;
 
     fn rewrite(&self, r: &shard::ReduceScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -140,7 +143,7 @@ impl<'a> Rule<'a> for EmptyScatter {
     type Root = shard::ScatterOp;
 
     fn rewrite(&self, r: &shard::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -150,7 +153,7 @@ impl<'a> Rule<'a> for EmptySend {
     type Root = shard::SendOp;
 
     fn rewrite(&self, r: &shard::SendOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        empty_grid_axes(rw, op, r.grid_axes.as_ref(), r.input, &r.result)
+        empty_grid_axes(rw, op, r.grid_axes, r.input, &r.result)
     }
 }
 
@@ -161,9 +164,10 @@ impl<'a> Rule<'a> for NormalizeSharding {
     type Root = shard::ShardingOp;
 
     fn rewrite(&self, r: &shard::ShardingOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let empty = Attribute::dense_i64(&[]);
-        let mut halos = mixed(r.static_halo_sizes.as_ref().unwrap_or(&empty), &r.dynamic_halo_sizes);
-        let mut offs = mixed(r.static_sharded_dims_offsets.as_ref().unwrap_or(&empty), &r.dynamic_sharded_dims_offsets);
+        let ctx = rw.ctx();
+        let empty = ctx.dense_i64(&[]);
+        let mut halos = mixed(ctx, *r.static_halo_sizes.as_ref().unwrap_or(&empty), &r.dynamic_halo_sizes);
+        let mut offs = mixed(ctx, *r.static_sharded_dims_offsets.as_ref().unwrap_or(&empty), &r.dynamic_sharded_dims_offsets);
         // 常量的动态值换成静态的（MLIR `foldDynamicIndexList(.., onlyNonNegative = true)`）
         let mut modified = fold_constants(rw, &mut halos, true, false);
         modified |= fold_constants(rw, &mut offs, true, false);
@@ -193,8 +197,8 @@ impl<'a> Rule<'a> for NormalizeSharding {
         if !modified {
             return false;
         }
-        let (dh, sh) = split(&halos);
-        let (doffs, soffs) = split(&offs);
+        let (dh, sh) = split(ctx, &halos);
+        let (doffs, soffs) = split(ctx, &offs);
         let new = shard::ShardingOp {
             static_halo_sizes: Some(sh),
             dynamic_halo_sizes: dh,
@@ -227,7 +231,7 @@ impl<'a> Rule<'a> for FoldDuplicateShard {
             if ssa.op(u.op).parent_block() != ssa.op(op).parent_block() || !ssa.op(u.op).is_before(op) {
                 return false;
             }
-            let other_res = ssa.op(u.op).result(0);
+            let other_res = ssa.op(u.op).results()[0];
             if same_sharding(rw, other.sharding, r.sharding) {
                 rw.replace(op, &[other_res]);
             } else {
@@ -242,14 +246,15 @@ impl<'a> Rule<'a> for FoldDuplicateShard {
 /// 两个分片值是否相同（MLIR `Sharding::operator==`：同一个值，或两个 `shard.sharding` 的网格、切分轴、
 /// halo、偏移都相同；切分轴末尾的空组不计）
 fn same_sharding(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
+    let ctx = rw.ctx();
     if a == b {
         return true;
     }
     let ssa = rw.ssa();
     let (Some(x), Some(y)) = (ssa.value(a).defining::<shard::ShardingOp>(), ssa.value(b).defining::<shard::ShardingOp>()) else { return false };
-    let norm = |s: &Option<Attr>| s.as_ref().and_then(Attribute::ints).unwrap_or_default();
+    let norm = |s: &Option<Attr>| s.as_ref().and_then(|a| Const::ints_of(ctx, *a)).unwrap_or_default();
     x.grid == y.grid
-        && split_axes(&x.split_axes) == split_axes(&y.split_axes)
+        && split_axes(ctx, x.split_axes) == split_axes(ctx, y.split_axes)
         && norm(&x.static_halo_sizes) == norm(&y.static_halo_sizes)
         && x.dynamic_halo_sizes == y.dynamic_halo_sizes
         && norm(&x.static_sharded_dims_offsets) == norm(&y.static_sharded_dims_offsets)
@@ -257,8 +262,8 @@ fn same_sharding(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
 }
 
 /// 切分轴 `[[0], [1, 2], []]` 的文本去掉末尾的空组后比较
-fn split_axes(a: Attr) -> alloc::string::String {
-    let mut s = alloc::format!("{a}").replace(' ', "");
+fn split_axes(ctx: &Context, a: Attr) -> alloc::string::String {
+    let mut s = alloc::format!("{a}", a = Printer::attr_text(ctx, a)).replace(' ', "");
     while let Some(t) = s.strip_suffix(",[]]") {
         s = alloc::format!("{t}]");
     }

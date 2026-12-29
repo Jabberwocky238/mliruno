@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdSet};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use smallvec::{smallvec, SmallVec};
 
 /// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）。多数 region 只有一个块，不分配

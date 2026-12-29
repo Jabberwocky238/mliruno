@@ -1,10 +1,11 @@
 //! op 访问的超矩形切片（上游 `HyperrectangularSlice`）：偏移、大小、步长，各是静态数或 SSA 值。
 //! 原地分析用它判断 `extract_slice` 与 `insert_slice` 是否访问同一子集。
 
+use mlirformat::{Shaped, Const};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, ValueId};
-use StaticSingleAssignment;
+use mlircontext::{Attr, AttrData, Dim, ValueId, Context};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::arith;
 
 /// 切片的一维
@@ -24,23 +25,24 @@ pub struct Slice {
 
 impl Slice {
     /// 静态数组（`Dim::DYNAMIC` 处取下一个动态值）与动态值合成（上游 `getMixedValues`）
-    pub(super) fn mixed(statics: Attr, dynamic: &[ValueId]) -> Vec<SliceDim> {
+    pub(super) fn mixed(ctx: &Context, statics: Attr, dynamic: &[ValueId]) -> Vec<SliceDim> {
         let mut it = dynamic.iter();
-        statics.ints().unwrap_or_default().into_iter().map(|s| if s == Dim::DYNAMIC { it.next().map_or(SliceDim::Static(s), |&v| SliceDim::Value(v)) } else { SliceDim::Static(s) }).collect()
+        Const::ints_of(ctx, statics).unwrap_or_default().into_iter().map(|s| if s == Shaped::DYNAMIC { it.next().map_or(SliceDim::Static(s), |&v| SliceDim::Value(v)) } else { SliceDim::Static(s) }).collect()
     }
 
     /// 从 op 的 `static_offsets` / `offsets` 等字段构造
-    pub fn new(statics: [Attr; 3], dynamic: [&[ValueId]; 3]) -> Self {
-        Self { offsets: Self::mixed(statics[0], dynamic[0]), sizes: Self::mixed(statics[1], dynamic[1]), strides: Self::mixed(statics[2], dynamic[2]) }
+    pub fn new(ctx: &Context, statics: [Attr; 3], dynamic: [&[ValueId]; 3]) -> Self {
+        Self { offsets: Self::mixed(ctx, statics[0], dynamic[0]), sizes: Self::mixed(ctx, statics[1], dynamic[1]), strides: Self::mixed(ctx, statics[2], dynamic[2]) }
     }
 
     /// 一维的常量值：静态数，或 `arith.constant` 定义的值
     pub fn constant(ssa: &StaticSingleAssignment<'_>, d: SliceDim) -> Option<i64> {
+        let ctx = ssa.ctx();
         match d {
-            SliceDim::Static(n) => (n != Dim::DYNAMIC).then_some(n),
+            SliceDim::Static(n) => (n != Shaped::DYNAMIC).then_some(n),
             SliceDim::Value(v) => {
                 let c = ssa.value(v).defining::<arith::Constant>()?;
-                match &c.value {
+                match ctx.attr_data(c.value) {
                     a @ AttrData::Int { .. } => a.as_i64(),
                     _ => None,
                 }
@@ -69,7 +71,7 @@ impl Slice {
 
     /// 静态偏移、大小、步长（不是常量的为 `Dim::DYNAMIC`；值不看定义，同上游 `dispatchIndexOpFoldResults`）
     pub fn statics(&self) -> [Vec<i64>; 3] {
-        let f = |xs: &[SliceDim]| xs.iter().map(|d| if let SliceDim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect();
+        let f = |xs: &[SliceDim]| xs.iter().map(|d| if let SliceDim::Static(n) = d { *n } else { Shaped::DYNAMIC }).collect();
         [f(&self.offsets), f(&self.sizes), f(&self.strides)]
     }
 }

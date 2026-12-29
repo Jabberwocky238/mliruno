@@ -20,7 +20,8 @@ pub(super) enum Sign {
 
 /// 标量整数的位宽
 pub(super) fn int_width(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u32> {
-    match ssa.value(v).ty() {
+    let ctx = ssa.ctx();
+    match ctx.ty_data(ssa.value(v).ty()) {
         TypeData::Integer { width, .. } => Some(*width),
         _ => None,
     }

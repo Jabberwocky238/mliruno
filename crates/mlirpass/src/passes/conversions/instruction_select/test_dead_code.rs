@@ -94,7 +94,7 @@ fn same_as_sweeping_until_nothing_changes() {
 
 /// 两万条连成一串，末尾没人用：全删掉；中间有一条另有用处：它和它前面的都留着
 #[test]
-fn long_dead_chain() {
+fn long_dead_chain(ctx: &Context) {
     let n = 20_000;
     for used in [None, Some(7)] {
         let mut src = String::from("llvm.func @g(i32)\nllvm.func @f(%v0: i32) {\n");

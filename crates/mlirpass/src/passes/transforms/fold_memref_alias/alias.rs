@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, ValueId, Attr, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::memref;
 
@@ -24,13 +24,14 @@ pub(super) struct Folded {
 }
 
 fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
+    let ctx = rw.ctx();
     let t = rw.ssa().value(v).ty();
-    Some(Shaped::memref(t).ok()?.shape()?.len())
+    Some(Shaped::memref(t, ctx)?.shape?.len())
 }
 
 /// 末尾 `n` 组都只有一维（上游 `hasTrivialReassociationSuffix`）
-fn trivial_suffix(reassociation: Attr, n: usize) -> bool {
-    let Some(g) = Reassociation::parse(reassociation) else { return false };
+fn trivial_suffix(ctx: &Context, reassociation: Attr, n: usize) -> bool {
+    let Some(g) = Reassociation::parse(ctx, reassociation) else { return false };
     let g = g.groups();
     n == 0 || (n <= g.len() && g[g.len() - n..].iter().all(|x| x.len() == 1))
 }
@@ -51,6 +52,7 @@ impl AliasOf {
 
     /// 访问形状的秩为 `accessed` 时折过去不改变末尾各维的步长（上游 `AccessOpOf*Folder` 的前置检查）
     pub(super) fn keeps_trailing(&self, rw: &Rewriter<'_, '_>, accessed: usize) -> bool {
+        let ctx = rw.ctx();
         match self {
             Self::SubView(x) => {
                 let Some(p) = SubViewParts::of(rw.ssa(), x) else { return false };
@@ -61,18 +63,19 @@ impl AliasOf {
                 // 第二个访问维往后不能有被降掉的维
                 accessed <= 1 || !p.dropped_dims().iter().any(|&d| d > n - accessed)
             }
-            Self::Expand(x) => rank(rw, x.src).is_some_and(|n| n >= accessed) && trivial_suffix(&x.reassociation, accessed.saturating_sub(1)),
-            Self::Collapse(x) => rank(rw, x.src).is_some_and(|n| n >= accessed) && trivial_suffix(&x.reassociation, accessed.saturating_sub(1)),
+            Self::Expand(x) => rank(rw, x.src).is_some_and(|n| n >= accessed) && trivial_suffix(ctx, x.reassociation, accessed.saturating_sub(1)),
+            Self::Collapse(x) => rank(rw, x.src).is_some_and(|n| n >= accessed) && trivial_suffix(ctx, x.reassociation, accessed.saturating_sub(1)),
         }
     }
 
     /// 在 `before` 之前算出源上的下标；`inbounds`：已知下标在界内
     pub(super) fn fold(&self, rw: &mut Rewriter<'_, '_>, before: OpId, indices: &[ValueId], inbounds: bool) -> Option<Folded> {
+        let ctx = rw.ctx();
         let mut f = AliasFolder::new(rw, before);
         Some(match self {
-            Self::SubView(x) => Folded { source: x.source, indices: f.through_subview(x, indices)? },
-            Self::Expand(x) => Folded { source: x.src, indices: f.through_expand(x, indices, inbounds)? },
-            Self::Collapse(x) => Folded { source: x.src, indices: f.through_collapse(x, indices, inbounds)? },
+            Self::SubView(x) => Folded { source: x.source, indices: f.through_subview(ctx, x, indices)? },
+            Self::Expand(x) => Folded { source: x.src, indices: f.through_expand(ctx, x, indices, inbounds)? },
+            Self::Collapse(x) => Folded { source: x.src, indices: f.through_collapse(ctx, x, indices, inbounds)? },
         })
     }
 }

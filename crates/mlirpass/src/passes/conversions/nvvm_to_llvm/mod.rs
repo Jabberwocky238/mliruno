@@ -7,16 +7,15 @@
 
 mod ptx;
 
+use mlirformat::dialects::llvm::LlvmPtr;
 use functable::MultiThreadExecutor;
-use mlirformat::dialects::llvm::LlvmType;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, TypeTrait};
 use mlirformat::dialects::{llvm, nvvm};
 use mlircontext::{At, StaticSingleAssignment};
-use mlirformat::StructParams;
 
 use self::ptx::{Mod, Ptx};
 use super::Build;
@@ -72,9 +71,9 @@ fn lower(b: &mut Build<'_, '_>, o: OpId) {
         let ok = match a {
             Arg::Val(v, m) => {
                 let t = b.ty(v);
-                g.insert(b, Some(v), &t, m, at)
+                g.insert(b, Some(v), t, m, at)
             }
-            Arg::Out(t) => g.insert(b, None, &t, Mod::Write, at),
+            Arg::Out(t) => g.insert(b, None, t, Mod::Write, at),
         };
         if ok.is_none() {
             return;
@@ -89,7 +88,8 @@ fn reads(vals: impl IntoIterator<Item = ValueId>) -> Vec<Arg> {
 }
 
 fn shared(b: &Build<'_, '_>, v: ValueId) -> bool {
-    b.ty(v).llvm_ptr_space() == Some(3)
+    let ctx = &b.ssa.ctx().clone();
+    LlvmPtr::of(b.ty(v), ctx).map(|p| p.space) == Some(3)
 }
 
 fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
@@ -167,10 +167,10 @@ fn spec(b: &mut Build<'_, '_>, o: OpId) -> Option<Spec> {
     }
     if let Some(r) = b.ssa.op(o).get::<nvvm::InlinePtxOp>() {
         let mut args: Vec<Arg> = r.read_write_args.iter().map(|&v| Arg::Val(v, Mod::ReadWrite)).collect();
-        args.extend(r.write_only_args.iter().map(|&t| Arg::Out(b.ssa.cfg().interners().legacy_type(t).clone())));
+        args.extend(r.write_only_args.iter().map(|&t| Arg::Out(t.clone())));
         args.extend(reads(r.read_only_args.iter().copied()));
         args.extend(reads(r.predicate));
-        return Some(Spec { ptx: r.ptx_code.clone(), args, results: r.write_only_args.iter().map(|&t| b.ssa.cfg().interners().legacy_type(t).clone()).collect(), predicate: r.predicate.is_some(), manual: false });
+        return Some(Spec { ptx: r.ptx_code.clone(), args, results: r.write_only_args.iter().map(|&t| t.clone()).collect(), predicate: r.predicate.is_some(), manual: false });
     }
     if let Some(r) = b.ssa.op(o).get::<nvvm::WgmmaMmaAsyncOp>() {
         return Some(wgmma(b, o, &r));
@@ -189,7 +189,8 @@ fn shape_dim(a: Attr, key: &str) -> i64 {
 }
 
 fn const_i32(b: &mut Build<'_, '_>, o: OpId, v: i64) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Ty::I32), res: mlircontext::Ty::I32, ..Default::default() }, At::Before(o))
+    let ctx = &b.ssa.ctx().clone();
+    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v.into(), Some(Ty::I32))), res: mlircontext::Ty::I32, ..Default::default() }, At::Before(o))
 }
 
 /// wgmma.mma_async：自己编号占位符（同上游 `WgmmaMmaAsyncOp::getPtx` / `getAsmValues`）
@@ -214,7 +215,7 @@ fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
         ptx.push_str(&format!(", ${},  ${}", c + 5, c + 6));
     }
     ptx.push_str(";\n}\n");
-    let mut args = alloc::vec![Arg::Out(b.ssa.cfg().interners().legacy_type(r.results).clone()), Arg::Val(r.inouts, Mod::ReadWrite), Arg::Val(r.descriptor_a, Mod::Read), Arg::Val(r.descriptor_b, Mod::Read)];
+    let mut args = alloc::vec![Arg::Out(r.results.clone()), Arg::Val(r.inouts, Mod::ReadWrite), Arg::Val(r.descriptor_a, Mod::Read), Arg::Val(r.descriptor_b, Mod::Read)];
     let scale_d = i64::from(word(&r.scale_d) == "one");
     args.push(Arg::Val(const_i32(b, o, scale_d), Mod::Read));
     if td != "s32" {
@@ -230,5 +231,5 @@ fn wgmma(b: &mut Build<'_, '_>, o: OpId, r: &nvvm::WgmmaMmaAsyncOp) -> Spec {
         args.push(Arg::Val(const_i32(b, o, la), Mod::Read));
         args.push(Arg::Val(const_i32(b, o, lb), Mod::Read));
     }
-    Spec { ptx, args, results: alloc::vec![b.ssa.cfg().interners().legacy_type(r.results).clone()], predicate: false, manual: true }
+    Spec { ptx, args, results: alloc::vec![r.results.clone()], predicate: false, manual: true }
 }

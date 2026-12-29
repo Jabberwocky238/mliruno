@@ -56,7 +56,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{BlockId, Context, Op, Operation, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{BlockId, Context, Op, Operation, OpId, RegionId, Ty, TypeData, ValueId, Attr};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::Dialects;
 
@@ -103,7 +103,7 @@ pub(crate) enum Change {
 /// 规则改 IR 的唯一途径：包着 SSA，记下每一处改动
 
 pub struct Rewriter<'s, 'a> {
-    ssa: &'s mut StaticSingleAssignment<'_>,
+    ssa: &'s mut StaticSingleAssignment<'a>,
     ctx: &'s Context,
     dialects: &'s Dialects,
     behaviors: &'s Behaviors,
@@ -378,9 +378,9 @@ impl DomMemo {
 }
 
 impl<'s, 'a> Rewriter<'s, 'a> {
-    pub(crate) fn new(ssa: &'s mut StaticSingleAssignment<'_>, ctx: &'s Context, dialects: &'s Dialects, behaviors: &'s Behaviors) -> Self {
+    pub(crate) fn new(ssa: &'s mut StaticSingleAssignment<'a>, ctx: &'s Context, dialects: &'s Dialects, behaviors: &'s Behaviors) -> Self {
         // `ty_of` 拿 IR 里的句柄到 `ctx` 的表里取
-        assert!(ctx.interners().same(ssa.cfg().interners()), "IR 不是由这个 Context 建的");
+        assert!(ctx.same(ssa.ctx()), "IR 不是由这个 Context 建的");
         Self {
             ssa,
             ctx,
@@ -438,7 +438,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 值的类型的结构：经 `Context` 的驻留表借出，不占着 IR，改过 IR 之后照样能用。比较类型用句柄（`ty_id`）
     pub fn ty_of(&self, v: ValueId) -> Ty {
-        self.ctx.interners().legacy_type(self.ssa.value(v).ty())
+        self.ssa.value(v).ty()
     }
 
     /// 方言注册表（副作用等按 op 查的事实经它取）
@@ -454,7 +454,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 在 `before` 之前新建单结果 op `t`，返回它的结果
     pub fn create_value<T: Op>(&mut self, t: &T, before: OpId) -> ValueId {
         let n = self.create(t, before);
-        self.ssa.op(n).result(0)
+        self.ssa.op(n).results()[0]
     }
 
     /// 在 `root` 之前新建单结果 op `t`，用它的结果替换 `root`；总是返回 `true`（规则里可以直接 `return`）
@@ -472,7 +472,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 在 `at` 处新建 op `t`，返回它（op 的 region 是新建的空 region）
     pub fn create_at<T: Op>(&mut self, t: &T, at: At) -> OpId {
         // `concat` 的容量正好：名字转成定长的 `Str` 时不必再分配一次
-        self.create_state([T::DIALECT, ".", T::NAME].concat(), t.state(self.ssa.cfg().interners()), at)
+        self.create_state([T::DIALECT, ".", T::NAME].concat(), t.state(self.ssa.ctx()), at)
     }
 
     /// 在 `at` 处按完整 op 名与状态新建 op（登记的 op 编号由名字查出）
@@ -566,7 +566,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 给 `op` 加（或换掉同名的）可丢弃属性 `name`
     pub(crate) fn set_attr(&mut self, op: OpId, name: &'static str, value: Attr) {
-        self.ssa.op_mut(op).edit_attrs(|o, itn| o.set_attr(itn, NamedAttr { name: name.into(), value: Some(value) }));
+        self.ssa.op_mut(op).edit(|o, ctx| o.set_attr(name.into(), value));
         self.log.push(Change::Modified(op));
     }
 
@@ -938,8 +938,9 @@ impl RuleTable {
     }
 
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
+        let ctx = rw.ctx();
         rw.branch_map = None;
-        let done = self.rules.get(rw.ssa().op(op).data().name()).is_some_and(|h| h.apply(op, rw));
+        let done = self.rules.get(ctx.sym_str(rw.ssa().op(op).data().name())).is_some_and(|h| h.apply(op, rw));
         rw.branch_map = None;
         done
     }

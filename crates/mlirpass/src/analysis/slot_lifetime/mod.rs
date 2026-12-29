@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 活着的一段：（块，从第几个 op 起，到第几个 op 止（含））
 pub(crate) type LiveSpan = (BlockId, usize, usize);

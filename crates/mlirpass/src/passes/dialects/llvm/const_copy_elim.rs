@@ -24,7 +24,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlircontext::{At, StaticSingleAssignment};
@@ -54,9 +54,9 @@ impl ConstantCopyElim {
 }
 
 /// 符号引用里的名字
-fn sym(a: Attr) -> Option<String> {
-    match a {
-        AttrData::SymbolRef(path) if path.len() == 1 => Some(String::from(&*path[0])),
+fn sym(ctx: &Context, a: Attr) -> Option<String> {
+    match ctx.attr_data(a) {
+        AttrData::SymbolRef(path) if path.len() == 1 => Some(String::from(ctx.sym_str(path[0]))),
         _ => None,
     }
 }
@@ -64,13 +64,15 @@ fn sym(a: Attr) -> Option<String> {
 
 /// alloca 的字节数（元素是 `i8`、个数是常量时）
 fn alloca_bytes(ssa: &StaticSingleAssignment<'_>, a: &llvm::AllocaOp) -> Option<u64> {
-    matches!(&a.elem_type, AttrData::Type(t) if *t == Ty::I8).then_some(())?;
+    let ctx = ssa.ctx();
+    matches!(ctx.attr_data(a.elem_type), AttrData::Type(t) if *t == Ty::I8).then_some(())?;
     ssa.const_u64(a.array_size)
 }
 
 /// 常量全局量 `g`（packed 结构体、初始化区域是从 `undef` / `zero` 起的 `insertvalue` 链）里是 `addressof @f` 的字段：
 /// （字节偏移，`f`）。别的形状给空表
 fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String)> {
+    let ctx = ssa.ctx();
     let mut out = Vec::new();
     let Some(gl) = ssa.op(g).get::<llvm::GlobalOp>().filter(|g| g.constant) else { return out };
     // 初始化要是最终的（同 LLVM 的 hasDefinitiveInitializer）：可被别处替换的链接方式不做
@@ -81,9 +83,9 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
     if ["weak", "linkonce", "common", "available_externally", "extern_weak"].iter().any(|k| lk.contains(k)) {
         return out;
     }
-    let Some(Agg::Struct { packed: true, fields }) = agg(&gl.global_type) else { return out };
+    let Some(Agg::Struct { packed: true, fields }) = agg(ctx, gl.global_type) else { return out };
     let l = LlvmLayout::<P64>::new();
-    let Some(lay) = struct_layout(&fields, true, |f| size_align(&l, f)) else { return out };
+    let Some(lay) = struct_layout(&fields, true, |f| size_align(ctx, &l, *f)) else { return out };
     let Some(&b) = ssa.region(gl.initializer).blocks().first() else { return out };
     let Some(ret) = ssa.block(b).last_op().and_then(|t| ssa.op(t).get::<llvm::ReturnOp>()) else { return out };
     let Some(&last) = ret.arg.first() else { return out };
@@ -91,11 +93,11 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
     // 从最后一次 insertvalue 往回走；同一字段只认最后写的那次
     let mut seen = BTreeSet::new();
     while let Some(iv) = ssa.value(v).defining::<llvm::InsertValueOp>() {
-        let AttrData::DenseArray { values, .. } = &iv.position else { return Vec::new() };
+        let AttrData::DenseArray { values, .. } = ctx.attr_data(iv.position) else { return Vec::new() };
         let [i] = &values[..] else { return Vec::new() };
         let Some(i) = usize::try_from(*i).ok().filter(|&i| i < fields.len()) else { return Vec::new() };
-        if seen.insert(i) && is_llvm_ptr(&fields[i]) {
-            if let Some(f) = ssa.value(iv.value).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) {
+        if seen.insert(i) && is_llvm_ptr(fields[i]) {
+            if let Some(f) = ssa.value(iv.value).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)) {
                 out.push((lay.offsets[i] as i64, f));
             }
         }
@@ -106,12 +108,13 @@ fn pointer_fields(ssa: &StaticSingleAssignment<'_>, g: OpId) -> Vec<(i64, String
 
 /// 见模块文档的去虚化：常量全局量里的函数指针字段的读换成 `addressof`，被调者是 `addressof` 函数的间接调用换成直接调用
 fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpId]) {
+    let ctx = cx.ctx();
     let mut table: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
     let mut funcs: BTreeSet<String> = BTreeSet::new();
     for &o in all {
         if let Some(name) = llvm::LLVMFuncOp::sym_name_of(ssa, o) {
-            if let AttrData::Str { lit, .. } = name {
-                funcs.insert(String::from(&**lit));
+            if let AttrData::Str { text: lit, .. } = ctx.attr_data(name) {
+                funcs.insert(String::from(ctx.sym_str(*lit)));
             }
         } else if let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() {
             let fs = pointer_fields(ssa, o);
@@ -126,17 +129,17 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
     // 读：地址 = addressof @g + 常量偏移，读一个指针
     for &o in all {
         let Some(addr) = llvm::LoadOp::addr_of(ssa, o) else { continue };
-        let res = ssa.op(o).result(0);
+        let res = ssa.op(o).results()[0];
         if !is_llvm_ptr(ssa.value(res).ty()) {
             continue;
         }
         let (base, off) = decompose(ssa, addr);
-        let Some(g) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
+        let Some(g) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)) else { continue };
         let Some(f) = table.get(&g).and_then(|fs| fs.iter().find(|(x, _)| *x == off)).map(|(_, f)| f.clone()) else { continue };
         if ssa.op(o).get::<llvm::LoadOp>().is_none_or(|l| l.volatile_ || l.ordering.is_some_and(|x| x != llvm::AtomicOrdering::NotAtomic)) {
             continue;
         }
-        let a = llvm::AddressOfOp { global_name: AttrData::SymbolRef(alloc::vec![Str::from(f)]), res: ssa.value(res).ty(), ..Default::default() };
+        let a = llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&f)]).into())), res: ssa.value(res).ty(), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&a, At::Before(o));
         ssa.value_mut(res).replace_all_uses(new);
         ssa.op_mut(o).erase();
@@ -150,9 +153,9 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
         if llvm::CallOp::callee_of(ssa, o).is_some() || llvm::CallOp::var_callee_type_of(ssa, o).is_some() {
             continue;
         }
-        let Some(f) = ssa.value(fp).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)).filter(|f| funcs.contains(f)) else { continue };
+        let Some(f) = ssa.value(fp).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)).filter(|f| funcs.contains(f)) else { continue };
         let Some(mut d) = ssa.op(o).get::<llvm::CallOp>() else { continue };
-        d.callee = Some(AttrData::SymbolRef(alloc::vec![Str::from(f)]));
+        d.callee = Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&f)]).into())));
         d.callee_operands.remove(0);
         let new = Build::new(ssa, cx.dialects()).op(&d, At::Before(o));
         let (olds, news) = (ssa.op(o).results().to_vec(), ssa.op(new).results().to_vec());
@@ -164,13 +167,13 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpI
 }
 
 /// 整数数组常量全局量的各项（`dense<[..]> : tensor<N x iK>` 或 `dense<v>`）：（位宽 K, 各项的低 K 位）
-fn int_table(g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
-    let Some(AttrData::Builtin { name, body, ty: Some(TypeData::Shaped(sh)) }) = &g.value else { return None };
-    if &**name != "dense" || sh.kind != mlircontext::ShapedKind::Tensor {
+fn int_table(ctx: &Context, g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
+    let Some(AttrData::Builtin { name, body, ty: Some(TypeData::Shaped(sh)) }) = g.value.map(|x| ctx.attr_data(x)) else { return None };
+    if ctx.sym_str(*name) != "dense" || sh.kind != mlircontext::ShapedKind::Tensor {
         return None;
     }
     let [mlircontext::Dim::Static(n)] = sh.shape.as_deref()? else { return None };
-    let n = *n;
+    let n = n;
     let TypeData::Integer { width: k, .. } = *sh.elem else { return None };
     if !(1..=64).contains(&k) {
         return None;
@@ -187,22 +190,24 @@ fn int_table(g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
 
 /// 模块里各个整数数组的 `constant` 全局量：名字 →（位宽, 各项）
 fn int_tables(ssa: &StaticSingleAssignment<'_>, all: &[OpId]) -> BTreeMap<String, (u32, Vec<u64>)> {
-    all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).filter_map(|g| Some((g.sym_name.clone(), int_table(&g)?))).collect()
+    let ctx = ssa.ctx();
+    all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).filter_map(|g| Some((g.sym_name.clone(), int_table(ctx, &g)?))).collect()
 }
 
 /// 从整数数组常量全局量的常量偏移处读整数（不超过 64 位、整字节）：换成常量（见模块说明）。按小端拼
 fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpId]) {
+    let ctx = cx.ctx();
     let tables = int_tables(ssa, all);
     if tables.is_empty() {
         return;
     }
     for &o in all {
         let Some(ld) = ssa.op(o).get::<llvm::LoadOp>().filter(|l| !l.volatile_ && l.ordering.is_none_or(|x| x == llvm::AtomicOrdering::NotAtomic)) else { continue };
-        let res = ssa.op(o).result(0);
-        let TypeData::Integer { width: w, .. } = *ssa.value(res).ty() else { continue };
+        let res = ssa.op(o).results()[0];
+        let TypeData::Integer { width: w, .. } = ctx.ty_data(ssa.value(res).ty()) else { continue };
         let (base, off) = decompose(ssa, ld.addr);
-        let Some((k, vals)) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)).and_then(|g| tables.get(&g)) else { continue };
-        if w % 8 != 0 || w > 64 || k % 8 != 0 {
+        let Some((k, vals)) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)).and_then(|g| tables.get(&g)) else { continue };
+        if w % 8 != 0 || w > &64 || k % 8 != 0 {
             continue;
         }
         // 第 i 个字节：所在的项里从低到高
@@ -212,8 +217,8 @@ fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &
         let v = (0..n).fold(0u64, |acc, i| acc | byte(off + i) << (8 * i));
         // 按有符号写（`i8` 的 200 写成 -56），同常量层读回的约定
         let signed = ((v << (64 - w)) as i64) >> (64 - w);
-        let ty = IntoStatic::into_static(ssa.value(res).ty().clone());
-        let c = llvm::ConstantOp { value: Attribute::of_int(signed.into(), ty), res: ssa.value(res).ty(), ..Default::default() };
+        let ty = ssa.value(res).ty().clone();
+        let c = llvm::ConstantOp { value: ctx.attr(AttrData::int(signed.into(), Some(ty))), res: ssa.value(res).ty(), ..Default::default() };
         let new = Build::new(ssa, cx.dialects()).value(&c, At::Before(o));
         ssa.value_mut(res).replace_all_uses(new);
         ssa.op_mut(o).erase();
@@ -222,6 +227,7 @@ fn fold_const_loads(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &
 
 /// 查表比较折成常量（见模块说明）
 fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all: &[OpId]) {
+    let ctx = cx.ctx();
     use llvm::ICmpPredicate as P;
     let tables = int_tables(ssa, all);
     if tables.is_empty() {
@@ -230,7 +236,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
     for &o in all {
         let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { continue };
         let Some(rc) = ssa.const_u64(c.rhs) else { continue };
-        let TypeData::Integer { width: w, .. } = *ssa.value(c.lhs).ty() else { continue };
+        let TypeData::Integer { width: w, .. } = ctx.ty_data(ssa.value(c.lhs).ty()) else { continue };
         // 左边：可选的 zext / sext，再是从表里按一个动态下标读的
         let (x, ext) = match (ssa.value(c.lhs).defining::<llvm::ZExtOp>(), ssa.value(c.lhs).defining::<llvm::SExtOp>()) {
             (Some(z), _) => (z.arg, Some(false)),
@@ -239,22 +245,22 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
         };
         let Some(ld) = ssa.value(x).defining::<llvm::LoadOp>().filter(|l| !l.volatile_) else { continue };
         let Some(g) = ssa.value(ld.addr).defining::<llvm::GEPOp>() else { continue };
-        let Some(t) = ssa.value(g.base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
+        let Some(t) = ssa.value(g.base).defining::<llvm::AddressOfOp>().and_then(|a| sym(ctx, a.global_name)) else { continue };
         let Some((k, vals)) = tables.get(&t) else { continue };
-        let TypeData::Integer { width: lw, .. } = *ssa.value(x).ty() else { continue };
-        let esize = match &g.elem_type {
-            AttrData::Type(et) => crate::layout::size_of(&LlvmLayout::<P64>::new(), et),
+        let TypeData::Integer { width: lw, .. } = ctx.ty_data(ssa.value(x).ty()) else { continue };
+        let esize = match ctx.attr_data(g.elem_type) {
+            AttrData::Type(et) => crate::layout::size_of(ctx, &LlvmLayout::<P64>::new(), *et),
             _ => None,
         };
         if lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {
             continue;
         }
-        let AttrData::DenseArray { values, .. } = &g.raw_constant_indices else { continue };
+        let AttrData::DenseArray { values, .. } = ctx.attr_data(g.raw_constant_indices) else { continue };
         if values.len() != 1 {
             continue;
         }
         // 每一项扩展到比较的位宽再比
-        let wm = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
+        let wm = if w >= &64 { u64::MAX } else { (1u64 << w) - 1 };
         let sx = |v: u64, from: u32| -> i64 { if from >= 64 { v as i64 } else { ((v << (64 - from)) as i64) >> (64 - from) } };
         let widen = |v: u64| -> u64 {
             match ext {
@@ -263,7 +269,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
             }
         };
         let eval = |a: u64| -> bool {
-            let (sa, sb) = (sx(a, w), sx(rc & wm, w));
+            let (sa, sb) = (sx(a, *w), sx(rc & wm, *w));
             let (ua, ub) = (a, rc & wm);
             match c.predicate {
                 P::Eq => ua == ub,
@@ -284,8 +290,8 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, all
             continue;
         }
         let h1 = mlircontext::Ty::I1;
-        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: AttrData::Bool(first), res: h1, ..Default::default() }, At::Before(o));
-        let r = ssa.op(o).result(0);
+        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(first)), res: h1, ..Default::default() }, At::Before(o));
+        let r = ssa.op(o).results()[0];
         ssa.value_mut(r).replace_all_uses(k1);
         ssa.op_mut(o).erase();
     }
@@ -297,6 +303,7 @@ impl Pass for ConstantCopyElim {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         if !ssa.op(op).is::<builtin::ModuleOp>() {
             return Ok(());
         }
@@ -320,7 +327,7 @@ impl Pass for ConstantCopyElim {
         for a in allocas {
             let Some(al) = ssa.op(a).get::<llvm::AllocaOp>() else { continue };
             let Some(size) = alloca_bytes(ssa, &al) else { continue };
-            let root = ssa.op(a).result(0);
+            let root = ssa.op(a).results()[0];
             // 看全部用处：从同一个常量全局量整块复制进来的、读、getelementptr、lifetime
             let (mut copies, mut lifetimes) = (Vec::new(), Vec::new());
             let mut global: Option<(String, ValueId)> = None;
@@ -328,7 +335,7 @@ impl Pass for ConstantCopyElim {
             for u in uses_of(ssa, root, &LlvmLayout::<P64>::new()) {
                 match u.kind {
                     UseKind::Copy { dst: true, other, len, volatile: false, moved: false, .. } if u.ptr == root => {
-                        let src = ssa.value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(&g.global_name));
+                        let src = ssa.value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(ctx, g.global_name));
                         let good = ssa.const_u64(len) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
                         let same = global.is_none() || matches!((&global, &src), (Some((g, _)), Some(n)) if g == n);
                         if !good || !same {
@@ -376,7 +383,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

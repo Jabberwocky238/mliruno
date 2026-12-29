@@ -7,7 +7,7 @@ pub(crate) use after::{AfterCall, CallFacts};
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::behaviors::Roles;
 
@@ -56,7 +56,7 @@ impl CallSites {
 /// 问一个值是否活过某次调用（调用之后还要用、不是调用自己的结果）：从各使用处沿前驱往回走到定义，看路上有没有调用。
 /// 只走问到的值活跃的块；对整个函数求活跃集合要反复扫到不动点，长的直线代码里块数、集合大小、轮数一起涨，是立方级
 pub(crate) struct AcrossCall<'s, 'a> {
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     sites: CallSites,
     /// 各块最近一次是为第几个值走到的
     seen: IdMap<BlockId, u32>,
@@ -65,7 +65,7 @@ pub(crate) struct AcrossCall<'s, 'a> {
 }
 
 impl<'s, 'a> AcrossCall<'s, 'a> {
-    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'_>, region: RegionId, roles: &Roles) -> Self {
+    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, region: RegionId, roles: &Roles) -> Self {
         Self { ssa, sites: CallSites::new(ssa, ssa.region(region).blocks(), roles), seen: IdMap::default(), round: 0, todo: Vec::new() }
     }
 

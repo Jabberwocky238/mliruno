@@ -4,17 +4,17 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 块间回边（上游 `Backedges`）
 pub(crate) struct Backedges<'s, 'a> {
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     visited: BTreeSet<BlockId>,
     edges: BTreeSet<(BlockId, BlockId)>,
 }
 
 impl<'s, 'a> Backedges<'s, 'a> {
-    pub(crate) fn count(ssa: &'s StaticSingleAssignment<'_>, op: OpId) -> usize {
+    pub(crate) fn count(ssa: &'s StaticSingleAssignment<'a>, op: OpId) -> usize {
         let mut b = Self { ssa, visited: BTreeSet::new(), edges: BTreeSet::new() };
         b.op(op);
         b.edges.len()

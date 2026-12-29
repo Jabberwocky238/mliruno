@@ -18,11 +18,12 @@ pub(super) struct Pattern<'p, 'r, 's, 'a> {
 
 impl Pattern<'_, '_, '_, '_> {
     pub(super) fn filter(&self, l: OpId, level: usize) -> bool {
+        let ctx = self.an.cx.ctx();
         if !self.parallel.contains(&l) {
             return false;
         }
         let mut dim = -1;
-        if !self.an.vectorizable(l, Some(&mut dim)) {
+        if !self.an.vectorizable(ctx, l, Some(&mut dim)) {
             return false;
         }
         let f = (self.fastest)(level);

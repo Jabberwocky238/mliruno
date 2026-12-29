@@ -8,6 +8,8 @@
 //!
 //! 静态的下界、上界、步长先依次建成 `arith.constant`（上游 `getLowerBound` / `getUpperBound` / `getStep`）。
 
+use mlirformat::Const;
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -137,22 +139,23 @@ struct Lowering<'r, 's, 'a> {
 impl Lowering<'_, '_, '_> {
     /// 静态与动态合成一列值：静态的在 forall 前建 `arith.constant`（上游 `getValueOrCreateConstantIndexOp`）
     fn values(&mut self, stat: Attr, dynamic: &[ValueId]) -> Vec<ValueId> {
+        let ctx = self.rw.ctx();
         let mut d = dynamic.iter();
         let mut out = Vec::new();
-        for x in stat.ints().unwrap_or_default() {
+        for x in Const::ints_of(ctx, stat).unwrap_or_default() {
             if x == i64::MIN {
                 out.extend(d.next().copied());
             } else {
-                out.push(self.rw.create_value(&arith::Constant { value: Attribute::index(x), result: Ty::INDEX, ..Default::default() }, self.op));
+                out.push(self.rw.create_value(&arith::Constant { value: ctx.integer(i128::from(x), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, self.op));
             }
         }
         out
     }
 
     fn bounds(&mut self, f: &scf::ForallOp) -> (Vec<ValueId>, Vec<ValueId>, Vec<ValueId>) {
-        let lbs = self.values(&f.static_lower_bound, &f.dynamic_lower_bound);
-        let ubs = self.values(&f.static_upper_bound, &f.dynamic_upper_bound);
-        let steps = self.values(&f.static_step, &f.dynamic_step);
+        let lbs = self.values(f.static_lower_bound, &f.dynamic_lower_bound);
+        let ubs = self.values(f.static_upper_bound, &f.dynamic_upper_bound);
+        let steps = self.values(f.static_step, &f.dynamic_step);
         (lbs, ubs, steps)
     }
 
@@ -191,11 +194,12 @@ impl Lowering<'_, '_, '_> {
     }
 
     fn to_parallel(&mut self, f: &scf::ForallOp) {
+        let ctx = self.rw.ctx();
         let Some(body) = self.body(f) else { return };
         let (lbs, ubs, steps) = self.bounds(f);
         let mut attrs = Vec::new();
         if let Some(m) = &f.mapping {
-            attrs.push(NamedAttr { name: Str::from(String::from("mapping")), value: Some(m.clone()) });
+            attrs.push((ctx.sym("mapping"), m.clone()));
         }
         let p = self.rw.create(&scf::ParallelOp { lower_bound: lbs, upper_bound: ubs, step: steps, attrs, ..Default::default() }, self.op);
         if let Some(t) = self.rw.ssa().block(body).last_op() {

@@ -13,7 +13,7 @@
 use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, ValueId, Context};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Gpr};
@@ -55,11 +55,11 @@ impl Width {
 }
 
 /// 比字窄的值所在的字：（对齐的地址，位移，掩码）
-fn locate<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, ptr: ValueId, w: u32) -> (ValueId, ValueId, ValueId) {
+fn locate<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, ptr: ValueId, w: u32) -> (ValueId, ValueId, ValueId) {
     let aligned = e.andi(ptr, -4);
     let byte = e.andi(ptr, 3);
     let shift = e.slli(byte, 3);
-    let ones = e.li((1i64 << w) - 1);
+    let ones = e.li(ctx, (1i64 << w) - 1);
     let mask = e.sll(ones, shift);
     (aligned, shift, mask)
 }
@@ -72,14 +72,14 @@ fn insert<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, word: ValueId, field: ValueId,
 }
 
 /// 掩码选择 `c`（0 / 1）`? a : b`
-fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
-    let m = e.neg(c);
+fn pick<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+    let m = e.neg(ctx, c);
     insert(e, b, a, m)
 }
 
 /// LR/SC 循环，插在 `e` 的位置之前（所在块从那里拆开）：循环头 `lr` 取旧字；给了 `check` 时它给出的两个值不等就跳出
 /// 循环（`cmpxchg`）；`merge` 由旧字算要写回的字，`sc` 失败回循环头。返回旧字（循环头里定义，支配之后的代码）
-fn llsc<X: RvXlen>(
+fn llsc<X: RvXlen>(ctx: &Context, 
     e: &mut Emit<'_, '_, '_, X>,
     addr: ValueId,
     double: bool,
@@ -87,7 +87,7 @@ fn llsc<X: RvXlen>(
     check: Option<&dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId) -> (ValueId, ValueId)>,
     merge: &dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId) -> ValueId,
 ) -> Option<ValueId> {
-    let z = e.zero();
+    let z = e.zero(ctx);
     let at = e.at();
     let from = e.rw.ssa().op(at).parent_block()?;
     let head = e.rw.split_block(at);
@@ -116,15 +116,16 @@ fn llsc<X: RvXlen>(
 }
 
 /// 字段里的值（已右移到低位、比字窄时按 `signed` 扩展）与 `v` 比，`max` 为真时取大的：返回选中的
-fn extreme<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, field: ValueId, v: ValueId, signed: bool, max: bool) -> ValueId {
+fn extreme<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, field: ValueId, v: ValueId, signed: bool, max: bool) -> ValueId {
     let (a, b) = if max { (field, v) } else { (v, field) };
     let take_v = if signed { e.slt(a, b) } else { e.sltu(a, b) };
-    pick(e, take_v, v, field)
+    pick(ctx, e, take_v, v, field)
 }
 
 /// llvm.atomicrmw（[`ISel::atomic_rmw`](crate::behaviors::ISel::atomic_rmw) 的目标原语）
 pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRMWOp) -> bool {
-    let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
+    let ctx = rw.ctx();
+    let Some(Class::X(w)) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };
     let bin = r.bin_op;
     if !matches!(
@@ -135,10 +136,10 @@ pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llv
     }
     let ord = bits(r.ordering);
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(ptr), Some(val)) = (e.get(r.ptr), e.get(r.val)) else { return false };
+    let (Some(ptr), Some(val)) = (e.get(ctx, r.ptr), e.get(ctx, r.val)) else { return false };
     let v = match width {
-        Width::Narrow(w) => narrow(&mut e, bin, ord, ptr, val, w),
-        Width::Word | Width::Double => word(&mut e, bin, ord, ptr, val, width == Width::Double),
+        Width::Narrow(w) => narrow(ctx, &mut e, bin, ord, ptr, val, w),
+        Width::Word | Width::Double => word(ctx, &mut e, bin, ord, ptr, val, width == Width::Double),
     };
     let Some(v) = v else { return false };
     Cast::replace(e.rw, op, &[v]);
@@ -146,15 +147,15 @@ pub(super) fn atomic_rmw<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llv
 }
 
 /// 字 / 双字的 `atomicrmw`：有 AMO 的一条，`nand` 用 LR/SC 循环
-fn word<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (bool, bool), rs1: ValueId, val: ValueId, double: bool) -> Option<ValueId> {
+fn word<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (bool, bool), rs1: ValueId, val: ValueId, double: bool) -> Option<ValueId> {
     let rd = Gpr::default();
     if bin == AtomicBinOp::Nand {
-        return llsc(e, rs1, double, (aq, rl), None, &|l, old| {
+        return llsc(ctx, e, rs1, double, (aq, rl), None, &|l, old| {
             let x = l.and(old, val);
             l.xori(x, -1)
         });
     }
-    let rs2 = if bin == AtomicBinOp::Sub { e.neg(val) } else { val };
+    let rs2 = if bin == AtomicBinOp::Sub { e.neg(ctx, val) } else { val };
     Some(match (bin, double) {
         (AtomicBinOp::Xchg, false) => e.v(&riscv::AmoswapW { rs2, rs1, rd, aq, rl, ..Default::default() }),
         (AtomicBinOp::Add | AtomicBinOp::Sub, false) => e.v(&riscv::AmoaddW { rs2, rs1, rd, aq, rl, ..Default::default() }),
@@ -179,9 +180,9 @@ fn word<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (boo
 }
 
 /// 比字窄（`w` 位）的 `atomicrmw`：在 `ptr` 所在的对齐字里操作，返回旧值（按约定符号扩展）
-fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (bool, bool), ptr: ValueId, val: ValueId, w: u32) -> Option<ValueId> {
+fn narrow<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (bool, bool), ptr: ValueId, val: ValueId, w: u32) -> Option<ValueId> {
     let rd = Gpr::default();
-    let (aligned, shift, mask) = locate(e, ptr, w);
+    let (aligned, shift, mask) = locate(ctx, e, ptr, w);
     let x = e.zext(val, w);
     let inc = e.sll(x, shift);
     let old = match bin {
@@ -197,7 +198,7 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
             let max = matches!(bin, AtomicBinOp::Max | AtomicBinOp::Umax);
             // 比较用的值：有符号的按约定已符号扩展，无符号的零扩展
             let v = if signed { val } else { x };
-            llsc(e, aligned, false, (aq, rl), None, &|l, old| {
+            llsc(ctx, e, aligned, false, (aq, rl), None, &|l, old| {
                 let f = l.srl(old, shift);
                 let f = if signed { l.sext(f, w) } else { l.zext(f, w) };
                 let pick = extreme(l, f, v, signed, max);
@@ -206,7 +207,7 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
                 insert(l, old, field, mask)
             })?
         }
-        _ => llsc(e, aligned, false, (aq, rl), None, &|l, old| {
+        _ => llsc(ctx, e, aligned, false, (aq, rl), None, &|l, old| {
             let new = match bin {
                 AtomicBinOp::Xchg => inc,
                 AtomicBinOp::Add => l.add(old, inc),
@@ -226,28 +227,29 @@ fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (b
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
 pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
-    let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
+    let ctx = rw.ctx();
+    let Some(Class::X(w)) = Class::of_xlen::<X>(ctx, rw.ssa().value(r.val).ty()) else { return false };
     let Some(width) = Width::of::<X>(w) else { return false };
-    let Some(leaves) = agg::leaves_of::<X>(rw.ssa().cfg().interners().legacy_type(r.res)) else { return false };
+    let Some(leaves) = agg::leaves_of::<X>(ctx, r.res) else { return false };
     let (s_aq, s_rl) = bits(r.success_ordering);
     let (f_aq, _) = bits(r.failure_ordering);
     let ord = (s_aq || f_aq, s_rl);
     let mut e = Emit::<X>::new(rw, op);
-    let (Some(ptr), Some(cmp), Some(new)) = (e.get(r.ptr), e.get(r.cmp), e.get(r.val)) else { return false };
+    let (Some(ptr), Some(cmp), Some(new)) = (e.get(ctx, r.ptr), e.get(ctx, r.cmp), e.get(ctx, r.val)) else { return false };
     let (old, ok) = match width {
         Width::Word | Width::Double => {
             let double = width == Width::Double;
-            let Some(old) = llsc(&mut e, ptr, double, ord, Some(&|_, old| (old, cmp)), &|_, _| new) else { return false };
+            let Some(old) = llsc(ctx, &mut e, ptr, double, ord, Some(&|_, old| (old, cmp)), &|_, _| new) else { return false };
             let d = e.xor(old, cmp);
             (old, e.seqz(d))
         }
         Width::Narrow(w) => {
-            let (aligned, shift, mask) = locate(&mut e, ptr, w);
+            let (aligned, shift, mask) = locate(ctx, &mut e, ptr, w);
             let c = e.zext(cmp, w);
             let want = e.sll(c, shift);
             let n = e.zext(new, w);
             let put = e.sll(n, shift);
-            let Some(word) = llsc(
+            let Some(word) = llsc(ctx, 
                 &mut e,
                 aligned,
                 false,
@@ -264,8 +266,8 @@ pub(super) fn cmpxchg<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::
             (e.sext(v, w), ok)
         }
     };
-    let ty = e.rw.ssa().cfg().interners().legacy_type(r.res).clone();
-    let Some(v) = agg::assemble(e.rw, op, &ty, &leaves, &[alloc::vec![old], alloc::vec![ok]]) else { return false };
+    let ty = r.res.clone();
+    let Some(v) = agg::assemble(e.rw, op, ty, &leaves, &[alloc::vec![old], alloc::vec![ok]]) else { return false };
     rw.replace(op, &[v]);
     true
 }

@@ -4,7 +4,7 @@ use core::ops::Range;
 use smallvec::smallvec;
 
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::memref;
 
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};

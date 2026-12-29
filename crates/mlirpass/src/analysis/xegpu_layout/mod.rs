@@ -7,8 +7,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId};
-use mlirformat::Shaped;
+use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context, Attr, TypeTrait};
+use mlirformat::{Shaped, Const};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlircontext::{Def, StaticSingleAssignment};
 
@@ -26,24 +26,25 @@ fn of(a: Option<Attr>) -> Option<Layout> {
 
 /// 锚点 op 的结果布局；不是锚点时为 `None`
 fn anchor_result(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Option<Option<Layout>> {
+    let ctx = ssa.ctx();
     let r = ssa.op(op);
     if let Some(l) = r.get::<xegpu::LoadNdOp>() {
-        return Some(of(l.layout.as_ref()));
+        return Some(of(l.layout));
     }
     if let Some(d) = r.get::<xegpu::DpasOp>() {
-        return Some(of(d.layout_cd.as_ref()));
+        return Some(of(d.layout_cd));
     }
     if let Some(d) = r.get::<xegpu::DpasMxOp>() {
-        return Some(of(d.layout_cd.as_ref()));
+        return Some(of(d.layout_cd));
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
-        return Some(Layout::of(&c.target_layout));
+        return Some(Layout::of(c.target_layout, ctx));
     }
     if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
-        return Some(of(l.layout.as_ref()));
+        return Some(of(l.layout));
     }
     if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
-        return Some(of(l.layout.as_ref()));
+        return Some(of(l.layout));
     }
     if r.is::<xegpu::StoreNdOp>() || r.is::<xegpu::PrefetchNdOp>() || anchor_name(r.name()) {
         return Some(None);
@@ -66,12 +67,13 @@ fn anchor_name(name: &str) -> bool {
 
 /// 锚点 op 第 `idx` 个操作数的布局；不是锚点时为 `None`
 fn anchor_operand(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Option<Option<Layout>> {
+    let ctx = ssa.ctx();
     let r = ssa.op(op);
     if let Some(d) = r.get::<xegpu::DpasOp>() {
         return Some(match idx {
-            0 => of(d.layout_a.as_ref()),
-            1 => of(d.layout_b.as_ref()),
-            2 => of(d.layout_cd.as_ref()),
+            0 => of(d.layout_a),
+            1 => of(d.layout_b),
+            2 => of(d.layout_cd),
             _ => None,
         });
     }
@@ -90,46 +92,46 @@ fn anchor_operand(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Opt
         return Some(ls.get(idx).copied().flatten().and_then(Layout::of));
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
-        return Some(Layout::of(&c.input_layout));
+        return Some(Layout::of(c.input_layout, ctx));
     }
     if let Some(l) = r.get::<xegpu::LoadNdOp>() {
-        return Some(if idx == 0 { of(l.layout.as_ref()) } else { None });
+        return Some(if idx == 0 { of(l.layout) } else { None });
     }
     if let Some(p) = r.get::<xegpu::PrefetchNdOp>() {
-        return Some(if idx == 0 { of(p.layout.as_ref()) } else { None });
+        return Some(if idx == 0 { of(p.layout) } else { None });
     }
     if let Some(s) = r.get::<xegpu::StoreNdOp>() {
-        return Some(if idx < 2 { of(s.layout.as_ref()) } else { None });
+        return Some(if idx < 2 { of(s.layout) } else { None });
     }
     if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
-        let layout = of(l.layout.as_ref());
-        return Some(if idx >= 1 && chunk_size(l.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
+        let layout = of(l.layout);
+        return Some(if idx >= 1 && chunk_size(ctx, l.chunk_size) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
     }
     if let Some(s) = r.get::<xegpu::StoreScatterOp>() {
-        let layout = of(s.layout.as_ref());
-        return Some(if idx >= 2 && chunk_size(s.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
+        let layout = of(s.layout);
+        return Some(if idx >= 2 && chunk_size(ctx, s.chunk_size) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
     }
     if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
-        return Some(if idx == 0 { of(l.layout.as_ref()) } else { None });
+        return Some(if idx == 0 { of(l.layout) } else { None });
     }
     if let Some(s) = r.get::<xegpu::StoreMatrixOp>() {
-        return Some(if idx < 2 { of(s.layout.as_ref()) } else { None });
+        return Some(if idx < 2 { of(s.layout) } else { None });
     }
     anchor_name(r.name()).then_some(None)
 }
 
 /// `chunk_size`（缺省 1）
-pub(crate) fn chunk_size(a: Option<Attr>) -> i64 {
-    a.and_then(|a| a.as_i64()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
+pub(crate) fn chunk_size(ctx: &Context, a: Option<Attr>) -> i64 {
+    a.and_then(|a| ctx.attr_data(a).as_i64()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
 }
 
 /// 描述符类型自带的布局
-fn tdesc_layout(ty: Ty) -> Option<Layout> {
-    TensorDesc::of(ty)?.layout
+fn tdesc_layout(ctx: &Context, ty: Ty) -> Option<Layout> {
+    TensorDesc::of(ty, ctx)?.layout
 }
 
-fn is_vector(ty: Ty) -> bool {
-    fixed_vector_dims(ty).is_some()
+fn is_vector(ctx: &Context, ty: Ty) -> bool {
+    fixed_vector_dims(ctx, ty).is_some()
 }
 
 /// 各值、各操作数的布局（算过的记下来）
@@ -157,23 +159,24 @@ impl XeGpuLayouts {
     }
 
     fn compute(&mut self, ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Layout> {
+        let ctx = ssa.ctx();
         let ty = ssa.value(v).ty();
         match ssa.value(v).def() {
             Def::Result(op, i) => {
                 if let Some(l) = anchor_result(ssa, op) {
                     return if i == 0 { l } else { None };
                 }
-                self.from_uses(ssa, v).or_else(|| tdesc_layout(ty))
+                self.from_uses(ssa, v).or_else(|| tdesc_layout(ctx, ty))
             }
             Def::Arg(b, i) => {
                 let parent = ssa.block(b).parent_op();
                 let looped = parent.is_some_and(|p| ssa.op(p).is::<scf::For>());
                 if (looped && i > 0) || parent.is_some_and(|p| ssa.op(p).is::<scf::While>()) {
-                    return self.from_uses(ssa, v).or_else(|| tdesc_layout(ty));
+                    return self.from_uses(ssa, v).or_else(|| tdesc_layout(ctx, ty));
                 }
-                tdesc_layout(ty)
+                tdesc_layout(ctx, ty)
             }
-            Def::Forward => None,
+            Def::Forward(_) => None,
         }
     }
 
@@ -185,13 +188,14 @@ impl XeGpuLayouts {
 
     /// 操作数的布局（MLIR `getDistributeLayoutAttr(OpOperand)`，含反推出来的临时布局）
     pub(crate) fn operand(&mut self, ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize) -> Option<Layout> {
+        let ctx = ssa.ctx();
         if let Some(l) = anchor_operand(ssa, op, idx) {
             return l;
         }
         let r = ssa.op(op);
-        let v = r.operand(idx);
+        let v = r.operands()[idx];
         let ty = ssa.value(v).ty();
-        if !is_vector(ty) && TensorDesc::of(ty).is_none() {
+        if !is_vector(ctx, ty) && TensorDesc::of(ty, ctx).is_none() {
             return None;
         }
         // `scf.while` 的初值：取前块对应参数的布局
@@ -214,7 +218,7 @@ impl XeGpuLayouts {
         }
         // 循环的迭代初值：取对应块参数的布局
         if r.is::<scf::For>() {
-            let body = ssa.region(r.region(0)).blocks().first().copied()?;
+            let body = ssa.region(r.regions()[0]).blocks().first().copied()?;
             let k = idx.checked_sub(3)?;
             let arg = *ssa.block(body).args().get(k + 1)?;
             return self.value(ssa, arg);
@@ -239,28 +243,29 @@ impl XeGpuLayouts {
             if let Some(l) = self.value(ssa, res) {
                 return Some(l);
             }
-            let body = ssa.region(ssa.op(parent).region(0)).blocks().first().copied()?;
+            let body = ssa.region(ssa.op(parent).regions()[0]).blocks().first().copied()?;
             let arg = *ssa.block(body).args().get(idx + 1)?;
             return self.value(ssa, arg);
         }
         // 普通 op：只推向量操作数，从唯一结果的布局推回来（MLIR `inferSourceLayoutFromResultForNonAnchorOp`）
         let single = r.results().len() == 1 || r.is::<vector::DeinterleaveOp>();
-        if !is_vector(ty) || !single || !r.regions().is_empty() {
+        if !is_vector(ctx, ty) || !single || !r.regions().is_empty() {
             return None;
         }
-        let res = r.result(0);
+        let res = r.results()[0];
         let res_ty = ssa.value(res).ty();
         let l = self.value(ssa, res)?;
         infer_source(ssa, op, idx, l, res_ty, ty)
     }
 }
 
-fn ints(a: Attr) -> Vec<i64> {
-    a.ints().unwrap_or_default()
+fn ints(ctx: &Context, a: Attr) -> Vec<i64> {
+    Const::ints_of(ctx, a).unwrap_or_default()
 }
 
 /// 从结果布局推操作数布局
 fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Layout, res_ty: Ty, src_ty: Ty) -> Option<Layout> {
+    let ctx = ssa.ctx();
     let r = ssa.op(op);
     if r.is::<vector::MultiDimReductionOp>() {
         // 结果是切掉归约维的切片布局，源就是它的父布局；累加值同结果
@@ -271,7 +276,7 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
         };
     }
     if let Some(t) = r.get::<vector::TransposeOp>() {
-        let perm = ints(&t.permutation);
+        let perm = ints(ctx, t.permutation);
         let mut inv = alloc::vec![0i64; perm.len()];
         for (i, &p) in perm.iter().enumerate() {
             *inv.get_mut(usize::try_from(p).ok()?)? = i as i64;
@@ -280,7 +285,7 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
     }
     if r.is::<vector::BroadcastOp>() {
         // MLIR `inferBroadcastSourceLayout`
-        let (rs, ss) = (fixed_vector_dims(res_ty)?, fixed_vector_dims(src_ty)?);
+        let (rs, ss) = (fixed_vector_dims(ctx, res_ty)?, fixed_vector_dims(ctx, src_ty)?);
         let diff = rs.len().checked_sub(ss.len())?;
         let bcast: Vec<i64> = (diff..rs.len()).filter(|&i| ss[i - diff] == 1 && rs[i] != 1).map(|i| i as i64).collect();
         let mut l = if bcast.is_empty() { res } else { res.set_unit_dim_data(&bcast)? };
@@ -296,7 +301,7 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
     }
     if r.is::<vector::ShapeCastOp>() {
         // 只是添了大小 1 的维：切掉这些维（MLIR `inferShapeCastSourceLayout` 用例 1）
-        let (rs, ss) = (fixed_vector_dims(res_ty)?, fixed_vector_dims(src_ty)?);
+        let (rs, ss) = (fixed_vector_dims(ctx, res_ty)?, fixed_vector_dims(ctx, src_ty)?);
         if rs == ss {
             return Some(res);
         }
@@ -314,7 +319,7 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
         return (k == ss.len()).then(|| res.slice(&expanded));
     }
     if r.is::<vector::BitCastOp>() {
-        let (rb, sb) = (res_ty.element_type().bit_width()? as i64, src_ty.element_type().bit_width()? as i64);
+        let (rb, sb) = (ctx.bit_width(ctx.elem(res_ty))? as i64, ctx.bit_width(ctx.elem(src_ty))? as i64);
         return if sb <= rb { res.map_last_data(|x| x * (rb / sb)) } else { res.map_last_data(|x| x / (sb / rb)) };
     }
     if r.is::<vector::InterleaveOp>() {
@@ -324,12 +329,12 @@ fn infer_source(ssa: &StaticSingleAssignment<'_>, op: OpId, idx: usize, res: Lay
         return res.map_last_data(|x| x * 2);
     }
     // 逐元素 op 等：形状相同即同一布局
-    (fixed_vector_dims(res_ty) == fixed_vector_dims(src_ty)).then_some(res)
+    (fixed_vector_dims(ctx, res_ty) == fixed_vector_dims(ctx, src_ty)).then_some(res)
 }
 
 /// 定长向量的各维；有可伸缩维时为 `None`
-pub(crate) fn fixed_vector_dims(ty: Ty) -> Option<Vec<i64>> {
-    let s = Shaped::vector(ty).ok()?.shaped();
+pub(crate) fn fixed_vector_dims(ctx: &Context, ty: Ty) -> Option<Vec<i64>> {
+    let s = Shaped::of(Shaped::vector(ty, ctx)?, ctx);
     let dims = s.shape.as_ref()?;
     if dims.iter().any(|d| matches!(d, Dim::Scalable(_))) {
         return None;

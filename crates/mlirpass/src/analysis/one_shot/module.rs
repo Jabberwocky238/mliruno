@@ -2,13 +2,14 @@
 //! 按调用关系排好函数（先被调、后调用），逐个分析函数体，再算出每个函数的参数读写、返回值与参数的等价 / 别名，
 //! 供调用处使用。互相递归的函数只分析函数体。
 
+use crate::consts::Signature;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attr, AttrData, Context, OpId};
 use mlirformat::dialects::func;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::OneShotAnalyzer;
 use super::{Failure, OneShotConfig};
@@ -17,13 +18,13 @@ use crate::{BufferAnalysis, OneShotState};
 
 /// 模块级分析
 pub(crate) struct OneShotModule<'r, 'a> {
-    ssa: &'r StaticSingleAssignment<'_>,
+    ssa: &'r StaticSingleAssignment<'a>,
     pass: OneShotConfig<'r>,
     ctx: &'r Context,
 }
 
 impl<'r, 'a> OneShotModule<'r, 'a> {
-    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'_>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
+    pub(crate) fn new(ssa: &'r StaticSingleAssignment<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
         Self { ssa, pass, ctx }
     }
 
@@ -47,13 +48,13 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
     }
 
     /// 签名里有张量
-    fn tensor_signature(&self, f: OpId) -> bool {
-        self.ssa.op(f).get::<func::FuncOp>().and_then(|f| f.function_type.function().map(|t| t.inputs.iter().chain(&t.results).any(BufferAnalysis::is_tensor))).unwrap_or(false)
+    fn tensor_signature(&self, ctx: &Context, f: OpId) -> bool {
+        self.ssa.op(f).get::<func::FuncOp>().and_then(|f| Signature::of(ctx, f.function_type).map(|t| t.inputs.iter().chain(&t.results).any(BufferAnalysis::is_tensor))).unwrap_or(false)
     }
 
     /// 按调用关系排序（上游 `getFuncOpsOrderedByCalls`）：不调用（签名带张量的）其他函数的在前；
     /// 第二项是互相递归、排不出来的函数
-    pub(crate) fn ordered(&self, module: OpId) -> Result<(Vec<OpId>, Vec<OpId>), Failure> {
+    pub(crate) fn ordered(&self, ctx: &Context, module: OpId) -> Result<(Vec<OpId>, Vec<OpId>), Failure> {
         let a = self.a(None);
         // 函数 → 调用它的函数（按首次出现）；函数 → 它调用的、尚未排好的函数个数（按函数出现顺序）
         let mut called_by: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
@@ -61,8 +62,8 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
         for f in self.funcs(module) {
             let mut n = 0;
             for c in self.ssa.op(f).preorder().filter(|&o| self.ssa.op(o).is::<func::Call>()) {
-                let callee = a.callee(c).ok_or_else(|| Failure::at(c, String::from("'func.call' op 找不到被调用的 func.func")))?;
-                if !self.tensor_signature(callee) {
+                let callee = a.callee(ctx, c).ok_or_else(|| Failure::at(c, String::from("'func.call' op 找不到被调用的 func.func")))?;
+                if !self.tensor_signature(ctx, callee) {
                     continue;
                 }
                 let callers = called_by.entry(callee).or_default();
@@ -91,8 +92,8 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
     }
 
     /// 上游 `analyzeModuleOp`：返回分析结果与分析过函数体的函数
-    pub(crate) fn run(&self, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
-        let (ordered, remaining) = self.ordered(module)?;
+    pub(crate) fn run(&self, ctx: &Context, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
+        let (ordered, remaining) = self.ordered(ctx, module)?;
         let mut state = OneShotState::new();
         let mut analyzed = Vec::new();
         for f in ordered {
@@ -101,10 +102,10 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
             }
             state.funcs_mut().start(f);
             let mut an = OneShotAnalyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
-            an.run(f)?;
+            an.run(ctx, f)?;
             state = an.into_state();
-            self.aliasing_args(f, &mut state)?;
-            self.arg_access(f, &mut state);
+            self.aliasing_args(ctx, f, &mut state)?;
+            self.arg_access(ctx, f, &mut state);
             state.funcs_mut().finish(f);
             analyzed.push(f);
         }
@@ -113,7 +114,7 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
                 continue;
             }
             let mut an = OneShotAnalyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
-            an.run(f)?;
+            an.run(ctx, f)?;
             state = an.into_state();
             analyzed.push(f);
         }
@@ -127,28 +128,28 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
     }
 
     /// 与返回值 `(ret, i)` 等价的入口块参数（上游 `findEquivalentBlockArgIdx`）
-    pub(crate) fn equivalent_arg(&self, state: &OneShotState, f: OpId, ret: OpId, i: usize) -> Option<usize> {
-        let v = self.ssa.op(ret).operand(i);
-        if !BufferAnalysis::is_tensor(self.ssa.value(v).ty()) {
+    pub(crate) fn equivalent_arg(&self, ctx: &Context, state: &OneShotState, f: OpId, ret: OpId, i: usize) -> Option<usize> {
+        let v = self.ssa.op(ret).operands()[i];
+        if !BufferAnalysis::is_tensor(ctx, self.ssa.value(v).ty()) {
             return None;
         }
         let r = *self.ssa.op(f).regions().first()?;
         let e = *self.ssa.region(r).blocks().first()?;
-        self.ssa.block(e).args().iter().position(|&x| BufferAnalysis::is_tensor(self.ssa.value(x).ty()) && state.equivalent(v, x))
+        self.ssa.block(e).args().iter().position(|&x| BufferAnalysis::is_tensor(ctx, self.ssa.value(x).ty()) && state.equivalent(v, x))
     }
 
     /// 上游 `aliasingFuncOpBBArgsAnalysis`：参数与返回值的别名、等价
-    fn aliasing_args(&self, f: OpId, state: &mut OneShotState) -> Result<(), Failure> {
+    fn aliasing_args(&self, ctx: &Context, f: OpId, state: &mut OneShotState) -> Result<(), Failure> {
         let Some(fo) = self.ssa.op(f).get::<func::FuncOp>() else { return Ok(()) };
-        let Some(ft) = fo.function_type.function() else { return Ok(()) };
+        let Some(ft) = Signature::of(ctx, fo.function_type) else { return Ok(()) };
         if self.ssa.region(fo.body).blocks().is_empty() {
             // 没有函数体：每个张量参数都可能与每个张量返回值别名
             for (i, t) in ft.inputs.iter().enumerate() {
-                if !BufferAnalysis::is_tensor(t) {
+                if !BufferAnalysis::is_tensor(ctx, *t) {
                     continue;
                 }
                 for (j, r) in ft.results.iter().enumerate() {
-                    if BufferAnalysis::is_tensor(r) {
+                    if BufferAnalysis::is_tensor(ctx, *r) {
                         state.funcs_mut().add_aliasing(f, i, j);
                     }
                 }
@@ -161,13 +162,13 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
         }
         let entry = self.ssa.region(fo.body).blocks()[0];
         for (i, &arg) in self.ssa.block(entry).args().iter().enumerate() {
-            if !BufferAnalysis::is_tensor(self.ssa.value(arg).ty()) {
+            if !BufferAnalysis::is_tensor(ctx, self.ssa.value(arg).ty()) {
                 continue;
             }
             let mut aliases: Vec<usize> = Vec::new();
             for &ret in &returns {
                 for (j, &v) in self.ssa.op(ret).operands().iter().enumerate() {
-                    if BufferAnalysis::is_tensor(self.ssa.value(v).ty()) && state.aliasing(v, arg) && !aliases.contains(&j) {
+                    if BufferAnalysis::is_tensor(ctx, self.ssa.value(v).ty()) && state.aliasing(v, arg) && !aliases.contains(&j) {
                         aliases.push(j);
                     }
                 }
@@ -177,8 +178,8 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
             }
         }
         for i in 0..self.ssa.op(returns[0]).operands().len() {
-            let Some(arg) = self.equivalent_arg(state, f, returns[0], i) else { continue };
-            if returns[1..].iter().all(|&r| self.equivalent_arg(state, f, r, i) == Some(arg)) {
+            let Some(arg) = self.equivalent_arg(ctx, state, f, returns[0], i) else { continue };
+            if returns[1..].iter().all(|&r| self.equivalent_arg(ctx, state, f, r, i) == Some(arg)) {
                 state.funcs_mut().set_equivalent(f, i, arg);
             }
         }
@@ -186,22 +187,22 @@ impl<'r, 'a> OneShotModule<'r, 'a> {
     }
 
     /// 张量参数是否被读 / 写（上游 `funcOpBbArgReadWriteAnalysis`）：`bufferization.access` 优先；没有函数体时算读写
-    fn arg_access(&self, f: OpId, state: &mut OneShotState) {
+    fn arg_access(&self, ctx: &Context, f: OpId, state: &mut OneShotState) {
         let Some(fo) = self.ssa.op(f).get::<func::FuncOp>() else { return };
-        let Some(ft) = fo.function_type.function() else { return };
+        let Some(ft) = Signature::of(ctx, fo.function_type) else { return };
         let entry = self.ssa.region(fo.body).blocks().first().copied();
         let mut access = Vec::new();
         for (i, t) in ft.inputs.iter().enumerate() {
-            if !BufferAnalysis::is_tensor(t) {
+            if !BufferAnalysis::is_tensor(ctx, *t) {
                 continue;
             }
-            let rw = match (ArgAttrs::get(&fo, i, "bufferization.access"), entry) {
-                (Some(AttrData::Str { lit, .. }), _) => (&**lit == "read" || &**lit == "read-write", &**lit == "write" || &**lit == "read-write"),
+            let rw = match (ArgAttrs::get(ctx, &fo, i, "bufferization.access"), entry) {
+                (Some(AttrData::Str { text: lit, .. }), _) => (&*lit == "read" || &*lit == "read-write", &*lit == "write" || &*lit == "read-write"),
                 (_, None) => (true, true),
                 (_, Some(e)) => {
                     let a = self.a(Some(state));
                     let arg = self.ssa.block(e).args()[i];
-                    (a.value_read(arg), a.value_written(arg))
+                    (a.value_read(ctx, arg), a.value_written(arg))
                 }
             };
             access.push((i, rw));

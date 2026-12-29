@@ -17,6 +17,8 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
+use mlirformat::Const;
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
@@ -111,7 +113,8 @@ fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueI
 /// 循环 op 上值属于 llvm 方言的属性（`llvm.loop_annotation` 等）挪到回边的跳转上：LLVM 要求循环元数据挂在
 /// latch 的跳转上（同 MLIR `propagateLoopAttrs`）
 fn loop_attrs(b: &mut Build<'_, '_>, scf: OpId, latch: OpId) {
-    let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.cfg().interners()).map(|(_, v)| matches!(v, AttrData::Extended { ext, .. } if ext.name.starts_with("llvm."))).collect();
+    let ctx = &b.ssa.ctx().clone();
+    let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.ctx()).map(|(_, v)| matches!(ctx.attr_data(v), AttrData::Extended { ext, .. } if ext.name.starts_with("llvm."))).collect();
     let attrs: Vec<_> = b.ssa.op(scf).attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| a.clone()).collect();
     b.ssa.op_mut(latch).attrs_mut().extend(attrs);
 }
@@ -155,7 +158,7 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
     // 末块：iv + step，跳回 cond
     let t = b.ssa.block(last_body).last_op().expect("循环体以 scf.yield 结尾");
     let bound_ty = b.ty(iv);
-    let result_ty = b.ssa.cfg().interners().legacy_ty(&bound_ty);
+    let result_ty = bound_ty;
     let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: result_ty, ..Default::default() }, At::Before(t));
     let mut carried = alloc::vec![stepped];
     carried.extend_from_slice(b.ssa.op(t).operands());
@@ -187,7 +190,7 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &scf::If) {
         let c = b.ssa.region_mut(region).insert_block(k);
         for &r in &results {
             let ty = b.ty(r);
-            let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
+            let h_ty = ty;
             b.ssa.block_mut(c).add_arg(h_ty, None);
         }
         br(b, remaining, Vec::new(), At::End(c));
@@ -255,6 +258,7 @@ fn lower_execute_region(b: &mut Build<'_, '_>, op: OpId, e: &scf::ExecuteRegion)
 }
 
 fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
+    let ctx = &b.ssa.ctx().clone();
     let pre = b.ssa.op(op).parent_block().expect("op 在块里");
     let cont = b.split_at(op);
     let mut dests = Vec::with_capacity(s.case_regions.len());
@@ -267,15 +271,15 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     yields_to(b, &default, cont);
     // 同 MLIR：转成 i64，免得大的分支值被截断
     let flag_ty = Ty::I64;
-    let out_ty = b.ssa.cfg().interners().legacy_ty(&flag_ty);
+    let out_ty = flag_ty;
     let flag = b.value(&arith::IndexCast { input: s.arg, out: out_ty, ..Default::default() }, At::End(pre));
-    let values: Vec<i64> = s.cases.ints().unwrap_or_default();
+    let values: Vec<i64> = Const::ints_of(ctx, s.cases).unwrap_or_default();
     let case_values = (!values.is_empty()).then(|| {
         let vs: Vec<alloc::string::String> = values.iter().map(|v| alloc::format!("{v}")).collect();
         AttrData::Builtin {
             name: "dense".into(),
             body: alloc::format!("<[{}]>", vs.join(", ")).into(),
-            ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}xi64>", vs.len()))),
+            ty: Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{}xi64>", vs.len()))),
         }
     });
     let sizes = alloc::vec![0usize; dests.len()];
@@ -285,7 +289,7 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
             default_destination: default[0],
             case_destinations: dests,
             case_values,
-            case_operand_segments: NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("一个 dense array"),
+            case_operand_segments: ctx.dense_array(32, &sizes),
             ..Default::default()
         },
         At::End(pre),
@@ -314,15 +318,15 @@ fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<
                 upper_bound: p.upper_bound[d],
                 step: p.step[d],
                 init_args: iter_args.clone(),
-                results: tys.iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect(),
+                results: tys.iter().map(|t| t).copied().collect(),
                 ..Default::default()
             },
             at,
         );
-        let r = b.ssa.op(f).region(0);
+        let r = b.ssa.op(f).regions()[0];
         let blk = b.ssa.region_mut(r).add_block();
         ivs.push(b.ssa.block_mut(blk).add_arg(mlircontext::Ty::INDEX, None));
-        let iters: Vec<ValueId> = tys.into_iter().map(|t| { let h_ty = b.ssa.cfg().interners().legacy_ty(&t); b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
+        let iters: Vec<ValueId> = tys.into_iter().map(|t| { let h_ty = t; b.ssa.block_mut(blk).add_arg(h_ty, None) }).collect();
         let results = b.ssa.op(f).results().to_vec();
         match outer {
             None => loop_results = results,
@@ -370,11 +374,11 @@ fn forall_to_parallel(b: &mut Build<'_, '_>, op: OpId, f: &scf::ForallOp) -> Vec
         return Vec::new();
     }
     let at = At::Before(op);
-    let lower_bound = mixed(b, &f.static_lower_bound, &f.dynamic_lower_bound, at);
-    let upper_bound = mixed(b, &f.static_upper_bound, &f.dynamic_upper_bound, at);
-    let step = mixed(b, &f.static_step, &f.dynamic_step, at);
+    let lower_bound = mixed(b, f.static_lower_bound, &f.dynamic_lower_bound, at);
+    let upper_bound = mixed(b, f.static_upper_bound, &f.dynamic_upper_bound, at);
+    let step = mixed(b, f.static_step, &f.dynamic_step, at);
     let p = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, ..Default::default() }, at);
-    let r = b.ssa.op(p).region(0);
+    let r = b.ssa.op(p).regions()[0];
     b.ssa.region_mut(f.region).splice(r, 0);
     let body = b.ssa.region(r).blocks()[0];
     if let Some(t) = b.ssa.block(body).last_op() {
@@ -387,13 +391,14 @@ fn forall_to_parallel(b: &mut Build<'_, '_>, op: OpId, f: &scf::ForallOp) -> Vec
 
 /// 静态 / 动态混合的边界：静态的建 `arith.constant`（`i64::MIN` 表示取下一个动态值）
 fn mixed(b: &mut Build<'_, '_>, statics: Attr, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
+    let ctx = &b.ssa.ctx().clone();
     let mut dyn_it = dynamic.iter();
     let mut out = Vec::new();
-    for v in statics.ints().unwrap_or_default() {
+    for v in Const::ints_of(ctx, statics).unwrap_or_default() {
         if v == i64::MIN {
             out.extend(dyn_it.next().copied());
         } else {
-            let value = Attribute::of_int(v as i128, Ty::INDEX);
+            let value = ctx.attr(AttrData::int(v as i128, Some(Ty::INDEX)));
             out.push(b.value(&arith::Constant { value, result: Ty::INDEX, ..Default::default() }, at));
         }
     }

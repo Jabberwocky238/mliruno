@@ -1,6 +1,6 @@
 //! `affine.load` 的源是 subview / expand_shape / collapse_shape 时改读源（上游 `AffineLoadOpOf*Folder`）。
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{Attr, AttrData, OpId, AttrTrait};
 use mlirformat::AffineMap;
 use mlirformat::dialects::affine;
 
@@ -13,9 +13,10 @@ impl<'a> Rule<'a> for LoadOfAlias {
     type Root = affine::LoadOp;
 
     fn rewrite(&self, x: &affine::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut f = AliasFolder::new(rw, op);
-        let Some((source, indices)) = f.resolve(x.memref, &x.map, &x.indices) else { return false };
-        let map = Attribute::from(&AffineMap::identity(indices.len() as u32));
+        let Some((source, indices)) = f.resolve(ctx, x.memref, x.map, &x.indices) else { return false };
+        let map = AffineMap::identity(indices.len() as u32).attr(ctx);
         let new = affine::LoadOp { memref: source, indices, map, result: x.result, ..Default::default() };
         f.rw().replace_with(op, &new)
     }

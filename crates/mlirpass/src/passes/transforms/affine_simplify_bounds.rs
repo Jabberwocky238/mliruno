@@ -14,7 +14,7 @@
 //! 的规则（要用值的上下界比较），这里没做。
 
 use functable::MultiThreadExecutor;
-use mlircontext::At;
+use mlircontext::{At, AttrTrait};
 use crate::consts::IrBuild;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -24,7 +24,7 @@ use mlircontext::{OpId, Ty, ValueId};
 use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap};
 use mlircontext::Def;
 use mlirformat::dialects::{affine, arith};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::passes::affine_apply::Ofr;
@@ -94,6 +94,7 @@ impl Product {
 
     /// 乘上值 `v`：常量、`arith.muli`、只是乘积的 `affine.apply` 展开，其余当一个因子
     fn mul_value(&mut self, rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<()> {
+        let ctx = rw.ctx();
         if let Some(k) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|c| c.scalar_i64()) {
             return self.mul_const(k);
         }
@@ -105,7 +106,7 @@ impl Product {
                 return self.mul_value(rw, m.rhs, depth + 1);
             }
             if let Some(a) = rw.ssa().op(o).get::<affine::ApplyOp>()
-                && let Ok(map) = AffineMap::try_from(&a.map)
+                && let Some(map) = AffineMap::of(a.map, ctx)
                 && let [e] = map.results.as_slice()
             {
                 if is_product(e) {
@@ -161,13 +162,15 @@ fn match_product(rw: &Rewriter<'_, '_>, lhs: &[Ofr], lhs_tail: usize, rhs: &[Ofr
 }
 
 fn linearize(rw: &mut Rewriter<'_, '_>, inputs: &[ValueId], basis: &[Ofr], disjoint: bool, at: OpId) -> ValueId {
-    let (dynamic_basis, static_basis) = Ofr::split(basis);
+    let ctx = rw.ctx();
+    let (dynamic_basis, static_basis) = Ofr::split(ctx, basis);
     rw.create_value(&affine::LinearizeIndexOp { multi_index: inputs.to_vec(), dynamic_basis, static_basis, disjoint, linear_index: Ty::INDEX, ..Default::default() }, at)
 }
 
 /// `delinearize_index`；`outer`：带外界（结果个数 = 基数个数，否则多一个）
 fn delinearize(rw: &mut Rewriter<'_, '_>, input: ValueId, basis: &[Ofr], outer: bool, at: OpId) -> Vec<ValueId> {
-    let (dynamic_basis, static_basis) = Ofr::split(basis);
+    let ctx = rw.ctx();
+    let (dynamic_basis, static_basis) = Ofr::split(ctx, basis);
     let n = basis.len() + usize::from(!outer);
     let o = rw.create(&affine::DelinearizeIndexOp { linear_index: input, dynamic_basis, static_basis, multi_index: vec![Ty::INDEX; n], ..Default::default() }, at);
     rw.ssa().op(o).results().to_vec()
@@ -180,13 +183,14 @@ impl<'a> Rule<'a> for DelinearizeOfLinearize {
     type Root = affine::DelinearizeIndexOp;
 
     fn rewrite(&self, d: &affine::DelinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Def::Result(lop, _) = rw.ssa().value(d.linear_index).def() else { return false };
         let Some(l) = rw.ssa().op(lop).get::<affine::LinearizeIndexOp>() else { return false };
         if !l.disjoint {
             return false;
         }
-        let lin_basis = Ofr::mixed_attr(&l.static_basis, &l.dynamic_basis);
-        let delin_basis = Ofr::mixed_attr(&d.static_basis, &d.dynamic_basis);
+        let lin_basis = Ofr::mixed_attr(ctx, l.static_basis, &l.dynamic_basis);
+        let delin_basis = Ofr::mixed_attr(ctx, d.static_basis, &d.dynamic_basis);
         let inputs = l.multi_index.clone();
         let outer = delin_basis.len() == d.multi_index.len();
         if inputs.len() < lin_basis.len() {
@@ -220,7 +224,7 @@ impl<'a> Rule<'a> for DelinearizeOfLinearize {
             results.extend(delinearize(rw, lin, &delin_basis[..delin_basis.len() - delin_tail], outer, op));
         } else if !outer {
             match rest_inputs {
-                [] => results.push(rw.index_const(0, At::Before(op))),
+                [] => results.push(rw.index_const(ctx, 0, At::Before(op))),
                 [x] => results.push(*x),
                 _ => results.push(linearize(rw, rest_inputs, rest_lin, l.disjoint, op)),
             }

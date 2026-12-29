@@ -1,9 +1,10 @@
 //! tensor 方言的可缓冲化（上游 `Tensor/Transforms/BufferizableOpInterfaceImpl.cpp`）。
 
+use crate::consts::CtxBuild;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Dim, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{bufferization, memref, tensor};
 
@@ -25,8 +26,9 @@ impl<'a> Bufferize<'a> for tensor::DimOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let source = b.buffer(self.source)?;
-        b.replace_with(op, &memref::DimOp { source, index: self.index, result: Ty::INDEX, ..Default::default() });
+        let ctx = b.rw().ctx();
+        let source = b.buffer(ctx, self.source)?;
+        b.replace_with(ctx, op, &memref::DimOp { source, index: self.index, result: Ty::INDEX, ..Default::default() });
         Ok(())
     }
 }
@@ -46,8 +48,9 @@ impl<'a> Bufferize<'a> for tensor::RankOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let memref = b.buffer(self.tensor)?;
-        b.replace_with(op, &memref::RankOp { memref, result: Ty::INDEX, ..Default::default() });
+        let ctx = b.rw().ctx();
+        let memref = b.buffer(ctx, self.tensor)?;
+        b.replace_with(ctx, op, &memref::RankOp { memref, result: Ty::INDEX, ..Default::default() });
         Ok(())
     }
 }
@@ -75,12 +78,13 @@ impl<'a> Bufferize<'a> for tensor::EmptyOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let r = b.ssa().op(op).result(0);
+        let ctx = b.rw().ctx();
+        let r = b.ssa().op(op).results()[0];
         if !b.ssa().value(r).has_uses() {
             b.rw().erase(op);
             return Ok(());
         }
-        let t = b.allocate_tensor(r, false, op)?;
+        let t = b.allocate_tensor(ctx, r, false, op)?;
         b.rw().replace(op, &[t]);
         Ok(())
     }
@@ -101,8 +105,9 @@ impl<'a> Bufferize<'a> for tensor::ExtractOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let memref = b.buffer(self.tensor)?;
-        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: b.ssa().cfg().interners().legacy_ty(&b.ssa().cfg().interners().legacy_type(self.result)), ..Default::default() });
+        let ctx = b.rw().ctx();
+        let memref = b.buffer(ctx, self.tensor)?;
+        b.replace_with(ctx, op, &memref::LoadOp { memref, indices: self.indices.clone(), result: self.result, ..Default::default() });
         Ok(())
     }
 }
@@ -126,26 +131,27 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let r = b.ssa().op(op).result(0);
-        let shape: Vec<i64> = match Shaped::tensor(b.ssa().cfg().interners().legacy_type(self.result)).ok().and_then(|t| t.shape()) {
-            Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { *n } else { 0 }).collect(),
+        let ctx = b.rw().ctx();
+        let r = b.ssa().op(op).results()[0];
+        let shape: Vec<i64> = match Shaped::tensor(self.result, ctx).and_then(|t| t.shape) {
+            Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { n } else { 0 }).collect(),
             None => return Err(BufferizeError::from("")),
         };
-        let t = b.allocate_tensor(r, false, op)?;
-        let ty = b.buffer_type(t)?;
-        let buffer_ty = b.rw().ssa().cfg().interners().legacy_ty(&ty);
+        let t = b.allocate_tensor(ctx, r, false, op)?;
+        let ty = b.buffer_type(ctx, t)?;
+        let buffer_ty = ty;
         let buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
         if self.elements.is_empty() {
-            b.replace(op, &[buffer]);
+            b.replace(ctx, op, &[buffer]);
             return Ok(());
         }
         if shape.is_empty() {
             b.rw().create(&memref::StoreOp { value: self.elements[0], memref: buffer, ..Default::default() }, op);
-            b.replace(op, &[buffer]);
+            b.replace(ctx, op, &[buffer]);
             return Ok(());
         }
         let max = shape.iter().copied().max().unwrap_or(0);
-        let consts: Vec<ValueId> = (0..max).map(|i| b.index(i, op)).collect();
+        let consts: Vec<ValueId> = (0..max).map(|i| b.index(ctx, i, op)).collect();
         // 按行优先的下标顺序逐个写（上游 `createStores`）
         let mut idx = alloc::vec![0usize; shape.len()];
         for &e in &self.elements {
@@ -159,7 +165,7 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
                 idx[d] = 0;
             }
         }
-        b.replace(op, &[buffer]);
+        b.replace(ctx, op, &[buffer]);
         Ok(())
     }
 }
@@ -178,13 +184,14 @@ impl<'a> Bufferize<'a> for tensor::InsertOp {
         if i != 1 {
             return Vec::new();
         }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let dest = b.buffer(self.dest)?;
+        let ctx = b.rw().ctx();
+        let dest = b.buffer(ctx, self.dest)?;
         b.rw().create(&memref::StoreOp { value: self.scalar, memref: dest, indices: self.indices.clone(), ..Default::default() }, op);
-        b.replace(op, &[dest]);
+        b.replace(ctx, op, &[dest]);
         Ok(())
     }
 }
@@ -208,51 +215,52 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let r = b.ssa().op(op).result(0);
-        let t = b.allocate_tensor(r, false, op)?;
-        let shape = b.ssa().cfg().interners().legacy_type(self.result).dims().ok_or_else(|| BufferizeError::from(""))?;
-        let elem = b.ssa().cfg().interners().legacy_type(self.result).element_type().clone();
+        let ctx = b.rw().ctx();
+        let r = b.ssa().op(op).results()[0];
+        let t = b.allocate_tensor(ctx, r, false, op)?;
+        let shape = Shaped::dims_of(self.result, ctx).ok_or_else(|| BufferizeError::from(""))?;
+        let elem = ctx.elem(self.result).clone();
         // 恒等布局、无内存空间（上游：有内存空间的未实现）
-        let TypeData::Shaped(ts) = Type::tensor(&shape, elem) else { return Err(BufferizeError::from("")) };
-        let memref_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*ts }));
-        let buffer_ty = b.rw().ssa().cfg().interners().legacy_ty(&memref_ty);
+        let Some(ts) = Shaped::of(ctx.tensor(&shape, elem), ctx) else { return Err(BufferizeError::from("")) };
+        let memref_ty = TypeData::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlircontext::ShapedKind::MemRef, ..ts }));
+        let buffer_ty = memref_ty;
         let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
-        let dim = self.dim.as_i64().ok_or_else(|| BufferizeError::from(""))? as usize;
+        let dim = ctx.attr_data(self.dim).as_i64().ok_or_else(|| BufferizeError::from(""))? as usize;
         let rank = shape.len();
         let mut sizes: Vec<Ofr> = Vec::new();
         for (i, &d) in shape.iter().enumerate() {
-            sizes.push(mixed_size(b, dst, i, d, op));
+            sizes.push(mixed_size(ctx, b, dst, i, d, op));
         }
         let sum = mlirformat::AffineMap { dims: 0, syms: 2, results: alloc::vec![mlirformat::AffineExpr::Sym(0).add(mlirformat::AffineExpr::Sym(1))] };
         let mut offset = Ofr::C(0);
         for &input in &self.inputs {
-            let src = b.buffer(input)?;
-            let in_shape = b.ssa().value(input).ty().dims().ok_or_else(|| BufferizeError::from(""))?;
+            let src = b.buffer(ctx, input)?;
+            let in_shape = Shaped::dims_of(b.ssa().value(input).ty(), ctx).ok_or_else(|| BufferizeError::from(""))?;
             let mut offsets = alloc::vec![Ofr::C(0); rank];
             offsets[dim] = offset;
-            let size = mixed_size(b, src, dim, in_shape[dim], op);
+            let size = mixed_size(ctx, b, src, dim, in_shape[dim], op);
             sizes[dim] = size;
             let strides = alloc::vec![Ofr::C(1); rank];
             let st = |xs: &[Ofr]| xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect::<Vec<i64>>();
-            let result = ViewTypes::subview(&memref_ty, &st(&offsets), &st(&sizes), &st(&strides), &in_shape).ok_or_else(|| BufferizeError::from(""))?;
-            let (offs, static_offsets) = Ofr::split(&offsets);
-            let (szs, static_sizes) = Ofr::split(&sizes);
-            let (strs, static_strides) = Ofr::split(&strides);
-            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result: b.ssa().cfg().interners().legacy_ty(&result), ..Default::default() };
+            let result = ViewTypes::subview(ctx, &memref_ty, &st(&offsets), &st(&sizes), &st(&strides), &in_shape).ok_or_else(|| BufferizeError::from(""))?;
+            let (offs, static_offsets) = Ofr::split(ctx, &offsets);
+            let (szs, static_sizes) = Ofr::split(ctx, &sizes);
+            let (strs, static_strides) = Ofr::split(ctx, &strides);
+            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result: result, ..Default::default() };
             let view = b.rw().create_value(&v, op);
             b.memcpy(src, view, op);
-            offset = ComposedApply::new(b.rw(), op).apply(&sum, &[offset, size]);
+            offset = ComposedApply::new(b.rw(), op).apply(ctx, &sum, &[offset, size]);
         }
-        b.replace(op, &[dst]);
+        b.replace(ctx, op, &[dst]);
         Ok(())
     }
 }
 
 /// 缓冲区第 `i` 维的大小：静态的为常量，动态的建 `memref.dim`（上游 `memref::getMixedSize`）
-fn mixed_size(b: &mut Bufferizer<'_, '_, '_>, buf: ValueId, i: usize, d: i64, before: OpId) -> Ofr {
+fn mixed_size(ctx: &Context, b: &mut Bufferizer<'_, '_, '_>, buf: ValueId, i: usize, d: i64, before: OpId) -> Ofr {
     if d != i64::MIN {
         return Ofr::C(d);
     }
-    let index = b.index(i as i64, before);
+    let index = b.index(ctx, i as i64, before);
     Ofr::V(b.rw().create_value(&memref::DimOp { source: buf, index, result: Ty::INDEX, ..Default::default() }, before))
 }

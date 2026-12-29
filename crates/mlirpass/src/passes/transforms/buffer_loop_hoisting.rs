@@ -107,7 +107,7 @@ fn placement(h: &BufferAliases<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
     if !dom.reachable(home) {
         return None;
     }
-    let v = ssa.op(a).result(0);
+    let v = ssa.op(a).results()[0];
     // 别名用处的公共支配块
     let mut blocks = alloc::vec![home];
     for x in h.aliases(v) {

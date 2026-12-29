@@ -5,9 +5,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Context};
 use mlirformat::dialects::llvm;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::layout::is_llvm_ptr;
 
@@ -53,10 +53,10 @@ impl ParamCapture {
 }
 
 /// 符号引用属性的名字（`@f`）
-pub(crate) fn symbol_ref_name(a: Attr) -> Option<String> {
-    match a {
+pub(crate) fn symbol_ref_name(ctx: &Context, a: Attr) -> Option<String> {
+    match ctx.attr_data(a) {
         AttrData::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
-        AttrData::Str { lit, .. } => Some(lit.to_string()),
+        AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
         _ => None,
     }
 }
@@ -86,7 +86,7 @@ fn captured(ssa: &StaticSingleAssignment<'_>, v: ValueId, known: &HashMap<String
             }
             if let Some(base) = llvm::GEPOp::base_of(ssa, u.op) {
                 if base == p {
-                    work.push(op.result(0));
+                    work.push(op.results()[0]);
                     continue;
                 }
                 return true;

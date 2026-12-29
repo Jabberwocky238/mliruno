@@ -4,7 +4,7 @@ use crate::BufferizeError;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{bufferization, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -52,11 +52,11 @@ impl ForLoop<'_> {
     }
 
     /// 迭代参数的缓冲区类型：按初值与 yield 的值
-    fn iter_arg_type(&self, a: &BufferAnalysis<'_, '_>, j: usize, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+    fn iter_arg_type(&self, ctx: &Context, a: &BufferAnalysis<'_, '_>, j: usize, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let ssa = a.ssa();
         let arg = self.iter_arg(ssa, j).ok_or_else(|| BufferizeError::from("'scf.for' 没有迭代参数"))?;
         let yielded = self.yielded(ssa, j).ok_or_else(|| BufferizeError::from("'scf.for' 没有 yield"))?;
-        LoopArg { arg, init: self.f.init_args[j], yielded }.buffer_type(a, stack)
+        LoopArg { arg, init: self.f.init_args[j], yielded }.buffer_type(ctx, a, stack)
     }
 
     /// `v` 除了 `except` 以外不与循环外的值别名：别名都定义在循环体里（块参数要在更里层）（上游 `doesNotAliasExternalValue`）
@@ -66,7 +66,7 @@ impl ForLoop<'_> {
         s.aliases_of(v).into_iter().filter(|&x| x != except).all(|x| match ssa.value(x).def() {
             Def::Arg(b, _) => ssa.block(b).parent_op().is_some_and(|p| p != op && ssa.op(p).ancestors().any(|q| q == op)),
             Def::Result(o, _) => ssa.op(o).ancestors().any(|q| q == op),
-            Def::Forward => false,
+            Def::Forward(_) => false,
         })
     }
 }
@@ -74,11 +74,12 @@ impl ForLoop<'_> {
 impl<'a> Bufferize<'a> for scf::For {
     /// 可能不迭代时结果就是初值，算读；否则看迭代参数读不读
     fn reads(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        let ctx = a.ssa().ctx();
         let l = ForLoop { f: self };
         if l.may_have_zero_iterations(a.ssa()) {
             return true;
         }
-        i.checked_sub(3).and_then(|j| l.iter_arg(a.ssa(), j)).is_some_and(|v| a.value_read(v))
+        i.checked_sub(3).and_then(|j| l.iter_arg(a.ssa(), j)).is_some_and(|v| a.value_read(ctx, v))
     }
 
     /// 张量迭代参数总算写
@@ -90,7 +91,7 @@ impl<'a> Bufferize<'a> for scf::For {
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
         let Some(j) = i.checked_sub(3) else { return Vec::new() };
         let relation = ForLoop { f: self }.relation(a, j);
-        let value = a.ssa().op(op).result(j);
+        let value = a.ssa().op(op).results()[j];
         alloc::vec![Alias { value, relation, definite: relation == Relation::Equivalent }]
     }
 
@@ -100,26 +101,27 @@ impl<'a> Bufferize<'a> for scf::For {
     }
 
     /// 结果取对应迭代参数的类型；迭代参数按初值与 yield 的值求
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+    fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let l = ForLoop { f: self };
         match a.ssa().value(v).def() {
             Def::Result(_, j) => {
                 let arg = l.iter_arg(a.ssa(), j as usize).ok_or_else(|| BufferizeError::from("'scf.for' 没有迭代参数"))?;
-                a.buffer_type_in(arg, stack)
+                a.buffer_type_in(ctx, arg, stack)
             }
-            Def::Arg(_, k) if k > 0 => l.iter_arg_type(a, k as usize - 1, stack),
+            Def::Arg(_, k) if k > 0 => l.iter_arg_type(ctx, a, k as usize - 1, stack),
             _ => Err(BufferizeError::from("'scf.for' 的归纳变量不是张量")),
         }
     }
 
     /// 各张量结果必须与初值等价，否则循环每次要返回新分配（上游 `verifyAnalysis`）
     fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> Result<(), BufferizeError> {
+        let ctx = a.ssa().ctx();
         if a.options().allow_return_allocs_from_loops {
             return Ok(());
         }
         let l = ForLoop { f: self };
         for (j, &r) in a.ssa().op(op).results().iter().enumerate() {
-            if BufferAnalysis::is_tensor(a.ssa().value(r).ty()) && l.relation(a, j) != Relation::Equivalent {
+            if BufferAnalysis::is_tensor(ctx, a.ssa().value(r).ty()) && l.relation(a, j) != Relation::Equivalent {
                 return Err(BufferizeError::from(format!("Yield operand #{j} is not equivalent to the corresponding iter bbArg")));
             }
         }
@@ -127,8 +129,8 @@ impl<'a> Bufferize<'a> for scf::For {
     }
 
     /// 先默认插拷贝；再在 yield 的张量与循环外的值（对应迭代参数除外）可能别名时，改 yield 一份新分配的拷贝
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        TensorCopies::new(b).resolve(op)?;
+    fn resolve_conflicts(&self, ctx: &Context, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        TensorCopies::new(b).resolve(ctx, op)?;
         if b.options().copy_before_write {
             return Ok(());
         }
@@ -138,13 +140,13 @@ impl<'a> Bufferize<'a> for scf::For {
         for j in 0..n {
             let (v, copy) = {
                 let a = b.analysis();
-                let v = a.ssa().op(y).operand(j);
-                let tensor = self.init_args.get(j).is_some_and(|&x| BufferAnalysis::is_tensor(a.ssa().value(x).ty()));
+                let v = a.ssa().op(y).operands()[j];
+                let tensor = self.init_args.get(j).is_some_and(|&x| BufferAnalysis::is_tensor(ctx, a.ssa().value(x).ty()));
                 let Some(arg) = l.iter_arg(a.ssa(), j) else { continue };
                 (v, tensor && !l.internal(&a, op, v, arg))
             };
             if copy {
-                let new = b.allocate_tensor(v, true, y)?;
+                let new = b.allocate_tensor(ctx, v, true, y)?;
                 b.rw().set_operand(y, j, new);
             }
         }
@@ -153,23 +155,24 @@ impl<'a> Bufferize<'a> for scf::For {
 
     /// 初值换成缓冲区（按结果的缓冲区类型转换），建在缓冲区上迭代的新循环，循环体挪过去，迭代参数用 `to_tensor` 包回
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let results = b.ssa().op(op).results().to_vec();
         let mut init_args = Vec::with_capacity(self.init_args.len());
         let mut types = Vec::with_capacity(results.len());
         for (&v, &r) in self.init_args.iter().zip(&results) {
-            if !BufferAnalysis::is_tensor(b.ssa().value(r).ty()) {
+            if !BufferAnalysis::is_tensor(ctx, b.ssa().value(r).ty()) {
                 init_args.push(v);
-                types.push(b.ssa().value(r).ty().owned());
+                types.push(b.ssa().value(r).ty());
                 continue;
             }
-            let buffer = b.buffer(v)?;
-            let ty = b.buffer_type(r)?;
-            init_args.push(if b.ssa().value(buffer).ty() == &ty { buffer } else { b.cast(ty.clone(), buffer, op) });
+            let buffer = b.buffer(ctx, v)?;
+            let ty = b.buffer_type(ctx, r)?;
+            init_args.push(if b.ssa().value(buffer).ty() == ty { buffer } else { b.cast(ty.clone(), buffer, op) });
             types.push(ty);
         }
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().cfg().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| t).copied().collect();
         let new = b.rw().create(&scf::For { init_args, results: results_ty, region: Default::default(), ..self.clone() }, op);
-        let dst = b.ssa().op(new).region(0);
+        let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.region, dst);
         let Some(&body) = b.ssa().region(dst).blocks().first() else { return Err(BufferizeError::from("'scf.for' 没有循环体")) };
         let args = b.ssa().block(body).args().to_vec();
@@ -177,22 +180,22 @@ impl<'a> Bufferize<'a> for scf::For {
         for (j, ty) in types.into_iter().enumerate() {
             let Some(&v) = args.get(j + 1) else { break };
             let tensor_id = b.ssa().value(v).ty();
-            let tensor = b.ssa().value(v).ty().owned();
-            if !BufferAnalysis::is_tensor(&tensor) {
+            let tensor = b.ssa().value(v).ty();
+            if !BufferAnalysis::is_tensor(ctx, tensor) {
                 continue;
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            let h1 = b.ssa().cfg().interners().legacy_ty(&ty);
+            let h1 = ty;
             b.rw().set_arg_type(v, h1);
             let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, at);
             at = At::After(t);
-            let t = b.ssa().op(t).result(0);
+            let t = b.ssa().op(t).results()[0];
             for (u, i) in uses {
                 b.rw().set_operand(u, i, t);
             }
         }
         let vs = b.ssa().op(new).results().to_vec();
-        b.replace(op, &vs);
+        b.replace(ctx, op, &vs);
         Ok(())
     }
 }

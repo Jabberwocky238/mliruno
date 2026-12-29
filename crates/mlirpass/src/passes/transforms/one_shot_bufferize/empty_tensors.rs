@@ -36,13 +36,14 @@ impl Pass for EliminateEmptyTensors {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
         let state = if module {
-            OneShotModule::new(ssa, pass.config(), cx.ctx()).run(op).map_err(|f| f.pass_error(self.name()))?.0
+            OneShotModule::new(ssa, pass.config(), cx.ctx()).run(ctx, op).map_err(|f| f.pass_error(self.name()))?.0
         } else {
             let mut an = OneShotAnalyzer::new(ssa, pass.config(), cx.ctx());
-            an.run(op).map_err(|f| f.pass_error(self.name()))?;
+            an.run(ctx, op).map_err(|f| f.pass_error(self.name()))?;
             an.into_state()
         };
         let inserts: Vec<OpId> = {
@@ -67,27 +68,27 @@ impl Pass for EliminateEmptyTensors {
                 let is_empty = |v| ssa.value(v).defining::<tensor::EmptyOp>().is_some();
                 let cfg = Traversal { follow_equivalent_only: true, always_include_leaves: false, follow_same_type_or_casts_only: true, ..Traversal::default() };
                 let mut visited = Vec::new();
-                let empties = a.find_reverse((ins, src), &is_empty, cfg, Some(&mut visited));
+                let empties = a.find_reverse(ctx, (ins, src), &is_empty, cfg, Some(&mut visited));
                 let needed = h.subset_extraction_values(&a, ins);
                 let dom = BlockDominance::new(ssa);
                 let mut plans = Vec::new();
                 for v in empties {
                     let Some(e) = ssa.value(v).defining_op() else { continue };
-                    let Some(&(user, idx)) = visited.iter().find(|&&(o, i)| ssa.op(o).operand(i) == v) else { continue };
+                    let Some(&(user, idx)) = visited.iter().find(|&&(o, i)| ssa.op(o).operands()[i] == v) else { continue };
                     // 候选插入点：`tensor.empty` 处，或各个要用到的值定义之后
                     let mut candidates = alloc::vec![e];
                     for &n in &needed {
                         match ssa.value(n).def() {
                             Def::Arg(blk, _) => candidates.extend(ssa.block(blk).first_op()),
                             Def::Result(d, _) => candidates.extend(ssa.op(d).next()),
-                            Def::Forward => {}
+                            Def::Forward(_) => {}
                         }
                     }
                     let ok = |p: OpId| {
                         needed.iter().all(|&n| match ssa.value(n).def() {
                             Def::Arg(blk, _) => core::iter::once(p).chain(ssa.op(p).ancestors()).any(|o| ssa.op(o).parent_block() == Some(blk)),
                             Def::Result(d, _) => dom.op_properly_dominates(d, p),
-                            Def::Forward => false,
+                            Def::Forward(_) => false,
                         }) && dom.op_dominates(p, user)
                     };
                     if let Some(p) = candidates.into_iter().find(|&p| ok(p)) {
@@ -107,19 +108,19 @@ impl Pass for EliminateEmptyTensors {
                 if b.ssa().value(replacement).defining_op() == Some(e) {
                     continue;
                 }
-                let want_id = b.ssa().value(b.ssa().op(e).result(0)).ty();
-                let want = b.ssa().value(b.ssa().op(e).result(0)).ty().owned();
-                if b.ssa().value(replacement).ty() != &want {
-                    if b.ssa().value(replacement).ty().element_type() != want.element_type() {
+                let want_id = b.ssa().value(b.ssa().op(e).results()[0]).ty();
+                let want = b.ssa().value(b.ssa().op(e).results()[0]).ty();
+                if b.ssa().value(replacement).ty() != want {
+                    if ctx.elem(b.ssa().value(replacement).ty()) != ctx.elem(want) {
                         continue;
                     }
                     let after = match b.ssa().value(replacement).def() {
                         Def::Result(d, _) => At::After(d),
                         Def::Arg(blk, _) => At::Start(blk),
-                        Def::Forward => continue,
+                        Def::Forward(_) => continue,
                     };
                     let c = b.rw().create_at(&tensor::CastOp { source: replacement, dest: want_id, ..Default::default() }, after);
-                    replacement = b.ssa().op(c).result(0);
+                    replacement = b.ssa().op(c).results()[0];
                 }
                 b.rw().set_operand(user, idx, replacement);
             }

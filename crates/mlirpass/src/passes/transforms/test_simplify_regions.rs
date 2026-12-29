@@ -7,7 +7,7 @@ use mlirformat::{Dialect, Dialects};
 
 use crate::{Canonicalize, PassCx, PassManager, RegionSimplify, RuleTable};
 
-fn setup() -> (Context, Dialects) {
+fn setup(ctx: &Context) -> (Context, Dialects) {
     let mut f = func::FuncDialect::default();
     f.register_op::<func::FuncOp>();
     f.register_op::<func::Return>();
@@ -29,7 +29,7 @@ fn setup() -> (Context, Dialects) {
     (ctx, d)
 }
 
-fn check(level: RegionSimplify, src: &str, want: &str) {
+fn check(ctx: &Context, level: RegionSimplify, src: &str, want: &str) {
     let (ctx, ds) = setup();
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let mut c = Canonicalize::new().region_simplify(level);

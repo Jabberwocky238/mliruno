@@ -3,14 +3,15 @@
 //!
 //! 只在不增加内存时折：输入常量只有这一个用户（splat 不限）；选项 `aggressive-reduce-constant` 让规约不看用户数。
 
+use crate::consts::CtxBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
-use mlirformat::{ApFloat, ApInt, Const, Scalar};
+use mlirformat::{ApFloat, ApInt, Const, Scalar, Shaped};
 use mlirformat::dialects::tosa;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -55,17 +56,18 @@ impl Pass for TosaLayerwiseConstantFold {
 }
 
 /// `v` 由 `tosa.const` 给出时的元素常量
-fn tosa_const<'a>(rw: &Rewriter<'_, 'a>, v: ValueId) -> Option<Const<'static>> {
+fn tosa_const<'a>(rw: &Rewriter<'_, 'a>, v: ValueId) -> Option<Const> {
+    let ctx = rw.ctx();
     let c = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstOp>())?;
     // 同上游只折 DenseElementsAttr：sparse 不折
-    if matches!(&c.values, AttrData::Builtin { name, .. } if name == "sparse") {
+    if matches!(ctx.attr_data(c.values), AttrData::Builtin { name, .. } if ctx.sym_str(name) == "sparse") {
         return None;
     }
-    Const::elements_attr(&c.values)
+    Const::elements(ctx, c.values)
 }
 
 /// 元素常量；值全相同时记成 splat（同 `DenseElementsAttr::get`）
-fn dense(ty: Ty, values: Vec<Scalar>) -> Const<'static> {
+fn dense(ty: Ty, values: Vec<Scalar>) -> Const {
     if values.len() > 1 && values.iter().all(|v| *v == values[0]) {
         return Const::splat(values[0], ty.clone());
     }
@@ -73,8 +75,9 @@ fn dense(ty: Ty, values: Vec<Scalar>) -> Const<'static> {
 }
 
 /// 新建 `tosa.const` 替换 `op`
-fn replace_with_const(rw: &mut Rewriter<'_, '_>, op: OpId, value: Const<'static>, ty: Ty) -> bool {
-    rw.replace_with(op, &tosa::ConstOp { values: Attribute::from(value), output: rw.ssa().cfg().interners().legacy_ty(&ty), ..Default::default() })
+fn replace_with_const(rw: &mut Rewriter<'_, '_>, op: OpId, value: Const, ty: Ty) -> bool {
+    let ctx = rw.ctx();
+    rw.replace_with(op, &tosa::ConstOp { values: value.into_attr(ctx), output: ty, ..Default::default() })
 }
 
 fn one_use(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
@@ -88,7 +91,8 @@ impl<'a> Rule<'a> for FoldReciprocal {
     type Root = tosa::ReciprocalOp;
 
     fn rewrite(&self, r: &tosa::ReciprocalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let TypeData::Float(kind) = *rw.ssa().value(r.input1).ty().element_type() else { return false };
+        let ctx = rw.ctx();
+        let TypeData::Float(kind) = ctx.ty_data(ctx.elem(rw.ssa().value(r.input1).ty())) else { return false };
         let Some(input) = tosa_const(rw, r.input1) else { return false };
         if !input.is_splat() && !one_use(rw, r.input1) {
             return false;
@@ -96,9 +100,9 @@ impl<'a> Rule<'a> for FoldReciprocal {
         if rw.ssa().value(r.input1).ty() != r.output {
             return false;
         }
-        let Some(one) = ApFloat::from_f64(kind, 1.0) else { return false };
-        let Some(value) = input.map(rw.ssa().cfg().interners().legacy_type(r.output).clone(), |s| Some(Scalar::Float(one.div(s.float()?)))) else { return false };
-        replace_with_const(rw, op, value, rw.ssa().cfg().interners().legacy_type(r.output).clone())
+        let Some(one) = ApFloat::from_f64(*kind, 1.0) else { return false };
+        let Some(value) = input.map(r.output.clone(), |s| Some(Scalar::Float(one.div(s.float()?)))) else { return false };
+        replace_with_const(rw, op, value, r.output.clone())
     }
 }
 
@@ -109,21 +113,22 @@ impl<'a> Rule<'a> for FoldTranspose {
     type Root = tosa::TransposeOp;
 
     fn rewrite(&self, t: &tosa::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(out_shape) = rw.ssa().cfg().interners().legacy_type(t.output).static_shape() else { return false };
-        if !matches!(rw.ssa().cfg().interners().legacy_type(t.output).element_type(), TypeData::Integer { .. } | Ty::INDEX | TypeData::Float(_)) {
+        let ctx = rw.ctx();
+        let Some(out_shape) = ctx.static_shape(t.output) else { return false };
+        if !matches!(ctx.ty_data(ctx.elem(t.output)), TypeData::Integer { .. } | &TypeData::Index | TypeData::Float(_)) {
             return false;
         }
         let Some(attr) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), t.input1) else { return false };
-        let Some(input) = Const::elements_attr(&attr) else { return false };
+        let Some(input) = Const::elements(ctx, attr) else { return false };
         if !one_use(rw, t.input1) {
             return false;
         }
-        let Some(perms) = t.perms.ints() else { return false };
-        let in_shape = rw.ssa().value(t.input1).ty().dims().unwrap_or_default();
+        let Some(perms) = Const::ints_of(ctx, t.perms) else { return false };
+        let in_shape = Shaped::dims_of(rw.ssa().value(t.input1).ty(), ctx).unwrap_or_default();
         let n: i64 = in_shape.iter().product();
         if input.is_splat() || n == 0 {
             let values = if n == 0 { Vec::new() } else { vec![input.at(0)] };
-            return replace_with_const(rw, op, dense(rw.ssa().cfg().interners().legacy_type(t.output), values), rw.ssa().cfg().interners().legacy_type(t.output).clone());
+            return replace_with_const(rw, op, dense(t.output, values), t.output.clone());
         }
         // 输出的步长；输入第 d 维对应输出的第 inv[d] 维
         let rank = out_shape.len();
@@ -145,8 +150,8 @@ impl<'a> Rule<'a> for FoldTranspose {
             }
             out[dst as usize] = input.at(src as usize);
         }
-        let ty = rw.ssa().cfg().interners().legacy_type(t.output).clone();
-        replace_with_const(rw, op, dense(&ty, out), ty)
+        let ty = t.output.clone();
+        replace_with_const(rw, op, dense(ty, out), ty)
     }
 }
 
@@ -158,7 +163,7 @@ trait Reduction {
 
 impl Reduction for tosa::ReduceAllOp {
     fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, &self.axis, self.output)
+        (self.input, self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.and(b)
@@ -167,7 +172,7 @@ impl Reduction for tosa::ReduceAllOp {
 
 impl Reduction for tosa::ReduceAnyOp {
     fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, &self.axis, self.output)
+        (self.input, self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.or(b)
@@ -176,7 +181,7 @@ impl Reduction for tosa::ReduceAnyOp {
 
 impl Reduction for tosa::ReduceMaxOp {
     fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, &self.axis, self.output)
+        (self.input, self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         if a.scmp(b).is_ge() { a } else { b }
@@ -185,7 +190,7 @@ impl Reduction for tosa::ReduceMaxOp {
 
 impl Reduction for tosa::ReduceMinOp {
     fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, &self.axis, self.output)
+        (self.input, self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         if a.scmp(b).is_le() { a } else { b }
@@ -194,7 +199,7 @@ impl Reduction for tosa::ReduceMinOp {
 
 impl Reduction for tosa::ReduceProductOp {
     fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, &self.axis, self.output)
+        (self.input, self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.mul(b)
@@ -203,7 +208,7 @@ impl Reduction for tosa::ReduceProductOp {
 
 impl Reduction for tosa::ReduceSumOp {
     fn parts(&self) -> (ValueId, Attr, Ty) {
-        (self.input, &self.axis, self.output)
+        (self.input, self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.add(b)
@@ -226,19 +231,20 @@ impl<'a, T: Reduction + mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
     type Root = T;
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let (input, axis, output) = r.parts();
-        let output = &rw.ssa().cfg().interners().legacy_type(output).clone();
+        let output = &output.clone();
         let Some(c) = rw.ssa().value(input).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstOp>()) else { return false };
         if !one_use(rw, input) && !self.aggressive {
             return false;
         }
-        let Some(new_shape) = output.static_shape() else { return false };
-        let Some(values) = Const::elements_attr(&c.values) else { return false };
-        if !matches!(values.ty.element_type(), TypeData::Integer { .. }) {
+        let Some(new_shape) = ctx.static_shape(*output) else { return false };
+        let Some(values) = Const::elements(ctx, c.values) else { return false };
+        if !matches!(ctx.ty_data(ctx.elem(values.ty)), TypeData::Integer { .. }) {
             return false;
         }
-        let Some(old_shape) = values.ty.static_shape() else { return false };
-        let Some(axis) = axis.as_i64() else { return false };
+        let Some(old_shape) = ctx.static_shape(values.ty) else { return false };
+        let Some(axis) = ctx.attr_data(axis).as_i64() else { return false };
         let Ok(axis) = usize::try_from(axis) else { return false };
         if axis >= old_shape.len() {
             return false;
@@ -270,6 +276,6 @@ impl<'a, T: Reduction + mlircontext::Op + 'static> Rule<'a> for Reduce<T> {
             out.push(Scalar::Int(acc));
         }
         let ty = output.clone();
-        replace_with_const(rw, op, dense(&ty, out), ty)
+        replace_with_const(rw, op, dense(ty, out), ty)
     }
 }

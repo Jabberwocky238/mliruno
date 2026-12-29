@@ -9,9 +9,10 @@
 //!
 //! 只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
 
+use mlirformat::Reg;
 use functable::MultiThreadExecutor;
 use mlirformat::dialects::aarch64::Gpr;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlircontext::{OpId, ValueId};
 
 use crate::behaviors::BitsTable;
@@ -53,6 +54,7 @@ impl Pass for Aarch64ExtElim {
 /// 扩展的结果能直接换成源值：都是虚拟寄存器，类型相同，或结果是 `x`、源是 `w`（SPEC 12.20.1：`x` 形式的 op 直接读
 /// `w` 值，整个寄存器的高 32 位由已知位 / 所需位保证不影响结果）
 pub(crate) fn replaceable(ssa: &StaticSingleAssignment<'_>, r: ValueId, src: ValueId) -> bool {
-    let (Ok(a), Ok(b)) = (Gpr::try_from(ssa.value(r).ty()), Gpr::try_from(ssa.value(src).ty())) else { return false };
+    let ctx = ssa.ctx();
+    let (Ok(a), Ok(b)) = (Gpr::from_type(ctx, ssa.value(r).ty()), Gpr::from_type(ctx, ssa.value(src).ty())) else { return false };
     a.num.is_none() && b.num.is_none() && (a.wide == b.wide || (a.wide && !b.wide))
 }

@@ -9,7 +9,7 @@ use mlirformat::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, Ty, TypeData, ValueId, AttrData};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
 use crate::passes::dialects::xegpu::common::{Ofr, index};
@@ -75,11 +75,11 @@ pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId
 pub(super) fn bin(rw: &mut Rewriter<'_, '_>, k: Bin, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
     let result = Ty::INDEX;
     match k {
-        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
-        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result: rw.ssa().cfg().interners().legacy_ty(&result), ..Default::default() }, before),
+        Bin::Add => rw.create_value(&arith::AddI { lhs, rhs, result: result, ..Default::default() }, before),
+        Bin::Sub => rw.create_value(&arith::SubI { lhs, rhs, result: result, ..Default::default() }, before),
+        Bin::Mul => rw.create_value(&arith::MulI { lhs, rhs, result: result, ..Default::default() }, before),
+        Bin::RemU => rw.create_value(&arith::RemUI { lhs, rhs, result: result, ..Default::default() }, before),
+        Bin::DivU => rw.create_value(&arith::DivUI { lhs, rhs, result: result, ..Default::default() }, before),
     }
 }
 
@@ -123,10 +123,11 @@ pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>
 
 /// 外层 `scf.if` 的 `sg_id_range = #xegpu.range<[起, 止]>`
 fn range_of(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(i64, i64)> {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     ssa.op(op).ancestors().filter(|&p| ssa.op(p).is::<scf::If>()).find_map(|p| {
-        let a = ssa.op(p).data().attr(ssa.cfg().interners(), "sg_id_range")?.clone();
-        let AttrData::Extended { ext, .. } = a else { return None };
+        let a = ssa.op(p).data().attr(ssa.ctx(), "sg_id_range")?.clone();
+        let AttrData::Extended { ext, .. } = ctx.attr_data(a) else { return None };
         let body = ext.body.as_deref()?;
         let inner = body.trim().strip_prefix("<[")?.strip_suffix("]>")?;
         let mut it = inner.split(',').map(|x| x.split(':').next().unwrap_or("").trim().parse::<i64>().ok());

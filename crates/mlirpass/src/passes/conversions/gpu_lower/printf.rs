@@ -6,12 +6,13 @@
 //! - OpenCL：格式串在地址空间 4，直接 `llvm.call @printf(串, 参数..)`（变参）；
 //! - 未指定运行时：不转。
 
+use crate::consts::CtxBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId, Context};
 use mlirformat::dialects::{gpu, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -31,8 +32,8 @@ pub enum Runtime {
 
 const ARGS_PER_APPEND: usize = 7;
 
-fn i(bits: u32) -> Ty {
-    Type::int(bits)
+fn i(ctx: &Context, bits: u32) -> Ty {
+    ctx.int(bits)
 }
 
 struct Module {
@@ -44,6 +45,7 @@ struct Module {
 
 impl Module {
     fn new(ssa: &StaticSingleAssignment<'_>, m: OpId) -> Option<Self> {
+        let ctx = ssa.ctx();
         let &r = ssa.op(m).regions().first()?;
         let &top = ssa.region(r).blocks().first()?;
         let mut names = Vec::new();
@@ -51,14 +53,14 @@ impl Module {
         for o in ssa.block(top).ops() {
             if let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() {
                 names.push(g.sym_name.clone());
-                if let (true, Some(AttrData::Str { lit, .. })) = (g.constant, &g.value) {
-                    let space = g.addr_space.as_ref().and_then(|a| a.as_i64()).map_or(0, |v| v as u32);
-                    strings.push((g.sym_name.clone(), String::from(&**lit), space));
+                if let (true, Some(AttrData::Str { text: lit, .. })) = (g.constant, &g.value) {
+                    let space = g.addr_space.as_ref().and_then(|a| ctx.attr_data(*a).as_i64()).map_or(0, |v| v as u32);
+                    strings.push((g.sym_name.clone(), String::from(ctx.sym_str(*lit)), space));
                 }
             } else if let Some(f) = ssa.op(o).get::<llvm::LLVMFuncOp>()
-                && let AttrData::Str { lit, .. } = &f.sym_name
+                && let AttrData::Str { text: lit, .. } = ctx.attr_data(f.sym_name)
             {
-                names.push(String::from(&**lit));
+                names.push(String::from(ctx.sym_str(*lit)));
             }
         }
         Some(Self { top, names, strings })
@@ -66,15 +68,17 @@ impl Module {
 
     /// 没有就在模块开头声明 `name`
     fn declare(&mut self, b: &mut Build<'_, '_>, name: &str, fty: Ty) {
+        let ctx = &b.ssa.ctx().clone();
         if self.names.iter().any(|n| n == name) {
             return;
         }
         self.names.push(String::from(name));
-        b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from(String::from(name)), ty: None }, function_type: AttrData::Type(fty), ..Default::default() }, At::Start(self.top));
+        b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr(&name), function_type: ctx.attr(AttrData::Type(fty)), ..Default::default() }, At::Start(self.top));
     }
 
     /// 以 `\0` 结尾的字符串常量（上游 `getOrCreateStringConstant`），返回名字与字节数
     fn string(&mut self, b: &mut Build<'_, '_>, text: &str, space: u32) -> (String, usize) {
+        let ctx = &b.ssa.ctx().clone();
         let mut s = String::from(text);
         s.push_str("\\00");
         let n = decoded_len(&s);
@@ -89,15 +93,15 @@ impl Module {
             }
             k += 1;
         };
-        let linkage = AttrData::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<internal>")), params: Vec::new() }), ty: None };
+        let linkage = mlirformat::Linkage::Internal;
         b.op(
             &llvm::GlobalOp {
-                global_type: Cursor::fixed_type(&format!("!llvm.array<{n} x i8>")),
+                global_type: Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x i8>")),
                 constant: true,
                 sym_name: name.clone(),
                 linkage,
-                value: Some(AttrData::Str { lit: Str::from(s.clone()), ty: None }),
-                addr_space: (space != 0).then(|| Attribute::of_int(i64::from(space).into(), i(32))),
+                value: Some(ctx.str_attr(&s.clone())),
+                addr_space: (space != 0).then(|| ctx.attr(AttrData::int(i64::from(space).into(), Some(i(ctx, 32))))),
                 ..Default::default()
             },
             At::Start(self.top),
@@ -109,14 +113,17 @@ impl Module {
 }
 
 fn call(b: &mut Build<'_, '_>, name: &str, args: Vec<ValueId>, ret: Ty, at: At) -> ValueId {
-    b.value(&llvm::CallOp { callee: Some(AttrData::SymbolRef(vec![Str::from(String::from(name))])), callee_operands: args, result: (&vec![ret]).iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect(), ..Default::default() }, at)
+    let ctx = &b.ssa.ctx().clone();
+    b.value(&llvm::CallOp { callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))), callee_operands: args, result: (&vec![ret]).iter().map(|t| t).copied().collect(), ..Default::default() }, at)
 }
 
 fn constant(b: &mut Build<'_, '_>, v: i64, bits: u32, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), i(bits)), res: b.ssa.cfg().interners().legacy_ty(&i(bits)), ..Default::default() }, at)
+    let ctx = &b.ssa.ctx().clone();
+    b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(v.into(), Some(i(ctx, bits)))), res: i(ctx, bits), ..Default::default() }, at)
 }
 
 pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpId, t: &LlvmTypes, runtime: Runtime, v: Vendor) {
+    let ctx = cx.ctx();
     let nvvm = matches!(v, Vendor::Nvvm);
     if runtime == Runtime::Unknown && !nvvm {
         return;
@@ -141,49 +148,49 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
         let tab = table(b.ssa, o);
         let Some(md) = tables.iter_mut().find(|(x, _)| *x == tab).map(|(_, md)| md) else { continue };
         let p = b.ssa.op(o).get::<gpu::PrintfOp>().expect("上面筛过").clone();
-        let AttrData::Str { lit, .. } = &p.format else { continue };
-        let text = String::from(&**lit);
+        let AttrData::Str { text: lit, .. } = ctx.attr_data(p.format) else { continue };
+        let text = String::from(ctx.sym_str(*lit));
         let at = At::Before(o);
         match runtime {
             _ if nvvm => vprintf(&mut b, md, t, &text, &p.args, at),
             Runtime::OpenCl => {
-                let ptr = t.ptr_in(4);
-                let fty = Cursor::fixed_type("!llvm.func<i32 (ptr<4>, ...)>");
+                let ptr = t.ptr_in(ctx, 4);
+                let fty = Cursor::fixed_type(ctx, "!llvm.func<i32 (ptr<4>, ...)>");
                 md.declare(&mut b, "printf", fty.clone());
                 let (name, n) = md.string(&mut b, &text, 4);
-                let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
-                let addr = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
+                let h_res = ptr;
+                let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, at);
                 let start = gep0(&mut b, addr, n, ptr, at);
                 let mut args = vec![start];
                 args.extend(p.args.iter().copied());
                 b.op(
                     &llvm::CallOp {
-                        callee: Some(AttrData::SymbolRef(vec![Str::from("printf")])),
+                        callee: Some(ctx.attr(AttrData::SymbolRef((vec![ctx.sym("printf")]).into()))),
                         callee_operands: args,
-                        var_callee_type: Some(AttrData::Type(fty)),
-                        result: vec![b.ssa.cfg().interners().legacy_ty(&i(32))],
+                        var_callee_type: Some(ctx.attr(AttrData::Type(fty))),
+                        result: vec![i(ctx, 32)],
                         ..Default::default()
                     },
                     at,
                 );
             }
             _ => {
-                let i64t = i(64);
-                let i32t = i(32);
-                md.declare(&mut b, "__ockl_printf_begin", t.func_type(&[i64t.clone()], &[i64t.clone()]));
+                let i64t = i(ctx, 64);
+                let i32t = i(ctx, 32);
+                md.declare(&mut b, "__ockl_printf_begin", t.func_type(ctx, &[i64t.clone()], &[i64t.clone()]));
                 if !p.args.is_empty() {
                     let mut ins = vec![i64t.clone(), i32t.clone()];
                     ins.extend(core::iter::repeat_n(i64t.clone(), ARGS_PER_APPEND));
                     ins.push(i32t.clone());
-                    md.declare(&mut b, "__ockl_printf_append_args", t.func_type(&ins, &[i64t.clone()]));
+                    md.declare(&mut b, "__ockl_printf_append_args", t.func_type(ctx, &ins, &[i64t.clone()]));
                 }
-                md.declare(&mut b, "__ockl_printf_append_string_n", t.func_type(&[i64t.clone(), t.ptr(), i64t.clone(), i32t.clone()], &[i64t.clone()]));
+                md.declare(&mut b, "__ockl_printf_append_string_n", t.func_type(ctx, &[i64t.clone(), t.ptr(ctx), i64t.clone(), i32t.clone()], &[i64t.clone()]));
                 let zero64 = constant(&mut b, 0, 64, at);
                 let mut desc = call(&mut b, "__ockl_printf_begin", vec![zero64], i64t.clone(), at);
                 let (name, n) = md.string(&mut b, &text, 0);
-                let h_res = b.ssa.cfg().interners().legacy_ty(&t.ptr());
-                let addr = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
-                let start = gep0(&mut b, addr, n, t.ptr(), at);
+                let h_res = t.ptr(ctx);
+                let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, at);
+                let start = gep0(&mut b, addr, n, t.ptr(ctx), at);
                 let len = constant(&mut b, n as i64, 64, at);
                 let one = constant(&mut b, 1, 32, at);
                 let zero = constant(&mut b, 0, 32, at);
@@ -195,13 +202,13 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
                     for &a in chunk {
                         let ty = b.ty(a);
                         let mut v = a;
-                        if let TypeData::Float(k) = &ty {
+                        if let TypeData::Float(k) = ctx.ty_data(ty) {
                             if *k != FloatKind::F64 {
                                 v = b.value(&llvm::FPExtOp { arg: v, res: mlircontext::Ty::F64, ..Default::default() }, at);
                             }
-                            v = b.value(&llvm::BitcastOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&i64t), ..Default::default() }, at);
-                        } else if !matches!(ty, TypeData::Integer { width: 64, .. }) {
-                            v = b.value(&llvm::ZExtOp { arg: v, res: b.ssa.cfg().interners().legacy_ty(&i64t), ..Default::default() }, at);
+                            v = b.value(&llvm::BitcastOp { arg: v, res: i64t, ..Default::default() }, at);
+                        } else if !matches!(ctx.ty_data(ty), TypeData::Integer { width: 64, .. }) {
+                            v = b.value(&llvm::ZExtOp { arg: v, res: i64t, ..Default::default() }, at);
                         }
                         args.push(v);
                     }
@@ -219,34 +226,35 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, m: OpI
 /// nvvm：`vprintf(格式串, 参数块)`（上游 `GPUPrintfOpToVPrintfLowering`）：浮点参数提升到 f64，参数依次存进栈上的
 /// 结构体，传其地址
 fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, args: &[ValueId], at: At) {
-    let ptr = t.ptr();
-    md.declare(b, "vprintf", t.func_type(&[ptr.clone(), ptr.clone()], &[i(32)]));
+    let ctx = &b.ssa.ctx().clone();
+    let ptr = t.ptr(ctx);
+    md.declare(b, "vprintf", t.func_type(ctx, &[ptr.clone(), ptr.clone()], &[i(ctx, 32)]));
     let (name, n) = md.string(b, text, 0);
-    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
-    let addr = b.value(&llvm::AddressOfOp { global_name: AttrData::SymbolRef(vec![Str::from(name)]), res: h_res, ..Default::default() }, at);
+    let h_res = ptr;
+    let addr = b.value(&llvm::AddressOfOp { global_name: ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into())), res: h_res, ..Default::default() }, at);
     let start = gep0(b, addr, n, ptr.clone(), at);
     let mut vals = Vec::new();
     for &a in args {
-        let v = match b.ty(a) {
-            Ty::F64 => a,
+        let v = match ctx.ty_data(b.ty(a)) {
+            &TypeData::Float(mlircontext::FloatKind::F64) => a,
             TypeData::Float(_) => b.value(&llvm::FPExtOp { arg: a, res: mlircontext::Ty::F64, ..Default::default() }, at),
             _ => a,
         };
         vals.push(v);
     }
     let tys: Vec<String> = vals.iter().map(|&v| b.ty(v).to_string()).collect();
-    let st = Cursor::fixed_type(&format!("!llvm.struct<({})>", tys.join(", ")));
-    let h_res = b.ssa.cfg().interners().legacy_ty(&i(64));
-    let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Ty::INDEX), res: h_res, ..Default::default() }, at);
-    let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
-    let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: AttrData::Type(st.clone()), res: h_res, ..Default::default() }, at);
+    let st = Cursor::fixed_type(ctx, &format!("!llvm.struct<({})>", tys.join(", ")));
+    let h_res = i(ctx, 64);
+    let one = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(1, Some(Ty::INDEX))), res: h_res, ..Default::default() }, at);
+    let h_res = ptr;
+    let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: ctx.attr(AttrData::Type(st.clone())), res: h_res, ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {
-        let idx = AttrData::DenseArray { ty: i(32), values: vec![0, k as i64].into() };
-        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
-        let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: idx, elem_type: AttrData::Type(st.clone()), res: h_res, ..Default::default() }, at);
+        let idx = AttrData::DenseArray { elem: i(ctx, 32), values: vec![0, k as i64].into() };
+        let h_res = ptr;
+        let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: ctx.attr(idx), elem_type: ctx.attr(AttrData::Type(st.clone())), res: h_res, ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, at);
     }
-    call(b, "vprintf", vec![start, buf], i(32), at);
+    call(b, "vprintf", vec![start, buf], i(ctx, 32), at);
 }
 
 /// 字符串字面量原文（带 `\n`、`\0A` 一类转义）解码后的字节数
@@ -266,7 +274,8 @@ fn decoded_len(raw: &str) -> usize {
 
 /// `getelementptr base[0, 0]`（元素类型 `!llvm.array<n x i8>`）
 fn gep0(b: &mut Build<'_, '_>, base: ValueId, n: usize, ptr: Ty, at: At) -> ValueId {
-    let zero = AttrData::DenseArray { ty: i(32), values: vec![0, 0].into() };
-    let elem = Cursor::fixed_type(&format!("!llvm.array<{n} x i8>"));
-    b.value(&llvm::GEPOp { base, raw_constant_indices: zero, elem_type: AttrData::Type(elem), res: b.ssa.cfg().interners().legacy_ty(&ptr), ..Default::default() }, at)
+    let ctx = &b.ssa.ctx().clone();
+    let zero = AttrData::DenseArray { elem: i(ctx, 32), values: vec![0, 0].into() };
+    let elem = Cursor::fixed_type(ctx, &format!("!llvm.array<{n} x i8>"));
+    b.value(&llvm::GEPOp { base, raw_constant_indices: ctx.attr(zero), elem_type: ctx.attr(AttrData::Type(elem)), res: ptr, ..Default::default() }, at)
 }

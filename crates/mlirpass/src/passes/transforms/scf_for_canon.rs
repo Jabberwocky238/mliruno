@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, ValueId, AttrTrait};
 use mlirformat::AffineMap;
 use mlirformat::dialects::{affine, memref, scf, tensor};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -57,6 +57,7 @@ const MAX_POINTS: u64 = 1 << 16;
 
 /// 循环变量 `iv` 的（下界, 上界, 步长）
 fn loop_range(rw: &Rewriter<'_, '_>, iv: ValueId) -> Option<(Ofr, Ofr, Ofr)> {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Def::Arg(block, k) = ssa.value(iv).def() else { return None };
     let parent = ssa.block(block).parent_op()?;
@@ -69,9 +70,9 @@ fn loop_range(rw: &Rewriter<'_, '_>, iv: ValueId) -> Option<(Ofr, Ofr, Ofr)> {
         return Some((Ofr::V(*p.lower_bound.get(k)?), Ofr::V(*p.upper_bound.get(k)?), Ofr::V(*p.step.get(k)?)));
     }
     if let Some(f) = o.get::<scf::ForallOp>() {
-        let lb = Ofr::mixed_attr(&f.static_lower_bound, &f.dynamic_lower_bound);
-        let ub = Ofr::mixed_attr(&f.static_upper_bound, &f.dynamic_upper_bound);
-        let st = Ofr::mixed_attr(&f.static_step, &f.dynamic_step);
+        let lb = Ofr::mixed_attr(ctx, f.static_lower_bound, &f.dynamic_lower_bound);
+        let ub = Ofr::mixed_attr(ctx, f.static_upper_bound, &f.dynamic_upper_bound);
+        let st = Ofr::mixed_attr(ctx, f.static_step, &f.dynamic_step);
         // `scf.forall (%i) in (%n)` 只写上界：下界 0、步长 1
         let lb = lb.get(k).copied().unwrap_or(Ofr::C(0));
         let st = st.get(k).copied().unwrap_or(Ofr::C(1));
@@ -136,8 +137,9 @@ fn extreme_result(rw: &Rewriter<'_, '_>, map: &AffineMap, operands: &[ValueId], 
 
 /// 换成只有第 `i` 个结果的 `affine.apply`
 fn replace_by_result(rw: &mut Rewriter<'_, '_>, op: OpId, map: &AffineMap, operands: &[ValueId], i: usize) -> bool {
+    let ctx = rw.ctx();
     let one = AffineMap { dims: map.dims, syms: map.syms, results: vec![map.results[i].clone()] };
-    rw.replace_with(op, &affine::ApplyOp { map: Attribute::from(&one), map_operands: operands.to_vec(), result: Ty::INDEX, ..Default::default() });
+    rw.replace_with(op, &affine::ApplyOp { map: one.attr(ctx), map_operands: operands.to_vec(), result: Ty::INDEX, ..Default::default() });
     true
 }
 
@@ -147,7 +149,8 @@ impl<'a> Rule<'a> for MinInLoop {
     type Root = affine::MinOp;
 
     fn rewrite(&self, x: &affine::MinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Ok(map) = AffineMap::try_from(&x.map) else { return false };
+        let ctx = rw.ctx();
+        let Some(map) = AffineMap::of(x.map, ctx) else { return false };
         match extreme_result(rw, &map, &x.operands, true) {
             Some(i) => replace_by_result(rw, op, &map, &x.operands, i),
             None => false,
@@ -161,7 +164,8 @@ impl<'a> Rule<'a> for MaxInLoop {
     type Root = affine::MaxOp;
 
     fn rewrite(&self, x: &affine::MaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Ok(map) = AffineMap::try_from(&x.map) else { return false };
+        let ctx = rw.ctx();
+        let Some(map) = AffineMap::of(x.map, ctx) else { return false };
         match extreme_result(rw, &map, &x.operands, false) {
             Some(i) => replace_by_result(rw, op, &map, &x.operands, i),
             None => false,
@@ -209,7 +213,7 @@ fn init_of(ssa: &StaticSingleAssignment<'_>, source: ValueId) -> Option<ValueId>
             ssa.op(f).get::<scf::For>()?;
             (f, k as usize)
         }
-        Def::Forward => return None,
+        Def::Forward(_) => return None,
     };
     if !shape_preserving(ssa, f, k) {
         return None;

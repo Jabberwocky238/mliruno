@@ -10,11 +10,13 @@
 //! `llvm.mlir.addressof` 先指向占位名，连同消息交回；外层（模块）统一起不重名的全局名、建全局与声明，
 //! 再把各 `addressof` 换成真名——任务之间不共享可变状态，不用锁。
 
+use mlirformat::Const;
+use crate::consts::CtxBuild;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, TypeData, OpId, Sym, Ty, ValueId, Context};
 use mlirformat::dialects::{cf, llvm};
 use mlircontext::{At, StaticSingleAssignment};
 
@@ -60,6 +62,7 @@ impl Pass for CfToLlvm {
 impl CfToLlvm {
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 cf op，交回各 assert 的消息地址与消息
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, skip: &[OpId]) -> Result<Sites, PassError> {
+        let ctx = cx.ctx();
         let mut sites = Sites::new();
         let before = super::casts_before(ssa, root, skip);
         // 不可达块里的不转（同 MLIR：转换驱动只走可达块）
@@ -72,7 +75,7 @@ impl CfToLlvm {
         dests.dedup();
         for d in dests {
             for a in b.ssa.block(d).args().to_vec() {
-                let to = self.types.convert(b.ssa.value(a).ty());
+                let to = self.types.convert(ctx, b.ssa.value(a).ty());
                 b.retype_arg(a, to);
             }
         }
@@ -119,16 +122,17 @@ impl CfToLlvm {
             .zip(args)
             .map(|(&v, a)| {
                 let ty = b.ty(a);
-                b.cast_to(v, &ty, at)
+                b.cast_to(v, ty, at)
             })
             .collect()
     }
 
     fn switch(&self, b: &mut Build<'_, '_>, x: &cf::Switch, at: At) {
-        let flag_ty = self.types.convert(b.ssa.value(x.flag).ty());
-        let value = b.cast_to(x.flag, &flag_ty, at);
+        let ctx = &b.ssa.ctx().clone();
+        let flag_ty = self.types.convert(ctx, b.ssa.value(x.flag).ty());
+        let value = b.cast_to(x.flag, flag_ty, at);
         let default_operands = self.pass_to(b, x.default_destination, &x.default_operands, at);
-        let sizes = x.case_operand_segments.ints().unwrap_or_default();
+        let sizes = Const::ints_of(ctx, x.case_operand_segments).unwrap_or_default();
         let mut case_operands = Vec::with_capacity(x.case_operands.len());
         let mut k = 0usize;
         for (i, &d) in x.case_destinations.iter().enumerate() {
@@ -137,11 +141,11 @@ impl CfToLlvm {
             k += n;
         }
         // 分支值的元素类型跟着换（`vector<Nxindex>` → `vector<Nxi64>`）
-        let case_values = x.case_values.as_ref().map(|a| match a {
+        let case_values = x.case_values.as_ref().map(|a| match ctx.attr_data(*a) {
             AttrData::Builtin { name, body, ty } => AttrData::Builtin {
                 name: name.clone(),
                 body: body.clone(),
-                ty: ty.as_ref().map(|t| self.types.convert(t)),
+                ty: ty.as_ref().map(|t| self.types.convert(ctx, *t)),
             },
             a => a.clone(),
         });
@@ -171,6 +175,7 @@ impl CfToLlvm {
     /// `cf.assert %c, "msg"`：从它这里拆块，`llvm.cond_br %c, ^ok, ^fail`；`^fail` 里 puts(msg) + abort + unreachable。
     /// 消息地址先指向占位名，交回给外层定名
     fn assert(&self, b: &mut Build<'_, '_>, op: OpId, cond: ValueId, msg: String) -> (OpId, String) {
+        let ctx = &b.ssa.ctx().clone();
         let pre = b.ssa.op(op).parent_block().expect("op 在块里");
         let region = b.ssa.block(pre).parent().expect("块在 region 里");
         let ok = match b.ssa.op(op).next() {
@@ -183,16 +188,16 @@ impl CfToLlvm {
         let i = b.index_of(ok) + 1;
         let fail = b.ssa.region_mut(region).insert_block(i);
         let at = At::End(fail);
-        let ptr = self.types.ptr();
-        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
-        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: h_res, ..Default::default() }, at);
-        let base = b.ssa.op(addr).result(0);
-        let h_res = b.ssa.cfg().interners().legacy_ty(&ptr);
+        let ptr = self.types.ptr(ctx);
+        let h_res = ptr;
+        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(ctx, MSG), res: h_res, ..Default::default() }, at);
+        let base = b.ssa.op(addr).results()[0];
+        let h_res = ptr;
         let gep = b.value(
             &llvm::GEPOp {
                 base,
-                raw_constant_indices: Attribute::dense_array(32, &[0]),
-                elem_type: AttrData::Type(msg_type(&msg)),
+                raw_constant_indices: ctx.dense_array(32, &[0]),
+                elem_type: ctx.attr(AttrData::Type(msg_type(&msg))),
                 res: h_res,
                 ..Default::default()
             },
@@ -224,6 +229,7 @@ impl CfToLlvm {
 
     /// 模块 `root` 里：各消息建私有常量全局（名字不与已有符号重复），`addressof` 换成真名；补 `puts` / `abort` 声明
     fn messages_in(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, sites: Sites) {
+        let ctx = cx.ctx();
         if sites.is_empty() {
             return;
         }
@@ -232,8 +238,8 @@ impl CfToLlvm {
         let mut taken: Vec<String> = ssa
             .block(top)
             .ops()
-            .filter_map(|o| match ssa.op(o).data().attr(ssa.cfg().interners(), "sym_name")? {
-                AttrData::Str { lit, .. } => Some(String::from(&**lit)),
+            .filter_map(|o| match ctx.attr_data(ssa.op(o).data().attr(ssa.ctx(), "sym_name")?) {
+                AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
                 _ => None,
             })
             .collect();
@@ -252,55 +258,53 @@ impl CfToLlvm {
             let mut bytes: Vec<String> = msg.bytes().map(|c| alloc::format!("{c}")).collect();
             bytes.push(String::from("0"));
             let global_type = msg_type(&msg);
-            let data_ty = mlirformat::Cursor::fixed_type(&alloc::format!("tensor<{}xi8>", bytes.len()));
+            let data_ty = mlirformat::Cursor::fixed_type(ctx, &alloc::format!("tensor<{}xi8>", bytes.len()));
             b.op(
                 &llvm::GlobalOp {
                     global_type,
                     constant: true,
                     sym_name: name.clone(),
-                    linkage: AttrData::Extended {
-                        ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }),
-                        ty: None,
-                    },
-                    value: Some(AttrData::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", bytes.join(", "))), ty: Some(data_ty) }),
+                    linkage: mlirformat::Linkage::Private,
+                    value: Some(ctx.attr(AttrData::Builtin { name: ctx.sym("dense"), body: ctx.sym(&alloc::format!("<[{}]>", bytes.join(", "))), ty: Some(data_ty) })),
                     ..Default::default()
                 },
                 At::Start(top),
             );
-            let old = b.ssa.op(addr).result(0);
-            let h_res = b.ssa.cfg().interners().legacy_ty(&self.types.ptr());
-            let v = b.value(&llvm::AddressOfOp { global_name: symbol(&name), res: h_res, ..Default::default() }, At::Before(addr));
+            let old = b.ssa.op(addr).results()[0];
+            let h_res = self.types.ptr(ctx);
+            let v = b.value(&llvm::AddressOfOp { global_name: symbol(ctx, &name), res: h_res, ..Default::default() }, At::Before(addr));
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(addr).erase();
         }
         let t = self.types;
         if need_puts {
-            let ty = t.func_type(&[t.ptr()], &[]);
-            b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from("puts"), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, At::Start(top));
+            let ty = t.func_type(ctx, &[t.ptr(ctx)], &[]);
+            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr("puts"), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
         }
         if need_abort {
-            let ty = t.func_type(&[], &[]);
-            b.op(&llvm::LLVMFuncOp { sym_name: AttrData::Str { lit: Str::from("abort"), ty: None }, function_type: AttrData::Type(ty), ..Default::default() }, At::Start(top));
+            let ty = t.func_type(ctx, &[], &[]);
+            b.op(&llvm::LLVMFuncOp { sym_name: ctx.str_attr("abort"), function_type: ctx.attr(AttrData::Type(ty)), ..Default::default() }, At::Start(top));
         }
     }
 }
 
 /// 消息全局的类型：`!llvm.array<(字节数 + 1) x i8>`
-fn msg_type(msg: &str) -> Ty {
-    mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
+fn msg_type(ctx: &Context, msg: &str) -> Ty {
+    mlirformat::Cursor::fixed_type(ctx, &alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
 }
 
-fn symbol(name: &str) -> Attr {
-    AttrData::SymbolRef(alloc::vec![Str::from(String::from(name))])
+fn symbol(ctx: &Context, name: &str) -> Attr {
+    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))
 }
 
 /// `llvm.call @callee(args)`，无结果
 fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: At) {
+    let ctx = &b.ssa.ctx().clone();
     b.op(
         &llvm::CallOp {
             callee_operands,
-            callee: Some(symbol(callee)),
-            op_bundle_sizes: Attribute::dense_i32::<usize>(&[]),
+            callee: Some(symbol(ctx, callee)),
+            op_bundle_sizes: ctx.dense_array::<usize>(32, &[]),
             ..Default::default()
         },
         at,

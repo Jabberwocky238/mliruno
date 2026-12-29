@@ -23,7 +23,7 @@ pub(crate) struct LiveValues<'s, 'a> {
     pub(crate) ctx: &'s Context,
     pub(crate) dialects: &'s Dialects,
     pub(crate) b: &'s Behaviors,
-    pub(crate) ssa: &'s StaticSingleAssignment<'_>,
+    pub(crate) ssa: &'s StaticSingleAssignment<'a>,
     pub(crate) reach: &'s Reach,
     pub(crate) live: IdSet<ValueId>,
 }

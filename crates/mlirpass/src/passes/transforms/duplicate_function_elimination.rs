@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, Context, OpId, Sym};
 use mlirformat::dialects::func;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::RegionEquivalence;
 use crate::{Pass, PassCx, PassError};
@@ -61,42 +61,43 @@ impl Pass for DuplicateFunctionElimination {
 }
 
 /// `@old` 换成 `@new` 后的符号引用；不是要换的为 `None`
-fn renamed(a: Attr, renames: &[(&str, &str)]) -> Option<Attr> {
-    let AttrData::SymbolRef(path) = a else { return None };
+fn renamed(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> Option<Attr> {
+    let AttrData::SymbolRef(path) = ctx.attr_data(a) else { return None };
     let [first] = &path[..] else { return None };
-    let (_, new) = renames.iter().find(|(old, _)| **first == **old)?;
-    Some(AttrData::SymbolRef(alloc::vec![Str::from(String::from(*new))]))
+    let (_, new) = renames.iter().find(|(old, _)| *first == **old)?;
+    Some(ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&*new)]).into())))
 }
 
 /// 属性里有没有引用要删的符号
-fn mentions(a: Attr, renames: &[(&str, &str)]) -> bool {
-    match a {
-        AttrData::SymbolRef(path) => path.first().is_some_and(|f| renames.iter().any(|(old, _)| **f == **old)),
-        AttrData::Array(xs) => xs.iter().any(|x| mentions(x, renames)),
-        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.value.as_ref()).any(|x| mentions(x, renames)),
-        AttrData::Extended { ext, .. } => ext.params.iter().any(|x| mentions(x, renames)),
+fn mentions(ctx: &Context, a: Attr, renames: &[(&str, &str)]) -> bool {
+    match ctx.attr_data(a) {
+        AttrData::SymbolRef(path) => path.first().is_some_and(|f| renames.iter().any(|(old, _)| *f == **old)),
+        AttrData::Array(xs) => xs.iter().any(|x| mentions(ctx, *x, renames)),
+        AttrData::Dict(xs) => xs.iter().filter_map(|n| n.1.as_ref()).any(|x| mentions(ctx, x, renames)),
+        AttrData::Extended { ext, .. } => ext.params.iter().any(|x| mentions(ctx, x, renames)),
         _ => false,
     }
 }
 
 /// 改写 `o` 里对要删的函数的引用
 fn rename_uses(ssa: &mut StaticSingleAssignment<'_>, o: OpId, renames: &[(&str, &str)]) -> Result<(), String> {
+    let ctx = &ssa.ctx().clone();
     if let Some(mut c) = ssa.op(o).get::<func::Call>() {
-        if let Some(n) = renamed(&c.callee, renames) {
+        if let Some(n) = renamed(ctx, c.callee, renames) {
             c.callee = n;
             ssa.op_mut(o).update(&c).map_err(|e| alloc::format!("{e:?}"))?;
         }
         return Ok(());
     }
     if let Some(mut c) = ssa.op(o).get::<func::Constant>() {
-        if let Some(n) = renamed(&c.value, renames) {
+        if let Some(n) = renamed(ctx, c.value, renames) {
             c.value = n;
             ssa.op_mut(o).update(&c).map_err(|e| alloc::format!("{e:?}"))?;
         }
         return Ok(());
     }
     let data = ssa.op(o).data();
-    let used = data.prop_list(ssa.cfg().interners()).chain(data.attr_list(ssa.cfg().interners())).any(|(_, v)| mentions(v, renames));
+    let used = data.prop_list(ssa.ctx()).chain(data.attr_list(ssa.ctx())).any(|(_, v)| mentions(ctx, v, renames));
     if used {
         return Err(alloc::format!("`{}` 引用了要删的重复函数，但它的符号引用改名没有登记", data.name()));
     }

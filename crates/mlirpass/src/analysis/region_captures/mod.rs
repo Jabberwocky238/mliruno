@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{IdSet, OpId, RegionId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// region 里（含嵌套）的 op，后序（上游 `Region::walk` 的缺省次序）
 pub(crate) fn region_postorder(ssa: &StaticSingleAssignment<'_>, region: RegionId) -> Vec<OpId> {

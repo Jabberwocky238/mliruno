@@ -7,28 +7,28 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{memref, ml_program};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, BufferizeError, LayoutMap};
 
 /// 张量类型对应的恒等布局 memref 类型（上游 `getMemRefTypeWithStaticIdentityLayout`）
-fn identity_memref(ty: Ty) -> Ty {
-    BufferAnalysis::memref_of(ty, LayoutMap::Identity, None)
+fn identity_memref(ctx: &Context, ty: Ty) -> Ty {
+    BufferAnalysis::memref_of(ctx, ty, LayoutMap::Identity, None)
 }
 
 /// 符号引用 `@a::@b` 的叶子名
-fn leaf(a: Attr) -> Result<String, BufferizeError> {
-    match a {
-        AttrData::SymbolRef(path) => path.last().map(|s| String::from(&**s)).ok_or_else(|| BufferizeError::from("空的符号引用")),
+fn leaf(ctx: &Context, a: Attr) -> Result<String, BufferizeError> {
+    match ctx.attr_data(a) {
+        AttrData::SymbolRef(path) => path.last().map(|s| String::from(ctx.sym_str(*s))).ok_or_else(|| BufferizeError::from("空的符号引用")),
         _ => Err(BufferizeError::from("expected a symbol reference")),
     }
 }
 
-fn get_global(b: &mut Bufferizer<'_, '_, '_>, global: Attr, tensor: Ty, before: OpId) -> Result<ValueId, BufferizeError> {
-    let name = AttrData::SymbolRef(alloc::vec![leaf(global)?.into()]);
-    let result = b.rw().ssa().cfg().interners().legacy_ty(&identity_memref(tensor));
-    Ok(b.rw().create_value(&memref::GetGlobalOp { name, result, ..Default::default() }, before))
+fn get_global(ctx: &Context, b: &mut Bufferizer<'_, '_, '_>, global: Attr, tensor: Ty, before: OpId) -> Result<ValueId, BufferizeError> {
+    let name = AttrData::SymbolRef((alloc::vec![leaf(ctx, global)?.into()]).into());
+    let result = identity_memref(ctx, tensor);
+    Ok(b.rw().create_value(&memref::GetGlobalOp { name: ctx.attr(name), result, ..Default::default() }, before))
 }
 
 impl<'a> Bufferize<'a> for ml_program::GlobalOp {
@@ -49,16 +49,17 @@ impl<'a> Bufferize<'a> for ml_program::GlobalOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let Some(value) = self.value.clone() else { return Err(BufferizeError::from("global op must have a value")) };
         let g = memref::GlobalOp {
             sym_name: self.sym_name.clone(),
             sym_visibility: self.sym_visibility.clone(),
-            type_: identity_memref(&self.type_),
+            type_: identity_memref(ctx, self.type_),
             initial_value: Some(value),
             constant: !self.is_mutable,
             ..Default::default()
         };
-        b.replace_with(op, &g);
+        b.replace_with(ctx, op, &g);
         Ok(())
     }
 }
@@ -81,9 +82,10 @@ impl<'a> Bufferize<'a> for ml_program::GlobalLoadOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let tensor = b.rw().ssa().cfg().interners().legacy_type(self.result).clone();
-        let v = get_global(b, &self.global, &tensor, op)?;
-        b.replace(op, &[v]);
+        let ctx = b.rw().ctx();
+        let tensor = self.result.clone();
+        let v = get_global(ctx, b, &self.global, &tensor, op)?;
+        b.replace(ctx, op, &[v]);
         Ok(())
     }
 }
@@ -102,9 +104,10 @@ impl<'a> Bufferize<'a> for ml_program::GlobalStoreOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let tensor = b.ssa().value(self.value).ty().owned();
-        let target = get_global(b, &self.global, &tensor, op)?;
-        let source = b.buffer(self.value)?;
+        let ctx = b.rw().ctx();
+        let tensor = b.ssa().value(self.value).ty();
+        let target = get_global(ctx, b, &self.global, &tensor, op)?;
+        let source = b.buffer(ctx, self.value)?;
         b.memcpy(source, target, op);
         b.rw().erase(op);
         Ok(())

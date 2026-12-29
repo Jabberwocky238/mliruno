@@ -40,7 +40,7 @@ use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::memref::GlobalOp;
-use mlirformat::{ABI, AbiCall, AbiLoc};
+use mlirformat::{ABI, AbiCall, AbiLoc, Reg, Printer};
 use mlirformat::dialects::riscv::{self, FloatAbi, Fpr, Gpr, Hi20, Lo12, RiscvPsabi};
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -62,7 +62,7 @@ pub(super) use self::float::{MinMax, fcmp, fmin_max};
 pub(super) use self::int::{Bin, int_op, min_max_value};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_lower::{NarrowExt, leaves};
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
@@ -165,10 +165,10 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
 
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         // 声明（没有函数体）
-        if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
+        if ssa.region(ssa.op(f).regions()[0]).blocks().is_empty() {
             return Ok(false);
         }
-        super::llvm_lower::prepare(ssa, ssa.op(f).region(0));
+        super::llvm_lower::prepare(ssa, ssa.op(f).regions()[0]);
         let xlen = X::BITS;
         soft::retype(ssa, f, self.fpu);
         let hidden = block_args(pass, cx, ssa, f, self.cc)?;
@@ -210,7 +210,8 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
 /// 低半，高半作新参数依次添在最后（跳转传参同样排，见 `ctrl.rs` 的 `pass_args`），块开头合回原类型。
 /// 结果降级成隐藏指针（见 `abi.rs`）时返回那个指针（虚拟寄存器里的拷贝）
 pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, cc: RiscvPsabi<X>) -> Result<Option<ValueId>, PassError> {
-    let region = ssa.op(f).region(0);
+    let ctx = cx.ctx();
+    let region = ssa.op(f).regions()[0];
     let blocks = ssa.region(region).blocks().to_vec();
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
     let sig = llvm_sig_of::<X>(ssa, f);
@@ -218,9 +219,9 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut Static
     let attrs = ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|f| f.arg_attrs);
     let mut ext = Vec::new();
     for (i, &a) in ssa.block(entry).args().iter().enumerate() {
-        match agg::leaves_of::<X>(ssa.value(a).ty()) {
+        match agg::leaves_of::<X>(ctx, ssa.value(a).ty()) {
             Some(leaves) => ext.resize(ext.len() + leaves.len(), NarrowExt::None),
-            None => ext.push(NarrowExt::of(attrs.as_ref(), i)),
+            None => ext.push(NarrowExt::of(ctx, attrs, i)),
         }
     }
     let mut b = Build::new(ssa, cx.dialects());
@@ -231,19 +232,19 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut Static
     for &blk in rest {
         for a in b.ssa.block(blk).args().to_vec() {
             let ty = b.ty(a);
-            if let Some(c) = Class::of_xlen::<X>(&ty) {
+            if let Some(c) = Class::of_xlen::<X>(ctx, ty) {
                 b.retype_arg(a, c.virt());
                 continue;
             }
-            if wide::<X>(&ty).is_none() {
-                return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器")));
+            if wide::<X>(ctx, ty).is_none() {
+                return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
             }
             let g: Ty = Gpr::default().into();
-            let h_ty = b.ssa.cfg().interners().legacy_ty(&g);
+            let h_ty = g;
             b.ssa.value_mut(a).set_ty(h_ty);
-            let h_ty = b.ssa.cfg().interners().legacy_ty(&g);
+            let h_ty = g;
             let hi = b.ssa.block_mut(blk).add_arg(h_ty, None);
-            let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)];
+            let h_outputs = alloc::vec![ty];
             let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
             let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
             b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
@@ -255,6 +256,7 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut Static
 /// 函数 `f` 用到的常量池（[`F64_POOL`]）里还没有的全局量，补在 `f` 之前：`memref.global "private" constant`，
 /// 初值为小端的十六进制块
 pub(super) fn const_pool(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId) {
+    let ctx = cx.ctx();
     let Some(parent) = ssa.op(f).parent_block() else { return };
     let mut have: Vec<String> = ssa.block(parent).ops().filter_map(|o| ssa.op(o).get::<GlobalOp>().map(|g| g.sym_name)).collect();
     let mut want = Vec::new();
@@ -274,10 +276,10 @@ pub(super) fn const_pool(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f
             &GlobalOp {
                 sym_name: name,
                 sym_visibility: Some(String::from("private")),
-                type_: Cursor::fixed_type("memref<1xf64>"),
-                initial_value: Some(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<\"0x{hex}\">").into(), ty: None }),
+                type_: Cursor::fixed_type(ctx, "memref<1xf64>"),
+                initial_value: Some(ctx.attr(AttrData::Builtin { name: "dense".into(), body: alloc::format!("<\"0x{hex}\">").into(), ty: None })),
                 constant: true,
-                alignment: Some(Attribute::of_int(8, Ty::I64)),
+                alignment: Some(ctx.attr(AttrData::int(8, Some(Ty::I64)))),
                 ..Default::default()
             },
             At::Before(f),
@@ -297,18 +299,19 @@ pub(super) fn removable(name: &str) -> bool {
 }
 
 /// llvm 函数的签名（见 [`abi::llvm_sig`]）：（结果，各固定参数，是否变参）
-type Sig = (Option<Ty>, Vec<Ty>, bool);
+type Sig = (Option<LlvmTy>, Vec<LlvmTy>, bool);
 
 /// 函数 `f` 是 `llvm.func` 时它的签名
 pub(super) fn llvm_sig_of<X: RvXlen>(ssa: &StaticSingleAssignment<'_>, f: OpId) -> Option<Sig> {
+    let ctx = ssa.ctx();
     let fo = ssa.op(f).get::<llvm::LLVMFuncOp>()?;
-    let AttrData::Type(TypeData::Extended(t)) = &fo.function_type else { return None };
+    let AttrData::Type(TypeData::Extended(t)) = ctx.attr_data(fo.function_type) else { return None };
     abi::llvm_sig::<X>(t.body.as_deref()?)
 }
 
 /// 聚合类型（结构体、数组）
-pub(super) const fn is_aggregate(t: &Ty) -> bool {
-    matches!(t, Ty::Struct { .. } | Ty::Array(..))
+pub(super) const fn is_aggregate(t: &LlvmTy) -> bool {
+    matches!(t, LlvmTy::Struct { .. } | LlvmTy::Array(..))
 }
 
 /// 入口块参数按调用约定（[`ABI::args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回原类型给还没转换的
@@ -316,6 +319,7 @@ pub(super) const fn is_aggregate(t: &Ty) -> bool {
 /// `f64` 也占两个：第一个位置在寄存器里时用原参数，其余在寄存器里的各添一个参数。整个在栈上的参数删掉。
 /// 比 XLEN 窄的整数除非调用方保证（`ext`）已符号扩展，都重新符号扩展（`i1` 取最低位）：LLVM 编的调用方不保证高位
 fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: RiscvPsabi<X>, sig: Option<&Sig>, ext: &[NarrowExt]) -> Result<Option<ValueId>, PassError> {
+    let ctx = cx.ctx();
     let xlen = X::BITS;
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len() + 1);
@@ -326,8 +330,8 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     }
     for &a in &args {
         let ty = b.ty(a);
-        let Some(cs) = Class::parts::<X>(&ty) else {
-            return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器")));
+        let Some(cs) = Class::parts::<X>(ctx, ty) else {
+            return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
         };
         classes.push(cs);
     }
@@ -343,13 +347,13 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     let sp_arg = |b: &mut Build<'_, '_>, sp: &mut Option<ValueId>| {
         *sp.get_or_insert_with(|| {
             let sp_ty: Ty = Gpr::x(2).into();
-            let h_ty = b.ssa.cfg().interners().legacy_ty(&sp_ty);
+            let h_ty = sp_ty;
             b.ssa.block_mut(entry).add_arg(h_ty, None)
         })
     };
     // 隐藏的结果地址：`a0`，拷进虚拟寄存器
     let hidden = if demoted {
-        let h_ty = b.ssa.cfg().interners().legacy_ty(&Type::from(Gpr::x(10)));
+        let h_ty = Gpr::x(10).ty(ctx);
         let a0 = b.ssa.block_mut(entry).add_arg(h_ty, None);
         locs.remove(0);
         Some(b.value(&riscv::Addi { rs1: a0, imm: Lo12::Imm(0), ..Default::default() }, at()))
@@ -365,7 +369,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             let s = sp_arg(b, &mut sp);
             let base = b.value(&riscv::Addi { rs1: s, imm: Lo12::Imm(-i64::from(regs - k) * step), ..Default::default() }, at());
             for j in k..regs {
-                let h_ty = b.ssa.cfg().interners().legacy_ty(&Type::from(Gpr::x(cc.gpr_arg(j))));
+                let h_ty = Gpr::x(cc.gpr_arg(j)).ty(ctx);
                 let r = b.ssa.block_mut(entry).add_arg(h_ty, None);
                 let offset = Lo12::Imm(i64::from(j - k) * step);
                 b.op(&X::store_word(r, base, offset), at());
@@ -386,11 +390,11 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             // 这一部分所在的参数：第一部分用原参数，其余的在寄存器里时添新参数
             let reg_arg = |b: &mut Build<'_, '_>, ty: Ty| {
                 if p == 0 {
-                    let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
+                    let h_ty = ty;
                     b.ssa.value_mut(a).set_ty(h_ty);
                     a
                 } else {
-                    let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
+                    let h_ty = ty;
                     b.ssa.block_mut(entry).add_arg(h_ty, None)
                 }
             };
@@ -468,7 +472,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             pending.push((a, old, vals, copies));
             continue;
         }
-        let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&old)];
+        let h_outputs = alloc::vec![old];
         let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: h_outputs, ..Default::default() }, at());
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
@@ -480,10 +484,10 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
         let f = {
             let mut rw = Rewriter::new(b.ssa, cx.ctx(), cx.dialects(), &behaviors);
             let mut e = Emit::<X>::new(&mut rw, anchor);
-            abi::pair_to_f64(&mut e, vals[0], vals[1])
+            abi::pair_to_f64(ctx, &mut e, vals[0], vals[1])
         };
         let fop = b.ssa.value(f).defining_op().expect("刚建的取数");
-        let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&old)];
+        let h_outputs = alloc::vec![old];
         let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![f], outputs: h_outputs, ..Default::default() }, At::After(fop));
         let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
         b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));

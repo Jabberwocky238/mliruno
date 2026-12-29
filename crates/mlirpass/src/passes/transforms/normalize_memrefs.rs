@@ -7,14 +7,15 @@
 //! 目前只做外部函数（没有函数体）的签名，且函数没被引用（引用处的类型也得跟着改）；带函数体的函数要连同里面的
 //! 访问一起改写（上游 `replaceAllMemRefUsesWith`），尚未移植。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData};
-use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap};
+use mlircontext::{Attr, AttrData, OpId, ShapedKind, Ty, TypeData, Context, AttrTrait};
+use mlirformat::{AffineBin as Bin, AffineExpr, AffineMap, Shaped};
 use mlirformat::dialects::func;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -41,13 +42,14 @@ impl Pass for NormalizeMemRefs {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         // 被调用到的函数名
         let used: Vec<String> = all
             .iter()
             .filter_map(|&o| ssa.op(o).get::<func::Call>())
-            .filter_map(|c| match c.callee {
-                AttrData::SymbolRef(p) => p.first().map(|s| String::from(&**s)),
+            .filter_map(|c| match ctx.attr_data(c.callee) {
+                AttrData::SymbolRef(p) => p.first().map(|s| String::from(ctx.sym_str(*s))),
                 _ => None,
             })
             .collect();
@@ -59,17 +61,17 @@ impl Pass for NormalizeMemRefs {
             if !external || used.contains(&x.sym_name) {
                 continue;
             }
-            let TypeData::Function(sig) = &x.function_type else { continue };
-            let mut sig = (**sig).clone();
+            let Some(sig) = Signature::of(ctx, x.function_type) else { continue };
+            let mut sig = (*sig).clone();
             let mut changed = false;
             for t in sig.inputs.iter_mut().chain(sig.results.iter_mut()) {
-                if let Some(n) = normalize(t) {
-                    *t = n;
+                if let Some(n) = normalize(ctx, t) {
+                    t = n;
                     changed = true;
                 }
             }
             if changed {
-                x.function_type = TypeData::Function(alloc::boxed::Box::new(sig));
+                x.function_type = sig.ty(ctx);
                 rw.update(f, &x);
             }
         }
@@ -78,17 +80,17 @@ impl Pass for NormalizeMemRefs {
 }
 
 /// 规范化后的类型；不用改或改不了为 `None`
-fn normalize(t: Ty) -> Option<Ty> {
-    let TypeData::Shaped(s) = t else { return None };
+fn normalize(ctx: &Context, t: Ty) -> Option<Ty> {
+    let Some(s) = Shaped::of(t, ctx) else { return None };
     if s.kind != ShapedKind::MemRef {
         return None;
     }
-    let layout = s.layout()?;
-    if layout.is_identity_map() {
+    let layout = s.layout(ctx)?;
+    if AffineMap::of(layout, ctx).is_some_and(|m| m.is_identity()) {
         return None;
     }
-    let map = AffineMap::try_from(layout).ok()?;
-    let shape = t.dims()?;
+    let map = AffineMap::of(layout, ctx)?;
+    let shape = Shaped::dims_of(t, ctx)?;
     if map.syms != 0 || shape.contains(&i64::MIN) || map.dims as usize != shape.len() {
         return None;
     }
@@ -101,10 +103,10 @@ fn normalize(t: Ty) -> Option<Ty> {
         }
         new_shape.push(hi + 1);
     }
-    let mut n = Type::tensor(&new_shape, (*s.elem).clone().owned());
-    if let TypeData::Shaped(ns) = &mut n {
+    let mut n = ctx.tensor(&new_shape, (*s.elem).clone());
+    if let Some(ns) = Shaped::of(mut n, ctx) {
         ns.kind = ShapedKind::MemRef;
-        ns.extras = s.memory_space().map(Attribute::owned).into_iter().collect();
+        ns.extras = s.memory_space(ctx).into_iter().collect();
     }
     Some(n)
 }

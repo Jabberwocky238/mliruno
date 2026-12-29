@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::{LayoutOps, XeGpuLayouts};
 

@@ -10,9 +10,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Context};
 use mlirformat::dialects::gpu;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -128,7 +128,7 @@ impl AttachTarget {
     }
 
     /// 目标属性
-    fn target(&self) -> Attr {
+    fn target(&self, ctx: &Context) -> Attr {
         let (triple, chip) = self.kind.defaults();
         let mut ps: Vec<String> = Vec::new();
         if self.opt != 2 {
@@ -157,8 +157,8 @@ impl AttachTarget {
         if self.kind == TargetKind::Nvvm && !self.verify {
             ps.push(String::from("verifyTarget = false"));
         }
-        let body = (!ps.is_empty()).then(|| Str::from(format!("<{}>", ps.join(", "))));
-        AttrData::Extended { ext: Box::new(Extended { name: Str::from(format!("{}.target", self.kind.dialect())), body, params: Vec::new() }), ty: None }
+        let body = (!ps.is_empty()).then(|| ctx.sym(&format!("<{}>", ps.join(", "))));
+        crate::consts::raw_attr(ctx, &format!("{}.target", self.kind.dialect()), /* body */ "")
     }
 }
 
@@ -206,7 +206,8 @@ impl Pass for AttachTarget {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
-        let target = self.target();
+        let ctx = _cx.ctx();
+        let target = self.target(ctx);
         let regions: Vec<_> = ssa.op(root).regions().to_vec();
         let mut modules = Vec::new();
         for r in regions {
@@ -216,21 +217,21 @@ impl Pass for AttachTarget {
         }
         for m in modules {
             let Some(g) = ssa.op(m).get::<gpu::GPUModuleOp>() else { continue };
-            let name = match &g.sym_name {
-                AttrData::Str { lit, .. } => lit.to_string(),
+            let name = match ctx.attr_data(g.sym_name) {
+                AttrData::Str { text: lit, .. } => String::from(ctx.sym_str(*lit)),
                 _ => String::new(),
             };
             if !self.module.is_empty() && !regex_search(self.module.as_bytes(), name.as_bytes()) {
                 continue;
             }
-            let mut targets = match &g.targets {
+            let mut targets = match g.targets.map(|x| ctx.attr_data(x)) {
                 Some(AttrData::Array(xs)) => xs.clone(),
-                _ => Vec::new(),
+                _ => Vec::new().into(),
             };
             if !targets.contains(&target) {
                 targets.push(target.clone());
             }
-            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(AttrData::Array(targets)), ..g });
+            let _ = ssa.op_mut(m).update(&gpu::GPUModuleOp { targets: Some(ctx.attr(AttrData::Array(targets))), ..g });
         }
         Ok(())
     }

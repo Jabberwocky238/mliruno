@@ -8,7 +8,7 @@
 //! - `fence`：`mfence`；单线程作用域（`atomic_signal_fence`）不出指令。
 
 
-use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{OpId, RegionId, Ty, TypeData, ValueId, AttrData};
 use mlircontext::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
@@ -21,7 +21,8 @@ use crate::passes::conversions::Build;
 
 /// 整数 / 指针值的访存大小
 fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Size> {
-    Some(match Class::of(rw.ssa().value(v).ty())?.width()? {
+    let ctx = rw.ctx();
+    Some(match Class::of(ctx, rw.ssa().value(v).ty())?.width()? {
         8 => Size::B,
         16 => Size::W,
         32 => Size::D,
@@ -42,6 +43,7 @@ const fn rax(s: Size) -> Gpr {
 
 /// llvm.cmpxchg（[`ISel::cmpxchg`](crate::behaviors::ISel::cmpxchg) 的目标原语）
 pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXchgOp) -> bool {
+    let ctx = rw.ctx();
     let Some(s) = int_size(rw, r.cmp) else { return false };
     let mut e = Emit::new(rw, op);
     let Some(users) = cmpxchg_users(&e, op) else { return false };
@@ -57,11 +59,11 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     };
     let (base, index, addr) = (Some(p), None, at(0));
     let x = e.op(&x86::CmpxchgMr { src2: new, rax: a, base, index, addr, enc: lock, width, rax_out: rax(s), ..Default::default() });
-    let (old, zf) = (e.rw.ssa().op(x).result(0), e.rw.ssa().op(x).result(1));
+    let (old, zf) = (e.rw.ssa().op(x).results()[0], e.rw.ssa().op(x).results()[1]);
     // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
     let eq = e.setcc(zf, CC_E);
     let old = e.mv_to(old, XV);
-    deliver_cmpxchg(&mut e, users, old, eq);
+    deliver_cmpxchg(ctx, &mut e, users, old, eq);
     e.rw.erase(op);
     true
 }
@@ -98,6 +100,7 @@ pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRM
 /// 选指令之前：x86 没有单条指令、又要返回旧值的 atomicrmw（and / or / xor / nand / max / min / umax / umin）展开成 cmpxchg
 /// 循环（同 LLVM 的 AtomicExpand）：前半块读旧值跳进循环；循环里算新值、`cmpxchg`，失败带着读到的值回到循环头；结果是成功那轮的旧值
 pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
+    let ctx = &b.ssa.ctx().clone();
     let todo: alloc::vec::Vec<OpId> = b
         .ssa
         .region(region)
@@ -109,9 +112,9 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         .collect();
     for o in todo {
         let Some(r) = b.ssa.op(o).get::<llvm::AtomicRMWOp>() else { continue };
-        let res = b.ssa.op(o).result(0);
+        let res = b.ssa.op(o).results()[0];
         let ty = b.ty(res);
-        if !matches!(ty, TypeData::Integer { width: 8 | 16 | 32 | 64, .. }) {
+        if !matches!(ctx.ty_data(ty), TypeData::Integer { width: 8 | 16 | 32 | 64, .. }) {
             continue;
         }
         let pred = match r.bin_op {
@@ -125,10 +128,10 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
         let Some(init_block) = b.ssa.op(o).parent_block() else { continue };
         let Some(next) = b.ssa.op(o).next() else { continue };
         let loop_block = b.ssa.op_mut(o).split_block();
-        let h_ty = b.ssa.cfg().interners().legacy_ty(&ty);
+        let h_ty = ty;
         let old = b.ssa.block_mut(loop_block).add_arg(h_ty, None);
         let end_block = b.ssa.op_mut(next).split_block();
-        let t = b.ssa.cfg().interners().legacy_ty(&ty);
+        let t = ty;
         // 前半块：读旧值，跳进循环
         let init = b.value(&llvm::LoadOp { addr: r.ptr, res: t, ..Default::default() }, At::End(init_block));
         b.op(&llvm::BrOp { dest: loop_block, dest_operands: alloc::vec![init], ..Default::default() }, At::End(init_block));
@@ -144,7 +147,7 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             (AtomicBinOp::Xor, _) => b.value(&llvm::XOrOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at),
             _ => {
                 let a = b.value(&llvm::AndOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at);
-                let m1 = b.value(&llvm::ConstantOp { value: Attribute::of_int(-1, ty.clone()), res: t, ..Default::default() }, at);
+                let m1 = b.value(&llvm::ConstantOp { value: ctx.attr(AttrData::int(-1, Some(ty.clone()))), res: t, ..Default::default() }, at);
                 b.value(&llvm::XOrOp { lhs: a, rhs: m1, res: t, ..Default::default() }, at)
             }
         };
@@ -154,11 +157,11 @@ pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
             llvm::AtomicOrdering::AcqRel => llvm::AtomicOrdering::Acquire,
             o => o,
         };
-        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(&[ty.clone(), Ty::I1]);
-        let pair = b.ssa.cfg().interners().legacy_ty(&pair);
+        let pair = crate::passes::conversions::arith_to_llvm::llvm_struct(ctx, &[ty.clone(), Ty::I1]);
+        let pair = pair;
         let cx = b.value(&llvm::AtomicCmpXchgOp { ptr: r.ptr, cmp: old, val: new, success_ordering: r.ordering, failure_ordering: failure, res: pair, ..Default::default() }, at);
-        let seen = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(&[0]), res: t, ..Default::default() }, at);
-        let ok = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() }, at);
+        let seen = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(ctx, &[0]), res: t, ..Default::default() }, at);
+        let ok = b.value(&llvm::ExtractValueOp { container: cx, position: crate::passes::conversions::positions(ctx, &[1]), res: mlircontext::Ty::I1, ..Default::default() }, at);
         b.op(&llvm::CondBrOp { condition: ok, true_dest: end_block, false_dest: loop_block, false_dest_operands: alloc::vec![seen], ..Default::default() }, at);
         b.ssa.value_mut(res).replace_all_uses(old);
         b.ssa.op_mut(o).erase();

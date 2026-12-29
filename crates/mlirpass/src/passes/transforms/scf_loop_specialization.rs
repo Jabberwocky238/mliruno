@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Ty, TypeData, ValueId, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::dialects::{affine, arith, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -19,9 +19,10 @@ use crate::{Pass, PassCx, PassError};
 
 /// `bound` 由 `affine.min` 定义时，它映射里常量结果的最小值
 fn min_constant(ssa: &StaticSingleAssignment<'_>, bound: ValueId) -> Option<i64> {
+    let ctx = ssa.ctx();
     let m = ssa.value(bound).defining_op().and_then(|d| ssa.op(d).get::<affine::MinOp>())?;
-    let map = AffineMap::try_from(&m.map).ok()?;
-    map.results.iter().filter_map(|e| if let AffineExpr::Const(c) = e { Some(*c) } else { None }).min()
+    let map = AffineMap::of(m.map, ctx)?;
+    map.results.iter().filter_map(|e| if let AffineExpr::Const(c) = e { Some(c) } else { None }).min()
 }
 
 /// 在 `op` 前建 `scf.if cond`，then 放带 `map` 的克隆、else 放原样的克隆，再删掉 `op`
@@ -39,11 +40,12 @@ fn split(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, cond: V
 
 /// 常量 `c`（类型 `ty`）与 `bound` 相等的比较，放在 `op` 前；返回（比较，常量）
 fn compare(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, bound: ValueId, c: i64) -> (ValueId, ValueId) {
+    let ctx = cx.ctx();
     let ty = ssa.value(bound).ty().clone();
-    let ty: Ty = IntoStatic::into_static(ty);
+    let ty: Ty = ty;
     let mut b = Build::new(ssa, cx.dialects());
-    let h_result = b.ssa.cfg().interners().legacy_ty(&ty);
-    let k = b.value(&arith::Constant { value: Attribute::of_int(c.into(), ty.clone()), result: h_result, ..Default::default() }, At::Before(op));
+    let h_result = ty;
+    let k = b.value(&arith::Constant { value: ctx.attr(AttrData::int(c.into(), Some(ty.clone()))), result: h_result, ..Default::default() }, At::Before(op));
     let cmp = b.value(&arith::CmpI { predicate: arith::CmpIPredicate::eq, lhs: bound, rhs: k, result: Ty::I1, ..Default::default() }, At::Before(op));
     (cmp, k)
 }
@@ -138,8 +140,9 @@ fn outside(ssa: &StaticSingleAssignment<'_>, v: ValueId, lp: OpId) -> bool {
 
 /// `v` 是正的整数常量
 fn positive_const(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> bool {
+    let ctx = ssa.ctx();
     let Some(c) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<arith::Constant>()) else { return false };
-    c.value.as_i64().is_some_and(|i| i > 0)
+    ctx.attr_data(c.value).as_i64().is_some_and(|i| i > 0)
 }
 
 impl Pass for ForLoopRangeFolding {
@@ -175,7 +178,7 @@ impl Pass for ForLoopRangeFolding {
                     map.map_value(iv, to);
                     let c = ssa.op_mut(user).clone_op(&mut map);
                     ssa.op_mut(c).insert(At::Before(lp));
-                    ssa.op(c).result(0)
+                    ssa.op(c).results()[0]
                 };
                 let mut nf = f.clone();
                 nf.lower_bound = fold(f.lower_bound);
@@ -184,7 +187,7 @@ impl Pass for ForLoopRangeFolding {
                     nf.step = fold(f.step);
                 }
                 ssa.op_mut(lp).update(&nf).expect("同一个 scf.for");
-                let r = ssa.op(user).result(0);
+                let r = ssa.op(user).results()[0];
                 ssa.value_mut(r).replace_all_uses(iv);
                 ssa.op_mut(user).erase();
             }

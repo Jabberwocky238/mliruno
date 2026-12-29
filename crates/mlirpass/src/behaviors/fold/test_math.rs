@@ -7,7 +7,7 @@ use mlirformat::dialects::{arith, builtin, func, math, ub};
 
 use crate::{Canonicalize, PassCx, PassManager};
 
-fn setup() -> (Context, Dialects) {
+fn setup(ctx: &Context) -> (Context, Dialects) {
     let mut d = Dialects::new();
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
@@ -19,7 +19,7 @@ fn setup() -> (Context, Dialects) {
     (ctx, d)
 }
 
-fn check(src: &str, want: &str) {
+fn check(ctx: &Context, src: &str, want: &str) {
     let (ctx, ds) = setup();
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();

@@ -9,6 +9,7 @@
 //!
 //! 记录由 `scripts/verify/rules2lean.mjs` 转成 Lean 定理（目标精化源）并检查。
 
+use mlirformat::Printer;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
@@ -54,6 +55,7 @@ fn quote(out: &mut String, s: &str) {
 
 /// 值 `v` 的表达式写进 `out`。`stop` 为 `None` 时是改写前：叶子记进 `leaves`；为 `Some` 时是改写后：其中的值一律当叶子
 fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&[ValueId]>, leaves: &mut Vec<ValueId>, out: &mut String) {
+    let ctx = ssa.ctx();
     let val = ssa.value(v);
     // 能展开的定义：llvm 方言里没有 region / 后继的单结果 op
     let open = val.defining_op().filter(|&d| {
@@ -80,7 +82,7 @@ fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&
         out.push_str("\"v\":");
         quote(out, &alloc::format!("{v:?}"));
         out.push_str(",\"ty\":");
-        quote(out, &alloc::format!("{}", val.ty()));
+        quote(out, &alloc::format!("{}", Printer::type_text(ctx, val.ty())));
         out.push('}');
         return;
     };
@@ -88,15 +90,15 @@ fn term(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32, stop: Option<&
     out.push_str("{\"op\":");
     quote(out, o.name());
     out.push_str(",\"ty\":");
-    quote(out, &alloc::format!("{}", val.ty()));
+    quote(out, &alloc::format!("{}", Printer::type_text(ctx, val.ty())));
     out.push_str(",\"props\":{");
-    for (i, (name, attr)) in o.data().prop_list(ssa.cfg().interners()).enumerate() {
+    for (i, (name, attr)) in o.data().prop_list(ssa.ctx()).enumerate() {
         if i > 0 {
             out.push(',');
         }
         quote(out, name);
         out.push(':');
-        quote(out, &alloc::format!("{attr}"));
+        quote(out, &alloc::format!("{attr}", attr = Printer::attr_text(ctx, attr)));
     }
     out.push_str("},\"args\":[");
     for (i, &a) in o.operands().iter().enumerate() {

@@ -4,17 +4,17 @@
 //!   `movsx` / `movsxd`；`i1` 存的是 0 / 1），`i64` / `ptr` → `mov r64`；`f32` / `f64` → `movss` / `movsd`。存数 `mov byte / word / dword / qword ptr`、
 //!   `movss` / `movsd`。原子的（带 `ordering`）按 x86 的 C++ 映射：取数、release 存数都是普通的 `mov`，seq_cst 存数之后一条 `mfence`。
 //! - 地址是"基址 + 常量"（`lea` 立即数）时折进访存指令的位移。
-//! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个位移，动态下标按元素大小 `lea` 缩放（1 / 2 / 4 / 8）或乘。
+//! - `getelementptr` 按 [`LlvmTy`] 的布局算：常量部分合成一个位移，动态下标按元素大小 `lea` 缩放（1 / 2 / 4 / 8）或乘。
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, ValueId};
+use mlircontext::{Attr, AttrData, OpId, ValueId, Ty, Context};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size};
 
 use crate::behaviors::ISel as _;
 use crate::passes::conversions::Cast;
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use super::emit::{Class, Emit, VV, XV, at, is_mask};
 use crate::Rewriter;
 
@@ -36,18 +36,18 @@ pub(super) fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
 
 /// 登记本文件的规则
 /// 读写的种类：1 / 8 / 16 / 32 / 64 位整数、单 / 双精度、xmm 里的向量（掩码不做）
-pub(super) fn mem_kind(t: Ty) -> Option<Class> {
-    if is_mask(t) {
+pub(super) fn mem_kind(ctx: &Context, t: Ty) -> Option<Class> {
+    if is_mask(ctx, t) {
         return None;
     }
-    let c = Class::of(t)?;
+    let c = Class::of(ctx, t)?;
     matches!(c, Class::X(1 | 8 | 16 | 32 | 64) | Class::F32 | Class::F64 | Class::V { .. }).then_some(c)
 }
 
 /// `op`（llvm.load）的结果只给 `llvm.sext` 用：取数直接符号扩展（`movsx` / `movsxd`）
 pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     let ssa = rw.ssa();
-    let uses = ssa.value(ssa.op(op).result(0)).uses();
+    let uses = ssa.value(ssa.op(op).results()[0]).uses();
     !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<llvm::SExtOp>())
 }
 
@@ -110,25 +110,26 @@ pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, loa
 /// 进入时 `rsp_in ≡ 8 (mod 16)`，所以对齐 16 以上的偏移取 `≡ 8`），结果是 `lea rd, [rsp_in - 偏移]`。
 /// 寄存器分配建栈帧时把这片区域算进帧里，并把 rsp_in 换成帧指针。动态大小、不在入口块里的 alloca 不转。
 pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
-    let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
+    let entry = ssa.region(ssa.op(f).regions()[0]).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
-        let AttrData::Type(elem) = &a.elem_type else { continue };
-        let Some((size, natural)) = Ty::slot::<crate::P64>(elem) else { continue };
+        let AttrData::Type(elem) = ctx.attr_data(a.elem_type) else { continue };
+        let Some((size, natural)) = LlvmTy::slot::<crate::P64>(ctx, *elem) else { continue };
         let mut e = Emit::new(rw, op);
-        let Some(count) = e.const_int(a.array_size) else { continue };
+        let Some(count) = e.const_int(ctx, a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
-        let align = match &a.alignment {
+        let align = match a.alignment.map(|x| ctx.attr_data(x)) {
             Some(a @ AttrData::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(natural),
             _ => natural,
         }
         .max(1);
         off += size * count.max(1);
         off = if align > 8 { (off.saturating_sub(8)).div_ceil(align) * align + 8 } else { off.div_ceil(align) * align };
-        let sp = e.sp();
+        let sp = e.sp(ctx);
         let v = e.add_imm(sp, -(off as i64));
         Cast::replace(e.rw, op, &[v]);
     }

@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, IdMap, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::ConstQuery;
@@ -70,6 +70,7 @@ struct Slot {
 }
 
 fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &LlvmLayout<P>) {
+    let ctx = &ssa.ctx().clone();
     let Some(&region) = ssa.op(f).regions().first() else { return };
     let blocks: Vec<BlockId> = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
@@ -86,11 +87,11 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
     let mut index: IdMap<ValueId, usize> = IdMap::default();
     for o in ssa.block(entry).ops().collect::<Vec<_>>() {
         let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
-        let AttrData::Type(elem) = &a.elem_type else { continue };
-        let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::layout::size_align(layout, elem)) else { continue };
+        let AttrData::Type(elem) = ctx.attr_data(a.elem_type) else { continue };
+        let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::layout::size_align(ctx, layout, *elem)) else { continue };
         let Some(n) = n.as_i64().and_then(|n| u64::try_from(n).ok()) else { continue };
-        let align = a.alignment.as_ref().and_then(Attribute::as_i64).map_or(ealign, |x| (x as u64).max(1));
-        let ptr = ssa.op(o).result(0);
+        let align = a.alignment.and_then(|a| ctx.attr_data(a).as_i64()).map_or(ealign, |x| (x as u64).max(1));
+        let ptr = ssa.op(o).results()[0];
         let marked = ssa.value(ptr).uses().iter().any(|u| ssa.op(u.op).is::<llvm::LifetimeStartOp>());
         if !marked || n == 0 || esize == 0 {
             continue;
@@ -139,7 +140,7 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
                 if let Some(g) = ssa.op(u.op).get::<llvm::GEPOp>()
                     && g.base == p
                 {
-                    work.push(ssa.op(u.op).result(0));
+                    work.push(ssa.op(u.op).results()[0]);
                 } else if !ssa.op(u.op).is::<llvm::LoadOp>() && !ssa.op(u.op).is::<llvm::CallOp>() && ssa.op(u.op).results().iter().any(|&r| is_llvm_ptr(ssa.value(r).ty())) {
                     // 结果可能还是这块内存的地址（select 等）：不追，不合
                     ok[i] = false;
@@ -167,7 +168,7 @@ fn color<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, f: OpId, layout: &Ll
         let leader = g[0];
         let align = g.iter().map(|&i| slots[i].align).max().unwrap_or(1);
         if let Some(mut a) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>() {
-            a.alignment = Some(Attribute::of_int(align as i128, Ty::I64));
+            a.alignment = Some(ctx.attr(AttrData::int(align as i128, Some(Ty::I64))));
             let _ = ssa.op_mut(slots[leader].alloca).update(&a);
         }
         // 组长（最大的）挪到组里最早的那个 alloca 处：成员可能在入口块里、组长定义之前就被用到，替换后不能先用后定义
@@ -213,7 +214,7 @@ mod tests {
     use super::*;
     use crate::{PassCx, PassManager};
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

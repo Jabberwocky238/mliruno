@@ -7,6 +7,7 @@
 //! - 调用处为每个出参新分配（恒等布局；原类型是全动态布局时再 `memref.cast`），新建不返回 memref 的 `func.call`。
 //! - memref 返回值的布局只能是恒等或全动态。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -14,7 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, Dim, TypeData, Sym, OpId, Ty, ValueId};
+use mlircontext::{Attr, AttrData, Dim, TypeData, Sym, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{func, memref};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -51,8 +52,9 @@ impl Pass for BufferResultsToOutParams {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(op).map_err(|(o, m)| PassError::new(self.name(), m).at(o))
+        OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(ctx, op).map_err(|(o, m)| PassError::new(self.name(), m).at(o))
     }
 }
 
@@ -75,8 +77,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     }
 
     /// 恒等布局
-    fn identity(ty: Ty) -> bool {
-        let Ok(m) = Shaped::memref(ty) else { return false };
+    fn identity(ctx: &Context, ty: Ty) -> bool {
+        let Some(m) = Shaped::memref(ty, ctx) else { return false };
         match m.layout() {
             None => true,
             Some(l) => l.is_identity_map() || m.strided().is_some_and(|s| s.offset == 0 && s.strides.len() <= 1 && s.strides.iter().all(|&x| x == 1)),
@@ -84,8 +86,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     }
 
     /// 全动态布局：步长、偏移都是 `?`
-    fn fully_dynamic(ty: Ty) -> bool {
-        Shaped::memref(ty).ok().and_then(|m| m.strided()).is_some_and(|s| s.offset == Dim::DYNAMIC && s.strides.iter().all(|&x| x == Dim::DYNAMIC))
+    fn fully_dynamic(ctx: &Context, ty: Ty) -> bool {
+        Shaped::memref(ty, ctx).and_then(|m| m.strided(ctx)).is_some_and(|s| s.offset == Shaped::DYNAMIC && s.strides.iter().all(|&x| x == Shaped::DYNAMIC))
     }
 
     /// 分配类 op（上游 `AllocationOpInterface`）
@@ -95,7 +97,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     }
 
     /// 失败时为（出错的 op，原因）
-    fn run(&mut self, module: OpId) -> Result<(), (OpId, String)> {
+    fn run(&mut self, ctx: &Context, module: OpId) -> Result<(), (OpId, String)> {
         let ssa = self.ssa();
         let mut funcs: Vec<OpId> = Vec::new();
         for &r in ssa.op(module).regions() {
@@ -107,33 +109,33 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut changed = Vec::new();
         for &f in &funcs {
             if self.ssa().op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
-                self.update_func(f).map_err(|m| (f, m))?;
+                self.update_func(ctx, f).map_err(|m| (f, m))?;
                 changed.push(f);
             }
         }
         let calls: Vec<OpId> = self.ssa().op(module).preorder().filter(|&c| self.ssa().op(c).is::<func::Call>()).collect();
         for c in calls {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
-            let AttrData::SymbolRef(path) = &call.callee else { continue };
-            let name = path.last().map(|n| String::from(&**n)).unwrap_or_default();
+            let AttrData::SymbolRef(path) = ctx.attr_data(call.callee) else { continue };
+            let name = path.last().map(|n| String::from(ctx.sym_str(*n))).unwrap_or_default();
             let Some(&f) = by_name.get(&name) else { return Err((c, format!("cannot find callee '{name}' in symbol table"))) };
             if changed.contains(&f) {
-                self.update_call(c, &call, f).map_err(|m| (c, m))?;
+                self.update_call(ctx, c, &call, f).map_err(|m| (c, m))?;
             }
         }
         Ok(())
     }
 
     /// 签名：memref 返回值挪成末尾参数；返回处拷进出参或上提分配
-    fn update_func(&mut self, f: OpId) -> Result<(), String> {
+    fn update_func(&mut self, ctx: &Context, f: OpId) -> Result<(), String> {
         let Some(mut fo) = self.ssa().op(f).get::<func::FuncOp>() else { return Ok(()) };
-        let Some(ft) = fo.function_type.function().cloned() else { return Ok(()) };
+        let Some(ft) = Signature::of(ctx, fo.function_type).cloned() else { return Ok(()) };
         let mut erased = Vec::new();
         for (i, t) in ft.results.iter().enumerate() {
-            if Shaped::memref(t).is_err() {
+            if Shaped::memref(t, ctx).is_none() {
                 continue;
             }
-            if !Self::identity(t) && !Self::fully_dynamic(t) {
+            if !Self::identity(ctx, t) && !Self::fully_dynamic(ctx, t) {
                 return Err(String::from("cannot create out param for result with unsupported layout"));
             }
             erased.push(i);
@@ -142,34 +144,34 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut inputs = ft.inputs.clone();
         inputs.extend(erased.iter().map(|&i| ft.results[i].clone()));
         let results: Vec<Ty> = ft.results.iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, t)| t.clone()).collect();
-        fo.function_type = TypeData::Function(Box::new(FunctionType { inputs: inputs.clone(), results }));
+        fo.function_type = ctx.ty(TypeData::Function { inputs: inputs.clone(), results });
         // 参数属性：出参取原返回值的属性（可再加 `bufferize.result`）；返回值属性去掉挪走的
         let dict = |a: &Option<Attr>, i: usize| match a.as_ref().and_then(|x| x.dict_at(i)) {
             Some(AttrData::Dict(d)) => d.clone(),
-            _ => Vec::new(),
+            _ => Vec::new().into(),
         };
         let mut args: Vec<Vec<(Sym, Attr)>> = (0..n_in).map(|i| dict(&fo.arg_attrs, i)).collect();
         for &i in &erased {
             let mut d = dict(&fo.res_attrs, i);
             if self.pass.add_result_attribute {
-                d.push(NamedAttr { name: Str::from("bufferize.result"), value: Some(AttrData::Unit) });
+                d.push((ctx.sym("bufferize.result"), AttrData::Unit));
             }
             args.push(d);
         }
         let res: Vec<Vec<(Sym, Attr)>> = (0..ft.results.len()).filter(|i| !erased.contains(i)).map(|i| dict(&fo.res_attrs, i)).collect();
-        fo.arg_attrs = Attribute::dicts(args);
-        fo.res_attrs = Attribute::dicts(res);
+        fo.arg_attrs = ctx.dicts(args);
+        fo.res_attrs = ctx.dicts(res);
         self.rw.update(f, &fo);
         let Some(&entry) = self.ssa().region(fo.body).blocks().first() else { return Ok(()) };
-        let outs: Vec<ValueId> = erased.iter().map(|&i| { let h_ty = self.rw.ssa().cfg().interners().legacy_ty(&ft.results[i]); self.rw.add_arg(entry, h_ty) }).collect();
+        let outs: Vec<ValueId> = erased.iter().map(|&i| { let h_ty = ft.results[i]; self.rw.add_arg(entry, h_ty) }).collect();
         let args_now = self.ssa().block(entry).args().to_vec();
         let returns: Vec<OpId> = self.ssa().op(f).preorder().filter(|&o| self.ssa().op(o).is::<func::Return>()).collect();
         for r in returns {
             let operands = self.ssa().op(r).operands().to_vec();
-            let (copy, keep): (Vec<ValueId>, Vec<ValueId>) = operands.into_iter().partition(|&v| Shaped::memref(self.ssa().value(v).ty()).is_ok());
+            let (copy, keep): (Vec<ValueId>, Vec<ValueId>) = operands.into_iter().partition(|&v| Shaped::memref(self.ssa().value(v).ty(), ctx).is_some());
             let mut dynamic = Vec::new();
             for (&orig, &out) in copy.iter().zip(&outs) {
-                let static_shape = self.ssa().value(orig).ty().shape().is_some_and(|s| s.iter().all(|d| matches!(d, Dim::Static(_))));
+                let static_shape = Shaped::of(self.ssa().value(orig).ty(), ctx).and_then(|s| s.shape).is_some_and(|s| s.iter().all(|d| matches!(d, Dim::Static(_))));
                 let hoist = (self.pass.hoist_static_allocs && static_shape) || (self.pass.hoist_dynamic_allocs && !static_shape);
                 match self.ssa().value(orig).defining_op().filter(|&d| hoist && self.is_alloc(d)) {
                     Some(d) => {
@@ -206,7 +208,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
     }
 
     /// 调用处：为出参分配，新建不返回 memref 的调用
-    fn update_call(&mut self, c: OpId, call: &func::Call, f: OpId) -> Result<(), String> {
+    fn update_call(&mut self, ctx: &Context, c: OpId, call: &func::Call, f: OpId) -> Result<(), String> {
         let olds = self.ssa().op(c).results().to_vec();
         let sizes = self.sizes.get(&f).cloned().unwrap_or_default();
         let mut next_size = 0;
@@ -214,23 +216,23 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut kept = Vec::new();
         for &r in &olds {
             let ty_id = self.ssa().value(r).ty();
-            let ty = self.ssa().value(r).ty().owned();
-            if Shaped::memref(&ty).is_err() {
+            let ty = self.ssa().value(r).ty();
+            if Shaped::memref(ty, ctx).is_none() {
                 kept.push(r);
                 continue;
             }
-            let static_shape = ty.shape().is_some_and(|s| s.iter().all(|d| matches!(d, Dim::Static(_))));
+            let static_shape = Shaped::of(ty, ctx).and_then(|s| s.shape).is_some_and(|s| s.iter().all(|d| matches!(d, Dim::Static(_))));
             let mut dynamic = Vec::new();
             if !static_shape {
                 let Some(ks) = sizes.get(next_size).filter(|k| !k.is_empty()) else { return Err(String::from("cannot create out param for dynamically shaped result")) };
                 next_size += 1;
                 dynamic = ks.iter().map(|&k| call.operands[k]).collect();
             }
-            let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-            let alloc_ty = BufferAnalysis::memref_of(&ty, LayoutMap::Identity, space);
-            let memref_ty = self.rw.ssa().cfg().interners().legacy_ty(&alloc_ty);
+            let space = Shaped::of(ty, ctx).and_then(|s| s.memory_space(ctx));
+            let alloc_ty = BufferAnalysis::memref_of(ctx, ty, LayoutMap::Identity, space);
+            let memref_ty = alloc_ty;
             let mut out = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, memref: memref_ty, ..Default::default() }, c);
-            if !Self::identity(&ty) {
+            if !Self::identity(ctx, ty) {
                 out = self.rw.create_value(&memref::CastOp { source: out, dest: ty_id, ..Default::default() }, c);
             }
             self.rw.replace_all_uses(r, out);
@@ -238,8 +240,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         }
         let mut operands = call.operands.clone();
         operands.extend(outs);
-        let results: Vec<Ty> = kept.iter().map(|&r| self.ssa().value(r).ty().owned()).collect();
-        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let results: Vec<Ty> = kept.iter().map(|&r| self.ssa().value(r).ty()).collect();
+        let results_ty: Vec<Ty> = (&results).iter().map(|t| t).copied().collect();
         let new = self.rw.create(&func::Call { callee: call.callee.clone(), operands, results: results_ty, ..Default::default() }, c);
         let news = self.ssa().op(new).results().to_vec();
         for (&o, &n) in kept.iter().zip(&news) {

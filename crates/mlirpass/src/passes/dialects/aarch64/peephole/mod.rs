@@ -15,7 +15,7 @@ mod mem;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlircontext::OpId;
 
 use crate::behaviors::BitsTable;

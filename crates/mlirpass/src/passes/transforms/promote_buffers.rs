@@ -11,12 +11,13 @@
 //!
 //! 别名沿视图类 op 与 region 分支的传值传播，同 `buffer-loop-hoisting`。
 
+use mlirformat::Shaped;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, ShapedKind, Traits, Ty, TypeData, ValueId};
+use mlircontext::{OpId, ShapedKind, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::{memref, scf};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::analysis::BufferAliases;
 use crate::passes::LlvmTypes;
@@ -53,15 +54,15 @@ impl PromoteBuffersToStack {
     }
 
     /// 元素在数据布局里的位宽；没有布局（嵌套 memref 等）为 `None`
-    fn element_bits(ty: Ty, index_bits: u64) -> Option<u64> {
-        match ty {
-            Ty::INDEX => Some(index_bits),
-            TypeData::Integer { .. } | TypeData::Float(_) => ty.bit_width().map(u64::from),
-            TypeData::Complex(e) => Some(2 * Self::element_bits(e, index_bits)?),
+    fn element_bits(ctx: &Context, ty: Ty, index_bits: u64) -> Option<u64> {
+        match ctx.ty_data(ty) {
+            &TypeData::Index => Some(index_bits),
+            TypeData::Integer { .. } | TypeData::Float(_) => ctx.bit_width(ty).map(u64::from),
+            TypeData::Complex(e) => Some(2 * Self::element_bits(ctx, *e, index_bits)?),
             // 同上游缺省布局：元素个数 × 元素位宽，向上取到 2 的幂
-            TypeData::Shaped(s) if s.kind == ShapedKind::Vector => {
-                let n = u64::try_from(ty.element_count()?).ok()?;
-                Some(n.checked_mul(Self::element_bits(ty.element_type(), index_bits)?)?.next_power_of_two())
+            _ if let Some(s) = Shaped::of(ty, ctx) && s.kind == ShapedKind::Vector => {
+                let n = u64::try_from(ctx.element_count(ty)?).ok()?;
+                Some(n.checked_mul(Self::element_bits(ctx, ctx.elem(ty), index_bits)?)?.next_power_of_two())
             }
             _ => None,
         }
@@ -69,13 +70,14 @@ impl PromoteBuffersToStack {
 
     /// 上游 `defaultIsSmallAlloc`
     fn small(&self, ssa: &StaticSingleAssignment<'_>, a: OpId, alloc: &memref::AllocOp) -> bool {
+        let ctx = ssa.ctx();
         let ty = alloc.memref;
-        let Some(dims) = ssa.cfg().interners().legacy_type(ty).dims() else { return false };
-        if dims.contains(&mlircontext::Dim::DYNAMIC) {
+        let Some(dims) = Shaped::dims_of(ty, ctx) else { return false };
+        if dims.contains(&Shaped::DYNAMIC) {
             return dims.len() <= self.max_rank && ssa.op(a).operands().iter().all(|&v| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<memref::RankOp>()));
         }
         let index_bits = u64::from(LlvmTypes::new(0).data_layout(ssa, a).index_bits());
-        let Some(bits) = Self::element_bits(ssa.cfg().interners().legacy_type(ty).element_type(), index_bits) else { return false };
+        let Some(bits) = Self::element_bits(ctx, ctx.elem(ty), index_bits) else { return false };
         let Some(n) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { return false };
         n.checked_mul(bits).is_some_and(|total| total <= self.max_bytes * 8)
     }
@@ -94,7 +96,7 @@ impl Pass for PromoteBuffersToStack {
                 continue;
             }
             let h = BufferAliases::new(ssa, &self.behaviors, cx.ctx());
-            let v = ssa.op(a).result(0);
+            let v = ssa.op(a).results()[0];
             if ssa.value(v).uses().iter().any(|u| ssa.op(u.op).is::<memref::DeallocOp>()) || !self.has_scope(ssa, cx.ctx(), &h, a, v) {
                 continue;
             }
@@ -107,7 +109,7 @@ impl Pass for PromoteBuffersToStack {
                 ..Default::default()
             };
             let attrs = ssa.op(a).data().attrs().to_vec();
-            let loc = ssa.op(a).loc().cloned();
+            let loc = ssa.op(a).data().loc();
             let Ok(new) = ssa.op_mut(a).rewrite(&alloca, cx.dialects().kind_of("memref.alloca")) else { continue };
             *ssa.op_mut(new).attrs_mut() = attrs;
             ssa.op_mut(new).set_loc(loc);

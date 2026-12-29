@@ -9,13 +9,14 @@
 //! 操作数先 `arith.extf`（`fastmath<contract>`，每个值只扩一次，建在值的定义之后），同名同属性的 op 在目标类型上算，
 //! 结果再 `arith.truncf`（`fastmath<contract>`）回原类型。带 region 的 op 不动。
 
+use mlirformat::Shaped;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, TypeData, FloatKind, OpId, Sym, Ty, ValueId, Context};
 use mlirformat::dialects::arith;
 use mlircontext::{At, Def, Mapping, StaticSingleAssignment};
 
@@ -51,11 +52,11 @@ impl Widening {
     }
 
     /// 换成目标类型（元素类型也换）；不涉及时为 `None`
-    fn convert(&self, t: Ty) -> Option<Ty> {
-        match t {
-            TypeData::Float(k) if self.widens(*k) => Some(TypeData::Float(self.target)),
-            TypeData::Shaped(_) => match t.element_type() {
-                TypeData::Float(k) if self.widens(*k) => Some(t.with_element(TypeData::Float(self.target)).into_static()),
+    fn convert(&self, ctx: &Context, t: Ty) -> Option<Ty> {
+        match ctx.ty_data(t) {
+            TypeData::Float(k) if self.widens(*k) => Some(ctx.ty(TypeData::Float(self.target))),
+            _ if let Some(_s) = Shaped::of(t, ctx) => match ctx.ty_data(ctx.elem(t)) {
+                TypeData::Float(k) if self.widens(*k) => Some(Shaped::with_elem(t, ctx.ty(TypeData::Float(self.target)), ctx)),
                 _ => None,
             },
             _ => None,
@@ -111,8 +112,8 @@ impl Pass for MathExtendToSupportedTypes {
     }
 }
 
-fn contract() -> Option<Attr> {
-    Some(AttrData::Extended { ext: Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from("<contract>")), params: Vec::new() }), ty: None })
+fn contract(ctx: &Context) -> Option<Attr> {
+    Some(crate::consts::raw_attr(ctx, "arith.fastmath", "<contract>"))
 }
 
 impl Pass for ArithEmulateUnsupportedFloats {
@@ -128,30 +129,31 @@ impl Pass for ArithEmulateUnsupportedFloats {
 
 impl Widening {
     fn run(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId) {
+        let ctx = cx.ctx();
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op && self.candidate(ssa.op(o).name()) && ssa.op(o).regions().is_empty()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         // 值 → 扩到目标类型的值
         let mut widened: BTreeMap<ValueId, ValueId> = BTreeMap::new();
         for o in ops {
-            let involved = rw.ssa().op(o).operands().iter().chain(rw.ssa().op(o).results()).any(|&v| self.convert(rw.ssa().value(v).ty()).is_some());
+            let involved = rw.ssa().op(o).operands().iter().chain(rw.ssa().op(o).results()).any(|&v| self.convert(ctx, rw.ssa().value(v).ty()).is_some());
             if !involved {
                 continue;
             }
             let new = rw.clone(o, &mut Mapping::default(), At::Before(o));
             let operands = rw.ssa().op(o).operands().to_vec();
             for (i, v) in operands.into_iter().enumerate() {
-                let Some(to) = self.convert(rw.ssa().value(v).ty()) else { continue };
+                let Some(to) = self.convert(ctx, rw.ssa().value(v).ty()) else { continue };
                 let w = match widened.get(&v) {
                     Some(&w) => w,
                     None => {
                         let at = match rw.ssa().value(v).def() {
                             Def::Result(d, _) => At::After(d),
                             Def::Arg(b, _) => At::Start(b),
-                            Def::Forward => continue,
+                            Def::Forward(_) => continue,
                         };
-                        let out_ty = rw.ssa().cfg().interners().legacy_ty(&to);
-                        let e = rw.create_at(&arith::ExtF { input: v, out: out_ty, fastmath: contract(), ..Default::default() }, at);
-                        let w = rw.ssa().op(e).result(0);
+                        let out_ty = to;
+                        let e = rw.create_at(&arith::ExtF { input: v, out: out_ty, fastmath: contract(ctx), ..Default::default() }, at);
+                        let w = rw.ssa().op(e).results()[0];
                         widened.insert(v, w);
                         w
                     }
@@ -165,15 +167,15 @@ impl Widening {
             for (&old, &n) in olds.iter().zip(&news) {
                 let old_ty_id = rw.ssa().value(old).ty();
                 let old_ty = rw.ty_of(old);
-                let Some(to) = self.convert(old_ty) else {
+                let Some(to) = self.convert(ctx, old_ty) else {
                     repl.push(n);
                     continue;
                 };
-                let h_ty = rw.ssa().cfg().interners().legacy_ty(&to);
+                let h_ty = to;
                 rw.set_result_type(new, n, h_ty);
-                let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(), ..Default::default() }, at);
+                let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(ctx), ..Default::default() }, at);
                 at = At::After(t);
-                repl.push(rw.ssa().op(t).result(0));
+                repl.push(rw.ssa().op(t).results()[0]);
             }
             rw.replace(o, &repl);
         }

@@ -1,13 +1,15 @@
 //! PTX 内联汇编的生成（上游 `PtxBuilder`，`BasicPtxBuilderInterface.cpp`）：按读写方式收集值、推出寄存器约束，
 //! 改写占位符，生成 `llvm.inline_asm`，再把结果接回原 op。
 
+use mlirformat::Shaped;
+use crate::consts::CtxBuild;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, Sym, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlircontext::At;
-use mlirformat::dialects::llvm::{self, LlvmStruct, LlvmType};
+use mlirformat::dialects::llvm::{self, LlvmStruct, LlvmPtr};
 
 use crate::passes::conversions::Build;
 
@@ -20,47 +22,47 @@ pub(super) enum Mod {
 }
 
 /// 字面、不 packed 的 `!llvm.struct<(a, b)>` 的各成员类型
-pub(super) fn struct_body(t: Ty) -> Option<Vec<Ty>> {
-    t.llvm_struct_fields().filter(|s| s.name.is_none() && !s.packed)?.fields
+pub(super) fn struct_body(ctx: &Context, t: Ty) -> Option<Vec<Ty>> {
+    LlvmStruct::of(t, ctx).filter(|s| s.name.is_none() && !s.packed)?.fields
 }
 
 /// 标量类型的寄存器约束字母
-fn scalar_reg(t: Ty) -> Option<char> {
+fn scalar_reg(ctx: &Context, t: Ty) -> Option<char> {
     use mlircontext::{FloatKind, Signedness::Signless};
-    Some(match t {
+    Some(match ctx.ty_data(t) {
         TypeData::Integer { signedness: Signless, width: 1 } => 'b',
         TypeData::Integer { signedness: Signless, width: 16 } => 'h',
         TypeData::Integer { signedness: Signless, width: 32 } => 'r',
         TypeData::Integer { signedness: Signless, width: 64 } => 'l',
-        Ty::F32 => 'f',
-        Ty::F64 => 'd',
-        _ if t.llvm_ptr_space() == Some(3) => 'r',
-        _ if t.llvm_ptr_space().is_some() => 'l',
+        &TypeData::Float(mlircontext::FloatKind::F32) => 'f',
+        &TypeData::Float(mlircontext::FloatKind::F64) => 'd',
+        _ if LlvmPtr::of(t, ctx).map(|p| p.space) == Some(3) => 'r',
+        _ if LlvmPtr::of(t, ctx).map(|p| p.space).is_some() => 'l',
         _ => return None,
     })
 }
 
 /// 类型的寄存器约束（同上游 `getRegisterType(Type)`：小向量按打包后的宽度）
-fn reg_of_type(t: Ty) -> Option<char> {
-    let Some(shape) = t.shape() else { return scalar_reg(t) };
-    let lanes: i64 = t.dims().map_or(1, |d| d.iter().product());
+fn reg_of_type(ctx: &Context, t: Ty) -> Option<char> {
+    let Some(shape) = Shaped::of(t, ctx).and_then(|s| s.shape) else { return scalar_reg(ctx, t) };
+    let lanes: i64 = Shaped::dims_of(t, ctx).map_or(1, |d| d.iter().product());
     let _ = shape;
-    let e = t.element_type();
-    let eb = e.bit_width().unwrap_or(0);
-    let float = matches!(e, TypeData::Float(_));
+    let e = ctx.elem(t);
+    let eb = ctx.bit_width(e).unwrap_or(0);
+    let float = matches!(ctx.ty_data(e), TypeData::Float(_));
     if lanes <= 1 {
-        return scalar_reg(e);
+        return scalar_reg(ctx, e);
     }
     let es = e.to_string();
     let widened = match lanes {
         2 if es == "f16" || es == "bf16" => TypeData::Float(mlircontext::FloatKind::F32),
-        2 if float && eb == 8 => Ty::I16,
+        2 if float && eb == 8 => TypeData::Integer { signedness: mlircontext::Signedness::Signless, width: 16 },
         4 if !float && eb == 8 => Ty::I32,
         4 if float && eb == 8 => TypeData::Float(mlircontext::FloatKind::F32),
         4 if float && eb == 4 => Ty::I16,
         _ => e.clone(),
     };
-    scalar_reg(&widened)
+    scalar_reg(ctx, &widened)
 }
 
 /// 生成器的状态
@@ -79,33 +81,34 @@ impl Ptx {
 
     /// 加入一个值（同上游 `PtxBuilder::insertValue`）；`ty` 为写出值的类型（写的值还不存在）
     pub(super) fn insert(&mut self, b: &mut Build<'_, '_>, v: Option<ValueId>, ty: Ty, m: Mod, at: At) -> Option<()> {
+        let ctx = &b.ssa.ctx().clone();
         self.mods.push(m);
         let prefix = match m {
             Mod::Read => "",
             Mod::Write => "=",
             Mod::ReadWrite => "+",
         };
-        if let Some(fields) = struct_body(ty) {
+        if let Some(fields) = struct_body(ctx, ty) {
             if m == Mod::Write {
                 self.has_result = true;
             }
             for (i, t) in fields.iter().enumerate() {
                 if m != Mod::Write {
-                    let h_res = b.ssa.cfg().interners().legacy_ty(&t);
-                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: Attribute::dense_array(64, &[i as i64]), res: h_res, ..Default::default() }, at);
+                    let h_res = t;
+                    let x = b.value(&llvm::ExtractValueOp { container: v?, position: ctx.dense_array(64, &[i as i64]), res: *h_res, ..Default::default() }, at);
                     self.add(x, m);
                 }
                 if m == Mod::ReadWrite {
                     self.constraints.push_str(&format!("{i},"));
                 } else {
-                    self.constraints.push_str(&format!("{prefix}{},", reg_of_type(t)?));
+                    self.constraints.push_str(&format!("{prefix}{},", reg_of_type(ctx, *t)?));
                 }
             }
             return Some(());
         }
         let reg = match v {
             Some(v) if b.ssa.value(v).defining_op().is_some_and(|d| b.ssa.op(d).is::<llvm::ConstantOp>()) => 'n',
-            _ => reg_of_type(ty)?,
+            _ => reg_of_type(ctx, ty)?,
         };
         match (m, v) {
             (Mod::Write, _) => self.has_result = true,
@@ -129,6 +132,7 @@ impl Ptx {
 
     /// 生成并替换 `o`：`results` 为 `o` 的结果类型；`predicate` 有谓词；`side` 有副作用；`manual` 占位符由 op 自己编号
     pub(super) fn build(mut self, b: &mut Build<'_, '_>, o: OpId, ptx: &str, results: &[Ty], predicate: bool, side: bool, manual: bool) {
+        let ctx = &b.ssa.ctx().clone();
         let at = At::Before(o);
         let rw_mods: Vec<usize> = (0..self.operands.len()).filter(|&i| self.mods.get(i) == Some(&Mod::ReadWrite)).collect();
         let rw_count = self.mods.iter().filter(|&&m| m == Mod::ReadWrite).count();
@@ -147,7 +151,7 @@ impl Ptx {
         } else {
             let mut packed: Vec<Ty> = rw_vals.iter().map(|&v| b.ty(v)).collect();
             packed.extend(results.iter().cloned());
-            alloc::vec![LlvmStruct { name: None, packed: false, opaque: false, fields: Some(packed) }.to_type()]
+            alloc::vec![ctx.ty(LlvmStruct { name: None, packed: false, opaque: false, fields: Some(packed) }.to_type(ctx))]
         };
         if self.constraints.ends_with(',') {
             self.constraints.pop();
@@ -170,11 +174,11 @@ impl Ptx {
         }
         let asm = llvm::InlineAsmOp {
             operands: self.operands.clone(),
-            asm_string: AttrData::Str { lit: Str::from(mapped), ty: None },
-            constraints: AttrData::Str { lit: Str::from(constraints), ty: None },
+            asm_string: ctx.str_attr(&mapped),
+            constraints: ctx.str_attr(&constraints),
             has_side_effects: side,
             asm_dialect: Some(llvm::AsmDialect::Att),
-            res: res_ty.iter().map(|t| b.ssa.cfg().interners().legacy_ty(t)).collect(),
+            res: res_ty.iter().map(|t| t).copied().collect(),
             ..Default::default()
         };
         let n = b.op(&asm, at);
@@ -195,10 +199,10 @@ impl Ptx {
             return;
         }
         let st = b.ty(outs[0]);
-        let fields = struct_body(&st).unwrap_or_default();
+        let fields = struct_body(ctx, st).unwrap_or_default();
         let unpacked: Vec<ValueId> = fields.into_iter().enumerate().map(|(i, t)| {
-            let h_res = b.ssa.cfg().interners().legacy_ty(&t);
-            b.value(&llvm::ExtractValueOp { container: outs[0], position: Attribute::dense_array(64, &[i as i64]), res: h_res, ..Default::default() }, at)
+            let h_res = t;
+            b.value(&llvm::ExtractValueOp { container: outs[0], position: ctx.dense_array(64, &[i as i64]), res: h_res, ..Default::default() }, at)
         }).collect();
         for (k, &v) in rw_vals.iter().enumerate() {
             replace_other_uses(b, v, unpacked[k], n);

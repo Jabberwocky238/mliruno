@@ -13,8 +13,8 @@
 
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Traits};
-use mlirformat::dialects::llvm::{self};
+use mlircontext::{Attr, AttrData, OpId, Traits, Context};
+use mlirformat::dialects::llvm::self;
 use mlircontext::{At, StaticSingleAssignment};
 
 use crate::analysis::decide_by_constraints;
@@ -56,7 +56,7 @@ impl Pass for ConstraintElimination {
             let decided = decide_by_constraints(ssa, &cfg, &rng);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: AttrData::Bool(k), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: ctx.attr(AttrData::Bool(k)), res: mlircontext::Ty::I1, ..Default::default() }, At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }
@@ -113,7 +113,7 @@ llvm.func @f(%len: i64) {
         run_with(src, ConstraintElimination::new())
     }
 
-    fn run_with(src: &str, pass: ConstraintElimination) -> String {
+    fn run_with(ctx: &Context, src: &str, pass: ConstraintElimination) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

@@ -13,7 +13,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 /// 块级活跃性（上游 `Liveness`）：值在块入口 / 出口是否活着；嵌套 region 里的使用算在外层块里
 pub(crate) struct BlockLiveness {

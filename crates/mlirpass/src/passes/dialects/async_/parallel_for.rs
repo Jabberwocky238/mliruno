@@ -11,14 +11,14 @@
 //! - 同上游的贪心驱动：改写后整个模块做一遍折叠（常量合并、提到作用域开头，删掉死 op）。
 
 use functable::MultiThreadExecutor;
-use mlirformat::ApInt;
+use mlirformat::{ApInt, Const, Scalar};
 use crate::analysis::used_values_defined_above;
-use crate::consts::ConstQuery;
+use crate::consts::{ConstQuery, Signature};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, FloatKind, TypeData, OpId, RegionId, Sym, Ty, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, FloatKind, TypeData, OpId, RegionId, Sym, Ty, ValueId, Context};
 use mlirformat::dialects::{arith, async_, func, scf};
 use mlircontext::{At, Mapping, StaticSingleAssignment};
 use mlirformat::Cursor;
@@ -93,7 +93,7 @@ struct Rewrite<'c, 'p> {
 }
 
 impl<'c> Rewrite<'c, '_> {
-    fn b<'s, 'a>(&self, ssa: &'s mut StaticSingleAssignment<'_>) -> Build<'s, 'a>
+    fn b<'s, 'a>(&self, ssa: &'s mut StaticSingleAssignment<'a>) -> Build<'s, 'a>
     where
         'c: 's,
     {
@@ -101,12 +101,14 @@ impl<'c> Rewrite<'c, '_> {
     }
 
     fn index(&self, ssa: &mut StaticSingleAssignment<'_>, v: i64, at: At) -> ValueId {
-        self.b(ssa).value(&arith::Constant { value: Attribute::of_int(v.into(), Ty::INDEX), result: Ty::INDEX, ..Default::default() }, at)
+        let ctx = &ssa.ctx().clone();
+        self.b(ssa).value(&arith::Constant { value: ctx.attr(AttrData::int(v.into(), Some(Ty::INDEX))), result: Ty::INDEX, ..Default::default() }, at)
     }
 
     fn f32(&self, ssa: &mut StaticSingleAssignment<'_>, v: f32, at: At) -> ValueId {
-        let value = Attribute::from_float(mlirformat::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }, Ty::F32);
-        let h1 = ssa.cfg().interners().legacy_ty(Ty::F32);
+        let ctx = &ssa.ctx().clone();
+        let value = Const::scalar(Scalar::Float(mlirformat::ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }), Ty::F32).into_attr(ctx);
+        let h1 = Ty::F32;
         self.b(ssa).value(&arith::Constant { value, result: h1, ..Default::default() }, at)
     }
 
@@ -181,27 +183,29 @@ impl<'c> Rewrite<'c, '_> {
 
     /// `async.execute { call @callee(operands); async.yield }`，并加进 `group`
     fn execute_call(&self, ssa: &mut StaticSingleAssignment<'_>, callee: &str, operands: Vec<ValueId>, group: ValueId, at: At) {
-        let h3 = ssa.cfg().interners().legacy_ty(&token_ty());
+        let ctx = &ssa.ctx().clone();
+        let h3 = token_ty(ctx);
         let e = self.b(ssa).op(&async_::ExecuteOp { token: h3, ..Default::default() }, at);
         let r = ssa.op(e).regions()[0];
         let body = ssa.region_mut(r).add_block();
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(callee), operands, ..Default::default() }, At::End(body));
+        b.op(&func::Call { callee: sym(ctx, callee), operands, ..Default::default() }, At::End(body));
         b.op(&async_::YieldOp::default(), At::End(body));
-        let token = ssa.op(e).result(0);
+        let token = ssa.op(e).results()[0];
         self.b(ssa).op(&async_::AddToGroupOp { operand: token, group, rank: Ty::INDEX, ..Default::default() }, at);
     }
 
     /// 私有函数 `@name(inputs)`（不重名），放在模块末尾；返回（名字，入口块，参数）
     fn new_func(&mut self, ssa: &mut StaticSingleAssignment<'_>, name: &str, inputs: Vec<Ty>) -> (String, BlockId, Vec<ValueId>) {
+        let ctx = &ssa.ctx().clone();
         let name = self.names.unique(name);
         let f = self.b(ssa).op(
-            &func::FuncOp { sym_name: name.clone(), function_type: TypeData::Function(Box::new(FunctionType { inputs: inputs.clone(), results: Vec::new() })), sym_visibility: Some(String::from("private")), ..Default::default() },
+            &func::FuncOp { sym_name: name.clone(), function_type: ctx.ty(TypeData::Function { inputs: inputs.clone().into(), results: Vec::new().into() }), sym_visibility: Some(String::from("private")), ..Default::default() },
             At::End(self.module),
         );
         let r: RegionId = ssa.op(f).regions()[0];
         let entry = ssa.region_mut(r).add_block();
-        let args = inputs.into_iter().map(|t| { let h_ty = ssa.cfg().interners().legacy_ty(&t); ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
+        let args = inputs.into_iter().map(|t| { let h_ty = t; ssa.block_mut(entry).add_arg(h_ty, None) }).collect();
         (name, entry, args)
     }
 
@@ -221,7 +225,7 @@ impl<'c> Rewrite<'c, '_> {
         let n = p.lower_bound.len();
         let captures = used_values_defined_above(ssa, p.region);
         let mut inputs = alloc::vec![Ty::INDEX; 2 + 4 * n];
-        inputs.extend(captures.iter().map(|&v| IntoStatic::into_static(ssa.value(v).ty().clone())));
+        inputs.extend(captures.iter().map(|&v| ssa.value(v).ty().clone()));
         let name = if aligned > 0 { "parallel_compute_fn_with_aligned_loops" } else { "parallel_compute_fn" };
         let (name, entry, args) = self.new_func(ssa, name, inputs);
         let at = At::End(entry);
@@ -299,8 +303,9 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 上游 `createAsyncDispatchFunction`
     fn dispatch_function(&mut self, ssa: &mut StaticSingleAssignment<'_>, compute: &Compute) -> String {
+        let ctx = &ssa.ctx().clone();
         // 组、起始块号，接着是计算函数的参数（块号作为结束块号）
-        let mut inputs = alloc::vec![Cursor::fixed_type("!async.group"), Ty::INDEX];
+        let mut inputs = alloc::vec![Cursor::fixed_type(ctx, "!async.group"), Ty::INDEX];
         inputs.extend(self.compute_types(ssa, &compute.func));
         let (name, entry, args) = self.new_func(ssa, "async_dispatch_fn", inputs);
         let at = At::End(entry);
@@ -329,17 +334,18 @@ impl<'c> Rewrite<'c, '_> {
         let mut call_operands = alloc::vec![start];
         call_operands.extend_from_slice(&args[3..]);
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(&compute.func), operands: call_operands, ..Default::default() }, at);
+        b.op(&func::Call { callee: sym(ctx, &compute.func), operands: call_operands, ..Default::default() }, at);
         b.op(&func::Return::default(), at);
         name
     }
 
     /// 函数 `name` 的参数类型
     fn compute_types(&self, ssa: &StaticSingleAssignment<'_>, name: &str) -> Vec<Ty> {
+        let ctx = ssa.ctx();
         for o in ssa.block(self.module).ops() {
             if let Some(f) = ssa.op(o).get::<func::FuncOp>() {
                 if f.sym_name == name {
-                    if let TypeData::Function(t) = f.function_type {
+                    if let Some(t) = Signature::of(ctx, f.function_type) {
                         return t.inputs;
                     }
                 }
@@ -360,6 +366,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// 上游 `doAsyncDispatch`
     fn async_dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
+        let ctx = &ssa.ctx().clone();
         let dispatch = self.dispatch_function(ssa, compute);
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
@@ -367,26 +374,27 @@ impl<'c> Rewrite<'c, '_> {
         let (t, e) = self.if_op(ssa, single, at);
         let mut operands = alloc::vec![c0, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
-        self.b(ssa).op(&func::Call { callee: sym(&compute.func), operands, ..Default::default() }, At::End(t));
+        self.b(ssa).op(&func::Call { callee: sym(ctx, &compute.func), operands, ..Default::default() }, At::End(t));
         self.yield_at(ssa, Vec::new(), At::End(t));
         let ea = At::End(e);
         let size = self.sub(ssa, block_count, c1, ea);
-        let h2 = ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.group"));
+        let h2 = Cursor::fixed_type(ctx, "!async.group");
         let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: h2, ..Default::default() }, ea);
         let mut operands = alloc::vec![group, c0, block_count, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(&dispatch), operands, ..Default::default() }, ea);
+        b.op(&func::Call { callee: sym(ctx, &dispatch), operands, ..Default::default() }, ea);
         b.op(&async_::AwaitAllOp { operand: group, ..Default::default() }, ea);
         self.yield_at(ssa, Vec::new(), ea);
     }
 
     /// 上游 `doSequentialDispatch`
     fn sequential_dispatch(&mut self, ssa: &mut StaticSingleAssignment<'_>, p: &scf::ParallelOp, compute: &Compute, block_size: ValueId, block_count: ValueId, trip_counts: &[ValueId], at: At) {
+        let ctx = &ssa.ctx().clone();
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
         let size = self.sub(ssa, block_count, c1, at);
-        let h1 = ssa.cfg().interners().legacy_ty(&Cursor::fixed_type("!async.group"));
+        let h1 = Cursor::fixed_type(ctx, "!async.group");
         let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: h1, ..Default::default() }, at);
         let (body, iv) = self.for_op(ssa, c1, block_count, c1, at);
         let mut operands = alloc::vec![iv, block_size];
@@ -396,7 +404,7 @@ impl<'c> Rewrite<'c, '_> {
         let mut operands = alloc::vec![c0, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
         let mut b = self.b(ssa);
-        b.op(&func::Call { callee: sym(&compute.func), operands, ..Default::default() }, at);
+        b.op(&func::Call { callee: sym(ctx, &compute.func), operands, ..Default::default() }, at);
         b.op(&async_::AwaitAllOp { operand: group, ..Default::default() }, at);
     }
 
@@ -515,6 +523,6 @@ struct Nest {
     body: RegionId,
 }
 
-fn sym(name: &str) -> Attr {
-    AttrData::SymbolRef(alloc::vec![Str::from(String::from(name))])
+fn sym(ctx: &Context, name: &str) -> Attr {
+    ctx.attr(AttrData::SymbolRef((alloc::vec![ctx.sym(&name)]).into()))
 }

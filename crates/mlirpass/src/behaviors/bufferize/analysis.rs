@@ -2,12 +2,13 @@
 //!
 //! 带着原地分析的结果（[`OneShotState`]）时按分析结果答；不带时（`copy-before-write`）凡是写的操作数都不原地。
 
+use crate::consts::Signature;
 use crate::BufferizeError;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId};
-use mlirformat::{Shaped, StridedLayout};
+use mlircontext::{Attr, AttrData, Dim, OpId, ShapedKind, Ty, TypeData, ValueId, Context, AttrTrait};
+use mlirformat::{Shaped, StridedLayout, AffineMap};
 use mlirformat::dialects::{bufferization, func, tensor};
 use mlircontext::{Def, StaticSingleAssignment};
 
@@ -16,7 +17,7 @@ use crate::Behaviors;
 
 /// 缓冲化的查询
 pub struct BufferAnalysis<'r, 'a> {
-    ssa: &'r StaticSingleAssignment<'_>,
+    ssa: &'r StaticSingleAssignment<'a>,
     options: &'r BufferizeOptions,
     table: &'r BufferizeTable,
     behaviors: &'r Behaviors,
@@ -24,7 +25,7 @@ pub struct BufferAnalysis<'r, 'a> {
 }
 
 impl<'r, 'a> BufferAnalysis<'r, 'a> {
-    pub fn new(ssa: &'r StaticSingleAssignment<'_>, options: &'r BufferizeOptions, table: &'r BufferizeTable, behaviors: &'r Behaviors) -> Self {
+    pub fn new(ssa: &'r StaticSingleAssignment<'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable, behaviors: &'r Behaviors) -> Self {
         Self { ssa, options, table, behaviors, state: None }
     }
 
@@ -53,8 +54,8 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 张量类型（有秩或无秩）
-    pub fn is_tensor(ty: Ty) -> bool {
-        Shaped::tensor(ty).is_ok()
+    pub fn is_tensor(ctx: &Context, ty: Ty) -> bool {
+        Shaped::tensor(ty, ctx).is_some()
     }
 
     /// 选项允许缓冲化 `op`（上游 `isOpAllowed`：不缓冲化函数边界时跳过 func 方言；方言过滤）
@@ -75,19 +76,19 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// `func.call` 调用的 `func.func`：在最近的外层符号表（`builtin.module`）顶层按名字找
-    pub fn callee(&self, call: OpId) -> Option<OpId> {
+    pub fn callee(&self, ctx: &Context, call: OpId) -> Option<OpId> {
         let c = self.ssa.op(call).get::<func::Call>()?;
-        let AttrData::SymbolRef(path) = &c.callee else { return None };
+        let AttrData::SymbolRef(path) = ctx.attr_data(c.callee) else { return None };
         let name = path.last()?;
         let table = self.ssa.op(call).ancestors().find(|&o| self.ssa.op(o).is::<mlirformat::dialects::builtin::ModuleOp>())?;
         let r = *self.ssa.op(table).regions().first()?;
         let b = *self.ssa.region(r).blocks().first()?;
-        self.ssa.block(b).ops().find(|&o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == **name))
+        self.ssa.block(b).ops().find(|&o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == *name))
     }
 
     /// 调用处的被调函数，已分析完才有（上游 `getFuncOpAnalysisState == Analyzed`）
-    pub fn analyzed_callee(&self, call: OpId) -> Option<OpId> {
-        let f = self.callee(call)?;
+    pub fn analyzed_callee(&self, ctx: &Context, call: OpId) -> Option<OpId> {
+        let f = self.callee(ctx, call)?;
         self.state?.funcs().analyzed(f).then_some(f)
     }
 
@@ -98,15 +99,14 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 函数 `f` 第 `i` 个张量参数的缓冲区类型；`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
-    pub fn function_arg_type(&self, f: &func::FuncOp, i: usize) -> Ty {
-        let ty = &f.function_type.function().expect("函数类型").inputs[i];
-        let buffer = self.function_type_of(ty);
-        let Some(layout) = ArgAttrs::get(f, i, "bufferization.buffer_layout") else { return buffer };
-        let space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        let mut out = Self::memref_of(ty, LayoutMap::Identity, space);
+    pub fn function_arg_type(&self, ctx: &Context, f: &func::FuncOp, i: usize) -> Ty {
+        let ty = &Signature::of(ctx, f.function_type).expect("函数类型").inputs[i];
+        let buffer = self.function_type_of(ctx, *ty);
+        let Some(layout) = ArgAttrs::get(ctx, f, i, "bufferization.buffer_layout") else { return buffer };
+        let space = Shaped::of(buffer, ctx).and_then(|s| s.memory_space(ctx));
+        let mut out = Self::memref_of(ctx, *ty, LayoutMap::Identity, space);
         // 恒等 affine_map 同上游 `MemRefType::get` 规范成不写布局
-        if let TypeData::Shaped(s) = &mut out
-            && !layout.is_identity_map()
+        if let Some(s) = Shaped::of(mut out, ctx) && !AffineMap::of(layout, ctx).is_some_and(|m| m.is_identity())
         {
             s.extras.insert(0, layout.clone());
         }
@@ -114,10 +114,10 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 函数边界上张量类型 `ty` 的缓冲区类型（上游 `functionArgTypeConverterFn`：恒等布局或全动态布局，默认内存空间）
-    pub fn function_type_of(&self, ty: Ty) -> Ty {
+    pub fn function_type_of(&self, ctx: &Context, ty: Ty) -> Ty {
         let layout = if self.options.function_layout == LayoutMap::Identity { LayoutMap::Identity } else { LayoutMap::FullyDynamic };
-        let space = self.default_memory_space(ty).flatten();
-        Self::memref_of(ty, layout, space)
+        let space = self.default_memory_space(ctx, ty).flatten();
+        Self::memref_of(ctx, ty, layout, space)
     }
 
     /// `op` 允许缓冲化且登记过实现（上游 `dynCastBufferizableOp`）
@@ -129,18 +129,18 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// `op` 有张量语义：结果、操作数或 region 里的块参数有张量（上游 `hasTensorSemantics`）
-    pub fn tensor_semantics(&self, op: OpId) -> bool {
+    pub fn tensor_semantics(&self, ctx: &Context, op: OpId) -> bool {
         match self.handler(op) {
             Some(h) => h.tensor_semantics(self, op),
-            None => self.default_tensor_semantics(op),
+            None => self.default_tensor_semantics(ctx, op),
         }
     }
 
     /// 上游 `detail::defaultHasTensorSemantics`
-    pub fn default_tensor_semantics(&self, op: OpId) -> bool {
+    pub fn default_tensor_semantics(&self, ctx: &Context, op: OpId) -> bool {
         let o = self.ssa.op(op);
-        let args = o.regions().iter().any(|&r| self.ssa.region(r).blocks().iter().any(|&b| self.ssa.block(b).args().iter().any(|&v| Self::is_tensor(self.ssa.value(v).ty()))));
-        args || o.results().iter().chain(o.operands()).any(|&v| Self::is_tensor(self.ssa.value(v).ty()))
+        let args = o.regions().iter().any(|&r| self.ssa.region(r).blocks().iter().any(|&b| self.ssa.block(b).args().iter().any(|&v| Self::is_tensor(ctx, self.ssa.value(v).ty()))));
+        args || o.results().iter().chain(o.operands()).any(|&v| Self::is_tensor(ctx, self.ssa.value(v).ty()))
     }
 
     /// 值所属的 op：结果的定义 op，块参数所在 region 的父 op（上游 `getOwnerOfValue`）
@@ -148,7 +148,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         match self.ssa.value(v).def() {
             Def::Result(o, _) => Some(o),
             Def::Arg(b, _) => self.ssa.region(self.ssa.block(b).parent()?).parent(),
-            Def::Forward => None,
+            Def::Forward(_) => None,
         }
     }
 
@@ -160,29 +160,29 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         self.handler(op).is_none_or(|h| h.writes(self, op, i))
     }
 
-    pub fn aliases(&self, op: OpId, i: usize) -> Vec<Alias> {
+    pub fn aliases(&self, ctx: &Context, op: OpId, i: usize) -> Vec<Alias> {
         match self.handler(op) {
             Some(h) => h.aliases(self, op, i),
-            None => self.unknown_aliases(op),
+            None => self.unknown_aliases(ctx, op),
         }
     }
 
     /// 不认识的 op：与全部张量结果、各 region 入口块的张量参数都可能别名（上游 `unknownGetAliasingValues`）
-    pub fn unknown_aliases(&self, op: OpId) -> Vec<Alias> {
+    pub fn unknown_aliases(&self, ctx: &Context, op: OpId) -> Vec<Alias> {
         let o = self.ssa.op(op);
         let mut out: Vec<Alias> = Vec::new();
         let unknown = |v| Alias { value: v, relation: Relation::Unknown, definite: false };
-        out.extend(o.results().iter().filter(|&&v| Self::is_tensor(self.ssa.value(v).ty())).map(|&v| unknown(v)));
+        out.extend(o.results().iter().filter(|&&v| Self::is_tensor(ctx, self.ssa.value(v).ty())).map(|&v| unknown(v)));
         for &r in o.regions() {
             if let Some(&b) = self.ssa.region(r).blocks().first() {
-                out.extend(self.ssa.block(b).args().iter().filter(|&&v| Self::is_tensor(self.ssa.value(v).ty())).map(|&v| unknown(v)));
+                out.extend(self.ssa.block(b).args().iter().filter(|&&v| Self::is_tensor(ctx, self.ssa.value(v).ty())).map(|&v| unknown(v)));
             }
         }
         out
     }
 
     /// 与值 `v`（结果或块参数）别名的操作数（上游 `AnalysisState::getAliasingOpOperands`）
-    pub fn aliasing_operands(&self, v: ValueId) -> Vec<AliasingOperand> {
+    pub fn aliasing_operands(&self, ctx: &Context, v: ValueId) -> Vec<AliasingOperand> {
         let Some(op) = self.owner(v) else { return Vec::new() };
         match self.handler(op) {
             Some(h) => h.aliasing_operands(self, op, v),
@@ -195,7 +195,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
                 }
                 let o = self.ssa.op(op);
                 (0..o.operands().len())
-                    .filter(|&i| Self::is_tensor(self.ssa.value(o.operand(i)).ty()))
+                    .filter(|&i| Self::is_tensor(ctx, self.ssa.value(o.operands()[i]).ty()))
                     .map(|i| AliasingOperand { op, index: i, relation: Relation::Unknown, definite: false })
                     .collect()
             }
@@ -203,13 +203,13 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 上游 `defaultGetAliasingOpOperands`：别名里有 `v` 的张量操作数
-    pub fn default_aliasing_operands(&self, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
+    pub fn default_aliasing_operands(&self, ctx: &Context, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
         let mut out = Vec::new();
         for (i, &x) in self.ssa.op(op).operands().iter().enumerate() {
-            if !Self::is_tensor(self.ssa.value(x).ty()) {
+            if !Self::is_tensor(ctx, self.ssa.value(x).ty()) {
                 continue;
             }
-            out.extend(self.aliases(op, i).iter().filter(|a| a.value == v).map(|a| AliasingOperand { op, index: i, relation: a.relation, definite: a.definite }));
+            out.extend(self.aliases(ctx, op, i).iter().filter(|a| a.value == v).map(|a| AliasingOperand { op, index: i, relation: a.relation, definite: a.definite }));
         }
         out
     }
@@ -271,8 +271,8 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
 
     /// 上游 `defaultResultBufferizesToMemoryWrite`：没有别名操作数（新分配）；别名操作数被写；
     /// 或沿别名操作数反向能找到 `op` 内部写出的值
-    pub fn default_result_writes(&self, op: OpId, v: ValueId) -> bool {
-        let operands = self.aliasing_operands(v);
+    pub fn default_result_writes(&self, ctx: &Context, op: OpId, v: ValueId) -> bool {
+        let operands = self.aliasing_operands(ctx, v);
         if operands.is_empty() || operands.iter().any(|a| self.writes(a.op, a.index)) {
             return true;
         }
@@ -281,15 +281,15 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
             (o == op || self.ssa.op(o).ancestors().any(|p| p == op)) && self.value_writes(x)
         };
         let cfg = Traversal { always_include_leaves: false, ..Traversal::default() };
-        operands.iter().any(|a| !self.find_reverse((a.op, a.index), &inside, cfg, None).is_empty())
+        operands.iter().any(|a| !self.find_reverse(ctx, (a.op, a.index), &inside, cfg, None).is_empty())
     }
 
     /// 从操作数 `start` 的值起沿 use-def 链反向找满足 `cond` 的值（上游 `findValueInReverseUseDefChain`）；
     /// `visited` 给出时记下走过的操作数
-    pub fn find_reverse(&self, start: (OpId, usize), cond: &dyn Fn(ValueId) -> bool, cfg: Traversal, mut visited: Option<&mut Vec<(OpId, usize)>>) -> Vec<ValueId> {
+    pub fn find_reverse(&self, ctx: &Context, start: (OpId, usize), cond: &dyn Fn(ValueId) -> bool, cfg: Traversal, mut visited: Option<&mut Vec<(OpId, usize)>>) -> Vec<ValueId> {
         let mut seen: Vec<ValueId> = Vec::new();
         let mut result: Vec<ValueId> = Vec::new();
-        let mut work: Vec<ValueId> = alloc::vec![self.ssa.op(start.0).operand(start.1)];
+        let mut work: Vec<ValueId> = alloc::vec![self.ssa.op(start.0).operands()[start.1]];
         if let Some(v) = visited.as_deref_mut() {
             v.push(start);
         }
@@ -316,7 +316,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
                 }
                 continue;
             }
-            let aliases = self.aliasing_operands(value);
+            let aliases = self.aliasing_operands(ctx, value);
             if aliases.is_empty() {
                 if cfg.always_include_leaves {
                     push(&mut result, value);
@@ -324,7 +324,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
                 continue;
             }
             for a in aliases {
-                let x = self.ssa.op(a.op).operand(a.index);
+                let x = self.ssa.op(a.op).operands()[a.index];
                 let stop = (cfg.follow_equivalent_only && a.relation != Relation::Equivalent)
                     || (cfg.follow_in_place_only && !self.in_place(a.op, a.index))
                     || (cfg.follow_same_type_or_casts_only
@@ -348,9 +348,9 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 操作数 `(op, i)` 的值最近的写出来源（上游 `findDefinitions`）
-    pub fn definitions(&self, op: OpId, i: usize) -> Vec<ValueId> {
+    pub fn definitions(&self, ctx: &Context, op: OpId, i: usize) -> Vec<ValueId> {
         let cfg = Traversal { always_include_leaves: false, ..Traversal::default() };
-        self.find_reverse((op, i), &|v| self.value_writes(v), cfg, None)
+        self.find_reverse(ctx, (op, i), &|v| self.value_writes(v), cfg, None)
     }
 
     /// `op` 的第 `from` 个 region 经 region 分支能走到第 `to` 个（上游 `isRegionReachable`）
@@ -380,7 +380,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 张量 `v` 缓冲化后会被读（经只别名的使用一路找下去）（上游 `isValueRead`）
-    pub fn value_read(&self, v: ValueId) -> bool {
+    pub fn value_read(&self, ctx: &Context, v: ValueId) -> bool {
         let mut work: Vec<(OpId, usize)> = self.ssa.value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
         let mut seen = Vec::new();
         while let Some((op, i)) = work.pop() {
@@ -390,7 +390,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
             seen.push((op, i));
             // 只别名、不读不写的使用：接着看别名值的使用
             if !self.reads(op, i) && !self.writes(op, i) {
-                for a in self.aliases(op, i) {
+                for a in self.aliases(ctx, op, i) {
                     work.extend(self.ssa.value(a.value).uses().iter().map(|u| (u.op, u.index as usize)));
                 }
             }
@@ -408,7 +408,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 不原地时可以不拷贝内容（上游 `canOmitTensorCopy`）
-    pub fn can_omit_copy(&self, op: OpId, i: usize) -> bool {
+    pub fn can_omit_copy(&self, ctx: &Context, op: OpId, i: usize) -> bool {
         if self.undefined(op, i) {
             return true;
         }
@@ -416,24 +416,24 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         if self.writes(op, i) && !reads {
             return true;
         }
-        !reads && !self.aliases(op, i).iter().any(|a| self.value_read(a.value))
+        !reads && !self.aliases(ctx, op, i).iter().any(|a| self.value_read(ctx, a.value))
     }
 
     /// 张量 `v` 缓冲化后的类型（上游 `getBufferType`）
-    pub fn buffer_type(&self, v: ValueId) -> Result<Ty, BufferizeError> {
-        self.buffer_type_in(v, &mut Vec::new())
+    pub fn buffer_type(&self, ctx: &Context, v: ValueId) -> Result<Ty, BufferizeError> {
+        self.buffer_type_in(ctx, v, &mut Vec::new())
     }
 
     /// 同 [`Self::buffer_type`]；`stack` 是正在求的值
-    pub fn buffer_type_in(&self, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+    pub fn buffer_type_in(&self, ctx: &Context, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         stack.push(v);
         let op = self.owner(v);
         let out = match op.and_then(|o| Some((o, self.handler(o)?))) {
             Some((op, h)) => h.buffer_type(self, op, v, stack).map_err(|e| e.at(op)),
             None => {
                 let ty = self.ssa.value(v).ty();
-                match self.default_memory_space(ty) {
-                    Some(space) => Ok(self.unknown_type(ty, space)),
+                match self.default_memory_space(ctx, ty) {
+                    Some(space) => Ok(self.unknown_type(ctx, ty, space)),
                     None => Err(BufferizeError::from("could not infer memory space")),
                 }
             }
@@ -443,65 +443,65 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 上游 `defaultGetBufferType`：块参数按不知道布局处理；与某操作数等价的结果取该操作数的缓冲区类型
-    pub fn default_buffer_type(&self, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+    pub fn default_buffer_type(&self, ctx: &Context, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
         let ty = self.ssa.value(v).ty();
         if let Def::Arg(..) = self.ssa.value(v).def() {
-            return Ok(self.unknown_type(ty, None));
+            return Ok(self.unknown_type(ctx, ty, None));
         }
-        if let Some(a) = self.aliasing_operands(v).first()
+        if let Some(a) = self.aliasing_operands(ctx, v).first()
             && a.relation == Relation::Equivalent
         {
-            return self.buffer_type_in(self.ssa.op(a.op).operand(a.index), stack);
+            return self.buffer_type_in(ctx, self.ssa.op(a.op).operands()[a.index], stack);
         }
         let _ = op;
-        match self.default_memory_space(ty) {
-            Some(space) => Ok(self.unknown_type(ty, space)),
+        match self.default_memory_space(ctx, ty) {
+            Some(space) => Ok(self.unknown_type(ctx, ty, space)),
             None => Err(BufferizeError::from("could not infer memory space")),
         }
     }
 
     /// 默认内存空间：外层 `None` 为推不出；内层 `None` 为不写
-    pub fn default_memory_space(&self, ty: Ty) -> Option<Option<Attr>> {
+    pub fn default_memory_space(&self, ctx: &Context, ty: Ty) -> Option<Option<Attr>> {
         match self.options.memory_space {
             MemorySpace::Default => Some(None),
             MemorySpace::MustInfer => None,
-            MemorySpace::Encoding => Some(ty.shaped().and_then(|s| s.extras.first()).map(Attribute::owned)),
+            MemorySpace::Encoding => Some(Shaped::of(ty, ctx).and_then(|s| s.extras.first()).copied()),
         }
     }
 
     /// 不知道布局的张量的缓冲区类型（上游 `unknownTypeConverterFn`）
-    pub fn unknown_type(&self, ty: Ty, space: Option<Attr>) -> Ty {
-        Self::memref_of(ty, self.options.unknown_layout, space)
+    pub fn unknown_type(&self, ctx: &Context, ty: Ty, space: Option<Attr>) -> Ty {
+        Self::memref_of(ctx, ty, self.options.unknown_layout, space)
     }
 
     /// 张量类型 `ty` 对应的 memref 类型：布局按 `layout`（`Infer` 按恒等），内存空间 `space`；无秩张量对应无秩 memref
-    pub fn memref_of(ty: Ty, layout: LayoutMap, space: Option<Attr>) -> Ty {
-        let Some(s) = ty.shaped() else { return ty.owned() };
+    pub fn memref_of(ctx: &Context, ty: Ty, layout: LayoutMap, space: Option<Attr>) -> Ty {
+        let Some(s) = Shaped::of(ty, ctx) else { return ty };
         let mut extras = Vec::new();
         if let Some(shape) = &s.shape
             && layout == LayoutMap::FullyDynamic
         {
-            extras.push(Attribute::from(StridedLayout { strides: alloc::vec![Dim::DYNAMIC; shape.len()], offset: Dim::DYNAMIC }));
+            extras.push((StridedLayout { strides: alloc::vec![Shaped::DYNAMIC; shape.len()], offset: Shaped::DYNAMIC }).into_attr(ctx));
         }
         extras.extend(space);
-        TypeData::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: Box::new(s.elem.owned()), extras }))
+        ctx.ty(TypeData::Shaped { kind: ShapedKind::MemRef, shape: s.shape.clone(), elem: s.elem, extras: extras.into() })
     }
 
     /// memref 类型对应的张量类型（上游 `getTensorTypeFromMemRefType`）
-    pub fn tensor_of(ty: Ty) -> Ty {
-        let Some(s) = ty.shaped() else { return ty.owned() };
-        TypeData::Shaped(Box::new(Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: Box::new(s.elem.owned()), extras: Vec::new() }))
+    pub fn tensor_of(ctx: &Context, ty: Ty) -> Ty {
+        let Some(s) = Shaped::of(ty, ctx) else { return ty };
+        ctx.ty(TypeData::Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: s.elem, extras: Default::default() })
     }
 
     /// 两个不同的缓冲区类型取哪个（上游 `defaultReconcileBufferTypeMismatch`）：内存空间不同不行；无秩取前者；否则全动态布局
-    pub fn reconcile(x: Ty, y: Ty) -> Option<Ty> {
-        let (xs, ys) = (x.shaped()?, y.shaped()?);
-        if xs.memory_space() != ys.memory_space() {
+    pub fn reconcile(ctx: &Context, x: Ty, y: Ty) -> Option<Ty> {
+        let (xs, ys) = (Shaped::of(x, ctx)?, Shaped::of(y, ctx)?);
+        if xs.memory_space(ctx) != ys.memory_space(ctx) {
             return None;
         }
         if xs.shape.is_none() {
-            return Some(x.owned());
+            return Some(x);
         }
-        Some(BufferAnalysis::memref_of(x, LayoutMap::FullyDynamic, xs.memory_space().map(Attribute::owned)))
+        Some(BufferAnalysis::memref_of(ctx, x, LayoutMap::FullyDynamic, xs.memory_space(ctx)))
     }
 }

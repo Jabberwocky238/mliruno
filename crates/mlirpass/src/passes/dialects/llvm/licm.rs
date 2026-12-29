@@ -14,11 +14,13 @@
 //!   访存不明的 op——原本就要读，提前读出错也是原本就会出错）。
 //! - 里层循环先提（提到里层前置块，它在外层循环里，外层再接着提）。
 
+use mlirformat::Reg;
+use crate::consts::CtxBuild;
 use core::marker::PhantomData;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{OpId, RegionId, Traits, Ty, TypeData, ValueId, Context};
 use mlirformat::ApInt;
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
@@ -110,11 +112,12 @@ fn preheader(ssa: &StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> Option<us
 
 /// 缺前置块（唯一外前驱还跳别处）时插一个；插了返回真
 pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, cfg: &Cfg, l: &Loop) -> bool {
+    let ctx = cx.ctx();
     if preheader(ssa, cfg, l).is_some() {
         return false;
     }
     // 只给 llvm 方言插（新块的跳转是 `llvm.br`）
-    if !ssa.block(cfg.blocks[l.header]).ops().all(|o| ssa.op(o).data().dialect() == "llvm") {
+    if !ssa.block(cfg.blocks[l.header]).ops().all(|o| ssa.op(o).data().dialect(ctx) == "llvm") {
         return false;
     }
     let Some(p) = l.entering(cfg) else { return false };
@@ -138,13 +141,14 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<
 /// 步之内都这样的中间步（`movk` 链等）
 #[cfg(feature = "dialect-aarch64")]
 fn feeds_vector(ssa: &StaticSingleAssignment<'_>, v: ValueId, depth: u32) -> bool {
+    let ctx = ssa.ctx();
     use mlirformat::dialects::aarch64::Fpr;
     let uses = ssa.value(v).uses();
     !uses.is_empty()
         && uses.iter().all(|u| {
             let op = ssa.op(u.op);
             let &[r] = op.results() else { return false };
-            Fpr::try_from(ssa.value(r).ty()).is_ok() || (depth > 0 && op.data().dialect() != "llvm" && feeds_vector(ssa, r, depth - 1))
+            Fpr::from_type(ctx, ssa.value(r).ty()).is_ok() || (depth > 0 && op.data().dialect(ctx) != "llvm" && feeds_vector(ssa, r, depth - 1))
         })
 }
 
@@ -156,12 +160,13 @@ fn feeds_vector(_: &StaticSingleAssignment<'_>, _: ValueId, _: u32) -> bool {
 
 /// `o` 能提：单个结果、没有 region、声明了不碰内存、不会出错
 fn hoistable<P: PtrWidth>(ssa: &StaticSingleAssignment<'_>, mem: &LoopMemory<'_, P>, o: OpId) -> bool {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     if !op.regions().is_empty() || op.results().len() != 1 {
         return false;
     }
     // 结果在定死的寄存器里（条件标志、物理寄存器）的不挪：循环里别的 op 会改写它
-    if op.results().iter().any(|&r| crate::behaviors::fixed_register(ssa.value(r).ty())) {
+    if op.results().iter().any(|&r| crate::behaviors::fixed_register(ctx, ssa.value(r).ty())) {
         return false;
     }
     let pure = mem.dialects.mem_access(mem.ctx, ssa, o).is_some_and(|a| a.is_empty());
@@ -170,14 +175,14 @@ fn hoistable<P: PtrWidth>(ssa: &StaticSingleAssignment<'_>, mem: &LoopMemory<'_,
     }
     // 宽于 64 位的整数（i128 等）不提：选指令按寄存器对拆它，只认同一块里的定义与用处，提到循环外后跨块用就剩下
     // unrealized_conversion_cast（hashbrown reserve_rehash 的全局种子读能提出去以后，`zext .. to i128` 跟着出去）。常量照提
-    if matches!(ssa.value(op.result(0)).ty(), TypeData::Integer { width, .. } if *width > 64) && !op.is::<llvm::ConstantOp>() {
+    if matches!(ctx.ty_data(ssa.value(op.results()[0]).ty()), TypeData::Integer { width, .. } if width > &64) && !op.is::<llvm::ConstantOp>() {
         return false;
     }
     // 机器方言的常量物化（没有 operand 的 `movz` / `adrp` 等）不提：它们是有意放在用处旁边的（`llvm-remat-constants`、
     // 寄存器分配的重算），提出去只会占着寄存器跨过整个循环。例外：只喂向量常量的（经 `movk` 等通用寄存器上的中间步，
     // 最终都给结果在 fp / SIMD 寄存器里的 op，如 `fmov d, x` / `dup v, w`）——向量常量拼起来要好几条，每圈重做划不来，
     // fp 寄存器也多（op_sum_u8 的 tbl 下标表，同 LLVM 把它们提到循环外）
-    if op.operands().is_empty() && op.data().dialect() != "llvm" && !feeds_vector(ssa, op.result(0), 4) {
+    if op.operands().is_empty() && op.data().dialect(ctx) != "llvm" && !feeds_vector(ssa, op.results()[0], 4) {
         return false;
     }
     // 会陷入的只有 llvm 的整数除法 / 取余
@@ -188,7 +193,7 @@ fn hoistable<P: PtrWidth>(ssa: &StaticSingleAssignment<'_>, mem: &LoopMemory<'_,
 
     // 除法 / 取余：除数是非零常量（有符号的还不能是 -1）
     let divisor = |rhs, signed: bool| {
-        let Some(w) = ssa.value(rhs).ty().scalar_int_width() else { return false };
+        let Some(w) = ctx.scalar_int_width(ssa.value(rhs).ty()) else { return false };
         ssa.const_u64(rhs).is_some_and(|c| c != 0 && !(signed && c == ApInt::low_bits(u64::MAX, w)))
     };
     if let Some(d) = op.get::<llvm::UDivOp>() {
@@ -223,7 +228,7 @@ fn cmp_stays<P: PtrWidth>(ssa: &StaticSingleAssignment<'_>, mem: &LoopMemory<'_,
         };
         def.and_then(|d| cfg.index(d)).is_some_and(|d| !l.contains(d))
     };
-    let res = ssa.op(o).result(0);
+    let res = ssa.op(o).results()[0];
     ssa.value(res).uses().iter().map(|u| u.op).any(|u| {
         let in_loop = block_in(ssa, u, r).and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
         in_loop && !(hoistable(ssa, mem, u) && ssa.op(u).operands().iter().all(|&v| v == res || outside(v)))
@@ -249,7 +254,8 @@ fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
 /// 沉到的块里就有它的用处时放在第一个用处前（不是块首）：json BTreeMap::insert 的
 /// memcmp 搜索环，"下一个游标" p + 24、"下一个下标" k + 1 一路沉到回边块，放在块首仍在 memcmp 调用前、跨着调用活着
 fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
-    let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
+    let ctx = &ssa.ctx().clone();
+    let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect(ctx) != "llvm");
     if machine {
         return false;
     }
@@ -260,16 +266,16 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
             if !hoistable(ssa, mem, o) || ssa.op(o).results().len() != 1 {
                 continue;
             }
-            let res = ssa.op(o).result(0);
+            let res = ssa.op(o).results()[0];
             // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
             // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
             let ty = ssa.value(res).ty();
-            let scalar = ty.scalar_int_width().is_some() || crate::layout::is_llvm_ptr(ty) || matches!(ty, TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = ctx.scalar_int_width(ty).is_some() || crate::layout::is_llvm_ptr(ty) || matches!(ctx.ty_data(ty), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             let konst = ssa.op(o).operands().is_empty();
             // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
             let scalar_in = ssa.op(o).operands().iter().all(|&v| {
                 let t = ssa.value(v).ty();
-                t.scalar_int_width().is_some() || crate::layout::is_llvm_ptr(t) || matches!(t, TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
+                ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16))
             });
             if !scalar || konst || !scalar_in {
                 continue;
@@ -347,17 +353,18 @@ fn sink<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cf
 /// 是有意放的）。json 转义扫描环：迭代器的"剩余长度""下一个地址"只在找到要转义的字节、出环之后才用，原来每个字节都算。
 /// LLVM 也沉读（块里读之后没有写时），这里先只做纯运算
 fn sink_to_user_block<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, mem: &LoopMemory<'_, P>) -> bool {
+    let ctx = &ssa.ctx().clone();
     let mut moved = false;
     for b in 0..cfg.blocks.len() {
         let bb = cfg.blocks[b];
         let ops: Vec<OpId> = ssa.block(bb).ops().collect();
         for &o in ops.iter().rev() {
-            if ssa.op(o).data().dialect() != "llvm" || ssa.op(o).operands().is_empty() || !hoistable(ssa, mem, o) {
+            if ssa.op(o).data().dialect(ctx) != "llvm" || ssa.op(o).operands().is_empty() || !hoistable(ssa, mem, o) {
                 continue;
             }
-            let res = ssa.op(o).result(0);
+            let res = ssa.op(o).results()[0];
             // 只沉标量结果、标量操作数的（同 [`sink`]：结构体 / 向量值挪动后，之后的化简可能改成跨块传整个结构体，选指令放不进寄存器）
-            let scalar = |t: Ty| t.scalar_int_width().is_some() || crate::layout::is_llvm_ptr(t) || matches!(t, TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
+            let scalar = |t: Ty| ctx.scalar_int_width(t).is_some() || crate::layout::is_llvm_ptr(t) || matches!(ctx.ty_data(t), TypeData::Float(mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64 | mlircontext::FloatKind::F16));
             if !scalar(ssa.value(res).ty()) || !ssa.op(o).operands().iter().all(|&v| scalar(ssa.value(v).ty())) {
                 continue;
             }
@@ -395,7 +402,7 @@ fn split_into_succs(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg
     if succs.len() < 2 || !uses.iter().all(|&u| succs.iter().any(|&e| cfg.dominates(e, u))) {
         return false;
     }
-    let res = ssa.op(o).result(0);
+    let res = ssa.op(o).results()[0];
     // 用处里有分支传参（指针加一经各个 case 的回边传回循环头：switch_dense 的 16 路）时不复制：复制只省得了被寻址吸收的那份，
     // 传参的每份都要单独算，还丢了原来的后变址读
     if ssa.value(res).uses().iter().any(|u| !ssa.op(u.op).successors().is_empty()) {
@@ -410,7 +417,7 @@ fn split_into_succs(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg
         let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
         let c = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
         ssa.op_mut(c).insert(at);
-        let cv = ssa.op(c).result(0);
+        let cv = ssa.op(c).results()[0];
         for u in mine {
             ssa.op_mut(u.op).set_operand(u.index as usize, cv);
         }
@@ -424,13 +431,14 @@ fn split_into_succs(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg
 
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
 fn hoist<P: PtrWidth>(ssa: &mut StaticSingleAssignment<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
+    let ctx = &ssa.ctx().clone();
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
     let writes = mem.writes(ssa, cfg, l);
     // 机器方言（选指令之后）：循环里有调用（改写任意内存的写，或访存不明的 op）时不提（同 LLVM MachineLICM 在压力高时不提廉价指令）——
     // 提出去的值要跨过循环里的调用活着，只能占被调用者保存的寄存器，占满了寄存器分配就把循环携带的值溢出到栈上，
     // 每圈存取（regex epsilon_closure）
-    let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
+    let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect(ctx) != "llvm");
     if machine && (writes.unknown || writes.blind) {
         return false;
     }
@@ -469,7 +477,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

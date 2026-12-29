@@ -16,6 +16,7 @@
 //!
 //! 同上游：只支持结构化循环（块间有回边时报错），输入里不能已有 `bufferization.dealloc`。
 
+use crate::consts::{CtxBuild, Signature};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -25,8 +26,8 @@ use core::cmp::Ordering;
 use functable::MultiThreadExecutor;
 use crate::analysis::{Backedges, BlockLiveness};
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, ShapedKind, Ty, TypeData, ValueId};
-use mlirformat::ApInt;
+use mlircontext::{Attr, AttrData, BlockId, OpId, RegionId, ShapedKind, Ty, TypeData, ValueId, Context};
+use mlirformat::{ApInt, Shaped};
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
 use mlircontext::{At, Def, StaticSingleAssignment};
 
@@ -63,7 +64,7 @@ impl Pass for OwnershipBasedBufferDeallocation {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for f in funcs {
-            let body = rw.ssa().op(f).region(0);
+            let body = rw.ssa().op(f).regions()[0];
             if rw.ssa().region(body).blocks().is_empty() {
                 continue;
             }
@@ -114,8 +115,8 @@ impl Pass for BufferDeallocationPipeline {
     }
 }
 
-fn is_memref(t: Ty) -> bool {
-    matches!(t, TypeData::Shaped(s) if s.kind == ShapedKind::MemRef)
+fn is_memref(ctx: &Context, t: Ty) -> bool {
+    Shaped::memref(t, ctx).is_some()
 }
 
 /// 所有权（上游 `Ownership`）
@@ -244,15 +245,17 @@ impl State {
 
     /// 块里活进来的 memref，排好序
     fn live_memrefs_in(&self, ssa: &StaticSingleAssignment<'_>, b: BlockId) -> Vec<ValueId> {
-        let mut out: Vec<ValueId> = self.liveness.live_in.get(&b).into_iter().flatten().map(|&v| self.translate(v)).filter(|&v| is_memref(ssa.value(v).ty())).collect();
+        let ctx = ssa.ctx();
+        let mut out: Vec<ValueId> = self.liveness.live_in.get(&b).into_iter().flatten().map(|&v| self.translate(v)).filter(|&v| is_memref(ctx, ssa.value(v).ty())).collect();
         sort_values(ssa, &mut out);
         out
     }
 
     /// 要保留的：转发出去的 memref，再加上从 `from` 活到 `to`（没有 `to` 时活出 `from`）的 memref
     fn to_retain(&self, ssa: &StaticSingleAssignment<'_>, from: BlockId, to: Option<BlockId>, forwarded: &[ValueId]) -> Vec<ValueId> {
-        let mut out: Vec<ValueId> = forwarded.iter().copied().filter(|&v| is_memref(ssa.value(v).ty())).collect();
-        let set = |m: Option<&BTreeSet<ValueId>>| -> BTreeSet<ValueId> { m.into_iter().flatten().map(|&v| self.translate(v)).filter(|&v| is_memref(ssa.value(v).ty())).collect() };
+        let ctx = ssa.ctx();
+        let mut out: Vec<ValueId> = forwarded.iter().copied().filter(|&v| is_memref(ctx, ssa.value(v).ty())).collect();
+        let set = |m: Option<&BTreeSet<ValueId>>| -> BTreeSet<ValueId> { m.into_iter().flatten().map(|&v| self.translate(v)).filter(|&v| is_memref(ctx, ssa.value(v).ty())).collect() };
         let mut live = set(self.liveness.live_out.get(&from));
         if let Some(t) = to {
             let i = set(self.liveness.live_in.get(&t));
@@ -302,16 +305,18 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn boolean(&mut self, v: bool, at: At) -> ValueId {
-        let c = self.rw.create_at(&arith::Constant { value: AttrData::Bool(v), result: Ty::I1, ..Default::default() }, at);
-        self.rw.ssa().op(c).result(0)
+        let ctx = self.rw.ctx();
+        let c = self.rw.create_at(&arith::Constant { value: ctx.attr(AttrData::Bool(v)), result: Ty::I1, ..Default::default() }, at);
+        self.rw.ssa().op(c).results()[0]
     }
 
     fn result(&self, o: OpId, i: usize) -> ValueId {
-        self.rw.ssa().op(o).result(i)
+        self.rw.ssa().op(o).results()[i]
     }
 
     fn is_memref_value(&self, v: ValueId) -> bool {
-        is_memref(self.rw.ssa().value(v).ty())
+        let ctx = self.rw.ctx();
+        is_memref(ctx, self.rw.ssa().value(v).ty())
     }
 
     fn block_of(&self, op: OpId) -> BlockId {
@@ -333,27 +338,28 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn update_signature(&mut self, f: OpId) -> Result<(), PassError> {
+        let ctx = self.rw.ctx();
         let Some(mut x) = self.rw.ssa().op(f).get::<func::FuncOp>() else { return Ok(()) };
-        let body = self.rw.ssa().op(f).region(0);
+        let body = self.rw.ssa().op(f).regions()[0];
         let blocks = self.rw.ssa().region(body).blocks().to_vec();
         let mut types: Option<Vec<Ty>> = None;
         for &b in &blocks {
             for o in self.rw.ssa().block(b).ops().collect::<Vec<_>>() {
                 let Some(r) = self.rw.ssa().op(o).get::<func::Return>() else { continue };
-                let ts: Vec<Ty> = r.operands.iter().map(|&v| self.rw.ssa().value(v).ty().owned()).collect();
+                let ts: Vec<Ty> = r.operands.iter().map(|&v| self.rw.ssa().value(v).ty()).collect();
                 match &types {
                     Some(t) if *t != ts => return Err(self.fail(f, "there are multiple return operations with different operand types")),
                     _ => types = Some(ts),
                 }
             }
         }
-        let TypeData::Function(sig) = &x.function_type else { return Ok(()) };
-        let mut sig = (**sig).clone();
-        sig.inputs = self.rw.ssa().block(blocks[0]).args().iter().map(|&a| self.rw.ssa().value(a).ty().owned()).collect();
+        let Some(sig) = Signature::of(ctx, x.function_type) else { return Ok(()) };
+        let mut sig = (*sig).clone();
+        sig.inputs = self.rw.ssa().block(blocks[0]).args().iter().map(|&a| self.rw.ssa().value(a).ty()).collect();
         if let Some(t) = types {
             sig.results = t;
         }
-        x.function_type = TypeData::Function(alloc::boxed::Box::new(sig));
+        x.function_type = sig.ty(ctx);
         self.rw.update(f, &x);
         Ok(())
     }
@@ -442,7 +448,7 @@ impl Dealloc<'_, '_, '_> {
             return Ok(Some(o));
         }
         if self.rw.ssa().op(o).is::<scf::InParallelOp>() {
-            let body = self.rw.ssa().op(o).region(0);
+            let body = self.rw.ssa().op(o).regions()[0];
             if self.rw.ssa().region(body).blocks().iter().any(|&b| self.rw.ssa().block(b).first_op().is_some()) {
                 return Err(self.fail(o, "only supported when nested region is empty"));
             }
@@ -486,17 +492,18 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn manual(&self, o: OpId) -> bool {
-        self.rw.ssa().op(o).data().has_attr(self.rw.ssa().cfg().interners(), "bufferization.manual_deallocation")
+        self.rw.ssa().op(o).data().has_attr(self.rw.ssa().ctx(), "bufferization.manual_deallocation")
     }
 
     /// 上游 `verifyOperationPreconditions`
     fn preconditions(&self, o: OpId) -> Result<(), PassError> {
+        let ctx = self.rw.ctx();
         let ssa = self.rw.ssa();
         let op = ssa.op(o);
         let effects = self.effects(o);
         let may = |k: AccessKind| effects.as_ref().is_none_or(|es| es.iter().any(|e| e.kind == k));
-        let regions_with_memref_args = op.regions().iter().any(|&r| ssa.region(r).blocks().first().is_some_and(|&b| ssa.block(b).args().iter().any(|&a| is_memref(ssa.value(a).ty()))));
-        let buffer = op.operands().iter().chain(op.results()).any(|&v| is_memref(ssa.value(v).ty())) || regions_with_memref_args;
+        let regions_with_memref_args = op.regions().iter().any(|&r| ssa.region(r).blocks().first().is_some_and(|&b| ssa.block(b).args().iter().any(|&a| is_memref(ctx, ssa.value(a).ty()))));
+        let buffer = op.operands().iter().chain(op.results()).any(|&v| is_memref(ctx, ssa.value(v).ty())) || regions_with_memref_args;
         if !buffer && !may(AccessKind::Alloc) && !may(AccessKind::Free) {
             return Ok(());
         }
@@ -555,6 +562,7 @@ impl Dealloc<'_, '_, '_> {
 
     /// 区域分支 op：入口 memref 操作数各添 `false`，memref 结果各添一个所有权结果
     fn region_branch(&mut self, o: OpId) -> Result<OpId, PassError> {
+        let ctx = self.rw.ctx();
         let b = self.block_of(o);
         let begin = self.begin(b);
         let ssa = self.rw.ssa();
@@ -565,8 +573,8 @@ impl Dealloc<'_, '_, '_> {
         } else {
             Vec::new()
         };
-        let n_operands = entry.iter().filter(|&&v| is_memref(ssa.value(v).ty())).count();
-        let n_results = ssa.op(o).results().iter().filter(|&&v| is_memref(ssa.value(v).ty())).count();
+        let n_operands = entry.iter().filter(|&&v| is_memref(ctx, ssa.value(v).ty())).count();
+        let n_results = ssa.op(o).results().iter().filter(|&&v| is_memref(ctx, ssa.value(v).ty())).count();
         let f = self.boolean(false, begin);
         let n_old = self.rw.ssa().op(o).results().len();
         let new = self.append(o, &vec![f; n_operands], n_results)?;
@@ -628,14 +636,15 @@ impl Dealloc<'_, '_, '_> {
 
     /// 被调函数
     fn callee(&self, o: OpId) -> Option<OpId> {
+        let ctx = self.rw.ctx();
         let ssa = self.rw.ssa();
         let x = ssa.op(o).get::<func::Call>()?;
-        let name = match &x.callee {
-            AttrData::SymbolRef(s) if s.len() == 1 => String::from(&*s[0]),
+        let name = match ctx.attr_data(x.callee) {
+            AttrData::SymbolRef(s) if s.len() == 1 => String::from(ctx.sym_str(s[0])),
             _ => return None,
         };
         let module = ssa.op(o).ancestors().find(|&p| ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>())?;
-        let r = ssa.op(module).region(0);
+        let r = ssa.op(module).regions()[0];
         let b = *ssa.region(r).blocks().first()?;
         ssa.block(b).ops().find(|&f| ssa.op(f).get::<func::FuncOp>().is_some_and(|y| y.sym_name == name))
     }
@@ -643,7 +652,7 @@ impl Dealloc<'_, '_, '_> {
     fn call(&mut self, o: OpId) -> OpId {
         let private = self.callee(o).is_some_and(|f| {
             let ssa = self.rw.ssa();
-            let body = ssa.op(f).region(0);
+            let body = ssa.op(f).regions()[0];
             ssa.op(f).get::<func::FuncOp>().is_some_and(|y| y.sym_visibility.as_deref() == Some("private")) && !ssa.region(body).blocks().is_empty()
         });
         let memrefs: Vec<usize> = (0..self.rw.ssa().op(o).results().len()).filter(|&i| self.is_memref_value(self.result(o, i))).collect();
@@ -669,6 +678,7 @@ impl Dealloc<'_, '_, '_> {
 
     /// 本块要释放的 memref（取基址）及其条件
     fn to_dealloc(&mut self, b: BlockId, at: At) -> Result<(Vec<ValueId>, Vec<ValueId>), PassError> {
+        let ctx = self.rw.ctx();
         let mut memrefs = Vec::new();
         let mut conds = Vec::new();
         for m in self.st.to_dealloc.get(&b).cloned().unwrap_or_default() {
@@ -681,18 +691,18 @@ impl Dealloc<'_, '_, '_> {
                 });
             };
             let ty = self.rw.ssa().value(m).ty();
-            let elem = ty.element_type().owned();
-            let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-            let scalar = BufferAnalysis::memref_of(&Type::tensor(&[], elem), LayoutMap::Identity, space);
+            let elem = ctx.elem(ty);
+            let space = Shaped::of(ty, ctx).and_then(|s| s.memory_space(ctx));
+            let scalar = BufferAnalysis::memref_of(ctx, ctx.tensor(&[], elem), LayoutMap::Identity, space);
             let mut src = m;
-            let mut rank = ty.dims().map_or(0, |d| d.len());
-            if ty.dims().is_none() {
-                let c = memref::ReinterpretCastOp { source: m, static_offsets: Attribute::dense_i64(&[0]), static_sizes: Attribute::dense_i64(&[]), static_strides: Attribute::dense_i64(&[]), result: self.rw.ssa().cfg().interners().legacy_ty(&scalar), ..Default::default() };
+            let mut rank = Shaped::dims_of(ty, ctx).map_or(0, |d| d.len());
+            if Shaped::dims_of(ty, ctx).is_none() {
+                let c = memref::ReinterpretCastOp { source: m, static_offsets: ctx.dense_i64(&[0]), static_sizes: ctx.dense_i64(&[]), static_strides: ctx.dense_i64(&[]), result: scalar, ..Default::default() };
                 let c = self.rw.create_at(&c, at);
                 src = self.result(c, 0);
                 rank = 0;
             }
-            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: self.rw.ssa().cfg().interners().legacy_ty(&scalar), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
+            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: scalar, offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
             let md = self.rw.create_at(&md, at);
             memrefs.push(self.result(md, 0));
             conds.push(ind);
@@ -803,7 +813,7 @@ impl Dealloc<'_, '_, '_> {
         let Some(op) = op else { return false };
         let ssa = self.rw.ssa();
         let Some(f) = ssa.op(op).get::<func::FuncOp>() else { return false };
-        let external = ssa.region(ssa.op(op).region(0)).blocks().is_empty();
+        let external = ssa.region(ssa.op(op).regions()[0]).blocks().is_empty();
         !self.private_dynamic || f.sym_visibility.as_deref() != Some("private") || external
     }
 
@@ -878,10 +888,10 @@ impl Dealloc<'_, '_, '_> {
         let ty = self.rw.ssa().value(n).ty();
         let results_ty: Vec<Ty> = vec![ty];
         let i = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
-        let then_r = self.rw.ssa().op(i).region(0);
+        let then_r = self.rw.ssa().op(i).regions()[0];
         let then_b = self.rw.add_block(then_r);
         self.rw.create_at(&scf::YieldOp { results: vec![n], ..Default::default() }, At::End(then_b));
-        let else_r = self.rw.ssa().op(i).region(1);
+        let else_r = self.rw.ssa().op(i).regions()[1];
         let else_b = self.rw.add_block(else_r);
         let c = self.rw.create_at(&bufferization::CloneOp { input: n, output: ty, ..Default::default() }, At::End(else_b));
         let c = self.result(c, 0);

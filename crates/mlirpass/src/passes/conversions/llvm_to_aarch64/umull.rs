@@ -3,8 +3,9 @@
 //! `mul` 的规则（优先级高于公共的整数二元运算）连同只给它用的 `zext` 一起选；那些 `zext` 先不转换
 //! （[`RuleTable::defer`]），由这条规则删掉。乘法只被同块一个 `add` / `sub` 用时让给公共规则合成乘加。
 
+use mlirformat::Shaped;
 use crate::behaviors::{fused_mul};
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, ValueId, Context};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel;
@@ -21,16 +22,16 @@ enum U32Src {
     Reg(ValueId),
 }
 
-fn mul_u32_parts(e: &Emit<'_, '_, '_>, mul: OpId) -> Option<[U32Src; 2]> {
+fn mul_u32_parts(ctx: &Context, e: &Emit<'_, '_, '_>, mul: OpId) -> Option<[U32Src; 2]> {
     let ssa = e.ir();
     let m = ssa.op(mul).get::<llvm::MulOp>()?;
-    if <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(ssa.cfg().interners().legacy_type(m.res)) != Some(64) {
+    if <Emit<'_, '_, '_> as ISel<'_, '_>>::width_of(m.res) != Some(64) {
         return None;
     }
     let part = |v: ValueId| -> Option<U32Src> {
         let d = ssa.value(v).defining_op()?;
         let z = ssa.op(d).get::<llvm::ZExtOp>()?;
-        (ssa.value(z.arg).ty().int_width().map(|(w, _)| w) == Some(32)).then(|| U32Src::Llvm(z.arg, (ssa.value(v).uses().len() == 1).then_some(d)))
+        (Shaped::int_width_of(ssa.value(z.arg).ty(), ctx).map(|(w, _)| w) == Some(32)).then(|| U32Src::Llvm(z.arg, (ssa.value(v).uses().len() == 1).then_some(d)))
     };
     // 已转换的一边：类型转换的输入是目标的 32 位零扩展
     let cast_in = |v: ValueId| -> Option<ValueId> {
@@ -43,27 +44,28 @@ fn mul_u32_parts(e: &Emit<'_, '_, '_>, mul: OpId) -> Option<[U32Src; 2]> {
     let (pa, pb) = (part(m.lhs), part(m.rhs));
     let (ca, cb) = (cast_in(m.lhs), cast_in(m.rhs));
     let (lhs, rhs) = (m.lhs, m.rhs);
-    let pa = pa.or_else(|| ca.and_then(|x| e.u32_src(x)).map(U32Src::Reg));
-    let pb = pb.or_else(|| cb.and_then(|x| e.u32_src(x)).map(U32Src::Reg));
+    let pa = pa.or_else(|| ca.and_then(|x| e.u32_src(ctx, x)).map(U32Src::Reg));
+    let pb = pb.or_else(|| cb.and_then(|x| e.u32_src(ctx, x)).map(U32Src::Reg));
     let small = |k: Option<i64>| k.is_some_and(|k| (0..=i64::from(u32::MAX)).contains(&k));
     match (pa, pb) {
         (Some(a), Some(b)) => Some([a, b]),
-        (Some(a), None) if small(e.const_int(rhs)) => Some([a, U32Src::Llvm(rhs, None)]),
-        (None, Some(b)) if small(e.const_int(lhs)) => Some([U32Src::Llvm(lhs, None), b]),
+        (Some(a), None) if small(e.const_int(ctx, rhs)) => Some([a, U32Src::Llvm(rhs, None)]),
+        (None, Some(b)) if small(e.const_int(ctx, lhs)) => Some([U32Src::Llvm(lhs, None), b]),
         _ => None,
     }
 }
 
 /// 只被一次能用 `umull` 的乘法用到的 `zext`：留给乘法直接读源
 fn deferred_zext(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
-    let res = ssa.op(op).result(0);
+    let res = ssa.op(op).results()[0];
     let [u] = ssa.value(res).uses() else { return false };
     let user = u.op;
     if !ssa.op(user).is::<llvm::MulOp>() || fused_mul(rw, user, true).is_some() {
         return false;
     }
-    mul_u32_parts(&Emit::new(rw, op), user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
+    mul_u32_parts(ctx, &Emit::new(rw, op), user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
 }
 
 /// `mul`：两边是 `i32` 的零扩展时 `umull`；否则交给公共规则
@@ -74,11 +76,12 @@ impl<'a> Rule<'a> for Umull {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, _: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         if fused_mul(rw, op, true).is_some() {
             return false;
         }
         let mut e = Emit::new(rw, op);
-        let Some(parts) = mul_u32_parts(&e, op) else { return false };
+        let Some(parts) = mul_u32_parts(ctx, &e, op) else { return false };
         let mut regs = [ValueId::default(); 2];
         let mut dead = [None; 2];
         for (i, p) in parts.into_iter().enumerate() {

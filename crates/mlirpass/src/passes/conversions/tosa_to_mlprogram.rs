@@ -11,9 +11,9 @@ use alloc::string::String;
 use alloc::vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, Sym};
+use mlircontext::{Attr, AttrData, OpId, Sym, Context};
 use mlirformat::dialects::{ml_program, tosa};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Lowering;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -48,16 +48,16 @@ impl Pass for TosaToMLProgram {
 }
 
 /// 符号名属性（`"name"` 或 `@name`）里的名字
-fn symbol_name(a: Attr) -> Option<String> {
-    match a {
-        AttrData::Str { lit, .. } => Some(String::from(&**lit)),
-        AttrData::SymbolRef(path) => path.last().map(|s| String::from(&**s)),
+fn symbol_name(ctx: &Context, a: Attr) -> Option<String> {
+    match ctx.attr_data(a) {
+        AttrData::Str { text: lit, .. } => Some(String::from(ctx.sym_str(*lit))),
+        AttrData::SymbolRef(path) => path.last().map(|s| String::from(ctx.sym_str(*s))),
         _ => None,
     }
 }
 
-fn symbol_ref(name: String) -> Attr {
-    AttrData::SymbolRef(vec![Str::from(name)])
+fn symbol_ref(ctx: &Context, name: String) -> Attr {
+    ctx.attr(AttrData::SymbolRef((vec![ctx.sym(&name)]).into()))
 }
 
 struct VariableToGlobal;
@@ -66,7 +66,8 @@ impl<'a> Rule<'a> for VariableToGlobal {
     type Root = tosa::VariableOp;
 
     fn rewrite(&self, v: &tosa::VariableOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (Some(sym_name), Some(type_)) = (symbol_name(&v.sym_name), v.variable_type()) else { return false };
+        let ctx = rw.ctx();
+        let (Some(sym_name), Some(type_)) = (symbol_name(ctx, v.sym_name), v.variable_type(ctx)) else { return false };
         let g = ml_program::GlobalOp { sym_name, type_, is_mutable: true, value: v.initial_value.clone(), sym_visibility: Some(String::from("private")), ..Default::default() };
         // 没有结果：建新的、删旧的
         rw.create(&g, op);
@@ -81,8 +82,9 @@ impl<'a> Rule<'a> for VariableWriteToStore {
     type Root = tosa::VariableWriteOp;
 
     fn rewrite(&self, w: &tosa::VariableWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(name) = symbol_name(&w.name) else { return false };
-        rw.create(&ml_program::GlobalStoreOp { global: symbol_ref(name), value: w.input1, ..Default::default() }, op);
+        let ctx = rw.ctx();
+        let Some(name) = symbol_name(ctx, w.name) else { return false };
+        rw.create(&ml_program::GlobalStoreOp { global: symbol_ref(ctx, name), value: w.input1, ..Default::default() }, op);
         rw.erase(op);
         true
     }
@@ -94,8 +96,9 @@ impl<'a> Rule<'a> for VariableReadToLoad {
     type Root = tosa::VariableReadOp;
 
     fn rewrite(&self, r: &tosa::VariableReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(name) = symbol_name(&r.name) else { return false };
+        let ctx = rw.ctx();
+        let Some(name) = symbol_name(ctx, r.name) else { return false };
         let result = r.output1;
-        rw.replace_with(op, &ml_program::GlobalLoadOp { global: symbol_ref(name), result, ..Default::default() })
+        rw.replace_with(op, &ml_program::GlobalLoadOp { global: symbol_ref(ctx, name), result, ..Default::default() })
     }
 }

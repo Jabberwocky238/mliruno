@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 
 use functable::MultiThreadExecutor;
 use mlircontext::OpId;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::behaviors::BufferOrigin;

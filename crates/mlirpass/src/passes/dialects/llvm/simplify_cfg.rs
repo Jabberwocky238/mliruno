@@ -10,13 +10,14 @@
 //!
 //! 不可达块与死块参数由规范化驱动每轮的区域化简删掉。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 use std::collections::{HashMap, HashSet};
 
 use crate::consts::IrBuild;
 use crate::consts::ConstQuery;
-use mlircontext::{Attr, AttrData, BlockId, Op, OpId, ValueId};
-use mlirformat::ApInt;
+use mlircontext::{Attr, AttrData, BlockId, Op, OpId, ValueId, Context, Ty};
+use mlirformat::{ApInt, Shaped, Const, Printer};
 use mlirformat::dialects::llvm;
 use mlircontext::{Def, StaticSingleAssignment};
 
@@ -42,6 +43,7 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         use llvm::ICmpPredicate as P;
         let ssa = rw.ssa();
         let Some(sub) = ssa.value(r.value).defining::<llvm::SubOp>() else { return false };
@@ -56,8 +58,8 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
             return false;
         }
         let (x, y) = (g.lhs, g.rhs);
-        let Some(all) = cases(r) else { return false };
-        let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
+        let Some(all) = cases(ctx, r) else { return false };
+        let w = Shaped::int_width_of(ssa.value(r.value).ty(), ctx).map_or(64, |(w, _)| w);
         let norm = |k: i64| if w >= 64 { k } else { (k << (64 - w)) >> (64 - w) };
         // 分支值都在 {-1, 0, 1} 里
         if all.iter().any(|c| !matches!(norm(c.value), -1..=1)) {
@@ -82,7 +84,7 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
             return false;
         }
         let ty = Ty::I1;
-        let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
+        let h_res = ty;
         let c1 = rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: lone_pred, res: h_res, ..Default::default() }, op);
         let mut args = Vec::with_capacity(a.1.len());
         let mut c2 = None;
@@ -91,7 +93,7 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
                 args.push(va);
                 continue;
             }
-            let h_res = rw.ssa().cfg().interners().legacy_ty(&ty);
+            let h_res = ty;
             let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: h_res, ..Default::default() }, op));
             let res_id = rw.ssa().value(va).ty();
             args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res: res_id, ..Default::default() }, op));
@@ -152,12 +154,13 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 /// 各分支 `cs` 跳同一块，每个参数位置上要么各分支传同一个值、要么各分支传等于自己分支值的常量（类型同 `value`）：
 /// 合成的参数（后一种位置换成 `value`）
 fn forwarded(ssa: &StaticSingleAssignment<'_>, value: ValueId, cs: &[Case]) -> Option<Vec<ValueId>> {
+    let ctx = ssa.ctx();
     let first = cs.first()?;
     if cs.iter().any(|c| c.dest != first.dest || c.operands.len() != first.operands.len()) {
         return None;
     }
     let ty = ssa.value(value).ty();
-    let w = ty.int_width().map_or(64, |(w, _)| w);
+    let w = Shaped::int_width_of(ty, ctx).map_or(64, |(w, _)| w);
     let m = |x: i64| if w >= 64 { x as u64 } else { (x as u64) & ((1u64 << w) - 1) };
     (0..first.operands.len())
         .map(|i| {
@@ -215,7 +218,8 @@ fn signed(w: u32, x: u64) -> i64 {
 
 /// 值的整数宽度
 fn width(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<u32> {
-    ssa.value(v).ty().int_width().map(|(w, _)| w)
+    let ctx = ssa.ctx();
+    Shaped::int_width_of(ssa.value(v).ty(), ctx).map(|(w, _)| w)
 }
 
 /// `v`（在后继 `succ` 里）代入 `operands` 后的值；算不出返回 `None`
@@ -241,6 +245,7 @@ fn eval_at(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
 }
 
 fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
+    let ctx = ssa.ctx();
     // `llvm.mlir.zero`（空指针 / 全 0）当常量 0
     let outside = |x: ValueId| match ssa.const_int(x).and_then(ApInt::as_u64) {
         Some(c) => Some(Known::Const(c)),
@@ -255,8 +260,8 @@ fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
     };
     let w = width(ssa, v)?;
     // 依次试十几种 op：节点只取一次，各类型的 from_op 直接对着它判（原来每试一次都按 id 重新取节点）
-    let (op, itn) = (ssa.op(o).data(), ssa.cfg().interners());
-    if let Some(t) = llvm::TruncOp::from_op(op, itn).ok() {
+    let (op, ctx) = (ssa.op(o).data(), ssa.ctx());
+    if let Some(t) = llvm::TruncOp::from_op(op, ctx) {
         return match eval_at(ssa, succ, operands, t.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
             // trunc (zext x) 截回 x 的宽度就是 x
@@ -266,25 +271,25 @@ fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
             }
         };
     }
-    if let Some(z) = llvm::ZExtOp::from_op(op, itn).ok() {
+    if let Some(z) = llvm::ZExtOp::from_op(op, ctx) {
         return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(c)),
             Known::Val(_) => None,
         };
     }
-    if let Some(p) = llvm::PtrToIntOp::from_op(op, itn).ok() {
+    if let Some(p) = llvm::PtrToIntOp::from_op(op, ctx) {
         return match eval_at(ssa, succ, operands, p.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
             Known::Val(_) => None,
         };
     }
-    if let Some(p) = llvm::IntToPtrOp::from_op(op, itn).ok() {
+    if let Some(p) = llvm::IntToPtrOp::from_op(op, ctx) {
         return match eval_at(ssa, succ, operands, p.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(c)),
             Known::Val(_) => None,
         };
     }
-    if let Some(z) = llvm::SExtOp::from_op(op, itn).ok() {
+    if let Some(z) = llvm::SExtOp::from_op(op, ctx) {
         let n = width(ssa, z.arg)?;
         return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, signed(n, c) as u64))),
@@ -299,19 +304,19 @@ fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
             _ => None,
         }
     };
-    if let Some(x) = llvm::XOrOp::from_op(op, itn).ok() {
+    if let Some(x) = llvm::XOrOp::from_op(op, ctx) {
         return bin(x.lhs, x.rhs, |a, b| a ^ b);
     }
-    if let Some(x) = llvm::AddOp::from_op(op, itn).ok() {
+    if let Some(x) = llvm::AddOp::from_op(op, ctx) {
         return bin(x.lhs, x.rhs, u64::wrapping_add);
     }
-    if let Some(x) = llvm::SubOp::from_op(op, itn).ok() {
+    if let Some(x) = llvm::SubOp::from_op(op, ctx) {
         return bin(x.lhs, x.rhs, u64::wrapping_sub);
     }
     // and / or：一边是吸收元（and 的 0、or 的全 1）时另一边算不出也定得下（serde_json 的数字判断：peek 的 Option<u8> 两条路
     // 合流，空的那条传（标志 0，载荷 poison），合流后判 `标志 && 载荷 − '0' < 10`——载荷算不出，原来整个条件就算不出、不线程化，
     // 标志一直留到机器码成栈上的常量每圈重读；同 LLVM 的 JumpThreading 对 and / or 的部分求值）
-    if let Some(x) = llvm::AndOp::from_op(op, itn).ok() {
+    if let Some(x) = llvm::AndOp::from_op(op, ctx) {
         let (a, b) = (eval_at(ssa, succ, operands, x.lhs, depth + 1, memo), eval_at(ssa, succ, operands, x.rhs, depth + 1, memo));
         return match (a, b) {
             (Some(Known::Const(a)), Some(Known::Const(b))) => Some(Known::Const(mask(w, a & b))),
@@ -319,7 +324,7 @@ fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
             _ => None,
         };
     }
-    if let Some(x) = llvm::OrOp::from_op(op, itn).ok() {
+    if let Some(x) = llvm::OrOp::from_op(op, ctx) {
         let ones = mask(w, u64::MAX);
         let (a, b) = (eval_at(ssa, succ, operands, x.lhs, depth + 1, memo), eval_at(ssa, succ, operands, x.rhs, depth + 1, memo));
         return match (a, b) {
@@ -328,13 +333,13 @@ fn eval_op(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]
             _ => None,
         };
     }
-    if let Some(x) = llvm::SelectOp::from_op(op, itn).ok() {
+    if let Some(x) = llvm::SelectOp::from_op(op, ctx) {
         return match eval_at(ssa, succ, operands, x.condition, depth + 1, memo)? {
             Known::Const(c) => eval_at(ssa, succ, operands, if c & 1 == 1 { x.true_value } else { x.false_value }, depth + 1, memo),
             Known::Val(_) => None,
         };
     }
-    if let Some(c) = llvm::ICmpOp::from_op(op, itn).ok() {
+    if let Some(c) = llvm::ICmpOp::from_op(op, ctx) {
         let (Known::Const(a), Known::Const(b)) = (eval_at(ssa, succ, operands, c.lhs, depth + 1, memo)?, eval_at(ssa, succ, operands, c.rhs, depth + 1, memo)?) else {
             return None;
         };
@@ -614,7 +619,7 @@ impl<'a> Rule<'a> for EdgeSelect {
             }
             got
         };
-        let res = ssa.op(op).result(0);
+        let res = ssa.op(op).results()[0];
         let fixes: Vec<(OpId, usize, ValueId)> = ssa
             .value(res)
             .uses()
@@ -645,6 +650,7 @@ const COMMON_DEST_OPS: usize = 4;
 /// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
 /// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
 fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
+    let ctx = rw.ctx();
     let ssa = rw.ssa();
     let Some(home) = ssa.op(op).parent_block() else { return false };
     let cheap = |o: OpId| {
@@ -704,7 +710,7 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
             rw.move_before(o, op);
         }
         // 走到 Y 的条件：side 真时 c1 && (f_is_true ? !c2 : c2)；side 假时 !c1 && (…)，即 F 一侧
-        let t1 = rw.llvm_const_bits(1, u64::from(true), mlircontext::At::Before(op));
+        let t1 = rw.llvm_const_bits(ctx, 1, u64::from(true), mlircontext::At::Before(op));
         let h_res = mlircontext::Ty::I1;
         let c2y = if f_is_true { rw.create_value(&llvm::XOrOp { lhs: c2, rhs: t1, res: h_res, ..Default::default() }, op) } else { c2 };
         let h_res = mlircontext::Ty::I1;
@@ -803,12 +809,13 @@ fn loop_header(ssa: &StaticSingleAssignment<'_>, memo: Option<&DomMemo>, b: Bloc
 /// （同 LLVM JumpThreading 对 phi 常量入值的处理）。`succ` 定义的值可以在别的块用，只要从去向出发不经过 `succ`
 /// 走不到那些块（改道后 `succ` 不再支配去向，但仍支配那些块）；去向的操作数不能用块里算的值
 fn thread_switch(ssa: &StaticSingleAssignment<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    let ctx = ssa.ctx();
     let t = ssa.block(succ).last_op()?;
     let sw = ssa.op(t).get::<llvm::SwitchOp>()?;
     let defined = pure_defs(ssa, succ, t)?;
     let Known::Const(k) = eval(ssa, succ, operands, sw.value)? else { return None };
     let w = width(ssa, sw.value)?;
-    let (dest, ops) = match cases(&sw)?.into_iter().find(|c| mask(w, c.value as u64) == k) {
+    let (dest, ops) = match cases(ctx, &sw)?.into_iter().find(|c| mask(w, c.value as u64) == k) {
         Some(c) => (c.dest, c.operands),
         None => (sw.default_destination, sw.default_operands.clone()),
     };
@@ -1277,27 +1284,27 @@ struct Case {
 }
 
 /// `branch_weights` 的各项
-fn weights_of(a: &Option<Attr>) -> Option<Vec<i64>> {
-    a.as_ref()?.ints()
+fn weights_of(ctx: &Context, a: &Option<Attr>) -> Option<Vec<i64>> {
+    Const::ints_of(ctx, *(a.as_ref()?))
 }
 
 /// 各项都知道时建 `branch_weights`（同 LLVM MD_prof；有一项不知道就不带，宁缺勿错）
-fn make_weights(ws: &[Option<i64>]) -> Option<Attr> {
+fn make_weights(ctx: &Context, ws: &[Option<i64>]) -> Option<Attr> {
     let ws: Option<Vec<i64>> = ws.iter().copied().collect();
     let ws = ws?;
-    NamedAttr::of("branch_weights", Attribute::dense_i32(&ws)).value
+    Some(ctx.dense_array(32, &ws))
 }
 
-fn cases(s: &llvm::SwitchOp) -> Option<Vec<Case>> {
-    let values = case_values(&s.case_values)?;
-    let sizes = s.case_operand_segments.ints().unwrap_or_default();
+fn cases(ctx: &Context, s: &llvm::SwitchOp) -> Option<Vec<Case>> {
+    let values = case_values(ctx, &s.case_values)?;
+    let sizes = Const::ints_of(ctx, s.case_operand_segments).unwrap_or_default();
     if values.len() != s.case_destinations.len() {
         return None;
     }
     let mut at = 0;
     let mut out = Vec::with_capacity(values.len());
     // branch_weights：缺省在前，各分支依次（同 LLVM）
-    let ws = weights_of(&s.branch_weights).filter(|w| w.len() == values.len() + 1);
+    let ws = weights_of(ctx, &s.branch_weights).filter(|w| w.len() == values.len() + 1);
     for (i, (&dest, value)) in s.case_destinations.iter().zip(values).enumerate() {
         let n = sizes.get(i).copied().unwrap_or(0) as usize;
         let weight = ws.as_ref().map(|w| w[i + 1]);
@@ -1309,26 +1316,27 @@ fn cases(s: &llvm::SwitchOp) -> Option<Vec<Case>> {
 
 /// 按分支新建 `llvm.switch`（只保留 `keep` 里的分支，各分支可换去向）
 fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (BlockId, Vec<ValueId>), dw: Option<i64>, cs: Vec<Case>) -> bool {
+    let ctx = rw.ctx();
     if cs.is_empty() {
         return replace_with_br(rw, root, default.0, default.1);
     }
-    let ty = rw.ssa().value(s.value).ty().clone().into_static();
+    let ty = rw.ssa().value(s.value).ty().clone();
     let vs: Vec<alloc::string::String> = cs.iter().map(|c| alloc::format!("{}", c.value)).collect();
     let case_values = Some(AttrData::Builtin {
         name: "dense".into(),
         body: alloc::format!("<[{}]>", vs.join(", ")).into(),
-        ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), ty))),
+        ty: Some(mlirformat::Cursor::fixed_type(ctx, &alloc::format!("vector<{}x{}>", vs.len(), Printer::type_text(ctx, ty)))),
     });
     let sizes: Vec<usize> = cs.iter().map(|c| c.operands.len()).collect();
     let mut ws = alloc::vec![dw];
     ws.extend(cs.iter().map(|c| c.weight));
     let mut n = llvm::SwitchOp {
-        branch_weights: make_weights(&ws),
+        branch_weights: make_weights(ctx, &ws),
         value: s.value,
         default_destination: default.0,
         default_operands: default.1,
         case_values,
-        case_operand_segments: NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array"),
+        case_operand_segments: ctx.dense_array(32, &sizes),
         ..Default::default()
     };
     for c in cs {
@@ -1346,14 +1354,15 @@ impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ssa = rw.ssa();
-        let Some(all) = cases(r) else { return false };
+        let Some(all) = cases(ctx, r) else { return false };
         let own = ssa.op(op).parent_block();
         // 缺省去向的 branch_weights（与默认分支相同而去掉的分支并进来：权重相加，同 LLVM）
-        let mut dw: Option<i64> = weights_of(&r.branch_weights).filter(|w| w.len() == all.len() + 1).map(|w| w[0]);
+        let mut dw: Option<i64> = weights_of(ctx, &r.branch_weights).filter(|w| w.len() == all.len() + 1).map(|w| w[0]);
         // 值是常量：跳到对应分支
         if let Some(k) = ssa.const_int(r.value) {
-            let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
+            let w = Shaped::int_width_of(ssa.value(r.value).ty(), ctx).map_or(64, |(w, _)| w);
             let m = |x: i64| if w >= 64 { x as u64 } else { (x as u64) & ((1u64 << w) - 1) };
             return match all.into_iter().find(|c| Some(m(c.value)) == k.as_u64()) {
                 Some(c) => replace_with_br(rw, op, c.dest, c.operands),
@@ -1364,7 +1373,7 @@ impl<'a> Rule<'a> for Switch {
         if let Some(sel) = ssa.value(r.value).defining::<llvm::SelectOp>()
             && let (Some(t), Some(f)) = (ssa.const_int(sel.true_value), ssa.const_int(sel.false_value))
         {
-            let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
+            let w = Shaped::int_width_of(ssa.value(r.value).ty(), ctx).map_or(64, |(w, _)| w);
             let m = |x: i64| if w >= 64 { x as u64 } else { (x as u64) & ((1u64 << w) - 1) };
             let pick = |k: &ApInt| match all.iter().find(|c| Some(m(c.value)) == k.as_u64()) {
                 Some(c) => (c.dest, c.operands.clone()),
@@ -1376,7 +1385,7 @@ impl<'a> Rule<'a> for Switch {
                 Some(c) => c.weight,
                 None => dw,
             };
-            let branch_weights = if t == f { None } else { make_weights(&[weight(&t), weight(&f)]) };
+            let branch_weights = if t == f { None } else { make_weights(ctx, &[weight(&t), weight(&f)]) };
             let n = llvm::CondBrOp { condition: sel.condition, branch_weights, true_dest: td, true_dest_operands: tops, false_dest: fd, false_dest_operands: fops, ..Default::default() };
             rw.create(&n, op);
             rw.erase(op);
@@ -1432,11 +1441,11 @@ impl<'a> Rule<'a> for Switch {
             && !on_own_args(ssa, op, r.value)
         {
             let ty_id = ssa.value(r.value).ty();
-            let ty = ssa.value(r.value).ty().clone().into_static();
-            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((c.value) as i128, ty.clone()), res: ty_id, ..Default::default() }, op);
+            let ty = ssa.value(r.value).ty().clone();
+            let k = rw.create_value(&llvm::ConstantOp { value: ctx.attr(AttrData::int((c.value) as i128, Some(ty.clone()))), res: ty_id, ..Default::default() }, op);
             let h_res = mlircontext::Ty::I1;
             let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() }, op);
-            let n = llvm::CondBrOp { condition: cmp, branch_weights: make_weights(&[c.weight, dw]), true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };
+            let n = llvm::CondBrOp { condition: cmp, branch_weights: make_weights(ctx, &[c.weight, dw]), true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };
             rw.create(&n, op);
             rw.erase(op);
             return true;
@@ -1511,7 +1520,7 @@ mod tests {
 
     use crate::{InstCombine, PassCx, PassManager};
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

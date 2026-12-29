@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{IdSet, OpId, Traits};
+use mlircontext::{IdSet, OpId, Traits, Context};
 use mlircontext::StaticSingleAssignment;
 use mlirformat::SymbolVisibility;
 
@@ -75,7 +75,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn run(src: &str) -> alloc::string::String {
+    fn run(ctx: &Context, src: &str) -> alloc::string::String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Func));

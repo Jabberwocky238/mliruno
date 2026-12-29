@@ -34,7 +34,7 @@ mod view_types;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{Op, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Op, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects;
 
@@ -100,16 +100,16 @@ pub trait Bufferize<'a>: Op {
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias>;
 
     /// 张量值 `v`（`op` 的结果或块参数）缓冲化后的类型（上游 `getBufferType`）；`stack` 是正在求的值，防止递归绕圈
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
-        a.default_buffer_type(op, v, stack)
+    fn buffer_type(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+        a.default_buffer_type(ctx, op, v, stack)
     }
 
     /// 改写成缓冲区上的 op（上游 `bufferize`）；出错时返回诊断
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError>;
 
     /// 有张量语义，要缓冲化（上游 `hasTensorSemantics`；默认结果、操作数或 region 块参数里有张量）
-    fn tensor_semantics(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> bool {
-        a.default_tensor_semantics(op)
+    fn tensor_semantics(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId) -> bool {
+        a.default_tensor_semantics(ctx, op)
     }
 
     /// 值 `v` 的缓冲区可以写（上游 `isWritable`；默认 op 结果可写、块参数不可写）
@@ -118,8 +118,8 @@ pub trait Bufferize<'a>: Op {
     }
 
     /// 第 `i` 个操作数必须原地（上游 `mustBufferizeInPlace`；默认无秩张量）
-    fn must_in_place(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
-        Shaped::tensor(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !t.has_rank())
+    fn must_in_place(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
+        Shaped::tensor(a.ssa().value(a.ssa().op(op).operands()[i]).ty(), ctx).is_some_and(|t| !t.rank().is_some())
     }
 
     /// 读 `read` 与写 `write`（都是（op, 操作数下标））之间肯定不冲突（上游 `isNotConflicting`）
@@ -148,13 +148,13 @@ pub trait Bufferize<'a>: Op {
     }
 
     /// 结果 `v` 缓冲化后会写（上游 `resultBufferizesToMemoryWrite`）
-    fn result_writes(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> bool {
-        a.default_result_writes(op, v)
+    fn result_writes(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> bool {
+        a.default_result_writes(ctx, op, v)
     }
 
     /// 与值 `v`（结果或块参数）别名的操作数（上游 `getAliasingOpOperands`）
-    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
-        a.default_aliasing_operands(op, v)
+    fn aliasing_operands(&self, ctx: &Context, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
+        a.default_aliasing_operands(ctx, op, v)
     }
 
     /// 子集插入（上游 `SubsetInsertionOpInterface`）：（源操作数, 目的操作数）的下标
@@ -195,8 +195,8 @@ pub trait Bufferize<'a>: Op {
 
     /// 缓冲化前解决原地分析定下的冲突（上游 `resolveConflicts`；默认给不原地的操作数插拷贝，
     /// 即 `resolveTensorOpOperandConflicts`）
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        TensorCopies::new(b).resolve(op)
+    fn resolve_conflicts(&self, ctx: &Context, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        TensorCopies::new(b).resolve(ctx, op)
     }
 }
 
@@ -237,16 +237,18 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> Vec<Alias> {
+        let ctx = a.ssa().ctx();
         match a.ssa().op(op).get::<T>() {
             Some(t) => t.aliases(a, op, i),
-            None => a.unknown_aliases(op),
+            None => a.unknown_aliases(ctx, op),
         }
     }
 
     fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
+        let ctx = a.ssa().ctx();
         match a.ssa().op(op).get::<T>() {
-            Some(t) => t.buffer_type(a, op, v, stack),
-            None => a.default_buffer_type(op, v, stack),
+            Some(t) => t.buffer_type(ctx, a, op, v, stack),
+            None => a.default_buffer_type(ctx, op, v, stack),
         }
     }
 
@@ -256,9 +258,10 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 
     fn tensor_semantics(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool {
+        let ctx = a.ssa().ctx();
         match a.ssa().op(op).get::<T>() {
-            Some(t) => t.tensor_semantics(a, op),
-            None => a.default_tensor_semantics(op),
+            Some(t) => t.tensor_semantics(ctx, a, op),
+            None => a.default_tensor_semantics(ctx, op),
         }
     }
 
@@ -267,7 +270,8 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 
     fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
-        a.ssa().op(op).get::<T>().is_some_and(|t| t.must_in_place(a, op, i))
+        let ctx = a.ssa().ctx();
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.must_in_place(ctx, a, op, i))
     }
 
     fn not_conflicting(&self, a: &BufferAnalysis<'_, '_>, op: OpId, read: (OpId, usize), write: (OpId, usize)) -> bool {
@@ -291,13 +295,15 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 
     fn result_writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool {
-        a.ssa().op(op).get::<T>().is_none_or(|t| t.result_writes(a, op, v))
+        let ctx = a.ssa().ctx();
+        a.ssa().op(op).get::<T>().is_none_or(|t| t.result_writes(ctx, a, op, v))
     }
 
     fn aliasing_operands(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
+        let ctx = a.ssa().ctx();
         match a.ssa().op(op).get::<T>() {
-            Some(t) => t.aliasing_operands(a, op, v),
-            None => a.default_aliasing_operands(op, v),
+            Some(t) => t.aliasing_operands(ctx, a, op, v),
+            None => a.default_aliasing_operands(ctx, op, v),
         }
     }
 
@@ -330,8 +336,9 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     }
 
     fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let Some(t) = b.ssa().op(op).get::<T>() else { return Ok(()) };
-        t.resolve_conflicts(op, b)
+        t.resolve_conflicts(ctx, op, b)
     }
 }
 

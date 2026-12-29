@@ -10,8 +10,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Op, OpId, Operation, RegionId, Ty, TypeData, ValueId};
-use mlirformat::AffineMap;
+use mlircontext::{Attr, AttrData, Op, OpId, Operation, RegionId, Ty, TypeData, ValueId, Context};
+use mlirformat::{AffineMap, Shaped};
 use mlircontext::At;
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 
@@ -39,12 +39,12 @@ impl DstOp {
         Self { inputs: p.inputs.to_vec(), outputs: p.outputs.to_vec(), maps: p.maps, region: p.region, parallel }
     }
 
-    fn generic(g: &linalg::Generic) -> Self {
-        let parallel = match &g.iterator_types {
-            AttrData::Array(xs) => xs.iter().all(|x| matches!(x, AttrData::Extended { ext, .. } if ext.inner() == Some("parallel"))),
+    fn generic(ctx: &Context, g: &linalg::Generic) -> Self {
+        let parallel = match ctx.attr_data(g.iterator_types) {
+            AttrData::Array(xs) => xs.iter().all(|x| matches!(ctx.attr_data(*x), AttrData::Extended { ext, .. } if ext.inner() == Some("parallel"))),
             _ => false,
         };
-        Self { inputs: g.inputs.clone(), outputs: g.outputs.clone(), maps: NamedParts::maps_of(&g.indexing_maps), region: g.region, parallel }
+        Self { inputs: g.inputs.clone(), outputs: g.outputs.clone(), maps: NamedParts::maps_of(ctx, &g.indexing_maps), region: g.region, parallel }
     }
 
     /// `linalg.reduce`：操作数前一半是输入、后一半是 init
@@ -69,27 +69,27 @@ impl DstOp {
     }
 
     /// 全部循环 parallel，且给出的张量操作数的 map 都是恒等（上游 `bufferizesToElementwiseAccess`）
-    fn elementwise(&self, a: &BufferAnalysis<'_, '_>, op: OpId, operands: &[usize]) -> bool {
+    fn elementwise(&self, ctx: &Context, a: &BufferAnalysis<'_, '_>, op: OpId, operands: &[usize]) -> bool {
         if !self.parallel {
             return false;
         }
         let Some(maps) = &self.maps else { return true };
         let all = a.ssa().op(op).operands();
         operands.iter().all(|&i| {
-            let shaped = all.get(i).is_some_and(|&v| a.ssa().value(v).ty().shape().is_some());
+            let shaped = all.get(i).is_some_and(|&v| Shaped::of(a.ssa().value(v).ty(), ctx).and_then(|s| s.shape).is_some());
             !shaped || maps.get(i).is_some_and(AffineMap::is_identity)
         })
     }
 
     /// 操作数换成缓冲区（标量照旧），建没有结果的同名 op，函数体挪过去，结果换成输出缓冲区
-    fn bufferize<'a>(&self, op: OpId, mut st: Operation, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+    fn bufferize<'a>(&self, ctx: &Context, op: OpId, mut st: Operation, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let mut operands = Vec::with_capacity(self.inputs.len() + self.outputs.len());
         for &v in &self.inputs {
-            operands.push(if BufferAnalysis::is_tensor(b.ssa().value(v).ty()) { b.buffer(v)? } else { v });
+            operands.push(if BufferAnalysis::is_tensor(ctx, b.ssa().value(v).ty()) { b.buffer(ctx, v)? } else { v });
         }
         let mut outputs = Vec::with_capacity(self.outputs.len());
         for &v in &self.outputs {
-            outputs.push(b.buffer(v)?);
+            outputs.push(b.buffer(ctx, v)?);
         }
         operands.extend(&outputs);
         st.operands = operands.into_iter().collect();
@@ -98,36 +98,41 @@ impl DstOp {
             *g = 0;
         }
         st.attrs = b.ssa().op(op).attrs().to_vec();
-        st.loc = b.ssa().op(op).loc().cloned();
+        st.loc = b.ssa().op(op).data().loc();
         let name = String::from(b.ssa().op(op).name());
         let new = b.rw().create_state(name, st, At::Before(op));
-        let dst = b.ssa().op(new).region(0);
+        let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.region, dst);
-        b.replace(op, &outputs);
+        b.replace(ctx, op, &outputs);
         Ok(())
     }
 }
 
 impl<'a> Bufferize<'a> for linalg::Generic {
     fn reads(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
-        DstOp::generic(self).reads(a, i)
+        let ctx = a.ssa().ctx();
+        DstOp::generic(ctx, self).reads(a, i)
     }
 
     fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
-        DstOp::generic(self).writes(i)
+        let ctx = _.ssa().ctx();
+        DstOp::generic(ctx, self).writes(i)
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
-        DstOp::generic(self).aliases(a, op, i)
+        let ctx = a.ssa().ctx();
+        DstOp::generic(ctx, self).aliases(a, op, i)
     }
 
     fn elementwise(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, operands: &[usize]) -> bool {
-        DstOp::generic(self).elementwise(a, op, operands)
+        let ctx = a.ssa().ctx();
+        DstOp::generic(ctx, self).elementwise(ctx, a, op, operands)
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state(b.ssa().cfg().interners());
-        DstOp::generic(self).bufferize(op, st, b)
+        let ctx = b.rw().ctx();
+        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state(b.ssa().ctx());
+        DstOp::generic(ctx, self).bufferize(ctx, op, st, b)
     }
 }
 
@@ -146,8 +151,9 @@ impl<'a> Bufferize<'a> for linalg::Reduce {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state(b.ssa().cfg().interners());
-        DstOp::reduce(self).bufferize(op, st, b)
+        let ctx = b.rw().ctx();
+        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state(b.ssa().ctx());
+        DstOp::reduce(self).bufferize(ctx, op, st, b)
     }
 }
 
@@ -175,26 +181,30 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn aliases(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> Vec<Alias> {
+        let ctx = a.ssa().ctx();
         match Self::get(a, op) {
             Some(d) => d.aliases(a, op, i),
-            None => a.unknown_aliases(op),
+            None => a.unknown_aliases(ctx, op),
         }
     }
 
     fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Ty, BufferizeError> {
-        a.default_buffer_type(op, v, stack)
+        let ctx = a.ssa().ctx();
+        a.default_buffer_type(ctx, op, v, stack)
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let Some(t) = b.ssa().op(op).get::<T>() else { return Err(BufferizeError::from("op 结构体与登记的类型不符")) };
         let d = DstOp::named(t.parts(b.ssa()));
-        let mut st = t.state(b.ssa().cfg().interners());
+        let mut st = t.state(b.ssa().ctx());
         st.results.clear();
-        d.bufferize(op, st, b)
+        d.bufferize(ctx, op, st, b)
     }
 
     fn tensor_semantics(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool {
-        a.default_tensor_semantics(op)
+        let ctx = a.ssa().ctx();
+        a.default_tensor_semantics(ctx, op)
     }
 
     fn writable(&self, a: &BufferAnalysis<'_, '_>, _: OpId, v: ValueId) -> bool {
@@ -202,7 +212,8 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
-        Shaped::tensor(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !ShapedType::has_rank(&t))
+        let ctx = a.ssa().ctx();
+        Shaped::tensor(a.ssa().value(a.ssa().op(op).operands()[i]).ty(), ctx).is_some_and(|t| !t.rank().is_some())
     }
 
     fn not_conflicting(&self, _: &BufferAnalysis<'_, '_>, _: OpId, _: (OpId, usize), _: (OpId, usize)) -> bool {
@@ -210,7 +221,8 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn elementwise(&self, a: &BufferAnalysis<'_, '_>, op: OpId, operands: &[usize]) -> bool {
-        Self::get(a, op).is_some_and(|d| d.elementwise(a, op, operands))
+        let ctx = a.ssa().ctx();
+        Self::get(a, op).is_some_and(|d| d.elementwise(ctx, a, op, operands))
     }
 
     fn allocation(&self, _: &BufferAnalysis<'_, '_>, _: OpId, _: ValueId) -> bool {
@@ -226,11 +238,13 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn result_writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool {
-        a.default_result_writes(op, v)
+        let ctx = a.ssa().ctx();
+        a.default_result_writes(ctx, op, v)
     }
 
     fn aliasing_operands(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
-        a.default_aliasing_operands(op, v)
+        let ctx = a.ssa().ctx();
+        a.default_aliasing_operands(ctx, op, v)
     }
 
     fn subset_insertion(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Option<(usize, usize)> {
@@ -251,11 +265,11 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
 
     /// `linalg.copy`：插入处就是整个 init
     fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>, _: OpId) -> Option<ValueId> {
-        self.copy.then(|| b.ssa().op(op).operand(1))
+        self.copy.then(|| b.ssa().op(op).operands()[1])
     }
 
     fn subset_extraction_values(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Vec<ValueId> {
-        if self.copy { alloc::vec![a.ssa().op(op).operand(1)] } else { Vec::new() }
+        if self.copy { alloc::vec![a.ssa().op(op).operands()[1]] } else { Vec::new() }
     }
 
     fn verify_analysis(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Result<(), BufferizeError> {
@@ -263,7 +277,8 @@ impl<T: Op + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
-        TensorCopies::new(b).resolve(op)
+        let ctx = b.rw().ctx();
+        TensorCopies::new(b).resolve(ctx, op)
     }
 }
 
@@ -295,14 +310,15 @@ impl<'a> Bufferize<'a> for linalg::SoftmaxOp {
         if i != 1 {
             return Vec::new();
         }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let input = b.buffer(self.input)?;
-        let output = b.buffer(self.output)?;
+        let ctx = b.rw().ctx();
+        let input = b.buffer(ctx, self.input)?;
+        let output = b.buffer(ctx, self.output)?;
         b.rw().create(&linalg::SoftmaxOp { input, output, result: Vec::new(), ..self.clone() }, op);
-        b.replace(op, &[output]);
+        b.replace(ctx, op, &[output]);
         Ok(())
     }
 }
@@ -321,14 +337,15 @@ impl<'a> Bufferize<'a> for linalg::PackOp {
         if i != 1 {
             return Vec::new();
         }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let source = b.buffer(self.source)?;
-        let dest = b.buffer(self.dest)?;
+        let ctx = b.rw().ctx();
+        let source = b.buffer(ctx, self.source)?;
+        let dest = b.buffer(ctx, self.dest)?;
         b.rw().create(&linalg::PackOp { source, dest, result: Vec::new(), ..self.clone() }, op);
-        b.replace(op, &[dest]);
+        b.replace(ctx, op, &[dest]);
         Ok(())
     }
 }
@@ -347,14 +364,15 @@ impl<'a> Bufferize<'a> for linalg::UnPackOp {
         if i != 1 {
             return Vec::new();
         }
-        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+        alloc::vec![Alias::equivalent(a.ssa().op(op).results()[0])]
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let source = b.buffer(self.source)?;
-        let dest = b.buffer(self.dest)?;
+        let ctx = b.rw().ctx();
+        let source = b.buffer(ctx, self.source)?;
+        let dest = b.buffer(ctx, self.dest)?;
         b.rw().create(&linalg::UnPackOp { source, dest, result: Vec::new(), ..self.clone() }, op);
-        b.replace(op, &[dest]);
+        b.replace(ctx, op, &[dest]);
         Ok(())
     }
 }

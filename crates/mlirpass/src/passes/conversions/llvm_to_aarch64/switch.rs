@@ -100,12 +100,13 @@ impl<'a> Rule<'a> for Switch {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
-        let s = match switch_prepare(&mut e, op, r) {
+        let s = match switch_prepare(ctx, &mut e, op, r) {
             Ok(s) => s,
             Err(done) => return done,
         };
-        let Some(s) = switch_clusters(&mut e, op, s) else { return true };
+        let Some(s) = switch_clusters(ctx, &mut e, op, s) else { return true };
         if let Some((lo, span)) = dense(s.cases()) {
             let (from, v, cases, default) = s.into_parts();
             table(&mut e, op, from, v, cases, default, lo, span);

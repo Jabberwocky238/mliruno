@@ -212,13 +212,14 @@ impl Walk<'_> {
 
     /// 与表里相同的 op 合并，否则登记。`run` 为只读 op 所在的无写段，没有副作用的为 0
     fn simplify(&mut self, ssa: &mut StaticSingleAssignment<'_>, o: OpId, t: &mut Table, run: u32) {
+        let ctx = &ssa.ctx().clone();
         let op = ssa.op(o).data();
         let Some(kind) = op.kind() else { return };
         if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
             return;
         }
         // 结果在定死的寄存器里（条件标志、物理寄存器）：之间可能被别的 op 改写，不能合并
-        if ssa.op(o).results().iter().any(|&r| crate::behaviors::fixed_register(ssa.value(r).ty())) {
+        if ssa.op(o).results().iter().any(|&r| crate::behaviors::fixed_register(ctx, ssa.value(r).ty())) {
             return;
         }
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）
@@ -262,7 +263,7 @@ mod tests {
     use super::*;
     use crate::PassManager;
 
-    fn setup() -> (Context, Dialects) {
+    fn setup(ctx: &Context) -> (Context, Dialects) {
         let mut b = builtin::BuiltinDialect::default();
         b.register_op::<builtin::ModuleOp>();
         let mut f = func::FuncDialect::default();
@@ -287,7 +288,7 @@ mod tests {
         (ctx, d)
     }
 
-    fn run(pm: PassManager, src: &str) -> String {
+    fn run(ctx: &Context, pm: PassManager, src: &str) -> String {
         let (ctx, ds) = setup();
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         pm.run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
@@ -394,7 +395,7 @@ func.func @f() -> i32 {
     /// 一长串块（支配树深度就是块数）：在小栈的线程上也走得完，入口算过的在最后一块仍能合并
     #[test]
     #[cfg_attr(miri, ignore = "五万个块，Miri 太慢")]
-    fn deep_dominator_tree_on_a_small_stack() {
+    fn deep_dominator_tree_on_a_small_stack(ctx: &Context) {
         const N: usize = 50_000;
         let body: String = (1..=N).map(|i| alloc::format!("  cf.br ^b{i}\n^b{i}:\n")).collect();
         let src = alloc::format!("func.func @f(%a: i32) -> i32 {{\n  %0 = arith.addi %a, %a : i32\n{body}  %1 = arith.addi %a, %a : i32\n  %2 = arith.muli %0, %1 : i32\n  return %2 : i32\n}}\n");

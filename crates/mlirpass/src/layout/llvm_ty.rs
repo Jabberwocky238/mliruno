@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, Ty, TypeData};
+use mlircontext::{FloatKind, Ty, TypeData, Context};
 
 use super::{fixed_vector, struct_layout, PtrWidth, StructLayout};
 
@@ -27,13 +27,13 @@ pub(crate) enum LlvmTy {
 
 impl LlvmTy {
     /// 从 IR 里的类型取；不认识的为 `None`
-    pub(crate) fn of(t: Ty) -> Option<Self> {
-        match t {
+    pub(crate) fn of(ctx: &Context, t: Ty) -> Option<Self> {
+        match ctx.ty_data(t) {
             TypeData::Integer { width, .. } => Some(Self::Int(*width)),
-            Ty::INDEX => Some(Self::Int(64)),
+            &TypeData::Index => Some(Self::Int(64)),
             TypeData::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::Half),
-            Ty::F32 => Some(Self::F32),
-            Ty::F64 => Some(Self::F64),
+            &TypeData::Float(mlircontext::FloatKind::F32) => Some(Self::F32),
+            &TypeData::Float(mlircontext::FloatKind::F64) => Some(Self::F64),
             TypeData::Extended(e) => {
                 let body = e.body.as_deref().unwrap_or("");
                 match &*e.name {
@@ -47,11 +47,11 @@ impl LlvmTy {
     }
 
     /// 同 [`LlvmTy::of`]，指针宽 `P::BITS`：32 时指针为 [`LlvmTy::Ptr32`]、`index` 为 `i32`（同 `e-m:e-p:32:32-i64:64-n32-S128`）
-    pub(crate) fn of_xlen<P: PtrWidth>(t: Ty) -> Option<Self> {
+    pub(crate) fn of_xlen<P: PtrWidth>(ctx: &Context, t: Ty) -> Option<Self> {
         match t {
             Ty::INDEX => Some(Self::Int(P::BITS)),
-            _ if P::BITS == 32 => Some(Self::of(t)?.ptr32()),
-            _ => Self::of(t),
+            _ if P::BITS == 32 => Some(Self::of(ctx, t)?.ptr32()),
+            _ => Self::of(ctx, t),
         }
     }
 
@@ -79,7 +79,7 @@ impl LlvmTy {
     }
 
     /// 标量的 llvm 类型（`Ptr32` 也是 `!llvm.ptr`，半精度一律 `f16`：只当位样式用）；聚合为 `None`
-    pub(crate) fn ir(&self) -> Option<Ty> {
+    pub(crate) fn ir(&self, ctx: &Context) -> Option<Ty> {
         let text = match self {
             Self::Int(w) => alloc::format!("i{w}"),
             Self::Half => String::from("f16"),
@@ -88,17 +88,17 @@ impl LlvmTy {
             Self::Ptr | Self::Ptr32 => String::from("!llvm.ptr"),
             Self::Array(..) | Self::Struct { .. } => return None,
         };
-        Some(mlirformat::Cursor::fixed_type(&text))
+        Some(mlirformat::Cursor::fixed_type(ctx, &text))
     }
 
     /// 栈槽（`llvm.alloca` 一个元素）的（字节数，自然对齐）：[`LlvmTy`] 认得的类型，以及道宽是整字节的定长向量（SROA 分出、没能
     /// 提升的向量槽；对齐为整个向量的大小）。道不是整字节的（`i1` 掩码）内存里是压紧的，不认
-    pub(crate) fn slot<P: PtrWidth>(t: Ty) -> Option<(u64, u64)> {
-        let Some((n, elem)) = fixed_vector(t) else {
-            let t = Self::of_xlen::<P>(t)?;
+    pub(crate) fn slot<P: PtrWidth>(ctx: &Context, t: Ty) -> Option<(u64, u64)> {
+        let Some((n, elem)) = fixed_vector(ctx, t) else {
+            let t = Self::of_xlen::<P>(ctx, t)?;
             return Some((t.size(), t.align()));
         };
-        let elem = Self::of_xlen::<P>(elem)?;
+        let elem = Self::of_xlen::<P>(ctx, elem)?;
         if matches!(elem, Self::Int(w) if u64::from(w) != elem.size() * 8) {
             return None;
         }

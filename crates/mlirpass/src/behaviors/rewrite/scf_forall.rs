@@ -31,10 +31,11 @@ struct Parts {
 }
 
 fn parts(ssa: &StaticSingleAssignment<'_>, r: &scf::ForallOp) -> Option<Parts> {
+    let ctx = ssa.ctx();
     Some(Parts {
-        lb: mixed(&r.static_lower_bound, &r.dynamic_lower_bound),
-        ub: mixed(&r.static_upper_bound, &r.dynamic_upper_bound),
-        step: mixed(&r.static_step, &r.dynamic_step),
+        lb: mixed(ctx, r.static_lower_bound, &r.dynamic_lower_bound),
+        ub: mixed(ctx, r.static_upper_bound, &r.dynamic_upper_bound),
+        step: mixed(ctx, r.static_step, &r.dynamic_step),
         body: *ssa.region(r.region).blocks().first()?,
     })
 }
@@ -52,20 +53,21 @@ fn combining_ops(ssa: &StaticSingleAssignment<'_>, body: BlockId, arg: ValueId) 
     yielding_ops(ssa, body)
         .1
         .into_iter()
-        .filter(|&o| ssa.op(o).is::<tensor::ParallelInsertSliceOp>() && ssa.op(o).operand(1) == arg)
+        .filter(|&o| ssa.op(o).is::<tensor::ParallelInsertSliceOp>() && ssa.op(o).operands()[1] == arg)
         .collect()
 }
 
 fn type_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Ty {
-    ssa.value(v).ty().clone().into_static()
+    ssa.value(v).ty().clone()
 }
 
 /// 按三列界与共享输出新建 `scf.forall`（region 为空）
 fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Bound], ub: &[Bound], step: &[Bound], outputs: Vec<ValueId>, mapping: Option<Attr>, before: OpId) -> OpId {
-    let (dynamic_lower_bound, static_lower_bound) = split(lb);
-    let (dynamic_upper_bound, static_upper_bound) = split(ub);
-    let (dynamic_step, static_step) = split(step);
-    let results = outputs.iter().map(|&v| rw.ssa().cfg().interners().legacy_ty(&type_of(rw.ssa(), v))).collect();
+    let ctx = rw.ctx();
+    let (dynamic_lower_bound, static_lower_bound) = split(ctx, lb);
+    let (dynamic_upper_bound, static_upper_bound) = split(ctx, ub);
+    let (dynamic_step, static_step) = split(ctx, step);
+    let results = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect();
     rw.create(
         &scf::ForallOp {
             dynamic_lower_bound,
@@ -104,16 +106,17 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
     type Root = scf::ForallOp;
 
     fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let mut casts: Vec<(usize, Ty)> = Vec::new();
         let mut outputs = r.outputs.clone();
         for (i, out) in outputs.iter_mut().enumerate() {
             let Some(c) = rw.ssa().value(*out).defining::<tensor::CastOp>() else { continue };
             let src_ty = type_of(rw.ssa(), c.source);
-            if !preserves_static_information(rw.ssa().cfg().interners().legacy_type(c.dest), &src_ty) {
+            if !preserves_static_information(ctx, c.dest, src_ty) {
                 continue;
             }
-            casts.push((i, rw.ssa().cfg().interners().legacy_type(c.dest).clone()));
+            casts.push((i, c.dest.clone()));
             *out = c.source;
         }
         if casts.is_empty() {
@@ -122,21 +125,21 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
 
         let rank = p.lb.len();
         let new_op = create_forall(rw, &p.lb, &p.ub, &p.step, outputs.clone(), r.mapping.clone(), op);
-        let nr = rw.ssa().op(new_op).region(0);
+        let nr = rw.ssa().op(new_op).regions()[0];
         let nb = rw.add_block(nr);
         let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, mlircontext::Ty::INDEX)).collect();
-        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| { let h_ty = rw.ssa().cfg().interners().legacy_ty(&ty); rw.add_arg(nb, h_ty) }).collect();
+        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| { let h_ty = ty; rw.add_arg(nb, h_ty) }).collect();
         let mut cast_args = iter_args.clone();
         for (i, dst) in &casts {
             let c = rw.create_at(
                 &tensor::CastOp {
                     source: cast_args[*i],
-                    dest: rw.ssa().cfg().interners().legacy_ty(&dst),
+                    dest: *dst,
                     ..Default::default()
                 },
                 At::End(nb),
             );
-            cast_args[*i] = rw.ssa().op(c).result(0);
+            cast_args[*i] = rw.ssa().op(c).results()[0];
         }
         let mut args = ivs;
         args.extend(cast_args);
@@ -147,7 +150,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             if !rw.ssa().op(y).is::<tensor::ParallelInsertSliceOp>() {
                 continue;
             }
-            let dest = rw.ssa().op(y).operand(1);
+            let dest = rw.ssa().op(y).operands()[1];
             if let Some(c) = rw.ssa().value(dest).defining::<tensor::CastOp>()
                 && iter_args.contains(&c.source)
             {
@@ -161,12 +164,12 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             let c = rw.create(
                 &tensor::CastOp {
                     source: results[*i],
-                    dest: rw.ssa().cfg().interners().legacy_ty(&dst),
+                    dest: *dst,
                     ..Default::default()
                 },
                 op,
             );
-            results[*i] = rw.ssa().op(c).result(0);
+            results[*i] = rw.ssa().op(c).results()[0];
         }
         rw.replace(op, &results);
         true
@@ -180,6 +183,7 @@ impl<'a> Rule<'a> for ForallOpControlOperandsFolder {
     type Root = scf::ForallOp;
 
     fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(mut p) = parts(rw.ssa(), r) else { return false };
         let a = fold_constants(rw, &mut p.lb, false, false);
         let b = fold_constants(rw, &mut p.ub, false, false);
@@ -188,9 +192,9 @@ impl<'a> Rule<'a> for ForallOpControlOperandsFolder {
             return false;
         }
         let mut n = r.clone();
-        (n.dynamic_lower_bound, n.static_lower_bound) = split(&p.lb);
-        (n.dynamic_upper_bound, n.static_upper_bound) = split(&p.ub);
-        (n.dynamic_step, n.static_step) = split(&p.step);
+        (n.dynamic_lower_bound, n.static_lower_bound) = split(ctx, &p.lb);
+        (n.dynamic_upper_bound, n.static_upper_bound) = split(ctx, &p.ub);
+        (n.dynamic_step, n.static_step) = split(ctx, &p.step);
         rw.update(op, &n)
     }
 }
@@ -244,7 +248,8 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
     type Root = scf::ForallOp;
 
     fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.mapping.as_ref().is_some_and(|m| !matches!(m, AttrData::Array(xs) if xs.is_empty())) {
+        let ctx = rw.ctx();
+        if r.mapping.as_ref().is_some_and(|m| !matches!(ctx.attr_data(*m), AttrData::Array(xs) if xs.is_empty())) {
             return false;
         }
         let Some(p) = parts(rw.ssa(), r) else { return false };
@@ -281,7 +286,7 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
             n.attrs = r.attrs.clone();
             rw.update(new_op, &n);
         }
-        let nr = rw.ssa().op(new_op).region(0);
+        let nr = rw.ssa().op(new_op).regions()[0];
         rw.clone_region(r.region, nr, &mut map);
         let res = rw.ssa().op(new_op).results().to_vec();
         rw.replace(op, &res);
@@ -311,13 +316,13 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
                 static_offsets: s.static_offsets,
                 static_sizes: s.static_sizes,
                 static_strides: s.static_strides,
-                result: rw.ssa().cfg().interners().legacy_ty(&type_of(rw.ssa(), s.dest)),
+                result: type_of(rw.ssa(), s.dest),
                 ..Default::default()
             },
             At::After(at),
         );
         at = n;
-        results.push(rw.ssa().op(n).result(0));
+        results.push(rw.ssa().op(n).results()[0]);
     }
     for (old, new) in rw.ssa().op(op).results().to_vec().into_iter().zip(results) {
         rw.replace_all_uses(old, new);

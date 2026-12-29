@@ -1,10 +1,11 @@
 //! 归纳变量的无符号范围 [`InductionRanges`]：由循环的初值、步长、出口条件与支配处的条件推出值的上下界，据此定出
 //! `icmp` 的结果。只管 llvm 方言的循环；各值的通用范围见 [`IntRanges`](super::IntRanges)。
 
+use crate::consts::CtxBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, OpId, RegionId, ValueId, Context};
 use mlirformat::ApInt;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlircontext::{Def, StaticSingleAssignment};
@@ -95,7 +96,7 @@ const DEPTH: u32 = 8;
 const GROWTH_DEPTH: u32 = 6;
 
 pub(crate) struct InductionRanges<'s, 'a> {
-    ssa: &'s StaticSingleAssignment<'_>,
+    ssa: &'s StaticSingleAssignment<'a>,
     cfg: &'s Cfg,
     region: RegionId,
     branches: &'s BranchTable,
@@ -115,7 +116,7 @@ pub(crate) struct InductionRanges<'s, 'a> {
 }
 
 impl<'s, 'a> InductionRanges<'s, 'a> {
-    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'_>, cfg: &'s Cfg, region: RegionId, branches: &'s BranchTable) -> Self {
+    pub(crate) fn new(ssa: &'s StaticSingleAssignment<'a>, cfg: &'s Cfg, region: RegionId, branches: &'s BranchTable) -> Self {
         let edge = (0..cfg.blocks.len())
             .map(|d| {
                 let [p] = cfg.preds[d].as_slice() else { return None };
@@ -137,7 +138,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// 能定出结果的 `icmp`
-    pub(crate) fn decide(mut self) -> Vec<(OpId, bool)> {
+    pub(crate) fn decide(mut self, ctx: &Context) -> Vec<(OpId, bool)> {
         let mut out = Vec::new();
         for b in 0..self.cfg.blocks.len() {
             if !self.cfg.reachable(b) {
@@ -146,15 +147,15 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             let ops: Vec<OpId> = self.ssa.block(self.cfg.blocks[b]).ops().collect();
             for o in ops {
                 let Some(c) = self.ssa.op(o).get::<llvm::ICmpOp>() else { continue };
-                let Some(w) = self.ssa.value(c.lhs).ty().scalar_int_width() else { continue };
+                let Some(w) = ctx.scalar_int_width(self.ssa.value(c.lhs).ty()) else { continue };
                 if self.ssa.const_u64(c.lhs).is_some() && self.ssa.const_u64(c.rhs).is_some() {
                     continue;
                 }
-                if let Some(k) = self.overflow_check(c.predicate, c.lhs, c.rhs, w) {
+                if let Some(k) = self.overflow_check(ctx, c.predicate, c.lhs, c.rhs, w) {
                     out.push((o, k));
                     continue;
                 }
-                let (Some(a), Some(r)) = (self.range(c.lhs, b, DEPTH), self.range(c.rhs, b, DEPTH)) else { continue };
+                let (Some(a), Some(r)) = (self.range(ctx, c.lhs, b, DEPTH), self.range(ctx, c.rhs, b, DEPTH)) else { continue };
                 if let Some(k) = decide(c.predicate, a, r, w) {
                     out.push((o, k));
                 }
@@ -164,7 +165,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// `x + y` 与 `x` 的无符号比较：加法不回绕（两边上界之和不超过最大值）时 `x + y ≥ x`
-    fn overflow_check(&mut self, p: ICmpPredicate, lhs: ValueId, rhs: ValueId, w: u32) -> Option<bool> {
+    fn overflow_check(&mut self, ctx: &Context, p: ICmpPredicate, lhs: ValueId, rhs: ValueId, w: u32) -> Option<bool> {
         let (p, sum, x) = if self.is_add_of(lhs, rhs) {
             (p, lhs, rhs)
         } else if self.is_add_of(rhs, lhs) {
@@ -175,7 +176,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         let add = self.ssa.value(sum).defining::<llvm::AddOp>()?;
         let y = if add.lhs == x { add.rhs } else { add.lhs };
         let bb = self.def_block(sum)?;
-        let (rx, ry) = (self.range(x, bb, DEPTH)?, self.range(y, bb, DEPTH)?);
+        let (rx, ry) = (self.range(ctx, x, bb, DEPTH)?, self.range(ctx, y, bb, DEPTH)?);
         rx.hi.checked_add(ry.hi).filter(|&h| h <= ApInt::low_bits(u64::MAX, w))?;
         match p {
             ICmpPredicate::Ult => Some(false),
@@ -204,7 +205,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// 回边 `l → hb` 上 `next`（`= iv + c`，`c > 0`）的上界：由回边自己的条件给出
-    fn latch_bound(&mut self, l: usize, hb: BlockId, v: ValueId, next: ValueId, c: u64, init: Range, w: u32) -> Option<u64> {
+    fn latch_bound(&mut self, ctx: &Context, l: usize, hb: BlockId, v: ValueId, next: ValueId, c: u64, init: Range, w: u32) -> Option<u64> {
         let ssa = self.ssa;
         let t = ssa.block(self.cfg.blocks[l]).last_op()?;
         let br = ssa.op(t).get::<llvm::CondBrOp>()?;
@@ -223,7 +224,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
                 continue;
             };
             let p = if holds { p } else { p.inverse() };
-            let o = self.range(other, l, DEPTH - 1)?;
+            let o = self.range(ctx, other, l, DEPTH - 1)?;
             // 步长 1 一路往上：`next != K`、开始时不超过 K - 1，就到不了 K 以上
             if p == ICmpPredicate::Ne && x == next && c == 1 && o.lo == o.hi && init.hi < o.lo {
                 return Some(o.lo - 1);
@@ -238,7 +239,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
 
     /// `x` 最多比 `v`（循环头 `hb` 的块参数）大多少（假定一路不回绕，由调用者验证）：`x` 是 `v`；`a + s`（`s` 的
     /// 上界已知）；只经由前驱边传来的块参数；内层循环头的块参数（进入值的增长 + 内层次数 · 每圈增长）
-    fn growth(&mut self, x: ValueId, v: ValueId, hb: BlockId, depth: u32) -> Option<u64> {
+    fn growth(&mut self, ctx: &Context, x: ValueId, v: ValueId, hb: BlockId, depth: u32) -> Option<u64> {
         if x == v {
             return Some(0);
         }
@@ -249,8 +250,8 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         if let Some(a) = ssa.value(x).defining::<llvm::AddOp>() {
             let bb = self.def_block(x)?;
             for (p, q) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
-                if let Some(g) = self.growth(p, v, hb, depth - 1) {
-                    return g.checked_add(self.range(q, bb, DEPTH - 1)?.hi);
+                if let Some(g) = self.growth(ctx, p, v, hb, depth - 1) {
+                    return g.checked_add(self.range(ctx, q, bb, DEPTH - 1)?.hi);
                 }
             }
             return None;
@@ -266,13 +267,13 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             }
             let r = (|| {
                 let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], b)?.2.get(j).copied()?;
-                let g0 = self.growth(init, v, hb, depth - 1)?;
+                let g0 = self.growth(ctx, init, v, hb, depth - 1)?;
                 let mut m = 0u64;
                 for &l in &latches {
                     let next = edge_operands(ssa, self.branches, self.cfg.blocks[l], b)?.2.get(j).copied()?;
-                    m = m.max(self.growth(next, x, b, depth - 1)?);
+                    m = m.max(self.growth(ctx, next, x, b, depth - 1)?);
                 }
-                let t = self.trip_bound(b, x)?;
+                let t = self.trip_bound(ctx, b, x)?;
                 g0.checked_add(t.checked_mul(m)?)
             })();
             self.growing.remove(&x);
@@ -282,21 +283,21 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         let mut g = 0;
         for p in self.cfg.preds[bi].clone() {
             let op = edge_operands(ssa, self.branches, self.cfg.blocks[p], b)?.2.get(j).copied()?;
-            g = g.max(self.growth(op, v, hb, depth - 1)?);
+            g = g.max(self.growth(ctx, op, v, hb, depth - 1)?);
         }
         Some(g)
     }
 
     /// 循环头 `hb` 最多执行几次：同一循环头里不回绕的计数变量 `(hi - lo) / 步长 + 1` 取最小
-    fn trip_bound(&mut self, hb: BlockId, except: ValueId) -> Option<u64> {
+    fn trip_bound(&mut self, ctx: &Context, hb: BlockId, except: ValueId) -> Option<u64> {
         let args = self.ssa.block(hb).args().to_vec();
         let mut best: Option<u64> = None;
         for a in args {
             if a == except || self.busy.contains(&a) {
                 continue;
             }
-            let Some(w) = self.ssa.value(a).ty().scalar_int_width() else { continue };
-            let Some(r) = self.induction(a, w) else { continue };
+            let Some(w) = ctx.scalar_int_width(self.ssa.value(a).ty()) else { continue };
+            let Some(r) = self.induction(ctx, a, w) else { continue };
             let Some(&step) = self.steps.get(&a) else { continue };
             // 区间可能覆盖整个 u64：次数放不下就不用它
             let Some(t) = r.hi.checked_sub(r.lo).and_then(|d| (d / step).checked_add(1)) else { continue };
@@ -310,25 +311,25 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         let b = match self.ssa.value(v).def() {
             Def::Result(o, _) => block_in(self.ssa, o, self.region)?,
             Def::Arg(b, _) => b,
-            Def::Forward => return None,
+            Def::Forward(_) => return None,
         };
         self.cfg.index(b)
     }
 
     /// `v` 在块 `b` 里的范围；走不到时为 `None`
-    fn range(&mut self, v: ValueId, b: usize, depth: u32) -> Option<Range> {
-        let w = self.ssa.value(v).ty().scalar_int_width()?;
+    fn range(&mut self, ctx: &Context, v: ValueId, b: usize, depth: u32) -> Option<Range> {
+        let w = ctx.scalar_int_width(self.ssa.value(v).ty())?;
         if let Some(r) = self.memo.get(&(v, b, depth)) {
             return *r;
         }
-        let base = if depth == 0 { Range::full(w) } else { self.base(v, b, w, depth - 1) };
-        let r = self.facts(v, b, base, w, depth);
+        let base = if depth == 0 { Range::full(w) } else { self.base(ctx, v, b, w, depth - 1) };
+        let r = self.facts(ctx, v, b, base, w, depth);
         self.memo.insert((v, b, depth), r);
         r
     }
 
     /// 支配链上的条件收窄 `r`
-    fn facts(&mut self, v: ValueId, b: usize, mut r: Range, w: u32, depth: u32) -> Option<Range> {
+    fn facts(&mut self, ctx: &Context, v: ValueId, b: usize, mut r: Range, w: u32, depth: u32) -> Option<Range> {
         let mut d = Some(b);
         while let Some(x) = d {
             if let Some((cond, holds)) = self.edge[x] {
@@ -342,7 +343,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
                     continue;
                 };
                 let p = if holds { p } else { p.inverse() };
-                let o = if depth == 0 { self.ssa.const_u64(other).map_or(Range::full(w), Range::one) } else { self.range(other, x, depth - 1)? };
+                let o = if depth == 0 { self.ssa.const_u64(other).map_or(Range::full(w), Range::one) } else { self.range(ctx, other, x, depth - 1)? };
                 r = narrow(r, p, o, w)?;
             }
             d = self.cfg.idom(x);
@@ -351,22 +352,22 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
     }
 
     /// 按定义算的范围（不看 `v` 自己的支配条件）
-    fn base(&mut self, v: ValueId, b: usize, w: u32, depth: u32) -> Range {
+    fn base(&mut self, ctx: &Context, v: ValueId, b: usize, w: u32, depth: u32) -> Range {
         let full = Range::full(w);
         if let Some(k) = self.ssa.const_u64(v) {
             return Range::one(k);
         }
         let ssa = self.ssa;
         let Some(o) = ssa.value(v).defining_op() else {
-            return self.induction(v, w).unwrap_or(full);
+            return self.induction(ctx, v, w).unwrap_or(full);
         };
         let op = ssa.op(o);
         let max = ApInt::low_bits(u64::MAX, w);
         if let Some(z) = op.get::<llvm::ZExtOp>() {
-            return self.range(z.arg, b, depth).unwrap_or(full);
+            return self.range(ctx, z.arg, b, depth).unwrap_or(full);
         }
         if let Some(a) = op.get::<llvm::AddOp>() {
-            let (Some(x), Some(y)) = (self.range(a.lhs, b, depth), self.range(a.rhs, b, depth)) else { return full };
+            let (Some(x), Some(y)) = (self.range(ctx, a.lhs, b, depth), self.range(ctx, a.rhs, b, depth)) else { return full };
             // 加负常量 = 减
             for (x, y) in [(x, y), (y, x)] {
                 if y.lo == y.hi && y.lo > max >> 1 {
@@ -380,59 +381,59 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             };
         }
         if let Some(s) = op.get::<llvm::SubOp>() {
-            let (Some(x), Some(y)) = (self.range(s.lhs, b, depth), self.range(s.rhs, b, depth)) else { return full };
+            let (Some(x), Some(y)) = (self.range(ctx, s.lhs, b, depth), self.range(ctx, s.rhs, b, depth)) else { return full };
             return if x.lo >= y.hi { Range { lo: x.lo - y.hi, hi: x.hi - y.lo } } else { full };
         }
         if let Some(a) = op.get::<llvm::AndOp>() {
             let m = [a.lhs, a.rhs].iter().filter_map(|&x| ssa.const_u64(x)).min();
-            let x = self.range(a.lhs, b, depth).unwrap_or(full);
-            let y = self.range(a.rhs, b, depth).unwrap_or(full);
+            let x = self.range(ctx, a.lhs, b, depth).unwrap_or(full);
+            let y = self.range(ctx, a.rhs, b, depth).unwrap_or(full);
             let hi = x.hi.min(y.hi).min(m.unwrap_or(max));
             return Range { lo: 0, hi };
         }
         if let Some(u) = op.get::<llvm::URemOp>() {
             let Some(k) = ssa.const_u64(u.rhs).filter(|&k| k != 0) else { return full };
-            let x = self.range(u.lhs, b, depth).unwrap_or(full);
+            let x = self.range(ctx, u.lhs, b, depth).unwrap_or(full);
             return if x.hi < k { x } else { Range { lo: 0, hi: k - 1 } };
         }
         if let Some(u) = op.get::<llvm::UDivOp>() {
             let Some(k) = ssa.const_u64(u.rhs).filter(|&k| k != 0) else { return full };
-            let x = self.range(u.lhs, b, depth).unwrap_or(full);
+            let x = self.range(ctx, u.lhs, b, depth).unwrap_or(full);
             return Range { lo: x.lo / k, hi: x.hi / k };
         }
         if let Some(u) = op.get::<llvm::LShrOp>() {
             let Some(k) = ssa.const_u64(u.rhs).filter(|&k| k < u64::from(w)) else { return full };
-            let x = self.range(u.lhs, b, depth).unwrap_or(full);
+            let x = self.range(ctx, u.lhs, b, depth).unwrap_or(full);
             return Range { lo: x.lo >> k, hi: x.hi >> k };
         }
         if let Some(s) = op.get::<llvm::SelectOp>() {
-            let (Some(x), Some(y)) = (self.range(s.true_value, b, depth), self.range(s.false_value, b, depth)) else { return full };
+            let (Some(x), Some(y)) = (self.range(ctx, s.true_value, b, depth), self.range(ctx, s.false_value, b, depth)) else { return full };
             return x.join(y);
         }
         full
     }
 
     /// 循环头的块参数 `v` 是归纳变量时的范围
-    fn induction(&mut self, v: ValueId, w: u32) -> Option<Range> {
+    fn induction(&mut self, ctx: &Context, v: ValueId, w: u32) -> Option<Range> {
         if let Some(r) = self.ivs.get(&v) {
             return *r;
         }
         if !self.busy.insert(v) {
             return None;
         }
-        let r = self.induction_uncached(v, w);
+        let r = self.induction_uncached(ctx, v, w);
         self.busy.remove(&v);
         self.ivs.insert(v, r);
         r
     }
 
-    fn induction_uncached(&mut self, v: ValueId, w: u32) -> Option<Range> {
+    fn induction_uncached(&mut self, ctx: &Context, v: ValueId, w: u32) -> Option<Range> {
         let ssa = self.ssa;
         let Def::Arg(hb, j) = ssa.value(v).def() else { return None };
         let (e, latches) = self.headers.get(&hb)?.clone();
         let j = j as usize;
         let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], hb)?.2.get(j).copied()?;
-        let init_r = self.range(init, e, DEPTH - 1)?;
+        let init_r = self.range(ctx, init, e, DEPTH - 1)?;
         let mut r = init_r;
         let max = ApInt::low_bits(u64::MAX, w);
         let mut up: Option<bool> = None;
@@ -446,7 +447,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             let c = ssa.value(next).defining::<llvm::AddOp>().and_then(|a| if a.lhs == v { ssa.const_u64(a.rhs) } else if a.rhs == v { ssa.const_u64(a.lhs) } else { None });
             let Some(c) = c else {
                 // 累加器：回边上的值比 v 最多大多少
-                let g = self.growth(next, v, hb, GROWTH_DEPTH)?;
+                let g = self.growth(ctx, next, v, hb, GROWTH_DEPTH)?;
                 if up == Some(false) {
                     return None;
                 }
@@ -461,12 +462,12 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
             }
             up = Some(inc);
             // 算 iv + C 的地方 iv 的范围：只看支配条件
-            let at = self.facts(v, ab, Range::full(w), w, DEPTH - 1)?;
+            let at = self.facts(ctx, v, ab, Range::full(w), w, DEPTH - 1)?;
             if inc {
                 step = step.min(c);
                 acc_step = acc_step.map(|a| a.max(c));
                 let by_facts = at.hi.checked_add(c).filter(|&h| h <= max);
-                let by_edge = self.latch_bound(l, hb, v, next, c, init_r, w);
+                let by_edge = self.latch_bound(ctx, l, hb, v, next, c, init_r, w);
                 let hi = match (by_facts, by_edge) {
                     (Some(a), Some(b)) => a.min(b),
                     (Some(a), None) => a,
@@ -491,7 +492,7 @@ impl<'s, 'a> InductionRanges<'s, 'a> {
         if let Some(m) = acc_step {
             // 循环头最多执行 T 次：最多经过 T - 1 次回边
             // 每一圈里的中间值都不超过 v + m，最后一圈也不回绕才保证一路单调
-            let t = self.trip_bound(hb, v)?;
+            let t = self.trip_bound(ctx, hb, v)?;
             init_r.hi.checked_add(t.checked_mul(m)?).filter(|&h| h <= max)?;
             let hi = init_r.hi + (t - 1) * m;
             return Some(Range { lo: init_r.lo, hi: hi.max(r.hi) });

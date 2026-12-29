@@ -3,8 +3,8 @@
 //! 外层 `xor` 的规则（优先级高于公共的整数二元运算）连同链上的 `and`、内层 `xor` 一起选；那两个先不转换
 //! （[`RuleTable::defer`]），由这条规则删掉。
 
-use mlircontext::{OpId, ValueId};
-use StaticSingleAssignment;
+use mlircontext::{OpId, ValueId, Context};
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::ISel as _;
@@ -43,6 +43,7 @@ fn masked_merge(ssa: &StaticSingleAssignment<'_>, outer: OpId) -> Option<(OpId, 
 
 /// `op`（`and` 或内层 `xor`）是某个掩码合并链的一环、整条链由外层 `xor` 一起展开：先不转换它
 fn in_masked_merge(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
+    let ctx = ssa.ctx();
     let up = |o: OpId| -> Option<OpId> {
         let r = *ssa.op(o).results().first()?;
         match ssa.value(r).uses() {
@@ -54,17 +55,17 @@ fn in_masked_merge(ssa: &StaticSingleAssignment<'_>, op: OpId) -> bool {
     let outer = if ssa.op(op).is::<llvm::AndOp>() { up(op) } else { up(op).and_then(up) };
     // 与外层展开同样的宽度条件，否则外层不展开、这里又跳过，链上的 op 没人转换
     // 使用者可能是没有结果的 op（store 等）：先认外层是 `xor`，再取结果
-    let fits = |x: OpId| ssa.op(x).is::<llvm::XOrOp>() && ssa.op(x).results().first().is_some_and(|&r| Class::of(ssa.value(r).ty()).and_then(Class::width).is_some_and(|w| w > 1 && w <= 64));
+    let fits = |x: OpId| ssa.op(x).is::<llvm::XOrOp>() && ssa.op(x).results().first().is_some_and(|&r| Class::of(ctx, ssa.value(r).ty()).and_then(Class::width).is_some_and(|w| w > 1 && w <= 64));
     outer.filter(|&x| fits(x)).and_then(|x| masked_merge(ssa, x)).is_some_and(|(a, b, ..)| a == op || b == op)
 }
 
 /// 掩码合并展开成 `(x & m) | (y & ~m)`（同 LLVM DAGCombiner::unfoldMaskedMerge：目标有与非时，`and` 与 `bic` 并行、再 `orr`，
 /// 掩码 m 上比 `eor; and; eor` 少一级依赖）。sha1 前 20 轮的 Ch = (b & c) | (~b & d) 被中端规范成 `((c ^ d) & b) ^ d`，b 是
 /// 上一轮刚算出的值、在关键路径上（A510 顺序核每轮多一拍）
-fn unfold(e: &mut Emit<'_, '_, '_>, op: OpId) -> Option<bool> {
+fn unfold(ctx: &Context, e: &mut Emit<'_, '_, '_>, op: OpId) -> Option<bool> {
     let (and_op, xor_op, x, y, m) = masked_merge(e.ir(), op)?;
-    let r = e.ir().op(op).result(0);
-    if !Class::of(e.ir().value(r).ty()).and_then(Class::width).is_some_and(|w| w > 1 && w <= 64) {
+    let r = e.ir().op(op).results()[0];
+    if !Class::of(ctx, e.ir().value(r).ty()).and_then(Class::width).is_some_and(|w| w > 1 && w <= 64) {
         return None;
     }
     let (Some(xr), Some(yr), Some(mr)) = (e.get(x), e.get(y), e.get(m)) else { return Some(false) };
@@ -86,8 +87,9 @@ impl<'a> Rule<'a> for MaskedMerge {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, _: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut e = Emit::new(rw, op);
-        unfold(&mut e, op) == Some(true)
+        unfold(ctx, &mut e, op) == Some(true)
     }
 }
 

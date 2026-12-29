@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use mlircontext::{Op, OpId, ValueId};
-use mlirformat::Shaped;
+use mlirformat::{Shaped, Printer};
 use mlirformat::dialects::{amdgpu, memref, nvgpu};
 
 use super::alias::{AliasOf, Folded};
@@ -56,8 +56,9 @@ impl<'a> IndexedCopy<'a> for amdgpu::GatherToLDSOp {
     }
     /// 源在 fat_raw_buffer 地址空间时下标可能越界（越界读返回 0）
     fn inbounds(&self, rw: &Rewriter<'_, '_>) -> [bool; 2] {
+        let ctx = rw.ctx();
         let t = rw.ssa().value(self.src).ty();
-        let fat = Shaped::memref(t).ok().and_then(|m| m.memory_space().map(|a| alloc::format!("{a}"))).is_some_and(|s| s.contains("fat_raw_buffer"));
+        let fat = Shaped::memref(t, ctx).and_then(|m| m.memory_space(ctx).map(|a| alloc::format!("{a}", a = Printer::attr_text(ctx, a)))).is_some_and(|s| s.contains("fat_raw_buffer"));
         [!fat, true]
     }
     fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
@@ -96,8 +97,9 @@ impl<'a> IndexedCopy<'a> for amdgpu::MakeGatherDmaBaseOp {
 }
 
 fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
+    let ctx = rw.ctx();
     let t = rw.ssa().value(v).ty();
-    Some(Shaped::memref(t).ok()?.shape()?.len())
+    Some(Shaped::memref(t, ctx)?.shape?.len())
 }
 
 /// `memref.dma_start` 的操作数是一整组：

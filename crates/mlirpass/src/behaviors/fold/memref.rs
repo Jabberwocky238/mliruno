@@ -7,47 +7,49 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, Dim, OpId, Ty, TypeData, ValueId, AttrTrait, Context};
 use mlirformat::{ApInt, Const, Shaped};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::memref;
 
 use super::arith::konst;
 use super::{Fold,  Folded};
 
-fn index_attr(n: i64) -> Folded {
-    Folded::Attr(Const::int(ApInt::new(64, i128::from(n)), Ty::INDEX).into())
+fn index_attr(ctx: &Context, n: i64) -> Folded {
+    Folded::Attr(Const::int(ApInt::new(64, i128::from(n)), Ty::INDEX).into_attr(ctx))
 }
 
 /// 有秩 memref 类型
-fn ranked(ty: Ty) -> bool {
-    Shaped::memref(ty).is_ok_and(|m| m.has_rank())
+fn ranked(ctx: &Context, ty: Ty) -> bool {
+    Shaped::memref(ty, ctx).is_some_and(|m| m.rank().is_some())
 }
 
 /// MLIR `foldMemRefCast`：`v` 由 `memref.cast` 得来、且 cast 的源不是无秩 memref 时，cast 的源
 pub(super) fn cast_source(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ValueId> {
+    let ctx = ssa.ctx();
     let c = ssa.op(ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
-    ranked(ssa.value(c.source).ty()).then_some(c.source)
+    ranked(ctx, ssa.value(c.source).ty()).then_some(c.source)
 }
 
 /// MLIR `getStridesAndOffset`（见 `MemRefType::strides_and_offset`）
-pub(crate) fn strides_and_offset(ty: Ty) -> Option<(Vec<i64>, i64)> {
-    Shaped::memref(ty).ok()?.strides_and_offset()
+pub(crate) fn strides_and_offset(ctx: &Context, ty: Ty) -> Option<(Vec<i64>, i64)> {
+    Shaped::memref(ty, ctx)?.strides_and_offset(ctx)
 }
 
 /// MLIR `CastOp::canFoldIntoConsumerOp`：有秩之间、元素与秩相同、都是 strided 形式，且 cast 不让大小 / 偏移 / 步长更静态
 pub(crate) fn cast_foldable_into_consumer(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<ValueId> {
+    let ctx = ssa.ctx();
     let c = ssa.op(ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
     let (src, dst) = (ssa.value(c.source).ty(), ssa.value(v).ty());
-    if !ranked(src) || !ranked(dst) || src.element_type() != dst.element_type() {
+    if !ranked(ctx, src) || !ranked(ctx, dst) || ctx.elem(src) != ctx.elem(dst) {
         return None;
     }
-    let (ss, ds) = (src.dims()?, dst.dims()?);
+    let (ss, ds) = (Shaped::dims_of(src, ctx)?, Shaped::dims_of(dst, ctx)?);
     if ss.len() != ds.len() {
         return None;
     }
-    let ((s_strides, s_off), (d_strides, d_off)) = (strides_and_offset(src)?, strides_and_offset(dst)?);
-    let more_static = |s: i64, d: i64| s != d && s == Dim::DYNAMIC && d != Dim::DYNAMIC;
+    let ((s_strides, s_off), (d_strides, d_off)) = (strides_and_offset(ctx, src)?, strides_and_offset(ctx, dst)?);
+    let more_static = |s: i64, d: i64| s != d && s == Shaped::DYNAMIC && d != Shaped::DYNAMIC;
     if ss.iter().zip(&ds).any(|(&s, &d)| more_static(s, d)) || more_static(s_off, d_off) || s_strides.iter().zip(&d_strides).any(|(&s, &d)| more_static(s, d)) {
         return None;
     }
@@ -56,14 +58,15 @@ pub(crate) fn cast_foldable_into_consumer(ssa: &StaticSingleAssignment<'_>, v: V
 
 /// 上游 `memref::foldMemRefCast`：操作数是源不为无秩的 `memref.cast` 时换成源
 pub(crate) struct MemRefCastFold<'r, 'a> {
-    pub(crate) ssa: &'r StaticSingleAssignment<'_>,
+    pub(crate) ssa: &'r StaticSingleAssignment<'a>,
 }
 
 impl MemRefCastFold<'_, '_> {
     /// `v` 是可并的 `memref.cast` 时它的源
     pub(crate) fn source(&self, v: ValueId) -> Option<ValueId> {
+        let ctx = self.ssa.ctx();
         let c = self.ssa.op(self.ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
-        Shaped::memref(self.ssa.value(c.source).ty()).is_ok_and(|m| m.has_rank()).then_some(c.source)
+        Shaped::memref(self.ssa.value(c.source).ty(), ctx).is_some_and(|m| m.rank().is_some()).then_some(c.source)
     }
 }
 
@@ -84,7 +87,7 @@ impl<'a> Fold<'a> for memref::CastOp {
     /// `cast(cast(x))` → `cast(x)`（内层的源不是无秩时）
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let source = cast_source(ssa, self.source)?;
-        Some(Self { source, dest: ssa.value(ssa.op(op).result(0)).ty(), ..self.clone() })
+        Some(Self { source, dest: ssa.value(ssa.op(op).results()[0]).ty(), ..self.clone() })
     }
 }
 
@@ -117,12 +120,13 @@ impl<'a> Fold<'a> for memref::DeallocOp {
 impl<'a> Fold<'a> for memref::DimOp {
     /// 下标为常量时：静态维 → 常量；动态维取 `alloc` / `alloca` / `view` / `subview` 给的动态大小
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let index = konst(c, 1).and_then(|x| x.scalar_i64())?;
+        let ctx = ssa.ctx();
+        let index = konst(ctx, c, 1).and_then(|x| x.scalar_i64())?;
         let ty = ssa.value(self.source).ty();
-        if !ranked(ty) {
+        if !ranked(ctx, ty) {
             return None;
         }
-        let shape = ty.shape()?;
+        let shape = Shaped::of(ty, ctx).and_then(|s| s.shape)?;
         let i = usize::try_from(index).ok().filter(|&i| i < shape.len())?;
         if let Dim::Static(n) = shape[i] {
             return Some(alloc::vec![index_attr(n)]);
@@ -137,7 +141,7 @@ impl<'a> Fold<'a> for memref::DimOp {
             *v.sizes.get(k)?
         } else if let Some(s) = ssa.op(def).get::<memref::SubViewOp>() {
             // 动态的源大小依次对应结果的动态维（丢掉的维大小都是静态 1）
-            let n = s.static_sizes.ints()?.iter().filter(|&&x| x == Dim::DYNAMIC).count();
+            let n = Const::ints_of(ctx, s.static_sizes)?.iter().filter(|&&x| x == Shaped::DYNAMIC).count();
             if k >= n {
                 return None;
             }
@@ -150,8 +154,9 @@ impl<'a> Fold<'a> for memref::DimOp {
 
     /// `dim(cast(x))` → `dim(x)`：同 MLIR，只在下标为常量、源有秩时
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, c: &[Option<Attr>]) -> Option<Self> {
-        let index = konst(c, 1).and_then(|x| x.scalar_i64())?;
-        let rank = ssa.value(self.source).ty().shape().filter(|_| ranked(ssa.value(self.source).ty()))?.len();
+        let ctx = ssa.ctx();
+        let index = konst(ctx, c, 1).and_then(|x| x.scalar_i64())?;
+        let rank = Shaped::of(ssa.value(self.source).ty(), ctx).and_then(|s| s.shape).filter(|_| ranked(ctx, ssa.value(self.source).ty()))?.len();
         usize::try_from(index).ok().filter(|&i| i < rank)?;
         let source = cast_source(ssa, self.source)?;
         Some(Self { source, result: mlircontext::Ty::INDEX, ..self.clone() })
@@ -166,24 +171,25 @@ impl<'a> Fold<'a> for memref::ExtractStridedMetadataOp {
     /// `extract_strided_metadata(cast(x))` → `extract_strided_metadata(x)`（`x` 有秩时）。上游同一个 fold 里先把
     /// 源类型里静态的偏移 / 大小 / 步长结果换成常量（这里由规范化规则做）：还有这样的用处时先不吞 cast，免得丢了静态信息
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
+        let ctx = ssa.ctx();
         let c = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::CastOp>()?;
         let ty = ssa.value(self.source).ty();
         let rank = self.sizes.len();
-        let shape: Vec<i64> = ty.shape()?.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect();
-        let (strides, offset) = strides_and_offset(ty)?;
+        let shape: Vec<i64> = Shaped::of(ty, ctx).and_then(|s| s.shape)?.iter().map(|d| if let Dim::Static(n) = d { n } else { &Shaped::DYNAMIC }).collect();
+        let (strides, offset) = strides_and_offset(ctx, ty)?;
         let statics: Vec<i64> = core::iter::once(offset).chain(shape).chain(strides).collect();
         let results = ssa.op(op).results();
-        if results[1..].iter().zip(&statics).take(1 + 2 * rank).any(|(&v, &s)| s != Dim::DYNAMIC && ssa.value(v).has_uses()) {
+        if results[1..].iter().zip(&statics).take(1 + 2 * rank).any(|(&v, &s)| s != Shaped::DYNAMIC && ssa.value(v).has_uses()) {
             return None;
         }
-        ranked(ssa.value(c.source).ty()).then(|| Self { source: c.source, ..self.clone() })
+        ranked(ctx, ssa.value(c.source).ty()).then(|| Self { source: c.source, ..self.clone() })
     }
 }
 
 impl<'a> Fold<'a> for memref::ExpandShapeOp {
     /// MLIR `foldReshapeOp`：类型不变 → 源；`expand(collapse(x))` 且结果类型同 `x` → `x`
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let res = ssa.value(ssa.op(op).result(0)).ty();
+        let res = ssa.value(ssa.op(op).results()[0]).ty();
         if ssa.value(self.src).ty() == res {
             return Some(alloc::vec![Folded::Value(self.src)]);
         }
@@ -195,7 +201,7 @@ impl<'a> Fold<'a> for memref::ExpandShapeOp {
 impl<'a> Fold<'a> for memref::CollapseShapeOp {
     /// MLIR `foldReshapeOp`：类型不变 → 源；`collapse(expand(x))` 且结果类型同 `x` → `x`
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let res = ssa.value(ssa.op(op).result(0)).ty();
+        let res = ssa.value(ssa.op(op).results()[0]).ty();
         if ssa.value(self.src).ty() == res {
             return Some(alloc::vec![Folded::Value(self.src)]);
         }
@@ -211,20 +217,21 @@ enum Mixed {
     Static(i64),
     Value(ValueId)}
 
-fn mixed(statics: Attr, dynamic: &[ValueId]) -> Option<Vec<Mixed>> {
+fn mixed(ctx: &Context, statics: Attr, dynamic: &[ValueId]) -> Option<Vec<Mixed>> {
     let mut it = dynamic.iter();
-    statics.ints()?.into_iter().map(|s| if s == Dim::DYNAMIC { it.next().map(|&v| Mixed::Value(v)) } else { Some(Mixed::Static(s)) }).collect()
+    Const::ints_of(ctx, statics)?.into_iter().map(|s| if s == Shaped::DYNAMIC { it.next().map(|&v| Mixed::Value(v)) } else { Some(Mixed::Static(s)) }).collect()
 }
 
 impl<'a> Fold<'a> for memref::SubViewOp {
     /// 类型不变、静态形状、布局不是动态的 strided → 源；`subview(subview(x))` 外层偏移全 0、步长全 1、大小同内层、
     /// 类型不变 → 内层
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let res = ssa.value(ssa.op(op).result(0)).ty();
+        let ctx = ssa.ctx();
+        let res = ssa.value(ssa.op(op).results()[0]).ty();
         let same = ssa.value(self.source).ty() == res;
-        let TypeData::Shaped(s) = res else { return None };
+        let Some(s) = Shaped::of(res, ctx) else { return None };
         let static_shape = s.shape.as_ref()?.iter().all(|d| matches!(d, Dim::Static(_)));
-        let static_layout = s.strided().is_none_or(|l| l.offset != Dim::DYNAMIC && l.strides.iter().all(|&x| x != Dim::DYNAMIC));
+        let static_layout = s.strided(ctx).is_none_or(|l| l.offset != Shaped::DYNAMIC && l.strides.iter().all(|&x| x != Shaped::DYNAMIC));
         if same && static_shape && static_layout {
             return Some(alloc::vec![Folded::Value(self.source)]);
         }
@@ -232,18 +239,18 @@ impl<'a> Fold<'a> for memref::SubViewOp {
         // 动态的偏移 / 步长按常量操作数认（同 MLIR `isZeroInteger` / `isOneInteger`）；操作数次序：源、偏移、大小、步长
         let all = |statics: Attr, first: usize, want: i64| -> Option<bool> {
             let mut k = first;
-            Some(statics.ints()?.into_iter().all(|x| {
-                if x == Dim::DYNAMIC {
+            Some(Const::ints_of(ctx, statics)?.into_iter().all(|x| {
+                if x == Shaped::DYNAMIC {
                     k += 1;
-                    konst(c, k - 1).and_then(|x| x.scalar_i64()) == Some(want)
+                    konst(ctx, c, k - 1).and_then(|x| x.scalar_i64()) == Some(want)
                 } else {
                     x == want
                 }
             }))
         };
-        let zero_offsets = all(&self.static_offsets, 1, 0)?;
-        let unit_strides = all(&self.static_strides, 1 + self.offsets.len() + self.sizes.len(), 1)?;
-        let same_sizes = mixed(&self.static_sizes, &self.sizes)? == mixed(&inner.static_sizes, &inner.sizes)?;
+        let zero_offsets = all(self.static_offsets, 1, 0)?;
+        let unit_strides = all(self.static_strides, 1 + self.offsets.len() + self.sizes.len(), 1)?;
+        let same_sizes = mixed(ctx, self.static_sizes, &self.sizes)? == mixed(ctx, inner.static_sizes, &inner.sizes)?;
         (zero_offsets && unit_strides && same_sizes && same).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
@@ -252,24 +259,25 @@ impl<'a> Fold<'a> for memref::LoadOp {
     /// 读常量全局（`memref.get_global` 取的、初值是 splat 的 `constant` 全局）→ splat 的元素值；全局按名字在外层 op 里找
     /// （上游 `SymbolTable::lookupNearestSymbolFrom`）
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         let gg = ssa.value(self.memref).defining::<memref::GetGlobalOp>()?;
-        let AttrData::SymbolRef(path) = &gg.name else { return None };
+        let AttrData::SymbolRef(path) = ctx.attr_data(gg.name) else { return None };
         let name = path.last()?;
         let global = ssa.op(op).ancestors().find_map(|p| {
-            ssa.op(p).regions().iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).find_map(|o| ssa.op(o).get::<memref::GlobalOp>().filter(|g| &*g.sym_name == &**name))
+            ssa.op(p).regions().iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).find_map(|o| ssa.op(o).get::<memref::GlobalOp>().filter(|g| &*g.sym_name == &*name))
         })?;
         if !global.constant {
             return None;
         }
-        let c = mlirformat::Const::try_from(global.initial_value.as_ref()?).ok()?;
+        let c = mlirformat::Const::of(ctx, *(global.initial_value.as_ref()?))?;
         let v = c.splat_value()?;
-        Some(alloc::vec![Folded::Attr(mlirformat::Const::scalar(v, ssa.cfg().interners().legacy_type(self.result).clone()).into())])
+        Some(alloc::vec![Folded::Attr(mlirformat::Const::scalar(v, self.result.clone()).into_attr(ctx))])
     }
 
     /// `load(cast(x))` → `load(x)`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let memref = cast_source(ssa, self.memref)?;
-        Some(Self { memref, result: ssa.value(ssa.op(op).result(0)).ty(), ..self.clone() })
+        Some(Self { memref, result: ssa.value(ssa.op(op).results()[0]).ty(), ..self.clone() })
     }
 }
 
@@ -282,7 +290,7 @@ impl<'a> Fold<'a> for memref::MemorySpaceCastOp {
     /// `memory_space_cast(memory_space_cast(v))` → `memory_space_cast(v)`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let parent = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::MemorySpaceCastOp>()?;
-        Some(Self { source: parent.source, dest: ssa.value(ssa.op(op).result(0)).ty(), ..self.clone() })
+        Some(Self { source: parent.source, dest: ssa.value(ssa.op(op).results()[0]).ty(), ..self.clone() })
     }
 }
 
@@ -301,7 +309,8 @@ impl<'a> Fold<'a> for memref::PrefetchOp {
 impl<'a> Fold<'a> for memref::RankOp {
     /// 有秩 → 秩的常量
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let n = ssa.value(self.memref).ty().shape()?.len();
+        let ctx = ssa.ctx();
+        let n = Shaped::of(ssa.value(self.memref).ty(), ctx).and_then(|s| s.shape)?.len();
         Some(alloc::vec![index_attr(n as i64)])
     }
 }
@@ -309,12 +318,13 @@ impl<'a> Fold<'a> for memref::RankOp {
 impl<'a> Fold<'a> for memref::ReinterpretCastOp {
     /// 偏移为 0、静态形状、类型不变 → 源
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
+        let ctx = ssa.ctx();
         if self.prev_source(ssa).is_some() {
             return None;
         }
-        let res = ssa.value(ssa.op(op).result(0)).ty();
-        let static_shape = res.shape()?.iter().all(|d| matches!(d, Dim::Static(_)));
-        let zero_offset = self.static_offsets.ints()?.first() == Some(&0);
+        let res = ssa.value(ssa.op(op).results()[0]).ty();
+        let static_shape = Shaped::of(res, ctx).and_then(|s| s.shape)?.iter().all(|d| matches!(d, Dim::Static(_)));
+        let zero_offset = Const::ints_of(ctx, self.static_offsets)?.first() == Some(&0);
         (static_shape && ssa.value(self.source).ty() == res && zero_offset).then(|| alloc::vec![Folded::Value(self.source)])
     }
 
@@ -322,7 +332,7 @@ impl<'a> Fold<'a> for memref::ReinterpretCastOp {
     /// → `reinterpret_cast(x)`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let source = self.prev_source(ssa)?;
-        Some(Self { source, result: ssa.value(ssa.op(op).result(0)).ty(), ..self.clone() })
+        Some(Self { source, result: ssa.value(ssa.op(op).results()[0]).ty(), ..self.clone() })
     }
 }
 
@@ -332,6 +342,7 @@ trait PrevSource {
 
 impl PrevSource for memref::ReinterpretCastOp {
     fn prev_source(&self, ssa: &StaticSingleAssignment<'_>) -> Option<ValueId> {
+        let ctx = ssa.ctx();
         let def = ssa.value(self.source).defining_op()?;
         if let Some(p) = ssa.op(def).get::<memref::ReinterpretCastOp>() {
             return Some(p.source);
@@ -340,7 +351,7 @@ impl PrevSource for memref::ReinterpretCastOp {
             return Some(p.source);
         }
         let s = ssa.op(def).get::<memref::SubViewOp>()?;
-        let zero_static = s.static_offsets.ints()?.iter().all(|&o| o == 0);
+        let zero_static = Const::ints_of(ctx, s.static_offsets)?.iter().all(|&o| o == 0);
         (zero_static && s.offsets.is_empty()).then_some(s.source)
     }
 }
@@ -361,23 +372,25 @@ impl<'a> Fold<'a> for memref::TransposeOp {
     /// 恒等置换且类型不变 → 输入
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Vec<Folded>> {
         let map = mlirformat::AffineMap::try_from(&self.permutation).ok()?;
-        (map.is_identity() && ssa.value(self.in_).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| alloc::vec![Folded::Value(self.in_)])
+        (map.is_identity() && ssa.value(self.in_).ty() == ssa.value(ssa.op(op).results()[0]).ty()).then(|| alloc::vec![Folded::Value(self.in_)])
     }
 
     /// `transpose(transpose(x))` → 合成置换后的一个 `transpose`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, _: OpId, _: &[Option<Attr>]) -> Option<Self> {
+        let ctx = ssa.ctx();
         let inner = ssa.value(self.in_).defining::<memref::TransposeOp>()?;
         let (outer_map, inner_map) = (mlirformat::AffineMap::try_from(&self.permutation).ok()?, mlirformat::AffineMap::try_from(&inner.permutation).ok()?);
-        Some(Self { in_: inner.in_, permutation: Attribute::from(&outer_map.compose(&inner_map)), ..self.clone() })
+        Some(Self { in_: inner.in_, permutation: outer_map.compose(&inner_map).attr(ctx), ..self.clone() })
     }
 }
 
 impl<'a> Fold<'a> for memref::ViewOp {
     /// 类型不变、静态形状、字节偏移为常量 0 → 源
     fn fold(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, c: &[Option<Attr>]) -> Option<Vec<Folded>> {
-        let res = ssa.value(ssa.op(op).result(0)).ty();
-        let static_shape = res.shape()?.iter().all(|d| matches!(d, Dim::Static(_)));
-        (static_shape && ssa.value(self.source).ty() == res && konst(c, 1).and_then(|x| x.scalar_i64()) == Some(0)).then(|| alloc::vec![Folded::Value(self.source)])
+        let ctx = ssa.ctx();
+        let res = ssa.value(ssa.op(op).results()[0]).ty();
+        let static_shape = Shaped::of(res, ctx).and_then(|s| s.shape)?.iter().all(|d| matches!(d, Dim::Static(_)));
+        (static_shape && ssa.value(self.source).ty() == res && konst(ctx, c, 1).and_then(|x| x.scalar_i64()) == Some(0)).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 
@@ -389,6 +402,6 @@ impl<'a> Fold<'a> for memref::AtomicRMWOp {
     /// `atomic_rmw(v, cast(x))` → `atomic_rmw(v, x)`
     fn fold_in_place(&self, ssa: &StaticSingleAssignment<'_>, op: OpId, _: &[Option<Attr>]) -> Option<Self> {
         let memref = cast_source(ssa, self.memref)?;
-        Some(Self { memref, result: ssa.value(ssa.op(op).result(0)).ty(), ..self.clone() })
+        Some(Self { memref, result: ssa.value(ssa.op(op).results()[0]).ty(), ..self.clone() })
     }
 }

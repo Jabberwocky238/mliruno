@@ -10,8 +10,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::ConstQuery;
-use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
+use mlirformat::{ConstQuery, Shaped};
+use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::Const;
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::dialects::{arith, tensor};
@@ -26,8 +26,8 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(UnPackCanonicalize).add(FoldTensorCastUnPack).add(UnPackSplat);
 }
 
-fn dense(a: Option<Attr>) -> Vec<i64> {
-    a.and_then(Attribute::ints).unwrap_or_default()
+fn dense(ctx: &Context, a: Option<Attr>) -> Vec<i64> {
+    a.and_then(|a| Const::ints_of(ctx, a)).unwrap_or_default()
 }
 
 fn is_identity(p: &[i64]) -> bool {
@@ -46,11 +46,11 @@ fn invert(p: &[i64]) -> Vec<i64> {
 }
 
 fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Ty {
-    rw.ssa().value(v).ty().clone().into_static()
+    rw.ssa().value(v).ty().clone()
 }
 
-fn is_tensor(t: Ty) -> bool {
-    matches!(t, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)
+fn is_tensor(ctx: &Context, t: Ty) -> bool {
+    Shaped::tensor(t, ctx).is_some()
 }
 
 /// 两个分块大小相同（同一个值或同一个常量）
@@ -64,29 +64,31 @@ fn same_tile(rw: &Rewriter<'_, '_>, a: Bound, b: Bound) -> bool {
 /// pack 与 unpack 的分块位置与外层排列相同（上游 `hasSameInnerOuterAttribute`、`haveSameTiles`）
 #[allow(clippy::too_many_arguments)]
 fn same_tiling(rw: &Rewriter<'_, '_>, pos_a: Attr, perm_a: Option<Attr>, tiles_a: Vec<Bound>, pos_b: Attr, perm_b: Option<Attr>, tiles_b: Vec<Bound>) -> bool {
-    if dense(Some(pos_a)) != dense(Some(pos_b)) {
+    let ctx = rw.ctx();
+    if dense(ctx, Some(pos_a)) != dense(ctx, Some(pos_b)) {
         return false;
     }
-    let (pa, pb) = (dense(perm_a), dense(perm_b));
+    let (pa, pb) = (dense(ctx, perm_a), dense(ctx, perm_b));
     if pa != pb && !(is_identity(&pa) && is_identity(&pb)) {
         return false;
     }
     tiles_a.len() == tiles_b.len() && tiles_a.into_iter().zip(tiles_b).all(|(a, b)| same_tile(rw, a, b))
 }
 
-fn is_static(t: Ty) -> bool {
-    tensor_shape(t).is_some_and(|s| s.iter().all(|&d| d != DYNAMIC))
+fn is_static(ctx: &Context, t: Ty) -> bool {
+    tensor_shape(ctx, t).is_some_and(|s| s.iter().all(|&d| d != DYNAMIC))
 }
 
 /// 更静态的 `tensor.cast` 的源（上游 `canFoldIntoConsumerOp`）
 fn cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
+    let ctx = rw.ctx();
     let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(rw.ssa().cfg().interners().legacy_type(c.dest), rw.ssa().value(c.source).ty()).then_some(c.source)
+    preserves_static_information(ctx, c.dest, rw.ssa().value(c.source).ty()).then_some(c.source)
 }
 
 /// 换成新类型后的分块大小：新打包类型尾部静态的维直接用（上游 `getNewMixedTileSizes`）
-fn new_tiles(packed: Ty, tiles: &[Bound]) -> Option<Vec<Bound>> {
-    let shape = tensor_shape(packed)?;
+fn new_tiles(ctx: &Context, packed: Ty, tiles: &[Bound]) -> Option<Vec<Bound>> {
+    let shape = tensor_shape(ctx, packed)?;
     let tail = &shape[shape.len().checked_sub(tiles.len())?..];
     Some(tail.iter().zip(tiles).map(|(&d, &t)| if d == DYNAMIC { t } else { Bound::Index(d) }).collect())
 }
@@ -123,19 +125,21 @@ fn infer_static(src: &[i64], dst: &[i64], rank: usize, inner: &[i64], perm: &[i6
 
 /// `v` 换成形状 `shape` 的类型（不同时加 `tensor.cast`）
 fn cast_to_shape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], before: OpId) -> Option<ValueId> {
+    let ctx = rw.ctx();
     let t = ty(rw, v);
-    if tensor_shape(&t)? == shape {
+    if tensor_shape(ctx, t)? == shape {
         return Some(v);
     }
-    let nt = tensor_like(&t, shape, true)?;
-    Some(rw.create_value(&tensor::CastOp { source: v, dest: rw.ssa().cfg().interners().legacy_ty(&nt), ..Default::default() }, before))
+    let nt = tensor_like(ctx, t, shape, true)?;
+    Some(rw.create_value(&tensor::CastOp { source: v, dest: nt, ..Default::default() }, before))
 }
 
 // ---------------------------------------------------------------- pack
 
 /// pack 不需要填充：分块全静态，动态的源维分块为 1，各静态维整除（上游 `paddingIsNotNeeded`）
 fn padding_not_needed(rw: &Rewriter<'_, '_>, r: &linalg::PackOp) -> bool {
-    let Some(src) = tensor_shape(&ty(rw, r.source)) else { return false };
+    let ctx = rw.ctx();
+    let Some(src) = tensor_shape(ctx, ty(rw, r.source)) else { return false };
     let tiles = dense(Some(&r.static_inner_tiles));
     if tiles.contains(&DYNAMIC) {
         return false;
@@ -160,8 +164,9 @@ impl<'a> Rule<'a> for PackCanonicalize {
     type Root = linalg::PackOp;
 
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let dest_ty = ty(rw, r.dest);
-        if !is_tensor(&dest_ty) {
+        if !is_tensor(ctx, dest_ty) {
             return false;
         }
         if let Some(u) = rw.ssa().value(r.source).defining::<linalg::UnPackOp>() {
@@ -171,10 +176,10 @@ impl<'a> Rule<'a> for PackCanonicalize {
                     rw,
                     &r.inner_dims_pos,
                     r.outer_dims_perm.as_ref(),
-                    mixed(&r.static_inner_tiles, &r.inner_tiles),
+                    mixed(ctx, r.static_inner_tiles, &r.inner_tiles),
                     &u.inner_dims_pos,
                     u.outer_dims_perm.as_ref(),
-                    mixed(&u.static_inner_tiles, &u.inner_tiles),
+                    mixed(ctx, u.static_inner_tiles, &u.inner_tiles),
                 );
             if same {
                 rw.replace(op, &[u.source]);
@@ -185,17 +190,17 @@ impl<'a> Rule<'a> for PackCanonicalize {
             rw.set_operand_group(op, 2, &[]);
             return true;
         }
-        let (Some(src), Some(dst)) = (tensor_shape(&ty(rw, r.source)), tensor_shape(&dest_ty)) else { return false };
+        let (Some(src), Some(dst)) = (tensor_shape(ctx, ty(rw, r.source)), tensor_shape(ctx, dest_ty)) else { return false };
         let inner = dense(Some(&r.inner_dims_pos));
         let perm = dense(r.outer_dims_perm.as_ref());
         let Some((ns, nd)) = infer_static(&src, &dst, src.len(), &inner, &perm, false) else { return false };
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
         let new_ty = ty(rw, dest);
-        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| t).copied().collect();
         let v = rw.create_value(&linalg::PackOp { source, dest, result: result_ty, ..r.clone() }, op);
-        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&dest_ty);
-        let v = if new_ty == *rw.ssa().cfg().interners().legacy_type(dest_ty) { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
+        let dest_ty = dest_ty;
+        let v = if new_ty == dest_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -221,7 +226,7 @@ impl<'a> Rule<'a> for FoldFillWithPack {
             return false;
         }
         let t = ty(rw, r.dest);
-        rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![r.dest], result_tensors: vec![rw.ssa().cfg().interners().legacy_ty(&t)], ..Default::default() })
+        rw.replace_with(op, &linalg::Fill { inputs: vec![value], outputs: vec![r.dest], result_tensors: vec![t], ..Default::default() })
     }
 }
 
@@ -231,8 +236,9 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
     type Root = linalg::PackOp;
 
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let old_ty = ty(rw, r.dest);
-        if !is_tensor(&old_ty) {
+        if !is_tensor(ctx, old_ty) {
             return false;
         }
         let (s, d) = (cast_source(rw, r.source), cast_source(rw, r.dest));
@@ -241,14 +247,14 @@ impl<'a> Rule<'a> for FoldTensorCastPack {
         }
         let (source, dest) = (s.unwrap_or(r.source), d.unwrap_or(r.dest));
         let new_ty = ty(rw, dest);
-        let Some(tiles) = new_tiles(&new_ty, &mixed(&r.static_inner_tiles, &r.inner_tiles)) else { return false };
+        let Some(tiles) = new_tiles(ctx, new_ty, &mixed(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
         if tiles.iter().any(|t| matches!(t, Bound::Index(0))) {
             return false;
         }
-        let (inner_tiles, static_inner_tiles) = split(&tiles);
-        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
+        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| t).copied().collect();
         let v = rw.create_value(&linalg::PackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
-        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&old_ty);
+        let dest_ty = old_ty;
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
@@ -262,8 +268,9 @@ impl<'a> Rule<'a> for PackSplat {
     type Root = linalg::PackOp;
 
     fn rewrite(&self, r: &linalg::PackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let t = ty(rw, r.dest);
-        if !is_tensor(&t) || !is_static(&t) {
+        if !is_tensor(ctx, t) || !is_static(ctx, t) {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };
@@ -273,7 +280,7 @@ impl<'a> Rule<'a> for PackSplat {
                 return false;
             }
         }
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Const::splat(s, t.clone()).into_attr(ctx), result: t, ..Default::default() })
     }
 }
 
@@ -281,14 +288,15 @@ impl<'a> Rule<'a> for PackSplat {
 
 /// unpack 的结果只被零偏移、步长 1、只切掉填充的 `tensor.extract_slice` 用（上游 `canFoldSliceOp`）
 fn can_fold_slice(rw: &Rewriter<'_, '_>, r: &linalg::UnPackOp, s: &tensor::ExtractSliceOp) -> bool {
-    let (Some(after), Some(dest), Some(src)) = (tensor_shape(rw.ssa().cfg().interners().legacy_type(s.result)), tensor_shape(&ty(rw, r.dest)), tensor_shape(&ty(rw, r.source))) else {
+    let ctx = rw.ctx();
+    let (Some(after), Some(dest), Some(src)) = (tensor_shape(ctx, s.result), tensor_shape(ctx, ty(rw, r.dest)), tensor_shape(ctx, ty(rw, r.source))) else {
         return false;
     };
     if after.len() != dest.len() {
         return false;
     }
-    let zero = mixed(&s.static_offsets, &s.offsets).into_iter().all(|b| bound_int(rw, b) == Some(0));
-    let one = mixed(&s.static_strides, &s.strides).into_iter().all(|b| bound_int(rw, b) == Some(1));
+    let zero = mixed(ctx, s.static_offsets, &s.offsets).into_iter().all(|b| bound_int(rw, b) == Some(0));
+    let one = mixed(ctx, s.static_strides, &s.strides).into_iter().all(|b| bound_int(rw, b) == Some(1));
     if !zero || !one {
         return false;
     }
@@ -320,8 +328,9 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
     type Root = linalg::UnPackOp;
 
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let dest_ty = ty(rw, r.dest);
-        if !is_tensor(&dest_ty) {
+        if !is_tensor(ctx, dest_ty) {
             return false;
         }
         if let Some(p) = rw.ssa().value(r.source).defining::<linalg::PackOp>() {
@@ -331,10 +340,10 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
                     rw,
                     &p.inner_dims_pos,
                     p.outer_dims_perm.as_ref(),
-                    mixed(&p.static_inner_tiles, &p.inner_tiles),
+                    mixed(ctx, p.static_inner_tiles, &p.inner_tiles),
                     &r.inner_dims_pos,
                     r.outer_dims_perm.as_ref(),
-                    mixed(&r.static_inner_tiles, &r.inner_tiles),
+                    mixed(ctx, r.static_inner_tiles, &r.inner_tiles),
                 );
             if !same {
                 return false;
@@ -345,30 +354,30 @@ impl<'a> Rule<'a> for UnPackCanonicalize {
         if let Some(init) = dps_init(rw, r.dest) {
             return rw.update(op, &linalg::UnPackOp { dest: init, ..r.clone() });
         }
-        let result = rw.ssa().op(op).result(0);
+        let result = rw.ssa().op(op).results()[0];
         if let [u] = rw.ssa().value(result).uses() {
             let user = u.op;
             if let Some(s) = rw.ssa().op(user).get::<tensor::ExtractSliceOp>()
                 && can_fold_slice(rw, r, &s)
             {
                 let new_dest = rw.create_value(&tensor::ExtractSliceOp { source: r.dest, ..s.clone() }, op);
-                let result_ty: Vec<Ty> = (&vec![rw.ssa().cfg().interners().legacy_type(s.result).clone()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+                let result_ty: Vec<Ty> = (&vec![s.result.clone()]).iter().map(|t| t).copied().collect();
                 let v = rw.create_value(&linalg::UnPackOp { dest: new_dest, result: result_ty, ..r.clone() }, op);
                 rw.replace(user, &[v]);
                 rw.erase(op);
                 return true;
             }
         }
-        let (Some(src), Some(dst)) = (tensor_shape(&ty(rw, r.source)), tensor_shape(&dest_ty)) else { return false };
+        let (Some(src), Some(dst)) = (tensor_shape(ctx, ty(rw, r.source)), tensor_shape(ctx, dest_ty)) else { return false };
         let inner = dense(Some(&r.inner_dims_pos));
         let perm = dense(r.outer_dims_perm.as_ref());
         let Some((ns, nd)) = infer_static(&src, &dst, dst.len(), &inner, &perm, true) else { return false };
         let Some(source) = cast_to_shape(rw, r.source, &ns, op) else { return false };
         let Some(dest) = cast_to_shape(rw, r.dest, &nd, op) else { return false };
         let new_ty = ty(rw, dest);
-        let result_ty: Vec<Ty> = (&vec![new_ty]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let result_ty: Vec<Ty> = (&vec![new_ty]).iter().map(|t| t).copied().collect();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, result: result_ty, ..r.clone() }, op);
-        rw.replace_with(op, &tensor::CastOp { source: v, dest: rw.ssa().cfg().interners().legacy_ty(&dest_ty), ..Default::default() })
+        rw.replace_with(op, &tensor::CastOp { source: v, dest: dest_ty, ..Default::default() })
     }
 }
 
@@ -378,8 +387,9 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
     type Root = linalg::UnPackOp;
 
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let old_ty = ty(rw, r.dest);
-        if !is_tensor(&old_ty) {
+        if !is_tensor(ctx, old_ty) {
             return false;
         }
         let (s, d) = (cast_source(rw, r.source), cast_source(rw, r.dest));
@@ -387,12 +397,12 @@ impl<'a> Rule<'a> for FoldTensorCastUnPack {
             return false;
         }
         let (source, dest) = (s.unwrap_or(r.source), d.unwrap_or(r.dest));
-        let Some(tiles) = new_tiles(&ty(rw, source), &mixed(&r.static_inner_tiles, &r.inner_tiles)) else { return false };
-        let (inner_tiles, static_inner_tiles) = split(&tiles);
+        let Some(tiles) = new_tiles(ctx, ty(rw, source), &mixed(ctx, r.static_inner_tiles, &r.inner_tiles)) else { return false };
+        let (inner_tiles, static_inner_tiles) = split(ctx, &tiles);
         let new_ty = ty(rw, dest);
-        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| rw.ssa().cfg().interners().legacy_ty(t)).collect();
+        let result_ty: Vec<Ty> = (&vec![new_ty.clone()]).iter().map(|t| t).copied().collect();
         let v = rw.create_value(&linalg::UnPackOp { source, dest, inner_tiles, static_inner_tiles, result: result_ty, ..r.clone() }, op);
-        let dest_ty = rw.ssa().cfg().interners().legacy_ty(&old_ty);
+        let dest_ty = old_ty;
         let v = if new_ty == old_ty { v } else { rw.create_value(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
@@ -405,11 +415,12 @@ impl<'a> Rule<'a> for UnPackSplat {
     type Root = linalg::UnPackOp;
 
     fn rewrite(&self, r: &linalg::UnPackOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let t = ty(rw, r.dest);
-        if !is_tensor(&t) || !is_static(&t) {
+        if !is_tensor(ctx, t) || !is_static(ctx, t) {
             return false;
         }
         let Some(s) = rw.ssa().const_splat(r.source) else { return false };
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(Const::splat(s, t.clone())), result: rw.ssa().cfg().interners().legacy_ty(&t), ..Default::default() })
+        rw.replace_with(op, &arith::Constant { value: Const::splat(s, t.clone()).into_attr(ctx), result: t, ..Default::default() })
     }
 }

@@ -17,8 +17,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{CombineTable, Combiner, Entry, Table, Typed};
-use mlircontext::{Attr, AttrData, Dim, Op, OpId, Ty, TypeData, ValueId};
-use mlirformat::AffineMap;
+use mlircontext::{Attr, AttrData, Dim, Op, OpId, Ty, TypeData, ValueId, Context};
+use mlirformat::{AffineMap, Shaped};
 use mlirformat::dialects::{self, shard};
 use mlircontext::BlockId;
 use mlircontext::{At, Mapping, StaticSingleAssignment};
@@ -49,18 +49,19 @@ pub struct Sharding {
 impl Sharding {
     /// 由 `shard.sharding` 的结果 `v` 读出；不是它定义的为 `None`
     pub fn of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<Self> {
+        let ctx = ssa.ctx();
         let s = ssa.value(v).defining::<shard::ShardingOp>()?;
-        let grid = match &s.grid {
-            AttrData::SymbolRef(p) => p.first().map(|n| String::from(&**n)),
+        let grid = match ctx.attr_data(s.grid) {
+            AttrData::SymbolRef(p) => p.first().map(|n| String::from(ctx.sym_str(*n))),
             _ => None,
         };
         Some(Self {
             grid,
             source: Some(v),
-            split_axes: s.axes()?,
-            halo_sizes: s.halo_sizes(),
+            split_axes: s.axes(ctx)?,
+            halo_sizes: s.halo_sizes(ctx),
             dynamic_halo_sizes: s.dynamic_halo_sizes.clone(),
-            sharded_dims_offsets: s.sharded_dims_offsets(),
+            sharded_dims_offsets: s.sharded_dims_offsets(ctx),
             dynamic_sharded_dims_offsets: s.dynamic_sharded_dims_offsets.clone(),
         })
     }
@@ -96,9 +97,9 @@ impl Sharding {
 
     /// 张量类型 `ty` 切到网格 `grid`（各维大小）上之后每个设备上的类型（上游 `shardType` / `shardShapedType`）；
     /// 不是有秩张量、或秩为 0 时不变
-    pub fn shard_type(&self, ty: Ty, grid: &[i64]) -> Ty {
-        let mut t = ty.clone().into_static();
-        let TypeData::Shaped(s) = &mut t else { return t };
+    pub fn shard_type(&self, ctx: &Context, ty: Ty, grid: &[i64]) -> Ty {
+        let mut t = ty.clone();
+        let Some(s) = Shaped::of(mut t, ctx) else { return t };
         if s.kind != mlircontext::ShapedKind::Tensor {
             return t;
         }
@@ -118,20 +119,20 @@ impl Sharding {
             let mut n = 1i64;
             for &a in axes {
                 match usize::try_from(a).ok().and_then(|a| grid.get(a)) {
-                    Some(&g) if g != Dim::DYNAMIC => n = n.saturating_mul(g),
-                    _ => return Dim::DYNAMIC,
+                    Some(&g) if g != Shaped::DYNAMIC => n = n.saturating_mul(g),
+                    _ => return Shaped::DYNAMIC,
                 }
             }
             n
         };
         if !self.sharded_dims_offsets.is_empty() {
-            let dynamic_grid = grid.contains(&Dim::DYNAMIC);
+            let dynamic_grid = grid.contains(&Shaped::DYNAMIC);
             let mut pos = 1usize;
             for (axis, inner) in self.split_axes.iter().enumerate() {
                 if inner.is_empty() || axis >= out.len() {
                     continue;
                 }
-                let at = |i: usize| self.sharded_dims_offsets.get(i).copied().unwrap_or(Dim::DYNAMIC);
+                let at = |i: usize| self.sharded_dims_offsets.get(i).copied().unwrap_or(Shaped::DYNAMIC);
                 let sz = at(pos);
                 let mut same = !dynamic_grid;
                 if same {
@@ -145,20 +146,20 @@ impl Sharding {
                     }
                     pos += shards + 1;
                 }
-                out[axis] = if same { sz } else { Dim::DYNAMIC };
+                out[axis] = if same { sz } else { Shaped::DYNAMIC };
             }
             return out;
         }
         for (axis, inner) in self.split_axes.iter().enumerate() {
             let Some(d) = out.get_mut(axis) else { break };
             let n = size(inner);
-            *d = if *d == Dim::DYNAMIC || n == Dim::DYNAMIC || n == 0 { Dim::DYNAMIC } else { *d / n };
+            *d = if *d == Shaped::DYNAMIC || n == Shaped::DYNAMIC || n == 0 { Shaped::DYNAMIC } else { *d / n };
         }
         if !self.halo_sizes.is_empty() {
             let mut halo = 0usize;
             for (axis, inner) in self.split_axes.iter().enumerate() {
                 let Some(d) = out.get_mut(axis) else { break };
-                if *d == Dim::DYNAMIC || inner.is_empty() {
+                if *d == Shaped::DYNAMIC || inner.is_empty() {
                     continue;
                 }
                 match (self.halo_sizes.get(halo * 2), self.halo_sizes.get(halo * 2 + 1)) {
@@ -166,7 +167,7 @@ impl Sharding {
                         *d += lo + hi;
                         halo += 1;
                     }
-                    _ => *d = Dim::DYNAMIC,
+                    _ => *d = Shaped::DYNAMIC,
                 }
             }
         }
@@ -194,7 +195,7 @@ impl core::fmt::Display for Sharding {
 
 /// [`Partition::partition`] 的写入口：只能建 op、按映射克隆、查网格、重分片
 pub struct Partitioner<'p, 'a> {
-    ssa: &'p mut StaticSingleAssignment<'_>,
+    ssa: &'p mut StaticSingleAssignment<'a>,
     dialects: &'p Dialects,
     /// 认归约的组合运算
     combine: &'p CombineTable,
@@ -207,7 +208,7 @@ pub struct Partitioner<'p, 'a> {
 }
 
 impl<'p, 'a> Partitioner<'p, 'a> {
-    pub(crate) fn new(ssa: &'p mut StaticSingleAssignment<'_>, dialects: &'p Dialects, combine: &'p CombineTable, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
+    pub(crate) fn new(ssa: &'p mut StaticSingleAssignment<'a>, dialects: &'p Dialects, combine: &'p CombineTable, map: &'p mut Mapping, block: BlockId, module: Option<OpId>) -> Self {
         Self { ssa, dialects, combine, map, block, module }
     }
 
@@ -250,10 +251,11 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 模块 `module` 顶层符号名为 `name` 的 `shard.grid` 的各维大小
     pub(crate) fn grid_in(ssa: &StaticSingleAssignment<'_>, module: Option<OpId>, name: &str) -> Option<Vec<i64>> {
+        let ctx = ssa.ctx();
         let m = module?;
         ssa.op(m).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied()).flat_map(|b| ssa.block(b).ops()).find_map(|o| {
             let g = ssa.op(o).get::<shard::GridOp>()?;
-            (g.sym_name == name).then(|| g.dims())
+            (g.sym_name == name).then(|| g.dims(ctx))
         })
     }
 
@@ -263,11 +265,11 @@ impl<'p, 'a> Partitioner<'p, 'a> {
     }
 
     /// 张量类型 `ty` 按 `s` 切后的类型
-    pub fn shard_type(&self, ty: Ty, s: &Sharding) -> Ty {
+    pub fn shard_type(&self, ctx: &Context, ty: Ty, s: &Sharding) -> Ty {
         if s.grid().is_none() {
-            return ty.clone().into_static();
+            return ty.clone();
         }
-        s.shard_type(ty, &self.grid_of(s))
+        s.shard_type(ctx, ty, &self.grid_of(s))
     }
 
     /// 在块 `b` 末尾新建 op `t`（给本模块建 region 里的 op 用）
@@ -282,7 +284,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 把 `op` 的第 `i` 个结果的类型改成 `ty`（只给本模块的通用做法用）
     fn set_result_type(&mut self, op: OpId, i: usize, ty: Ty) {
-        let v = self.ssa.op(op).result(i);
+        let v = self.ssa.op(op).results()[i];
         self.ssa.value_mut(v).set_ty(ty);
     }
 }
@@ -300,13 +302,13 @@ pub trait Partition<'a>: Op {
 }
 
 /// 上游 `partitionTriviallyShardableOperation`：按映射克隆，各结果换成按结果分片切后的类型
-pub fn trivially_shardable(p: &mut Partitioner<'_, '_>, op: OpId, result_shardings: &[Sharding]) -> Vec<ValueId> {
+pub fn trivially_shardable(ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, result_shardings: &[Sharding]) -> Vec<ValueId> {
     let c = p.clone_mapped(op);
     let n = p.ssa().op(c).results().len();
     for (i, s) in result_shardings.iter().enumerate().take(n) {
-        let ty = p.ssa().value(p.ssa().op(op).result(i)).ty();
-        let new = p.shard_type(ty, s);
-        let h_ty = p.ssa().cfg().interners().legacy_ty(&new);
+        let ty = p.ssa().value(p.ssa().op(op).results()[i]).ty();
+        let new = p.shard_type(ctx, ty, s);
+        let h_ty = new;
         p.set_result_type(c, i, h_ty);
     }
     p.ssa().op(c).results().to_vec()
@@ -322,9 +324,9 @@ pub enum Shared {
 }
 
 impl Handler for Shared {
-    fn partition(&self, p: &mut Partitioner<'_, '_>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
+    fn partition(&self, ctx: &Context, p: &mut Partitioner<'_, '_>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
         Some(Ok(match self {
-            Shared::Trivial => trivially_shardable(p, op, result_shardings),
+            Shared::Trivial => trivially_shardable(ctx, p, op, result_shardings),
             Shared::Replicated => {
                 let c = p.clone_mapped(op);
                 p.ssa().op(c).results().to_vec()

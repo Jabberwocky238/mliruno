@@ -7,10 +7,12 @@
 //! - 改法：原入口块当循环头，前面新插一个入口块，把函数参数（和累加的单位元）传给它；各尾调用位置换成跳回循环头。
 //! - 函数里有 `llvm.alloca`（地址可能传给递归调用、每层要各自一份）或是变参函数时不改。
 
+use mlirformat::dialects::llvm::LlvmFunc;
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, OpId, RegionId, Traits, Ty, TypeData, ValueId, Context, TypeTrait};
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
 use mlirformat::{SymbolOp, Table};
@@ -48,7 +50,7 @@ impl Pass for TailCallElim {
         let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return Ok(()) };
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let Some(name) = symbols.symbol_name(ssa.op(op)) else { return Ok(()) };
-        if matches!(&f.function_type, AttrData::Type(t) if llvm::LlvmType::llvm_func_vararg(t) == Some(true)) {
+        if matches!(ctx.attr_data(f.function_type), AttrData::Type(t) if LlvmFunc::of(*t, ctx).map(|f| f.variadic) == Some(true)) {
             return Ok(());
         }
         eliminate(cx, ssa, f.body, &name);
@@ -96,11 +98,11 @@ impl Acc {
     /// 在 `at` 处建 `lhs OP rhs`（不带溢出标志）
     fn build(self, b: &mut Build<'_, '_>, lhs: ValueId, rhs: ValueId, ty: Ty, at: At) -> ValueId {
         match self {
-            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
-            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: b.ssa.cfg().interners().legacy_ty(&ty), ..Default::default() }, at),
+            Self::Add => b.value(&llvm::AddOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Mul => b.value(&llvm::MulOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::And => b.value(&llvm::AndOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Or => b.value(&llvm::OrOp { lhs, rhs, res: ty, ..Default::default() }, at),
+            Self::Xor => b.value(&llvm::XOrOp { lhs, rhs, res: ty, ..Default::default() }, at),
         }
     }
 }
@@ -128,7 +130,8 @@ fn is_return_block(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId) ->
 
 /// 对本函数的直接调用
 fn self_call(ssa: &StaticSingleAssignment<'_>, o: OpId, name: &str) -> bool {
-    ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(&c.callee, Some(AttrData::SymbolRef(p)) if p.len() == 1 && &*p[0] == name) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty())
+    let ctx = ssa.ctx();
+    ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(c.callee.map(|x| ctx.attr_data(x)), Some(AttrData::SymbolRef(p)) if p.len() == 1 && ctx.sym_str(p[0]) == name) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty())
 }
 
 /// 块里终结符前的那个 op
@@ -138,6 +141,7 @@ fn before(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<OpId> {
 
 /// 块 `b` 是不是尾调用位置
 fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -> Option<Site> {
+    let ctx = ssa.ctx();
     let term = ssa.block(b).last_op()?;
     // 返回的值（无返回值时为 None）
     let ret: Option<ValueId> = if let Some(r) = ssa.op(term).get::<llvm::ReturnOp>() {
@@ -171,7 +175,7 @@ fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -
     }
     // 累加：v = OP(call, x)，调用紧挨着 OP
     let (k, lhs, rhs) = Acc::of(ssa, prev)?;
-    ssa.value(v).ty().scalar_int_width()?;
+    ctx.scalar_int_width(ssa.value(v).ty())?;
     let call = before(ssa, prev)?;
     if !self_call(ssa, call, name) {
         return None;
@@ -191,6 +195,7 @@ fn site(ssa: &StaticSingleAssignment<'_>, b: mlircontext::BlockId, name: &str) -
 }
 
 fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionId, name: &str) {
+    let ctx = cx.ctx();
     let blocks = ssa.region(body).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };
     if blocks.iter().any(|&b| ssa.block(b).ops().any(|o| ssa.op(o).preorder().any(|x| ssa.op(x).is::<llvm::AllocaOp>()))) {
@@ -210,20 +215,20 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, body: RegionI
             kind = Some(k);
         }
     }
-    let ret_ty: Option<Ty> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| IntoStatic::into_static(ssa.op(o).results().first().map(|&r| ssa.value(r).ty().clone()).expect("a result"))));
+    let ret_ty: Option<Ty> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| ssa.op(o).results().first().map(|&r| ssa.value(r).ty().clone()).expect("a result")));
     // 新入口：接函数参数，跳到原入口（成了循环头）
     let arg_tys: Vec<mlircontext::Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty()).collect();
     let new_entry = ssa.region_mut(body).insert_block(0);
     let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| ssa.block_mut(new_entry).add_arg(t, None)).collect();
     let acc = match (kind, &ret_ty) {
         (Some(k), Some(ty)) => {
-            let w = ty.scalar_int_width().unwrap_or(64);
+            let w = ctx.scalar_int_width(*ty).unwrap_or(64);
             let id = k.identity(w);
-            let value = if w == 1 { AttrData::Bool(id & 1 == 1) } else { Attribute::of_int(id as i128, ty.clone()) };
-            let h1 = ssa.cfg().interners().legacy_ty(&ty);
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: h1, ..Default::default() }, At::End(new_entry));
+            let value = if w == 1 { AttrData::Bool(id & 1 == 1) } else { ctx.attr(AttrData::int(id as i128, Some(ty.clone()))) };
+            let h1 = ty;
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: *h1, ..Default::default() }, At::End(new_entry));
             init.push(c);
-            Some((k, { let h_ty = ssa.cfg().interners().legacy_ty(&ty); ssa.block_mut(entry).add_arg(h_ty, None) }, ty.clone()))
+            Some((k, { let h_ty = ty; ssa.block_mut(entry).add_arg(*h_ty, None) }, ty.clone()))
         }
         _ => None,
     };
@@ -264,7 +269,7 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));

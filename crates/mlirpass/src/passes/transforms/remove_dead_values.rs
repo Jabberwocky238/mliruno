@@ -20,6 +20,7 @@
 //! 删 op 时还在用的结果先换成 `ub.poison`。选项 `canonicalize`（缺省开）：之后对各 region 分支 op 跑规范化规则（上游
 //! `applyOpPatternsGreedily`，只处理这些 op 与规则新建 / 挪进来的 op）。最后删掉本 pass 建的、没人用的 `ub.poison`。
 
+use crate::consts::Signature;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
@@ -89,7 +90,7 @@ impl Pass for RemoveDeadValues {
         }
         // 没人用的 ub.poison（含规范化之后才没人用的）
         for p in poisons {
-            if ssa.op(p).exists() && !ssa.value(ssa.op(p).result(0)).has_uses() {
+            if ssa.op(p).exists() && !ssa.value(ssa.op(p).results()[0]).has_uses() {
                 ssa.op_mut(p).erase();
             }
         }
@@ -179,6 +180,7 @@ impl Collect<'_, '_, '_> {
 
     /// 上游 `processFuncOp`
     fn func(&mut self, f: OpId) {
+        let ctx = self.l.ctx;
         let (l, ssa) = (self.l, self.l.ssa);
         if !l.reach.known.contains(&f) {
             return;
@@ -195,7 +197,7 @@ impl Collect<'_, '_, '_> {
         for &c in &users {
             self.list.calls.push((c, f));
         }
-        let n = ssa.op(f).get::<func::FuncOp>().and_then(|x| if let TypeData::Function(t) = &x.function_type { Some(t.results.len()) } else { None }).unwrap_or(0);
+        let n = ssa.op(f).get::<func::FuncOp>().and_then(|x| if let Some(t) = Signature::of(ctx, x.function_type) { Some(t.results.len()) } else { None }).unwrap_or(0);
         let mut dead_rets = alloc::vec![true; n];
         for &c in &users {
             for (k, &r) in ssa.op(c).results().iter().enumerate() {
@@ -277,7 +279,7 @@ impl Cleanup {
             let ty = ssa.value(v).ty();
             let mut rw = Rewriter::new(ssa, ctx, dialects, b);
             let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, before);
-            let pv = rw.ssa().op(p).result(0);
+            let pv = rw.ssa().op(p).results()[0];
             rw.replace_all_uses(v, pv);
             poisons.push(p);
         };
@@ -292,7 +294,7 @@ impl Cleanup {
                 let ty = ssa.value(v).ty();
                 let mut rw = Rewriter::new(ssa, ctx, dialects, b);
                 let p = rw.create(&ub::PoisonOp { result: ty, ..Default::default() }, *o);
-                let pv = rw.ssa().op(p).result(0);
+                let pv = rw.ssa().op(p).results()[0];
                 rw.set_operand(*o, i, pv);
                 poisons.push(p);
             }
@@ -331,13 +333,13 @@ impl Cleanup {
                     ssa.block_mut(entry).erase_arg(i);
                 }
             }
-            if let TypeData::Function(t) = &mut fo.function_type {
+            if let Some(t) = Signature::of(ctx, mut fo.function_type) {
                 t.inputs = keep(&t.inputs, dead_args);
                 t.results = keep(&t.results, dead_rets);
             }
             for (attrs, mask) in [(&mut fo.arg_attrs, dead_args), (&mut fo.res_attrs, dead_rets)] {
                 if let Some(AttrData::Array(xs)) = attrs {
-                    *xs = keep(xs, mask);
+                    *xs = keep(xs, mask).into();
                 }
             }
             let _ = ssa.op_mut(*f).update(&fo);

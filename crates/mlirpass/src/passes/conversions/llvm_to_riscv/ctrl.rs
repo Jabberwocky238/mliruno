@@ -14,22 +14,23 @@
 //!   （要拆进一对整数寄存器）不做。
 //! - 与源方言无关的部分（[`cond_branch`]、[`switch`]、[`ret`]、[`call`] …）也给 `arith_to_riscv` 用。
 
+use mlirformat::Reg;
 use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, BlockId, OpId, ValueId};
+use mlircontext::{Attr, AttrData, BlockId, OpId, ValueId, TypeData, Context};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use crate::passes::conversions::{Cast, Split};
-use mlirformat::{ABI, AbiCall, AbiLoc};
+use mlirformat::{ABI, AbiCall, AbiLoc, Const};
 use mlirformat::dialects::riscv::RiscvPsabi;
 
 use super::abi::{self, abi_classes, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
 use crate::passes::conversions::llvm_lower::{NarrowExt, leaf_value, leaves, var_fixed};
-use crate::layout::LlvmTy as Ty;
+use crate::layout::LlvmTy;
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
@@ -37,14 +38,14 @@ use crate::{Rewriter, Rule, RuleTable};
 
 
 /// 半精度的位样式 NaN-boxing 成单精度的（高 16 位置 1），放进浮点寄存器前用
-fn box_half<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
-    let ones = e.li(-0x1_0000);
+fn box_half<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
+    let ones = e.li(ctx, -0x1_0000);
     e.or(x, ones)
 }
 
 /// 把值 `x`（`c` 类）放到 `l`：寄存器里的拷过去（返回拷贝，作调用 / 返回的隐式读）；栈上的存到 `sp` 起的偏移处
 /// （`sp` 为"调用时的 sp"，第一次用时建）
-fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: AbiLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
+fn place<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: AbiLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
     let double = c == Class::F64;
     match l {
         // 浮点按位放进整数寄存器（软浮点约定、变参、浮点寄存器用完）
@@ -52,14 +53,14 @@ fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: AbiLoc
         AbiLoc::Gpr(n) if c == Class::F32 => Some(e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() })),
         AbiLoc::Gpr(n) => Some(e.mv_to(x, Gpr::x(n))),
         AbiLoc::Fpr(n) if c == Class::H => {
-            let boxed = box_half(e, x);
+            let boxed = box_half(ctx, e, x);
             Some(e.v(&riscv::FmvWX { rs1: boxed, rd: Fpr::f(n), ..Default::default() }))
         }
         AbiLoc::Fpr(n) => Some(e.fmv_to(x, Fpr::f(n), double)),
         AbiLoc::Stack(off) => {
             // `addi sp, sp, 0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp
             let s = *sp.get_or_insert_with(|| {
-                let sp_in = e.live_in(Gpr::x(2));
+                let sp_in = e.live_in(ctx, Gpr::x(2));
                 e.v(&riscv::Addi { rs1: sp_in, rd: Gpr::x(2), imm: Lo12::Imm(0), ..Default::default() })
             });
             let offset = Lo12::Imm(off);
@@ -75,12 +76,12 @@ fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: AbiLoc
 
 /// 各值的寄存器里的部分，按调用约定的位置 `locs` 摊开成（值，类，位置）：窄整数按 `ext`（缺的当没有）扩展，RV32 按整数传的
 /// `f64` 先拆成一对
-fn spread<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>], ext: &[NarrowExt]) -> Option<Vec<(ValueId, Class, AbiLoc)>> {
+fn spread<X: RvXlen>(ctx: &Context, e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>], ext: &[NarrowExt]) -> Option<Vec<(ValueId, Class, AbiLoc)>> {
     let mut out = Vec::new();
     for (i, ((&v, cs), ls)) in vals.iter().zip(classes).zip(locs).enumerate() {
-        let xs = e.parts(v)?;
+        let xs = e.parts(ctx, v)?;
         if cs.len() == 1 && ls.len() == 2 {
-            let (lo, hi) = f64_to_pair(e, xs[0]);
+            let (lo, hi) = f64_to_pair(ctx, e, xs[0]);
             out.push((lo, Class::X(32), ls[0]));
             out.push((hi, Class::X(32), ls[1]));
         } else {
@@ -101,9 +102,10 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let ext = NarrowExt::of_return(rw.ssa(), op);
         match r.arg[..] {
-            [v] if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().value(v).ty()) => {
+            [v] if let Some(leaves) = agg::leaves_of::<X>(ctx, rw.ssa().value(v).ty()) => {
                 let Some(xs) = agg::split(rw.ssa(), v, &leaves) else { return false };
                 let Some(classes) = leaves.iter().map(|(_, t, _)| abi::ty_parts::<X>(t)).collect::<Option<Vec<_>>>() else { return false };
                 let Some(locs) = self.cc.rets(&abi_classes(&classes)) else { return false };
@@ -127,9 +129,10 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 /// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`ABI::rets`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
 /// `ret`（`jr ra`，隐式读返回值）；唯一的返回值先按 `ext` 扩展。转换并替换 `op`
 pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, vals: &[ValueId], ext: NarrowExt) -> bool {
+    let ctx = rw.ctx();
     let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
-        let Some(c) = Class::parts::<X>(rw.ssa().value(v).ty()) else { return false };
+        let Some(c) = Class::parts::<X>(ctx, rw.ssa().value(v).ty()) else { return false };
         classes.push(c);
     }
     let Some(locs) = cc.rets(&abi_classes(&classes)) else { return false };
@@ -138,15 +141,16 @@ pub(in crate::passes::conversions) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, 
 
 /// 同 [`ret`]，各返回值的类与位置已定
 fn ret_at<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<AbiLoc>], ext: NarrowExt) -> bool {
+    let ctx = rw.ctx();
     let mut e = Emit::<X>::new(rw, op);
-    let Some(parts) = spread(&mut e, vals, classes, locs, &[ext]) else { return false };
+    let Some(parts) = spread(ctx, &mut e, vals, classes, locs, &[ext]) else { return false };
     let mut sp = None;
     let mut implicit_uses = Vec::with_capacity(parts.len());
     for (x, c, l) in parts {
-        let Some(copy) = place(&mut e, x, c, l, &mut sp) else { return false };
+        let Some(copy) = place(ctx, &mut e, x, c, l, &mut sp) else { return false };
         implicit_uses.push(copy);
     }
-    let ra = e.live_in(Gpr::RA);
+    let ra = e.live_in(ctx, Gpr::RA);
     e.op(&riscv::Jr { rs1: ra, offset: Lo12::Imm(0), implicit_uses, ..Default::default() });
     e.rw.erase(op);
     true
@@ -162,12 +166,13 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         // 保证的尾调用还没做：报错，不退成普通调用
         if r.is_musttail() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().cfg().interners().legacy_type(*t)));
-        let demoted = r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(*t))).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(ctx, *t));
+        let demoted = r.result.first().and_then(|t| LlvmTy::of_xlen::<X::Ptr>(ctx, *t)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
         let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
             (None, _) => Vec::new(),
@@ -176,15 +181,15 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts::<X>(rw.ssa().cfg().interners().legacy_type(*t)) {
+            (Some(t), None) => match Class::parts::<X>(ctx, *t) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().cfg().interners().legacy_type(*t)).is_some());
-        let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(ctx, *t).is_some());
+        let (target, args): (Result<String, ValueId>, &[ValueId]) = match r.callee.map(|x| ctx.attr_data(x)) {
             Some(AttrData::SymbolRef(path)) => match path.last() {
-                Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
+                Some(name) => (Ok(symbol_name(ctx.sym_str(*name))), &r.callee_operands),
                 None => return false,
             },
             Some(_) => return false,
@@ -194,7 +199,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
             },
         };
         // 变参调用：固定参数的个数取自 `var_callee_type`
-        let mut fixed = match &r.var_callee_type {
+        let mut fixed = match r.var_callee_type.map(|x| ctx.attr_data(x)) {
             None => usize::MAX,
             Some(AttrData::Type(TypeData::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
                 Some(n) => n,
@@ -206,7 +211,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         let mut flat = Vec::with_capacity(args.len());
         let mut ext = Vec::with_capacity(args.len());
         for (i, &v) in args.iter().enumerate() {
-            match agg::leaves_of::<X>(rw.ssa().value(v).ty()) {
+            match agg::leaves_of::<X>(ctx, rw.ssa().value(v).ty()) {
                 Some(leaves) => {
                     let Some(xs) = agg::split_filled::<X>(rw, op, v, &leaves) else { return false };
                     if i < fixed {
@@ -216,7 +221,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                     flat.extend(xs);
                 }
                 None => {
-                    ext.push(NarrowExt::of(r.arg_attrs.as_ref(), i));
+                    ext.push(NarrowExt::of(ctx, r.arg_attrs, i));
                     flat.push(v);
                 }
             }
@@ -224,7 +229,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         if let Some(ty) = demoted {
             return demoted_call(rw, op, self.cc, &ty, target, &flat, &ext, fixed);
         }
-        let narrow = Narrow { args: &ext, ret: NarrowExt::of(r.res_attrs.as_ref(), 0) };
+        let narrow = Narrow { args: &ext, ret: NarrowExt::of(ctx, r.res_attrs, 0) };
         let Some((vals, _)) = call_op(rw, op, self.cc, target, &flat, fixed, &rets, Some(narrow), None) else { return false };
         if rets.is_empty() {
             rw.erase(op);
@@ -236,7 +241,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                 parts.push(vals[at..at + cs.len()].to_vec());
                 at += cs.len();
             }
-            let ty = rw.ty_of(rw.ssa().op(op).result(0));
+            let ty = rw.ty_of(rw.ssa().op(op).results()[0]);
             let Some(v) = agg::assemble(rw, op, ty, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
         } else if is_wide {
@@ -250,11 +255,12 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
 
 /// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；调用后从槽里取各叶子拼回聚合值
 #[allow(clippy::too_many_arguments)]
-fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: usize) -> bool {
+fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, ty: &LlvmTy, target: Result<String, ValueId>, args: &[ValueId], ext: &[NarrowExt], fixed: usize) -> bool {
+    let ctx = rw.ctx();
     let slot = {
         let mut e = Emit::<X>::new(rw, op);
         let mut off = 0;
-        frame_object(&mut e, &mut off, ty.size(), ty.align())
+        frame_object(ctx, &mut e, &mut off, ty.size(), ty.align())
     };
     let mut all = Vec::with_capacity(args.len() + 1);
     all.push(slot);
@@ -272,7 +278,7 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X
             parts.push(xs);
         }
     }
-    let res_ty = rw.ty_of(rw.ssa().op(op).result(0));
+    let res_ty = rw.ty_of(rw.ssa().op(op).results()[0]);
     let Some(v) = agg::assemble(rw, op, res_ty, &leaves, &parts) else { return false };
     rw.replace(op, &[v]);
     true
@@ -281,11 +287,12 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X
 /// 结果降级成隐藏指针（`hidden`，见 `abi.rs`）的函数 `f` 里的各 `llvm.return`：返回的聚合的各叶子存到 `hidden`，
 /// 不带值返回。聚合不是 `insertvalue` 拼出来的为 `false`
 pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hidden: ValueId) -> bool {
+    let ctx = rw.ctx();
     let rets: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::ReturnOp>()).collect();
     for op in rets {
         let Some(r) = rw.ssa().op(op).get::<llvm::ReturnOp>() else { continue };
         let [v] = r.arg[..] else { return false };
-        let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().value(v).ty()) else { return false };
+        let Some(ty) = LlvmTy::of_xlen::<X::Ptr>(ctx, rw.ssa().value(v).ty()) else { return false };
         let mut stores = Vec::new();
         for (path, lt, off) in leaves(&ty) {
             match leaf_value(rw.ssa(), v, &path) {
@@ -297,12 +304,12 @@ pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hid
         }
         let mut e = Emit::<X>::new(rw, op);
         for (x, lt, off) in stores {
-            let Some(xs) = e.parts(x) else { return false };
+            let Some(xs) = e.parts(ctx, x) else { return false };
             if store_scalar(&mut e, &lt, &xs, hidden, off).is_none() {
                 return false;
             }
         }
-        let ra = e.live_in(Gpr::RA);
+        let ra = e.live_in(ctx, Gpr::RA);
         e.op(&riscv::Jr { rs1: ra, offset: Lo12::Imm(0), ..Default::default() });
         e.rw.erase(op);
     }
@@ -312,19 +319,20 @@ pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hid
 /// 变参函数 `f`（各固定参数的部分 `fixed`，含隐藏的结果指针）里的各 `llvm.intr.vastart`：`va_list` 是指针，
 /// 指向第一个变参（寄存器里来的已存到帧顶，紧挨着栈上来的，见 `entry_args`）
 pub(super) fn va_starts<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, cc: RiscvPsabi<X>, fixed: &[Vec<Class>]) {
+    let ctx = rw.ctx();
     let Some(off) = abi::va_start_offset(cc, fixed) else { return };
     let ops: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::VaStartOp>()).collect();
     for op in ops {
         let Some(r) = rw.ssa().op(op).get::<llvm::VaStartOp>() else { continue };
         let mut e = Emit::<X>::new(rw, op);
-        let sp = e.live_in(Gpr::x(2));
+        let sp = e.live_in(ctx, Gpr::x(2));
         let data = if fits12(off) {
             e.addi(sp, off)
         } else {
-            let k = e.li(off);
+            let k = e.li(ctx, off);
             e.add(sp, k)
         };
-        let Some(rs1) = e.get(r.arg_list) else { continue };
+        let Some(rs1) = e.get(ctx, r.arg_list) else { continue };
         store_ptr(&mut e, data, rs1);
         e.rw.erase(op);
     }
@@ -356,8 +364,9 @@ impl<'a, X: RvXlen> Rule<'a> for VaCopy<X> {
     type Root = llvm::VaCopyOp;
 
     fn rewrite(&self, r: &llvm::VaCopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let mut e = Emit::<X>::new(rw, op);
-        let (Some(src), Some(dst)) = (e.get(r.src_list), e.get(r.dest_list)) else { return false };
+        let (Some(src), Some(dst)) = (e.get(ctx, r.src_list), e.get(ctx, r.dest_list)) else { return false };
         let offset = Lo12::Imm(0);
         let rd = Gpr::default();
         let p = e.v(&X::load_word(src, rd, offset));
@@ -377,7 +386,8 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     type Root = llvm::VaArgOp;
 
     fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(r.res)) else { return false };
+        let ctx = rw.ctx();
+        let Some(ty) = LlvmTy::of_xlen::<X::Ptr>(ctx, r.res) else { return false };
         if is_aggregate(&ty) {
             return false;
         }
@@ -387,7 +397,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
             return false;
         }
         let mut e = Emit::<X>::new(rw, op);
-        let Some(ap) = e.get(r.arg) else { return false };
+        let Some(ap) = e.get(ctx, r.arg) else { return false };
         let offset = Lo12::Imm(0);
         let rd = Gpr::default();
         let mut p = e.v(&X::load_word(ap, rd, offset));
@@ -429,6 +439,7 @@ pub(in crate::passes::conversions) type Edges = ((BlockId, Vec<ValueId>), (Block
 /// a0 / a1，结果在正常去向的开头拷回）。`narrow` 为 `Some` 时窄整数按它扩展、收回来的换成本地的约定。另返回调用 op
 #[allow(clippy::too_many_arguments)]
 pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: RiscvPsabi<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], narrow: Option<Narrow<'_>>, invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
+    let ctx = rw.ctx();
     let ret_locs = cc.rets(&abi_classes(rets))?;
     // 正常去向的第一个 op（结果拷回的位置）
     let normal_first = match &invoke {
@@ -437,22 +448,22 @@ pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '
     };
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
-        classes.push(Class::parts::<X>(rw.ssa().value(v).ty())?);
+        classes.push(Class::parts::<X>(ctx, rw.ssa().value(v).ty())?);
     }
     let locs = cc.args(&abi_classes(&classes), AbiCall { fixed: Some(fixed), sret: false })?.locs;
     let mut e = Emit::<X>::new(rw, op);
-    let parts = spread(&mut e, args, &classes, &locs, narrow.map_or(&[], |n| n.args))?;
+    let parts = spread(ctx, &mut e, args, &classes, &locs, narrow.map_or(&[], |n| n.args))?;
     // 栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
     let mut sp = None;
     for &(x, c, l) in &parts {
         if matches!(l, AbiLoc::Stack(_)) {
-            place(&mut e, x, c, l, &mut sp);
+            place(ctx, &mut e, x, c, l, &mut sp);
         }
     }
     let mut implicit_uses = Vec::with_capacity(parts.len());
     for &(x, c, l) in &parts {
         if !matches!(l, AbiLoc::Stack(_)) {
-            implicit_uses.push(place(&mut e, x, c, l, &mut sp)?);
+            implicit_uses.push(place(ctx, &mut e, x, c, l, &mut sp)?);
         }
     }
     let mut implicit_defs: Vec<AnyReg> = ret_locs
@@ -474,13 +485,13 @@ pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '
             }
             let (callee, rn) = match target {
                 Ok(name) => (Symbol { name: name.into(), addend: 0 }, None),
-                Err(f) => (Symbol::default(), Some(e.get(f)?)),
+                Err(f) => (Symbol::default(), Some(e.get(ctx, f)?)),
             };
             e.op(&riscv::Invoke { callee, rn, implicit_uses, implicit_defs, dest, dest_args, unwind, unwind_args, ..Default::default() })
         }
         (Ok(name), None) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs, ..Default::default() }),
         (Err(f), None) => {
-            let rs1 = e.get(f)?;
+            let rs1 = e.get(ctx, f)?;
             e.op(&riscv::Jalr { rs1, rd: Gpr::RA, offset: Lo12::Imm(0), implicit_uses, implicit_defs, ..Default::default() })
         }
     };
@@ -494,13 +505,13 @@ pub(in crate::passes::conversions) fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '
     for (cs, ls) in rets.iter().zip(&ret_locs) {
         let mut phys = Vec::with_capacity(ls.len());
         for _ in ls {
-            phys.push(e.rw.ssa().op(call).result(1 + i));
+            phys.push(e.rw.ssa().op(call).results()[1 + i]);
             i += 1;
         }
         if cs.len() == 1 && ls.len() == 2 {
             let lo = e.mv_to(phys[0], Gpr::default());
             let hi = e.mv_to(phys[1], Gpr::default());
-            vals.push(pair_to_f64(&mut e, lo, hi));
+            vals.push(pair_to_f64(ctx, &mut e, lo, hi));
             continue;
         }
         for ((&p, &c), &l) in phys.iter().zip(cs).zip(ls) {
@@ -534,11 +545,12 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
     type Root = llvm::InvokeOp;
 
     fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(rw.ssa().cfg().interners().legacy_type(*t)));
-        if r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(rw.ssa().cfg().interners().legacy_type(*t))).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(ctx, *t));
+        if r.result.first().and_then(|t| LlvmTy::of_xlen::<X::Ptr>(ctx, *t)).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
             return false;
         }
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
@@ -548,15 +560,15 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts::<X>(rw.ssa().cfg().interners().legacy_type(*t)) {
+            (Some(t), None) => match Class::parts::<X>(ctx, *t) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide::<X>(rw.ssa().cfg().interners().legacy_type(*t)).is_some());
-        let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(ctx, *t).is_some());
+        let (target, args): (Result<String, ValueId>, &[ValueId]) = match r.callee.map(|x| ctx.attr_data(x)) {
             Some(AttrData::SymbolRef(path)) => match path.last() {
-                Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
+                Some(name) => (Ok(symbol_name(ctx.sym_str(*name))), &r.callee_operands),
                 None => return false,
             },
             Some(_) => return false,
@@ -565,7 +577,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 None => return false,
             },
         };
-        let fixed = match &r.var_callee_type {
+        let fixed = match r.var_callee_type.map(|x| ctx.attr_data(x)) {
             None => usize::MAX,
             Some(AttrData::Type(TypeData::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
                 Some(n) => n,
@@ -574,7 +586,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
             Some(_) => return false,
         };
         // 聚合实参不认（invoke 里少见）
-        if args.iter().any(|&v| agg::leaves_of::<X>(rw.ssa().value(v).ty()).is_some()) {
+        if args.iter().any(|&v| agg::leaves_of::<X>(ctx, rw.ssa().value(v).ty()).is_some()) {
             return false;
         }
         // 落地块里的 `llvm.landingpad`（前面可能有重算的常量）；标记要的信息先取好，之后就改 IR 了
@@ -582,17 +594,17 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         let Some(pad) = pad_marker(rw, lp) else { return false };
         let get = |rw: &mut Rewriter<'_, '_>, vs: &[ValueId]| -> Option<Vec<ValueId>> {
             let mut e = Emit::<X>::new(rw, op);
-            vs.iter().map(|&v| e.get(v)).collect()
+            vs.iter().map(|&v| e.get(ctx, v)).collect()
         };
         let (Some(dest_args), Some(unwind_args)) = (get(rw, &r.normal_dest_operands), get(rw, &r.unwind_dest_operands)) else { return false };
         let Some(normal_first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
         let edges = ((r.normal_dest, dest_args), (r.unwind_dest, unwind_args));
-        let ext = NarrowExt::all(r.arg_attrs.as_ref(), args.len());
-        let narrow = Narrow { args: &ext, ret: NarrowExt::of(r.res_attrs.as_ref(), 0) };
+        let ext = NarrowExt::all(ctx, r.arg_attrs, args.len());
+        let narrow = Narrow { args: &ext, ret: NarrowExt::of(ctx, r.res_attrs, 0) };
         let Some((vals, inv)) = call_op(rw, op, self.cc, target, args, fixed, &rets, Some(narrow), Some(edges)) else { return false };
         let res = |rw: &Rewriter<'_, '_>, n: u8| {
             let ssa = rw.ssa();
-            ssa.op(inv).results().iter().copied().find(|&v| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(n))).expect("隐式写含 a0 / a1")
+            ssa.op(inv).results().iter().copied().find(|&v| Gpr::from_type(ctx, ssa.value(v).ty()).is_ok_and(|g| g.num == Some(n))).expect("隐式写含 a0 / a1")
         };
         let (ptr, sel) = (res(rw, 10), res(rw, 11));
         if rets.is_empty() {
@@ -605,7 +617,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 parts.push(vals[at..at + cs.len()].to_vec());
                 at += cs.len();
             }
-            let ty = rw.ty_of(rw.ssa().op(op).result(0));
+            let ty = rw.ty_of(rw.ssa().op(op).results()[0]);
             let Some(v) = agg::assemble(rw, normal_first, ty, &leaves, &parts) else { return false };
             rw.replace(op, &[v]);
         } else if is_wide {
@@ -621,14 +633,15 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
 /// llvm.landingpad（`lp`）：`riscv.landing_pad` 标记落地点；异常指针 / 选择子（`ptr` / `sel`，invoke 的隐式写 a0 / a1）
 /// 拷回虚拟寄存器。结果的 `extractvalue` 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
 fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::LandingPad, ptr: ValueId, sel: ValueId) {
+    let ctx = rw.ctx();
     let mut e = Emit::<X>::new(rw, lp);
     e.op(pad);
     let parts = [e.mv_to(ptr, Gpr::default()), e.mv_to(sel, Gpr::default())];
-    let res = e.rw.ssa().op(lp).result(0);
+    let res = e.rw.ssa().op(lp).results()[0];
     let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     for u in users {
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-        let Some(i) = x.position.ints().and_then(|p| p.first().copied()) else { continue };
+        let Some(i) = Const::ints_of(ctx, x.position).and_then(|p| p.first().copied()) else { continue };
         let Some(&p) = parts.get(i as usize) else { continue };
         Cast::replace(e.rw, u, &[p]);
     }
@@ -648,9 +661,10 @@ struct Resume<X> {
 
 /// 结构体 `v` 的第 0 个字段（转换后的值）
 fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> Option<ValueId> {
+    let ctx = rw.ctx();
     match crate::behaviors::field0_source(rw.ssa(), v)? {
         Ok(p) => Some(p),
-        Err(x) => Emit::<X>::new(rw, op).get(x),
+        Err(x) => Emit::<X>::new(rw, op).get(ctx, x),
     }
 }
 

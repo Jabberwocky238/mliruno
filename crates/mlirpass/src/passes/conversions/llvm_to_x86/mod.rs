@@ -29,7 +29,9 @@ mod isel;
 pub(crate) use isel::X86;
 
 
-use mlircontext::{OpId, Ty, TypeData};
+use mlirformat::Reg;
+use mlirformat::{Printer, Shaped};
+use mlircontext::{OpId, Ty, TypeData, AttrData};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlircontext::{At, StaticSingleAssignment};
@@ -85,7 +87,8 @@ impl SelectTarget for X86Select {
     }
 
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
-        let region = ssa.op(f).region(0);
+        let ctx = cx.ctx();
+        let region = ssa.op(f).regions()[0];
         super::overflow_idiom::recognize(ssa, cx.dialects(), region, true);
         super::llvm_lower::prepare(ssa, region);
         // 没有单条指令的 atomicrmw 先展开成 cmpxchg 循环（新块的参数随下面一起换成寄存器类型）
@@ -97,20 +100,20 @@ impl SelectTarget for X86Select {
         for &blk in rest {
             for a in b.ssa.block(blk).args().to_vec() {
                 let ty = b.ty(a);
-                if let Some(c) = Class::of(&ty) {
-                    b.retype_arg(a, c.virt());
+                if let Some(c) = Class::of(ctx, ty) {
+                    b.retype_arg(a, c.virt(ctx));
                     continue;
                 }
-                if !emit::is_wide(&ty) {
-                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器")));
+                if !emit::is_wide(ctx, ty) {
+                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器", ty = Printer::type_text(ctx, ty))));
                 }
                 // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
                 let g: Ty = XV.into();
-                let h_ty = b.ssa.cfg().interners().legacy_ty(&g);
+                let h_ty = g;
                 b.ssa.value_mut(a).set_ty(h_ty);
-                let h_ty = b.ssa.cfg().interners().legacy_ty(&g);
+                let h_ty = g;
                 let hi = b.ssa.block_mut(blk).add_arg(h_ty, None);
-                let h_outputs = alloc::vec![b.ssa.cfg().interners().legacy_ty(&ty)];
+                let h_outputs = alloc::vec![ty];
                 let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: h_outputs, ..Default::default() }, At::Start(blk));
                 let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
                 b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
@@ -149,7 +152,8 @@ impl SelectTarget for X86Select {
 /// 读它的指令定（窄整数高位不定义，见 `emit.rs`；`setcc` 的 8 位结果本来就这样按 64 位读），直接接上；余下的交给
 /// `ReconcileUnrealizedCasts`（同 aarch64 的虚拟 w → x）
 fn join_widths(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
-    let virt = |t: Ty| mlirformat::dialects::x86::Gpr::try_from(t).is_ok_and(|g| g.num.is_none());
+    let ctx = &ssa.ctx().clone();
+    let virt = |t: Ty| mlirformat::dialects::x86::Gpr::from_type(ctx, t).is_ok_and(|g| g.num.is_none());
     for o in super::Split::ops_within(ssa, root, &[]) {
         let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { continue };
         let ([x], [out]) = (&c.inputs[..], ssa.op(o).results()) else { continue };
@@ -165,6 +169,7 @@ fn join_widths(ssa: &mut StaticSingleAssignment<'_>, root: OpId) {
 
 /// 常量，或标量铺满各道：`insertelement(poison / undef / zero, 标量, 0)` 与以它为源、掩码全 0 的 `shufflevector`
 fn splat_like(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     if op.is::<llvm::ConstantOp>() {
         return true;
@@ -173,19 +178,20 @@ fn splat_like(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
         let Some(i) = ssa.value(v).defining::<llvm::InsertElementOp>() else { return false };
         let base = ssa.value(i.vector);
         (base.defining::<llvm::PoisonOp>().is_some() || base.defining::<llvm::UndefOp>().is_some() || base.defining::<llvm::ZeroOp>().is_some())
-            && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| (matches!(&c.value, AttrData::Int { .. }) && c.value.as_i64() == Some(0)))
+            && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| (matches!(ctx.attr_data(c.value), AttrData::Int { .. }) && ctx.attr_data(c.value).as_i64() == Some(0)))
     };
     if op.is::<llvm::InsertElementOp>() {
-        return seed(op.result(0));
+        return seed(op.results()[0]);
     }
     op.get::<llvm::ShuffleVectorOp>().is_some_and(|s| {
-        seed(s.v1) && matches!(&s.mask, AttrData::DenseArray { values, .. } if values.iter().all(|&m| m == 0))
+        seed(s.v1) && matches!(ctx.attr_data(s.mask), AttrData::DenseArray { values, .. } if values.iter().all(|&m| m == 0))
     })
 }
 
 /// 零向量 `llvm.mlir.zero : vector<..>`
 fn zero_vector(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
-    ssa.op(o).is::<llvm::ZeroOp>() && matches!(ssa.value(ssa.op(o).result(0)).ty(), TypeData::Shaped(_))
+    let ctx = ssa.ctx();
+    ssa.op(o).is::<llvm::ZeroOp>() && Shaped::of(ssa.value(ssa.op(o).results()[0]).ty(), ctx).is_some()
 }
 
 /// 取各道符号位的比较 `icmp slt x, 0`，结果有 `bitcast` 成整数的使用者（movemask）：放到使用者之后转换，使用者直接从 `x` 取
@@ -194,7 +200,7 @@ fn sign_mask(ssa: &StaticSingleAssignment<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { return false };
     c.predicate == llvm::ICmpPredicate::Slt
         && ssa.value(c.rhs).defining_op().is_some_and(|z| zero_vector(ssa, z))
-        && ssa.value(ssa.op(o).result(0)).uses().iter().any(|u| ssa.op(u.op).is::<llvm::BitcastOp>())
+        && ssa.value(ssa.op(o).results()[0]).uses().iter().any(|u| ssa.op(u.op).is::<llvm::BitcastOp>())
 }
 
 /// 有副作用的 x86 op（结果没人用也不能删）：调用、原子读改写、系统指令

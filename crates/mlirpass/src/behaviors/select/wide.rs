@@ -9,9 +9,10 @@
 //! - 这里只放拆半的公共辅助；每个 op 的 `i128` 入口（`wide_<名>`）写在它自己的 [`Select`] 旁边（SPEC 12.17.4-1″），
 //!   不是 `i128` 时返回 `false`、不改 IR，接着走窄整数 / 浮点的展开。
 
+use mlirformat::{Shaped, ApInt};
 use alloc::string::String;
 
-use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId};
+use mlircontext::{FloatKind, OpId, Ty, TypeData, ValueId, AttrData, Context};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::{HighBits, ISel, Ret, int_cond, wide_of};
@@ -19,7 +20,8 @@ use crate::Rewriter;
 
 /// 结果是不是 `i128`
 pub(crate) fn wide_result<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
-    wide_of::<E>(rw.ssa().value(rw.ssa().op(op).result(0)).ty())
+    let ctx = rw.ctx();
+    wide_of::<E>(ctx, rw.ssa().value(rw.ssa().op(op).results()[0]).ty())
 }
 
 /// 用一对值替换 `op` 的结果
@@ -78,6 +80,7 @@ pub(crate) fn hi_zero<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: Val
 }
 
 fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> bool {
+    let ctx = rw.ctx();
     let xlen = E::XLEN;
     let ssa = rw.ssa();
     if depth > 0 {
@@ -92,26 +95,27 @@ fn hi_zero_at<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, de
         }
     }
     if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
-        return ssa.value(z.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen);
+        return Shaped::int_width_of(ssa.value(z.arg).ty(), ctx).is_some_and(|(w, _)| w <= xlen);
     }
     // 逻辑右移至少 xlen 位：高半是 0（u128 的 `x >> 64`）
     if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
-        return ssa.value(sh.rhs).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-            a @ AttrData::Int { .. } => a.int_at(&Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
+        return ssa.value(sh.rhs).defining::<llvm::ConstantOp>().is_some_and(|c| match ctx.attr_data(c.value) {
+            a @ AttrData::Int { .. } => ApInt::of_attr(ctx, ctx.attr(*a), ctx.int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
             _ => false,
         });
     }
-    ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-        a @ AttrData::Int { .. } => a.int_at(&Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
+    ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match ctx.attr_data(c.value) {
+        a @ AttrData::Int { .. } => ApInt::of_attr(ctx, ctx.attr(*a), ctx.int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
         _ => false,
     })
 }
 
 /// 两倍寄存器宽的值 `v` 是不宽于 `xlen` 位的整数 `sext` 来的
 fn hi_sign<'s, 'a: 's, E: ISel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    let ctx = rw.ctx();
     let xlen = E::XLEN;
     let ssa = rw.ssa();
-    ssa.value(v).defining::<llvm::SExtOp>().is_some_and(|s| ssa.value(s.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen))
+    ssa.value(v).defining::<llvm::SExtOp>().is_some_and(|s| Shaped::int_width_of(ssa.value(s.arg).ty(), ctx).is_some_and(|(w, _)| w <= xlen))
 }
 
 /// 乘：低半之积的高 64 位加上两个交叉积
@@ -341,8 +345,8 @@ pub(super) fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
 }
 
 /// 取数：两次 64 位读（低半在低地址）
-pub(super) fn wide_load<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
-    if !wide_of::<E>(e.ir().cfg().interners().legacy_type(r.res)) || !plain(r.ordering) {
+pub(super) fn wide_load<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::LoadOp) -> bool {
+    if !wide_of::<E>(ctx, r.res) || !plain(r.ordering) {
         return false;
     }
     let Some(addr) = e.get(r.addr) else { return false };
@@ -355,8 +359,8 @@ pub(super) fn wide_load<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &ll
 }
 
 /// 存数：两次 64 位写
-pub(super) fn wide_store<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::StoreOp) -> bool {
-    if !wide_of::<E>(e.rw().ssa().value(r.value).ty()) || !plain(r.ordering) {
+pub(super) fn wide_store<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, r: &llvm::StoreOp) -> bool {
+    if !wide_of::<E>(ctx, e.rw().ssa().value(r.value).ty()) || !plain(r.ordering) {
         return false;
     }
     let (Some((lo, hi)), Some(addr)) = (e.pair(r.value), e.get(r.addr)) else { return false };
@@ -406,8 +410,8 @@ pub(super) fn float(t: Ty) -> Option<(&'static str, Ret)> {
 }
 
 /// 两倍寄存器宽的整数转浮点：`__float{un,}{ti,di}{sf,df}`（RV32 的 `i64` 是 `di`）
-pub(super) fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
-    if !wide_of::<E>(e.rw().ssa().value(arg).ty()) {
+pub(super) fn int_to_fp<'s, 'a: 's, E: ISel<'s, 'a>>(ctx: &Context, e: &mut E, op: OpId, signed: bool, arg: ValueId, res: Ty) -> bool {
+    if !wide_of::<E>(ctx, e.rw().ssa().value(arg).ty()) {
         return false;
     }
     let Some((sfx, c)) = float(res) else { return false };

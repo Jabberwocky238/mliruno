@@ -5,7 +5,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, Ty, ValueId};
+use mlircontext::{Dim, OpId, Ty, ValueId, Context};
 use mlirformat::Shaped;
 use mlirformat::dialects::{arith, bufferization, vector};
 use mlircontext::Def;
@@ -27,8 +27,9 @@ impl<'a> Bufferize<'a> for vector::TransferReadOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let base = b.buffer(self.base)?;
-        b.replace_with(op, &vector::TransferReadOp { base, ..self.clone() });
+        let ctx = b.rw().ctx();
+        let base = b.buffer(ctx, self.base)?;
+        b.replace_with(ctx, op, &vector::TransferReadOp { base, ..self.clone() });
         Ok(())
     }
 }
@@ -37,19 +38,20 @@ impl<'a> Bufferize<'a> for vector::TransferReadOp {
 impl<'a> Bufferize<'a> for vector::TransferWriteOp {
     /// 只有把整个静态形状的张量从原点、不带掩码地写满时才不读
     fn reads(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        let ctx = a.ssa().ctx();
         let ssa = a.ssa();
         let shaped = ssa.value(self.base).ty();
-        if !shaped.shape().is_some_and(|d| d.iter().all(|x| matches!(x, Dim::Static(_)))) {
+        if !Shaped::of(shaped, ctx).and_then(|s| s.shape).is_some_and(|d| d.iter().all(|x| matches!(x, Dim::Static(_)))) {
             return true;
         }
-        let zero = |v| ssa.value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()) == Some(0);
+        let zero = |v| ssa.value(v).defining::<arith::Constant>().and_then(|c| c.as_i64(ctx)) == Some(0);
         if !self.indices.iter().all(|&v| zero(v)) || !self.mask.is_empty() {
             return true;
         }
         let vec = ssa.value(self.value_to_store).ty();
-        let (Some(ts), Some(vs)) = (shaped.shape(), Shaped::vector(vec).ok().and_then(|v| v.shape())) else { return true };
+        let (Some(ts), Some(vs)) = (Shaped::of(shaped, ctx).and_then(|s| s.shape), Shaped::vector(vec, ctx).and_then(|v| v.shape)) else { return true };
         ts.iter().zip(vs).any(|(d0, d1)| match (d0, d1) {
-            (Dim::Static(x), Dim::Static(y) | Dim::Scalable(y)) => x > y,
+            (Dim::Static(x), Dim::Static(y) | Dim::Scalable(y)) => x > &y,
             _ => true,
         })
     }
@@ -66,9 +68,10 @@ impl<'a> Bufferize<'a> for vector::TransferWriteOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let base = b.buffer(self.base)?;
+        let ctx = b.rw().ctx();
+        let base = b.buffer(ctx, self.base)?;
         b.rw().create(&vector::TransferWriteOp { base, result: Vec::new(), ..self.clone() }, op);
-        b.replace(op, &[base]);
+        b.replace(ctx, op, &[base]);
         Ok(())
     }
 }
@@ -91,9 +94,10 @@ impl<'a> Bufferize<'a> for vector::ScatterOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let base = b.buffer(self.base)?;
+        let ctx = b.rw().ctx();
+        let base = b.buffer(ctx, self.base)?;
         b.rw().create(&vector::ScatterOp { base, result: Vec::new(), ..self.clone() }, op);
-        b.replace(op, &[base]);
+        b.replace(ctx, op, &[base]);
         Ok(())
     }
 }
@@ -113,8 +117,9 @@ impl<'a> Bufferize<'a> for vector::GatherOp {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let base = b.buffer(self.base)?;
-        b.replace_with(op, &vector::GatherOp { base, ..self.clone() });
+        let ctx = b.rw().ctx();
+        let base = b.buffer(ctx, self.base)?;
+        b.replace_with(ctx, op, &vector::GatherOp { base, ..self.clone() });
         Ok(())
     }
 }
@@ -141,8 +146,8 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
     }
 
     /// 先默认插拷贝；掩码体里出现新分配说明没能原地，报错
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        TensorCopies::new(b).resolve(op)?;
+    fn resolve_conflicts(&self, ctx: &Context, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        TensorCopies::new(b).resolve(ctx, op)?;
         let ssa = b.ssa();
         let Some(&blk) = ssa.region(self.mask_region).blocks().first() else { return Ok(()) };
         if ssa.block(blk).ops().any(|o| ssa.op(o).is::<bufferization::AllocTensorOp>()) {
@@ -153,6 +158,7 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
 
     /// yield 只留被掩码 op 的结果，其余（已是缓冲区）直接作为替换值；建新 `vector.mask`，掩码体挪过去
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let Some(&blk) = b.ssa().region(self.mask_region).blocks().first() else { return Ok(()) };
         let Some(masked) = b.ssa().block(blk).first_op() else { return Ok(()) };
         if b.analysis().handler(masked).is_none() {
@@ -174,11 +180,11 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
         b.rw().erase(y);
         let results_ty: Vec<Ty> = kept.iter().map(|&v| b.ssa().value(v).ty()).collect();
         let new = b.rw().create(&vector::MaskOp { mask: self.mask, passthru: self.passthru.clone(), results: results_ty, ..Default::default() }, op);
-        let dst = b.ssa().op(new).region(0);
+        let dst = b.ssa().op(new).regions()[0];
         b.rw().inline_region(self.mask_region, dst);
         let mut news = b.ssa().op(new).results().to_vec().into_iter();
         let values: Vec<ValueId> = replacements.into_iter().map(|r| r.or_else(|| news.next()).expect("结果个数")).collect();
-        b.replace(op, &values);
+        b.replace(ctx, op, &values);
         Ok(())
     }
 }
@@ -204,17 +210,18 @@ impl<'a> Bufferize<'a> for vector::YieldOp {
 
     /// 张量换成缓冲区；被掩码的 op 不可缓冲化时不动
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let ctx = b.rw().ctx();
         let p = b.ssa().op(op).parent_op().filter(|&p| b.ssa().op(p).is::<vector::MaskOp>()).ok_or_else(|| BufferizeError::from("unsupported vector::YieldOp parent"))?;
-        let r = b.ssa().op(p).region(0);
+        let r = b.ssa().op(p).regions()[0];
         let masked = b.ssa().region(r).blocks().first().and_then(|&blk| b.ssa().block(blk).first_op());
         if masked.is_none_or(|m| b.analysis().handler(m).is_none()) {
             return Ok(());
         }
         let mut operands = Vec::with_capacity(self.operands.len());
         for &v in &self.operands {
-            operands.push(if BufferAnalysis::is_tensor(b.ssa().value(v).ty()) { b.buffer(v)? } else { v });
+            operands.push(if BufferAnalysis::is_tensor(ctx, b.ssa().value(v).ty()) { b.buffer(ctx, v)? } else { v });
         }
-        b.replace_with(op, &vector::YieldOp { operands, ..Default::default() });
+        b.replace_with(ctx, op, &vector::YieldOp { operands, ..Default::default() });
         Ok(())
     }
 }

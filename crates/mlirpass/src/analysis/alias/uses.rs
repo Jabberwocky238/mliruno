@@ -4,9 +4,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attr, AttrData, IdSet, OpId, Ty, TypeData, ValueId};
+use mlircontext::{Attr, AttrData, IdSet, OpId, Ty, TypeData, ValueId, Context};
 use mlirformat::dialects::llvm;
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::consts::ConstQuery;
 use crate::layout::{gep_offset_of, DataLayout};
@@ -42,25 +42,26 @@ pub(crate) struct PtrUse {
     pub(crate) kind: UseKind,
 }
 
-fn volatile(a: Attr) -> bool {
-    a.as_bool() != Some(false)
+fn volatile(ctx: &Context, a: Attr) -> bool {
+    ctx.attr_data(a).as_bool() != Some(false)
 }
 
 /// 调用名为 `name` 的库函数（不带 `nobuiltins` 等）时的实参
-pub(crate) fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
-    let Some(AttrData::SymbolRef(path)) = &c.callee else { return None };
+pub(crate) fn libc_args<'s>(ctx: &Context, c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
+    let Some(AttrData::SymbolRef(path)) = c.callee.map(|x| ctx.attr_data(x)) else { return None };
     let [n] = &path[..] else { return None };
-    (&**n == name && c.nobuiltins.is_none() && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()).then_some(&c.callee_operands[..])
+    (ctx.sym_str(*n) == name && c.nobuiltins.is_none() && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()).then_some(&c.callee_operands[..])
 }
 
 /// `o` 对值 `v` 的用法
 fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId, v: ValueId) -> UseKind {
+    let ctx = ssa.ctx();
     let op = ssa.op(o);
     let used = || op.results().iter().any(|&r| ssa.value(r).has_uses());
     if let Some(volatile) = ordered(ssa, o) {
         return match *op.operands() {
-            [_] => UseKind::Load { ty: IntoStatic::into_static(ssa.value(op.result(0)).ty().clone()), volatile },
-            [value, addr] if addr == v && value != v => UseKind::Store { ty: IntoStatic::into_static(ssa.value(value).ty().clone()), volatile },
+            [_] => UseKind::Load { ty: ssa.value(op.results()[0]).ty().clone(), volatile },
+            [value, addr] if addr == v && value != v => UseKind::Store { ty: ssa.value(value).ty().clone(), volatile },
             _ => UseKind::Other,
         };
     }
@@ -82,26 +83,26 @@ fn kind_of(ssa: &StaticSingleAssignment<'_>, o: OpId, v: ValueId) -> UseKind {
     // 操作数依次是目的、源（填充是字节）、长度
     if let [d, s, n] = *op.operands() {
         if let Some(x) = llvm::MemcpyOp::is_volatile_of(ssa, o) {
-            return copy(d, s, n, volatile(x), false, false);
+            return copy(d, s, n, volatile(ctx, x), false, false);
         }
         if let Some(x) = llvm::MemmoveOp::is_volatile_of(ssa, o) {
-            return copy(d, s, n, volatile(x), true, false);
+            return copy(d, s, n, volatile(ctx, x), true, false);
         }
         if let Some(x) = llvm::MemsetOp::is_volatile_of(ssa, o) {
-            return if d == v && s != v { UseKind::Set { val: Err(s), len: n, volatile: volatile(x), call: false } } else { UseKind::Other };
+            return if d == v && s != v { UseKind::Set { val: Err(s), len: n, volatile: volatile(ctx, x), call: false } } else { UseKind::Other };
         }
     }
     // 只有调用这三个库函数时才要整个结构体（带的属性多，转一次很贵）
-    let libc = |a: Attr| matches!(a, AttrData::SymbolRef(p) if matches!(&p[..], [n] if matches!(&**n, "memcpy" | "memmove" | "memset")));
+    let libc = |a: Attr| matches!(ctx.attr_data(a), AttrData::SymbolRef(p) if matches!(&p[..], [n] if matches!(&*n, "memcpy" | "memmove" | "memset")));
     if llvm::CallOp::callee_of(ssa, o).is_some_and(libc)
         && let Some(c) = op.get::<llvm::CallOp>()
     {
         for (name, moved) in [("memcpy", false), ("memmove", true)] {
-            if let Some(&[d, s, n]) = libc_args(&c, name) {
+            if let Some(&[d, s, n]) = libc_args(ctx, &c, name) {
                 return copy(d, s, n, false, moved, used());
             }
         }
-        if let Some(&[d, b, n]) = libc_args(&c, "memset") {
+        if let Some(&[d, b, n]) = libc_args(ctx, &c, "memset") {
             // C 库的 `memset` 的字节是 `int`：只收常量
             let val = ssa.const_int(b).and_then(|x| u8::try_from(x.trunc(8).unsigned()).ok());
             return match val {
@@ -150,7 +151,8 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 /// 读 / 写 `o` 是 volatile 或原子：按序号只读出这两个字段（读写到处要问，转整个结构体大半花在复制别名域等属性上）；
 /// 不是 `llvm.load` / `llvm.store` 时为 `None`
 pub(crate) fn ordered(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<bool> {
-    let (op, itn) = (ssa.op(o), ssa.cfg().interners());
+    let ctx = ssa.ctx();
+    let (op, ctx) = (ssa.op(o), ssa.ctx());
     let (slots, vol, ord) = if op.is::<llvm::LoadOp>() {
         LOAD_FLAGS
     } else if op.is::<llvm::StoreOp>() {
@@ -160,9 +162,9 @@ pub(crate) fn ordered(ssa: &StaticSingleAssignment<'_>, o: OpId) -> Option<bool>
     };
     let d = op.data();
     // property 缺席时看同名的可丢弃属性（多数 op 没有可丢弃属性）
-    let read = |(i, k): PropSlot| d.prop_at(k).map(|a| itn.legacy_attr(a)).or_else(|| if d.attrs().is_empty() { None } else { d.attr(itn, slots[i].name) });
-    let vol = <bool as mlirformat::PropValue>::from_attr(read(vol), &slots[vol.0]).ok()?;
-    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(read(ord), &slots[ord.0]).ok()?;
+    let read = |(i, k): PropSlot| d.prop_at(k).map(|a| a).or_else(|| if d.attrs().is_empty() { None } else { d.attr(ctx, slots[i].name) });
+    let vol = <bool as mlirformat::PropValue>::from_attr(ctx, read(vol), &slots[vol.0]).ok()?;
+    let ord = <Option<llvm::AtomicOrdering> as mlirformat::PropValue>::from_attr(ctx, read(ord), &slots[ord.0]).ok()?;
     Some(vol || ord.is_some())
 }
 
@@ -186,7 +188,7 @@ pub(crate) fn uses_of(ssa: &StaticSingleAssignment<'_>, p: ValueId, l: &dyn Data
             let kind = kind_of(ssa, u.op, v);
             if let UseKind::Gep = kind {
                 let d = off.and_then(|o| o.checked_add(gep_offset_of(ssa, u.op, l)?));
-                work.push((ssa.op(u.op).result(0), d));
+                work.push((ssa.op(u.op).results()[0], d));
             }
             out.push(PtrUse { op: u.op, ptr: v, off, kind });
         }

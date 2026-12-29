@@ -6,13 +6,14 @@
 //!   其余 op 按 [`PartitionTable`] 里的实现分区，没登记的全复制；
 //! - 函数类型改成入口块参数与 `return` 操作数的类型。
 
+use mlirformat::Shaped;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{TypeData, OpId, Traits, Ty, ValueId};
+use mlircontext::{TypeData, OpId, Traits, Ty, ValueId, Context};
 use mlirformat::dialects::{func, shard};
 use mlircontext::BlockId;
 use mlircontext::{Mapping, StaticSingleAssignment};
@@ -56,13 +57,13 @@ fn fail(op: OpId, msg: String) -> PassError {
 }
 
 /// 秩大于 0 的有秩张量
-fn ranked_nonzero(ty: Ty) -> bool {
-    matches!(ty, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor && s.dims().is_some_and(|d| !d.is_empty()))
+fn ranked_nonzero(ctx: &Context, ty: Ty) -> bool {
+    Shaped::of(ty, ctx).is_some_and(|s| s.kind == mlircontext::ShapedKind::Tensor && s.dims().is_some_and(|d| !d.is_empty()))
 }
 
 /// 有秩张量（秩可为 0）
-fn ranked(ty: Ty) -> bool {
-    matches!(ty, TypeData::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor && s.shape.is_some())
+fn ranked(ctx: &Context, ty: Ty) -> bool {
+    Shaped::of(ty, ctx).is_some_and(|s| s.kind == mlircontext::ShapedKind::Tensor && s.shape.is_some())
 }
 
 /// 值 `v` 由 `shard.shard` 定义时的那个 op
@@ -73,9 +74,10 @@ fn shard_of(ssa: &StaticSingleAssignment<'_>, v: ValueId) -> Option<(OpId, shard
 
 /// 上游 `checkFullyAnnotated(Block &)`：用到的张量块参数恰一处使用，且是 `shard.shard`
 fn check_block(ssa: &StaticSingleAssignment<'_>, b: BlockId, index: usize, func: OpId) -> Result<(), PassError> {
+    let ctx = ssa.ctx();
     for (n, &a) in ssa.block(b).args().iter().enumerate() {
         let uses = ssa.value(a).uses();
-        if !ranked_nonzero(ssa.value(a).ty()) || uses.is_empty() {
+        if !ranked_nonzero(ctx, ssa.value(a).ty()) || uses.is_empty() {
             continue;
         }
         if uses.len() != 1 {
@@ -90,11 +92,12 @@ fn check_block(ssa: &StaticSingleAssignment<'_>, b: BlockId, index: usize, func:
 
 /// 上游 `checkFullyAnnotated(Operation *)`
 fn check_op(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Result<(), PassError> {
+    let ctx = cx.ctx();
     if cx.ctx().has_trait(ssa.op(op).data(), Traits::CONSTANT_LIKE) {
         return Ok(());
     }
     for (i, &v) in ssa.op(op).operands().iter().enumerate() {
-        if !ranked_nonzero(ssa.value(v).ty()) {
+        if !ranked_nonzero(ctx, ssa.value(v).ty()) {
             continue;
         }
         let Some((_, s)) = shard_of(ssa, v) else {
@@ -121,11 +124,12 @@ fn check_op(cx: PassCx<'_>, ssa: &StaticSingleAssignment<'_>, op: OpId) -> Resul
 
 /// 上游 `getOperandShardings`：秩大于 0 的有秩张量操作数取定义它的 `shard.shard` 的分片
 fn operand_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding> {
+    let ctx = ssa.ctx();
     ssa.op(op)
         .operands()
         .iter()
         .map(|&v| {
-            if !ranked_nonzero(ssa.value(v).ty()) {
+            if !ranked_nonzero(ctx, ssa.value(v).ty()) {
                 return Sharding::default();
             }
             shard_of(ssa, v).and_then(|(_, s)| Sharding::of(ssa, s.sharding)).unwrap_or_default()
@@ -136,19 +140,20 @@ fn operand_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding
 /// 上游 `getResultShardings`：恰一处使用、使用者是 `shard.shard` 时取它的分片；
 /// 0 维张量没有标注时取操作数里 `shard.sharding` 的网格
 fn result_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding> {
+    let ctx = ssa.ctx();
     ssa.op(op)
         .results()
         .iter()
         .map(|&r| {
             let uses = ssa.value(r).uses();
             let ty = ssa.value(r).ty();
-            if uses.len() != 1 || !ranked(ty) {
+            if uses.len() != 1 || !ranked(ctx, ty) {
                 return Sharding::default();
             }
             if let Some(s) = ssa.op(uses[0].op).get::<shard::ShardOp>() {
                 return Sharding::of(ssa, s.sharding).unwrap_or_default();
             }
-            if ty.dims().is_some_and(|d| d.is_empty()) {
+            if Shaped::dims_of(ty, ctx).is_some_and(|d| d.is_empty()) {
                 for &v in ssa.op(op).operands() {
                     if let Some(g) = Sharding::of(ssa, v).and_then(|s| s.grid().map(String::from)) {
                         return Sharding::with_grid(g);
@@ -162,6 +167,7 @@ fn result_shardings(ssa: &StaticSingleAssignment<'_>, op: OpId) -> Vec<Sharding>
 
 /// 分区一个 op（上游 `partitionOperation(Operation &, IRMapping &, ..)`）
 fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, '_>, op: OpId) -> Result<(), PassError> {
+    let ctx = cx.ctx();
     let ssa = p.ssa();
     if ssa.op(op).is::<shard::ShardingOp>() {
         return Ok(());
@@ -169,23 +175,23 @@ fn partition_op(cx: PassCx<'_>, table: &PartitionTable, p: &mut Partitioner<'_, 
     if let Some(g) = ssa.op(op).get::<shard::GetShardingOp>() {
         let Some((_, s)) = shard_of(ssa, g.source) else { return Err(fail(op, String::from("expected a shard op as source of get_sharding"))) };
         let Some(def) = ssa.value(s.sharding).defining_op() else { return Err(fail(op, String::from("expected a shard op as source of get_sharding"))) };
-        let r = ssa.op(op).result(0);
+        let r = ssa.op(op).results()[0];
         let c = p.clone_mapped(def);
-        let nr = p.ssa().op(c).result(0);
+        let nr = p.ssa().op(c).results()[0];
         p.map_value(r, nr);
         return Ok(());
     }
     if let Some(s) = ssa.op(op).get::<shard::ShardOp>() {
-        let r = ssa.op(op).result(0);
+        let r = ssa.op(op).results()[0];
         // 两个 shard.shard 相连时重分片；否则源与目标同一分片，直接用源分区后的值
         let target = match shard_of(ssa, s.src) {
             None => p.mapped(s.src),
             Some((_, src)) => {
                 let from = Sharding::of(ssa, src.sharding).unwrap_or_default();
                 let to = Sharding::of(ssa, s.sharding).unwrap_or_default();
-                let unsharded = cx.ctx().interners().legacy_type(ssa.value(src.src).ty());
+                let unsharded = ssa.value(src.src).ty();
                 let sharded = p.mapped(s.src);
-                p.reshard(sharded, unsharded, &from, &to).map_err(|m| fail(op, m))?
+                p.reshard(ctx, sharded, unsharded, &from, &to).map_err(|m| fail(op, m))?
             }
         };
         p.map_value(r, target);
@@ -224,6 +230,7 @@ impl Pass for ShardPartition {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut StaticSingleAssignment<'_>, op: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
+        let ctx = cx.ctx();
         let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
         let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<mlirformat::dialects::builtin::ModuleOp>());
         let all = ssa.region(f.body).blocks().to_vec();
@@ -243,17 +250,17 @@ impl Pass for ShardPartition {
                 let uses = ssa.value(a).uses();
                 let shard = uses.first().and_then(|u| ssa.op(u.op).get::<shard::ShardOp>());
                 tys.push(match shard {
-                    Some(s) if ranked_nonzero(&ty) => {
+                    Some(s) if ranked_nonzero(ctx, ty) => {
                         let sh = Sharding::of(ssa, s.sharding).unwrap_or_default();
                         let grid = sh.grid().and_then(|g| Partitioner::grid_in(ssa, module, g)).unwrap_or_default();
-                        sh.shard_type(&ty, &grid)
+                        sh.shard_type(ctx, ty, &grid)
                     }
                     _ => ty,
                 });
             }
             let nb = ssa.region_mut(f.body).add_block();
             for (&a, ty) in args.iter().zip(tys) {
-                let h_ty = ssa.cfg().interners().legacy_ty(&ty);
+                let h_ty = ty;
                 let na = ssa.block_mut(nb).add_arg(h_ty, None);
                 map.map_value(a, na);
             }
@@ -268,9 +275,9 @@ impl Pass for ShardPartition {
         let body = ssa.region(f.body).blocks().to_vec();
         let ret = body.iter().filter_map(|&b| ssa.block(b).last_op()).find(|&o| cx.ctx().has_trait(ssa.op(o).data(), Traits::RETURN_LIKE));
         if let (Some(r), Some(&entry)) = (ret, body.first()) {
-            let inputs = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
-            let results = ssa.op(r).operands().iter().map(|&v| ssa.value(v).ty().clone().into_static()).collect();
-            f.function_type = TypeData::Function(Box::new(FunctionType { inputs, results }));
+            let inputs = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+            let results = ssa.op(r).operands().iter().map(|&v| ssa.value(v).ty().clone()).collect();
+            f.function_type = ctx.ty(TypeData::Function { inputs, results });
             ssa.op_mut(op).update(&f).map_err(|e| fail(op, format!("{e:?}")))?;
         }
         Ok(())

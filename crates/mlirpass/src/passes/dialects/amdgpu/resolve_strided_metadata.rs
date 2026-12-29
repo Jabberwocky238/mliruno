@@ -2,12 +2,13 @@
 //! `fat_raw_buffer_cast` 的结果时，改成取 cast 的源；基址用 cast 结果（类型不同时 `reinterpret_cast` 成 0 维），
 //! `resetOffset` 的偏移为 0。
 
+use crate::consts::CtxBuild;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{Attr, AttrData, OpId, Ty, TypeData, ValueId};
 use mlirformat::dialects::{amdgpu, arith, memref};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use crate::passes::memref_view::StridedMetadata;
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -50,6 +51,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
     type Root = memref::ExtractStridedMetadataOp;
 
     fn rewrite(&self, m: &memref::ExtractStridedMetadataOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let Some(cast_op) = rw.ssa().value(m.source).defining_op() else { return false };
         let Some(cast) = rw.ssa().op(cast_op).get::<amdgpu::FatRawBufferCastOp>() else { return false };
         let src_ty = rw.ty_of(cast.source);
@@ -61,15 +63,15 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
         if !rw.ssa().value(olds[0]).has_uses() {
             results.push(None);
         } else {
-            let cast_res = rw.ssa().op(cast_op).result(0);
+            let cast_res = rw.ssa().op(cast_op).results()[0];
             if m.base_buffer == cast.result {
                 results.push(Some(cast_res));
             } else {
                 let rc = memref::ReinterpretCastOp {
                     source: cast_res,
-                    static_offsets: Attribute::dense_i64(&[0]),
-                    static_sizes: Attribute::dense_i64(&[]),
-                    static_strides: Attribute::dense_i64(&[]),
+                    static_offsets: ctx.dense_i64(&[0]),
+                    static_sizes: ctx.dense_i64(&[]),
+                    static_strides: ctx.dense_i64(&[]),
                     result: m.base_buffer.clone(),
                     ..Default::default()
                 };
@@ -77,7 +79,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
             }
         }
         if cast.reset_offset {
-            results.push(Some(rw.create_value(&arith::Constant { value: Attribute::integer(0, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op)));
+            results.push(Some(rw.create_value(&arith::Constant { value: ctx.integer(0, Ty::INDEX), result: Ty::INDEX, ..Default::default() }, op)));
         } else {
             results.push(Some(nr[1]));
         }

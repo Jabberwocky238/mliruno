@@ -10,9 +10,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attr, AttrData, TypeData, OpId, Sym};
+use mlircontext::{Attr, AttrData, TypeData, OpId, Sym, Context};
 use mlirformat::dialects::{arith, math};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 
 use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -21,8 +21,8 @@ use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
 
 /// fastmath 属性的标志位
-fn flags(a: &Option<Attr>) -> u8 {
-    let Some(AttrData::Extended { ext, .. }) = a else { return 0 };
+fn flags(ctx: &Context, a: &Option<Attr>) -> u8 {
+    let Some(AttrData::Extended { ext, .. }) = a.map(|x| ctx.attr_data(x)) else { return 0 };
     let Some(inner) = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_suffix('>')) else { return 0 };
     inner.split(',').map(str::trim).fold(0, |acc, w| {
         acc | match w {
@@ -33,12 +33,12 @@ fn flags(a: &Option<Attr>) -> u8 {
 }
 
 /// 标志位做成 `#arith.fastmath<..>`；没有标志为 `None`（缺省不写）
-fn fastmath(bits: u8) -> Option<Attr> {
+fn fastmath(ctx: &Context, bits: u8) -> Option<Attr> {
     if bits == 0 {
         return None;
     }
     let body = if bits == 0x7f { String::from("<fast>") } else { alloc::format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(",")) };
-    Some(AttrData::Extended { ext: Box::new(Extended { name: Str::from("arith.fastmath"), body: Some(Str::from(body)), params: Vec::new() }), ty: None })
+    Some(crate::consts::raw_attr(ctx, "arith.fastmath", &body))
 }
 
 const CONTRACT: u8 = 1 << 5;
@@ -74,6 +74,7 @@ impl<'a> Rule<'a> for UpliftFma {
     type Root = arith::AddF;
 
     fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ctx = rw.ctx();
         let add = flags(&r.fastmath);
         if add & CONTRACT == 0 {
             return false;
@@ -89,7 +90,7 @@ impl<'a> Rule<'a> for UpliftFma {
         if mul & CONTRACT == 0 {
             return false;
         }
-        rw.replace_with(op, &math::FmaOp { a: m.lhs, b: m.rhs, c, fastmath: fastmath(add & mul), result: r.result, ..Default::default() })
+        rw.replace_with(op, &math::FmaOp { a: m.lhs, b: m.rhs, c, fastmath: fastmath(ctx, add & mul), result: r.result, ..Default::default() })
     }
 }
 
@@ -136,7 +137,7 @@ impl<'a> Rule<'a> for SincosFusion {
         let sin_ty = r.result;
         let cos_ty = r.result;
         let s = rw.create(&math::SincosOp { operand: r.operand, fastmath: r.fastmath.clone(), sin: sin_ty, cos: cos_ty, ..Default::default() }, first);
-        let (sv, cv) = (rw.ssa().op(s).result(0), rw.ssa().op(s).result(1));
+        let (sv, cv) = (rw.ssa().op(s).results()[0], rw.ssa().op(s).results()[1]);
         rw.replace(op, &[sv]);
         rw.replace(cos, &[cv]);
         true

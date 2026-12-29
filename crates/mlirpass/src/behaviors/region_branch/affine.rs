@@ -3,24 +3,24 @@
 use smallvec::smallvec;
 use core::ops::Range;
 
-use mlircontext::{Attr, AttrData, OpId};
+use mlircontext::{Attr, AttrData, OpId, Context, AttrTrait};
 use mlirformat::{AffineExpr, AffineMap};
-use StaticSingleAssignment;
+use mlircontext::StaticSingleAssignment;
 use mlirformat::dialects::affine;
 
 use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 只有一个常量结果的界（MLIR `getConstantBound` 用到的 `isSingleConstant`）
-fn single_constant(map: Attr) -> Option<i64> {
-    match AffineMap::try_from(map).ok()?.results.as_slice() {
+fn single_constant(ctx: &Context, map: Attr) -> Option<i64> {
+    match AffineMap::of(map, ctx)?.results.as_slice() {
         [AffineExpr::Const(c)] => Some(*c),
         _ => None}
 }
 
 /// 上下界都是常量时的迭代次数（MLIR `getTrivialConstantTripCount`）
-fn trivial_trip_count(f: &affine::ForOp) -> Option<u64> {
-    let (lb, ub) = (single_constant(&f.lower_bound_map)?, single_constant(&f.upper_bound_map)?);
-    let step = f.step_value();
+fn trivial_trip_count(ctx: &Context, f: &affine::ForOp) -> Option<u64> {
+    let (lb, ub) = (single_constant(ctx, f.lower_bound_map)?, single_constant(ctx, f.upper_bound_map)?);
+    let step = f.step_value(ctx);
     if step <= 0 {
         return None;
     }
@@ -29,7 +29,8 @@ fn trivial_trip_count(f: &affine::ForOp) -> Option<u64> {
 
 impl<'a> RegionBranch<'a> for affine::ForOp {
     fn successors(&self, _: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
-        let n = trivial_trip_count(self);
+        let ctx = _.ssa().ctx();
+        let n = trivial_trip_count(ctx, self);
         match (from, n) {
             (Point::Parent, Some(0)) => smallvec![Successor::Parent],
             (Point::Parent, Some(_)) => smallvec![Successor::Region(0)],

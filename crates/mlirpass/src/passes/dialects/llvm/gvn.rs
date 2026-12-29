@@ -18,6 +18,7 @@
 //!
 //! 指针宽度同 `llvm-sroa`，由选项 `ptr-bits` 给（缺省 64）。
 
+use crate::consts::CtxBuild;
 use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -164,7 +165,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 4. 存下沉
         {
-            let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).map(|o| ssa.op(o).result(0)).collect();
+            let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).map(|o| ssa.op(o).results()[0]).collect();
             for a in allocas {
                 self.sink_store(ssa, &succs, &preds, &tree, a);
             }
@@ -219,7 +220,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         let def = match ssa.value(sv.value).def() {
             mlircontext::Def::Result(d, _) => pos(ssa, d),
             mlircontext::Def::Arg(b, _) => tree.index(b),
-            mlircontext::Def::Forward => return false,
+            mlircontext::Def::Forward(_) => return false,
         };
         for &c in &caps {
             let Some(cb) = pos(ssa, c) else { return false };
@@ -293,6 +294,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 做一处沿块参数的读；做了返回 `true`
     fn phi_load(&self, ssa: &mut StaticSingleAssignment<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, memo: &mut PhiMemo) -> bool {
+        let ctx = &ssa.ctx().clone();
         /// 前驱的着落
         enum Src {
             Have(ValueId),
@@ -344,10 +346,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     // 地址在 H 外（各前驱读的都是 H 里这处）：按位置判断写
                     let acc = if outside { self.access(ssa, o) } else { None };
                     let at = acc.as_ref().map(|a| (a, mem));
-                    let src = if let Some(x) = self.available(ssa, pb, v, ssa.cfg().interners().legacy_type(l.res), (blocks, preds, hb), at) {
+                    let src = if let Some(x) = self.available(ssa, pb, v, l.res, (blocks, preds, hb), at) {
                         Src::Have(x)
                     } else if let Some(s) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<llvm::SelectOp>())
-                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, ssa.cfg().interners().legacy_type(l.res), (blocks, preds, hb), None), self.available(ssa, pb, s.false_value, ssa.cfg().interners().legacy_type(l.res), (blocks, preds, hb), None))
+                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, l.res, (blocks, preds, hb), None), self.available(ssa, pb, s.false_value, l.res, (blocks, preds, hb), None))
                     {
                         Src::Select(s.condition, a, b)
                     } else if ssa.op(term).is::<llvm::BrOp>() && (!outside || reload > 0) {
@@ -365,28 +367,28 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 if plan.len() != preds[h].len() || !fresh {
                     continue;
                 }
-                let ty = ssa.cfg().interners().legacy_type(l.res).clone();
-                let h_ty = ssa.cfg().interners().legacy_ty(&ty);
+                let ty = l.res.clone();
+                let h_ty = ty;
                 let arg = ssa.block_mut(hb).add_arg(h_ty, None);
                 for (pb, term, src) in plan {
                     let val = match src {
                         Src::Have(x) => x,
                         Src::Select(c, a, b) => {
-                            let h_res = ssa.cfg().interners().legacy_ty(&ty);
+                            let h_res = ty;
                             Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: c, true_value: a, false_value: b, res: h_res, ..Default::default() }, At::Before(term))
                         }
                         Src::Load(v) => {
                             let copy = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
                             ssa.op_mut(copy).set_operand(0, v);
-                            ssa.op(copy).result(0)
+                            ssa.op(copy).results()[0]
                         }
                     };
                     let (_, i, mut ins) = edge_operands(ssa, branches, pb, hb).expect("checked");
                     ins.push(val);
-                    branches.get(ssa.op(term).data().name()).expect("checked").set_operands(ssa, term, i, ins);
+                    branches.get(ctx.sym_str(ssa.op(term).data().name())).expect("checked").set_operands(ssa, term, i, ins);
                 }
-                let res = ssa.op(o).result(0);
+                let res = ssa.op(o).results()[0];
                 // 改到的块：这个头、各前驱（终结符的实参、补读 / select）、读的结果的使用者所在的块（往外找到本 region 的块）
                 let mut touched: Vec<usize> = alloc::vec![h];
                 touched.extend(preds[h].iter().copied());
@@ -414,6 +416,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 走到第一个有多个前驱的块 H（途中的写按位置判断改不到它），在 H 上加块参数接各前驱末尾已有的值（至多一个前驱
     /// 以 `br` 进 H 时补读）。没转过的循环：头里先调用、下一块再读的循环变量（hex encode 里 String 的 len 跨过 next 的调用）
     fn phi_load_up(&self, ssa: &mut StaticSingleAssignment<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
+        let ctx = &ssa.ctx().clone();
         let branches = &self.gvn.branches;
         for (x, &xb) in blocks.iter().enumerate().skip(1) {
             if preds[x].len() != 1 {
@@ -472,8 +475,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                         Some(g) if !in_chain(g.base) && !g.dynamic_indices.iter().any(|&d| in_chain(d)) => ssa.value(l.addr).defining_op(),
                         Some(g) if !in_chain(g.base) => {
                             let hargs = ssa.block(hb).args().to_vec();
-                            let size = match &g.elem_type {
-                                AttrData::Type(t) => crate::layout::size_of(&crate::layout::LlvmLayout::<P>::new(), t),
+                            let size = match ctx.attr_data(g.elem_type) {
+                                AttrData::Type(t) => crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<P>::new(), *t),
                                 _ => None,
                             };
                             let found = match (g.dynamic_indices.as_slice(), size) {
@@ -497,7 +500,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     let pb = blocks[p];
                     let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
                     let found = match trans {
-                        None => self.available(ssa, pb, l.addr, ssa.cfg().interners().legacy_type(l.res), (blocks, preds, hb), Some((&acc, mem))),
+                        None => self.available(ssa, pb, l.addr, l.res, (blocks, preds, hb), Some((&acc, mem))),
                         Some((base, k, c, sz)) => {
                             let Some(&v) = ins.get(k) else { break };
                             // 传进来的值可能是只有一个前驱的块的块参数：追到那条边上传进来的值（常量才能按字节偏移比、补读）
@@ -515,14 +518,14 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                                 if let Some(g2) = ssa.value(a).defining::<llvm::GEPOp>()
                                     && g2.base == base
                                     && let [j] = g2.dynamic_indices.as_slice()
-                                    && matches!(&g2.elem_type, AttrData::Type(t) if crate::layout::size_of(&crate::layout::LlvmLayout::<P>::new(), t) == Some(sz))
+                                    && matches!(ctx.attr_data(g2.elem_type), AttrData::Type(t) if crate::layout::size_of(ctx, &crate::layout::LlvmLayout::<P>::new(), *t) == Some(sz))
                                     && (crate::analysis::offset_from(ssa, *j, v) == Some(c) || crate::analysis::offset_from(ssa, v, *j) == Some(c.wrapping_neg()))
                                 {
                                     return true;
                                 }
                                 konst.is_some_and(|off| crate::analysis::ptr_offset(ssa, a, base) == Some(off))
                             };
-                            let got = self.available_with(ssa, pb, &same, ssa.cfg().interners().legacy_type(l.res), (blocks, preds, hb), None);
+                            let got = self.available_with(ssa, pb, &same, l.res, (blocks, preds, hb), None);
                             if got.is_none() && reload > 0 && ssa.op(term).is::<llvm::BrOp>() && let Some(off) = konst {
                                 reload -= 1;
                                 trans_reload.push((pb, off));
@@ -547,8 +550,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 if plan.len() != preds[h].len() || plan.iter().all(|(_, _, v)| v.is_none()) {
                     continue;
                 }
-                let arg_ty = ssa.cfg().interners().legacy_type(l.res).clone();
-                let h_ty = ssa.cfg().interners().legacy_ty(&arg_ty);
+                let arg_ty = l.res.clone();
+                let h_ty = arg_ty;
                 let arg = ssa.block_mut(hb).add_arg(h_ty, None);
                 for (pb, term, v) in plan {
                     let val = match v {
@@ -561,8 +564,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                             let g = llvm::GEPOp {
                                 base,
                                 dynamic_indices: Vec::new(),
-                                raw_constant_indices: Attribute::dense_array(32, &[off]),
-                                elem_type: AttrData::Type(Ty::I8),
+                                raw_constant_indices: ctx.dense_array(32, &[off]),
+                                elem_type: ctx.attr(AttrData::Type(Ty::I8)),
                                 res: pty,
                                 ..Default::default()
                             };
@@ -570,7 +573,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                             let copy = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
                             ssa.op_mut(copy).set_operand(0, ga);
-                            ssa.op(copy).result(0)
+                            ssa.op(copy).results()[0]
                         }
                         None => {
                             let copy = ssa.op_mut(o).clone_op(&mut mlircontext::Mapping::new());
@@ -578,17 +581,17 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                             if let Some(g) = gep_copy {
                                 let gc = ssa.op_mut(g).clone_op(&mut mlircontext::Mapping::new());
                                 ssa.op_mut(gc).insert(At::Before(copy));
-                                let ga = ssa.op(gc).result(0);
+                                let ga = ssa.op(gc).results()[0];
                                 ssa.op_mut(copy).set_operand(0, ga);
                             }
-                            ssa.op(copy).result(0)
+                            ssa.op(copy).results()[0]
                         }
                     };
                     let (_, i, mut ins) = edge_operands(ssa, branches, pb, hb).expect("checked");
                     ins.push(val);
-                    branches.get(ssa.op(term).data().name()).expect("checked").set_operands(ssa, term, i, ins);
+                    branches.get(ctx.sym_str(ssa.op(term).data().name())).expect("checked").set_operands(ssa, term, i, ins);
                 }
-                let res = ssa.op(o).result(0);
+                let res = ssa.op(o).results()[0];
                 ssa.value_mut(res).replace_all_uses(arg);
                 ssa.op_mut(o).erase();
                 return true;
@@ -599,6 +602,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 由 `from` 的终结符进入 `to`（`to` 只有这一个前驱）：把能确定的值换成常量
     fn propagate(&mut self, ssa: &mut StaticSingleAssignment<'_>, tree: &RegionDom, from: usize, to: usize) {
+        let ctx = &ssa.ctx().clone();
         let (pb, tb) = (tree.blocks[from], tree.blocks[to]);
         let Some(term) = ssa.block(pb).last_op() else { return };
         let mut facts: Vec<(ValueId, u64)> = Vec::new();
@@ -614,7 +618,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 let known = (known.0, if taken { known.1 } else { !known.1 & 7 });
                 for u in ssa.value(i.lhs).uses() {
                     let Some(j) = ssa.op(u.op).get::<llvm::ICmpOp>() else { continue };
-                    let r = ssa.op(u.op).result(0);
+                    let r = ssa.op(u.op).results()[0];
                     if r == c.condition {
                         continue;
                     }
@@ -652,7 +656,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             if s.default_destination == tb {
                 return;
             }
-            let Some(values) = case_values(&s.case_values) else { return };
+            let Some(values) = case_values(ctx, &s.case_values) else { return };
             let mut hit = s.case_destinations.iter().zip(&values).filter(|(d, _)| **d == tb).map(|(_, v)| *v);
             if let (Some(k), None) = (hit.next(), hit.next()) {
                 facts.push((s.value, k as u64));
@@ -667,7 +671,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         while i < facts.len() {
             let (v, k) = facts[i];
             if let Some(x) = ssa.value(v).defining::<llvm::XOrOp>()
-                && ssa.value(v).ty().scalar_int_width() == Some(1)
+                && ctx.scalar_int_width(ssa.value(v).ty()) == Some(1)
             {
                 let t = |w: ValueId| ssa.const_int(w).and_then(ApInt::as_u64) == Some(1);
                 let other = if t(x.rhs) { Some(x.lhs) } else if t(x.lhs) { Some(x.rhs) } else { None };
@@ -681,14 +685,14 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
         let dominated = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
         for &(v, k) in &facts {
-            if ssa.value(v).ty().scalar_int_width() != Some(1) {
+            if ctx.scalar_int_width(ssa.value(v).ty()) != Some(1) {
                 continue;
             }
             let sels: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| ssa.op(o).get::<llvm::SelectOp>().is_some_and(|s| s.condition == v)).collect();
             for so in sels {
                 let Some(sel) = ssa.op(so).get::<llvm::SelectOp>() else { continue };
                 let arm = if k & 1 == 1 { sel.true_value } else { sel.false_value };
-                let r = ssa.op(so).result(0);
+                let r = ssa.op(so).results()[0];
                 let uses: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).filter(|&o| dominated(ssa, o)).collect();
                 if !uses.is_empty() {
                     ssa.value_mut(r).replace_uses_if(arm, |u| uses.contains(&u.op));
@@ -700,7 +704,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 continue;
             }
             let ty = ssa.value(v).ty().clone();
-            let Some(w) = ty.scalar_int_width() else { continue };
+            let Some(w) = ctx.scalar_int_width(ty) else { continue };
             let dominated = |ssa: &StaticSingleAssignment<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
             if !ssa.value(v).uses().iter().any(|u| dominated(ssa, u.op)) {
                 continue;
@@ -709,10 +713,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 AttrData::Bool(k & 1 == 1)
             } else {
                 let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
-                Attribute::of_int(k as i128, IntoStatic::into_static(ty.clone()))
+                ctx.attr(AttrData::int(k as i128, Some(ty.clone())))
             };
             let mut b = Build::new(ssa, self.cx.dialects());
-            let h_res = b.ssa.cfg().interners().legacy_ty(&IntoStatic::into_static(ty));
+            let h_res = ty;
             let c = b.value(&llvm::ConstantOp { value, res: h_res, ..Default::default() }, At::Start(tb));
             let at = |ssa: &StaticSingleAssignment<'_>, o: OpId| o != ssa.value(c).defining_op().expect("constant") && dominated(ssa, o);
             let uses: Vec<_> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| at(ssa, o)).collect();
@@ -745,7 +749,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             {
                 let Some(acc) = self.access(ssa, o) else { continue };
                 let loc = mem.loc(ssa, &acc);
-                let res = ssa.op(o).result(0);
+                let res = ssa.op(o).results()[0];
                 let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty() == l.res).map(|k| k.val);
                 // 读 select(c, p, q)、p 与 q 处刚读过（中间没有改到它们的写）时，改成在两个读出的值
                 // 之间选（同 LLVM InstCombine 两边都已读过的 load(select)）——sort bidirectional_merge 每步读 l、读 r、比较后
@@ -920,7 +924,7 @@ mod tests {
     use super::*;
     use crate::{InstCombine, PassManager};
 
-    fn run(src: &str) -> String {
+    fn run(ctx: &Context, src: &str) -> String {
         let mut ds = Dialects::new();
         ds.add(builtin::BuiltinDialect::all());
         ds.add(llvm::LlvmDialect::all());
@@ -933,7 +937,7 @@ mod tests {
 
     /// 从入口走不到的块：谁也不支配它，条件的值不往里传；它自己的分支也不往下传。走得到的块照常传
     #[test]
-    fn unreachable_blocks_get_no_conditions() {
+    fn unreachable_blocks_get_no_conditions(ctx: &Context) {
         let src = "llvm.func @g(i1)
 llvm.func @f(%c: i1) {
   llvm.cond_br %c, ^bb1, ^bb2
@@ -964,7 +968,7 @@ llvm.func @f(%c: i1) {
 
     /// 存下沉：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
     #[test]
-    fn sink_store_to_capture() {
+    fn sink_store_to_capture(ctx: &Context) {
         let src = r#"llvm.func @g(!llvm.ptr)
 llvm.func @f(%n: i64, %out: !llvm.ptr) {
   %c1 = llvm.mlir.constant(1 : i64) : i64
