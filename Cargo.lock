@@ -228,6 +228,16 @@ dependencies = [
 [[package]]
 name = "mlircontext"
 version = "0.6.0-stage.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb15b9bb68d77e15f0b4d12118bc73cafaeb3989454fb6a9499c9949644a657d"
+dependencies = [
+ "fixedbitset",
+ "smallvec",
+]
+
+[[package]]
+name = "mlircontext"
+version = "0.6.0"
 dependencies = [
  "fixedbitset",
  "smallvec",
