@@ -1,50 +1,39 @@
-//! mliruno 上下文：`Context`（相对单例）、`Operation`，以及 `Op` / `TypeTrait` / `AttrTrait`
-//! 等基础 trait；IR 的原始数据（id、字符串、类型、属性、常量等）也在这里。
+//! mliruno 上下文：IR 的通用数据与基础 trait，不认识任何具体方言。
+//!
+//! - 存储：[`Operation`]（op 的无类型原始状态）、[`TypeData`]、[`AttrData`]；
+//! - 句柄：[`Ty`]、[`Attr`]、[`Sym`]，内容在 [`Interners`] 里各存一份；
+//! - trait：[`Op`]、[`TypeTrait`]、[`AttrTrait`]，结构化的 op、类型、属性经它们与原始数据互转。
+//!
+//! 文字的解析与打印、常量运算、仿射运算都不在这里。
 
 extern crate alloc;
 
-mod abi;
-// borrowed from the old mliruno mlircontext as it is
-#[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err)]
-mod affine;
+mod attr_data;
 mod bit_wide;
-mod constant;
 mod context;
-// borrowed from the old mliruno mlircontext as it is: its keywords read by `TryFrom<&str>`
-#[allow(clippy::try_from_instead_of_from_str)]
-mod data;
-mod error;
+mod handle;
 mod hash;
-mod interned;
+mod id;
 mod interner;
-// borrowed from the old mliruno mlircontext as it is
-#[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::manual_div_ceil)]
-mod num;
+mod interners;
 mod op;
 mod operation;
-mod owned;
-mod shaped;
 mod slot;
-mod text;
 mod trait_names;
 mod traits;
+mod type_data;
 
-pub use abi::{ABI, AbiArgs, AbiCall, AbiClass, AbiLoc};
-pub use affine::{AffineExpr, AffineMap, AffineSet, Bin as AffineBin};
+pub use attr_data::AttrData;
 pub use bit_wide::BitWide;
-pub use constant::{Const, FloatBits, IntBits, Scalar};
-pub use context::{Context, Interners};
-pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
-pub use error::Error;
+pub use context::Context;
+pub use handle::{Attr, Sym, Ty};
 pub use hash::{IdHasher, IdMap, IdSet};
-pub use interned::{Attr, KindSlots, Sym, Ty, TypeData};
+pub use id::{BlockId, Id, OpId, RegionId, ValueId};
 pub use interner::Interner;
-pub use num::{ApFloat, ApInt, WideFloat};
+pub use interners::Interners;
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
-pub use owned::IntoStatic;
-pub use shaped::{MemRefType, ShapedType, StridedLayout, TensorType, VectorType};
-pub use slot::{Slot, SlotArity};
-pub use text::{Sep, Signature, Untyped};
+pub use slot::{KindSlots, Slot, SlotArity};
 pub use trait_names::Traits;
 pub use traits::{AttrTrait, TypeTrait};
+pub use type_data::{Dim, FloatKind, ShapedKind, Signedness, TypeData};

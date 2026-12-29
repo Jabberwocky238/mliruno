@@ -1,0 +1,206 @@
+//! [`Interners`]：[`Context`](crate::Context) 的驻留表。
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+
+use crate::type_data::{PRESETS, preset};
+use crate::{Attr, AttrData, Dim, Interner, KindSlots, ShapedKind, Signedness, Slot, Sym, Ty, TypeData};
+
+/// 类型、属性、字符串与 op 槽位表的驻留表。[`Context`](crate::Context) 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
+/// 所以各处驻留出的句柄可以直接比较
+#[derive(Debug, Clone)]
+pub struct Interners {
+    types: Arc<Interner<TypeData>>,
+    attrs: Arc<Interner<AttrData>>,
+    syms: Arc<Interner<Box<str>>>,
+    /// 各 op 的槽位表，按注册编号（properties 的名字从这里取）
+    kinds: Arc<Interner<KindSlots>>,
+}
+
+/// 预置的类型、单元属性、空串已在各自的固定编号上
+impl Default for Interners {
+    fn default() -> Self {
+        let (types, attrs, syms) = (Interner::new(), Interner::new(), Interner::new());
+        for (ty, data) in PRESETS {
+            let id = types.intern(data);
+            debug_assert_eq!(id, ty.index());
+        }
+        let (unit, empty) = (attrs.intern(AttrData::Unit), syms.intern(Box::from("")));
+        debug_assert_eq!((unit, empty), (Attr::UNIT.index(), Sym::EMPTY.index()));
+        Self { types: Arc::new(types), attrs: Arc::new(attrs), syms: Arc::new(syms), kinds: Arc::new(Interner::new()) }
+    }
+}
+
+impl Interners {
+    /// 与 `o` 是不是同一份表：是才能拿一边的句柄到另一边取
+    #[inline]
+    pub fn same(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.types, &o.types)
+    }
+
+    // ---- 类型 ----
+
+    /// 驻留类型
+    #[inline]
+    pub fn ty(&self, data: TypeData) -> Ty {
+        preset(&data).unwrap_or_else(|| Ty::at(self.types.intern(data)))
+    }
+
+    /// 类型 `t` 的内容
+    #[inline]
+    pub fn ty_data(&self, t: Ty) -> &TypeData {
+        self.types.get(t.index())
+    }
+
+    /// 无符号约定的 `width` 位整数（`i32`）
+    #[inline]
+    pub fn int(&self, width: u32) -> Ty {
+        self.ty(TypeData::Integer { signedness: Signedness::Signless, width })
+    }
+
+    /// 定长向量 `vector<AxBx..xelem>`
+    pub fn vector(&self, dims: &[i64], elem: Ty) -> Ty {
+        let shape = Some(dims.iter().map(|&n| Dim::Static(n)).collect());
+        self.ty(TypeData::Shaped { kind: ShapedKind::Vector, shape, elem, extras: Box::from([]) })
+    }
+
+    /// 元素类型（没有形状的就是它自己）
+    #[inline]
+    pub fn elem(&self, t: Ty) -> Ty {
+        match self.ty_data(t) {
+            TypeData::Shaped { elem, .. } => *elem,
+            _ => t,
+        }
+    }
+
+    /// 元素的位宽（`index` 按 64）；元素不是整数、浮点为 `None`
+    pub fn bit_width(&self, t: Ty) -> Option<u32> {
+        match self.ty_data(self.elem(t)) {
+            TypeData::Integer { width, .. } => Some(*width),
+            TypeData::Index => Some(64),
+            TypeData::Float(k) => Some(k.bits()),
+            _ => None,
+        }
+    }
+
+    /// 元素个数（没有形状的为 1，可伸缩维按最小长度）；有动态维、无秩、放不下为 `None`
+    pub fn element_count(&self, t: Ty) -> Option<usize> {
+        let TypeData::Shaped { shape, .. } = self.ty_data(t) else { return Some(1) };
+        shape.as_deref()?.iter().try_fold(1usize, |n, d| match d {
+            Dim::Static(k) | Dim::Scalable(k) => n.checked_mul(usize::try_from(*k).ok()?),
+            Dim::Dynamic => None,
+        })
+    }
+
+    // ---- 属性 ----
+
+    /// 驻留属性
+    #[inline]
+    pub fn attr(&self, data: AttrData) -> Attr {
+        if data == AttrData::Unit { Attr::UNIT } else { Attr::at(self.attrs.intern(data)) }
+    }
+
+    /// 属性 `a` 的内容
+    #[inline]
+    pub fn attr_data(&self, a: Attr) -> &AttrData {
+        self.attrs.get(a.index())
+    }
+
+    // ---- 字符串 ----
+
+    /// 驻留字符串；已有的不分配
+    pub fn sym(&self, s: &str) -> Sym {
+        Sym::at(self.syms.intern_by(s, |x, k| **x == *k, || Box::from(s)))
+    }
+
+    /// 字符串 `s` 的内容
+    #[inline]
+    pub fn sym_str(&self, s: Sym) -> &str {
+        self.syms.get(s.index())
+    }
+
+    // ---- op 的槽位表 ----
+
+    /// 登记编号为 `kind` 的 op 的槽位表（注册时；同一编号只记第一次的）与它有没有 operand / 结果分段属性
+    pub fn declare_slots(&self, kind: u32, slots: &'static [Slot], segs: [bool; 2]) {
+        self.kinds.intern_by(&kind, |k, &kind| k.kind() == kind, || KindSlots::new(kind, slots, segs));
+    }
+
+    /// 编号为 `kind` 的 op 的槽位表；没登记过为 `None`
+    pub fn kind_slots(&self, kind: u32) -> Option<&KindSlots> {
+        self.kinds.find_by(&kind, |k, &kind| k.kind() == kind).map(|id| self.kinds.get(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FloatKind;
+
+    #[test]
+    fn presets_at_fixed_ids() {
+        let t = Interners::default();
+        for (ty, data) in PRESETS {
+            assert_eq!(t.ty_data(ty), &data);
+            assert_eq!(t.ty(data), ty);
+        }
+        assert_eq!(t.attr(AttrData::Unit), Attr::default());
+        assert_eq!(t.attr_data(Attr::UNIT), &AttrData::Unit);
+        assert_eq!((t.sym(""), t.sym_str(Sym::default())), (Sym::EMPTY, ""));
+    }
+
+    /// 内容相同给同一个句柄；符号、宽度、形状、参数不同的各是各的
+    #[test]
+    fn same_content_same_handle() {
+        let t = Interners::default();
+        assert_eq!(t.vector(&[4], Ty::F32), t.vector(&[4], Ty::F32));
+        assert_ne!(t.vector(&[4], Ty::F32), t.vector(&[2, 2], Ty::F32));
+        assert_ne!(t.ty(TypeData::Integer { signedness: Signedness::Unsigned, width: 32 }), Ty::I32);
+        let array = |n: i64, elem| {
+            let params = Box::from([t.attr(AttrData::int(n.into(), None)), t.attr(AttrData::Type(elem))]);
+            t.ty(TypeData::Extended { name: t.sym("llvm.array"), params })
+        };
+        assert_eq!(array(4, Ty::I32), array(4, Ty::I32));
+        assert_ne!(array(4, Ty::I32), array(5, Ty::I32));
+        assert_ne!(array(4, Ty::I32), array(4, Ty::I64));
+    }
+
+    /// 浮点按位区分：0 与 -0、两种 NaN 各是各的，嵌在数组、字典里也一样
+    #[test]
+    fn floats_by_bits() {
+        let t = Interners::default();
+        let float = |bits| t.attr(AttrData::Float { kind: FloatKind::F64, bits: [bits, 0], ty: Some(Ty::F64) });
+        let nested = |a| t.attr(AttrData::Dict(Box::from([(t.sym("k"), t.attr(AttrData::Array(Box::from([a]))))])));
+        let bits = [0, 1 << 63, 0x7ff8_0000_0000_0000, 0x7ff8_0000_0000_0001];
+        for (i, &a) in bits.iter().enumerate() {
+            for (j, &b) in bits.iter().enumerate() {
+                assert_eq!(float(a) == float(b), i == j);
+                assert_eq!(nested(float(a)) == nested(float(b)), i == j);
+            }
+        }
+    }
+
+    #[test]
+    fn element_queries() {
+        let t = Interners::default();
+        let shaped = |kind, shape: Option<&[Dim]>, elem| t.ty(TypeData::Shaped { kind, shape: shape.map(Box::from), elem, extras: Box::from([]) });
+        let v = t.vector(&[2, 3], Ty::BF16);
+        assert_eq!((t.elem(v), t.bit_width(v), t.element_count(v)), (Ty::BF16, Some(16), Some(6)));
+        assert_eq!((t.elem(Ty::INDEX), t.bit_width(Ty::INDEX), t.element_count(Ty::INDEX)), (Ty::INDEX, Some(64), Some(1)));
+        assert_eq!(t.element_count(shaped(ShapedKind::Vector, Some(&[Dim::Scalable(4)]), Ty::I8)), Some(4));
+        assert_eq!(t.element_count(shaped(ShapedKind::Tensor, Some(&[Dim::Static(2), Dim::Dynamic]), Ty::I8)), None);
+        assert_eq!(t.element_count(shaped(ShapedKind::MemRef, None, Ty::I8)), None);
+        assert_eq!(t.bit_width(t.ty(TypeData::Complex(Ty::F32))), None);
+    }
+
+    #[test]
+    fn slots_by_kind() {
+        const SLOTS: &[Slot] = &[Slot::prop("value")];
+        let t = Interners::default();
+        t.declare_slots(7, SLOTS, [true, false]);
+        let k = t.kind_slots(7).unwrap();
+        assert_eq!(k.slots(), SLOTS);
+        assert!(k.prop_names().eq(["value", "operandSegmentSizes"]));
+        assert!(t.kind_slots(8).is_none());
+    }
+}
