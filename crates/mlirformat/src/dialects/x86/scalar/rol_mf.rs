@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "66 D3 /0(addr) o16 \
         | D3 /0(addr) o32 \
         | REX.W D3 /0(addr) \
-        | D2 /0(addr)",
-    traits(AttrSizedOperandSegments)
+        | D2 /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct RolMf {

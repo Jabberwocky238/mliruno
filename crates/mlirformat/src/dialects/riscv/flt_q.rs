@@ -1,19 +1,20 @@
 //! `riscv.flt_q`：FLT.Q（Q 扩展），`flt.q rd, rs1, rs2`。
 //!
-//! 编码与共用实现见 `frtype.rs`。
+//! 汇编读写见 `frtype.rs`。
 
 use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
 use super::frtype::{Alias, Form};
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use super::reg::{Fpr, Gpr};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// FLT.Q：四精度比较小于则置 1
 #[mlir::op(
     "riscv.flt_q",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    mcfmt = "1010011 rs2:5 rs1:5 001 rd:5 1010011",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -29,7 +30,7 @@ pub struct FltQ {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.flt_q", mnemonic: "flt.q", bits: 0xA600_1053, alias: Alias::Swap("fgt.q") };
+const FORM: Form = Form { op: "riscv.flt_q", mnemonic: "flt.q", alias: Alias::Swap("fgt.q") };
 
 impl<'a> AsmParse<'a> for FltQ {
     const MNEMONICS: &'static [&'static str] = &["flt.q", "fgt.q"];
@@ -42,21 +43,6 @@ impl<'a> AsmParse<'a> for FltQ {
 impl AsmPrint for FltQ {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for FltQ {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
-    }
-}
-
-impl MCPrint for FltQ {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(self.rs1, self.rs2, self.rd, ssa)?);
-        Ok(())
     }
 }
 

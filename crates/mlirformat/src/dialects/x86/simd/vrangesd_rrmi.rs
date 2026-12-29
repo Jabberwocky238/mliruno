@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vrangesd_rrmi",
     asmfmt = "vrangesd $dst:xmm1 {k1}{z}, $src1:xmm2, $addr:m64, $imm:imm8",
-    mcfmt = "EVEX.LIG.66.0F3A.W1(src1) 51 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.66.0F3A.W1(src1) 51 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VrangesdRrmi {

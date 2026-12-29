@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "w16: 66 3B /r(src1, addr) o16 \
         | w32: 3B /r(src1, addr) o32 \
         | w64: REX.W 3B /r(src1, addr) \
-        | w8: 3A /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | w8: 3A /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct CmpRm {

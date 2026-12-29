@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vpermq $dst:ymm1 {k1}{z}, $src1:ymm2, $addr:m256/m64bcst \
         | vpermq $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512/m64bcst",
     mcfmt = "EVEX.256.66.0F38.W1(src1) 36 /r(dst, addr) \
-        | EVEX.512.66.0F38.W1(src1) 36 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1(src1) 36 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VpermqRrm {

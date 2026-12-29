@@ -5,9 +5,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, FloatKind, MemRefType, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, FloatKind, MemRefType, ShapedKind, Type};
 
-use crate::{Constraint, SsaCfg, VerifyMsg};
+use crate::{Constraint, VerifyMsg};
 
 /// 上游 `kWarpSize`
 const WARP_SIZE: i64 = 32;
@@ -160,9 +160,9 @@ fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crat
 /// `nvgpu.device_async_copy`：`DeviceAsyncCopyOp::verify`
 pub struct DeviceAsyncCopy;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'static>, &bool)> for DeviceAsyncCopy {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dst, dst_indices, src, src_indices, dst_elements, bypass_l1): (&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
-        let (s, d) = (ssa.value(*src).ty(), ssa.value(*dst).ty());
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Attribute<'static>, &bool)> for DeviceAsyncCopy {
+    fn check((dst, dst_indices, src, src_indices, dst_elements, bypass_l1): (&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
+        let (s, d) = (src, dst);
         if !last_dim_unit_stride(s) {
             return Err(String::from("source memref most minor dim must have unit stride").into());
         }
@@ -208,12 +208,12 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'s
 }
 
 /// 上游 `verifyMmaSyncOp`（`mma.sync` 与 `mma.sp.sync` 共用）
-fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), crate::VerifyMsg> {
+fn mma_sync(a: &Type<'_>, b: &Type<'_>, c: &Type<'_>, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), crate::VerifyMsg> {
     let shape3 = mma_shape.ints().unwrap_or_default();
     if shape3.len() != 3 {
         return Err(String::from("mmaShape must have exactly 3 elements").into());
     }
-    let (at, bt, ct) = (ssa.value(a).ty(), ssa.value(b).ty(), ssa.value(c).ty());
+    let (at, bt, ct) = (a, b, c);
     let (ash, bsh, csh) = (shape(at), shape(bt), shape(ct));
     let ae = at.element_type();
     if sparse && float(ae, FloatKind::F64) {
@@ -267,30 +267,30 @@ fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &At
 /// `nvgpu.mma.sync`：`MmaSyncOp::verify`
 pub struct MmaSync;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)> for MmaSync {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
-        mma_sync(ssa, *a, *b, *c, s, *tf32, false)
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &bool)> for MmaSync {
+    fn check((a, b, c, s, tf32): (&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
+        mma_sync(a, b, c, s, *tf32, false)
     }
 }
 
 /// `nvgpu.mma.sp.sync`：`MmaSparseSyncOp::verify`
 pub struct MmaSparseSync;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, selector, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
+    fn check((a, b, c, s, selector, tf32): (&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
         if selector.as_ref().and_then(|x| x.as_i64()).unwrap_or(0) > 1 {
             return Err(String::from("sparsity selector should be 0 or 1").into());
         }
-        mma_sync(ssa, *a, *b, *c, s, *tf32, true)
+        mma_sync(a, b, c, s, *tf32, true)
     }
 }
 
 /// 上游 `PredOpTrait<"matrixA and matrixB have same element type", ..>`（`mma.sync` / `mma.sp.sync`）
 pub struct SameAbElement;
 
-impl Constraint<(&ValueId, &ValueId)> for SameAbElement {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        if ssa.value(*a).ty().element_type() == ssa.value(*b).ty().element_type() {
+impl Constraint<(&Type<'_>, &Type<'_>)> for SameAbElement {
+    fn check((a, b): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
+        if a.element_type() == b.element_type() {
             Ok(())
         } else {
             Err(String::from("failed to verify that matrixA and matrixB have same element type").into())
@@ -301,9 +301,9 @@ impl Constraint<(&ValueId, &ValueId)> for SameAbElement {
 /// `nvgpu.ldmatrix`：`LdMatrixOp::verify` 与 `PredOpTrait<"srcMemref and res have same element type">`
 pub struct LdMatrix;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for LdMatrix {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, transpose, num_tiles, res): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let src = ssa.value(*src).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for LdMatrix {
+    fn check((src, transpose, num_tiles, res): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let src = src;
         if src.element_type() != res.element_type() {
             return Err(String::from("failed to verify that srcMemref and res have same element type").into());
         }
@@ -335,10 +335,10 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'stat
 /// `nvgpu.tma.async.load` / `nvgpu.tma.async.store`：`TmaAsyncLoadOp::verify` / `TmaAsyncStoreOp::verify`
 pub struct TmaAsync;
 
-impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for TmaAsync {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, desc, coordinates): (&ValueId, &ValueId, &Vec<ValueId>)) -> Result<(), crate::VerifyMsg> {
-        let desc = ssa.value(*desc).ty();
-        tma_descriptor(desc, Some(ssa.value(*memref).ty()))?;
+impl Constraint<(&Type<'_>, &Type<'_>, &[&Type<'_>])> for TmaAsync {
+    fn check((memref, desc, coordinates): (&Type<'_>, &Type<'_>, &[&Type<'_>])) -> Result<(), crate::VerifyMsg> {
+        let desc = desc;
+        tma_descriptor(desc, Some(memref))?;
         if coordinates.len() > MAX_TMA_TENSOR_DIMENSION {
             return Err(VerifyMsg::plain(format!("Maximum {MAX_TMA_TENSOR_DIMENSION} coordinates are supported.")));
         }
@@ -352,8 +352,8 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for TmaAsync {
 /// `nvgpu.tma.create.descriptor`：`TmaCreateDescriptorOp::verify`
 pub struct TmaCreateDescriptor;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for TmaCreateDescriptor {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (box_dimensions, tensor_map): (&Vec<ValueId>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for TmaCreateDescriptor {
+    fn check((box_dimensions, tensor_map): (&[&Type<'_>], &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         if box_dimensions.len() > MAX_TMA_TENSOR_DIMENSION {
             return Err(VerifyMsg::plain(format!("Maximum {MAX_TMA_TENSOR_DIMENSION} coordinates are supported.")));
         }
@@ -364,9 +364,9 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for TmaCreateDescriptor {
 /// `nvgpu.warpgroup.generate.descriptor`：`WarpgroupGenerateDescriptorOp::verify`
 pub struct WarpgroupGenerateDescriptor;
 
-impl Constraint<(&ValueId,)> for WarpgroupGenerateDescriptor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor_map,): (&ValueId,)) -> Result<(), crate::VerifyMsg> {
-        let t = ssa.value(*tensor_map).ty();
+impl Constraint<(&Type<'_>,)> for WarpgroupGenerateDescriptor {
+    fn check((tensor_map,): (&Type<'_>,)) -> Result<(), crate::VerifyMsg> {
+        let t = tensor_map;
         tma_descriptor(t, None)?;
         if param(t, "swizzle").map(str::to_ascii_lowercase).as_deref() != Some("swizzle_128b") {
             return Err(VerifyMsg::plain(String::from("supports only swizzle_128b is supported for the time being")));
@@ -401,12 +401,12 @@ fn wgmma_n(n: i64, a: &Type<'_>) -> bool {
 /// `nvgpu.warpgroup.mma`：`WarpgroupMmaOp::verify`
 pub struct WarpgroupMma;
 
-impl Constraint<(&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)> for WarpgroupMma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (da, db, ta, tb, c, d): (&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, &Type<'_>, &Type<'static>)> for WarpgroupMma {
+    fn check((da, db, ta, tb, c, d): (&Type<'_>, &Type<'_>, &bool, &bool, &Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         if *ta && !*tb {
             return Err(String::from("supports non-transpose A (Row Major) and transpose B (Column Major) for the time being ").into());
         }
-        let (Some(a), Some(b), Some(mc), Some(md)) = (tensor_of(ssa.value(*da).ty()), tensor_of(ssa.value(*db).ty()), fragmented(ssa.value(*c).ty()), fragmented(d)) else { return Ok(()) };
+        let (Some(a), Some(b), Some(mc), Some(md)) = (tensor_of(da), tensor_of(db), fragmented(c), fragmented(d)) else { return Ok(()) };
         if mc != md {
             return Err(String::from("type of matrix C and matrix D must be the same").into());
         }
@@ -440,10 +440,10 @@ impl Constraint<(&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)> fo
 /// `nvgpu.warpgroup.mma.store`：`WarpgroupMmaStoreOp::verify`
 pub struct WarpgroupMmaStore;
 
-impl Constraint<(&ValueId, &ValueId)> for WarpgroupMmaStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (matrix_d, dst): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        let Some(v) = fragmented(ssa.value(*matrix_d).ty()) else { return Ok(()) };
-        let m = ssa.value(*dst).ty();
+impl Constraint<(&Type<'_>, &Type<'_>)> for WarpgroupMmaStore {
+    fn check((matrix_d, dst): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
+        let Some(v) = fragmented(matrix_d) else { return Ok(()) };
+        let m = dst;
         if !float(v.element_type(), FloatKind::F32) {
             return Err(String::from("hit a limitation: only f32 results for the time being").into());
         }
@@ -460,7 +460,7 @@ impl Constraint<(&ValueId, &ValueId)> for WarpgroupMmaStore {
 pub struct WarpgroupMmaInitAccumulator;
 
 impl Constraint<(&Type<'static>,)> for WarpgroupMmaInitAccumulator {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (acc,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check((acc,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
         let Some(v) = fragmented(acc) else { return Ok(()) };
         let s = shape(&v);
         let (m, n) = (s.first().copied().unwrap_or(0), s.get(1).copied().unwrap_or(0));
@@ -475,7 +475,7 @@ impl Constraint<(&Type<'static>,)> for WarpgroupMmaInitAccumulator {
 pub struct Rcp;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Rcp {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rounding, approx, ftz): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check((rounding, approx, ftz): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let on = |a: &Option<Attribute<'static>>| a.as_ref().and_then(Attribute::as_bool).unwrap_or(false);
         if !on(approx) || !on(ftz) {
             return Err(String::from("has a limitation. non-approx or non-ftz is not supported yet.").into());
@@ -508,9 +508,9 @@ fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), crate::VerifyMsg>
 /// `nvgpu.truncf`：`TruncfOp::verify`
 pub struct Truncf;
 
-impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<'static>)> for Truncf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, rnd_attr, random_bits, out): (&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>, &Type<'static>)> for Truncf {
+    fn check((input, rnd_attr, random_bits, out): (&Type<'_>, &Option<Attribute<'static>>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         let (src, dst) = (i.element_type(), out.element_type());
         let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
         let r = rnd(rnd_attr.as_ref());
@@ -554,9 +554,9 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<
 /// `nvgpu.extf`：`ExtfOp::verify`
 pub struct Extf;
 
-impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Extf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, rnd_attr, relu, out): (&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Extf {
+    fn check((input, rnd_attr, relu, out): (&Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         let (src, dst) = (i.element_type(), out.element_type());
         let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
         conversion_shapes(i, out)?;

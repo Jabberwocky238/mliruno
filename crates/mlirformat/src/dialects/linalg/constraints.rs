@@ -5,10 +5,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, OpId, Shaped, ShapedKind, Ty, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, OpId, Shaped, ShapedKind, Type, ValueId};
 
 use super::{Generic, WinogradConv2DFmr};
-use crate::{Constraint, SsaCfg, VerifyMsg};
+use crate::{Constraint, ContextConstraint, SsaCfg, VerifyMsg};
 
 /// 不实现 LinalgOp 接口的 linalg op（其余 linalg op——generic、map / reduce 等、具名 op——都是）
 const NOT_LINALG_OPS: [&str; 8] = ["index", "yield", "softmax", "pack", "unpack", "winograd_filter_transform", "winograd_input_transform", "winograd_output_transform"];
@@ -35,7 +35,7 @@ fn int(a: &Attribute<'_>) -> Option<i64> {
 /// `linalg.index`：父 op 实现 LinalgOp，维号小于它的循环数（`IndexOp::verify`）。循环数只对 `linalg.generic` 查（取 `iterator_types` 的个数）
 pub struct LinalgIndex;
 
-impl Constraint<(&Attribute<'static>,)> for LinalgIndex {
+impl ContextConstraint<(&Attribute<'static>,)> for LinalgIndex {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (dim,): (&Attribute<'static>,)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op().filter(|&p| is_linalg_op(ssa, p)) else {
             return Err(String::from("expected parent op with LinalgOp interface"));
@@ -55,7 +55,7 @@ impl Constraint<(&Attribute<'static>,)> for LinalgIndex {
 /// `linalg.yield`：父 op 实现 LinalgOp，产出个数与类型同它的输出（最后一组操作数）的元素类型（`YieldOp::verify` / `verifyYield`）
 pub struct LinalgYield;
 
-impl Constraint<(&Vec<ValueId>,)> for LinalgYield {
+impl ContextConstraint<(&Vec<ValueId>,)> for LinalgYield {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (values,): (&Vec<ValueId>,)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let p = ssa.op(parent);
@@ -91,9 +91,9 @@ impl Constraint<(&Vec<ValueId>,)> for LinalgYield {
 /// `linalg.softmax`：输出形状同输入，维号在秩内（`SoftmaxOp::verify`）
 pub struct Softmax;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for Softmax {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, output, dimension): (&ValueId, &ValueId, &Attribute<'static>)) -> Result<(), String> {
-        let (Some(a), Some(b)) = (shape(ssa.value(*input).ty()), shape(ssa.value(*output).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>)> for Softmax {
+    fn check((input, output, dimension): (&Type<'_>, &Type<'_>, &Attribute<'static>)) -> Result<(), String> {
+        let (Some(a), Some(b)) = (shape(input), shape(output)) else { return Ok(()) };
         if !compatible(&a, &b) {
             return Err(String::from("incompatible output shape"));
         }
@@ -106,8 +106,8 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for Softmax {
 
 /// `linalg.pack` / `linalg.unpack` 的通用检查（`commonVerifierPackAndUnPackOp`，上游是 emitError）：`unpacked` 是未打包的一边
 /// （pack 的源、unpack 的目标），`packed` 是另一边
-fn pack_unpack(ssa: &SsaCfg<'_>, unpacked: ValueId, packed: ValueId, results: usize, inner_tiles: usize, outer_dims_perm: Option<&Attribute<'static>>, inner_dims_pos: &Attribute<'static>, static_tiles: &Attribute<'static>) -> Result<(), VerifyMsg> {
-    let (ut, pt) = (ssa.value(unpacked).ty(), ssa.value(packed).ty());
+fn pack_unpack(unpacked: &Type<'_>, packed: &Type<'_>, results: usize, inner_tiles: usize, outer_dims_perm: Option<&Attribute<'static>>, inner_dims_pos: &Attribute<'static>, static_tiles: &Attribute<'static>) -> Result<(), VerifyMsg> {
+    let (ut, pt) = (unpacked, packed);
     let (Some(us), Some(ps)) = (ut.shaped(), pt.shaped()) else { return Ok(()) };
     let (Some(ushape), Some(pshape)) = (us.shape.as_ref(), ps.shape.as_ref()) else {
         return Err(VerifyMsg::plain("expected both source and destination to have rank"));
@@ -194,11 +194,11 @@ fn pack_unpack(ssa: &SsaCfg<'_>, unpacked: ValueId, packed: ValueId, results: us
 /// `linalg.unpack`：`UnPackOp::verify`
 pub struct UnPack;
 
-type UnPackArgs<'f> = (&'f ValueId, &'f ValueId, &'f Vec<ValueId>, &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Vec<Ty>);
+type UnPackArgs<'f> = (&'f Type<'f>, &'f Type<'f>, &'f [&'f Type<'f>], &'f Option<Attribute<'static>>, &'f Attribute<'static>, &'f Attribute<'static>, &'f [&'f Type<'f>]);
 
 impl Constraint<UnPackArgs<'_>> for UnPack {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
-        pack_unpack(ssa, *dest, *source, result.len(), inner_tiles.len(), perm.as_ref(), pos, tiles)
+    fn check((source, dest, inner_tiles, perm, pos, tiles, result): UnPackArgs<'_>) -> Result<(), VerifyMsg> {
+        pack_unpack(dest, source, result.len(), inner_tiles.len(), perm.as_ref(), pos, tiles)
     }
 }
 
@@ -214,9 +214,9 @@ fn fmr(f: &WinogradConv2DFmr) -> (i64, i64) {
 /// `linalg.winograd_filter_transform`：`WinogradFilterTransformOp::verify`（滤波器 (F, H, W, C)，输出 (alphaH, alphaW, C, F)）
 pub struct WinogradFilter;
 
-impl Constraint<(&ValueId, &ValueId, &WinogradConv2DFmr)> for WinogradFilter {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (filter, output, f): (&ValueId, &ValueId, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(fs), Some(os)) = (shape(ssa.value(*filter).ty()), shape(ssa.value(*output).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradFilter {
+    fn check((filter, output, f): (&Type<'_>, &Type<'_>, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(fs), Some(os)) = (shape(filter), shape(output)) else { return Ok(()) };
         if fs.len() != 4 {
             return Ok(());
         }
@@ -242,9 +242,9 @@ impl Constraint<(&ValueId, &ValueId, &WinogradConv2DFmr)> for WinogradFilter {
 /// `linalg.winograd_input_transform`：`WinogradInputTransformOp::verify`（输入 (N, H, W, C)，输出 (alphaH, alphaW, tileH, tileW, N, C)）
 pub struct WinogradInput;
 
-impl Constraint<(&ValueId, &ValueId, &WinogradConv2DFmr)> for WinogradInput {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, output, f): (&ValueId, &ValueId, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(is), Some(os)) = (shape(ssa.value(*input).ty()), shape(ssa.value(*output).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradInput {
+    fn check((input, output, f): (&Type<'_>, &Type<'_>, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(is), Some(os)) = (shape(input), shape(output)) else { return Ok(()) };
         if is.len() != 4 || os.len() != 6 {
             return Ok(());
         }
@@ -275,9 +275,9 @@ impl Constraint<(&ValueId, &ValueId, &WinogradConv2DFmr)> for WinogradInput {
 /// `linalg.winograd_output_transform`：`WinogradOutputTransformOp::verify`（值 (alphaH, alphaW, tileH, tileW, N, F)，输出 (N, H, W, F)）
 pub struct WinogradOutput;
 
-impl Constraint<(&ValueId, &ValueId, &WinogradConv2DFmr)> for WinogradOutput {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, output, f): (&ValueId, &ValueId, &WinogradConv2DFmr)) -> Result<(), String> {
-        let (Some(vs), Some(os)) = (shape(ssa.value(*value).ty()), shape(ssa.value(*output).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &WinogradConv2DFmr)> for WinogradOutput {
+    fn check((value, output, f): (&Type<'_>, &Type<'_>, &WinogradConv2DFmr)) -> Result<(), String> {
+        let (Some(vs), Some(os)) = (shape(value), shape(output)) else { return Ok(()) };
         if vs.len() != 6 || os.len() != 4 {
             return Ok(());
         }

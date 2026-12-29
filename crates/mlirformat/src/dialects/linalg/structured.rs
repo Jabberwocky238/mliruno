@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, OpId, RegionId, ShapedKind, Type, ValueId};
 
 use super::NamedParts;
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 fn kind(ty: &Type<'_>) -> Option<ShapedKind> {
     ty.shaped().map(|s| s.kind)
@@ -17,7 +17,7 @@ fn kind(ty: &Type<'_>) -> Option<ShapedKind> {
 /// 操作数（`ins` 再 `outs`）、region：纯张量或纯缓冲、有秩、一个块、块参数与操作数元素类型一一对应
 pub struct StructuredOp;
 
-impl Constraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId)> for StructuredOp {
+impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId)> for StructuredOp {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ins, outs, region): (&Vec<ValueId>, &Vec<ValueId>, &RegionId)) -> Result<(), String> {
         let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
         let tys: Vec<&Type<'_>> = operands.iter().map(|&v| ssa.value(v).ty()).collect();
@@ -61,16 +61,16 @@ fn rank(ty: &Type<'_>) -> usize {
 /// 写了（或缺省填上）的 `indexing_maps`：个数等于操作数个数、没有符号、维数一致、结果个数等于操作数的秩
 pub struct StructuredMaps;
 
-impl Constraint<(&Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'static>>)> for StructuredMaps {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ins, outs, maps): (&Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'static>>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)> for StructuredMaps {
+    fn check((ins, outs, maps): (&[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>)) -> Result<(), String> {
         let Some(maps) = maps.as_ref().and_then(NamedParts::maps_of) else { return Ok(()) };
-        let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
-        check_maps(ssa, &operands, &maps)
+        let operands: Vec<&Type<'_>> = ins.iter().chain(outs).copied().collect();
+        check_maps(&operands, &maps)
     }
 }
 
 /// 上游 `IndexingMapOpInterface::verifyImpl` 与循环维数一致的部分
-pub fn check_maps(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap]) -> Result<(), String> {
+pub fn check_maps(operands: &[&Type<'_>], maps: &[AffineMap]) -> Result<(), String> {
     if maps.len() != operands.len() {
         return Err(format!("expected the number of indexing_map ({}) to be equal to the number of input/output operands ({})", maps.len(), operands.len()));
     }
@@ -78,7 +78,7 @@ pub fn check_maps(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap]) ->
         if m.syms != 0 {
             return Err(format!("unexpected symbols in indexing_map #{k}"));
         }
-        let r = rank(ssa.value(v).ty());
+        let r = rank(v);
         if m.results.len() != r {
             return Err(format!("expected operand #{k} rank ({r}) to match the result rank of indexing_map ({})", m.results.len()));
         }
@@ -89,7 +89,7 @@ pub fn check_maps(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap]) ->
             return Err(format!("expected indexing_map #{k} to have {loops} dim(s) to match the number of loops"));
         }
     }
-    loop_ranges(ssa, operands, maps, loops)
+    loop_ranges(operands, maps, loops)
 }
 
 /// 操作数的静态形状（非 shaped 为空；动态维为 `Dim::DYNAMIC`）
@@ -118,8 +118,8 @@ fn eval(e: &AffineExpr, vals: &[i64]) -> Option<i64> {
 
 /// 上游 `IndexingMapOpInterface::verifyImpl` 的形状一致：各循环维的范围取第一个恰为该维的结果所在的形状大小
 /// （`getShapesToLoopsMap`，取不全即不可逆，此时不查），再按 maps 推出每个操作数各维的范围与它的形状比对
-fn loop_ranges(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap], loops: u32) -> Result<(), String> {
-    let shapes: Vec<Vec<i64>> = operands.iter().map(|&v| shape(ssa.value(v).ty())).collect();
+fn loop_ranges(operands: &[&Type<'_>], maps: &[AffineMap], loops: u32) -> Result<(), String> {
+    let shapes: Vec<Vec<i64>> = operands.iter().map(|&v| shape(v)).collect();
     let mut end: Vec<Option<i64>> = (0..loops).map(|_| None).collect();
     for (m, sh) in maps.iter().zip(&shapes) {
         for (r, &size) in m.results.iter().zip(sh) {
@@ -161,30 +161,30 @@ fn loop_ranges(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap], loops
 /// 卷积 / 池化一类：maps 由步长、膨胀代入后记在 `linalg.memoized_indexing_maps` 属性里（读入时填上）
 pub struct MemoMaps;
 
-impl Constraint<(&Vec<ValueId>, &Vec<ValueId>)> for MemoMaps {
+impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>)> for MemoMaps {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (ins, outs): (&Vec<ValueId>, &Vec<ValueId>)) -> Result<(), String> {
         let Some(maps) = ssa.op(op).data().attr(ssa.interners(), "linalg.memoized_indexing_maps").and_then(NamedParts::maps_of) else { return Ok(()) };
-        let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
-        check_maps(ssa, &operands, &maps)
+        let operands: Vec<&Type<'_>> = ins.iter().chain(outs).map(|&v| ssa.value(v).ty()).collect();
+        check_maps(&operands, &maps)
     }
 }
 
 /// 逐元素命名 op（秩多态）：标量操作数的 map 没有结果，其余是输出秩的恒等 map
 pub struct ElementwiseMaps;
 
-impl Constraint<(&Vec<ValueId>, &Vec<ValueId>)> for ElementwiseMaps {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ins, outs): (&Vec<ValueId>, &Vec<ValueId>)) -> Result<(), String> {
-        let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
+impl Constraint<(&[&Type<'_>], &[&Type<'_>])> for ElementwiseMaps {
+    fn check((ins, outs): (&[&Type<'_>], &[&Type<'_>])) -> Result<(), String> {
+        let operands: Vec<&Type<'_>> = ins.iter().chain(outs).copied().collect();
         let Some(&out) = outs.first() else { return Ok(()) };
-        let r = u32::try_from(rank(ssa.value(out).ty())).unwrap_or(0);
+        let r = u32::try_from(rank(out)).unwrap_or(0);
         let maps: Vec<AffineMap> = operands
             .iter()
             .map(|&v| {
-                let results = if ssa.value(v).ty().shaped().is_some() { (0..r).map(AffineExpr::Dim).collect() } else { Vec::new() };
+                let results = if v.shaped().is_some() { (0..r).map(AffineExpr::Dim).collect() } else { Vec::new() };
                 AffineMap { dims: r, syms: 0, results }
             })
             .collect();
-        check_maps(ssa, &operands, &maps)
+        check_maps(&operands, &maps)
     }
 }
 
@@ -219,7 +219,7 @@ fn user_maps(maps: &Option<Attribute<'static>>, defaults: &[AffineMap]) -> Optio
 pub struct MatmulMaps;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for MatmulMaps {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let defaults = [map_of(3, &[0, 2]), map_of(3, &[2, 1]), map_of(3, &[0, 1])];
         let Some(maps) = user_maps(maps, &defaults) else { return Ok(()) };
         for i in 0..2 {
@@ -283,7 +283,7 @@ fn batch_maps(maps: &[AffineMap], defaults: &[AffineMap; 3], reduce: bool) -> Re
 pub struct BatchMatmulMaps;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for BatchMatmulMaps {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[0, 1, 2])];
         match user_maps(maps, &defaults) {
             Some(m) => batch_maps(&m, &defaults, false),
@@ -296,7 +296,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for BatchMatmulMaps {
 pub struct BatchReduceMatmulMaps;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for BatchReduceMatmulMaps {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[1, 2])];
         match user_maps(maps, &defaults) {
             Some(m) => batch_maps(&m, &defaults, true),

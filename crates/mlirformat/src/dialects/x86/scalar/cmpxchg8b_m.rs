@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "cmpxchg8b $addr:m64 \
         | lock cmpxchg8b $addr:m64",
     mcfmt = "0F C7 /1(addr) \
-        | F0 0F C7 /1(addr)",
-    traits(AttrSizedOperandSegments)
+        | F0 0F C7 /1(addr)"
 )]
 #[derive(PartialEq)]
 pub struct Cmpxchg8bM {

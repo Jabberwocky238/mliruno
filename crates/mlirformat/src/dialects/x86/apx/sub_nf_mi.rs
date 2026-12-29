@@ -16,8 +16,7 @@ use super::*;
         | EVEX.128.MAP4.W0.NF 81 /5(addr) id(imm) disp8*1 \
         | EVEX.128.MAP4.W1.NF 81 /5(addr) id(imm) disp8*1 \
         | EVEX.128.MAP4.W1.NF 83 /5(addr) ib(imm) disp8*1 \
-        | EVEX.128.MAP4.W0.NF 80 /5(addr) ib(imm) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W0.NF 80 /5(addr) ib(imm) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct SubNfMi {

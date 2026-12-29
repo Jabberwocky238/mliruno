@@ -8,8 +8,7 @@ use super::*;
         | vcmpbf16 $dst:k1 {k1}, $src1:zmm2, $addr:m512/m16bcst, $imm:imm8",
     mcfmt = "EVEX.128.F2.0F3A.W0(src1) C2 /r(dst, addr) ib(imm) \
         | EVEX.256.F2.0F3A.W0(src1) C2 /r(dst, addr) ib(imm) \
-        | EVEX.512.F2.0F3A.W0(src1) C2 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F2.0F3A.W0(src1) C2 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct Vcmpbf16Rrmi {

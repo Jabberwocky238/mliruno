@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.movss_rm",
     asmfmt = "movss $dst:xmm1, $addr:m32",
-    mcfmt = "F3 0F 10 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F 10 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MovssRm {

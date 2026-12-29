@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.cmpsd_rmi",
     asmfmt = "cmpsd $dst:xmm1, $addr:m64, $imm:imm8",
-    mcfmt = "F2 0F C2 /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F2 0F C2 /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct CmpsdRmi {

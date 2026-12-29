@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.invlpg_m",
     asmfmt = "invlpg $addr:m8",
-    mcfmt = "0F 01 /7(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 01 /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct InvlpgM {

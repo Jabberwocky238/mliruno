@@ -8,8 +8,7 @@ use super::*;
         | vpcompressb $addr:m512 {k1}, $src1:zmm2",
     mcfmt = "EVEX.128.66.0F38.W0 63 /r(src1, addr) disp8*1 \
         | EVEX.256.66.0F38.W0 63 /r(src1, addr) disp8*1 \
-        | EVEX.512.66.0F38.W0 63 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0 63 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct VpcompressbMr {

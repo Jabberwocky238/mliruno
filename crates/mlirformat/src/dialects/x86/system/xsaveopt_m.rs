@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.xsaveopt_m",
     asmfmt = "xsaveopt $addr:m",
-    mcfmt = "0F AE /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F AE /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct XsaveoptM {

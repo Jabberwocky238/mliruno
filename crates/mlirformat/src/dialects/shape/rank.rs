@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "shape.rank",
     format = "$shape attr-dict `:` type($shape) `->` type($rank)",
-    traits(Pure, SizeOrIndex(rank), AnyTypeOf<Shape_ShapeOrExtentTensorType>(shape), AnyTypeOf<Shape_SizeOrIndexType>(rank))
+    traits(Pure, AnyTypeOf<Shape_ShapeOrExtentTensorType>(shape), AnyTypeOf<Shape_SizeOrIndexType>(rank)),
+    verify(SizeOrIndex(rank))
 )]
 pub struct RankOp {
     pub shape: ValueId,

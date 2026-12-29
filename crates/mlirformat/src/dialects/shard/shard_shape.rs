@@ -5,7 +5,7 @@ use super::*;
     "shard.shard_shape",
     asm_names = names,
     format = "`dims` `=` index_list($dims_dynamic, $dims) `sharding` `=` $sharding `device` `=` index_list($device_dynamic, $device) attr-dict `:` type(results)",
-    traits(Pure, AttrSizedOperandSegments, Index(dims_dynamic, device_dynamic, result), AnyTypeOf<Shard_Sharding>(sharding))
+    traits(Pure, Index(dims_dynamic, device_dynamic, result), AnyTypeOf<Shard_Sharding>(sharding))
 )]
 pub struct ShardShapeOp {
     #[attr(dense = "i64")]

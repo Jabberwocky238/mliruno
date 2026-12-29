@@ -8,8 +8,7 @@ use super::*;
         | vcvtdq2ph $dst:ymm1 {k1}{z}, $src1:zmm2 {er}",
     mcfmt = "EVEX.128.MAP5.W0 5B /r(dst, src1) \
         | EVEX.256.MAP5.W0 5B /r(dst, src1) \
-        | EVEX.512.MAP5.W0 5B /r(dst, src1)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.MAP5.W0 5B /r(dst, src1)"
 )]
 #[derive(PartialEq)]
 pub struct Vcvtdq2phRr {

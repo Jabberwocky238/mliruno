@@ -8,8 +8,7 @@ use super::*;
         | popcnt $dst:r64, $addr:m64",
     mcfmt = "w16: 66 F3 0F B8 /r({dst, src1}, addr) o16 \
         | w32: F3 0F B8 /r(dst, addr) o32 \
-        | w64: F3 REX.W 0F B8 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | w64: F3 REX.W 0F B8 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PopcntRm {

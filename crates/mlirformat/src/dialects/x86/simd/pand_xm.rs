@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pand_xm",
     asmfmt = "pand $dst:mm1, $addr:m64",
-    mcfmt = "0F DB /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F DB /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PandXm {

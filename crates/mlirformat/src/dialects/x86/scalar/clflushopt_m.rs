@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.clflushopt_m",
     asmfmt = "clflushopt $addr:m8",
-    mcfmt = "66 0F AE /7(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F AE /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct ClflushoptM {

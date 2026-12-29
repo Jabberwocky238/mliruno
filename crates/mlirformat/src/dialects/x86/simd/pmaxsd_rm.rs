@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pmaxsd_rm",
     asmfmt = "pmaxsd $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F 38 3D /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 38 3D /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PmaxsdRm {

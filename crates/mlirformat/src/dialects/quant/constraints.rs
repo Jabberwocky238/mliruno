@@ -7,9 +7,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, ShapedKind, Signedness, Type, ValueId};
+use mlircontext::{ShapedKind, Signedness, Type};
 
-use crate::{Constraint, SsaCfg, TypeConstraint, VerifyMsg};
+use crate::{Constraint, TypeConstraint, VerifyMsg};
 
 use super::uniform::{QuantParams, UniformQuantized};
 
@@ -70,9 +70,9 @@ impl TypeConstraint for quant_IntegerOrQuantizedScalarOrTensor {
 /// `quant_SameScalarOrTensorShape`：都是标量，或都是无秩张量，或都是有秩张量且形状相同
 pub struct SameScalarOrTensorShape;
 
-impl Constraint<(&ValueId, &Type<'static>)> for SameScalarOrTensorShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for SameScalarOrTensorShape {
+    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         let scalar = |t: &Type<'_>| signless_int(t) || matches!(t, Type::Float(_)) || quantized(t);
         let tensor = |t: &Type<'_>| t.shaped().filter(|s| s.kind == ShapedKind::Tensor).map(|s| s.shape.clone());
         let ok = match (tensor(i), tensor(result)) {
@@ -88,9 +88,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for SameScalarOrTensorShape {
 /// `quant_IntegerAndQuantizedCombination`
 pub struct IntegerAndQuantizedCombination;
 
-impl Constraint<(&ValueId, &Type<'static>)> for IntegerAndQuantizedCombination {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for IntegerAndQuantizedCombination {
+    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         let (iq, ii) = (scalar_or_tensor(i, quantized), scalar_or_tensor(i, signless_int));
         let (rq, ri) = (scalar_or_tensor(result, quantized), scalar_or_tensor(result, signless_int));
         if (iq && ri) || (ii && rq) { Ok(()) } else { Err(String::from("failed to verify that input must be integer and result must be quantized, or vice versa").into()) }
@@ -180,9 +180,9 @@ fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) ->
 /// `quant.dcast`：输入量化、结果浮点
 pub struct Dcast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Dcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for Dcast {
+    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         quantization(elem_of(i), elem_of(result), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
@@ -190,9 +190,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for Dcast {
 /// `quant.qcast`：输入浮点、结果量化
 pub struct Qcast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Qcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for Qcast {
+    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         quantization(elem_of(result), elem_of(i), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
@@ -200,9 +200,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for Qcast {
 /// `quant.scast`：量化类型的存储类型同整数类型
 pub struct Scast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Scast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let i = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for Scast {
+    fn check((input, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let i = input;
         let (ie, re) = (elem_of(i), elem_of(result));
         let (q, int) = if quantized(ie) { (ie, re) } else { (re, ie) };
         let Some(q) = uniform(q).map_err(|m| crate::VerifyMsg::plain(m.text()))? else { return Ok(()) };

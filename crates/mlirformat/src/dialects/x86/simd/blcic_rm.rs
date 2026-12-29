@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "blcic $dst:r32, $addr:m32 \
         | blcic $dst:r64, $addr:m64",
     mcfmt = "XOP.128.09.W0(dst) 01 /5(addr) \
-        | XOP.128.09.W1(dst) 01 /5(addr)",
-    traits(AttrSizedOperandSegments)
+        | XOP.128.09.W1(dst) 01 /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct BlcicRm {

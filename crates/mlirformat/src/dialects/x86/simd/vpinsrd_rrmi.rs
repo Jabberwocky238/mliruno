@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vpinsrd $dst:xmm1, $src1:xmm2, $addr:m32, $imm:imm8 \
         | vpinsrd $dst:xmm1, $src1:xmm2, $addr:m32, $imm:imm8",
     mcfmt = "VEX.128.66.0F3A.W0(src1) 22 /r(dst, addr) ib(imm) \
-        | EVEX.128.66.0F3A.W0(src1) 22 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.66.0F3A.W0(src1) 22 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VpinsrdRrmi {

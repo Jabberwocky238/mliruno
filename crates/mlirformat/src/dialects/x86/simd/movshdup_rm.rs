@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.movshdup_rm",
     asmfmt = "movshdup $dst:xmm1, $addr:m128",
-    mcfmt = "F3 0F 16 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F 16 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MovshdupRm {

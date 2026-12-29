@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "lcall $addr:m \
         | lcall $addr:m",
     mcfmt = "66 FF /3(addr) o16 \
-        | FF /3(addr) o32",
-    traits(AttrSizedOperandSegments)
+        | FF /3(addr) o32"
 )]
 #[derive(PartialEq)]
 pub struct LcallM32 {

@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fiadd $addr:m16 \
         | fiadd $addr:m32",
     mcfmt = "DE /0(addr) \
-        | DA /0(addr)",
-    traits(AttrSizedOperandSegments)
+        | DA /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FiaddM {

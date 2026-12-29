@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "VEX.128.F2.0F3A.W0 F0 /r(dst, addr) ib(imm) disp8*1 \
         | VEX.128.F2.0F3A.W1 F0 /r(dst, addr) ib(imm) disp8*1 \
         | EVEX.128.F2.0F3A.W0 F0 /r(dst, addr) ib(imm) disp8*1 \
-        | EVEX.128.F2.0F3A.W1 F0 /r(dst, addr) ib(imm) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.F2.0F3A.W1 F0 /r(dst, addr) ib(imm) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct RorxRmi {

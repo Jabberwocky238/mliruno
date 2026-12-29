@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "bufferization.alloc_tensor",
     format = "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `=` $size_hint^)? attr-dict `:` type($result)",
-    traits(AttrSizedOperandSegments, AllTypesMatch(copy, result), AllTypesMatch(dynamic_sizes, size_hint))
+    traits(AllTypesMatch(copy, result), AllTypesMatch(dynamic_sizes, size_hint))
 )]
 pub struct AllocTensorOp {
     #[dtype(is = index)]

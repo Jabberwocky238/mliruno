@@ -8,8 +8,7 @@ use super::*;
         | vpopcntb $dst:zmm1 {k1}{z}, $addr:m512",
     mcfmt = "EVEX.128.66.0F38.W0 54 /r(dst, addr) \
         | EVEX.256.66.0F38.W0 54 /r(dst, addr) \
-        | EVEX.512.66.0F38.W0 54 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0 54 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VpopcntbRm {

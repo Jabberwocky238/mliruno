@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "wrssd $addr:m32, $src1:r32 \
         | wrssd $addr:m32, $src1:r32",
     mcfmt = "0F 38 F6 /r(src1, addr) disp8*1 \
-        | EVEX.128.MAP4.W0 66 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W0 66 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct WrssdMr {

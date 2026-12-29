@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vmovw_mr",
     asmfmt = "vmovw $addr:m16, $src1:xmm2",
-    mcfmt = "EVEX.128.66.MAP5.W0 7E /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.66.MAP5.W0 7E /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VmovwMr {

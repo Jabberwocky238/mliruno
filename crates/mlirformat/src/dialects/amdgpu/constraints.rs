@@ -5,9 +5,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, FloatKind, MemRefType, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, Dim, FloatKind, MemRefType, ShapedKind, Type};
 
-use crate::{Constraint, Cursor, SsaCfg};
+use crate::{Constraint, Cursor};
 
 /// 整数属性的值
 fn int(a: &Attribute<'_>) -> Option<i64> {
@@ -103,9 +103,9 @@ fn transfer_bits(t: &Type<'_>) -> i64 {
 /// `existing` 与结果同类型（`PackedTrunc2xFp8Op` / `PackedStochRoundFp8Op` / `PackedScaledTruncOp::verify`）
 pub struct ExistingMatches;
 
-impl Constraint<(&Option<ValueId>, &Type<'static>)> for ExistingMatches {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (existing, res): (&Option<ValueId>, &Type<'static>)) -> Result<(), String> {
-        if existing.is_some_and(|e| ssa.value(e).ty() != res) {
+impl Constraint<(Option<&Type<'_>>, &Type<'static>)> for ExistingMatches {
+    fn check((existing, res): (Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
+        if existing.is_some_and(|e| e != res) {
             return Err(String::from("existing values must have same type as result"));
         }
         Ok(())
@@ -120,9 +120,9 @@ fn shape_text(dims: &[i64]) -> String {
 /// `amdgpu.fat_raw_buffer_cast`（`FatRawBufferCastOp::verify`，结果类型同上游 `getFatRawBufferTypeLike`）
 pub struct FatRawBufferCast;
 
-impl Constraint<(&ValueId, &bool, &Type<'static>)> for FatRawBufferCast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, reset, result): (&ValueId, &bool, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &bool, &Type<'static>)> for FatRawBufferCast {
+    fn check((source, reset, result): (&Type<'_>, &bool, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let Ok(m) = MemRefType::try_from(src) else { return Ok(()) };
         let Some(dims) = src.dims() else { return Ok(()) };
         let layout = m.layout().filter(|l| !l.is_identity_map());
@@ -170,9 +170,9 @@ impl Constraint<(&ValueId, &bool, &Type<'static>)> for FatRawBufferCast {
 /// `raw_buffer_*`（`verifyRawBufferOp`）
 pub struct RawBuffer;
 
-impl Constraint<(&ValueId, &Vec<ValueId>)> for RawBuffer {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, indices): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        let t = ssa.value(*memref).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>])> for RawBuffer {
+    fn check((memref, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        let t = memref;
         if !space_is(t, Space::Global, true) {
             return Err(String::from("buffer ops must operate on a memref in global memory"));
         }
@@ -186,15 +186,10 @@ impl Constraint<(&ValueId, &Vec<ValueId>)> for RawBuffer {
 /// `amdgpu.scaled_ext_packed_matrix`（`ScaledExtPackedMatrixOp::verify`）
 pub struct ScaledExtPackedMatrix;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for ScaledExtPackedMatrix {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (source, block, lane, byte): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>),
-    ) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for ScaledExtPackedMatrix {
+    fn check((source, block, lane, byte): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         let (block, lane, byte) = (int(block).unwrap_or(0), int(lane).unwrap_or(0), int(byte).unwrap_or(0));
-        let fp8 = bits(ssa.value(*source).ty()) == 8;
+        let fp8 = bits(source) == 8;
         if !fp8 {
             if block == 16 && ![0, 1].contains(&byte) {
                 return Err(String::from("blockSize of 16 can only have firstScaleByte be 0 or 1 for f4 and f6."));
@@ -212,9 +207,9 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
 /// `amdgpu.wmma`（`WMMAOp::verify`）
 pub struct Wmma;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &bool, &bool, &bool)> for Wmma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, ua, ub, clamp): (&ValueId, &ValueId, &ValueId, &bool, &bool, &bool)) -> Result<(), String> {
-        let (at, bt, ct) = (ssa.value(*a).ty(), ssa.value(*b).ty(), ssa.value(*c).ty());
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &bool, &bool, &bool)> for Wmma {
+    fn check((a, b, c, ua, ub, clamp): (&Type<'_>, &Type<'_>, &Type<'_>, &bool, &bool, &bool)) -> Result<(), String> {
+        let (at, bt, ct) = (a, b, c);
         let (ae, be) = (elem_of(at), elem_of(bt));
         if len(at) != len(bt) {
             return Err(format!("source vectors have different lengths: '{at}' vs. '{bt}'"));
@@ -244,10 +239,10 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &bool, &bool, &bool)> for Wmma {
 /// `amdgpu.scaled_wmma`（`ScaledWMMAOp::verify`）
 pub struct ScaledWmma;
 
-type ScaledWmmaArgs<'f> = (&'f Attribute<'static>, &'f ValueId, &'f ValueId, &'f ValueId, &'f ValueId, &'f Attribute<'static>, &'f ValueId);
+type ScaledWmmaArgs<'f> = (&'f Attribute<'static>, &'f Type<'f>, &'f Type<'f>, &'f Type<'f>, &'f Type<'f>, &'f Attribute<'static>, &'f Type<'f>);
 
 impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (m, a, b, c, sa, a_lane, sb): ScaledWmmaArgs<'_>) -> Result<(), String> {
+    fn check((m, a, b, c, sa, a_lane, sb): ScaledWmmaArgs<'_>) -> Result<(), String> {
         use FloatKind as K;
         let is_f8 = |t: &Type<'_>| is_kind(t, K::F8E4M3FN) || is_kind(t, K::F8E5M2);
         let is_f6 = |t: &Type<'_>| is_kind(t, K::F6E2M3FN) || is_kind(t, K::F6E3M2FN);
@@ -255,7 +250,7 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
         let is_scale = |t: &Type<'_>| is_kind(t, K::F8E8M0FNU) || is_kind(t, K::F8E4M3FN);
         let e8m0 = |t: &Type<'_>| is_kind(t, K::F8E8M0FNU);
         let e4m3 = |t: &Type<'_>| is_kind(t, K::F8E4M3FN);
-        let (at, bt, ct) = (ssa.value(*a).ty(), ssa.value(*b).ty(), ssa.value(*c).ty());
+        let (at, bt, ct) = (a, b, c);
         let (ae, be) = (elem_of(at), elem_of(bt));
         let m = int(m).unwrap_or(0);
         let (al, bl) = (len(at), len(bt));
@@ -284,7 +279,7 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
                 return Err(String::from("for 32x16x128, a_first_scale_lane must be 0"));
             }
         }
-        let (sae, sbe) = (elem_of(ssa.value(*sa).ty()), elem_of(ssa.value(*sb).ty()));
+        let (sae, sbe) = (elem_of(sa), elem_of(sb));
         if !is_scale(sae) || !is_scale(sbe) {
             return Err(String::from("scale operands must have f8 element types (E8M0FNU or E4M3FN)"));
         }
@@ -302,26 +297,12 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
 /// `amdgpu.mfma`（`MFMAOp::verify`）
 pub struct Mfma;
 
-type MfmaArgs<'f> = (
-    &'f Attribute<'static>,
-    &'f Attribute<'static>,
-    &'f Attribute<'static>,
-    &'f Option<Attribute<'static>>,
-    &'f ValueId,
-    &'f ValueId,
-    &'f ValueId,
-    &'f Option<Attribute<'static>>,
-    &'f Option<Attribute<'static>>,
-    &'f Option<Attribute<'static>>,
-    &'f bool,
-    &'f bool,
-    &'f bool,
-);
+type MfmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Type<'f>, &'f Type<'f>, &'f Type<'f>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f bool, &'f bool, &'f bool);
 
 impl Constraint<MfmaArgs<'_>> for Mfma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (m, n, k, blocks, a, b, c, cbsz, abid, blgp, na, nb, nc): MfmaArgs<'_>) -> Result<(), String> {
+    fn check((m, n, k, blocks, a, b, c, cbsz, abid, blgp, na, nb, nc): MfmaArgs<'_>) -> Result<(), String> {
         const WAVE: i64 = 64;
-        let (at, bt, ct) = (ssa.value(*a).ty(), ssa.value(*b).ty(), ssa.value(*c).ty());
+        let (at, bt, ct) = (a, b, c);
         let (mut src_len, mut src_elem) = (len(at), elem_of(at).clone());
         let (dst_len, dst_elem) = (len(ct), elem_of(ct));
         let small = |t: &Type<'_>| float_bits(t, 8) || float_bits(t, 6) || float_bits(t, 4);
@@ -373,22 +354,12 @@ impl Constraint<MfmaArgs<'_>> for Mfma {
 /// `amdgpu.sparse_mfma`（`SparseMFMAOp::verify`）
 pub struct SparseMfma;
 
-type SparseMfmaArgs<'f> = (
-    &'f Attribute<'static>,
-    &'f Attribute<'static>,
-    &'f Attribute<'static>,
-    &'f ValueId,
-    &'f ValueId,
-    &'f ValueId,
-    &'f ValueId,
-    &'f Option<Attribute<'static>>,
-    &'f Option<Attribute<'static>>,
-);
+type SparseMfmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Type<'f>, &'f Type<'f>, &'f Type<'f>, &'f Type<'f>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>);
 
 impl Constraint<SparseMfmaArgs<'_>> for SparseMfma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (m, n, k, a, b, c, idx, cbsz, abid): SparseMfmaArgs<'_>) -> Result<(), String> {
+    fn check((m, n, k, a, b, c, idx, cbsz, abid): SparseMfmaArgs<'_>) -> Result<(), String> {
         const WAVE: i64 = 64;
-        let (at, bt, ct) = (ssa.value(*a).ty(), ssa.value(*b).ty(), ssa.value(*c).ty());
+        let (at, bt, ct) = (a, b, c);
         let (se, de) = (elem_of(at), elem_of(bt));
         let (sl, dl, cl) = (len(at), len(bt), len(ct));
         if dl != 2 * sl {
@@ -415,7 +386,7 @@ impl Constraint<SparseMfmaArgs<'_>> for SparseMfma {
                 return Err(format!("ABID must be in [0, {max}] for this variant"));
             }
         }
-        let it = ssa.value(*idx).ty();
+        let it = idx;
         if gfx950_8 {
             if !int_bits(it, 32) {
                 return Err(format!("expected i32 sparse indices for this variant (no internal set structure), but got '{it}'"));
@@ -442,11 +413,11 @@ impl Constraint<SparseMfmaArgs<'_>> for SparseMfma {
 /// `amdgpu.sparse_wmma`（`SparseWMMAOp::verify`）
 pub struct SparseWmma;
 
-type SparseWmmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f ValueId, &'f ValueId, &'f ValueId, &'f bool);
+type SparseWmmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Type<'f>, &'f Type<'f>, &'f Type<'f>, &'f bool);
 
 impl Constraint<SparseWmmaArgs<'_>> for SparseWmma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (m, n, k, a, b, c, wave64): SparseWmmaArgs<'_>) -> Result<(), String> {
-        let (at, bt, ct) = (ssa.value(*a).ty(), ssa.value(*b).ty(), ssa.value(*c).ty());
+    fn check((m, n, k, a, b, c, wave64): SparseWmmaArgs<'_>) -> Result<(), String> {
+        let (at, bt, ct) = (a, b, c);
         let (se, de, ce) = (elem_of(at), elem_of(bt), elem_of(ct));
         let (sl, dl, cl) = (len(at), len(bt), len(ct));
         let (m, n, k) = (int(m).unwrap_or(0), int(n).unwrap_or(0), int(k).unwrap_or(0));
@@ -482,9 +453,9 @@ impl Constraint<SparseWmmaArgs<'_>> for SparseWmma {
 /// `amdgpu.dot`（`DotOp::verify`）
 pub struct Dot;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &bool, &bool, &bool)> for Dot {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, ua, ub, clamp): (&ValueId, &ValueId, &ValueId, &bool, &bool, &bool)) -> Result<(), String> {
-        let (ae, be, dest) = (elem_of(ssa.value(*a).ty()), elem_of(ssa.value(*b).ty()), ssa.value(*c).ty());
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &bool, &bool, &bool)> for Dot {
+    fn check((a, b, c, ua, ub, clamp): (&Type<'_>, &Type<'_>, &Type<'_>, &bool, &bool, &bool)) -> Result<(), String> {
+        let (ae, be, dest) = (elem_of(a), elem_of(b), c);
         let (a8, b8, ai) = (float_bits(ae, 8), float_bits(be, 8), is_int(ae));
         if !(a8 && b8) && ae != be {
             return Err(String::from("expected source operands to have the same element type"));
@@ -522,7 +493,7 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &bool, &bool, &bool)> for Dot {
 pub struct Dpp;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Dpp {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, arg): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((kind, arg): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let kind = case(kind);
         match kind.as_str() {
             "quad_perm" => {
@@ -554,7 +525,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Dpp {
 pub struct PermlaneSwap;
 
 impl Constraint<(&Attribute<'static>,)> for PermlaneSwap {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (row,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check((row,): (&Attribute<'static>,)) -> Result<(), String> {
         if !matches!(int(row), Some(16 | 32)) {
             return Err(String::from("row_length attribute must either be 16 or 32."));
         }
@@ -571,9 +542,9 @@ fn inner_contiguous(ty: &Type<'_>) -> bool {
 /// `amdgpu.gather_to_lds`（`GatherToLDSOp::verify`）
 pub struct GatherToLds;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Type<'static>)> for GatherToLds {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, si, dst, di, transfer): (&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let (st, dt) = (ssa.value(*src).ty(), ssa.value(*dst).ty());
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Type<'static>)> for GatherToLds {
+    fn check((src, si, dst, di, transfer): (&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+        let (st, dt) = (src, dst);
         index_count(st, "source", si.len())?;
         index_count(dt, "destination", di.len())?;
         if dt.dims().is_some_and(|d| !d.is_empty()) && !inner_contiguous(dt) {
@@ -598,9 +569,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Type<'static
 /// `amdgpu.global_load_async_to_lds`（`GlobalLoadAsyncToLDSOp::verify`）
 pub struct GlobalLoadAsyncToLds;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Type<'static>)> for GlobalLoadAsyncToLds {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, si, dst, di, transfer): (&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let (st, dt) = (ssa.value(*src).ty(), ssa.value(*dst).ty());
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Type<'static>)> for GlobalLoadAsyncToLds {
+    fn check((src, si, dst, di, transfer): (&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+        let (st, dt) = (src, dst);
         index_count(st, "source", si.len())?;
         index_count(dt, "destination", di.len())?;
         if elem_of(st) != elem_of(dt) {
@@ -622,9 +593,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Type<'static
 /// `amdgpu.transpose_load`（`TransposeLoadOp::verify`）
 pub struct TransposeLoad;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for TransposeLoad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, si, result): (&ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let st = ssa.value(*src).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for TransposeLoad {
+    fn check((src, si, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+        let st = src;
         index_count(st, "source", si.len())?;
         if !space_is(st, Space::Workgroup, false) {
             return Err(String::from("source memory address space must be Workgroup"));
@@ -646,9 +617,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for TransposeLoad {
 /// `amdgpu.global_transpose_load`（`GlobalTransposeLoadOp::verify`）
 pub struct GlobalTransposeLoad;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for GlobalTransposeLoad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, si, result): (&ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let st = ssa.value(*src).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for GlobalTransposeLoad {
+    fn check((src, si, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+        let st = src;
         index_count(st, "source", si.len())?;
         if !space_is(st, Space::Global, false) {
             return Err(String::from("source memory address space must be Global"));
@@ -669,9 +640,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for GlobalTransposeLo
 /// `make_dma_base` / `make_gather_dma_base`（`verifyBase`）
 pub struct DmaBase;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>)> for DmaBase {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (global, gi, lds, li): (&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        let (gt, lt) = (ssa.value(*global).ty(), ssa.value(*lds).ty());
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>])> for DmaBase {
+    fn check((global, gi, lds, li): (&Type<'_>, &[&Type<'_>], &Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        let (gt, lt) = (global, lds);
         index_count(gt, "global", gi.len())?;
         index_count(lt, "lds", li.len())?;
         if !space_is(lt, Space::Workgroup, false) {
@@ -702,19 +673,10 @@ fn dense(a: &Attribute<'_>) -> Vec<i64> {
 /// `make_dma_descriptor` / `make_gather_dma_descriptor`（`verifyDescriptorOp`）
 pub struct DmaDescriptor;
 
-type DescArgs<'f> = (
-    &'f ValueId,
-    &'f Attribute<'static>,
-    &'f Attribute<'static>,
-    &'f Attribute<'static>,
-    &'f Option<ValueId>,
-    &'f Option<ValueId>,
-    &'f Option<ValueId>,
-    &'f Vec<ValueId>,
-);
+type DescArgs<'f> = (&'f Type<'f>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, Option<&'f Type<'f>>, Option<&'f Type<'f>>, Option<&'f Type<'f>>, &'f [&'f Type<'f>]);
 
 impl Constraint<DescArgs<'_>> for DmaDescriptor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, gsizes, gstrides, ssizes, wg_mask, early, barrier, bidx): DescArgs<'_>) -> Result<(), String> {
+    fn check((base, gsizes, gstrides, ssizes, wg_mask, early, barrier, bidx): DescArgs<'_>) -> Result<(), String> {
         let (gsizes, gstrides, ssizes) = (dense(gsizes), dense(gstrides), dense(ssizes));
         if gstrides.is_empty() {
             return Err(String::from("strides must not be empty."));
@@ -732,7 +694,7 @@ impl Constraint<DescArgs<'_>> for DmaDescriptor {
         if rank != ssizes.len() {
             return Err(String::from("tensor must have same rank as tile."));
         }
-        let w = type_params(ssa.value(*base).ty()).first().map_or(0, bits);
+        let w = type_params(base).first().map_or(0, bits);
         if ![8, 16, 32, 64].contains(&w) {
             return Err(format!("element type width must be 1, 2, 4 or 8 bytes, but was {w} bits long"));
         }
@@ -740,7 +702,7 @@ impl Constraint<DescArgs<'_>> for DmaDescriptor {
             return Err(String::from("atomic barrier indices require an atomic barrier address"));
         }
         if let Some(b) = barrier {
-            let bt = ssa.value(*b).ty();
+            let bt = b;
             index_count(bt, "atomic barrier", bidx.len())?;
             if !space_is(bt, Space::Workgroup, false) {
                 return Err(String::from("atomic barrier address must be in LDS."));
@@ -756,13 +718,13 @@ impl Constraint<DescArgs<'_>> for DmaDescriptor {
 /// `make_gather_dma_descriptor` 自己的部分（`MakeGatherDmaDescriptorOp::verify` 在通用检查之前）
 pub struct GatherDmaDescriptor;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for GatherDmaDescriptor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, gsizes): (&ValueId, &ValueId, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>)> for GatherDmaDescriptor {
+    fn check((base, indices, gsizes): (&Type<'_>, &Type<'_>, &Attribute<'static>)) -> Result<(), String> {
         if dense(gsizes).len() > 2 {
             return Err(String::from("tensor and tile must be at most of rank two in gather mode."));
         }
-        let idx = type_params(ssa.value(*base).ty()).get(1).cloned();
-        if idx.as_ref() != Some(elem_of(ssa.value(*indices).ty())) {
+        let idx = type_params(base).get(1).cloned();
+        if idx.as_ref() != Some(elem_of(indices)) {
             return Err(String::from("indices' element type must match base's element type."));
         }
         Ok(())
@@ -772,9 +734,9 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for GatherDmaDescript
 /// `ds_barrier_*`（`verifyDsBarrierOpCommon`）
 pub struct DsBarrier;
 
-impl Constraint<(&ValueId, &Vec<ValueId>)> for DsBarrier {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        let t = ssa.value(*base).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>])> for DsBarrier {
+    fn check((base, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        let t = base;
         index_count(t, "barrier", indices.len())?;
         if !space_is(t, Space::Workgroup, false) {
             return Err(String::from("barrier must be in workgroup (LDS) memory"));
@@ -786,14 +748,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>)> for DsBarrier {
 /// `amdgpu.global_prefetch`（`GlobalPrefetchOp::verify`）
 pub struct GlobalPrefetch;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &bool)> for GlobalPrefetch {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (src, indices, hint, scope, speculative): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &bool),
-    ) -> Result<(), String> {
-        let t = ssa.value(*src).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &bool)> for GlobalPrefetch {
+    fn check((src, indices, hint, scope, speculative): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &bool)) -> Result<(), String> {
+        let t = src;
         index_count(t, "source", indices.len())?;
         if MemRefType::try_from(t).ok().and_then(|m| m.memory_space().cloned()).is_none() {
             return Err(String::from("the source must have address space attribute"));

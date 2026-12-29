@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.psraw_xm",
     asmfmt = "psraw $dst:mm1, $addr:m64",
-    mcfmt = "0F E1 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F E1 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PsrawXm {

@@ -5,9 +5,9 @@ use alloc::format;
 use alloc::string::String;
 use core::marker::PhantomData;
 
-use mlircontext::{Context, Dim, IntoStatic, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Dim, IntoStatic, ShapedKind, Type};
 
-use crate::{Constraint, SsaCfg, TypeConstraint};
+use crate::{Constraint, TypeConstraint};
 
 /// 定长 vector 的各维与元素类型
 fn fixed<'t, 'a>(ty: &'t Type<'a>) -> Option<(alloc::vec::Vec<i64>, &'t Type<'a>)> {
@@ -36,9 +36,9 @@ fn fail(what: &str) -> Result<(), String> {
 /// `smull`：结果是 `a` 的同形状、元素位宽翻倍（`scaleElementBitwidth(2)`）
 pub struct SmullWidened;
 
-impl Constraint<(&ValueId, &Type<'static>)> for SmullWidened {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let Some((d, e)) = fixed(ssa.value(*a).ty()) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'static>)> for SmullWidened {
+    fn check((a, res): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let Some((d, e)) = fixed(a) else { return Ok(()) };
         let Some(w) = e.bit_width() else { return Ok(()) };
         if Type::vector(&d, &alloc::vec![false; d.len()], Type::int(w * 2)).into_static() == *res {
             return Ok(());
@@ -50,9 +50,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for SmullWidened {
 /// `sdot`：结果是 `vector<(b 的第 0 维 / 4) x i32>`
 pub struct SdotResult;
 
-impl Constraint<(&ValueId, &Type<'static>)> for SdotResult {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (b, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let Some((d, _)) = fixed(ssa.value(*b).ty()) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'static>)> for SdotResult {
+    fn check((b, res): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let Some((d, _)) = fixed(b) else { return Ok(()) };
         let Some(&n) = d.first() else { return Ok(()) };
         if Type::vector(&[n / 4], &[false], Type::int(32)).into_static() == *res {
             return Ok(());
@@ -64,9 +64,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for SdotResult {
 /// `2d.sdot`：`a` 一维、`b` 二维、`b` 4 列、`b` 的行数等于 `a` 的长度（四条 `PredOpTrait`，依次报）
 pub struct Sdot2dShapes;
 
-impl Constraint<(&ValueId, &ValueId)> for Sdot2dShapes {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b): (&ValueId, &ValueId)) -> Result<(), String> {
-        let (Some((da, _)), Some((db, _))) = (fixed(ssa.value(*a).ty()), fixed(ssa.value(*b).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>)> for Sdot2dShapes {
+    fn check((a, b): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
+        let (Some((da, _)), Some((db, _))) = (fixed(a), fixed(b)) else { return Ok(()) };
         if da.len() != 1 {
             return fail("operand `a` should be 1-dimensional");
         }

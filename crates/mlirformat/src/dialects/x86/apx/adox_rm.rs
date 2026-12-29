@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "F3 0F 38 F6 /r({dst, src1}, addr) disp8*1 \
         | F3 REX.W 0F 38 F6 /r({dst, src1}, addr) disp8*1 \
         | EVEX.128.F3.MAP4.W0 66 /r({dst, src1}, addr) disp8*1 \
-        | EVEX.128.F3.MAP4.W1 66 /r({dst, src1}, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.F3.MAP4.W1 66 /r({dst, src1}, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct AdoxRm {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.mul_evex_m64",
     asmfmt = "{evex} mul $addr:m64",
-    mcfmt = "EVEX.128.MAP4.W1 F7 /4(addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.MAP4.W1 F7 /4(addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct MulEvexM64 {

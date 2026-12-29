@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setzuae_m",
     asmfmt = "setzuae $addr:m8",
-    mcfmt = "EVEX.128.F2.MAP4.W0.ND 43 /0(addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.F2.MAP4.W0.ND 43 /0(addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct SetzuaeM {

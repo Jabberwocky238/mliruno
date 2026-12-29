@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "0F 38 F9 /r(src1, addr) disp8*1 \
         | REX.W 0F 38 F9 /r(src1, addr) disp8*1 \
         | EVEX.128.MAP4.W0 F9 /r(src1, addr) disp8*1 \
-        | EVEX.128.MAP4.W1 F9 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W1 F9 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct MovdiriMr {

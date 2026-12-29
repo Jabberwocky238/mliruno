@@ -6,10 +6,13 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_ld::CLd;
+use super::c_ldsp::CLdsp;
+use super::cimm::CImm;
+use super::rvc::Rvc;
 use super::ldst::{Fields, Form};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// LD：取双字
@@ -33,7 +36,7 @@ pub struct Ld {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.ld", mnemonic: "ld", funct3: 3, store: false, fp: false, rvc: &[Rvc::Ld, Rvc::Ldsp] };
+const FORM: Form = Form { op: "riscv.ld", mnemonic: "ld", funct3: 3, store: false, fp: false };
 
 impl From<Fields> for Ld {
     fn from(f: Fields) -> Self {
@@ -70,7 +73,16 @@ impl<'a> MCParse<'a> for Ld {
 }
 
 impl MCPrint for Ld {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if let Lo12::Imm(v) = self.offset {
+            let (rs1, imm) = (self.rs1, v);
+            if c.put(CLd { rs1, rd: self.rd.into(), imm: CImm(imm), ..Default::default() })
+                || (c.is(rs1, Gpr::SP) && c.put(CLdsp { rs1, rd: self.rd.into(), imm: CImm(imm), ..Default::default() }))
+            {
+                return Ok(());
+            }
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "VEX.LIG.F2.0F.W1 2D /r(dst, addr) \
         | VEX.LIG.F2.0F.W0 2D /r(dst, addr) \
         | EVEX.LIG.F2.0F.W1 2D /r(dst, addr) \
-        | EVEX.LIG.F2.0F.W0 2D /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.F2.0F.W0 2D /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vcvtsd2siRm {

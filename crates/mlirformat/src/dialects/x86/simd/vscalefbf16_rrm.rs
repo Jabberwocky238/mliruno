@@ -8,8 +8,7 @@ use super::*;
         | vscalefbf16 $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512/m16bcst",
     mcfmt = "EVEX.128.MAP6.W0(src1) 2C /r(dst, addr) \
         | EVEX.256.MAP6.W0(src1) 2C /r(dst, addr) \
-        | EVEX.512.MAP6.W0(src1) 2C /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.MAP6.W0(src1) 2C /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vscalefbf16Rrm {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vrcp28pd_rr",
     asmfmt = "vrcp28pd $dst:zmm1 {k1}{z}, $src1:zmm2 {sae}",
-    mcfmt = "EVEX.512.66.0F38.W1 CA /r(dst, src1)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.512.66.0F38.W1 CA /r(dst, src1)"
 )]
 #[derive(PartialEq)]
 pub struct Vrcp28pdRr {

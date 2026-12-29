@@ -6,10 +6,12 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_andi::CAndi;
+use super::cimm::CImm;
+use super::rvc::Rvc;
 use super::itype::{Fields, Form, Alias};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ANDI：与立即数
@@ -33,7 +35,7 @@ pub struct Andi {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.andi", mnemonic: "andi", aliases: &[Alias::Imm("zext.b", 255)], funct3: 7, word: false, rvc: &[Rvc::Andi] };
+const FORM: Form = Form { op: "riscv.andi", mnemonic: "andi", aliases: &[Alias::Imm("zext.b", 255)], funct3: 7, word: false };
 
 impl From<Fields> for Andi {
     fn from(f: Fields) -> Self {
@@ -70,7 +72,13 @@ impl<'a> MCParse<'a> for Andi {
 }
 
 impl MCPrint for Andi {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if let Lo12::Imm(v) = self.imm
+            && c.put(CAndi { rs1: self.rs1, rd: self.rd.into(), imm: CImm(v), ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

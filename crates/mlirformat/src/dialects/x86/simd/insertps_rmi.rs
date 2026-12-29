@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.insertps_rmi",
     asmfmt = "insertps $dst:xmm1, $addr:m32, $imm:imm8",
-    mcfmt = "66 0F 3A 21 /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 3A 21 /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct InsertpsRmi {

@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vmaxss $dst:xmm1, $src1:xmm2, $src2:xmm3 \
         | vmaxss $dst:xmm1 {k1}{z}, $src1:xmm2, $src2:xmm3 {sae}",
     mcfmt = "VEX.LIG.F3.0F.WIG(src1) 5F /r(dst, src2) \
-        | EVEX.LIG.F3.0F.W0(src1) 5F /r(dst, src2)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.F3.0F.W0(src1) 5F /r(dst, src2)"
 )]
 #[derive(PartialEq)]
 pub struct VmaxssRrr {

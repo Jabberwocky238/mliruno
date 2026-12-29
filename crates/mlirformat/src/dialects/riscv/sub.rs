@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_sub::CSub;
+use super::rvc::Rvc;
 use super::reg::Gpr;
 use super::rtype::{Alias, Form};
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// SUB：减
@@ -30,7 +31,7 @@ pub struct Sub {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.sub", mnemonic: "sub", aliases: &[Alias { rs1: true, mnemonic: "neg" }], funct7: 0x20, funct3: 0, word: false, rvc: &[Rvc::Sub] };
+const FORM: Form = Form { op: "riscv.sub", mnemonic: "sub", aliases: &[Alias { rs1: true, mnemonic: "neg" }], funct7: 0x20, funct3: 0, word: false };
 
 impl<'a> AsmParse<'a> for Sub {
     const MNEMONICS: &'static [&'static str] = &["sub", "neg"];
@@ -55,7 +56,12 @@ impl<'a> MCParse<'a> for Sub {
 }
 
 impl MCPrint for Sub {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        let (rs1, rs2, rd) = (self.rs1, self.rs2, self.rd.into());
+        if c.put(CSub { rs1, rs2, rd, ..Default::default() }) {
+            return Ok(());
+        }
         FORM.mc_print(self.rs1, self.rs2, self.rd, ssa, out)
     }
 }

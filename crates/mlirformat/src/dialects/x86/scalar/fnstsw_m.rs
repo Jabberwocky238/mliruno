@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.fnstsw_m",
     asmfmt = "fnstsw $addr:m16",
-    mcfmt = "DD /7(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "DD /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FnstswM {

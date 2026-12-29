@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.cvttpd2dq_rm",
     asmfmt = "cvttpd2dq $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F E6 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F E6 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Cvttpd2dqRm {

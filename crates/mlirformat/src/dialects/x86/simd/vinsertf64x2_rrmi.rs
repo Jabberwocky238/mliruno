@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vinsertf64x2 $dst:ymm1 {k1}{z}, $src1:ymm2, $addr:m128, $imm:imm8 \
         | vinsertf64x2 $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m128, $imm:imm8",
     mcfmt = "EVEX.256.66.0F3A.W1(src1) 18 /r(dst, addr) ib(imm) \
-        | EVEX.512.66.0F3A.W1(src1) 18 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F3A.W1(src1) 18 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct Vinsertf64x2Rrmi {

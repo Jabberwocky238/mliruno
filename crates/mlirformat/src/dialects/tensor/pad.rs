@@ -4,7 +4,8 @@ use super::*;
     "tensor.pad",
     asm_name = "padded",
     format = "$source (`nofold` $nofold^)? `low` `` index_list($low, $static_low) `high` `` index_list($high, $static_high) $region attr-dict `:` type($source) `to` type($result)",
-    traits(Pure, AttrSizedOperandSegments, SingleBlock, Pad(source, static_low, static_high, result), PadBody(region, result))
+    traits(Pure, SingleBlock, Pad(source, static_low, static_high, result)),
+    verify(PadBody(region, result))
 )]
 pub struct PadOp {
     pub source: ValueId,

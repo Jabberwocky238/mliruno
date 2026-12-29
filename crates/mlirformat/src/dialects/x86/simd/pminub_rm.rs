@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pminub_rm",
     asmfmt = "pminub $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F DA /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F DA /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PminubRm {

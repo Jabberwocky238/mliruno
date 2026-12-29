@@ -47,13 +47,13 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, OpId, Traits, ValueId};
 
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// `GpuAllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局的符号数（`AllocOp::verify`；报错同上游，不带个数）
 pub struct GpuAllocSymbols;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for GpuAllocSymbols {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (symbols, ty): (&Vec<ValueId>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for GpuAllocSymbols {
+    fn check((symbols, ty): (&[&Type<'_>], &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Ok(m) = MemRefType::try_from(ty) else { return Ok(()) };
         let want = m.layout().filter(|l| !l.is_identity_map()).and_then(|l| mlircontext::AffineMap::try_from(l).ok()).map_or(0, |map| map.syms as usize);
         if symbols.len() != want {
@@ -66,8 +66,8 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for GpuAllocSymbols {
 /// `NamedBarrierScope(named_barrier, scope)`：带命名屏障时作用域须是 workgroup（缺省即 workgroup；`BarrierOp::verify`）
 pub struct NamedBarrierScope;
 
-impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>)> for NamedBarrierScope {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (named, scope): (&Vec<ValueId>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&[&Type<'_>], &Option<Attribute<'static>>)> for NamedBarrierScope {
+    fn check((named, scope): (&[&Type<'_>], &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         if !named.is_empty() && scope.as_ref().is_some_and(|s| !format!("{s}").contains("workgroup")) {
             return Err(String::from("named barriers require workgroup scope").into());
         }
@@ -78,7 +78,7 @@ impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>)> for NamedBarrierSc
 /// `DynamicSharedMemory(result_memref)`：在有符号表的 op 里；地址空间 workgroup；形状不是静态的（`DynamicSharedMemoryOp::verify`）
 pub struct DynamicSharedMemory;
 
-impl Constraint<(&Type<'static>,)> for DynamicSharedMemory {
+impl ContextConstraint<(&Type<'static>,)> for DynamicSharedMemory {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (ty,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
         let mut at = ssa.op(op).parent_op();
         let mut in_table = false;
@@ -106,9 +106,9 @@ impl Constraint<(&Type<'static>,)> for DynamicSharedMemory {
 /// `MemcpyCompatible(dst, src)`：元素类型相同、形状相容（`MemcpyOp::verify`）
 pub struct MemcpyCompatible;
 
-impl Constraint<(&ValueId, &ValueId)> for MemcpyCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dst, src): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        let (Ok(d), Ok(s)) = (MemRefType::try_from(ssa.value(*dst).ty()), MemRefType::try_from(ssa.value(*src).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>)> for MemcpyCompatible {
+    fn check((dst, src): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
+        let (Ok(d), Ok(s)) = (MemRefType::try_from(dst), MemRefType::try_from(src)) else { return Ok(()) };
         if d.elem() != s.elem() {
             return Err(String::from("arguments have incompatible element type").into());
         }
@@ -124,7 +124,7 @@ impl Constraint<(&ValueId, &ValueId)> for MemcpyCompatible {
 /// `GpuReturn(operands)`：个数、类型同所在 `gpu.func` 的结果（`gpu::ReturnOp::verify`）
 pub struct GpuReturn;
 
-impl Constraint<(&Vec<ValueId>,)> for GpuReturn {
+impl ContextConstraint<(&Vec<ValueId>,)> for GpuReturn {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<super::Func>()) else { return Ok(()) };
         let Type::Function(ft) = &f.function_type else { return Ok(()) };
@@ -154,9 +154,9 @@ fn last_dim_unit_stride(t: &Type<'_>) -> bool {
 /// `MmaLoad(src_memref, res)`（`SubgroupMmaLoadMatrixOp::verify`）
 pub struct MmaLoad;
 
-impl Constraint<(&ValueId, &Type<'static>)> for MmaLoad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, res): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        if !last_dim_unit_stride(ssa.value(*src).ty()) {
+impl Constraint<(&Type<'_>, &Type<'static>)> for MmaLoad {
+    fn check((src, res): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        if !last_dim_unit_stride(src) {
             return Err(crate::VerifyMsg::plain("expected source memref most minor dim must have unit stride"));
         }
         if !matches!(mma_operand(res).as_deref(), Some("AOp" | "BOp" | "COp")) {
@@ -169,12 +169,12 @@ impl Constraint<(&ValueId, &Type<'static>)> for MmaLoad {
 /// `MmaStore(src, dst_memref)`（`SubgroupMmaStoreMatrixOp::verify`）
 pub struct MmaStore;
 
-impl Constraint<(&ValueId, &ValueId)> for MmaStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, dst): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        if !last_dim_unit_stride(ssa.value(*dst).ty()) {
+impl Constraint<(&Type<'_>, &Type<'_>)> for MmaStore {
+    fn check((src, dst): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
+        if !last_dim_unit_stride(dst) {
             return Err(crate::VerifyMsg::plain("expected destination memref most minor dim must have unit stride"));
         }
-        if mma_operand(ssa.value(*src).ty()).as_deref() != Some("COp") {
+        if mma_operand(src).as_deref() != Some("COp") {
             return Err(crate::VerifyMsg::plain("expected the operand matrix being stored to have 'COp' operand type"));
         }
         Ok(())

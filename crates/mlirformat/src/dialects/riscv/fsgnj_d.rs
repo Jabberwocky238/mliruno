@@ -1,6 +1,6 @@
 //! `riscv.fsgnj_d`：FSGNJ.D，`fsgnj.d rd, rs1, rs2`。
 //!
-//! 编码与共用实现见 `frtype.rs`。
+//! 汇编读写见 `frtype.rs`。
 
 use alloc::string::String;
 
@@ -8,12 +8,13 @@ use mlircontext::{Context, ValueId};
 
 use super::frtype::{Alias, Form};
 use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// FSGNJ.D：双精度符号注入（取 rs2 的符号）
 #[mlir::op(
     "riscv.fsgnj_d",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    mcfmt = "0010001 rs2:5 rs1:5 000 rd:5 1010011",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -29,7 +30,7 @@ pub struct FsgnjD {
     pub rd: Fpr,
 }
 
-const FORM: Form = Form { op: "riscv.fsgnj_d", mnemonic: "fsgnj.d", bits: 0x2200_0053, alias: Alias::Same("fmv.d") };
+const FORM: Form = Form { op: "riscv.fsgnj_d", mnemonic: "fsgnj.d", alias: Alias::Same("fmv.d") };
 
 impl<'a> AsmParse<'a> for FsgnjD {
     const MNEMONICS: &'static [&'static str] = &["fsgnj.d", "fmv.d"];
@@ -42,21 +43,6 @@ impl<'a> AsmParse<'a> for FsgnjD {
 impl AsmPrint for FsgnjD {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for FsgnjD {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
-    }
-}
-
-impl MCPrint for FsgnjD {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(self.rs1, self.rs2, self.rd, ssa)?);
-        Ok(())
     }
 }
 

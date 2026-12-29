@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vpcomw_rrmi",
     asmfmt = "vpcomw $dst:xmm1, $src1:xmm2, $addr:m128, $imm:imm8",
-    mcfmt = "XOP.128.08.W0(src1) CD /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "XOP.128.08.W0(src1) CD /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VpcomwRrmi {

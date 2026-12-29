@@ -6,10 +6,17 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_nop::CNop;
+use super::c_addi::CAddi;
+use super::c_li::CLi;
+use super::c_addi16sp::CAddi16sp;
+use super::c_addi4spn::CAddi4spn;
+use super::c_mv::CMv;
+use super::cimm::CImm;
+use super::rvc::Rvc;
 use super::itype::{Fields, Form, Alias};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADDI：加立即数
@@ -33,7 +40,7 @@ pub struct Addi {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.addi", mnemonic: "addi", aliases: &[Alias::Nop, Alias::Li, Alias::Imm("mv", 0)], funct3: 0, word: false, rvc: &[Rvc::Nop, Rvc::Addi, Rvc::Li, Rvc::Addi16sp, Rvc::Addi4spn] };
+const FORM: Form = Form { op: "riscv.addi", mnemonic: "addi", aliases: &[Alias::Nop, Alias::Li, Alias::Imm("mv", 0)], funct3: 0, word: false };
 
 impl From<Fields> for Addi {
     fn from(f: Fields) -> Self {
@@ -70,7 +77,21 @@ impl<'a> MCParse<'a> for Addi {
 }
 
 impl MCPrint for Addi {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if let Lo12::Imm(v) = self.imm {
+            let (rs1, rd) = (self.rs1, self.rd);
+            let (zero, sp) = (c.is(rs1, Gpr::ZERO), c.is(rs1, Gpr::SP));
+            if (zero && rd == Gpr::ZERO && v == 0 && c.put(CNop::default()))
+                || c.put(CAddi { rs1, rd: rd.into(), imm: CImm(v), ..Default::default() })
+                || (zero && c.put(CLi { rd: rd.into(), imm: CImm(v), ..Default::default() }))
+                || (sp && rd == Gpr::SP && c.put(CAddi16sp { rs1, rd: rd.into(), imm: CImm(v), ..Default::default() }))
+                || (sp && c.put(CAddi4spn { rs1, rd: rd.into(), imm: CImm(v), ..Default::default() }))
+                || (v == 0 && c.put(CMv { rs2: rs1, rd: rd.into(), ..Default::default() }))
+            {
+                return Ok(());
+            }
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

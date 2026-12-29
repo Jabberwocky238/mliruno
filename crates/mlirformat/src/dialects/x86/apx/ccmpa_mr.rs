@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "EVEX.128.66.MAP4.W0.SC7 39 /r(src1, addr) disp8*1 \
         | EVEX.128.MAP4.W0.SC7 39 /r(src1, addr) disp8*1 \
         | EVEX.128.MAP4.W1.SC7 39 /r(src1, addr) disp8*1 \
-        | EVEX.128.MAP4.W0.SC7 38 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W0.SC7 38 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct CcmpaMr {

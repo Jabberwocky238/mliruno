@@ -14,8 +14,7 @@ use super::*;
         | w32: 0F 38 F0 /r(dst, addr) o32 disp8*1 \
         | w32: EVEX.128.MAP4.W0 60 /r(dst, addr) disp8*1 \
         | w64: REX.W 0F 38 F0 /r(dst, addr) disp8*1 \
-        | w64: EVEX.128.MAP4.W1 60 /r(dst, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | w64: EVEX.128.MAP4.W1 60 /r(dst, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct MovbeRm {

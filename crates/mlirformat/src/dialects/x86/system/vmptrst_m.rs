@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vmptrst_m",
     asmfmt = "vmptrst $addr:m64",
-    mcfmt = "0F C7 /7(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F C7 /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct VmptrstM {

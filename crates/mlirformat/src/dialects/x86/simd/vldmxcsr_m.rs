@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vldmxcsr_m",
     asmfmt = "vldmxcsr $addr:m32",
-    mcfmt = "VEX.128.0F.WIG AE /2(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "VEX.128.0F.WIG AE /2(addr)"
 )]
 #[derive(PartialEq)]
 pub struct VldmxcsrM {

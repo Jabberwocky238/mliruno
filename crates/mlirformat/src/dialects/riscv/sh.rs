@@ -31,7 +31,7 @@ pub struct Sh {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.sh", mnemonic: "sh", funct3: 1, store: true, fp: false, rvc: &[] };
+const FORM: Form = Form { op: "riscv.sh", mnemonic: "sh", funct3: 1, store: true, fp: false };
 
 impl From<Fields> for Sh {
     fn from(f: Fields) -> Self {

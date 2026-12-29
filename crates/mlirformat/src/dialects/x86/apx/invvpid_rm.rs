@@ -8,8 +8,7 @@ use super::*;
         | invvpid $src1:r64, $addr:m128",
     mcfmt = "66 0F 38 81 /r(src1, addr) N.E. disp8*1 \
         | 66 0F 38 81 /r(src1, addr) disp8*1 \
-        | EVEX.128.F3.MAP4.W0 F1 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.F3.MAP4.W0 F1 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct InvvpidRm {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.gf2p8affineqb_rmi",
     asmfmt = "gf2p8affineqb $dst:xmm1, $addr:m128, $imm:imm8",
-    mcfmt = "66 0F 3A CE /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 3A CE /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct Gf2p8affineqbRmi {

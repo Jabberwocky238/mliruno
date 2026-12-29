@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.inline_ptx",
     format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^ )?",
-    traits(I1(predicate), AttrSizedOperandSegments)
+    traits(I1(predicate))
 )]
 pub struct InlinePtxOp {
     #[name = "readOnlyArgs"]

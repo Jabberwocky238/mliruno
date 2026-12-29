@@ -12,8 +12,7 @@ use super::*;
         | 67 66 0F 38 F8 /r(src1, addr) disp8*1 \
         | 66 0F 38 F8 /r(src1, addr) disp8*1 \
         | 67 EVEX.128.66.MAP4.W0 F8 /r(src1, addr) disp8*1 \
-        | EVEX.128.66.MAP4.W0 F8 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.66.MAP4.W0 F8 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct Movdir64bRm {

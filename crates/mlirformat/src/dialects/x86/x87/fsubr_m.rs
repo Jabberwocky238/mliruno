@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fsubr $addr:m32 \
         | fsubr $addr:m64",
     mcfmt = "D8 /5(addr) \
-        | DC /5(addr)",
-    traits(AttrSizedOperandSegments)
+        | DC /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FsubrM {

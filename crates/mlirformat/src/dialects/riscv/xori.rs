@@ -32,7 +32,7 @@ pub struct Xori {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.xori", mnemonic: "xori", aliases: &[Alias::Imm("not", -1)], funct3: 4, word: false, rvc: &[] };
+const FORM: Form = Form { op: "riscv.xori", mnemonic: "xori", aliases: &[Alias::Imm("not", -1)], funct3: 4, word: false };
 
 impl From<Fields> for Xori {
     fn from(f: Fields) -> Self {

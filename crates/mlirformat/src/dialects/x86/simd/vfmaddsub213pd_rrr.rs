@@ -12,8 +12,7 @@ use super::*;
         | VEX.256.66.0F38.W1(src2) A6 /r({dst, src1}, src3) \
         | EVEX.128.66.0F38.W1(src2) A6 /r({dst, src1}, src3) \
         | EVEX.256.66.0F38.W1(src2) A6 /r({dst, src1}, src3) \
-        | EVEX.512.66.0F38.W1(src2) A6 /r({dst, src1}, src3)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1(src2) A6 /r({dst, src1}, src3)"
 )]
 #[derive(PartialEq)]
 pub struct Vfmaddsub213pdRrr {

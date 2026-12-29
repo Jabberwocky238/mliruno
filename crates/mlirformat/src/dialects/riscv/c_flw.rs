@@ -1,74 +1,29 @@
 //! `riscv.c_flw`：C.FLW（C 扩展，RV32），`c.flw fa0, 8(a1)`。注册了它，C 扩展里这种形式就算启用。
-//!
-//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, ValueId};
-
-use super::cform::{Fields, Form};
-use super::reg::{AnyReg, Fpr};
-use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use super::cimm::CImm;
+use super::regin::{FprC, GprC};
+use crate::mlir;
 
 /// C.FLW：取单精度（RV32），`flw rd', imm(rs1')`
 #[mlir::op(
     "riscv.c_flw",
     format = "$rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rs1) `->` type($rd)",
+    asmfmt = "`c.flw` $rd `,` $imm `(` $rs1 `)`",
+    mcfmt = "011 imm[5:3] rs1:3 imm[2] imm[6] rd:3 00",
     traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct CFlw {
     /// 基址 rs1
-    #[dtype(reg = Gpr)]
+    #[dtype(reg = GprC)]
     pub rs1: ValueId,
     /// 结果 rd 的浮点寄存器
     #[dtype]
-    pub rd: Fpr,
+    pub rd: FprC,
     /// 偏移
-    pub imm: i64,
-}
-
-const FORM: Form = Form { op: "riscv.c_flw", rvc: Rvc::Flw };
-
-impl From<Fields> for CFlw {
-    fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: match f.rd { Some(AnyReg::F(r)) => r, _ => Fpr::default() }, imm: f.imm, ..Self::default() }
-    }
-}
-
-impl CFlw {
-    fn fields(&self) -> Fields {
-        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::F(self.rd)), imm: self.imm }
-    }
-}
-
-impl<'a> AsmParse<'a> for CFlw {
-    const MNEMONICS: &'static [&'static str] = &["c.flw"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for CFlw {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for CFlw {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for CFlw {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
-    }
+    pub imm: CImm<0, 124, 4>,
 }
 
 #[cfg(test)]
@@ -86,7 +41,7 @@ mod tests {
 impl crate::MemAccess for CFlw {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
-        Some(alloc::vec![crate::Access { offset: self.imm, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(4))) }])
+    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: self.imm.0, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(4))) }])
     }
 }

@@ -310,12 +310,13 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
     });
     // 结构化 op 的公共校验（verifyStructuredOpInterface）；写了 / 缺省填上 indexing_maps 的再查 maps
-    let maps_check = if has_maps {
-        quote!(, StructuredMaps(inputs, outputs, indexing_maps))
+    // （卷积、池化的 maps 记在 op 的属性字典里，要拿到 op 才查得到，属于 `verify`）
+    let (maps_check, memo_check) = if has_maps {
+        (quote!(StructuredMaps(inputs, outputs, indexing_maps)), quote!())
     } else if !memo.is_empty() {
-        quote!(, MemoMaps(inputs, outputs))
+        (quote!(), quote!(, MemoMaps(inputs, outputs)))
     } else {
-        quote!(, ElementwiseMaps(inputs, outputs))
+        (quote!(ElementwiseMaps(inputs, outputs)), quote!())
     };
     // 上游 op 自己的 verify() 先于结构化接口的检查报错
     let own_check = args.verify.as_ref().map_or_else(|| quote!(), |v| quote!(#v(indexing_maps),));
@@ -323,7 +324,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let op_name = LitStr::new(&name.value(), proc_macro2::Span::call_site());
     Ok(quote! {
         #(#attrs_outer)*
-        #[#root::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), #own_check StructuredOp(inputs, outputs, region) #maps_check))]
+        #[#root::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), #own_check #maps_check), verify(StructuredOp(inputs, outputs, region) #memo_check))]
         #vis struct #ident {
             pub inputs: ::std::vec::Vec<#root::ValueId>,
             pub outputs: ::std::vec::Vec<#root::ValueId>,

@@ -10,11 +10,9 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use super::common::{asm_gpr, name, phys, rd_of};
 use super::reg::Gpr;
-use super::rvc::{self, Ops, Rvc};
 use super::symbol::Hi20;
 use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Target};
 
@@ -27,8 +25,6 @@ pub(super) struct Form {
     pub(super) modifier: &'static str,
     pub(super) fixup: FixupKind,
     pub(super) opcode: u32,
-    /// 压缩形式（`lui` → `c.lui`：rd 不为 x0 / sp，立即数是非零的 6 位有符号数）
-    pub(super) rvc: &'static [Rvc],
 }
 
 /// 各成员共有的字段
@@ -43,13 +39,6 @@ const MASK: u32 = 0x7F;
 impl Form {
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (MASK as u64, self.opcode as u64)
-    }
-
-    /// 压缩候选：20 位立即数按有符号数交给 `c.lui`
-    fn cands(&self, rd: u8, imm: &Hi20) -> Vec<(Rvc, Ops)> {
-        let Hi20::Imm(v) = *imm else { return Vec::new() };
-        let s = if v >= 0x8_0000 { v - 0x10_0000 } else { v };
-        self.rvc.iter().map(|&r| (r, Ops { rd, imm: s, ..Ops::default() })).collect()
     }
 
     pub(super) fn asm_parse(&self, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -87,10 +76,6 @@ impl Form {
             Hi20::Symbol(_) => 0,
         };
         let rd = phys(f.rd, self.op)?;
-        if let Some(h) = rvc::choose(out, &self.cands(rd as u8, &f.imm)) {
-            out.u16_le(h);
-            return Ok(());
-        }
         out.u32_le(imm << 12 | rd << 7 | self.opcode);
         if let Hi20::Symbol(s) = &f.imm {
             out.fixup(0, self.fixup, Target::Symbol(s.name.clone()), s.addend);

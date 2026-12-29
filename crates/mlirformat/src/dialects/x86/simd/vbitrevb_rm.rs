@@ -8,8 +8,7 @@ use super::*;
         | vbitrevb $dst:zmm1 {k1}{z}, $addr:m512",
     mcfmt = "EVEX.128.MAP6.W0 81 /r(dst, addr) \
         | EVEX.256.MAP6.W0 81 /r(dst, addr) \
-        | EVEX.512.MAP6.W0 81 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.MAP6.W0 81 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VbitrevbRm {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pfadd_rm",
     asmfmt = "pfadd $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r({dst, src1}, addr) 9E",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r({dst, src1}, addr) 9E"
 )]
 #[derive(PartialEq)]
 pub struct PfaddRm {

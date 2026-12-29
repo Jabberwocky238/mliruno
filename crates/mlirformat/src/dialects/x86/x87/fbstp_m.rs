@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.fbstp_m",
     asmfmt = "fbstp $addr:m80",
-    mcfmt = "DF /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "DF /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FbstpM {

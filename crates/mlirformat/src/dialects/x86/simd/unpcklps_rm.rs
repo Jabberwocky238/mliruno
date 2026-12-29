@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.unpcklps_rm",
     asmfmt = "unpcklps $dst:xmm1, $addr:m128",
-    mcfmt = "0F 14 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 14 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct UnpcklpsRm {

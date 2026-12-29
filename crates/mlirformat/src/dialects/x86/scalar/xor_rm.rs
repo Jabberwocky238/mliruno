@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "66 33 /r({dst, src1}, addr) o16 \
         | 33 /r({dst, src1}, addr) o32 \
         | REX.W 33 /r({dst, src1}, addr) \
-        | 32 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | 32 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct XorRm {

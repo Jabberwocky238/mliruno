@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "66 F7 /0(addr) iw(imm) o16 \
         | F7 /0(addr) id(imm) o32 \
         | REX.W F7 /0(addr) id(imm) \
-        | F6 /0(addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | F6 /0(addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct TestMi {

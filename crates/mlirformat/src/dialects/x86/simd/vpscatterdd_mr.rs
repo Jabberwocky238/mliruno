@@ -8,8 +8,7 @@ use super::*;
         | vpscatterdd $addr:vm32z {k1}, $src1:zmm2",
     mcfmt = "EVEX.128.66.0F38.W0 A0 /r(src1, addr) \
         | EVEX.256.66.0F38.W0 A0 /r(src1, addr) \
-        | EVEX.512.66.0F38.W0 A0 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0 A0 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VpscatterddMr {

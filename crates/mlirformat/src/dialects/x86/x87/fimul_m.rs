@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fimul $addr:m16 \
         | fimul $addr:m32",
     mcfmt = "DE /1(addr) \
-        | DA /1(addr)",
-    traits(AttrSizedOperandSegments)
+        | DA /1(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FimulM {

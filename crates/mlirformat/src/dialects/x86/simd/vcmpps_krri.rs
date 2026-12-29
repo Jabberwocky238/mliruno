@@ -8,8 +8,7 @@ use super::*;
         | vcmpps $dst:k1 {k1}, $src1:zmm2, $src2:zmm3, $imm:imm8 {sae}",
     mcfmt = "EVEX.128.0F.W0(src1) C2 /r(dst, src2) ib(imm) \
         | EVEX.256.0F.W0(src1) C2 /r(dst, src2) ib(imm) \
-        | EVEX.512.0F.W0(src1) C2 /r(dst, src2) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.0F.W0(src1) C2 /r(dst, src2) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VcmppsKrri {

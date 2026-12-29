@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 
 use mlircontext::{Attribute, Context, FloatKind, OpId, ShapedKind, Type, ValueId};
 
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 上游 `subgroupSize`
 const SUBGROUP_SIZE: i64 = 16;
@@ -188,7 +188,7 @@ fn load_restriction(res: &Type<'_>, elem: i64, th: i64, tw: i64, vb: i64, transp
 /// `xevm.blockload2d`：`BlockLoad2dOp::verify`
 pub struct BlockLoad2d;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for BlockLoad2d {
+impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for BlockLoad2d {
     fn check(
         _: &Context,
         ssa: &SsaCfg<'_>,
@@ -215,7 +215,7 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &
 /// `xevm.blockstore2d`：`BlockStore2dOp::verify`（含 `verify2DBlockStoreRestriction`，store 没有 v_blocks，按 1）
 pub struct BlockStore2d;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockStore2d {
+impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockStore2d {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (width, pitch, elem, tw, th): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         let (elem, tw, th) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0));
         if !(1..=8).contains(&th) {
@@ -242,7 +242,7 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &
 /// `xevm.blockprefetch2d`：`BlockPrefetch2dOp::verify`
 pub struct BlockPrefetch2d;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockPrefetch2d {
+impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockPrefetch2d {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (width, pitch, elem, tw, th, vb): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         let (elem, tw, th, vb) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0), vb.as_i64().unwrap_or(0));
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
@@ -274,7 +274,7 @@ fn block_1d(ty: &Type<'_>) -> Result<(), String> {
 pub struct BlockLoad;
 
 impl Constraint<(&Type<'static>,)> for BlockLoad {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res,): (&Type<'static>,)) -> Result<(), String> {
+    fn check((res,): (&Type<'static>,)) -> Result<(), String> {
         block_1d(res)
     }
 }
@@ -282,19 +282,19 @@ impl Constraint<(&Type<'static>,)> for BlockLoad {
 /// `xevm.blockstore`：`BlockStoreOp::verify`
 pub struct BlockStore;
 
-impl Constraint<(&ValueId,)> for BlockStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (val,): (&ValueId,)) -> Result<(), String> {
-        block_1d(ssa.value(*val).ty())
+impl Constraint<(&Type<'_>,)> for BlockStore {
+    fn check((val,): (&Type<'_>,)) -> Result<(), String> {
+        block_1d(val)
     }
 }
 
 /// `xevm.mma` / `xevm.mma_mx`：`MMAOp::verify` / `MMAMxOp::verify`
 pub struct Mma;
 
-impl Constraint<(&Option<ValueId>, &Type<'static>)> for Mma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (c, d): (&Option<ValueId>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(Option<&Type<'_>>, &Type<'static>)> for Mma {
+    fn check((c, d): (Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
         match c {
-            Some(c) if ssa.value(*c).ty() != d => Err(String::from("type of C operand must match result type")),
+            Some(c) if c != d => Err(String::from("type of C operand must match result type")),
             _ => Ok(()),
         }
     }
@@ -318,18 +318,18 @@ fn convert(src: &Type<'_>, dst: &Type<'_>, narrow: bool) -> Result<(), String> {
 /// `xevm.truncf`
 pub struct Truncf;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Truncf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, dst): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        convert(ssa.value(*src).ty(), dst, true)
+impl Constraint<(&Type<'_>, &Type<'static>)> for Truncf {
+    fn check((src, dst): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        convert(src, dst, true)
     }
 }
 
 /// `xevm.extf`
 pub struct Extf;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Extf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, dst): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        convert(ssa.value(*src).ty(), dst, false)
+impl Constraint<(&Type<'_>, &Type<'static>)> for Extf {
+    fn check((src, dst): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        convert(src, dst, false)
     }
 }
 
@@ -337,7 +337,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Extf {
 pub struct Memfence;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Memfence {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (scope, addrspace): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((scope, addrspace): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let case = |a: &Attribute<'_>| a.to_string().rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_string();
         if !matches!(case(scope).as_str(), "lane" | "subgroup" | "workgroup" | "cluster" | "device" | "system") {
             return Err(String::from("attribute 'scope' failed to satisfy constraint: Describe memory scopes"));

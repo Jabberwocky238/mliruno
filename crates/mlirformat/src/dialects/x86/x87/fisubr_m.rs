@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fisubr $addr:m16 \
         | fisubr $addr:m32",
     mcfmt = "DE /5(addr) \
-        | DA /5(addr)",
-    traits(AttrSizedOperandSegments)
+        | DA /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FisubrM {

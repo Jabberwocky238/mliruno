@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vrcpps $dst:xmm1, $addr:m128 \
         | vrcpps $dst:ymm1, $addr:m256",
     mcfmt = "VEX.128.0F.WIG 53 /r(dst, addr) \
-        | VEX.256.0F.WIG 53 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | VEX.256.0F.WIG 53 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VrcppsRm {

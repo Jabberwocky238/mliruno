@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.packssdw_rm",
     asmfmt = "packssdw $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F 6B /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 6B /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PackssdwRm {

@@ -8,8 +8,7 @@ use super::*;
         | vfmsubadd231ph $dst:zmm1 {k1}{z}, $src2:zmm2, $addr:m512/m16bcst",
     mcfmt = "EVEX.128.66.MAP6.W0(src2) B7 /r({dst, src1}, addr) \
         | EVEX.256.66.MAP6.W0(src2) B7 /r({dst, src1}, addr) \
-        | EVEX.512.66.MAP6.W0(src2) B7 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.MAP6.W0(src2) B7 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vfmsubadd231phRrm {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.prefetchnta_m",
     asmfmt = "prefetchnta $addr:m8",
-    mcfmt = "0F 18 /0(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 18 /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct PrefetchntaM {

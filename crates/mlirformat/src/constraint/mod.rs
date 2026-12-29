@@ -47,7 +47,7 @@ pub use types::{
 
 use alloc::{format, string::String, vec::Vec};
 
-use mlircontext::{Attribute, Context, Dim, OpId, ShapedType as _, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, OpId, ShapedType as _, Type};
 
 use crate::SsaCfg;
 
@@ -102,13 +102,18 @@ impl core::fmt::Display for VerifyMsg {
     }
 }
 
-/// 带参数的结构约束：`traits(..)` 里的 `名字(字段, ..)`（不是类型约束名、也不是 `AllTypesMatch` 的），宏生成
-/// `<名字 as Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`（`op` 是被校验的 op 自己，查父 op、相邻 op 时用）。
-/// 实现者是零大小的标记结构体：通用的放这里，只一个方言用的放该方言；`A` 是字段引用的元组，由编译器核对字段类型。
-/// 报错的文字不带 op 名
-///
-/// 实现者返回 `Result<(), String>`（同 `emitOpError`）或 `Result<(), VerifyMsg>`（要 `emitError` 时）；宏统一转成 [`VerifyMsg`]
+/// `traits(..)` 里的结构约束 `名字(字段, ..)`（不是类型约束名、也不是 `AllTypesMatch` 的）：只凭结构体与操作数的类型就能判断，所以
+/// 拿不到 `ssa`。宏生成 `<名字 as Constraint<_>>::check((..))`，操作数与结果字段换成它们的类型（`&Type`、`Option<&Type>`、
+/// `&[&Type]`），其余传字段的引用；一个字段都没列（`名字()`）时传结构体自己。
+/// 实现者是零大小的标记结构体：通用的放这里，只一个方言用的放该方言；`A` 是参数的元组，由编译器核对。
+/// 报错的文字不带 op 名：返回 `Result<(), String>`（同 `emitOpError`）或 `Result<(), VerifyMsg>`（要 `emitError` 时），宏统一转成 [`VerifyMsg`]
 pub trait Constraint<A> {
+    fn check(args: A) -> Result<(), impl Into<VerifyMsg>>;
+}
+
+/// `verify(..)` 里的结构约束：要上下文才能判断（父 op、region 里的块、操作数由谁定义）。`op` 是被校验的 op 自己，`A` 是字段引用的
+/// 元组；其余同 [`Constraint`]
+pub trait ContextConstraint<A> {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, args: A) -> Result<(), impl Into<VerifyMsg>>;
 }
 
@@ -236,8 +241,8 @@ fn dynamic_dims(ty: &Type<'_>) -> Option<usize> {
 /// `DynamicSizes(sizes, result)`：动态大小操作数的个数等于结果类型的动态维数（`verifyDynamicDimensionCount`）
 pub struct DynamicSizes;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for DynamicSizes {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, ty): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for DynamicSizes {
+    fn check((sizes, ty): (&[&Type<'_>], &Type<'static>)) -> Result<(), String> {
         match dynamic_dims(ty) {
             Some(n) if n != sizes.len() => Err(format!("incorrect number of dynamic sizes, has {}, expected {n}", sizes.len())),
             _ => Ok(()),
@@ -248,9 +253,9 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for DynamicSizes {
 /// `IndexedAccess(memref, indices)`：下标个数等于 memref 的秩（memref 的 `IndexedAccessOpInterface`）
 pub struct IndexedAccess;
 
-impl Constraint<(&ValueId, &Vec<ValueId>)> for IndexedAccess {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, indices): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        let Ok(m) = mlircontext::MemRefType::try_from(ssa.value(*memref).ty()) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &[&Type<'_>])> for IndexedAccess {
+    fn check((memref, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        let Ok(m) = mlircontext::MemRefType::try_from(memref) else { return Ok(()) };
         match m.rank() {
             Some(r) if r != indices.len() => Err(format!("invalid number of indices for accessed memref, expected {r} but got {}", indices.len())),
             _ => Ok(()),
@@ -264,7 +269,7 @@ fn statics(a: &Attribute<'_>) -> Vec<i64> {
 }
 
 /// 上游 `verifyOffsetSizeAndStrideOp`：`max` 是 offsets / sizes / strides 各自的个数（`getArrayAttrMaxRanks`）
-fn offset_size_stride(max: [usize; 3], dynamic: [&[ValueId]; 3], statics: [&Attribute<'_>; 3]) -> Result<(), String> {
+fn offset_size_stride(max: [usize; 3], dynamic: [&[&Type<'_>]; 3], statics: [&Attribute<'_>; 3]) -> Result<(), String> {
     let [so, ss, st] = statics.map(self::statics);
     let [o, s, t] = dynamic;
     let count = |v: &[i64]| v.iter().filter(|n| **n == Dim::DYNAMIC).count();
@@ -297,22 +302,15 @@ fn offset_size_stride(max: [usize; 3], dynamic: [&[ValueId]; 3], statics: [&Attr
 }
 
 /// 字段引用的元组：带秩的值或类型，再是 offsets / sizes / strides 的动态值与静态属性
-type Oss<'f, R> = (R, &'f Vec<ValueId>, &'f Vec<ValueId>, &'f Vec<ValueId>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>);
+type Oss<'f, R> = (R, &'f [&'f Type<'f>], &'f [&'f Type<'f>], &'f [&'f Type<'f>], &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>);
 
 /// `OffsetSizeStride(源, offsets, sizes, strides, static_offsets, static_sizes, static_strides)`：`OffsetSizeAndStrideOpInterface`，
-/// 三者的个数都是“源”的秩（源是值时取其类型，是结果字段时取字段）
+/// 三者的个数都是“源”（操作数或结果）的秩
 pub struct OffsetSizeStride;
 
-impl Constraint<Oss<'_, &ValueId>> for OffsetSizeStride {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, o, s, t, so, ss, st): Oss<'_, &ValueId>) -> Result<(), String> {
-        let r = ssa.value(*src).ty().dims().map_or(0, |d| d.len());
-        offset_size_stride([r; 3], [o, s, t], [so, ss, st])
-    }
-}
-
-impl Constraint<Oss<'_, &Type<'static>>> for OffsetSizeStride {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ty, o, s, t, so, ss, st): Oss<'_, &Type<'static>>) -> Result<(), String> {
-        let r = ty.dims().map_or(0, |d| d.len());
+impl Constraint<Oss<'_, &Type<'_>>> for OffsetSizeStride {
+    fn check((src, o, s, t, so, ss, st): Oss<'_, &Type<'_>>) -> Result<(), String> {
+        let r = src.dims().map_or(0, |d| d.len());
         offset_size_stride([r; 3], [o, s, t], [so, ss, st])
     }
 }
@@ -321,7 +319,7 @@ impl Constraint<Oss<'_, &Type<'static>>> for OffsetSizeStride {
 pub struct SingleOffsetSizeStride;
 
 impl Constraint<Oss<'_, &Type<'static>>> for SingleOffsetSizeStride {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ty, o, s, t, so, ss, st): Oss<'_, &Type<'static>>) -> Result<(), String> {
+    fn check((ty, o, s, t, so, ss, st): Oss<'_, &Type<'static>>) -> Result<(), String> {
         let r = ty.dims().map_or(0, |d| d.len());
         offset_size_stride([1, r, r], [o, s, t], [so, ss, st])
     }

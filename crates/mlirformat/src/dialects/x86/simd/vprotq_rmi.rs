@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vprotq_rmi",
     asmfmt = "vprotq $dst:xmm1, $addr:m128, $imm:imm8",
-    mcfmt = "XOP.128.08.W0 C3 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "XOP.128.08.W0 C3 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VprotqRmi {

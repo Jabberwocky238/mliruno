@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vrndscalesh_rrmi",
     asmfmt = "vrndscalesh $dst:xmm1 {k1}{z}, $src1:xmm2, $addr:m16, $imm:imm8",
-    mcfmt = "EVEX.128.0F3A.W0(src1) 0A /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.0F3A.W0(src1) 0A /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VrndscaleshRrmi {

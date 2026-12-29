@@ -4,11 +4,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, RegionId, ShapedType as _, Traits, Ty, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, RegionId, ShapedType as _, Traits, Type, ValueId};
 
 use super::AtomicRMWKind;
 use crate::constraint::{in_bounds_slice, rank_reduction_mask, reassociation};
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 fn memref<'s, 'a>(ty: &'s Type<'a>) -> Option<MemRefType<'s, 'a>> {
     MemRefType::try_from(ty).ok()
@@ -22,8 +22,8 @@ fn identity(m: &MemRefType<'_, '_>) -> bool {
 /// `AllocSymbols(symbol_operands, memref)`：符号操作数个数等于布局 `affine_map` 的符号数（`verifyAllocLikeOp`）
 pub struct AllocSymbols;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for AllocSymbols {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (symbols, ty): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for AllocSymbols {
+    fn check((symbols, ty): (&[&Type<'_>], &Type<'static>)) -> Result<(), String> {
         let Some(m) = memref(ty) else { return Err(String::from("result must be a memref")) };
         // 布局的符号数（上游 `getLayout().getAffineMap().getNumSymbols()`）：affine_map 取其符号数，strided 是动态的步长与偏移的个数
         let want = match m.layout() {
@@ -41,7 +41,7 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for AllocSymbols {
 /// `AllocaScope()`：有带 `AutomaticAllocationScope` 的祖先 op（`AllocaOp::verify`）
 pub struct AllocaScope;
 
-impl Constraint<()> for AllocaScope {
+impl ContextConstraint<()> for AllocaScope {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), String> {
         let mut at = ssa.op(op).parent_op();
         while let Some(p) = at {
@@ -57,9 +57,9 @@ impl Constraint<()> for AllocaScope {
 /// `memref.realloc`：`ReallocOp::verify`
 pub struct Realloc;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for Realloc {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, size, result): (&ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let src_ty = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for Realloc {
+    fn check((source, size, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+        let src_ty = source;
         let (Some(src), Some(res)) = (memref(src_ty), memref(result)) else { return Ok(()) };
         if !identity(&src) {
             return Err(format!("unsupported layout for source memref type '{src_ty}'"));
@@ -88,16 +88,16 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for Realloc {
 /// `memref.reshape`：`ReshapeOp::verify`
 pub struct Reshape;
 
-impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for Reshape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, shape, result): (&ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
-        let src_ty = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'static>)> for Reshape {
+    fn check((source, shape, result): (&Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src_ty = source;
         if src_ty.element_type() != result.element_type() {
             return Err(String::from("element types of source and destination memref types should be the same"));
         }
         if memref(src_ty).is_some_and(|m| m.has_rank() && !identity(&m)) {
             return Err(String::from("source memref type should have identity affine map"));
         }
-        let len = ssa.value(*shape).ty().dims().and_then(|d| d.first().copied());
+        let len = shape.dims().and_then(|d| d.first().copied());
         if let Some(res) = memref(result).filter(|m| m.has_rank()) {
             if !identity(&res) {
                 return Err(String::from("result memref type should have identity affine map"));
@@ -115,9 +115,8 @@ impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for Reshape {
 /// `memref.view`：`ViewOp::verify`
 pub struct View;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for View {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (source, sizes, result): (&ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let base_ty = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for View {
+    fn check((base_ty, sizes, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
         let (Some(base), Some(view)) = (memref(base_ty), memref(result)) else { return Ok(()) };
         if !identity(&base) {
             return Err(format!("unsupported map for base memref type '{base_ty}'"));
@@ -128,7 +127,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for View {
         if base.memory_space() != view.memory_space() {
             return Err(format!("different memory spaces specified for base memref type '{base_ty}' and view memref type '{result}'"));
         }
-        <crate::DynamicSizes as Constraint<_>>::check(ctx, ssa, op, (sizes, result))
+        <crate::DynamicSizes as Constraint<_>>::check((sizes, result))
     }
 }
 
@@ -155,9 +154,9 @@ fn cast_compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
 /// `memref.cast`：`CastOpInterface` 的相容检查
 pub struct CastCompatible;
 
-impl Constraint<(&ValueId, &Type<'static>)> for CastCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for CastCompatible {
+    fn check((source, dest): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         if cast_compatible(src, dest) {
             return Ok(());
         }
@@ -169,7 +168,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for CastCompatible {
 pub struct Global;
 
 impl Constraint<(&Type<'static>, &Option<Attribute<'static>>)> for Global {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ty, init): (&Type<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((ty, init): (&Type<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let Some(m) = memref(ty).filter(|m| m.has_static_shape()) else {
             return Err(format!("type should be static shaped memref, but got '{ty}'"));
         };
@@ -198,7 +197,7 @@ impl Constraint<(&Type<'static>, &Option<Attribute<'static>>)> for Global {
 /// `memref.generic_atomic_rmw`：`GenericAtomicRMWOp::verify`（无副作用的检查只认 `NoMemoryEffect` / `AlwaysSpeculatable` 一类的 trait 位）
 pub struct GenericAtomicBody;
 
-impl Constraint<(&RegionId, &Type<'static>)> for GenericAtomicBody {
+impl ContextConstraint<(&RegionId, &Type<'static>)> for GenericAtomicBody {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (body, result): (&RegionId, &Type<'static>)) -> Result<(), String> {
         let Some(b) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(*b).args();
@@ -222,7 +221,7 @@ impl Constraint<(&RegionId, &Type<'static>)> for GenericAtomicBody {
 /// `memref.atomic_yield`：值的类型同父 op 的结果
 pub struct AtomicYieldType;
 
-impl Constraint<(&ValueId,)> for AtomicYieldType {
+impl ContextConstraint<(&ValueId,)> for AtomicYieldType {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&ValueId,)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op() else { return Ok(()) };
         let Some(want) = ssa.op(parent).results().first() else { return Ok(()) };
@@ -237,10 +236,10 @@ impl Constraint<(&ValueId,)> for AtomicYieldType {
 /// `memref.atomic_rmw`：`AtomicRMWOp::verify`，按种类要浮点或整数
 pub struct AtomicKind;
 
-impl Constraint<(&AtomicRMWKind, &ValueId)> for AtomicKind {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (kind, value): (&AtomicRMWKind, &ValueId)) -> Result<(), String> {
+impl Constraint<(&AtomicRMWKind, &Type<'_>)> for AtomicKind {
+    fn check((kind, value): (&AtomicRMWKind, &Type<'_>)) -> Result<(), String> {
         use AtomicRMWKind as K;
-        let ty = ssa.value(*value).ty();
+        let ty = value;
         match kind {
             K::addf | K::maximumf | K::minimumf | K::mulf if !matches!(ty, Type::Float(_)) => Err(format!("with kind '{kind:?}' expects a floating-point type")),
             K::addi | K::maxs | K::maxu | K::mins | K::minu | K::muli | K::ori | K::xori | K::andi if !matches!(ty, Type::Integer { .. }) => {
@@ -254,9 +253,9 @@ impl Constraint<(&AtomicRMWKind, &ValueId)> for AtomicKind {
 /// `memref.distinct_objects`：`DistinctObjectsOp::verify`
 pub struct DistinctObjects;
 
-impl Constraint<(&Vec<ValueId>, &Vec<Ty>)> for DistinctObjects {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operands, results): (&Vec<ValueId>, &Vec<Ty>)) -> Result<(), String> {
-        if operands.len() != results.len() || operands.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty_id() != t) {
+impl Constraint<(&[&Type<'_>], &[&Type<'_>])> for DistinctObjects {
+    fn check((operands, results): (&[&Type<'_>], &[&Type<'_>])) -> Result<(), String> {
+        if operands.len() != results.len() || operands.iter().zip(results).any(|(v, &t)| *v != t) {
             return Err(String::from("operand types and result types must match"));
         }
         if operands.is_empty() {
@@ -270,7 +269,7 @@ impl Constraint<(&Vec<ValueId>, &Vec<Ty>)> for DistinctObjects {
 pub struct PowerOfTwoAlignment;
 
 impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (alignment,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check((alignment,): (&Attribute<'static>,)) -> Result<(), String> {
         match alignment.as_i64().and_then(|v| u32::try_from(v).ok()) {
             Some(v) if !v.is_power_of_two() => Err(String::from("alignment must be power of 2")),
             _ => Ok(()),
@@ -281,9 +280,9 @@ impl Constraint<(&Attribute<'static>,)> for PowerOfTwoAlignment {
 /// `memref.dma_wait`：下标个数等于 tag memref 的秩
 pub struct DmaWaitIndices;
 
-impl Constraint<(&ValueId, &Vec<ValueId>)> for DmaWaitIndices {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tag, indices): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        match memref(ssa.value(*tag).ty()).and_then(|m| m.rank()) {
+impl Constraint<(&Type<'_>, &[&Type<'_>])> for DmaWaitIndices {
+    fn check((tag, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        match memref(tag).and_then(|m| m.rank()) {
             Some(r) if r != indices.len() => Err(format!("expected tagIndices to have the same number of elements as the tagMemRef rank, expected {r}, but got {}", indices.len())),
             _ => Ok(()),
         }
@@ -370,9 +369,9 @@ fn memref_rank_reduction_mask(original: &MemRefType<'_, '_>, reduced: &MemRefTyp
 /// `memref.subview`：`SubViewOp::verify`
 pub struct SubView;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for SubView {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, so, ss, st, result): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let base_ty = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for SubView {
+    fn check((source, so, ss, st, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let base_ty = source;
         let (Some(base), Some(sub)) = (memref(base_ty), memref(result)) else { return Ok(()) };
         if base.memory_space() != sub.memory_space() {
             return Err(format!("different memory spaces specified for base memref type '{base_ty}' and subview memref type '{result}'"));
@@ -417,9 +416,9 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
 /// `memref.reinterpret_cast`：`ReinterpretCastOp::verify`
 pub struct ReinterpretCast;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ReinterpretCast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, so, ss, st, result): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src_ty = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ReinterpretCast {
+    fn check((source, so, ss, st, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src_ty = source;
         let (Some(src), Some(res)) = (memref(src_ty), memref(result)) else { return Ok(()) };
         if src.memory_space() != res.memory_space() {
             return Err(format!("different memory spaces specified for source type '{src_ty}' and result memref type '{result}'"));
@@ -498,9 +497,9 @@ fn collapsed_shape(collapsed: &[i64], expanded: &[i64], groups: &[Vec<i64>]) -> 
 /// `memref.expand_shape`：`ExpandShapeOp::verify`
 pub struct ExpandShape;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExpandShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, output_shape, reassoc, static_shape, result): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src_ty = ssa.value(*src).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExpandShape {
+    fn check((src, output_shape, reassoc, static_shape, result): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src_ty = src;
         let (Some(s), Some(r)) = (memref(src_ty), memref(result)) else { return Ok(()) };
         let (Some(sd), Some(rd)) = (s.dims(), r.dims()) else { return Ok(()) };
         if sd.len() > rd.len() {
@@ -552,9 +551,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'stati
 /// `memref.collapse_shape`：`CollapseShapeOp::verify`
 pub struct CollapseShape;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for CollapseShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, reassoc, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src_ty = ssa.value(*src).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for CollapseShape {
+    fn check((src, reassoc, result): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src_ty = src;
         let (Some(s), Some(r)) = (memref(src_ty), memref(result)) else { return Ok(()) };
         let (Some(sd), Some(rd)) = (s.dims(), r.dims()) else { return Ok(()) };
         if sd.len() < rd.len() {
@@ -603,8 +602,8 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for CollapseSha
 /// `memref.transpose`：`TransposeOp::verify` 的置换检查（结果类型与规范化布局的比较还没做）
 pub struct TransposePermutation;
 
-impl Constraint<(&ValueId, &Attribute<'static>)> for TransposePermutation {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, permutation): (&ValueId, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>)> for TransposePermutation {
+    fn check((input, permutation): (&Type<'_>, &Attribute<'static>)) -> Result<(), String> {
         let map = mlircontext::AffineMap::try_from(permutation).ok();
         let permutes = map.as_ref().is_some_and(|m| {
             let mut seen = alloc::vec![false; m.dims as usize];
@@ -615,7 +614,7 @@ impl Constraint<(&ValueId, &Attribute<'static>)> for TransposePermutation {
                 })
         });
         let Some(map) = map.filter(|_| permutes) else { return Err(String::from("expected a permutation map")) };
-        if Some(map.dims as usize) != ssa.value(*input).ty().dims().map(|d| d.len()) {
+        if Some(map.dims as usize) != input.dims().map(|d| d.len()) {
             return Err(String::from("expected a permutation map of same rank as the input"));
         }
         Ok(())
@@ -625,13 +624,13 @@ impl Constraint<(&ValueId, &Attribute<'static>)> for TransposePermutation {
 /// `memref.dma_start`：操作数按 源、源下标、目标、目标下标、元素数、标记、标记下标、[步长、每段元素数] 排（`DmaStartOp::verify`）
 pub struct DmaStartLayout;
 
-impl Constraint<(&Vec<ValueId>,)> for DmaStartLayout {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ops,): (&Vec<ValueId>,)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>],)> for DmaStartLayout {
+    fn check((ops,): (&[&Type<'_>],)) -> Result<(), String> {
         let n = ops.len();
         if n < 4 {
             return Err(String::from("expected at least 4 operands"));
         }
-        let ty = |i: usize| ssa.value(ops[i]).ty();
+        let ty = |i: usize| ops[i];
         let rank_of = |i: usize| memref(ty(i)).and_then(|m| m.rank());
         let all_index = |from: usize, len: usize| (from..from + len).all(|i| *ty(i) == Type::Index);
         // 1. 源

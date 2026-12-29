@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vmovd $dst:xmm1, $addr:m32 \
         | vmovd $dst:xmm1, $addr:m32",
     mcfmt = "VEX.128.66.0F.W0 6E /r(dst, addr) \
-        | EVEX.128.66.0F.W0 6E /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.66.0F.W0 6E /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VmovdRm {

@@ -5,7 +5,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use mlircontext::{Attribute, Context, OpId, Part};
 
-use super::Constraint;
+use super::ContextConstraint;
 use crate::SsaCfg;
 
 /// `AttrSizedOperandSegments`
@@ -14,13 +14,13 @@ pub struct AttrSizedOperandSegments;
 /// `AttrSizedResultSegments`
 pub struct AttrSizedResultSegments;
 
-impl Constraint<()> for AttrSizedOperandSegments {
+impl ContextConstraint<()> for AttrSizedOperandSegments {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), String> {
         sizes(ssa, op, Part::Operands, "operandSegmentSizes", "operand")
     }
 }
 
-impl Constraint<()> for AttrSizedResultSegments {
+impl ContextConstraint<()> for AttrSizedResultSegments {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), String> {
         sizes(ssa, op, Part::Results, "resultSegmentSizes", "result")
     }

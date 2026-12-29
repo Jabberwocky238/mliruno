@@ -3,16 +3,16 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::Type;
 
-use crate::{Constraint, SsaCfg};
+use crate::Constraint;
 
 /// `index.casts` / `index.castu`：两边恰有一边是 `index`（`CastSOp::areCastCompatible`，经 `CastOpInterface` 校验）
 pub struct IndexCastPair;
 
-impl Constraint<(&ValueId, &Type<'static>)> for IndexCastPair {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, output): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for IndexCastPair {
+    fn check((input, output): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = input;
         if (*src == Type::Index) != (*output == Type::Index) {
             return Ok(());
         }

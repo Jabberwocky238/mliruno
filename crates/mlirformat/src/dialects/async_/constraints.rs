@@ -5,11 +5,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Ty, Type, ValueId};
+use mlircontext::{Context, OpId, Type, ValueId};
 
 use super::await_::unwrapped;
 use super::FuncOp;
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 名为 `name` 的方言类型（`!async.token` 等）
 fn is_ext(t: &Type<'_>, name: &str) -> bool {
@@ -28,10 +28,9 @@ fn is_value(t: &Type<'_>) -> bool {
 /// 等 value 时结果是解开的类型（`AwaitOp::verify`）
 pub struct Await;
 
-impl Constraint<(&ValueId, &Option<Ty>)> for Await {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operand, result): (&ValueId, &Option<Ty>)) -> Result<(), String> {
-        let result = &result.as_ref().map(|&t| ssa.interners().legacy_type(t).clone());
-        let arg = ssa.value(*operand).ty();
+impl Constraint<(&Type<'_>, Option<&Type<'_>>)> for Await {
+    fn check((operand, result): (&Type<'_>, Option<&Type<'_>>)) -> Result<(), String> {
+        let arg = operand;
         if !is_token(arg) && !is_value(arg) {
             return Err(format!("operand #0 must be async value type or async token type, but got '{arg}'"));
         }
@@ -51,7 +50,7 @@ impl Constraint<(&ValueId, &Option<Ty>)> for Await {
 pub struct AsyncFunc;
 
 impl Constraint<(&Type<'static>,)> for AsyncFunc {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ty,): (&Type<'static>,)) -> Result<(), String> {
+    fn check((ty,): (&Type<'static>,)) -> Result<(), String> {
         let results = ty.function().map_or(&[][..], |f| &f.results[..]);
         if results.is_empty() {
             return Err(String::from("result is expected to be at least of size 1, but got 0"));
@@ -71,7 +70,7 @@ impl Constraint<(&Type<'static>,)> for AsyncFunc {
 /// `async.return`：操作数类型等于外层 `async.func` 结果（去掉开头的 token）解开后的类型（`ReturnOp::verify`）
 pub struct AsyncReturn;
 
-impl Constraint<(&Vec<ValueId>,)> for AsyncReturn {
+impl ContextConstraint<(&Vec<ValueId>,)> for AsyncReturn {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), String> {
         let Some(func) = ssa.op(op).ancestors().find_map(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
         let mut results = func.function_type.function().map_or(&[][..], |f| &f.results[..]);

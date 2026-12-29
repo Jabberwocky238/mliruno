@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pswapd_rm",
     asmfmt = "pswapd $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r(dst, addr) BB",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r(dst, addr) BB"
 )]
 #[derive(PartialEq)]
 pub struct PswapdRm {

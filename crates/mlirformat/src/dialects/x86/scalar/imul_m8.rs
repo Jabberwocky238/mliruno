@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.imul_m8",
     asmfmt = "imul $addr:m8",
-    mcfmt = "F6 /5(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F6 /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct ImulM8 {

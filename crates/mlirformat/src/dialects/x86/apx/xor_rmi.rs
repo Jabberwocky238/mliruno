@@ -16,8 +16,7 @@ use super::*;
         | w32: EVEX.128.MAP4.W0.ND(dst) 83 /6(addr) ib(imm) disp8*1 \
         | w32: EVEX.128.MAP4.W0.ND(dst) 81 /6(addr) id(imm) disp8*1 \
         | w64: EVEX.128.MAP4.W1.ND(dst) 81 /6(addr) id(imm) disp8*1 \
-        | w64: EVEX.128.MAP4.W1.ND(dst) 83 /6(addr) ib(imm) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | w64: EVEX.128.MAP4.W1.ND(dst) 83 /6(addr) ib(imm) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct XorRmi {

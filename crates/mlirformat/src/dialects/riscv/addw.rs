@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_addw::CAddw;
+use super::rvc::Rvc;
 use super::reg::Gpr;
 use super::rtype::Form;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADDW：低 32 位加，结果符号扩展
@@ -30,7 +31,7 @@ pub struct Addw {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.addw", mnemonic: "addw", aliases: &[], funct7: 0x0, funct3: 0, word: true, rvc: &[Rvc::Addw] };
+const FORM: Form = Form { op: "riscv.addw", mnemonic: "addw", aliases: &[], funct7: 0x0, funct3: 0, word: true };
 
 impl<'a> AsmParse<'a> for Addw {
     const MNEMONICS: &'static [&'static str] = &["addw"];
@@ -55,7 +56,14 @@ impl<'a> MCParse<'a> for Addw {
 }
 
 impl MCPrint for Addw {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        let (rs1, rs2, rd) = (self.rs1, self.rs2, self.rd.into());
+        if c.put(CAddw { rs1, rs2, rd, ..Default::default() })
+            || c.put(CAddw { rs1: rs2, rs2: rs1, rd, ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(self.rs1, self.rs2, self.rd, ssa, out)
     }
 }

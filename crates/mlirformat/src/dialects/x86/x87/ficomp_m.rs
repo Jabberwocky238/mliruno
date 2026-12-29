@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "ficomp $addr:m16 \
         | ficomp $addr:m32",
     mcfmt = "DE /3(addr) \
-        | DA /3(addr)",
-    traits(AttrSizedOperandSegments)
+        | DA /3(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FicompM {

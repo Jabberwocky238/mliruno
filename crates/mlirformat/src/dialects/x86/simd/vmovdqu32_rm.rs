@@ -8,8 +8,7 @@ use super::*;
         | vmovdqu32 $dst:zmm1 {k1}{z}, $addr:m512",
     mcfmt = "EVEX.128.F3.0F.W0 6F /r(dst, addr) \
         | EVEX.256.F3.0F.W0 6F /r(dst, addr) \
-        | EVEX.512.F3.0F.W0 6F /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F3.0F.W0 6F /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vmovdqu32Rm {

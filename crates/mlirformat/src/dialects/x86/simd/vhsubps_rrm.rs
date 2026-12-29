@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vhsubps $dst:xmm1, $src1:xmm2, $addr:m128 \
         | vhsubps $dst:ymm1, $src1:ymm2, $addr:m256",
     mcfmt = "VEX.128.F2.0F.WIG(src1) 7D /r(dst, addr) \
-        | VEX.256.F2.0F.WIG(src1) 7D /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | VEX.256.F2.0F.WIG(src1) 7D /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VhsubpsRrm {

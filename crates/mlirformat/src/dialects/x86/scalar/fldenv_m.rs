@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.fldenv_m",
     asmfmt = "fldenv $addr:m",
-    mcfmt = "D9 /4(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "D9 /4(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FldenvM {

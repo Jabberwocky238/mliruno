@@ -11,7 +11,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, OpId, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
@@ -52,7 +52,7 @@ impl LsbRange {
 }
 
 impl Constraint<(&u8, &Gpr)> for LsbRange {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (lsb, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check((lsb, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*lsb, *rd).map_err(|e| String::from(e).into())
     }
 }

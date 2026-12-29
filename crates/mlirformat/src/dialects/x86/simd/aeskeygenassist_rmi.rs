@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.aeskeygenassist_rmi",
     asmfmt = "aeskeygenassist $dst:xmm1, $addr:m128, $imm:imm8",
-    mcfmt = "66 0F 3A DF /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 3A DF /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct AeskeygenassistRmi {

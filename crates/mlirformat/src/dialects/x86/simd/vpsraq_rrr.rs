@@ -8,8 +8,7 @@ use super::*;
         | vpsraq $dst:zmm1 {k1}{z}, $src1:zmm2, $src2:xmm3",
     mcfmt = "EVEX.128.66.0F.W1(src1) E2 /r(dst, src2) \
         | EVEX.256.66.0F.W1(src1) E2 /r(dst, src2) \
-        | EVEX.512.66.0F.W1(src1) E2 /r(dst, src2)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F.W1(src1) E2 /r(dst, src2)"
 )]
 #[derive(PartialEq)]
 pub struct VpsraqRrr {

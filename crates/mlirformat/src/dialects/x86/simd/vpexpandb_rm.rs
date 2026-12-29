@@ -8,8 +8,7 @@ use super::*;
         | vpexpandb $dst:zmm1 {k1}{z}, $addr:m512",
     mcfmt = "EVEX.128.66.0F38.W0 62 /r(dst, addr) disp8*1 \
         | EVEX.256.66.0F38.W0 62 /r(dst, addr) disp8*1 \
-        | EVEX.512.66.0F38.W0 62 /r(dst, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0 62 /r(dst, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct VpexpandbRm {

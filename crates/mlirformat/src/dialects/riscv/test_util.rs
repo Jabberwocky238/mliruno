@@ -144,3 +144,17 @@ where
         assert_eq!(mc(&t, &ctx, &ssa).unwrap(), bytes, "{bytes:02X?} 重新编码");
     }
 }
+
+/// 每个 16 位字（保留 / 提示编码）都读不进来
+pub(super) fn rejects_c<T>(words: &[u16])
+where
+    T: for<'a> MCParse<'a>,
+{
+    let ctx = Context::new();
+    let mut ssa = SsaCfg::new(&ctx);
+    let top = ssa.top();
+    for w in words {
+        let b = w.to_le_bytes();
+        assert!(T::mc_parse(&ctx, &mut ssa, &mut McCursor::new(&b, top)).is_err(), "{w:#06x} 不该读进来");
+    }
+}

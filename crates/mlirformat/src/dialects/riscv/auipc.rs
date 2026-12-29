@@ -27,7 +27,7 @@ pub struct Auipc {
     pub imm: Hi20,
 }
 
-const FORM: Form = Form { op: "riscv.auipc", mnemonic: "auipc", modifier: "pcrel_hi", fixup: PCREL_HI20, opcode: 0x17, rvc: &[] };
+const FORM: Form = Form { op: "riscv.auipc", mnemonic: "auipc", modifier: "pcrel_hi", fixup: PCREL_HI20, opcode: 0x17 };
 
 impl From<Fields> for Auipc {
     fn from(f: Fields) -> Self {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.mul_m8",
     asmfmt = "mul $addr:m8",
-    mcfmt = "F6 /4(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F6 /4(addr)"
 )]
 #[derive(PartialEq)]
 pub struct MulM8 {

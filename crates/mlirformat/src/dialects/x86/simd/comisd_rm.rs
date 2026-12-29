@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.comisd_rm",
     asmfmt = "comisd $src1:xmm1, $addr:m64",
-    mcfmt = "66 0F 2F /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 2F /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct ComisdRm {

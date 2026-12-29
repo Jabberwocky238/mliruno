@@ -18,8 +18,7 @@ use super::*;
         | REX.W 81 /7(addr) id(imm) \
         | REX.W 83 /7(addr) ib(imm) \
         | 80 /7(addr) ib(imm) \
-        | 82 /7(addr) ib(imm) N.E.",
-    traits(AttrSizedOperandSegments)
+        | 82 /7(addr) ib(imm) N.E."
 )]
 #[derive(PartialEq)]
 pub struct CmpMi {

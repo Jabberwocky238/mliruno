@@ -12,8 +12,7 @@ use super::*;
         | w32: 0F BF /r(dst, addr) o32 \
         | w32: 0F BE /r(dst, addr) o32 \
         | w64: REX.W 0F BF /r(dst, addr) \
-        | w64: REX.W 0F BE /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | w64: REX.W 0F BE /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MovsxRm {

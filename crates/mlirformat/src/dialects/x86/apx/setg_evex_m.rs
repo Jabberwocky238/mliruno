@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setg_evex_m",
     asmfmt = "{evex} setg $addr:m8",
-    mcfmt = "EVEX.128.F2.MAP4.W0 4F /0(addr) disp8*16",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.F2.MAP4.W0 4F /0(addr) disp8*16"
 )]
 #[derive(PartialEq)]
 pub struct SetgEvexM {

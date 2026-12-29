@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "w8: F6 /7(addr) rax=ax rax_out=ax \
         | w16: 66 F7 /7(addr) o16 rax=ax rdx=dx rax_out=ax rdx_out=dx \
         | w32: F7 /7(addr) o32 rax=eax rdx=edx rax_out=eax rdx_out=edx \
-        | w64: REX.W F7 /7(addr) rax=rax rdx=rdx rax_out=rax rdx_out=rdx",
-    traits(AttrSizedOperandSegments)
+        | w64: REX.W F7 /7(addr) rax=rax rdx=rdx rax_out=rax rdx_out=rdx"
 )]
 #[derive(PartialEq)]
 pub struct IdivM {

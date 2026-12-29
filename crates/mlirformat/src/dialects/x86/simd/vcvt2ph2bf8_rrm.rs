@@ -8,8 +8,7 @@ use super::*;
         | vcvt2ph2bf8 $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512/m16bcst",
     mcfmt = "EVEX.128.F2.0F38.W0(src1) 74 /r(dst, addr) \
         | EVEX.256.F2.0F38.W0(src1) 74 /r(dst, addr) \
-        | EVEX.512.F2.0F38.W0(src1) 74 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F2.0F38.W0(src1) 74 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vcvt2ph2bf8Rrm {

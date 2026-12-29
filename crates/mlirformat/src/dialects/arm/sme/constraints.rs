@@ -6,9 +6,9 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, Dim, IntoStatic, OpId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{Dim, IntoStatic, Shaped, ShapedKind, Type};
 
-use crate::{Constraint, SsaCfg, TypeConstraint};
+use crate::{Constraint, TypeConstraint};
 
 /// 一维或二维、各维都可伸缩的 vector：（各维基数，元素类型）
 fn scalable<'t, 'a>(ty: &'t Type<'a>) -> Option<(alloc::vec::Vec<i64>, &'t Type<'a>)> {
@@ -166,9 +166,9 @@ fn with_i1(ty: &Type<'_>) -> Option<Type<'static>> {
 }
 
 /// `HasMatchingMaskTypeConstraint<vector, mask>`：有掩码时，它是 `vector` 的形状换成 i1 元素
-fn mask_matches(ssa: &SsaCfg<'_>, vector: &Type<'_>, mask: Option<&ValueId>, names: (&str, &str)) -> Result<(), String> {
+fn mask_matches(vector: &Type<'_>, mask: Option<&Type<'_>>, names: (&str, &str)) -> Result<(), String> {
     let Some(m) = mask else { return Ok(()) };
-    if with_i1(vector).as_ref() == Some(ssa.value(*m).ty()) {
+    if with_i1(vector).as_ref() == Some(m) {
         return Ok(());
     }
     fail(&format!("{} has i1 element type and same shape as {}", names.1, names.0))
@@ -177,10 +177,10 @@ fn mask_matches(ssa: &SsaCfg<'_>, vector: &Type<'_>, mask: Option<&ValueId>, nam
 /// `outerproduct` 与宽化外积：`lhsMask` / `rhsMask` 同形状、同时有无（两条 `HasMatchingMaskTypeConstraint` 与一条 `PredOpTrait`）
 pub struct OuterProductMasks;
 
-impl Constraint<(&ValueId, &ValueId, &Option<ValueId>, &Option<ValueId>)> for OuterProductMasks {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, rhs, lm, rm): (&ValueId, &ValueId, &Option<ValueId>, &Option<ValueId>)) -> Result<(), String> {
-        mask_matches(ssa, ssa.value(*lhs).ty(), lm.as_ref(), ("lhs", "lhsMask"))?;
-        mask_matches(ssa, ssa.value(*rhs).ty(), rm.as_ref(), ("rhs", "rhsMask"))?;
+impl Constraint<(&Type<'_>, &Type<'_>, Option<&Type<'_>>, Option<&Type<'_>>)> for OuterProductMasks {
+    fn check((lhs, rhs, lm, rm): (&Type<'_>, &Type<'_>, Option<&Type<'_>>, Option<&Type<'_>>)) -> Result<(), String> {
+        mask_matches(lhs, lm, ("lhs", "lhsMask"))?;
+        mask_matches(rhs, rm, ("rhs", "rhsMask"))?;
         if lm.is_some() != rm.is_some() {
             return fail("both `lhsMask` and `rhsMask` should be provided or neither");
         }
@@ -191,15 +191,15 @@ impl Constraint<(&ValueId, &ValueId, &Option<ValueId>, &Option<ValueId>)> for Ou
 /// `OuterProductResultTileTypeConstraint`：结果与累加器是 `vector<[n]x[n]xT>`（`lhs` 的基数 n、元素 T）。说明文字照上游（字段名与 "type" 之间没有空格）
 pub struct OuterProductTile;
 
-impl Constraint<(&ValueId, &Option<ValueId>, &Type<'static>)> for OuterProductTile {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, acc, result): (&ValueId, &Option<ValueId>, &Type<'static>)) -> Result<(), String> {
-        let Some((d, e)) = scalable(ssa.value(*lhs).ty()) else { return Ok(()) };
+impl Constraint<(&Type<'_>, Option<&Type<'_>>, &Type<'static>)> for OuterProductTile {
+    fn check((lhs, acc, result): (&Type<'_>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
+        let Some((d, e)) = scalable(lhs) else { return Ok(()) };
         let Some(&n) = d.first() else { return Ok(()) };
         let want = Type::vector(&[n, n], &[true, true], e.clone()).into_static();
         if *result != want {
             return fail("resulttype is derived from `lhs` and `rhs`");
         }
-        if acc.is_some_and(|a| *ssa.value(a).ty() != want) {
+        if acc.is_some_and(|a| *a != want) {
             return fail("acctype is derived from `lhs` and `rhs`");
         }
         Ok(())
@@ -207,11 +207,11 @@ impl Constraint<(&ValueId, &Option<ValueId>, &Type<'static>)> for OuterProductTi
 }
 
 /// 宽化外积：累加器类型同结果；结果元素位宽 = 输入元素位宽 × `n`
-fn widening(ssa: &SsaCfg<'_>, lhs: &ValueId, acc: &Option<ValueId>, result: &Type<'static>, n: u32) -> Result<(), String> {
-    if acc.is_some_and(|a| ssa.value(a).ty() != result) {
+fn widening(lhs: &Type<'_>, acc: Option<&Type<'_>>, result: &Type<'static>, n: u32) -> Result<(), String> {
+    if acc.is_some_and(|a| a != result) {
         return fail("`result` and `acc` have the same type");
     }
-    let (Some(tb), Some(ib)) = (bits(result.element_type()), bits(ssa.value(*lhs).ty().element_type())) else { return Ok(()) };
+    let (Some(tb), Some(ib)) = (bits(result.element_type()), bits(lhs.element_type())) else { return Ok(()) };
     if tb != ib * n {
         return fail(&format!("tile element size equals input element size * {n}"));
     }
@@ -221,30 +221,30 @@ fn widening(ssa: &SsaCfg<'_>, lhs: &ValueId, acc: &Option<ValueId>, result: &Typ
 /// 2way 宽化外积（`OuterProduct2Way`）
 pub struct Widening2Way;
 
-impl Constraint<(&ValueId, &Option<ValueId>, &Type<'static>)> for Widening2Way {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, acc, result): (&ValueId, &Option<ValueId>, &Type<'static>)) -> Result<(), String> {
-        widening(ssa, lhs, acc, result, 2)
+impl Constraint<(&Type<'_>, Option<&Type<'_>>, &Type<'static>)> for Widening2Way {
+    fn check((lhs, acc, result): (&Type<'_>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
+        widening(lhs, acc, result, 2)
     }
 }
 
 /// 4way 宽化外积（`OuterProduct4Way`）
 pub struct Widening4Way;
 
-impl Constraint<(&ValueId, &Option<ValueId>, &Type<'static>)> for Widening4Way {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, acc, result): (&ValueId, &Option<ValueId>, &Type<'static>)) -> Result<(), String> {
-        widening(ssa, lhs, acc, result, 4)
+impl Constraint<(&Type<'_>, Option<&Type<'_>>, &Type<'static>)> for Widening4Way {
+    fn check((lhs, acc, result): (&Type<'_>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
+        widening(lhs, acc, result, 4)
     }
 }
 
 /// `tile_load`：填充值类型是结果的元素类型、掩码同形状、填充值与掩码同时有无
 pub struct TileLoad;
 
-impl Constraint<(&Option<ValueId>, &Option<ValueId>, &Type<'static>)> for TileLoad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (padding, mask, result): (&Option<ValueId>, &Option<ValueId>, &Type<'static>)) -> Result<(), String> {
-        if padding.is_some_and(|p| ssa.value(p).ty() != result.element_type()) {
+impl Constraint<(Option<&Type<'_>>, Option<&Type<'_>>, &Type<'static>)> for TileLoad {
+    fn check((padding, mask, result): (Option<&Type<'_>>, Option<&Type<'_>>, &Type<'static>)) -> Result<(), String> {
+        if padding.is_some_and(|p| p != result.element_type()) {
             return fail("padding type matches element type of result");
         }
-        mask_matches(ssa, result, mask.as_ref(), ("result", "mask"))?;
+        mask_matches(result, mask, ("result", "mask"))?;
         if padding.is_some() != mask.is_some() {
             return fail("both `padding` and `mask` should be provided or neither");
         }
@@ -255,9 +255,9 @@ impl Constraint<(&Option<ValueId>, &Option<ValueId>, &Type<'static>)> for TileLo
 /// `tile_store`：掩码同要存的 tile 的形状
 pub struct TileStore;
 
-impl Constraint<(&ValueId, &Option<ValueId>)> for TileStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, mask): (&ValueId, &Option<ValueId>)) -> Result<(), String> {
-        mask_matches(ssa, ssa.value(*value).ty(), mask.as_ref(), ("valueToStore", "mask"))
+impl Constraint<(&Type<'_>, Option<&Type<'_>>)> for TileStore {
+    fn check((value, mask): (&Type<'_>, Option<&Type<'_>>)) -> Result<(), String> {
+        mask_matches(value, mask, ("valueToStore", "mask"))
     }
 }
 
@@ -270,8 +270,8 @@ fn slice_of(tile: &Type<'_>, elem: Option<Type<'static>>) -> Option<Type<'static
 }
 
 /// `TileSliceMaskConstraint<tile, "mask">`：掩码是 tile 的一个切片换成 i1 元素；`name` 是说明里 tile 的名字
-fn tile_slice_mask(ssa: &SsaCfg<'_>, tile: &ValueId, mask: &ValueId, name: &str) -> Result<(), String> {
-    if slice_of(ssa.value(*tile).ty(), Some(Type::I1)).as_ref() == Some(ssa.value(*mask).ty()) {
+fn tile_slice_mask(tile: &Type<'_>, mask: &Type<'_>, name: &str) -> Result<(), String> {
+    if slice_of(tile, Some(Type::I1)).as_ref() == Some(mask) {
         return Ok(());
     }
     fail(&format!("`mask` has i1 element type and the shape is a slice of `{name}`"))
@@ -280,27 +280,27 @@ fn tile_slice_mask(ssa: &SsaCfg<'_>, tile: &ValueId, mask: &ValueId, name: &str)
 /// `load_tile_slice` 的 `TileSliceMaskConstraint<"result", "mask">`（结果与 tile 同类型）
 pub struct LoadSliceMask;
 
-impl Constraint<(&ValueId, &ValueId)> for LoadSliceMask {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tile, mask): (&ValueId, &ValueId)) -> Result<(), String> {
-        tile_slice_mask(ssa, tile, mask, "result")
+impl Constraint<(&Type<'_>, &Type<'_>)> for LoadSliceMask {
+    fn check((tile, mask): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
+        tile_slice_mask(tile, mask, "result")
     }
 }
 
 /// `store_tile_slice` 的 `TileSliceMaskConstraint<"tile", "mask">`
 pub struct StoreSliceMask;
 
-impl Constraint<(&ValueId, &ValueId)> for StoreSliceMask {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tile, mask): (&ValueId, &ValueId)) -> Result<(), String> {
-        tile_slice_mask(ssa, tile, mask, "tile")
+impl Constraint<(&Type<'_>, &Type<'_>)> for StoreSliceMask {
+    fn check((tile, mask): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
+        tile_slice_mask(tile, mask, "tile")
     }
 }
 
 /// `insert_tile_slice`：`vector` 的类型是 tile 的一个切片
 pub struct InsertSlice;
 
-impl Constraint<(&ValueId, &ValueId)> for InsertSlice {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tile, vector): (&ValueId, &ValueId)) -> Result<(), String> {
-        if slice_of(ssa.value(*tile).ty(), None).as_ref() == Some(ssa.value(*vector).ty()) {
+impl Constraint<(&Type<'_>, &Type<'_>)> for InsertSlice {
+    fn check((tile, vector): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
+        if slice_of(tile, None).as_ref() == Some(vector) {
             return Ok(());
         }
         fail("type of 'vector' matches type of 'tile' slice")
@@ -310,9 +310,9 @@ impl Constraint<(&ValueId, &ValueId)> for InsertSlice {
 /// `extract_tile_slice`：结果类型是 tile 的一个切片
 pub struct ExtractSlice;
 
-impl Constraint<(&ValueId, &Type<'static>)> for ExtractSlice {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tile, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        if slice_of(ssa.value(*tile).ty(), None).as_ref() == Some(result) {
+impl Constraint<(&Type<'_>, &Type<'static>)> for ExtractSlice {
+    fn check((tile, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        if slice_of(tile, None).as_ref() == Some(result) {
             return Ok(());
         }
         fail("type of 'result' matches type of 'tile' slice")

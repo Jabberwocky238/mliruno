@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vmxon_m",
     asmfmt = "vmxon $addr:m64",
-    mcfmt = "F3 0F C7 /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F C7 /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct VmxonM {

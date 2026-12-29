@@ -4,9 +4,9 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, Dim, OpId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{Dim, Shaped, ShapedKind, Type};
 
-use crate::{Constraint, SsaCfg, TypeConstraint};
+use crate::{Constraint, TypeConstraint};
 
 /// vector 的各维（含可伸缩标记）与元素类型
 fn vector<'t, 'a>(ty: &'t Type<'a>) -> Option<(&'t [Dim], &'t Type<'a>)> {
@@ -99,9 +99,9 @@ fn with_i1(ty: &Type<'_>) -> Option<Type<'static>> {
 /// 带掩码的算术（`masked.*`）：`mask` 是 `src1` 的形状换成 i1 元素
 pub struct MaskMatchesOperands;
 
-impl Constraint<(&ValueId, &ValueId)> for MaskMatchesOperands {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (mask, src1): (&ValueId, &ValueId)) -> Result<(), String> {
-        if with_i1(ssa.value(*src1).ty()).as_ref() == Some(ssa.value(*mask).ty()) {
+impl Constraint<(&Type<'_>, &Type<'_>)> for MaskMatchesOperands {
+    fn check((mask, src1): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
+        if with_i1(src1).as_ref() == Some(mask) {
             return Ok(());
         }
         fail("mask has i1 element type and same shape as operands")
@@ -111,9 +111,9 @@ impl Constraint<(&ValueId, &ValueId)> for MaskMatchesOperands {
 /// `convert_to_svbool`：结果是源的末维换成 `[16]`
 pub struct ToSvbool;
 
-impl Constraint<(&ValueId, &Type<'static>)> for ToSvbool {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        if super::svbool(ssa.value(*source).ty()) == *result {
+impl Constraint<(&Type<'_>, &Type<'static>)> for ToSvbool {
+    fn check((source, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        if super::svbool(source) == *result {
             return Ok(());
         }
         fail("expected corresponding svbool type widened to [16]xi1")
@@ -123,9 +123,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for ToSvbool {
 /// `convert_from_svbool`：源是结果的末维换成 `[16]`
 pub struct FromSvbool;
 
-impl Constraint<(&ValueId, &Type<'static>)> for FromSvbool {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        if super::svbool(result) == *ssa.value(*source).ty() {
+impl Constraint<(&Type<'_>, &Type<'static>)> for FromSvbool {
+    fn check((source, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        if super::svbool(result) == *source {
             return Ok(());
         }
         fail("expected corresponding svbool type widened to [16]xi1")

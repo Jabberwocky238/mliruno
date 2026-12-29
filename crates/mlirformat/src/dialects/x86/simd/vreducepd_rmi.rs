@@ -8,8 +8,7 @@ use super::*;
         | vreducepd $dst:zmm1 {k1}{z}, $addr:m512/m64bcst, $imm:imm8",
     mcfmt = "EVEX.128.66.0F3A.W1 56 /r(dst, addr) ib(imm) \
         | EVEX.256.66.0F3A.W1 56 /r(dst, addr) ib(imm) \
-        | EVEX.512.66.0F3A.W1 56 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F3A.W1 56 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VreducepdRmi {

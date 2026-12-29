@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.verr_m",
     asmfmt = "verr $addr:m16",
-    mcfmt = "0F 00 /4(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 00 /4(addr)"
 )]
 #[derive(PartialEq)]
 pub struct VerrM {

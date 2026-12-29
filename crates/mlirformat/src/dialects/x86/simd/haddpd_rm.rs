@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.haddpd_rm",
     asmfmt = "haddpd $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F 7C /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 7C /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct HaddpdRm {

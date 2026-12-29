@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "async.yield",
     format = "($operands^ `:` type($operands))? attr-dict",
-    traits(Pure, IsTerminator, ReturnLike, HasParent(ExecuteOp))
+    traits(Pure, IsTerminator, ReturnLike),
+    verify(HasParent(ExecuteOp))
 )]
 pub struct YieldOp {
     pub operands: Vec<ValueId>,

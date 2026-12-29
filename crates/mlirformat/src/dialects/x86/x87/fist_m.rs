@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fist $addr:m16 \
         | fist $addr:m32",
     mcfmt = "DF /2(addr) \
-        | DB /2(addr)",
-    traits(AttrSizedOperandSegments)
+        | DB /2(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FistM {

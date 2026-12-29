@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "movnti $addr:m64, $src1:r64 \
         | movnti $addr:m32, $src1:r32",
     mcfmt = "REX.W 0F C3 /r(src1, addr) \
-        | 0F C3 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | 0F C3 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MovntiMr {

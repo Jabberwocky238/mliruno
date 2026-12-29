@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.rcpss_rm",
     asmfmt = "rcpss $dst:xmm1, $addr:m32",
-    mcfmt = "F3 0F 53 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F 53 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct RcpssRm {

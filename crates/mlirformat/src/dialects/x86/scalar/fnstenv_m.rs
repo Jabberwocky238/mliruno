@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.fnstenv_m",
     asmfmt = "fnstenv $addr:m",
-    mcfmt = "D9 /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "D9 /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FnstenvM {

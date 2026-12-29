@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.sidtd_m",
     asmfmt = "sidtd $addr:m",
-    mcfmt = "0F 01 /1(addr) o32 N.E.",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 01 /1(addr) o32 N.E."
 )]
 #[derive(PartialEq)]
 pub struct SidtdM {

@@ -5,8 +5,8 @@ use alloc::{format, vec::Vec};
 
 use mlircontext::{Attribute, BlockId, Context, OpId, ValueId};
 
-use super::{Constraint, VerifyMsg};
-use crate::SsaCfg;
+use super::VerifyMsg;
+use crate::{ContextConstraint, SsaCfg};
 
 /// `SuccessorOperands(后继, 实参, ..)`：每个后继收到的实参个数与类型同目标块的参数（`verifyBranchSuccessorOperands`）。
 /// 后继按写的次序编号（同 op 的第几个后继）；一个后继写 `(dest, operands)`，两个写 `(true_dest, true_operands, false_dest, false_operands)`
@@ -25,13 +25,13 @@ impl SuccessorOperands {
     }
 }
 
-impl Constraint<(&BlockId, &Vec<ValueId>)> for SuccessorOperands {
+impl ContextConstraint<(&BlockId, &Vec<ValueId>)> for SuccessorOperands {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dest, operands): (&BlockId, &Vec<ValueId>)) -> Result<(), VerifyMsg> {
         Self::one(ssa, 0, *dest, operands)
     }
 }
 
-impl Constraint<(&BlockId, &Vec<ValueId>, &BlockId, &Vec<ValueId>)> for SuccessorOperands {
+impl ContextConstraint<(&BlockId, &Vec<ValueId>, &BlockId, &Vec<ValueId>)> for SuccessorOperands {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, xs, b, ys): (&BlockId, &Vec<ValueId>, &BlockId, &Vec<ValueId>)) -> Result<(), VerifyMsg> {
         Self::one(ssa, 0, *a, xs)?;
         Self::one(ssa, 1, *b, ys)
@@ -41,7 +41,7 @@ impl Constraint<(&BlockId, &Vec<ValueId>, &BlockId, &Vec<ValueId>)> for Successo
 /// `BranchWeights(branch_weights)`：有分支权重时个数同后继数、不全为 0（`verifyBranchWeights`）
 pub struct BranchWeights;
 
-impl Constraint<(&Option<Attribute<'static>>,)> for BranchWeights {
+impl ContextConstraint<(&Option<Attribute<'static>>,)> for BranchWeights {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (weights,): (&Option<Attribute<'static>>,)) -> Result<(), VerifyMsg> {
         let Some(w) = weights.as_ref().and_then(Attribute::ints) else { return Ok(()) };
         if w.is_empty() {

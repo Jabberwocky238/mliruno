@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "{nf} blsr $dst:r32, $addr:m32 \
         | {nf} blsr $dst:r64, $addr:m64",
     mcfmt = "EVEX.128.0F38.W0.NF(dst) F3 /1(addr) disp8*1 \
-        | EVEX.128.0F38.W1.NF(dst) F3 /1(addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.0F38.W1.NF(dst) F3 /1(addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct BlsrNfRm {

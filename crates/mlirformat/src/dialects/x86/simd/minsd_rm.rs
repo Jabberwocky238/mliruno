@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.minsd_rm",
     asmfmt = "minsd $dst:xmm1, $addr:m64",
-    mcfmt = "F2 0F 5D /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F2 0F 5D /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MinsdRm {

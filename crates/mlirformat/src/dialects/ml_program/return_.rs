@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "ml_program.return",
     format = "attr-dict ($operands^ `:` type($operands))?",
-    traits(Pure, IsTerminator, ReturnLike, HasParent(FuncOp), AnyType(operands), ReturnMatchesFunc(operands))
+    traits(Pure, IsTerminator, ReturnLike, AnyType(operands)),
+    verify(HasParent(FuncOp), ReturnMatchesFunc(operands))
 )]
 pub struct ReturnOp {
     pub operands: Vec<ValueId>,

@@ -8,8 +8,7 @@ use super::*;
         | vpgatherqq $dst:zmm1 {k1}, $addr:vm64z",
     mcfmt = "EVEX.128.66.0F38.W1 91 /r({dst, src1}, addr) \
         | EVEX.256.66.0F38.W1 91 /r({dst, src1}, addr) \
-        | EVEX.512.66.0F38.W1 91 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1 91 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VpgatherqqRm {

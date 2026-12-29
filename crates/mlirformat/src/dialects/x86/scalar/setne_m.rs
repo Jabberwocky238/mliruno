@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setne_m",
     asmfmt = "setne $addr:m8",
-    mcfmt = "0F 95 /0(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 95 /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct SetneM {

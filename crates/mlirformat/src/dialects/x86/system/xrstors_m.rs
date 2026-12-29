@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.xrstors_m",
     asmfmt = "xrstors $addr:m",
-    mcfmt = "0F C7 /3(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F C7 /3(addr)"
 )]
 #[derive(PartialEq)]
 pub struct XrstorsM {

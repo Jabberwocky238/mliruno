@@ -4,7 +4,8 @@ use super::*;
     "tensor.generate",
     asm_name = "generated",
     format = "$dynamicExtents $body attr-dict `:` type($result)",
-    traits(HasRecursiveMemoryEffects, SingleBlock, DynamicSizes(dynamic_extents, result), GenerateBody(body, result))
+    traits(HasRecursiveMemoryEffects, SingleBlock, DynamicSizes(dynamic_extents, result)),
+    verify(GenerateBody(body, result))
 )]
 pub struct GenerateOp {
     #[name = "dynamicExtents"]

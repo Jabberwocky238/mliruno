@@ -8,8 +8,7 @@ use super::*;
         | vfmulcph $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512/m32bcst",
     mcfmt = "EVEX.128.F3.MAP6.W0(src1) D6 /r(dst, addr) \
         | EVEX.256.F3.MAP6.W0(src1) D6 /r(dst, addr) \
-        | EVEX.512.F3.MAP6.W0(src1) D6 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F3.MAP6.W0(src1) D6 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VfmulcphRrm {

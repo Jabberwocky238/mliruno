@@ -6,9 +6,11 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_add::CAdd;
+use super::c_mv::CMv;
+use super::rvc::Rvc;
 use super::reg::Gpr;
 use super::rtype::Form;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADD：加
@@ -30,7 +32,7 @@ pub struct Add {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.add", mnemonic: "add", aliases: &[], funct7: 0x0, funct3: 0, word: false, rvc: &[Rvc::Add, Rvc::Mv] };
+const FORM: Form = Form { op: "riscv.add", mnemonic: "add", aliases: &[], funct7: 0x0, funct3: 0, word: false };
 
 impl<'a> AsmParse<'a> for Add {
     const MNEMONICS: &'static [&'static str] = &["add"];
@@ -55,7 +57,16 @@ impl<'a> MCParse<'a> for Add {
 }
 
 impl MCPrint for Add {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        let (rs1, rs2, rd) = (self.rs1, self.rs2, self.rd.into());
+        if c.put(CAdd { rs1, rs2, rd, ..Default::default() })
+            || c.put(CAdd { rs1: rs2, rs2: rs1, rd, ..Default::default() })
+            || (c.is(rs1, Gpr::ZERO) && c.put(CMv { rs2, rd, ..Default::default() }))
+            || (c.is(rs2, Gpr::ZERO) && c.put(CMv { rs2: rs1, rd, ..Default::default() }))
+        {
+            return Ok(());
+        }
         FORM.mc_print(self.rs1, self.rs2, self.rd, ssa, out)
     }
 }

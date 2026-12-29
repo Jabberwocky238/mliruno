@@ -12,9 +12,7 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
-use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError};
 
 /// 一族中的一个成员
@@ -25,8 +23,6 @@ pub(super) struct Form {
     pub(super) bits: u32,
     /// `fence`：带 pred / succ
     pub(super) fence: bool,
-    /// 压缩形式（`ebreak` → `c.ebreak`）
-    pub(super) rvc: &'static [Rvc],
 }
 
 /// 各成员共有的字段
@@ -74,10 +70,6 @@ impl Form {
         (self.mask() as u64, self.bits as u64)
     }
 
-    fn cands(&self) -> Vec<(Rvc, Ops)> {
-        self.rvc.iter().map(|&r| (r, Ops::default())).collect()
-    }
-
     pub(super) fn asm_parse(&self, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
         if m != self.mnemonic {
@@ -121,10 +113,7 @@ impl Form {
         if f.pred > 15 || f.succ > 15 {
             return Err(PrintError::new(format!("{}: pred / succ 超出 4 位", self.op)));
         }
-        match rvc::choose(out, &self.cands()) {
-            Some(h) => out.u16_le(h),
-            None => out.u32_le(self.bits | u32::from(f.pred) << 24 | u32::from(f.succ) << 20),
-        }
+        out.u32_le(self.bits | u32::from(f.pred) << 24 | u32::from(f.succ) << 20);
         Ok(())
     }
 }

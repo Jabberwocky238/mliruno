@@ -6,7 +6,7 @@ use super::*;
 /// 入口块参数依次是 block id、thread id、grid 大小、block 大小（有 clusters 时再加 cluster id、cluster 大小），然后是附属内存。
 #[mlir::op(
     "gpu.launch",
-    traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, AllTypesMatch(grid_size_x, grid_size_y, grid_size_z, block_size_x, block_size_y, block_size_z, cluster_size_x, cluster_size_y, cluster_size_z))
+    traits(AffineScope, AutomaticAllocationScope, HasRecursiveMemoryEffects, AllTypesMatch(grid_size_x, grid_size_y, grid_size_z, block_size_x, block_size_y, block_size_z, cluster_size_x, cluster_size_y, cluster_size_z))
 )]
 pub struct LaunchOp {
     #[name = "asyncDependencies"]

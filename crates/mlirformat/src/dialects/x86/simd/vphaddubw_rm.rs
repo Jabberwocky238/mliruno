@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vphaddubw_rm",
     asmfmt = "vphaddubw $dst:xmm1, $addr:m128",
-    mcfmt = "XOP.128.09.W0 D1 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "XOP.128.09.W0 D1 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VphaddubwRm {

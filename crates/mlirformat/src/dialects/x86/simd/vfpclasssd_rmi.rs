@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vfpclasssd_rmi",
     asmfmt = "vfpclasssd $dst:k1 {k1}, $addr:m64, $imm:imm8",
-    mcfmt = "EVEX.LIG.66.0F3A.W1 67 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.66.0F3A.W1 67 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VfpclasssdRmi {

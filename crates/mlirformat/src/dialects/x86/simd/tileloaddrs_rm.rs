@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "tileloaddrs $dst:tmm1, $addr:sibmem \
         | tileloaddrs $dst:tmm1, $addr:sibmem",
     mcfmt = "VEX.128.F2.0F38.W0 4A /r(dst, addr) disp8*1 \
-        | EVEX.128.F2.0F38.W0 4A /r(dst, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.F2.0F38.W0 4A /r(dst, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct TileloaddrsRm {

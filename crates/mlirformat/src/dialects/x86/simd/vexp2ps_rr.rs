@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vexp2ps_rr",
     asmfmt = "vexp2ps $dst:zmm1 {k1}{z}, $src1:zmm2 {sae}",
-    mcfmt = "EVEX.512.66.0F38.W0 C8 /r(dst, src1)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.512.66.0F38.W0 C8 /r(dst, src1)"
 )]
 #[derive(PartialEq)]
 pub struct Vexp2psRr {

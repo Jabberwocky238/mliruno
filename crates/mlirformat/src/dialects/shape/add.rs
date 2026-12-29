@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "shape.add",
     format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)",
-    traits(Pure, IsCommutative, SizeOrIndex(result), AnyTypeOf<Shape_SizeOrIndexType>(lhs, rhs, result))
+    traits(Pure, IsCommutative, AnyTypeOf<Shape_SizeOrIndexType>(lhs, rhs, result)),
+    verify(SizeOrIndex(result))
 )]
 pub struct AddOp {
     pub lhs: ValueId,

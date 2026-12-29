@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vucomxsd_rm",
     asmfmt = "vucomxsd $src1:xmm1, $addr:m64",
-    mcfmt = "EVEX.LIG.F2.0F.W1 2E /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.F2.0F.W1 2E /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VucomxsdRm {

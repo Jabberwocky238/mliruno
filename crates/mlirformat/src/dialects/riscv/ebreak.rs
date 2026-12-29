@@ -6,8 +6,9 @@ use alloc::string::String;
 
 use mlircontext::Context;
 
-use super::system::{Fields, Form};
+use super::c_ebreak::CEbreak;
 use super::rvc::Rvc;
+use super::system::{Fields, Form};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// EBREAK：断点
@@ -18,7 +19,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 #[derive(PartialEq)]
 pub struct Ebreak {}
 
-const FORM: Form = Form { op: "riscv.ebreak", mnemonic: "ebreak", bits: 0x0010_0073, fence: false, rvc: &[Rvc::Ebreak] };
+const FORM: Form = Form { op: "riscv.ebreak", mnemonic: "ebreak", bits: 0x0010_0073, fence: false };
 
 impl From<Fields> for Ebreak {
     fn from(_: Fields) -> Self {
@@ -55,7 +56,11 @@ impl<'a> MCParse<'a> for Ebreak {
 }
 
 impl MCPrint for Ebreak {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if c.put(CEbreak::default()) {
+            return Ok(());
+        }
         FORM.mc_print(&self.fields(), out)
     }
 }

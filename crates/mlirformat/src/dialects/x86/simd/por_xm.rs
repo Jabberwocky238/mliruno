@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.por_xm",
     asmfmt = "por $dst:mm1, $addr:m64",
-    mcfmt = "0F EB /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F EB /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PorXm {

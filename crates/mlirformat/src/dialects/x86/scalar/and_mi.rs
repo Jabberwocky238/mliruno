@@ -30,8 +30,7 @@ use super::*;
         | REX.W 83 /4(addr) ib(imm) \
         | F0 REX.W 83 /4(addr) ib(imm) \
         | 80 /4(addr) ib(imm) \
-        | F0 80 /4(addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | F0 80 /4(addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct AndMi {

@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fcom $addr:m32 \
         | fcom $addr:m64",
     mcfmt = "D8 /2(addr) \
-        | DC /2(addr)",
-    traits(AttrSizedOperandSegments)
+        | DC /2(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FcomM {

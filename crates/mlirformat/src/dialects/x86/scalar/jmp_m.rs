@@ -17,7 +17,7 @@ use super::*;
         | 3E FF /4(addr) o32 N.E. \
         | FF /4(addr) \
         | 3E FF /4(addr)",
-    traits(AttrSizedOperandSegments, IsTerminator)
+    traits(IsTerminator)
 )]
 #[derive(PartialEq)]
 pub struct JmpM {

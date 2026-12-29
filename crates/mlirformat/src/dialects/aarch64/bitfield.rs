@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
 use super::common::{asm_gpr, bits, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
@@ -71,7 +71,7 @@ impl FieldRange {
 }
 
 impl Constraint<(&u8, &u8, &Gpr)> for FieldRange {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (immr, imms, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check((immr, imms, rd): (&u8, &u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*immr, *imms, *rd).map_err(|e| String::from(e).into())
     }
 }

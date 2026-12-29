@@ -3,15 +3,15 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Context, FloatKind, OpId, Type, ValueId};
+use mlircontext::{Attribute, FloatKind, Type};
 
-use crate::{Constraint, SsaCfg};
+use crate::Constraint;
 
 /// `complex.constant`：值是两个整数 / 浮点属性的数组，类型都是结果的元素类型（`ConstantOp::verify`）
 pub struct ComplexConstant;
 
 impl Constraint<(&Attribute<'static>, &Type<'static>)> for ComplexConstant {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (value, complex): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check((value, complex): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Attribute::Array(xs) = value else { return Ok(()) };
         if xs.len() != 2 {
             return Err(String::from("requires 'value' to be a complex constant, represented as array of two values"));
@@ -36,9 +36,9 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for ComplexConstant {
 /// `complex.bitcast`：一边是 complex、另一边是整数或浮点，位宽相同（`BitcastOp::verify`）
 pub struct ComplexBitcast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for ComplexBitcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operand, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*operand).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for ComplexBitcast {
+    fn check((operand, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = operand;
         if src == result {
             return Ok(());
         }

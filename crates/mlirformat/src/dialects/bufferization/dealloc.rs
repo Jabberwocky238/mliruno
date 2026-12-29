@@ -3,8 +3,7 @@ use super::*;
 /// 结果是每个 `retained` 一个 `i1`
 #[mlir::op(
     "bufferization.dealloc",
-    format = "(` ``(` $memrefs^ `:` type($memrefs) `)` `if` ` ` `(` $conditions `)` )? (`retain` ` ` `(` $retained^ `:` type($retained) `)` )? attr-dict",
-    traits(AttrSizedOperandSegments)
+    format = "(` ``(` $memrefs^ `:` type($memrefs) `)` `if` ` ` `(` $conditions `)` )? (`retain` ` ` `(` $retained^ `:` type($retained) `)` )? attr-dict"
 )]
 pub struct DeallocOp {
     pub memrefs: Vec<ValueId>,

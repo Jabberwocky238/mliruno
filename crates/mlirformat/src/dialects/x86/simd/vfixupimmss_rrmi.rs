@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vfixupimmss_rrmi",
     asmfmt = "vfixupimmss $dst:xmm1 {k1}{z}, $src2:xmm2, $addr:m32, $imm:imm8",
-    mcfmt = "EVEX.LIG.66.0F3A.W0(src2) 55 /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.66.0F3A.W0(src2) 55 /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VfixupimmssRrmi {

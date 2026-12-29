@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.arpl_mr",
     asmfmt = "arpl $addr:m16, $src1:r16",
-    mcfmt = "63 /r(src1, addr) N.E.",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "63 /r(src1, addr) N.E."
 )]
 #[derive(PartialEq)]
 pub struct ArplMr {

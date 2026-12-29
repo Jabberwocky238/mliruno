@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "kmovw $addr:m16, $src1:k2 \
         | kmovw $addr:m16, $src1:k2",
     mcfmt = "VEX.128.0F.W0 91 /r(src1, addr) disp8*1 \
-        | EVEX.128.0F.W0 91 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.0F.W0 91 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct KmovwMr {

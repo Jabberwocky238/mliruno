@@ -12,8 +12,7 @@ use super::*;
         | VEX.256.66.0F.WIG(src1) C6 /r(dst, addr) ib(imm) \
         | EVEX.128.66.0F.W1(src1) C6 /r(dst, addr) ib(imm) \
         | EVEX.256.66.0F.W1(src1) C6 /r(dst, addr) ib(imm) \
-        | EVEX.512.66.0F.W1(src1) C6 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F.W1(src1) C6 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VshufpdRrmi {

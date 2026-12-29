@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vdivss $dst:xmm1, $src1:xmm2, $src2:xmm3 \
         | vdivss $dst:xmm1 {k1}{z}, $src1:xmm2, $src2:xmm3 {er}",
     mcfmt = "VEX.LIG.F3.0F.WIG(src1) 5E /r(dst, src2) \
-        | EVEX.LIG.F3.0F.W0(src1) 5E /r(dst, src2)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.F3.0F.W0(src1) 5E /r(dst, src2)"
 )]
 #[derive(PartialEq)]
 pub struct VdivssRrr {

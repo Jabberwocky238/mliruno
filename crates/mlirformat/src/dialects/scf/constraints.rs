@@ -9,7 +9,7 @@ use mlircontext::{Attribute, Context, OpId, RegionId, Ty, Type, ValueId};
 
 use super::{ConditionOp, ForallOp, InParallelOp, ParallelOp, ReduceOp, ReduceReturnOp, YieldOp};
 use crate::dialects::{arith, tensor};
-use crate::{Constraint, SsaCfg};
+use crate::{ContextConstraint, SsaCfg};
 
 /// region 的入口块里的 op 全体的最后一个（终结符）；没有块或块为空时为 `None`
 fn terminator(ssa: &SsaCfg<'_>, r: RegionId) -> Option<OpId> {
@@ -56,7 +56,7 @@ fn terminator_operands<'s>(ssa: &'s SsaCfg<'_>, t: OpId) -> &'s [ValueId] {
 /// `scf.for`：`ForOp::verify`、`LoopLikeOpInterface`、`RegionBranchOpInterface`、`ForOp::verifyRegions`，依次
 pub struct ForLoop;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ForLoop {
+impl ContextConstraint<(&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ForLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lb, inits, region, results): (&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)) -> Result<(), String> {
         let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         let body = args(ssa, *region);
@@ -96,7 +96,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ForLoop {
 /// `scf.if`：有结果时要有 else；各分支 `scf.yield` 的值与结果相符
 pub struct IfBranches;
 
-impl Constraint<(&RegionId, &RegionId, &Vec<Ty>)> for IfBranches {
+impl ContextConstraint<(&RegionId, &RegionId, &Vec<Ty>)> for IfBranches {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (then, els, results): (&RegionId, &RegionId, &Vec<Ty>)) -> Result<(), String> {
         let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if !results.is_empty() && ssa.region(*els).blocks().is_empty() {
@@ -115,7 +115,7 @@ impl Constraint<(&RegionId, &RegionId, &Vec<Ty>)> for IfBranches {
 /// `scf.while` 的两个 region 各一个块（ODS `SizedRegion<1>`），写在 `SingleBlock` 之前
 pub struct WhileRegions;
 
-impl Constraint<(&RegionId, &RegionId)> for WhileRegions {
+impl ContextConstraint<(&RegionId, &RegionId)> for WhileRegions {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (before, after): (&RegionId, &RegionId)) -> Result<(), String> {
         for (k, name, r) in [(0, "before", before), (1, "after", after)] {
             if ssa.region(*r).blocks().len() != 1 {
@@ -129,7 +129,7 @@ impl Constraint<(&RegionId, &RegionId)> for WhileRegions {
 /// `scf.while`：`WhileOp::verify` 的终结符，再是控制流各边
 pub struct WhileLoop;
 
-impl Constraint<(&Vec<ValueId>, &RegionId, &RegionId, &Vec<Ty>)> for WhileLoop {
+impl ContextConstraint<(&Vec<ValueId>, &RegionId, &RegionId, &Vec<Ty>)> for WhileLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inits, before, after, results): (&Vec<ValueId>, &RegionId, &RegionId, &Vec<Ty>)) -> Result<(), String> {
         let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         let cond = ends_with(ssa, *before, "scf.condition", "expects the 'before' region to terminate with 'scf.condition'")?;
@@ -148,7 +148,7 @@ impl Constraint<(&Vec<ValueId>, &RegionId, &RegionId, &Vec<Ty>)> for WhileLoop {
 /// `scf.execute_region`：`ExecuteRegionOp::verify`
 pub struct ExecuteRegionBody;
 
-impl Constraint<(&RegionId,)> for ExecuteRegionBody {
+impl ContextConstraint<(&RegionId,)> for ExecuteRegionBody {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (region,): (&RegionId,)) -> Result<(), String> {
         let Some(b) = ssa.region(*region).blocks().first() else {
             return Err(String::from("region needs to have at least one block"));
@@ -163,7 +163,7 @@ impl Constraint<(&RegionId,)> for ExecuteRegionBody {
 /// `scf.parallel`：`ParallelOp::verify`（归约值与结果类型的比较由 `scf.reduce` 自己报，位置同上游）
 pub struct ParallelLoop;
 
-impl Constraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ParallelLoop {
+impl ContextConstraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for ParallelLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (step, inits, region, results): (&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)) -> Result<(), String> {
         let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if step.is_empty() {
@@ -194,7 +194,7 @@ impl Constraint<(&Vec<ValueId>, &Vec<ValueId>, &RegionId, &Vec<Ty>)> for Paralle
 /// `scf.reduce`：`ReduceOp::verifyRegions`，以及上游在 `ParallelOp::verify` 里对着 `scf.reduce` 报的类型比较
 pub struct Reductions;
 
-impl Constraint<(&Vec<ValueId>, &Vec<RegionId>)> for Reductions {
+impl ContextConstraint<(&Vec<ValueId>, &Vec<RegionId>)> for Reductions {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands, reductions): (&Vec<ValueId>, &Vec<RegionId>)) -> Result<(), String> {
         if reductions.len() != operands.len() {
             return Err(format!("expects number of reduction regions: {} to be the same as number of reduction operands: {}", reductions.len(), operands.len()));
@@ -231,7 +231,7 @@ impl Constraint<(&Vec<ValueId>, &Vec<RegionId>)> for Reductions {
 /// `scf.reduce.return`：值的类型同所在归约块的参数
 pub struct ReduceReturnType;
 
-impl Constraint<(&ValueId,)> for ReduceReturnType {
+impl ContextConstraint<(&ValueId,)> for ReduceReturnType {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (result,): (&ValueId,)) -> Result<(), String> {
         let Some(b) = ssa.op(op).parent_block() else { return Ok(()) };
         let Some(first) = ssa.block(b).args().first() else { return Ok(()) };
@@ -246,7 +246,7 @@ impl Constraint<(&ValueId,)> for ReduceReturnType {
 /// `scf.index_switch`：`IndexSwitchOp::verify`
 pub struct SwitchCases;
 
-impl Constraint<(&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>)> for SwitchCases {
+impl ContextConstraint<(&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>)> for SwitchCases {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (cases, default, regions, results): (&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>)) -> Result<(), String> {
         let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         let values = cases.ints().unwrap_or_default();
@@ -281,7 +281,7 @@ impl Constraint<(&Attribute<'static>, &RegionId, &Vec<RegionId>, &Vec<Ty>)> for 
 /// `scf.forall`：结束于 `scf.forall.in_parallel`（`SingleBlockImplicitTerminator`），再是 `ForallOp::verify`
 pub struct ForallLoop;
 
-impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)> for ForallLoop {
+impl ContextConstraint<(&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)> for ForallLoop {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (outputs, static_step, mapping, region, results): (&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &RegionId, &Vec<Ty>)) -> Result<(), String> {
         let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
         if let Some(t) = terminator(ssa, *region).filter(|t| !ssa.op(*t).is::<InParallelOp>()) {
@@ -318,7 +318,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>
 /// （mlirformat 里只有 `tensor.parallel_insert_slice`）
 pub struct InParallelBody;
 
-impl Constraint<(&RegionId,)> for InParallelBody {
+impl ContextConstraint<(&RegionId,)> for InParallelBody {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (region,): (&RegionId,)) -> Result<(), String> {
         if !ssa.op(op).parent_op().is_some_and(|p| ssa.op(p).is::<ForallOp>()) {
             return Err(String::from("expected forall op parent"));

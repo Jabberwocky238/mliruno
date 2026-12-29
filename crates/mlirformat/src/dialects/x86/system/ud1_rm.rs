@@ -8,8 +8,7 @@ use super::*;
         | ud1 $src1:r16, $addr:m16",
     mcfmt = "0F B9 /r(src1, addr) o32 \
         | REX.W 0F B9 /r(src1, addr) \
-        | 66 0F B9 /r(src1, addr) o16",
-    traits(AttrSizedOperandSegments)
+        | 66 0F B9 /r(src1, addr) o16"
 )]
 #[derive(PartialEq)]
 pub struct Ud1Rm {

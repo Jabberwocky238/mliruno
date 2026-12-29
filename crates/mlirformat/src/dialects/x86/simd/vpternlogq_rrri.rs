@@ -8,8 +8,7 @@ use super::*;
         | vpternlogq $dst:zmm1 {k1}{z}, $src2:zmm2, $src3:zmm3, $imm:imm8",
     mcfmt = "EVEX.128.66.0F3A.W1(src2) 25 /r({dst, src1}, src3) ib(imm) \
         | EVEX.256.66.0F3A.W1(src2) 25 /r({dst, src1}, src3) ib(imm) \
-        | EVEX.512.66.0F3A.W1(src2) 25 /r({dst, src1}, src3) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F3A.W1(src2) 25 /r({dst, src1}, src3) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VpternlogqRrri {

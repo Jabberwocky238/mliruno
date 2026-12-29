@@ -87,13 +87,16 @@ fragments into dialect helper functions. There is deliberately no generic custom
 
 ### Constraints
 
-Constraints go into `traits(..)`; names and messages are those of MLIR's ODS:
+Names and messages are those of MLIR's ODS. What the op struct and the types of its operands decide goes into `traits(..)`:
 
 - types: `I32(x)`, `AnyMemRef(m)`, `AnyTypeOf<(I32, F32)>(x)`, `VectorOfLengthAndType<3, I32>(v)`;
 - attributes: `I32Attr(m)`, `ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`;
-- several fields: `AllTypesMatch(a, b)`, `SameOperandsAndResultType`, `HasParent(FuncOp)`.
+- several fields: `AllTypesMatch(a, b)`, `SameOperandsAndResultType`.
 
-Anything else is a marker struct implementing `mlirformat::Constraint`. The checks run only when asked for:
+What needs the context (the parent op, a region, the op defining an operand) goes into `verify(..)`: `verify(HasParent(FuncOp))`.
+
+Anything else is a marker struct: `mlirformat::Constraint` for `traits(..)`, which gets the types of the operands, or
+`mlirformat::ContextConstraint` for `verify(..)`, which also gets `ctx`, `ssa` and `op`. The checks run only when asked for:
 `dialects.verify(&ctx, &ssa, op)` in code, `--verify` in `uno-opt`.
 
 ### Enum attributes

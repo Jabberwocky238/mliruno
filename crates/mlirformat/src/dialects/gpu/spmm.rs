@@ -2,8 +2,7 @@ use super::*;
 
 #[mlir::op(
     "gpu.spmm",
-    format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType",
-    traits(AttrSizedOperandSegments)
+    format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType"
 )]
 pub struct SpMMOp {
     #[name = "asyncDependencies"]

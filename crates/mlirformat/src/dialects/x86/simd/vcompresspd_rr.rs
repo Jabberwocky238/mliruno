@@ -8,8 +8,7 @@ use super::*;
         | vcompresspd $dst:zmm1 {k1}{z}, $src1:zmm2",
     mcfmt = "EVEX.128.66.0F38.W1 8A /r(src1, dst) \
         | EVEX.256.66.0F38.W1 8A /r(src1, dst) \
-        | EVEX.512.66.0F38.W1 8A /r(src1, dst)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1 8A /r(src1, dst)"
 )]
 #[derive(PartialEq)]
 pub struct VcompresspdRr {

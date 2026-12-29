@@ -4,7 +4,7 @@ use super::*;
 ///   [dynamic_shared_memory_size %s] [cooperative] [args(%a : t, ..)] {attrs}`（空格与 mlir-opt 一致）
 #[mlir::op(
     "gpu.launch_func",
-    traits(AttrSizedOperandSegments, AllTypesMatch(grid_size_x, grid_size_y, grid_size_z, block_size_x, block_size_y, block_size_z))
+    traits(AllTypesMatch(grid_size_x, grid_size_y, grid_size_z, block_size_x, block_size_y, block_size_z))
 )]
 pub struct LaunchFunc {
     #[name = "asyncDependencies"]

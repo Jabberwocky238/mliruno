@@ -6,8 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
-use super::reg::Gpr;
+use super::c_srai::CSrai;
+use super::cimm::CImm;
 use super::rvc::Rvc;
+use super::reg::Gpr;
 use super::shift::Form;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, UImm, mlir};
 
@@ -29,7 +31,7 @@ pub struct Srai {
     pub shamt: UImm<6>,
 }
 
-const FORM: Form = Form { op: "riscv.srai", mnemonic: "srai", funct3: 5, arith: true, rv32: false, rvc: &[Rvc::Srai] };
+const FORM: Form = Form { op: "riscv.srai", mnemonic: "srai", funct3: 5, arith: true, rv32: false };
 
 impl<'a> AsmParse<'a> for Srai {
     const MNEMONICS: &'static [&'static str] = &["srai"];
@@ -54,7 +56,11 @@ impl<'a> MCParse<'a> for Srai {
 }
 
 impl MCPrint for Srai {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if c.put(CSrai { rs1: self.rs1, rd: self.rd.into(), imm: CImm(i64::from(self.shamt.0)), ..Default::default() }) {
+            return Ok(());
+        }
         FORM.mc_print(self.rs1, self.rd, self.shamt.0, ssa, out)
     }
 }

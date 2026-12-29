@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
 use super::common::{asm_gpr, asm_imm_width, gpr_read, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, NZCV_UNIT, R31};
@@ -116,7 +116,7 @@ impl BitMask {
 }
 
 impl Constraint<(&u64, &Gpr)> for BitMask {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (imm, rd): (&u64, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check((imm, rd): (&u64, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*imm, *rd).map_err(|e| String::from(e).into())
     }
 }

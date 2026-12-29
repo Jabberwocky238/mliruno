@@ -185,7 +185,7 @@ pub struct Comm {
 #[mlir::op(
     "test.cond_br",
     format = "$condition `,` $true_dest (`(` $true_operands^ `:` type($true_operands) `)`)? `,` $false_dest (`(` $false_operands^ `:` type($false_operands) `)`)? attr-dict",
-    traits(IsTerminator, NoMemoryEffect, AttrSizedOperandSegments)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 pub struct CondBr {
     pub condition: ValueId,

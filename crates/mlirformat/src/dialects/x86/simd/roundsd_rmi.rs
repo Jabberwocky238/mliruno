@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.roundsd_rmi",
     asmfmt = "roundsd $dst:xmm1, $addr:m64, $imm:imm8",
-    mcfmt = "66 0F 3A 0B /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 3A 0B /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct RoundsdRmi {

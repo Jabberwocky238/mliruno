@@ -5,9 +5,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, RegionId, Traits, Ty, Type, ValueId};
+use mlircontext::{Attribute, Context, OpId, RegionId, Traits, Type};
 
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 整数数组（`array<i64: ..>` 或 `[1, 2]`）
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
@@ -82,7 +82,7 @@ fn inner_tile_alignments(a: &Option<Attribute<'_>>) -> Result<(), String> {
 pub struct MatchDims;
 
 impl Constraint<(&Attribute<'static>, &bool, &bool)> for MatchDims {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (raw, inverted, all): (&Attribute<'static>, &bool, &bool)) -> Result<(), String> {
+    fn check((raw, inverted, all): (&Attribute<'static>, &bool, &bool)) -> Result<(), String> {
         match_dims(&ints(raw), *inverted, *all)
     }
 }
@@ -91,7 +91,7 @@ impl Constraint<(&Attribute<'static>, &bool, &bool)> for MatchDims {
 pub struct MatchStructuredDim;
 
 impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool)> for MatchStructuredDim {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (raw, inverted, all, parallel, reduction): (&Attribute<'static>, &bool, &bool, &bool, &bool)) -> Result<(), String> {
+    fn check((raw, inverted, all, parallel, reduction): (&Attribute<'static>, &bool, &bool, &bool, &bool)) -> Result<(), String> {
         if *parallel && *reduction {
             return Err(String::from("cannot request the same dimension to be both parallel and reduction"));
         }
@@ -102,9 +102,8 @@ impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool)> for MatchStru
 /// `transform.match.structured.input` / `.init`：`verifyStructuredOperandOp` + `verifyTransformMatchDimsOp`
 pub struct MatchStructuredOperand;
 
-impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool, &Option<Ty>)> for MatchStructuredOperand {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (raw, inverted, all, perm, projected, result): (&Attribute<'static>, &bool, &bool, &bool, &bool, &Option<Ty>)) -> Result<(), String> {
-        let result = &result.as_ref().map(|&t| ssa.interners().legacy_type(t).clone());
+impl Constraint<(&Attribute<'static>, &bool, &bool, &bool, &bool, Option<&Type<'_>>)> for MatchStructuredOperand {
+    fn check((raw, inverted, all, perm, projected, result): (&Attribute<'static>, &bool, &bool, &bool, &bool, Option<&Type<'_>>)) -> Result<(), String> {
         if *perm && *projected {
             return Err(String::from("permutation and projected_permutation are mutually exclusive"));
         }
@@ -138,7 +137,7 @@ fn interface(t: &Type<'_>) -> u8 {
 pub struct MatchStructuredResult;
 
 impl Constraint<(&bool, &bool, &Type<'static>)> for MatchStructuredResult {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (any, single, result): (&bool, &bool, &Type<'static>)) -> Result<(), String> {
+    fn check((any, single, result): (&bool, &bool, &Type<'static>)) -> Result<(), String> {
         if (*any || *single) ^ is_handle(result) {
             return Err(String::from("expects either the any/single keyword or the type value handle result type"));
         }
@@ -153,7 +152,7 @@ impl Constraint<(&bool, &bool, &Type<'static>)> for MatchStructuredResult {
 pub struct MatchStructuredBody;
 
 impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'static>>)> for MatchStructuredBody {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (reduction, passthrough, elementwise, contraction): (&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((reduction, passthrough, elementwise, contraction): (&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'static>>)) -> Result<(), String> {
         let n = usize::from(reduction.is_some()) + usize::from(*passthrough) + usize::from(*elementwise) + usize::from(contraction.is_some());
         if n > 1 {
             return Err(String::from("only one of {\"reduction_position\", \"passthrough\", \"elementwise\", \"contraction\"} is allowed"));
@@ -171,7 +170,7 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'s
 pub struct Interchange;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for Interchange {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (perm,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((perm,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let v = opt_ints(perm);
         if !is_permutation(&v) {
             return Err(format!("expects iterator_interchange to be a permutation, found {}", show(&v)));
@@ -184,7 +183,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for Interchange {
 pub struct HoistPadTranspose;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for HoistPadTranspose {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (perm,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((perm,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let v = opt_ints(perm);
         if !is_permutation(&v) {
             return Err(format!("expects transpose to be a permutation, found {}", show(&v)));
@@ -197,7 +196,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for HoistPadTranspose {
 pub struct SameResultTypes;
 
 impl Constraint<(&Type<'static>, &Type<'static>)> for SameResultTypes {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a, b): (&Type<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check((a, b): (&Type<'static>, &Type<'static>)) -> Result<(), String> {
         if a != b {
             return Err(String::from("expects all results type to be the same"));
         }
@@ -209,7 +208,7 @@ impl Constraint<(&Type<'static>, &Type<'static>)> for SameResultTypes {
 pub struct MultiTileSizes;
 
 impl Constraint<(&Type<'static>, &Type<'static>, &Type<'static>)> for MultiTileSizes {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (low, high, split): (&Type<'static>, &Type<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check((low, high, split): (&Type<'static>, &Type<'static>, &Type<'static>)) -> Result<(), String> {
         if low != high || low != split {
             return Err(String::from("expects all results type to be the same"));
         }
@@ -220,8 +219,8 @@ impl Constraint<(&Type<'static>, &Type<'static>, &Type<'static>)> for MultiTileS
 /// `transform.structured.pack_greedily`：`PackGreedilyOp::verify`
 pub struct PackGreedily;
 
-impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for PackGreedily {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, statics, next_multiple, order): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for PackGreedily {
+    fn check((dynamic, statics, next_multiple, order): (&[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         if !is_permutation(&ints(order)) {
             return Err(String::from("matmul_inner_dims_order is not a valid permutation"));
         }
@@ -249,7 +248,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Attri
 pub struct PackTranspose;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PackTranspose {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (outer, inner): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((outer, inner): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let (o, i) = (opt_ints(outer), opt_ints(inner));
         if !is_permutation(&i) {
             return Err(String::from("inner_perm is not a valid permutation"));
@@ -267,8 +266,8 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 /// `transform.structured.pad`：`PadOp::verify`
 pub struct Pad;
 
-impl Constraint<(&Option<Attribute<'static>>, &Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Pad {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dims, dynamic, statics, nofold, transposes, copy_back): (&Option<Attribute<'static>>, &Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+impl Constraint<(&Option<Attribute<'static>>, &[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Pad {
+    fn check((dims, dynamic, statics, nofold, transposes, copy_back): (&Option<Attribute<'static>>, &[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let nf = opt_ints(nofold);
         if nf.iter().any(|&x| x != 0 && x != 1) {
             return Err(format!("expects nofold_flags to contain booleans (0/1), found {}", nofold.as_ref().map(ToString::to_string).unwrap_or_default()));
@@ -300,8 +299,8 @@ impl Constraint<(&Option<Attribute<'static>>, &Vec<ValueId>, &Option<Attribute<'
 /// `transform.structured.split`：`SplitOp::verify`（动态 / 静态分割点恰好给一个）
 pub struct Split;
 
-impl Constraint<(&Option<ValueId>, &Attribute<'static>)> for Split {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, statics): (&Option<ValueId>, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(Option<&Type<'_>>, &Attribute<'static>)> for Split {
+    fn check((dynamic, statics): (Option<&Type<'_>>, &Attribute<'static>)) -> Result<(), String> {
         let st = statics.as_i64().unwrap_or(i64::MIN) != i64::MIN;
         if st ^ dynamic.is_none() {
             return Err(String::from("expects either a dynamic or a static split point to be provided"));
@@ -313,9 +312,9 @@ impl Constraint<(&Option<ValueId>, &Attribute<'static>)> for Split {
 /// `transform.structured.tile_using_for`：`TileUsingForOp::verify`
 pub struct TileUsingFor;
 
-impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Vec<Ty>)> for TileUsingFor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dynamic, statics, scalable, alignments, loops): (&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Vec<Ty>)) -> Result<(), String> {
-        let loops = &loops.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
+impl Constraint<(&[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &[&Type<'_>])> for TileUsingFor {
+    fn check((dynamic, statics, scalable, alignments, loops): (&[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &[&Type<'_>])) -> Result<(), String> {
+        let loops = &loops.iter().map(|&t| t.clone()).collect::<Vec<_>>();
         let st = opt_ints(statics);
         let sizes = if st.is_empty() { dynamic.len() } else { st.len() };
         let sc = opt_ints(scalable).len();
@@ -334,7 +333,7 @@ impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'
 pub struct Vectorize;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Vectorize {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (statics, scalable): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((statics, scalable): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let (a, b) = (opt_ints(statics).len(), opt_ints(scalable).len());
         if a != b {
             return Err(format!("expected same number of vector sizes ({a}) and scalable sizes ({b})"));
@@ -347,7 +346,7 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 pub struct InnerTileAlignments;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for InnerTileAlignments {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((a,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         inner_tile_alignments(a)
     }
 }
@@ -356,7 +355,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for InnerTileAlignments {
 pub struct BufferizeToAllocation;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for BufferizeToAllocation {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (memcpy, alloc): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((memcpy, alloc): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let memcpy = text(memcpy).unwrap_or_else(|| String::from("bufferization.materialize_in_destination"));
         if !matches!(memcpy.as_str(), "bufferization.materialize_in_destination" | "memref.copy" | "linalg.copy") {
             return Err(String::from("unsupported memcpy op"));
@@ -373,7 +372,7 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 pub struct OneShotBufferize;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for OneShotBufferize {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (memcpy, print_conflicts, dump_alias_sets, test_only): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((memcpy, print_conflicts, dump_alias_sets, test_only): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let memcpy = text(memcpy).unwrap_or_else(|| String::from("memref.copy"));
         if !matches!(memcpy.as_str(), "memref.copy" | "linalg.copy") {
             return Err(String::from("unsupported memcpy op"));
@@ -391,8 +390,8 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Opti
 /// `transform.affine.simplify_bounded_affine_ops`：上下界个数同受界的值
 pub struct SimplifyBoundedAffineOps;
 
-impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>)> for SimplifyBoundedAffineOps {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (bounded, lower, upper): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Attribute<'static>, &Attribute<'static>)> for SimplifyBoundedAffineOps {
+    fn check((bounded, lower, upper): (&[&Type<'_>], &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         let (n, l, u) = (bounded.len(), array_len(lower), array_len(upper));
         if l != n {
             return Err(format!("incorrect number of lower bounds, expected {n} but found {l}"));
@@ -408,7 +407,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>)> for S
 pub struct SuperVectorize;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for SuperVectorize {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, pattern): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((sizes, pattern): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
         if let Some(p) = pattern
             && array_len(p) != array_len(sizes)
         {
@@ -422,7 +421,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for SuperVec
 pub struct GridDims;
 
 impl Constraint<(&Option<Attribute<'static>>,)> for GridDims {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dims,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+    fn check((dims,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
         let n = opt_ints(dims).len();
         if n != 0 && n != 3 {
             return Err(String::from("transform requires empty or size-3 grid_dims"));
@@ -435,7 +434,7 @@ impl Constraint<(&Option<Attribute<'static>>,)> for GridDims {
 pub struct Knob;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Knob {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (options, selected): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check((options, selected): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
         if let (Some(s), Attribute::Array(opts)) = (selected, options)
             && !opts.iter().any(|o| o == s)
         {
@@ -449,7 +448,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Knob {
 pub struct ForeachMatch;
 
 impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for ForeachMatch {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (matchers, actions): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+    fn check((matchers, actions): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         let (m, a) = (array_len(matchers), array_len(actions));
         if m != a {
             return Err(String::from("expected the same number of matchers and actions"));
@@ -464,15 +463,15 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for ForeachMatch {
 /// `transform.split_handle`：`SplitHandleOp::verify`
 pub struct SplitHandle;
 
-impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Vec<Ty>)> for SplitHandle {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (handle, overflow, results): (&ValueId, &Option<Attribute<'static>>, &Vec<Ty>)) -> Result<(), String> {
-        let results = &results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>();
+impl Constraint<(&Type<'_>, &Option<Attribute<'static>>, &[&Type<'_>])> for SplitHandle {
+    fn check((handle, overflow, results): (&Type<'_>, &Option<Attribute<'static>>, &[&Type<'_>])) -> Result<(), String> {
+        let results = &results.iter().map(|&t| t.clone()).collect::<Vec<_>>();
         if let Some(o) = overflow.as_ref().and_then(|a| a.as_i64())
             && !(o >= 0 && (o as usize) < results.len())
         {
             return Err(String::from("overflow_result is not a valid result index"));
         }
-        let h = interface(ssa.value(*handle).ty());
+        let h = interface(handle);
         if results.iter().any(|r| interface(r) != h) {
             return Err(String::from("expects result types to implement the same transform interface as the operand type"));
         }
@@ -484,7 +483,7 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Vec<Ty>)> for SplitHand
 pub struct NumAssociations;
 
 impl Constraint<(&Type<'static>,)> for NumAssociations {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (num,): (&Type<'static>,)) -> Result<(), String> {
+    fn check((num,): (&Type<'static>,)) -> Result<(), String> {
         let Type::Extended(e) = num else { return Ok(()) };
         match &*e.name {
             "transform.param" => {
@@ -505,8 +504,8 @@ impl Constraint<(&Type<'static>,)> for NumAssociations {
 /// 与动态选项一一对应）
 pub struct ApplyRegisteredPass;
 
-impl Constraint<(&Option<Attribute<'static>>, &Vec<ValueId>)> for ApplyRegisteredPass {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (options, dynamic): (&Option<Attribute<'static>>, &Vec<ValueId>)) -> Result<(), String> {
+impl Constraint<(&Option<Attribute<'static>>, &[&Type<'_>])> for ApplyRegisteredPass {
+    fn check((options, dynamic): (&Option<Attribute<'static>>, &[&Type<'_>])) -> Result<(), String> {
         let n = dynamic.len();
         let mut used = alloc::vec![false; n];
         let t = options.as_ref().map(ToString::to_string).unwrap_or_default();
@@ -701,7 +700,7 @@ fn transform_op(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// `transform.sequence`：`SequenceOp::verify` 的子 op 部分——结尾的 `transform.yield` 以外都要实现 TransformOpInterface
 pub struct Sequence;
 
-impl Constraint<(&RegionId,)> for Sequence {
+impl ContextConstraint<(&RegionId,)> for Sequence {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (body,): (&RegionId,)) -> Result<(), String> {
         let Some(&entry) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let ops: Vec<OpId> = ssa.block(entry).ops().collect();
@@ -719,7 +718,7 @@ impl Constraint<(&RegionId,)> for Sequence {
 /// `transform.named_sequence`：`verifyNamedSequenceOp`（"消耗"标注的检查要接口信息，不在格式层）
 pub struct NamedSequence;
 
-impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
+impl ContextConstraint<(&Type<'static>, &RegionId)> for NamedSequence {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (function_type, body): (&Type<'static>, &RegionId)) -> Result<(), String> {
         if let Some(p) = ssa.op(op).parent_op()
             && ssa.op(p).name() == "builtin.module"
@@ -761,7 +760,7 @@ impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
 /// `transform.with_pdl_patterns`：`WithPDLPatternsOp::verify`
 pub struct WithPdlPatterns;
 
-impl Constraint<(&RegionId,)> for WithPdlPatterns {
+impl ContextConstraint<(&RegionId,)> for WithPdlPatterns {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (body,): (&RegionId,)) -> Result<(), String> {
         let top_level = |o: OpId| ctx.has_trait(ssa.op(o).data(), Traits::POSSIBLE_TOP_LEVEL_TRANSFORM_OP_TRAIT);
         let mut found = false;

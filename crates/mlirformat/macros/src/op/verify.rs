@@ -1,17 +1,19 @@
-//! op 自己的约束（SPEC 6.4 / 12.13）：按 `traits(..)` 生成 `IRVerify::ir_verify` 的函数体。
+//! op 自己的约束（SPEC 6.4 / 12.13）：按 `traits(..)` 与 `verify(..)` 生成 `IRVerify::ir_verify` 的函数体。
 //!
-//! 生成的语句在 `&self`、`ctx`、`ssa: &SsaCfg`、`op: OpId`（自己的 id）之下求值，返回 `Result<(), String>`：
-//! 1. 先是全部类型约束项 `约束名(字段, ..)` / `约束名<参数>(字段, ..)`（同 ODS 依次查全部操作数、再查全部结果）：
-//!    约束是实现 `mlirformat::TypeConstraint` 的类型，报错 "operand #k must be [variadic of ].., but got '..'"（k 按平铺的位置数）；
-//!    在它之前先查属性约束项（字段是属性的 `约束(字段)`，约束实现 `mlirformat::AttrConstraint`，
-//!    报错 "attribute 'n' failed to satisfy constraint: .."）；
-//! 2. 其余的项按写的次序（MLIR 里 ODS 的谓词、trait、接口、手写的校验各有先后，写的次序就是检查的次序）：
+//! 分界：`traits(..)` 只凭结构体与操作数的类型就能判断，约束拿不到 `ssa`；`verify(..)` 要上下文（父 op、region、操作数从哪来）。
+//! 生成的语句依次是：
+//! 1. 属性约束项 `约束(属性字段)`：`mlirformat::AttrConstraint`，报错 "attribute 'n' failed to satisfy constraint: .."；
+//! 2. 类型约束项 `约束名(字段, ..)` / `约束名<参数>(字段, ..)`（同 ODS 依次查全部操作数、再查全部结果）：`mlirformat::TypeConstraint`，
+//!    报错 "operand #k must be [variadic of ].., but got '..'"（k 按平铺的位置数）；
+//! 3. 分段属性（两个以上可变组的 op，宏自动加）；
+//! 4. `traits(..)` 其余的项，按写的次序：
 //!    - `AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b, ..)`：`mlirformat::TypeMatch`；
-//!    - `TypesMatchWith<X>(from, to)`：`<X as mlirformat::TypesMatchWith>::check`；`HasParent` / `ParentOneOf(A, ..)`：父 op；
-//!    - `AttrSizedOperandSegments` / `AttrSizedResultSegments`：`Constraint<()>`；
+//!    - `TypesMatchWith<X>(from, to)`：`<X as mlirformat::TypesMatchWith>::check`；
 //!    - 无参的 trait 位：`mlirformat::OpTypes` 上同名的方法（`SameOperandsAndResultShape` → `same_operands_and_result_shape`）；
 //!      没有检查的 trait 位（`NoMemoryEffect` 等）不生成；
-//!    - 其余带参数的项 `名字(字段, ..)`：`<名字 as mlirformat::Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`。
+//!    - 其余 `名字(字段, ..)`：`<名字 as mlirformat::Constraint<_>>::check((..))`，操作数与结果传类型、属性传字段；`名字()` 传 `self`；
+//! 5. `verify(..)` 的项，按写的次序：`HasParent` / `ParentOneOf(A, ..)` 查父 op，其余是
+//!    `<名字 as mlirformat::ContextConstraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`。
 
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{format_ident, quote};
@@ -51,8 +53,8 @@ const ATTR_CONSTRAINTS: [&str; 66] = [
 /// 多字段类型关系的项与 `mlirformat::TypeMatch` 的变体
 const TYPE_MATCHES: [(&str, &str); 4] = [("AllTypesMatch", "Type"), ("AllElementTypesMatch", "ElementType"), ("AllShapesMatch", "Shape"), ("AllRanksMatch", "Rank")];
 
-/// 无参、按 `Constraint<()>` 检查的 trait 位
-const UNIT_CONSTRAINTS: [&str; 2] = ["AttrSizedOperandSegments", "AttrSizedResultSegments"];
+/// 查父 op 的项（参数是 op 类型，不是字段）
+const PARENTS: [&str; 2] = ["HasParent", "ParentOneOf"];
 
 /// 有检查方法的 trait 位（无参）
 const TRAIT_CHECKS: [(&str, &str); 7] = [
@@ -65,7 +67,7 @@ const TRAIT_CHECKS: [(&str, &str); 7] = [
     ("Elementwise", "elementwise"),
 ];
 
-/// traits(..) 里的一项：名字，`<..>` 参数，带字段时是字段
+/// `traits(..)` / `verify(..)` 里的一项：名字，`<..>` 参数，带字段时是字段
 pub type Item = (Ident, Option<AngleBracketedGenericArguments>, Option<Vec<Ident>>);
 
 /// 是类型约束项：带 `<..>`（`TypesMatchWith` 除外），或是词汇表里的名字（trait 位除外）
@@ -92,9 +94,10 @@ fn vocab_in(ts: TokenStream, out: &mut Vec<Ident>) {
     }
 }
 
-/// 校验函数体；`items` 是 traits(..) 里的项，按写的次序
+/// 校验函数体；`items` 是 `traits(..)` 里的项、`context` 是 `verify(..)` 里的，都按写的次序，先 `items` 后 `context`；`segs`：有没有
+/// operand / 结果分段属性（有就查各段之和）。
 /// 没有约束项时为 `None`（不生成 `__ir_verify`，`IRVerify::VERIFY` 取缺省的 `None`）
-pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
+pub fn body(s: &Schema, items: &[Item], context: &[Item], segs: [bool; 2]) -> syn::Result<Option<TokenStream>> {
     let root = &s.root;
     let operands: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
     let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. }) && !f.reg).collect();
@@ -158,6 +161,12 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
             stmts.push(quote!({ let mut __i = 0usize; #(#each)* let _ = __i; }));
         }
     }
+    for (has, name) in segs.into_iter().zip(["AttrSizedOperandSegments", "AttrSizedResultSegments"]) {
+        if has {
+            let c = format_ident!("{name}");
+            stmts.push(quote!(<#root::#c as #root::ContextConstraint<()>>::check(ctx, ssa, op, ())?;));
+        }
+    }
     // 单个字段的类型：operand 取值的类型，结果取字段；有可选 / 可变个数字段的 `AllTypesMatch` 组不查
     let one_ty = |id: &Ident| -> Option<TokenStream> {
         if let Some(f) = operands.iter().find(|f| f.ident == *id).filter(|f| f.arity == Arity::One) {
@@ -186,31 +195,19 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
                 let (Some(from), Some(to)) = (one_ty(from), one_ty(to)) else { continue };
                 stmts.push(quote!(<#x as #root::TypesMatchWith>::check(#from, #to)?;));
             }
-            Some(ops) if c == "HasParent" || c == "ParentOneOf" => stmts.push(has_parent(root, ops)),
+            Some(_) if PARENTS.iter().any(|t| c == t) => return Err(Error::new(c.span(), format!("{c} 要看父 op，写在 `verify(..)` 里"))),
             // 访存事实（见 `mem_access.rs`），不是约束
             Some(_) if super::mem_access::NAMES.iter().any(|n| c == n) => {}
             Some(fields) => {
-                for id in fields {
-                    if s.by_ident(id).is_none() {
-                        return Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`")));
-                    }
-                }
-                // 单个的存句柄结果字段经驻留表取出 `&Type` 再交给约束；可选 / 变长的原样（`&Option<Ty>` / `&Vec<Ty>`）
-                let args: Vec<TokenStream> = fields
-                    .iter()
-                    .map(|id| match s.by_ident(id) {
-                        Some(f) if f.handle && f.arity == Arity::One => f.type_ref(quote!(self.#id)),
-                        _ => quote!(&self.#id),
-                    })
-                    .collect();
-                stmts.push(quote!(<#c as #root::Constraint<_>>::check(ctx, ssa, op, (#(#args,)*)).map_err(::core::convert::Into::<#root::VerifyMsg>::into)?;));
+                // 拿不到 `ssa`：operand、存句柄的结果换成类型传进去，其余传字段本身
+                let args = fields.iter().map(|id| static_arg(s, c, id)).collect::<syn::Result<Vec<_>>>()?;
+                // 没列字段：检查整个结构体
+                let args = if args.is_empty() { quote!(self) } else { quote!((#(#args,)*)) };
+                stmts.push(quote!(<#c as #root::Constraint<_>>::check(#args).map_err(::core::convert::Into::<#root::VerifyMsg>::into)?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {
                 let no_terminator = items.iter().any(|(t, _, a)| a.is_none() && t == "NoTerminator");
                 stmts.push(regions(s, &c.to_string(), no_terminator));
-            }
-            None if UNIT_CONSTRAINTS.iter().any(|t| c == t) => {
-                stmts.push(quote!(<#root::#c as #root::Constraint<()>>::check(ctx, ssa, op, ())?;));
             }
             None => {
                 let Some((_, m)) = TRAIT_CHECKS.iter().find(|(t, _)| c == t) else { continue };
@@ -223,6 +220,25 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
             }
         }
     }
+    for (c, g, fields) in context {
+        let Some(fields) = fields else { return Err(Error::new(c.span(), "`verify(..)` 里的项要写字段：`名字(字段, ..)`")) };
+        if is_type(c, g.as_ref()) || TYPE_MATCHES.iter().any(|(t, _)| c == t) || c == "TypesMatchWith" {
+            return Err(Error::new(c.span(), format!("{c} 是类型 / 属性约束，写在 `traits(..)` 里")));
+        }
+        if PARENTS.iter().any(|t| c == t) {
+            stmts.push(has_parent(root, fields));
+            continue;
+        }
+        let args = fields
+            .iter()
+            .map(|id| match field_of(s, c, id)? {
+                // 单个的存句柄结果字段经驻留表取出类型；可选 / 变长的原样（`&Option<Ty>` / `&Vec<Ty>`）
+                f if f.handle && f.arity == Arity::One => Ok(f.type_ref(quote!(self.#id))),
+                _ => Ok(quote!(&self.#id)),
+            })
+            .collect::<syn::Result<Vec<_>>>()?;
+        stmts.push(quote!(<#c as #root::ContextConstraint<_>>::check(ctx, ssa, op, (#(#args,)*)).map_err(::core::convert::Into::<#root::VerifyMsg>::into)?;));
+    }
     if stmts.is_empty() {
         return Ok(None);
     }
@@ -230,6 +246,33 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
         #(#stmts)*
         ::core::result::Result::Ok(())
     }))
+}
+
+fn field_of<'s>(s: &'s Schema, c: &Ident, id: &Ident) -> syn::Result<&'s Field> {
+    s.by_ident(id).ok_or_else(|| Error::new(id.span(), format!("{c}: 没有字段 `{id}`")))
+}
+
+/// 字段 `id` 作 `traits(..)` 里约束的参数：operand 与存句柄的结果给类型（`&Type`、`Option<&Type>`、`&[&Type]`），其余给字段的引用
+fn static_arg(s: &Schema, c: &Ident, id: &Ident) -> syn::Result<TokenStream> {
+    let f = field_of(s, c, id)?;
+    let ty = |x: TokenStream| match f.role {
+        Role::Operand { .. } => quote!(ssa.value(#x).ty()),
+        _ => quote!(ssa.interners().legacy_type(#x)),
+    };
+    if !matches!(f.role, Role::Operand { .. }) && !f.handle {
+        return Ok(quote!(&self.#id));
+    }
+    Ok(match f.arity {
+        Arity::One => ty(quote!(self.#id)),
+        Arity::Optional => {
+            let t = ty(quote!(__x));
+            quote!(self.#id.map(|__x| #t))
+        }
+        Arity::Variadic => {
+            let t = ty(quote!(__x));
+            quote!(&self.#id.iter().map(|&__x| #t).collect::<::std::vec::Vec<_>>()[..])
+        }
+    })
 }
 
 /// `ir_props` 的函数体：先逐个 property 转成字段类型（上游 property 转换），再查各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序。

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pblendvb_rmf",
     asmfmt = "pblendvb $dst:xmm1, $addr:m128, <xmm0>",
-    mcfmt = "66 0F 38 10 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 38 10 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PblendvbRmf {

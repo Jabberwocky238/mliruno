@@ -6,10 +6,13 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
-use super::ldst::{Fields, Form};
-use super::reg::Fpr;
-use super::symbol::Lo12;
+use super::c_fld::CFld;
+use super::c_fldsp::CFldsp;
+use super::cimm::CImm;
 use super::rvc::Rvc;
+use super::ldst::{Fields, Form};
+use super::reg::{Fpr, Gpr};
+use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// FLD：取双精度
@@ -33,7 +36,7 @@ pub struct Fld {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.fld", mnemonic: "fld", funct3: 3, store: false, fp: true, rvc: &[Rvc::Fld, Rvc::Fldsp] };
+const FORM: Form = Form { op: "riscv.fld", mnemonic: "fld", funct3: 3, store: false, fp: true };
 
 impl From<Fields<Fpr>> for Fld {
     fn from(f: Fields<Fpr>) -> Self {
@@ -70,7 +73,16 @@ impl<'a> MCParse<'a> for Fld {
 }
 
 impl MCPrint for Fld {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if let Lo12::Imm(v) = self.offset {
+            let (rs1, imm) = (self.rs1, v);
+            if c.put(CFld { rs1, rd: self.rd.into(), imm: CImm(imm), ..Default::default() })
+                || (c.is(rs1, Gpr::SP) && c.put(CFldsp { rs1, rd: self.rd, imm: CImm(imm), ..Default::default() }))
+            {
+                return Ok(());
+            }
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

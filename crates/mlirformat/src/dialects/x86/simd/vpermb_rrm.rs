@@ -8,8 +8,7 @@ use super::*;
         | vpermb $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512",
     mcfmt = "EVEX.128.66.0F38.W0(src1) 8D /r(dst, addr) \
         | EVEX.256.66.0F38.W0(src1) 8D /r(dst, addr) \
-        | EVEX.512.66.0F38.W0(src1) 8D /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0(src1) 8D /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VpermbRrm {

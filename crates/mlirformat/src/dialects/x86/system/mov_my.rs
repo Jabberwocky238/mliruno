@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.mov_my",
     asmfmt = "mov $addr:m16, $sreg:sreg",
-    mcfmt = "8C /r(sreg, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "8C /r(sreg, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MovMy {

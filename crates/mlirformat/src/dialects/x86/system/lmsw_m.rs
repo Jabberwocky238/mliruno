@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.lmsw_m",
     asmfmt = "lmsw $addr:m16",
-    mcfmt = "0F 01 /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 01 /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct LmswM {

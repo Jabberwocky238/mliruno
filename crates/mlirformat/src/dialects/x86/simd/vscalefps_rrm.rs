@@ -8,8 +8,7 @@ use super::*;
         | vscalefps $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512/m32bcst",
     mcfmt = "EVEX.128.66.0F38.W0(src1) 2C /r(dst, addr) \
         | EVEX.256.66.0F38.W0(src1) 2C /r(dst, addr) \
-        | EVEX.512.66.0F38.W0(src1) 2C /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0(src1) 2C /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VscalefpsRrm {

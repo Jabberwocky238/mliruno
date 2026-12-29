@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vextracti128_mri",
     asmfmt = "vextracti128 $addr:m128, $src1:ymm2, $imm:imm8",
-    mcfmt = "VEX.256.66.0F3A.W0 39 /r(src1, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "VEX.256.66.0F3A.W0 39 /r(src1, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct Vextracti128Mri {

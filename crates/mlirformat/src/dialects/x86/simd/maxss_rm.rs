@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.maxss_rm",
     asmfmt = "maxss $dst:xmm1, $addr:m32",
-    mcfmt = "F3 0F 5F /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F 5F /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MaxssRm {

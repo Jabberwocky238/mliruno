@@ -32,7 +32,7 @@ pub struct Ori {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.ori", mnemonic: "ori", aliases: &[], funct3: 6, word: false, rvc: &[] };
+const FORM: Form = Form { op: "riscv.ori", mnemonic: "ori", aliases: &[], funct3: 6, word: false };
 
 impl From<Fields> for Ori {
     fn from(f: Fields) -> Self {

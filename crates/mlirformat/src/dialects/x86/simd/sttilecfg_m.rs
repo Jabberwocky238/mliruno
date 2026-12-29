@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "sttilecfg $addr:m \
         | sttilecfg $addr:m",
     mcfmt = "VEX.128.66.0F38.W0 49 /0(addr) disp8*1 \
-        | EVEX.128.66.0F38.W0 49 /0(addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.66.0F38.W0 49 /0(addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct SttilecfgM {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vgetmantsh_rrri",
     asmfmt = "vgetmantsh $dst:xmm1 {k1}{z}, $src1:xmm2, $src2:xmm3, $imm:imm8 {sae}",
-    mcfmt = "EVEX.LIG.0F3A.W0(src1) 27 /r(dst, src2) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.0F3A.W0(src1) 27 /r(dst, src2) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VgetmantshRrri {

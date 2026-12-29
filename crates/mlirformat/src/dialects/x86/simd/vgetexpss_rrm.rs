@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vgetexpss_rrm",
     asmfmt = "vgetexpss $dst:xmm1 {k1}{z}, $src1:xmm2, $addr:m32",
-    mcfmt = "EVEX.LIG.66.0F38.W0(src1) 43 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.66.0F38.W0(src1) 43 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VgetexpssRrm {

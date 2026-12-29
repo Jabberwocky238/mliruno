@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "VEX.128.66.0F38.W0(src2) ED /r({dst, src1}, addr) disp8*1 \
         | VEX.128.66.0F38.W1(src2) ED /r({dst, src1}, addr) disp8*1 \
         | EVEX.128.66.0F38.W0(src2) ED /r({dst, src1}, addr) disp8*1 \
-        | EVEX.128.66.0F38.W1(src2) ED /r({dst, src1}, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.66.0F38.W1(src2) ED /r({dst, src1}, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct CmpgexaddMrr {

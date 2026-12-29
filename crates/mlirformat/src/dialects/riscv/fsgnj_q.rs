@@ -1,6 +1,6 @@
 //! `riscv.fsgnj_q`：FSGNJ.Q（Q 扩展），`fsgnj.q rd, rs1, rs2`。
 //!
-//! 编码与共用实现见 `frtype.rs`。
+//! 汇编读写见 `frtype.rs`。
 
 use alloc::string::String;
 
@@ -8,12 +8,13 @@ use mlircontext::{Context, ValueId};
 
 use super::frtype::{Alias, Form};
 use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// FSGNJ.Q：四精度符号注入（取 rs2 的符号）
 #[mlir::op(
     "riscv.fsgnj_q",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    mcfmt = "0010011 rs2:5 rs1:5 000 rd:5 1010011",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -29,7 +30,7 @@ pub struct FsgnjQ {
     pub rd: Fpr,
 }
 
-const FORM: Form = Form { op: "riscv.fsgnj_q", mnemonic: "fsgnj.q", bits: 0x2600_0053, alias: Alias::Same("fmv.q") };
+const FORM: Form = Form { op: "riscv.fsgnj_q", mnemonic: "fsgnj.q", alias: Alias::Same("fmv.q") };
 
 impl<'a> AsmParse<'a> for FsgnjQ {
     const MNEMONICS: &'static [&'static str] = &["fsgnj.q", "fmv.q"];
@@ -42,21 +43,6 @@ impl<'a> AsmParse<'a> for FsgnjQ {
 impl AsmPrint for FsgnjQ {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for FsgnjQ {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
-    }
-}
-
-impl MCPrint for FsgnjQ {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(self.rs1, self.rs2, self.rd, ssa)?);
-        Ok(())
     }
 }
 

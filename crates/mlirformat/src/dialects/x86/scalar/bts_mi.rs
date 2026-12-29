@@ -14,8 +14,7 @@ use super::*;
         | 0F BA /5(addr) ib(imm) o32 \
         | F0 0F BA /5(addr) ib(imm) o32 \
         | REX.W 0F BA /5(addr) ib(imm) \
-        | F0 REX.W 0F BA /5(addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | F0 REX.W 0F BA /5(addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct BtsMi {

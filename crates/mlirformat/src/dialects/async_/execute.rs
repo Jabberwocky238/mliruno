@@ -10,7 +10,7 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 /// 类型是对应操作数解开的 `T`
 #[mlir::op(
     "async.execute",
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock)
+    traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock)
 )]
 pub struct ExecuteOp {
     pub dependencies: Vec<ValueId>,

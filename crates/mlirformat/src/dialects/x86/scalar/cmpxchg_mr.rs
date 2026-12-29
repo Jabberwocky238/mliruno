@@ -18,8 +18,7 @@ use super::*;
         | w32: 0F B1 /r(src2, addr) o32 rax=eax rax_out=eax \
         | w32: F0 0F B1 /r(src2, addr) o32 rax=eax rax_out=eax \
         | w64: REX.W 0F B1 /r(src2, addr) rax=rax rax_out=rax \
-        | w64: F0 REX.W 0F B1 /r(src2, addr) rax=rax rax_out=rax",
-    traits(AttrSizedOperandSegments)
+        | w64: F0 REX.W 0F B1 /r(src2, addr) rax=rax rax_out=rax"
 )]
 #[derive(PartialEq)]
 pub struct CmpxchgMr {

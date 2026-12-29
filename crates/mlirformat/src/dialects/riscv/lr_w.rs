@@ -1,6 +1,6 @@
 //! `riscv.lr_w`：LR.W：保留取字，`lr.w rd, (rs1)`。
 //!
-//! 编码与共用实现见 `amo.rs`。
+//! 汇编读写见 `amo.rs`。
 
 use alloc::string::String;
 
@@ -8,12 +8,13 @@ use mlircontext::{Context, ValueId};
 
 use super::amo::Form;
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// LR.W：保留取字（32 位）
 #[mlir::op(
     "riscv.lr_w",
     format = "$rs1 (`aq` $aq^)? (`rl` $rl^)? attr-dict `:` type($rs1) `->` type($rd)",
+    mcfmt = "00010 aq:1 rl:1 00000 rs1:5 010 rd:5 0101111",
     traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
@@ -43,21 +44,6 @@ impl<'a> AsmParse<'a> for LrW {
 impl AsmPrint for LrW {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(None, self.rs1, self.rd, self.aq, self.rl, ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for LrW {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(|(_, rs1, rd, aq, rl)| Self { rs1, rd, aq, rl, ..Self::default() })
-    }
-}
-
-impl MCPrint for LrW {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(None, self.rs1, self.rd, self.aq, self.rl, ssa)?);
-        Ok(())
     }
 }
 

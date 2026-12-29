@@ -16,8 +16,7 @@ use super::vreg::Tmm;
 
 #[mlir::op(
     "x86.amx.tile_store",
-    format = "$base `[` $indices `]` `,` $val (`,` $stride^)? attr-dict `:` type($base) `,` qualified(type($val))",
-    traits(AttrSizedOperandSegments)
+    format = "$base `[` $indices `]` `,` $val (`,` $stride^)? attr-dict `:` type($base) `,` qualified(type($val))"
 )]
 #[derive(PartialEq)]
 pub struct TileStoreOp {

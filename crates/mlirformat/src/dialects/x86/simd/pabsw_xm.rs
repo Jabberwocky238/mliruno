@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pabsw_xm",
     asmfmt = "pabsw $dst:mm1, $addr:m64",
-    mcfmt = "0F 38 1D /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 38 1D /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PabswXm {

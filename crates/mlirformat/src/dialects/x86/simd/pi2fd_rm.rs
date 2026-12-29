@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pi2fd_rm",
     asmfmt = "pi2fd $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r(dst, addr) 0D",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r(dst, addr) 0D"
 )]
 #[derive(PartialEq)]
 pub struct Pi2fdRm {

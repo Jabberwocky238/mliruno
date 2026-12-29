@@ -8,8 +8,7 @@ use super::*;
         | {nf} shld $addr:m64, $src1:r64, <cl>",
     mcfmt = "EVEX.128.66.MAP4.W0.NF A5 /r(src1, addr) disp8*1 \
         | EVEX.128.MAP4.W0.NF A5 /r(src1, addr) disp8*1 \
-        | EVEX.128.MAP4.W1.NF A5 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W1.NF A5 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct ShldNfMrf {

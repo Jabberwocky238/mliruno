@@ -8,8 +8,7 @@ use super::*;
         | fild $addr:m64",
     mcfmt = "DF /0(addr) \
         | DB /0(addr) \
-        | DF /5(addr)",
-    traits(AttrSizedOperandSegments)
+        | DF /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FildM {

@@ -8,8 +8,7 @@ use super::*;
         | fstp $addr:m80",
     mcfmt = "D9 /3(addr) \
         | DD /3(addr) \
-        | DB /7(addr)",
-    traits(AttrSizedOperandSegments)
+        | DB /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FstpM {

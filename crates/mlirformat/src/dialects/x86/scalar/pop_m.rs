@@ -8,8 +8,7 @@ use super::*;
         | pop $addr:m64",
     mcfmt = "w16: 66 8F /0(addr) o16 rsp=esp rsp_out=esp \
         | w32: 8F /0(addr) o32 N.E. rsp=esp rsp_out=esp \
-        | w64: 8F /0(addr) o32 rsp=rsp rsp_out=rsp",
-    traits(AttrSizedOperandSegments)
+        | w64: 8F /0(addr) o32 rsp=rsp rsp_out=rsp"
 )]
 #[derive(PartialEq)]
 pub struct PopM {

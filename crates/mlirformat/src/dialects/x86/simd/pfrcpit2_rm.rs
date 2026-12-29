@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pfrcpit2_rm",
     asmfmt = "pfrcpit2 $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r({dst, src1}, addr) B6",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r({dst, src1}, addr) B6"
 )]
 #[derive(PartialEq)]
 pub struct Pfrcpit2Rm {

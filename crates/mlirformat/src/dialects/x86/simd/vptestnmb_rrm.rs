@@ -8,8 +8,7 @@ use super::*;
         | vptestnmb $dst:k1 {k1}, $src1:zmm2, $addr:m512",
     mcfmt = "EVEX.128.F3.0F38.W0(src1) 26 /r(dst, addr) \
         | EVEX.256.F3.0F38.W0(src1) 26 /r(dst, addr) \
-        | EVEX.512.F3.0F38.W0(src1) 26 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F3.0F38.W0(src1) 26 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VptestnmbRrm {

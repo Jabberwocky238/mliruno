@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vfcmaddcsh_rrr",
     asmfmt = "vfcmaddcsh $dst:xmm1 {k1}{z}, $src2:xmm2, $src3:xmm3 {er}",
-    mcfmt = "EVEX.128.F2.MAP6.W0(src2) 57 /r({dst, src1}, src3)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.F2.MAP6.W0(src2) 57 /r({dst, src1}, src3)"
 )]
 #[derive(PartialEq)]
 pub struct VfcmaddcshRrr {

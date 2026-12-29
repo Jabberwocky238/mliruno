@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.xsavec_m",
     asmfmt = "xsavec $addr:m",
-    mcfmt = "0F C7 /4(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F C7 /4(addr)"
 )]
 #[derive(PartialEq)]
 pub struct XsavecM {

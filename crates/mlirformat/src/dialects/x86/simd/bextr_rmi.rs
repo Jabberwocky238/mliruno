@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "bextr $dst:r32, $addr:m32, $imm:imm32 \
         | bextr $dst:r64, $addr:m64, $imm:imm64",
     mcfmt = "XOP.128.0A.W0 10 /r(dst, addr) id(imm) \
-        | XOP.128.0A.W1 10 /r(dst, addr) id(imm)",
-    traits(AttrSizedOperandSegments)
+        | XOP.128.0A.W1 10 /r(dst, addr) id(imm)"
 )]
 #[derive(PartialEq)]
 pub struct BextrRmi {

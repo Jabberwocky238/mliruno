@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "shape.yield",
     format = "attr-dict ($operands^ `:` type($operands))?",
-    traits(Pure, IsTerminator, ReturnLike, YieldMatchesParent(operands))
+    traits(Pure, IsTerminator, ReturnLike),
+    verify(YieldMatchesParent(operands))
 )]
 pub struct YieldOp {
     pub operands: Vec<ValueId>,

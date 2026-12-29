@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.mul_m32",
     asmfmt = "mul $addr:m32",
-    mcfmt = "F7 /4(addr) o32",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F7 /4(addr) o32"
 )]
 #[derive(PartialEq)]
 pub struct MulM32 {

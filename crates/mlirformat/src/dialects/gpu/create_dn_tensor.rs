@@ -2,8 +2,7 @@ use super::*;
 
 #[mlir::op(
     "gpu.create_dn_tensor",
-    format = "async($asyncToken, $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)",
-    traits(AttrSizedOperandSegments)
+    format = "async($asyncToken, $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)"
 )]
 pub struct CreateDnTensorOp {
     #[name = "asyncDependencies"]

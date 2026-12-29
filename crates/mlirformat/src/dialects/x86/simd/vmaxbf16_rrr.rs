@@ -8,8 +8,7 @@ use super::*;
         | vmaxbf16 $dst:zmm1 {k1}{z}, $src1:zmm2, $src2:zmm3",
     mcfmt = "EVEX.128.66.MAP5.W0(src1) 5F /r(dst, src2) \
         | EVEX.256.66.MAP5.W0(src1) 5F /r(dst, src2) \
-        | EVEX.512.66.MAP5.W0(src1) 5F /r(dst, src2)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.MAP5.W0(src1) 5F /r(dst, src2)"
 )]
 #[derive(PartialEq)]
 pub struct Vmaxbf16Rrr {

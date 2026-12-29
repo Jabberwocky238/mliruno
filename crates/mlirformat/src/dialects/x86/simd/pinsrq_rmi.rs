@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pinsrq_rmi",
     asmfmt = "pinsrq $dst:xmm1, $addr:m64, $imm:imm8",
-    mcfmt = "66 REX.W 0F 3A 22 /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 REX.W 0F 3A 22 /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct PinsrqRmi {

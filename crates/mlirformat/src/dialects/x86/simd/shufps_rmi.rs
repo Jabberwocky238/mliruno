@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.shufps_rmi",
     asmfmt = "shufps $dst:xmm1, $addr:m128, $imm:imm8",
-    mcfmt = "0F C6 /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F C6 /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct ShufpsRmi {

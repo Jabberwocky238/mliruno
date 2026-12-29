@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pfrsqrt_rm",
     asmfmt = "pfrsqrt $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r(dst, addr) 97",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r(dst, addr) 97"
 )]
 #[derive(PartialEq)]
 pub struct PfrsqrtRm {

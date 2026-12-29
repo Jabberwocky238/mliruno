@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vaesimc_rm",
     asmfmt = "vaesimc $dst:xmm1, $addr:m128",
-    mcfmt = "VEX.128.66.0F38.WIG DB /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "VEX.128.66.0F38.WIG DB /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VaesimcRm {

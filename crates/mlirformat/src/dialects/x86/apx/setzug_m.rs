@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setzug_m",
     asmfmt = "setzug $addr:m8",
-    mcfmt = "EVEX.128.F2.MAP4.W0.ND 4F /0(addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.128.F2.MAP4.W0.ND 4F /0(addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct SetzugM {

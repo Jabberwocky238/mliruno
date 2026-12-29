@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.divps_rm",
     asmfmt = "divps $dst:xmm1, $addr:m128",
-    mcfmt = "0F 5E /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 5E /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct DivpsRm {

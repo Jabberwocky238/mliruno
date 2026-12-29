@@ -1,82 +1,29 @@
 //! `riscv.c_srli_rv32`：C.SRLI（C 扩展，RV32），`c.srli a1, 31`。注册了它，C 扩展里这种形式就算启用。
-//!
-//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, ValueId};
-
-use super::cform::{Fields, Form};
-use super::reg::{AnyReg, Gpr};
-use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use super::cimm::CImm;
+use super::regin::GprC;
+use crate::mlir;
 
 /// C.SRLI：逻辑右移（RV32，移位量 5 位），`srli rd', rd', shamt`
 #[mlir::op(
     "riscv.c_srli_rv32",
     format = "$rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rs1) `->` type($rd)",
+    asmfmt = "`c.srli` $rd `,` $imm",
+    mcfmt = "100 0 00 {rd, rs1}:3 imm:5 01",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct CSrliRv32 {
     /// 源寄存器 rs1
-    #[dtype(reg = Gpr)]
+    #[dtype(reg = GprC)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
     #[dtype]
-    pub rd: Gpr,
+    pub rd: GprC,
     /// 立即数
-    pub imm: i64,
-}
-
-const FORM: Form = Form { op: "riscv.c_srli_rv32", rvc: Rvc::Srli32 };
-
-/// 结果寄存器（通用）
-fn gpr(r: Option<AnyReg>) -> Gpr {
-    match r {
-        Some(AnyReg::X(g)) => g,
-        _ => Gpr::default(),
-    }
-}
-
-impl From<Fields> for CSrliRv32 {
-    fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: gpr(f.rd), imm: f.imm, ..Self::default() }
-    }
-}
-
-impl CSrliRv32 {
-    fn fields(&self) -> Fields {
-        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(self.rd)), imm: self.imm }
-    }
-}
-
-impl<'a> AsmParse<'a> for CSrliRv32 {
-    const MNEMONICS: &'static [&'static str] = &["c.srli"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for CSrliRv32 {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for CSrliRv32 {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for CSrliRv32 {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
-    }
+    pub imm: CImm<0, 31, 1, true>,
 }
 
 #[cfg(test)]

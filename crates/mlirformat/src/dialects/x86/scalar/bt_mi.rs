@@ -8,8 +8,7 @@ use super::*;
         | bt $addr:m64, $imm:imm8",
     mcfmt = "66 0F BA /4(addr) ib(imm) o16 \
         | 0F BA /4(addr) ib(imm) o32 \
-        | REX.W 0F BA /4(addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | REX.W 0F BA /4(addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct BtMi {

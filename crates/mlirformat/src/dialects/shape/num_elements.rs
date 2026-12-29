@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "shape.num_elements",
     format = "$shape attr-dict `:` type($shape) `->` type($result)",
-    traits(Pure, SizeOrIndex(result), AnyTypeOf<Shape_ShapeOrExtentTensorType>(shape), AnyTypeOf<Shape_SizeOrIndexType>(result))
+    traits(Pure, AnyTypeOf<Shape_ShapeOrExtentTensorType>(shape), AnyTypeOf<Shape_SizeOrIndexType>(result)),
+    verify(SizeOrIndex(result))
 )]
 pub struct NumElementsOp {
     pub shape: ValueId,

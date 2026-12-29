@@ -8,8 +8,7 @@ use super::*;
         | vpshrdvw $dst:zmm1 {k1}{z}, $src2:zmm2, $src3:zmm3",
     mcfmt = "EVEX.128.66.0F38.W1(src2) 72 /r({dst, src1}, src3) \
         | EVEX.256.66.0F38.W1(src2) 72 /r({dst, src1}, src3) \
-        | EVEX.512.66.0F38.W1(src2) 72 /r({dst, src1}, src3)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1(src2) 72 /r({dst, src1}, src3)"
 )]
 #[derive(PartialEq)]
 pub struct VpshrdvwRrr {

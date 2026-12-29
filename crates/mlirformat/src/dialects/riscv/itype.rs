@@ -14,14 +14,12 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::ValueId;
 
 use super::common::{asm_gpr, asm_int, enc_i, gpr_of, imm_i, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 别名
@@ -44,8 +42,6 @@ pub(super) struct Form {
     pub(super) funct3: u32,
     /// `addiw`：opcode 0011011
     pub(super) word: bool,
-    /// 压缩形式（优先次序）
-    pub(super) rvc: &'static [Rvc],
 }
 
 /// 各成员共有的字段
@@ -67,16 +63,6 @@ impl Form {
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (MASK as u64, self.bits() as u64)
-    }
-
-    /// 压缩候选（符号立即数没有）
-    fn cands(&self, rd: u8, rs1: u8, imm: &Lo12) -> Vec<(Rvc, Ops)> {
-        let Lo12::Imm(imm) = *imm else { return Vec::new() };
-        let mut v: Vec<(Rvc, Ops)> = self.rvc.iter().map(|&r| (r, Ops { rd, rs1, rs2: 0, imm })).collect();
-        if self.rvc.contains(&Rvc::Addi) && imm == 0 {
-            v.push((Rvc::Mv, Ops { rd, rs1: 0, rs2: rs1, imm: 0 }));
-        }
-        v
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -150,10 +136,6 @@ impl Form {
         let rs1 = gpr_of(ssa, f.rs1, self.op)?;
         let imm = f.imm.field(self.op)?;
         let (rd, rs1) = (phys(f.rd, self.op)?, phys(rs1, self.op)?);
-        if let Some(h) = rvc::choose(out, &self.cands(rd as u8, rs1 as u8, &f.imm)) {
-            out.u16_le(h);
-            return Ok(());
-        }
         out.u32_le(self.bits() | enc_i(imm) | rs1 << 15 | rd << 7);
         f.imm.fixup(ssa, out, false, f.pair)
     }

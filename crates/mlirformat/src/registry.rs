@@ -493,6 +493,16 @@ pub trait Dialect {
         }
     }
 
+    /// 注册机器指令 `T`：op、汇编、机器码一起
+    fn register_insn<T>(&mut self)
+    where
+        T: for<'a> OpUNO<'a> + for<'a> AsmParse<'a> + AsmPrint + for<'a> MCParse<'a> + MCPrint,
+    {
+        self.register_op::<T>();
+        self.register_asm::<T>();
+        self.register_mc::<T>();
+    }
+
     /// 完整 op 名是否带本方言前缀；带则返回去掉前缀后的 op 名。
     fn strip_prefix(name: &str) -> Option<&str> {
         name.strip_prefix(Self::NAMESPACE)?.strip_prefix('.')
@@ -929,6 +939,11 @@ impl Dialects {
     /// 完整名为 `name` 的 op 已注册（扩展是否启用就看它的 op 有没有注册）
     pub fn has_op(&self, name: &str) -> bool {
         self.kind_of(name).is_some()
+    }
+
+    /// op 类型 `T` 已注册
+    pub fn has<T: for<'a> Op<'a>>(&self) -> bool {
+        self.index.contains_key(&(<T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME))
     }
 
     /// 方言 `ns` 的机器模式（[`Dialect::mode`]；没有这个方言为 0）

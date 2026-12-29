@@ -32,7 +32,7 @@ pub struct Call {
     pub implicit_defs: Vec<AnyReg>,
 }
 
-const FORM: Form = Form { op: "riscv.call", kind: Kind::Call, rvc: &[] };
+const FORM: Form = Form { op: "riscv.call", kind: Kind::Call };
 
 impl From<Fields> for Call {
     fn from(f: Fields) -> Self {

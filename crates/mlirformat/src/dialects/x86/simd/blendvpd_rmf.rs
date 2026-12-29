@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.blendvpd_rmf",
     asmfmt = "blendvpd $dst:xmm1, $addr:m128, <xmm0>",
-    mcfmt = "66 0F 38 15 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 38 15 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct BlendvpdRmf {

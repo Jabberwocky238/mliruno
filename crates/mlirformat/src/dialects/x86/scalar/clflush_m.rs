@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.clflush_m",
     asmfmt = "clflush $addr:m8",
-    mcfmt = "0F AE /7(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F AE /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct ClflushM {

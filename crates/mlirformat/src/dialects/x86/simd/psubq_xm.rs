@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.psubq_xm",
     asmfmt = "psubq $dst:mm1, $addr:m64",
-    mcfmt = "0F FB /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F FB /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PsubqXm {

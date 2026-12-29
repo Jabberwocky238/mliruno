@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pextrw_mri",
     asmfmt = "pextrw $addr:m16, $src1:xmm2, $imm:imm8",
-    mcfmt = "66 0F 3A 15 /r(src1, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 3A 15 /r(src1, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct PextrwMri {

@@ -7,9 +7,10 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_jr::CJr;
+use super::rvc::Rvc;
 use super::link::{Fields, Form, Kind};
 use super::symbol::Lo12;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// JR：间接跳转
@@ -32,7 +33,7 @@ pub struct Jr {
     pub implicit_uses: Vec<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr, rvc: &[Rvc::Jr] };
+const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr };
 
 impl From<Fields> for Jr {
     fn from(f: Fields) -> Self {
@@ -69,7 +70,13 @@ impl<'a> MCParse<'a> for Jr {
 }
 
 impl MCPrint for Jr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if self.offset == Lo12::Imm(0)
+            && c.put(CJr { rs1: self.rs1, ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

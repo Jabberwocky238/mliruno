@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.palignr_xmi",
     asmfmt = "palignr $dst:mm1, $addr:m64, $imm:imm8",
-    mcfmt = "0F 3A 0F /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 3A 0F /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct PalignrXmi {

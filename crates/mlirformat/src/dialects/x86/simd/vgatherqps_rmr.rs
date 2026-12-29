@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vgatherqps $dst:xmm1, $addr:vm32x, $dst2:xmm3 \
         | vgatherqps $dst:xmm1, $addr:vm32y, $dst2:xmm3",
     mcfmt = "VEX.128.66.0F38.W0({dst2, src2}) 93 /r({dst, src1}, addr) \
-        | VEX.256.66.0F38.W0({dst2, src2}) 93 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | VEX.256.66.0F38.W0({dst2, src2}) 93 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VgatherqpsRmr {

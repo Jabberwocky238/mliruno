@@ -9,7 +9,7 @@ use super::*;
     mcfmt = "66 FF /5(addr) o16 \
         | FF /5(addr) o32 \
         | REX.W FF /5(addr)",
-    traits(AttrSizedOperandSegments, IsTerminator)
+    traits(IsTerminator)
 )]
 #[derive(PartialEq)]
 pub struct LjmpM {

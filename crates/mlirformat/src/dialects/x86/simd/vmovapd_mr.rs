@@ -12,8 +12,7 @@ use super::*;
         | VEX.256.66.0F.WIG 29 /r(src1, addr) \
         | EVEX.128.66.0F.W1 29 /r(src1, addr) \
         | EVEX.256.66.0F.W1 29 /r(src1, addr) \
-        | EVEX.512.66.0F.W1 29 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F.W1 29 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VmovapdMr {

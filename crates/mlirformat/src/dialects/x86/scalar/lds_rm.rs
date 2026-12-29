@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "lds $dst:r16, $addr:m \
         | lds $dst:r32, $addr:m",
     mcfmt = "w16: 66 C5 /r({dst, src1}, addr) o16 N.E. \
-        | w32: C5 /r(dst, addr) o32 N.E.",
-    traits(AttrSizedOperandSegments)
+        | w32: C5 /r(dst, addr) o32 N.E."
 )]
 #[derive(PartialEq)]
 pub struct LdsRm {

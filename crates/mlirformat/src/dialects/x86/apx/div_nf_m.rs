@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "w8: EVEX.128.MAP4.W0.NF F6 /6(addr) disp8*1 rax=ax rax_out=ax \
         | w16: EVEX.128.66.MAP4.W0.NF F7 /6(addr) disp8*1 rax=ax rdx=dx rax_out=ax rdx_out=dx \
         | w32: EVEX.128.MAP4.W0.NF F7 /6(addr) disp8*1 rax=eax rdx=edx rax_out=eax rdx_out=edx \
-        | w64: EVEX.128.MAP4.W1.NF F7 /6(addr) disp8*1 rax=rax rdx=rdx rax_out=rax rdx_out=rdx",
-    traits(AttrSizedOperandSegments)
+        | w64: EVEX.128.MAP4.W1.NF F7 /6(addr) disp8*1 rax=rax rdx=rdx rax_out=rax rdx_out=rdx"
 )]
 #[derive(PartialEq)]
 pub struct DivNfM {

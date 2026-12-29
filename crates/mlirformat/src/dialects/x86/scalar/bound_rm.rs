@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "bound $dst:r16, $addr:m16 \
         | bound $dst:r32, $addr:m32",
     mcfmt = "w16: 66 62 /r({dst, src1}, addr) o16 N.E. \
-        | w32: 62 /r(dst, addr) o32 N.E.",
-    traits(AttrSizedOperandSegments)
+        | w32: 62 /r(dst, addr) o32 N.E."
 )]
 #[derive(PartialEq)]
 pub struct BoundRm {

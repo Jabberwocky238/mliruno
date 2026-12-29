@@ -18,8 +18,7 @@ use super::*;
         | REX.W F7 /3(addr) \
         | F0 REX.W F7 /3(addr) \
         | F6 /3(addr) \
-        | F0 F6 /3(addr)",
-    traits(AttrSizedOperandSegments)
+        | F0 F6 /3(addr)"
 )]
 #[derive(PartialEq)]
 pub struct NegM {

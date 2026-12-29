@@ -8,8 +8,7 @@ use super::*;
         | vpslldq $dst:zmm1, $addr:m512, $imm:imm8",
     mcfmt = "EVEX.128.66.0F.W0(dst) 73 /7(addr) ib(imm) \
         | EVEX.256.66.0F.W0(dst) 73 /7(addr) ib(imm) \
-        | EVEX.512.66.0F.W0(dst) 73 /7(addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F.W0(dst) 73 /7(addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VpslldqRmi {

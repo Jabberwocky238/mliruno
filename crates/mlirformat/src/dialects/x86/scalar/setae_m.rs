@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setae_m",
     asmfmt = "setae $addr:m8",
-    mcfmt = "0F 93 /0(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 93 /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct SetaeM {

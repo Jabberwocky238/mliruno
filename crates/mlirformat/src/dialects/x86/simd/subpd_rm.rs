@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.subpd_rm",
     asmfmt = "subpd $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F 5C /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 5C /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct SubpdRm {

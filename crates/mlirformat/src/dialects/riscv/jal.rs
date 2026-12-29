@@ -32,7 +32,7 @@ pub struct Jal {
     pub implicit_defs: Vec<AnyReg>,
 }
 
-const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal, rvc: &[] };
+const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal };
 
 impl From<Fields> for Jal {
     fn from(f: Fields) -> Self {

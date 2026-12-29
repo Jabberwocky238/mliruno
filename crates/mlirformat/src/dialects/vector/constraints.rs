@@ -4,10 +4,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, ShapedKind, ShapedType as _, Type, ValueId};
+use mlircontext::{Attribute, Dim, MemRefType, ShapedKind, ShapedType as _, Type};
 
 use crate::constraint::type_constraint;
-use crate::{Constraint, SsaCfg};
+use crate::Constraint;
 
 /// vector 类型的各维与 scalable 标记
 fn vector(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
@@ -52,9 +52,9 @@ fn scalable_dim(n: i64, s: bool) -> String {
 /// `vector.broadcast`：`BroadcastOp::verify`（`isBroadcastableTo`）
 pub struct Broadcast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Broadcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for Broadcast {
+    fn check((source, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let Some((dd, ds)) = vector(result) else { return Ok(()) };
         let Some((sd, ss)) = vector(src) else {
             if src == result.element_type() {
@@ -78,7 +78,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Broadcast {
 }
 
 /// 下标位置：动态标记数、个数、范围（`ExtractOp::verify` / `InsertOp::verify` 共用）
-fn positions(dynamic: &[ValueId], statics_: &[i64], dims: &[i64], dest: bool) -> Result<(), String> {
+fn positions(dynamic: &[&Type<'_>], statics_: &[i64], dims: &[i64], dest: bool) -> Result<(), String> {
     let marks = statics_.iter().filter(|p| **p == Dim::DYNAMIC).count();
     if !dest && marks != dynamic.len() {
         return Err(String::from("mismatch between dynamic and static positions (kDynamic marker but no corresponding dynamic position) -- this can only happen due to an incorrect fold/rewrite"));
@@ -102,12 +102,12 @@ fn position_bounds(statics_: &[i64], dims: &[i64], dest: bool) -> Result<(), Str
 /// `vector.extract`：`ExtractOp::verify`
 pub struct ExtractPosition;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for ExtractPosition {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dynamic, position, result): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Type<'static>)> for ExtractPosition {
+    fn check((source, dynamic, position, result): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         if rank(result) == Some(0) {
             return Err(String::from("expected a scalar instead of a 0-d vector as the result type"));
         }
-        let Some((dims, _)) = vector(ssa.value(*source).ty()) else { return Ok(()) };
+        let Some((dims, _)) = vector(source) else { return Ok(()) };
         let pos = statics(position);
         positions(dynamic, &pos, &dims, false)?;
         position_bounds(&pos, &dims, false)
@@ -117,14 +117,14 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Type<'static>)> 
 /// `vector.insert`：`InsertOp::verify`
 pub struct InsertPosition;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for InsertPosition {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, dest, position): (&ValueId, &ValueId, &Attribute<'static>)) -> Result<(), String> {
-        let src = ssa.value(*value).ty();
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>)> for InsertPosition {
+    fn check((value, dest, position): (&Type<'_>, &Type<'_>, &Attribute<'static>)) -> Result<(), String> {
+        let src = value;
         let sr = rank(src);
         if sr == Some(0) {
             return Err(String::from("expected a scalar instead of a 0-d vector as the source operand"));
         }
-        let Some((dims, _)) = vector(ssa.value(*dest).ty()) else { return Ok(()) };
+        let Some((dims, _)) = vector(dest) else { return Ok(()) };
         let pos = statics(position);
         positions(&[], &pos, &dims, true)?;
         match sr {
@@ -139,9 +139,9 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for InsertPosition {
 /// `vector.shuffle`：`ShuffleOp::verify`
 pub struct ShuffleMask;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)> for ShuffleMask {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (v1, v2, mask, result): (&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let (Some((a, _)), Some((b, _)), Some((r, _))) = (vector(ssa.value(*v1).ty()), vector(ssa.value(*v2).ty()), vector(result)) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>, &Type<'static>)> for ShuffleMask {
+    fn check((v1, v2, mask, result): (&Type<'_>, &Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let (Some((a, _)), Some((b, _)), Some((r, _))) = (vector(v1), vector(v2), vector(result)) else { return Ok(()) };
         let zero_d = a.is_empty() && b.is_empty() && r.len() == 1;
         if !zero_d && (a.len() != r.len() || b.len() != r.len()) {
             return Err(String::from("rank mismatch"));
@@ -196,9 +196,9 @@ fn sum_confined(a: &[i64], b: &[i64], shape: &[i64], n1: &str, n2: &str, min: i6
 /// `vector.extract_strided_slice`：`ExtractStridedSliceOp::verify`
 pub struct ExtractStridedSlice;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExtractStridedSlice {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, offsets, sizes, strides, result): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExtractStridedSlice {
+    fn check((source, offsets, sizes, strides, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let Some((shape, scalable)) = vector(src) else { return Ok(()) };
         let (o, s, t) = (statics(offsets), statics(sizes), statics(strides));
         if o.len() != s.len() || o.len() != t.len() {
@@ -230,9 +230,9 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
 /// `vector.insert_strided_slice`：`InsertStridedSliceOp::verify`
 pub struct InsertStridedSlice;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>)> for InsertStridedSlice {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, dest, offsets, strides): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let (Some((sd, ss)), Some((dd, ds))) = (vector(ssa.value(*value).ty()), vector(ssa.value(*dest).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>, &Attribute<'static>)> for InsertStridedSlice {
+    fn check((value, dest, offsets, strides): (&Type<'_>, &Type<'_>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+        let (Some((sd, ss)), Some((dd, ds))) = (vector(value), vector(dest)) else { return Ok(()) };
         let (o, t) = (statics(offsets), statics(strides));
         if o.len() != dd.len() {
             return Err(String::from("expected offsets of same size as destination vector rank"));
@@ -263,9 +263,9 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>)> 
 /// `vector.shape_cast`：`ShapeCastOp::verify`
 pub struct ShapeCast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for ShapeCast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for ShapeCast {
+    fn check((source, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let (Some((sd, ss)), Some((rd, rs))) = (vector(src), vector(result)) else { return Ok(()) };
         if src.element_type() != result.element_type() {
             return Err(format!("source element type ('{}') does not match result element type ('{}')", src.element_type(), result.element_type()));
@@ -285,9 +285,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for ShapeCast {
 /// `vector.bitcast`：`BitCastOp::verify`
 pub struct BitCast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for BitCast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for BitCast {
+    fn check((source, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let (Some((sd, _)), Some((rd, _))) = (vector(src), vector(result)) else { return Ok(()) };
         if let Some(i) = (0..sd.len().saturating_sub(1)).find(|&i| sd[i] != rd.get(i).copied().unwrap_or(-1)) {
             return Err(format!("dimension size mismatch at: {i}"));
@@ -307,9 +307,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for BitCast {
 /// `vector.transpose`：`TransposeOp::verify`
 pub struct Transpose;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for Transpose {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, permutation, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let (Some((sd, _)), Some((rd, _))) = (vector(ssa.value(*source).ty()), vector(result)) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for Transpose {
+    fn check((source, permutation, result): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let (Some((sd, _)), Some((rd, _))) = (vector(source), vector(result)) else { return Ok(()) };
         if sd.len() != rd.len() {
             return Err(format!("vector result rank mismatch: {}", rd.len()));
         }
@@ -337,7 +337,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for Transpose {
 pub struct ConstantMask;
 
 impl Constraint<(&Attribute<'static>, &Type<'static>)> for ConstantMask {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check((sizes, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Some((shape, scalable)) = vector(result) else { return Ok(()) };
         let sizes = statics(sizes);
         if shape.is_empty() {
@@ -370,8 +370,8 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for ConstantMask {
 /// `vector.create_mask`：`CreateMaskOp::verify`
 pub struct CreateMask;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for CreateMask {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (operands, result): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for CreateMask {
+    fn check((operands, result): (&[&Type<'_>], &Type<'static>)) -> Result<(), String> {
         match rank(result) {
             Some(0) if operands.len() != 1 => Err(String::from("must specify exactly one operand for 0-D create_mask")),
             Some(r) if r != 0 && operands.len() != r => Err(String::from("must specify an operand for each result vector dimension")),
@@ -383,9 +383,9 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for CreateMask {
 /// `vector.reduction`：`ReductionOp::verify`
 pub struct Reduction;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for Reduction {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, kind, dest): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        if let Some(r) = rank(ssa.value(*source).ty()).filter(|r| *r > 1) {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for Reduction {
+    fn check((source, kind, dest): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        if let Some(r) = rank(source).filter(|r| *r > 1) {
             return Err(format!("unsupported reduction rank: {r}"));
         }
         let k = kind_name(kind);
@@ -399,9 +399,9 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for Reduction {
 /// `vector.multi_reduction`：`MultiDimReductionOp::verify`
 pub struct MultiReduction;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for MultiReduction {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, reduction_dims, dest): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for MultiReduction {
+    fn check((source, reduction_dims, dest): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let Some((sd, ss)) = vector(src) else { return Ok(()) };
         let red = statics(reduction_dims);
         let keep: Vec<usize> = (0..sd.len()).filter(|i| !red.contains(&(*i as i64))).collect();
@@ -422,13 +422,13 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for MultiReduct
 /// `vector.outerproduct`：`OuterProductOp::verify`
 pub struct OuterProduct;
 
-impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &Type<'static>)> for OuterProduct {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, rhs, acc, kind, result): (&ValueId, &ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
-        let (Some((l, ls)), Some((r, _))) = (vector(ssa.value(*lhs).ty()), vector(result)) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &[&Type<'_>], &Option<Attribute<'static>>, &Type<'static>)> for OuterProduct {
+    fn check((lhs, rhs, acc, kind, result): (&Type<'_>, &Type<'_>, &[&Type<'_>], &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
+        let (Some((l, ls)), Some((r, _))) = (vector(lhs), vector(result)) else { return Ok(()) };
         if l.len() != 1 {
             return Err(String::from("expected 1-d vector for operand #1"));
         }
-        match vector(ssa.value(*rhs).ty()) {
+        match vector(rhs) {
             Some((b, bs)) => {
                 if b.len() != 1 {
                     return Err(String::from("expected 1-d vector for operand #2"));
@@ -455,7 +455,7 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Option<Attribute<'static>>,
                 }
             }
         }
-        if acc.first().is_some_and(|a| ssa.value(*a).ty() != result) {
+        if acc.first().is_some_and(|a| *a != result) {
             return Err(String::from("expected operand #3 of same type as result type"));
         }
         let k = kind.as_ref().map_or("add", kind_name);
@@ -500,18 +500,18 @@ fn load_store(vec: &Type<'_>, base: &Type<'_>, indices: usize, what: &str) -> Re
 /// `vector.load`：`LoadOp::verify`
 pub struct Load;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for Load {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, result): (&ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
-        load_store(result, ssa.value(*base).ty(), indices.len(), "result")
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'static>)> for Load {
+    fn check((base, indices, result): (&Type<'_>, &[&Type<'_>], &Type<'static>)) -> Result<(), String> {
+        load_store(result, base, indices.len(), "result")
     }
 }
 
 /// `vector.store`：`StoreOp::verify`
 pub struct Store;
 
-impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for Store {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, base, indices): (&ValueId, &ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        load_store(ssa.value(*value).ty(), ssa.value(*base).ty(), indices.len(), "valueToStore")
+impl Constraint<(&Type<'_>, &Type<'_>, &[&Type<'_>])> for Store {
+    fn check((value, base, indices): (&Type<'_>, &Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        load_store(value, base, indices.len(), "valueToStore")
     }
 }
 
@@ -536,8 +536,8 @@ fn shape_of(ty: &Type<'_>) -> Option<Vec<Dim>> {
 }
 
 /// 基址、下标个数、元素类型、掩码形状（`what` 为 "result" / "valueToStore"）；`pass` 为读的 pass_thru
-fn masked(ssa: &SsaCfg<'_>, base: &ValueId, indices: usize, mask: &ValueId, vec: &Type<'_>, pass: Option<&ValueId>, what: &str, strides: bool) -> Result<(), String> {
-    let mem = ssa.value(*base).ty();
+fn masked(base: &Type<'_>, indices: usize, mask: &Type<'_>, vec: &Type<'_>, pass: Option<&Type<'_>>, what: &str, strides: bool) -> Result<(), String> {
+    let mem = base;
     if strides && negative_stride(mem) {
         return Err(String::from("memref strides must be non-negative"));
     }
@@ -546,11 +546,11 @@ fn masked(ssa: &SsaCfg<'_>, base: &ValueId, indices: usize, mask: &ValueId, vec:
     if indices != r {
         return Err(format!("requires {r} indices"));
     }
-    if shape_of(vec) != shape_of(ssa.value(*mask).ty()) {
+    if shape_of(vec) != shape_of(mask) {
         return Err(format!("expected {what} shape to match mask shape"));
     }
     if let Some(p) = pass {
-        if ssa.value(*p).ty() != vec {
+        if p != vec {
             return Err(String::from("expected pass_thru of same type as result type"));
         }
     }
@@ -560,42 +560,42 @@ fn masked(ssa: &SsaCfg<'_>, base: &ValueId, indices: usize, mask: &ValueId, vec:
 /// `vector.maskedload`
 pub struct MaskedLoad;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)> for MaskedLoad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, pass, result): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
-        masked(ssa, base, indices.len(), mask, result, Some(pass), "result", true)
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'static>)> for MaskedLoad {
+    fn check((base, indices, mask, pass, result): (&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), String> {
+        masked(base, indices.len(), mask, result, Some(pass), "result", true)
     }
 }
 
 /// `vector.maskedstore`
 pub struct MaskedStore;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId)> for MaskedStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, value): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId)) -> Result<(), String> {
-        masked(ssa, base, indices.len(), mask, ssa.value(*value).ty(), None, "valueToStore", true)
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>)> for MaskedStore {
+    fn check((base, indices, mask, value): (&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>)) -> Result<(), String> {
+        masked(base, indices.len(), mask, value, None, "valueToStore", true)
     }
 }
 
 /// `vector.expandload`
 pub struct ExpandLoad;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)> for ExpandLoad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, pass, result): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
-        masked(ssa, base, indices.len(), mask, result, Some(pass), "result", false)
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'static>)> for ExpandLoad {
+    fn check((base, indices, mask, pass, result): (&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), String> {
+        masked(base, indices.len(), mask, result, Some(pass), "result", false)
     }
 }
 
 /// `vector.compressstore`
 pub struct CompressStore;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId)> for CompressStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, value): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId)) -> Result<(), String> {
-        masked(ssa, base, indices.len(), mask, ssa.value(*value).ty(), None, "valueToStore", false)
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>)> for CompressStore {
+    fn check((base, indices, mask, value): (&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>)) -> Result<(), String> {
+        masked(base, indices.len(), mask, value, None, "valueToStore", false)
     }
 }
 
 /// 收集 / 散布（`what` 为 "result" / "valueToStore"）
-fn gather_scatter(ssa: &SsaCfg<'_>, base: &ValueId, offsets: usize, indices: &ValueId, mask: &ValueId, vec: &Type<'_>, pass: Option<&ValueId>, alignment: &Option<Attribute<'static>>, what: &str) -> Result<(), String> {
-    let b = ssa.value(*base).ty();
+fn gather_scatter(base: &Type<'_>, offsets: usize, indices: &Type<'_>, mask: &Type<'_>, vec: &Type<'_>, pass: Option<&Type<'_>>, alignment: &Option<Attribute<'static>>, what: &str) -> Result<(), String> {
+    let b = base;
     let kind = b.shaped().map(|s| (s.kind, s.shape.is_some()));
     if !matches!(kind, Some((ShapedKind::MemRef, _) | (ShapedKind::Tensor, true))) {
         return Err(String::from("requires base to be a memref or ranked tensor type"));
@@ -608,14 +608,14 @@ fn gather_scatter(ssa: &SsaCfg<'_>, base: &ValueId, offsets: usize, indices: &Va
     if offsets != r {
         return Err(format!("requires {r} indices"));
     }
-    if shape_of(vec) != shape_of(ssa.value(*indices).ty()) {
+    if shape_of(vec) != shape_of(indices) {
         return Err(format!("expected {what} dim to match indices dim"));
     }
-    if shape_of(vec) != shape_of(ssa.value(*mask).ty()) {
+    if shape_of(vec) != shape_of(mask) {
         return Err(format!("expected {what} dim to match mask dim"));
     }
     if let Some(p) = pass {
-        if ssa.value(*p).ty() != vec {
+        if p != vec {
             return Err(String::from("expected pass_thru of same type as result type"));
         }
     }
@@ -628,27 +628,27 @@ fn gather_scatter(ssa: &SsaCfg<'_>, base: &ValueId, offsets: usize, indices: &Va
 /// `vector.gather`
 pub struct Gather;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Type<'static>)> for Gather {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, offsets, indices, mask, pass, align, result): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
-        gather_scatter(ssa, base, offsets.len(), indices, mask, result, Some(pass), align, "result")
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Type<'static>)> for Gather {
+    fn check((base, offsets, indices, mask, pass, align, result): (&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
+        gather_scatter(base, offsets.len(), indices, mask, result, Some(pass), align, "result")
     }
 }
 
 /// `vector.scatter`
 pub struct Scatter;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>)> for Scatter {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, offsets, indices, mask, value, align): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>)) -> Result<(), String> {
-        gather_scatter(ssa, base, offsets.len(), indices, mask, ssa.value(*value).ty(), None, align, "valueToStore")
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>)> for Scatter {
+    fn check((base, offsets, indices, mask, value, align): (&Type<'_>, &[&Type<'_>], &Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        gather_scatter(base, offsets.len(), indices, mask, value, None, align, "valueToStore")
     }
 }
 
 /// `vector.type_cast`：恒等布局、同内存空间、底层标量相同、展开后的形状相同
 pub struct TypeCast;
 
-impl Constraint<(&ValueId, &Type<'static>)> for TypeCast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*memref).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for TypeCast {
+    fn check((memref, result): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = memref;
         let (Ok(s), Ok(r)) = (MemRefType::try_from(src), MemRefType::try_from(result)) else { return Ok(()) };
         if s.layout().is_some_and(|l| !l.is_identity_map()) {
             return Err(String::from("expects operand to be a memref with identity layout"));
@@ -691,14 +691,9 @@ type_constraint!(
 /// `isSupportedCombiningKind`）还没搬
 pub struct Contract;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for Contract {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (lhs, rhs, acc, maps, iters, result): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>),
-    ) -> Result<(), String> {
-        let (lt, rt, at) = (ssa.value(*lhs).ty(), ssa.value(*rhs).ty(), ssa.value(*acc).ty());
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for Contract {
+    fn check((lhs, rhs, acc, maps, iters, result): (&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let (lt, rt, at) = (lhs, rhs, acc);
         if lt.element_type() != rt.element_type() {
             return Err(String::from("failed to verify that lhs and rhs have same element type"));
         }
@@ -746,7 +741,7 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Attribute<'
 pub struct ScalableExtract;
 
 impl Constraint<(&Attribute<'static>, &Type<'static>)> for ScalableExtract {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (pos, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check((pos, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let (Some(p), Some((dims, _))) = (pos.as_i64(), vector(result)) else { return Ok(()) };
         let len: i64 = dims.iter().product();
         if len != 0 && p % len != 0 {
@@ -759,8 +754,8 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for ScalableExtract {
 /// `vector.print`：打印字符串时不能给 source、标点只能是缺省的换行（ODS 的 PredOpTrait）
 pub struct PrintString;
 
-impl Constraint<(&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PrintString {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (source, punct, lit): (&Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PrintString {
+    fn check((source, punct, lit): (&[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let newline = punct.as_ref().is_none_or(|p| p.case_of("vector.punctuation") == Some("newline"));
         if lit.is_some() && (!source.is_empty() || !newline) {
             return Err(String::from("failed to verify that `source` or `punctuation` are not set when printing strings"));

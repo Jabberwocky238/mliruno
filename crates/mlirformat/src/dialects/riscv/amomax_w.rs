@@ -1,6 +1,6 @@
 //! `riscv.amomax_w`：AMOMAX.W：原子有符号取大（32 位），rd 得旧值，`amomax.w rd, rs2, (rs1)`。
 //!
-//! 编码与共用实现见 `amo.rs`。
+//! 汇编读写见 `amo.rs`。
 
 use alloc::string::String;
 
@@ -8,12 +8,13 @@ use mlircontext::{Context, ValueId};
 
 use super::amo::Form;
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// AMOMAX.W：原子有符号取大（32 位）
 #[mlir::op(
     "riscv.amomax_w",
     format = "$rs2 `,` $rs1 (`aq` $aq^)? (`rl` $rl^)? attr-dict `:` type($rs2) `,` type($rs1) `->` type($rd)",
+    mcfmt = "10100 aq:1 rl:1 rs2:5 rs1:5 010 rd:5 0101111",
     traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
@@ -46,21 +47,6 @@ impl<'a> AsmParse<'a> for AmomaxW {
 impl AsmPrint for AmomaxW {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(Some(self.rs2), self.rs1, self.rd, self.aq, self.rl, ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for AmomaxW {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(|(rs2, rs1, rd, aq, rl)| Self { rs2, rs1, rd, aq, rl, ..Self::default() })
-    }
-}
-
-impl MCPrint for AmomaxW {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(Some(self.rs2), self.rs1, self.rd, self.aq, self.rl, ssa)?);
-        Ok(())
     }
 }
 

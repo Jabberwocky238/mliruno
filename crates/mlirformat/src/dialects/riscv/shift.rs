@@ -11,13 +11,11 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::ValueId;
 
 use super::common::{asm_gpr, asm_int, gpr_of, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
-use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
@@ -30,8 +28,6 @@ pub(super) struct Form {
     pub(super) arith: bool,
     /// RV32：移位量 5 位（opcode 不变）
     pub(super) rv32: bool,
-    /// 压缩形式（`slli` → `c.slli`，`srli` / `srai` → `c.srli` / `c.srai`；移位量不为 0）
-    pub(super) rvc: &'static [Rvc],
 }
 
 impl Form {
@@ -50,10 +46,6 @@ impl Form {
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (self.mask() as u64, self.bits() as u64)
-    }
-
-    fn cands(&self, rd: u8, rs1: u8, shamt: u8) -> Vec<(Rvc, Ops)> {
-        self.rvc.iter().map(|&r| (r, Ops { rd, rs1, rs2: 0, imm: i64::from(shamt) })).collect()
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, Gpr, u8), ParseError> {
@@ -97,10 +89,7 @@ impl Form {
             return Err(PrintError::new(format!("{}: 移位量 {shamt} 超出位宽", self.op)));
         }
         let (rd, rs1) = (phys(rd, self.op)?, phys(gpr_of(ssa, rs1, self.op)?, self.op)?);
-        match rvc::choose(out, &self.cands(rd as u8, rs1 as u8, shamt as u8)) {
-            Some(h) => out.u16_le(h),
-            None => out.u32_le(self.bits() | shamt << 20 | rs1 << 15 | rd << 7),
-        }
+        out.u32_le(self.bits() | shamt << 20 | rs1 << 15 | rd << 7);
         Ok(())
     }
 }

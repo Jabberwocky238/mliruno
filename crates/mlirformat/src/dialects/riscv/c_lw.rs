@@ -1,87 +1,34 @@
 //! `riscv.c_lw`：C.LW（C 扩展），`c.lw a0, 4(a1)`。注册了它，C 扩展里这种形式就算启用。
-//!
-//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, ValueId};
-
-use super::cform::{Fields, Form};
-use super::reg::{AnyReg, Gpr};
-use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use super::cimm::CImm;
+use super::regin::GprC;
+use crate::mlir;
 
 /// C.LW：取字，`lw rd', imm(rs1')`
 #[mlir::op(
     "riscv.c_lw",
     format = "$rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rs1) `->` type($rd)",
+    asmfmt = "`c.lw` $rd `,` $imm `(` $rs1 `)`",
+    mcfmt = "010 imm[5:3] rs1:3 imm[2] imm[6] rd:3 00",
     traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct CLw {
     /// 源寄存器 rs1
-    #[dtype(reg = Gpr)]
+    #[dtype(reg = GprC)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
     #[dtype]
-    pub rd: Gpr,
+    pub rd: GprC,
     /// 立即数
-    pub imm: i64,
-}
-
-const FORM: Form = Form { op: "riscv.c_lw", rvc: Rvc::Lw };
-
-/// 结果寄存器（通用）
-fn gpr(r: Option<AnyReg>) -> Gpr {
-    match r {
-        Some(AnyReg::X(g)) => g,
-        _ => Gpr::default(),
-    }
-}
-
-impl From<Fields> for CLw {
-    fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: gpr(f.rd), imm: f.imm, ..Self::default() }
-    }
-}
-
-impl CLw {
-    fn fields(&self) -> Fields {
-        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(self.rd)), imm: self.imm }
-    }
-}
-
-impl<'a> AsmParse<'a> for CLw {
-    const MNEMONICS: &'static [&'static str] = &["c.lw"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for CLw {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for CLw {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for CLw {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
-    }
+    pub imm: CImm<0, 124, 4>,
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::dialects::riscv::test_util::check_c;
+    use crate::dialects::riscv::test_util::{check_c, rejects_asm, rejects_c};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+c,+d -show-encoding
@@ -89,12 +36,19 @@ mod tests {
     fn encodings() {
         check_c::<CLw>(&[("c.lw a0, 4(a1)", &[0xC8, 0x41])]);
     }
+
+    /// 不是 c.lw 的编码
+    #[test]
+    fn rejects() {
+        rejects_c::<CLw>(&[0x0000, 0x6000]);
+        rejects_asm::<CLw>(&["c.lw t0, 0(a1)", "c.lw a0, 2(a1)", "c.lw a0, 128(a1)"]);
+    }
 }
 /// 读 rs1 + imm 处 4 字节
 impl crate::MemAccess for CLw {
     const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
 
-    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
-        Some(alloc::vec![crate::Access { offset: self.imm, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(4))) }])
+    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: self.imm.0, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(4))) }])
     }
 }

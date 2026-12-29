@@ -16,7 +16,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
 use super::branch::ADD_LO12;
 use super::common::{asm_gpr, asm_lsl12, gpr_read, name, phys};
@@ -63,7 +63,7 @@ impl AddImmRange {
 }
 
 impl Constraint<(&Lo12, &bool)> for AddImmRange {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (imm, lsl12): (&Lo12, &bool)) -> Result<(), VerifyMsg> {
+    fn check((imm, lsl12): (&Lo12, &bool)) -> Result<(), VerifyMsg> {
         Self::ok(imm, *lsl12).map_err(|e| String::from(e).into())
     }
 }
@@ -78,7 +78,7 @@ impl Imm12Range {
 }
 
 impl Constraint<(&u16,)> for Imm12Range {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (imm12,): (&u16,)) -> Result<(), VerifyMsg> {
+    fn check((imm12,): (&u16,)) -> Result<(), VerifyMsg> {
         Self::ok(*imm12).map_err(|e| String::from(e).into())
     }
 }

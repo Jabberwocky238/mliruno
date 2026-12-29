@@ -22,8 +22,7 @@ use super::*;
         | EVEX.128.MAP4.W0 F1 /r({dst, src1}, addr) disp8*1 \
         | EVEX.128.MAP4.W0 F0 /r({dst, src1}, addr) disp8*1 \
         | EVEX.128.MAP4.W1 F1 /r({dst, src1}, addr) disp8*1 \
-        | EVEX.128.MAP4.W1 F0 /r({dst, src1}, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W1 F0 /r({dst, src1}, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct Crc32Rm {

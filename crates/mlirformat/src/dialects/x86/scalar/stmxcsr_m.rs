@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.stmxcsr_m",
     asmfmt = "stmxcsr $addr:m32",
-    mcfmt = "0F AE /3(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F AE /3(addr)"
 )]
 #[derive(PartialEq)]
 pub struct StmxcsrM {

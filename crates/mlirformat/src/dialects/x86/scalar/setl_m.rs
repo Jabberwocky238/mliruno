@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setl_m",
     asmfmt = "setl $addr:m8",
-    mcfmt = "0F 9C /0(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 9C /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct SetlM {

@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Type, ValueId, Context, Op, OpId};
+use mlircontext::{Type, ValueId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
 use crate::{Cases, AsmCursor, ParseError, PrintError, SsaCfg, Constraint, VerifyMsg};
@@ -308,8 +308,8 @@ pub(super) trait Checked {
 /// 限制牵涉的字段随寻址形式与数据种类而定，所以看整个 op，不逐个字段列
 pub(super) struct Encodable<T>(PhantomData<T>);
 
-impl<T: Checked + for<'a> Op<'a>> Constraint<()> for Encodable<T> {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (): ()) -> Result<(), VerifyMsg> {
-        ssa.op(op).get::<T>().ok_or_else(|| String::from("operand、属性或结果不对"))?.checked().map_err(Into::into)
+impl<T: Checked> Constraint<&T> for Encodable<T> {
+    fn check(op: &T) -> Result<(), VerifyMsg> {
+        op.checked().map_err(Into::into)
     }
 }

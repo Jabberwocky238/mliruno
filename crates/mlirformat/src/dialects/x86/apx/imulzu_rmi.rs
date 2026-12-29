@@ -14,8 +14,7 @@ use super::*;
         | w32: EVEX.128.MAP4.W0.ND 69 /r(dst, addr) id(imm) disp8*1 \
         | w32: EVEX.128.MAP4.W0.ND 6B /r(dst, addr) ib(imm) disp8*1 \
         | w64: EVEX.128.MAP4.W1.ND 69 /r(dst, addr) id(imm) disp8*1 \
-        | w64: EVEX.128.MAP4.W1.ND 6B /r(dst, addr) ib(imm) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | w64: EVEX.128.MAP4.W1.ND 6B /r(dst, addr) ib(imm) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct ImulzuRmi {

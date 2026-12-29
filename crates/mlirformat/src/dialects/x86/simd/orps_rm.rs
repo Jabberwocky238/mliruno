@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.orps_rm",
     asmfmt = "orps $dst:xmm1, $addr:m128",
-    mcfmt = "0F 56 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 56 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct OrpsRm {

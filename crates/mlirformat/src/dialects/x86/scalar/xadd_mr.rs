@@ -18,8 +18,7 @@ use super::*;
         | REX.W 0F C1 /r({dst, src1}, addr) \
         | F0 REX.W 0F C1 /r({dst, src1}, addr) \
         | 0F C0 /r({dst, src1}, addr) \
-        | F0 0F C0 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | F0 0F C0 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct XaddMr {

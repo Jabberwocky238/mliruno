@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vmread $addr:m32, $src1:r32 \
         | vmread $addr:m64, $src1:r64",
     mcfmt = "0F 78 /r(src1, addr) N.E. \
-        | 0F 78 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | 0F 78 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VmreadMr {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.sha1msg1_rm",
     asmfmt = "sha1msg1 $dst:xmm1, $addr:m128",
-    mcfmt = "0F 38 C9 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 38 C9 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Sha1msg1Rm {

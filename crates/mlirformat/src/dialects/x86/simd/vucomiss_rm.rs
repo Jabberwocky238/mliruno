@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vucomiss $src1:xmm1, $addr:m32 \
         | vucomiss $src1:xmm1, $addr:m32",
     mcfmt = "VEX.LIG.0F.WIG 2E /r(src1, addr) \
-        | EVEX.LIG.0F.W0 2E /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.0F.W0 2E /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VucomissRm {

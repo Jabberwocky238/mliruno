@@ -8,8 +8,7 @@ use super::*;
         | bsr $dst:r64, $addr:m64",
     mcfmt = "66 0F BD /r({dst, src1}, addr) o16 \
         | 0F BD /r({dst, src1}, addr) o32 \
-        | REX.W 0F BD /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | REX.W 0F BD /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct BsrRm {

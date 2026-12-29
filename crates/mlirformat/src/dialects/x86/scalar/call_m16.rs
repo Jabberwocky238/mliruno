@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "call $addr:m16 \
         | notrack call $addr:m16",
     mcfmt = "66 FF /2(addr) o16 N.E. \
-        | 3E 66 FF /2(addr) o16 N.E.",
-    traits(AttrSizedOperandSegments)
+        | 3E 66 FF /2(addr) o16 N.E."
 )]
 #[derive(PartialEq)]
 pub struct CallM16 {

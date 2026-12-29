@@ -3,15 +3,15 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, OpId};
+use mlircontext::{Attribute, Dim};
 
-use crate::{Constraint, SsaCfg};
+use crate::Constraint;
 
 /// `Grid(shape)`：秩为正，各维非负或动态（`GridOp::verify`）
 pub struct Grid;
 
 impl Constraint<(&Attribute<'static>,)> for Grid {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check((shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         let dims = shape.ints().unwrap_or_default();
         if dims.is_empty() {
             return Err(String::from("rank of grid is expected to be a positive integer").into());
@@ -44,12 +44,7 @@ pub(super) fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
 pub struct Sharding;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Sharding {
-    fn check(
-        _: &Context,
-        _: &SsaCfg<'_>,
-        _: OpId,
-        (axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>),
-    ) -> Result<(), crate::VerifyMsg> {
+    fn check((axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let Some(groups) = split_axes(axes) else { return Ok(()) };
         let mut seen = Vec::new();
         for &a in groups.iter().flatten() {

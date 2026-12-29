@@ -8,8 +8,7 @@ use super::*;
         | shrd $addr:m64, $src1:r64, $imm:imm8",
     mcfmt = "66 0F AC /r(src1, addr) ib(imm) o16 \
         | 0F AC /r(src1, addr) ib(imm) o32 \
-        | REX.W 0F AC /r(src1, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | REX.W 0F AC /r(src1, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct ShrdMri {

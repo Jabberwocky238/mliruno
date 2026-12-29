@@ -8,8 +8,7 @@ use super::*;
         | vprolq $dst:zmm1 {k1}{z}, $src1:zmm2, $imm:imm8",
     mcfmt = "EVEX.128.66.0F.W1(dst) 72 /1(src1) ib(imm) \
         | EVEX.256.66.0F.W1(dst) 72 /1(src1) ib(imm) \
-        | EVEX.512.66.0F.W1(dst) 72 /1(src1) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F.W1(dst) 72 /1(src1) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VprolqRri {

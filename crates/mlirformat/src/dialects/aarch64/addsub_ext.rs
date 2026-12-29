@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
 use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, R31};
@@ -68,7 +68,7 @@ impl ExtRange {
 }
 
 impl Constraint<(&u8, &u8)> for ExtRange {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (option, amount): (&u8, &u8)) -> Result<(), VerifyMsg> {
+    fn check((option, amount): (&u8, &u8)) -> Result<(), VerifyMsg> {
         Self::ok(*option, *amount).map_err(|e| String::from(e).into())
     }
 }

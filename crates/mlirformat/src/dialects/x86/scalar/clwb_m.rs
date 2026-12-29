@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.clwb_m",
     asmfmt = "clwb $addr:m8",
-    mcfmt = "66 0F AE /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F AE /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct ClwbM {

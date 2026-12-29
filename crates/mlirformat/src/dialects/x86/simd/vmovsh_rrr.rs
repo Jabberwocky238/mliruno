@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vmovsh $dst:xmm1 {k1}{z}, $src1:xmm2, $src2:xmm3 \
         | vmovsh $dst:xmm1 {k1}{z}, $src1:xmm2, $src2:xmm3",
     mcfmt = "EVEX.LIG.F3.MAP5.W0(src1) 10 /r(dst, src2) \
-        | EVEX.LIG.F3.MAP5.W0(src1) 11 /r(src2, dst)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.F3.MAP5.W0(src1) 11 /r(src2, dst)"
 )]
 #[derive(PartialEq)]
 pub struct VmovshRrr {

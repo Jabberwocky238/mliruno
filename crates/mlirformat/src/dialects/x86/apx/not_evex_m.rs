@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "EVEX.128.66.MAP4.W0 F7 /2(addr) disp8*1 \
         | EVEX.128.MAP4.W0 F7 /2(addr) disp8*1 \
         | EVEX.128.MAP4.W1 F7 /2(addr) disp8*1 \
-        | EVEX.128.MAP4.W0 F6 /2(addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W0 F6 /2(addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct NotEvexM {

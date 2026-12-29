@@ -8,8 +8,7 @@ use super::*;
         | lsl $dst:r64, $addr:m16",
     mcfmt = "w16: 66 0F 03 /r({dst, src1}, addr) o16 \
         | w32: 0F 03 /r(dst, addr) o32 \
-        | w64: REX.W 0F 03 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | w64: REX.W 0F 03 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct LslRm {

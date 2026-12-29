@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vfnmaddss_rrrm",
     asmfmt = "vfnmaddss $dst:xmm1, $src1:xmm2, $src2:xmm3, $addr:m32",
-    mcfmt = "VEX.LIG.66.0F3A.W1(src1) 7A /r(dst, addr) /is4(src2)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "VEX.LIG.66.0F3A.W1(src1) 7A /r(dst, addr) /is4(src2)"
 )]
 #[derive(PartialEq)]
 pub struct VfnmaddssRrrm {

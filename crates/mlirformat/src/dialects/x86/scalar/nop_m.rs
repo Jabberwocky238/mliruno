@@ -8,8 +8,7 @@ use super::*;
         | nop $addr:m16",
     mcfmt = "0F 1F /0(addr) o32 \
         | REX.W 0F 1F /0(addr) \
-        | 66 0F 1F /0(addr) o16",
-    traits(AttrSizedOperandSegments)
+        | 66 0F 1F /0(addr) o16"
 )]
 #[derive(PartialEq)]
 pub struct NopM {

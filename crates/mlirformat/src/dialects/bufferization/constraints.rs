@@ -3,16 +3,16 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, OpId, ShapedKind, Ty, ValueId};
+use mlircontext::{ShapedKind, Type};
 
-use crate::{Constraint, SsaCfg};
+use crate::Constraint;
 
 /// `bufferization.materialize_in_destination`：`MaterializeInDestinationOp::verify`
 pub struct MaterializeInDestination;
 
-impl Constraint<(&ValueId, &ValueId, &bool, &bool, &Option<Ty>)> for MaterializeInDestination {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, restrict, writable, result): (&ValueId, &ValueId, &bool, &bool, &Option<Ty>)) -> Result<(), String> {
-        let dt = ssa.value(*dest).ty();
+impl Constraint<(&Type<'_>, &Type<'_>, &bool, &bool, Option<&Type<'_>>)> for MaterializeInDestination {
+    fn check((source, dest, restrict, writable, result): (&Type<'_>, &Type<'_>, &bool, &bool, Option<&Type<'_>>)) -> Result<(), String> {
+        let dt = dest;
         let kind = dt.shaped().map(|s| s.kind);
         let (tensor, memref) = (kind == Some(ShapedKind::Tensor), kind == Some(ShapedKind::MemRef));
         if !tensor && !memref {
@@ -20,7 +20,7 @@ impl Constraint<(&ValueId, &ValueId, &bool, &bool, &Option<Ty>)> for Materialize
         }
         if tensor {
             let Some(r) = result else { return Err(String::from("tensor 'dest' implies exactly one tensor result")) };
-            if ssa.interners().legacy_type(*r) != dt {
+            if r != dt {
                 return Err(String::from("result and 'dest' types must match"));
             }
         }
@@ -33,7 +33,7 @@ impl Constraint<(&ValueId, &ValueId, &bool, &bool, &Option<Ty>)> for Materialize
         if *writable != memref {
             return Err(String::from("'writable' must be specified if and only if the destination is of memref type"));
         }
-        let st = ssa.value(*source).ty();
+        let st = source;
         let (sd, dd) = (st.dims(), dt.dims());
         if sd.is_some() != dd.is_some() {
             return Err(String::from("source/destination shapes are incompatible"));

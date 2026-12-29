@@ -32,7 +32,7 @@ pub struct Lh {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.lh", mnemonic: "lh", funct3: 1, store: false, fp: false, rvc: &[] };
+const FORM: Form = Form { op: "riscv.lh", mnemonic: "lh", funct3: 1, store: false, fp: false };
 
 impl From<Fields> for Lh {
     fn from(f: Fields) -> Self {

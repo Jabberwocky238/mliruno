@@ -2,8 +2,7 @@ use super::*;
 
 #[mlir::op(
     "gpu.spmm_buffer_size",
-    format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC attr-dict `:` type($bufferSzs) `into` $computeType",
-    traits(AttrSizedResultSegments)
+    format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC attr-dict `:` type($bufferSzs) `into` $computeType"
 )]
 pub struct SpMMBufferSizeOp {
     #[name = "asyncDependencies"]

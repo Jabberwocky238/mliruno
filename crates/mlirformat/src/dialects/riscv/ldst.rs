@@ -17,13 +17,11 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::ValueId;
 
 use super::common::{asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, name, phys, reg_name, reg_of, reg_phys};
 use super::reg::{Gpr, Reg};
-use super::rvc::{self, Ops, Rvc};
 use super::symbol::Lo12;
 use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
@@ -36,8 +34,6 @@ pub(super) struct Form {
     pub(super) store: bool,
     /// 浮点取数 / 存数（opcode 0000111 / 0100111）
     pub(super) fp: bool,
-    /// 压缩形式（优先次序）
-    pub(super) rvc: &'static [Rvc],
 }
 
 impl Form {
@@ -76,13 +72,6 @@ impl Form {
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (MASK as u64, self.bits() as u64)
-    }
-
-    /// 压缩候选：数据寄存器 `data`（取数为 rd，存数为 rs2）、基址 `base`
-    fn cands(&self, data: u8, base: u8, offset: &Lo12) -> Vec<(Rvc, Ops)> {
-        let Lo12::Imm(imm) = *offset else { return Vec::new() };
-        let o = if self.store { Ops { rs1: base, rs2: data, imm, ..Ops::default() } } else { Ops { rd: data, rs1: base, imm, ..Ops::default() } };
-        self.rvc.iter().map(|&r| (r, o)).collect()
     }
 
     /// 物理编号（数据，基址）
@@ -148,10 +137,6 @@ impl Form {
 
     pub(super) fn mc_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (data, base) = self.nums(f, ssa)?;
-        if let Some(h) = rvc::choose(out, &self.cands(data as u8, base as u8, &f.offset)) {
-            out.u16_le(h);
-            return Ok(());
-        }
         let imm = f.offset.field(self.op)?;
         let word = if self.store {
             self.bits() | enc_s(imm) | data << 20 | base << 15

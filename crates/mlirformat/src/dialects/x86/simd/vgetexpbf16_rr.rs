@@ -8,8 +8,7 @@ use super::*;
         | vgetexpbf16 $dst:zmm1 {k1}{z}, $src1:zmm2",
     mcfmt = "EVEX.128.MAP6.W0 42 /r(dst, src1) \
         | EVEX.256.MAP6.W0 42 /r(dst, src1) \
-        | EVEX.512.MAP6.W0 42 /r(dst, src1)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.MAP6.W0 42 /r(dst, src1)"
 )]
 #[derive(PartialEq)]
 pub struct Vgetexpbf16Rr {

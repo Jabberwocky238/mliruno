@@ -9,7 +9,7 @@ use mlircontext::{Attribute, Context, Dim, OpId, RegionId, Shaped, ShapedKind, T
 use super::YieldOp;
 use crate::constraint::{in_bounds_slice, rank_reduction_mask, reassociation};
 use crate::dialects::scf;
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 有秩 tensor 的各维（动态为 `Dim::DYNAMIC`）
 fn dims(ty: &Type<'_>) -> Option<Vec<i64>> {
@@ -34,9 +34,9 @@ fn statics(a: &Attribute<'_>) -> Vec<i64> {
 /// `tensor.extract`：下标个数等于秩
 pub struct ExtractIndices;
 
-impl Constraint<(&ValueId, &Vec<ValueId>)> for ExtractIndices {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (t, indices): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        match dims(ssa.value(*t).ty()) {
+impl Constraint<(&Type<'_>, &[&Type<'_>])> for ExtractIndices {
+    fn check((t, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        match dims(t) {
             Some(d) if d.len() != indices.len() => Err(String::from("incorrect number of indices for extract_element")),
             _ => Ok(()),
         }
@@ -46,9 +46,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>)> for ExtractIndices {
 /// `tensor.insert`：下标个数等于秩
 pub struct InsertIndices;
 
-impl Constraint<(&ValueId, &Vec<ValueId>)> for InsertIndices {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (t, indices): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
-        match dims(ssa.value(*t).ty()) {
+impl Constraint<(&Type<'_>, &[&Type<'_>])> for InsertIndices {
+    fn check((t, indices): (&Type<'_>, &[&Type<'_>])) -> Result<(), String> {
+        match dims(t) {
             Some(d) if d.len() != indices.len() => Err(String::from("incorrect number of indices")),
             _ => Ok(()),
         }
@@ -58,9 +58,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>)> for InsertIndices {
 /// `tensor.cast`：`CastOp::areCastCompatible`（元素相同、形状相容）
 pub struct CastCompatible;
 
-impl Constraint<(&ValueId, &Type<'static>)> for CastCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for CastCompatible {
+    fn check((source, dest): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let compatible = match (dims(src), dims(dest)) {
             (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p == q || *p == Dim::DYNAMIC || *q == Dim::DYNAMIC),
             _ => true,
@@ -75,9 +75,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for CastCompatible {
 /// `tensor.bitcast`：元素位宽相同、形状相容（`BitcastOp::areCastCompatible`，经 `CastOpInterface` 校验）
 pub struct BitcastCompatible;
 
-impl Constraint<(&ValueId, &Type<'static>)> for BitcastCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for BitcastCompatible {
+    fn check((source, dest): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let same_width = src.element_type().bit_width().is_some() && src.element_type().bit_width() == dest.element_type().bit_width();
         let compatible = match (dims(src), dims(dest)) {
             (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p == q || *p == Dim::DYNAMIC || *q == Dim::DYNAMIC),
@@ -93,11 +93,11 @@ impl Constraint<(&ValueId, &Type<'static>)> for BitcastCompatible {
 /// `tensor.from_elements`：操作数个数是结果的元素个数、类型都是结果的元素类型（ODS 的 `TypesMatchWith`）
 pub struct FromElementsTypes;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for FromElementsTypes {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (elements, result): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for FromElementsTypes {
+    fn check((elements, result): (&[&Type<'_>], &Type<'static>)) -> Result<(), String> {
         let Some(n) = dims(result).filter(|d| d.iter().all(|x| *x >= 0)).map(|d| d.iter().product::<i64>()) else { return Ok(()) };
         let elem = result.element_type();
-        if usize::try_from(n).ok() == Some(elements.len()) && elements.iter().all(|v| ssa.value(*v).ty() == elem) {
+        if usize::try_from(n).ok() == Some(elements.len()) && elements.iter().all(|v| *v == elem) {
             return Ok(());
         }
         Err(String::from("failed to verify that operand types match result element type"))
@@ -107,14 +107,14 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for FromElementsTypes {
 /// `tensor.concat`：`ConcatOp::verify`
 pub struct Concat;
 
-impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inputs, dim, result): (&Vec<ValueId>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Attribute<'static>, &Type<'static>)> for Concat {
+    fn check((inputs, dim, result): (&[&Type<'_>], &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         if inputs.is_empty() {
             return Err(String::from("requires at least one input"));
         }
         let Some(rd) = dims(result) else { return Ok(()) };
         let ins: Vec<(&Type<'_>, Vec<i64>)> = inputs.iter().filter_map(|v| {
-            let t = ssa.value(*v).ty();
+            let t = *v;
             Some((t, dims(t)?))
         }).collect();
         if ins.iter().any(|(_, d)| d.len() != rd.len()) {
@@ -155,7 +155,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat
 /// `tensor.generate`：`GenerateOp::verifyRegions`
 pub struct GenerateBody;
 
-impl Constraint<(&RegionId, &Type<'static>)> for GenerateBody {
+impl ContextConstraint<(&RegionId, &Type<'static>)> for GenerateBody {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (body, result): (&RegionId, &Type<'static>)) -> Result<(), String> {
         let Some(&b) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(b).args();
@@ -176,13 +176,13 @@ impl Constraint<(&RegionId, &Type<'static>)> for GenerateBody {
 /// `tensor.reshape`：`ReshapeOp::verify`
 pub struct Reshape;
 
-impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for Reshape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, shape, result): (&ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'static>)> for Reshape {
+    fn check((source, shape, result): (&Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         if src.element_type() != result.element_type() {
             return Err(String::from("element types of source and destination tensor types should be the same"));
         }
-        let len = ssa.value(*shape).ty().dims().and_then(|d| d.first().copied());
+        let len = shape.dims().and_then(|d| d.first().copied());
         let Some(rd) = dims(result) else { return Ok(()) };
         let elements = |d: &[i64]| (!d.contains(&Dim::DYNAMIC)).then(|| d.iter().product::<i64>());
         if let (Some(sd), Some(re)) = (dims(src), elements(&rd)) {
@@ -256,8 +256,8 @@ fn reshape_like(expanded: &Type<'_>, collapsed: &Type<'_>, groups: &[Vec<i64>]) 
 /// `tensor.expand_shape`：`ExpandShapeOp::verify`
 pub struct ExpandShape;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExpandShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, output_shape, reassoc, static_shape, result): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExpandShape {
+    fn check((src, output_shape, reassoc, static_shape, result): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Some(rd) = dims(result) else { return Ok(()) };
         let st = statics(static_shape);
         if st.len() != rd.len() {
@@ -274,20 +274,20 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Attribute<'stati
         if let Some(pos) = rd.iter().zip(&st).position(|(r, s)| *r != Dim::DYNAMIC && r != s) {
             return Err(format!("invalid output shape provided at pos {pos}"));
         }
-        reshape_like(result, ssa.value(*src).ty(), &reassociation(reassoc))
+        reshape_like(result, src, &reassociation(reassoc))
     }
 }
 
 /// `tensor.collapse_shape`：`CollapseShapeOp::verify`
 pub struct CollapseShape;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for CollapseShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, reassoc, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for CollapseShape {
+    fn check((src, reassoc, result): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let groups = reassociation(reassoc);
         if groups.iter().any(Vec::is_empty) {
             return Err(String::from("reassociation indices must not be empty"));
         }
-        reshape_like(ssa.value(*src).ty(), result, &groups)
+        reshape_like(src, result, &groups)
     }
 }
 
@@ -321,18 +321,18 @@ fn slice(whole: &Type<'_>, part: &Type<'_>, so: &Attribute<'_>, ss: &Attribute<'
 /// `tensor.extract_slice`：`ExtractSliceOp::verify`
 pub struct ExtractSlice;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExtractSlice {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, so, ss, st, result): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        slice(ssa.value(*source).ty(), result, so, ss, st)
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExtractSlice {
+    fn check((source, so, ss, st, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        slice(source, result, so, ss, st)
     }
 }
 
 /// `tensor.insert_slice`：`InsertSliceOp::verify`
 pub struct InsertSlice;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for InsertSlice {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, so, ss, st): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        slice(ssa.value(*dest).ty(), ssa.value(*source).ty(), so, ss, st)
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for InsertSlice {
+    fn check((source, dest, so, ss, st): (&Type<'_>, &Type<'_>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+        slice(dest, source, so, ss, st)
     }
 }
 
@@ -340,7 +340,7 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &
 /// 对着本 op 报），再同 `insert_slice`
 pub struct ParallelInsertSlice;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for ParallelInsertSlice {
+impl ContextConstraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for ParallelInsertSlice {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (source, dest, so, ss, st): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
         let Some(parent) = ssa.op(op).parent_op().filter(|p| ssa.op(*p).is::<scf::InParallelOp>()) else {
             return Err(String::from("expected InParallelOpInterface parent"));
@@ -359,9 +359,9 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &
 /// `tensor.pad`：`PadOp::verify`
 pub struct Pad;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for Pad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, low, high, result): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for Pad {
+    fn check((source, low, high, result): (&Type<'_>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
         let (Some(sd), Some(rd)) = (dims(src), dims(result)) else { return Ok(()) };
         let (lo, hi) = (statics(low), statics(high));
         if lo.len() != sd.len() || hi.len() != sd.len() {
@@ -379,7 +379,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'stat
 /// `tensor.pad`：`PadOp::verifyRegions`
 pub struct PadBody;
 
-impl Constraint<(&RegionId, &Type<'static>)> for PadBody {
+impl ContextConstraint<(&RegionId, &Type<'static>)> for PadBody {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (region, result): (&RegionId, &Type<'static>)) -> Result<(), String> {
         let Some(&b) = ssa.region(*region).blocks().first() else { return Ok(()) };
         let rank = dims(result).map_or(0, |d| d.len());
@@ -442,10 +442,10 @@ fn gather_type<'a>(source: &Type<'a>, indices: &[i64], dims_: &[i64], reduced: b
 /// `tensor.gather`：`GatherOp::verify`
 pub struct Gather;
 
-impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)> for Gather {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, indices, gd, result): (&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let src = ssa.value(*source).ty();
-        let (Some(sd), Some(id)) = (dims(src), dims(ssa.value(*indices).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &Attribute<'static>, &Type<'static>)> for Gather {
+    fn check((source, indices, gd, result): (&Type<'_>, &Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src = source;
+        let (Some(sd), Some(id)) = (dims(src), dims(indices)) else { return Ok(()) };
         let gd = statics(gd);
         gather_dims(&gd, &id, sd.len(), "gather", "source")?;
         let (full, reduced) = (gather_type(src, &id, &gd, false), gather_type(src, &id, &gd, true));
@@ -459,16 +459,16 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)> for G
 /// `tensor.scatter`：`ScatterOp::verify`
 pub struct Scatter;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)> for Scatter {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, indices, sd_attr, unique): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)) -> Result<(), String> {
-        let dst = ssa.value(*dest).ty();
-        let (Some(dd), Some(id)) = (dims(dst), dims(ssa.value(*indices).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &bool)> for Scatter {
+    fn check((source, dest, indices, sd_attr, unique): (&Type<'_>, &Type<'_>, &Type<'_>, &Attribute<'static>, &bool)) -> Result<(), String> {
+        let dst = dest;
+        let (Some(dd), Some(id)) = (dims(dst), dims(indices)) else { return Ok(()) };
         let sdims = statics(sd_attr);
         gather_dims(&sdims, &id, dd.len(), "scatter", "dest")?;
         if !*unique {
             return Err(String::from("requires 'unique' attribute to be set"));
         }
-        let src = ssa.value(*source).ty();
+        let src = source;
         let (full, reduced) = (gather_type(dst, &id, &sdims, false), gather_type(dst, &id, &sdims, true));
         if *src != full && *src != reduced {
             return Err(format!("source type mismatch: expected '{full}' or its rank-reduced variant '{reduced}' (got: '{src}')"));

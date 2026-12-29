@@ -451,7 +451,9 @@ impl AsmPrinter {
     pub fn push(&self, out: &mut String, tok: &str) {
         // 车道下标 `[k]` 紧贴前面的向量寄存器（`v0.h[3]`、`v2.s[1]`）：前一个词带排列（含 `.`）
         let lane = tok.starts_with('[') && out.rsplit(' ').next().is_some_and(|w| w.contains('.') && !w.ends_with(','));
-        let glue = out.is_empty() || lane || out.ends_with(['[', '#', '(', '{']) || tok.starts_with([',', ']', ')', '}', '!']);
+        // riscv 的 `4(sp)`：`(` 紧贴偏移；逗号后面照旧空一格
+        let base = tok.starts_with('(') && !out.ends_with(',');
+        let glue = out.is_empty() || lane || base || out.ends_with(['[', '#', '(', '{']) || tok.starts_with([',', ']', ')', '}', '!']);
         if !glue {
             out.push(' ');
         }

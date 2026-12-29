@@ -8,8 +8,7 @@ use super::*;
         | vbroadcastsd $dst:zmm1 {k1}{z}, $src1:xmm2",
     mcfmt = "VEX.256.66.0F38.W0 19 /r(dst, src1) \
         | EVEX.256.66.0F38.W1 19 /r(dst, src1) \
-        | EVEX.512.66.0F38.W1 19 /r(dst, src1)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1 19 /r(dst, src1)"
 )]
 #[derive(PartialEq)]
 pub struct VbroadcastsdRr {

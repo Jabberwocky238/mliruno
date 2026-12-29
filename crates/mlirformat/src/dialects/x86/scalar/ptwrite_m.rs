@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "ptwrite $addr:m64 \
         | ptwrite $addr:m32",
     mcfmt = "F3 REX.W 0F AE /4(addr) \
-        | F3 0F AE /4(addr)",
-    traits(AttrSizedOperandSegments)
+        | F3 0F AE /4(addr)"
 )]
 #[derive(PartialEq)]
 pub struct PtwriteM {

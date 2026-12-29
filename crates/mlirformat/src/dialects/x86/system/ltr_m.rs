@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.ltr_m",
     asmfmt = "ltr $addr:m16",
-    mcfmt = "0F 00 /3(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 00 /3(addr)"
 )]
 #[derive(PartialEq)]
 pub struct LtrM {

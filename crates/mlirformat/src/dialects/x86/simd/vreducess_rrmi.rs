@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vreducess_rrmi",
     asmfmt = "vreducess $dst:xmm1 {k1}{z}, $src1:xmm2, $addr:m32, $imm:imm8",
-    mcfmt = "EVEX.LIG.66.0F3A.W0(src1) 57 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.LIG.66.0F3A.W0(src1) 57 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VreducessRrmi {

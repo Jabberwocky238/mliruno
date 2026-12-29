@@ -8,8 +8,7 @@ use super::*;
         | vpmovdb $addr:m128 {k1}, $src1:zmm2",
     mcfmt = "EVEX.128.F3.0F38.W0 31 /r(src1, addr) \
         | EVEX.256.F3.0F38.W0 31 /r(src1, addr) \
-        | EVEX.512.F3.0F38.W0 31 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F3.0F38.W0 31 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VpmovdbMr {

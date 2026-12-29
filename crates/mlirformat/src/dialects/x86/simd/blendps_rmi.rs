@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.blendps_rmi",
     asmfmt = "blendps $dst:xmm1, $addr:m128, $imm:imm8",
-    mcfmt = "66 0F 3A 0C /r({dst, src1}, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 3A 0C /r({dst, src1}, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct BlendpsRmi {

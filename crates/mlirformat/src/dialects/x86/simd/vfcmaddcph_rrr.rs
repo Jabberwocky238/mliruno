@@ -8,8 +8,7 @@ use super::*;
         | vfcmaddcph $dst:zmm1 {k1}{z}, $src2:zmm2, $src3:zmm3 {er}",
     mcfmt = "EVEX.128.F2.MAP6.W0(src2) 56 /r({dst, src1}, src3) \
         | EVEX.256.F2.MAP6.W0(src2) 56 /r({dst, src1}, src3) \
-        | EVEX.512.F2.MAP6.W0(src2) 56 /r({dst, src1}, src3)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F2.MAP6.W0(src2) 56 /r({dst, src1}, src3)"
 )]
 #[derive(PartialEq)]
 pub struct VfcmaddcphRrr {

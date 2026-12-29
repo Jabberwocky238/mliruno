@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.lddqu_rm",
     asmfmt = "lddqu $dst:xmm1, $addr:m128",
-    mcfmt = "F2 0F F0 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F2 0F F0 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct LddquRm {

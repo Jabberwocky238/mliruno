@@ -7,10 +7,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_jalr::CJalr;
+use super::rvc::Rvc;
 use super::link::{Fields, Form, Kind};
 use super::reg::{AnyReg, Gpr};
 use super::symbol::Lo12;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// JALR：间接跳转并链接
@@ -39,7 +40,7 @@ pub struct Jalr {
     pub implicit_defs: Vec<AnyReg>,
 }
 
-const FORM: Form = Form { op: "riscv.jalr", kind: Kind::Jalr, rvc: &[Rvc::Jalr] };
+const FORM: Form = Form { op: "riscv.jalr", kind: Kind::Jalr };
 
 impl From<Fields> for Jalr {
     fn from(f: Fields) -> Self {
@@ -76,7 +77,13 @@ impl<'a> MCParse<'a> for Jalr {
 }
 
 impl MCPrint for Jalr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if self.offset == Lo12::Imm(0)
+            && self.rd == Gpr::RA && c.put(CJalr { rs1: self.rs1, ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

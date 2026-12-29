@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.aesdec128kl_rm",
     asmfmt = "aesdec128kl $dst:xmm1, $addr:m",
-    mcfmt = "F3 0F 38 DD /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F 38 DD /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Aesdec128klRm {

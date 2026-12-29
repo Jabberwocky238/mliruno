@@ -8,8 +8,7 @@ use super::*;
         | shrd $dst:r64, $addr:m64, $src3:r64, $imm:imm8",
     mcfmt = "w16: EVEX.128.66.MAP4.W0.ND({dst, src1}) 2C /r(src3, addr) ib(imm) disp8*1 \
         | w32: EVEX.128.MAP4.W0.ND(dst) 2C /r(src3, addr) ib(imm) disp8*1 \
-        | w64: EVEX.128.MAP4.W1.ND(dst) 2C /r(src3, addr) ib(imm) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | w64: EVEX.128.MAP4.W1.ND(dst) 2C /r(src3, addr) ib(imm) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct ShrdRmri {

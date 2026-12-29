@@ -9,7 +9,7 @@ use mlircontext::{Attribute, Context, OpId, Type, ValueId};
 
 use super::{FuncOp, SubgraphOp};
 use crate::constraint::type_constraint;
-use crate::{Constraint, SsaCfg, VerifyMsg};
+use crate::{Constraint, ContextConstraint, SsaCfg, VerifyMsg};
 
 type_constraint!(
     #[doc = "`MLProgram_TokenType`：`!ml_program.token`"]
@@ -22,7 +22,7 @@ type_constraint!(
 pub struct ImmutableHasValue;
 
 impl Constraint<(&bool, &Option<Attribute<'static>>)> for ImmutableHasValue {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (mutable, value): (&bool, &Option<Attribute<'static>>)) -> Result<(), VerifyMsg> {
+    fn check((mutable, value): (&bool, &Option<Attribute<'static>>)) -> Result<(), VerifyMsg> {
         if !*mutable && value.is_none() {
             return Err(String::from("immutable global must have an initial value").into());
         }
@@ -30,16 +30,20 @@ impl Constraint<(&bool, &Option<Attribute<'static>>)> for ImmutableHasValue {
     }
 }
 
+fn types<'s>(ssa: &'s SsaCfg<'_>, vs: &[ValueId]) -> Vec<&'s Type<'s>> {
+    vs.iter().map(|&v| ssa.value(v).ty()).collect()
+}
+
 /// 操作数个数、类型同外层函数类型的结果（`ReturnOp::verify` / `OutputOp::verify`）：`word` 是报错里的 "return" / "output"，
 /// `verb` 是 "returns" / "outputs"
-fn match_results(ssa: &SsaCfg<'_>, operands: &[ValueId], name: &str, ft: &Type<'_>, word: &str, verb: &str) -> Result<(), VerifyMsg> {
+fn match_results(operands: &[&Type<'_>], name: &str, ft: &Type<'_>, word: &str, verb: &str) -> Result<(), VerifyMsg> {
     let Some(ft) = ft.function() else { return Ok(()) };
     if operands.len() != ft.results.len() {
         return Err(format!("has {} operands, but enclosing function (@{name}) {verb} {}", operands.len(), ft.results.len()).into());
     }
     for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
-        if ssa.value(*v).ty() != want {
-            let got = ssa.value(*v).ty();
+        if *v != want {
+            let got = *v;
             // 上游这里是 emitError()：不带 op 前缀；诊断里的类型自动加单引号（同 func.return）
             return Err(VerifyMsg::plain(format!("type of {word} operand {i} ('{got}') doesn't match function result type ('{want}') in function @{name}")));
         }
@@ -50,19 +54,19 @@ fn match_results(ssa: &SsaCfg<'_>, operands: &[ValueId], name: &str, ft: &Type<'
 /// `ml_program.return`：同外层 `ml_program.func` 的结果
 pub struct ReturnMatchesFunc;
 
-impl Constraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
+impl ContextConstraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
-        match_results(ssa, operands, &f.sym_name, &f.function_type, "return", "returns")
+        match_results(&types(ssa, operands), &f.sym_name, &f.function_type, "return", "returns")
     }
 }
 
 /// `ml_program.output`：同外层 `ml_program.subgraph` 的结果
 pub struct OutputMatchesSubgraph;
 
-impl Constraint<(&Vec<ValueId>,)> for OutputMatchesSubgraph {
+impl ContextConstraint<(&Vec<ValueId>,)> for OutputMatchesSubgraph {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<SubgraphOp>()) else { return Ok(()) };
-        match_results(ssa, operands, &f.sym_name, &f.function_type, "output", "outputs")
+        match_results(&types(ssa, operands), &f.sym_name, &f.function_type, "output", "outputs")
     }
 }

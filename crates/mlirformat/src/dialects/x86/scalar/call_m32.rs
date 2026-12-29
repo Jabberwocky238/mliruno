@@ -8,8 +8,7 @@ use super::*;
         | {alt} call $addr:m",
     mcfmt = "FF /2(addr) o32 N.E. \
         | 3E FF /2(addr) o32 N.E. \
-        | FF /3(addr) o32",
-    traits(AttrSizedOperandSegments)
+        | FF /3(addr) o32"
 )]
 #[derive(PartialEq)]
 pub struct CallM32 {

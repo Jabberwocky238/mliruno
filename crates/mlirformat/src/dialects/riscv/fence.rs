@@ -22,7 +22,7 @@ pub struct Fence {
     pub succ: UImm<4>,
 }
 
-const FORM: Form = Form { op: "riscv.fence", mnemonic: "fence", bits: 0x0F, fence: true, rvc: &[] };
+const FORM: Form = Form { op: "riscv.fence", mnemonic: "fence", bits: 0x0F, fence: true };
 
 impl From<Fields> for Fence {
     fn from(f: Fields) -> Self {

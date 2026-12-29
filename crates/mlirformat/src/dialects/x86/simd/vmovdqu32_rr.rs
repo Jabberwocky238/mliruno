@@ -14,8 +14,7 @@ use super::*;
         | EVEX.512.F3.0F.W0 6F /r(dst, src1) \
         | EVEX.128.F3.0F.W0 7F /r(src1, dst) \
         | EVEX.256.F3.0F.W0 7F /r(src1, dst) \
-        | EVEX.512.F3.0F.W0 7F /r(src1, dst)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F3.0F.W0 7F /r(src1, dst)"
 )]
 #[derive(PartialEq)]
 pub struct Vmovdqu32Rr {

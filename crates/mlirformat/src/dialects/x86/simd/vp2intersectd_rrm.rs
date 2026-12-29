@@ -8,8 +8,7 @@ use super::*;
         | vp2intersectd $dst:k1, $src1:zmm2, $addr:m512/m32bcst",
     mcfmt = "EVEX.128.F2.0F38.W0(src1) 68 /r({dst, dst2}, addr) \
         | EVEX.256.F2.0F38.W0(src1) 68 /r({dst, dst2}, addr) \
-        | EVEX.512.F2.0F38.W0(src1) 68 /r({dst, dst2}, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F2.0F38.W0(src1) 68 /r({dst, dst2}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vp2intersectdRrm {

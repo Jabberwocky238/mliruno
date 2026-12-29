@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.movhpd_rm",
     asmfmt = "movhpd $dst:xmm1, $addr:m64",
-    mcfmt = "66 0F 16 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 16 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct MovhpdRm {

@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vpcmov $dst:xmm1, $src1:xmm2, $src2:xmm3, $addr:m128 \
         | vpcmov $dst:ymm1, $src1:ymm2, $src2:ymm3, $addr:m256",
     mcfmt = "XOP.128.08.W1(src1) A2 /r(dst, addr) /is4(src2) \
-        | XOP.256.08.W1(src1) A2 /r(dst, addr) /is4(src2)",
-    traits(AttrSizedOperandSegments)
+        | XOP.256.08.W1(src1) A2 /r(dst, addr) /is4(src2)"
 )]
 #[derive(PartialEq)]
 pub struct VpcmovRrrm {

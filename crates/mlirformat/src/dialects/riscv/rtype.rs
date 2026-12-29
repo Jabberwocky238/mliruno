@@ -13,13 +13,11 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::ValueId;
 
 use super::common::{asm_gpr, gpr_of, name, phys, rd_of, rs1_of, rs2_of};
 use super::reg::Gpr;
-use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, SsaCfg};
 
 /// 别名：某个源寄存器是 x0 时省掉它
@@ -40,8 +38,6 @@ pub(super) struct Form {
     pub(super) funct3: u32,
     /// `*w`：opcode 0111011
     pub(super) word: bool,
-    /// 压缩形式（优先次序）
-    pub(super) rvc: &'static [Rvc],
 }
 
 const MASK: u32 = 0xFE00_707F;
@@ -55,21 +51,9 @@ impl Form {
         (MASK as u64, self.bits() as u64)
     }
 
-    /// 压缩候选：（形式，展开），可交换的再加源对调
-    fn cands(&self, rd: u8, rs1: u8, rs2: u8) -> Vec<(Rvc, Ops)> {
-        let mut v = Vec::new();
-        for &r in self.rvc {
-            v.push((r, Ops { rd, rs1, rs2, imm: 0 }));
-            if matches!(r, Rvc::Add | Rvc::Mv | Rvc::Xor | Rvc::Or | Rvc::And | Rvc::Addw) {
-                v.push((r, Ops { rd, rs1: rs2, rs2: rs1, imm: 0 }));
-            }
-        }
-        v
-    }
-
     /// 物理编号（rd，rs1，rs2）
-    fn nums(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &SsaCfg<'_>) -> Result<(u8, u8, u8), PrintError> {
-        let n = |g: Gpr| phys(g, self.op).map(|n| n as u8);
+    fn nums(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &SsaCfg<'_>) -> Result<(u32, u32, u32), PrintError> {
+        let n = |g: Gpr| phys(g, self.op);
         Ok((n(rd)?, n(gpr_of(ssa, rs1, self.op)?)?, n(gpr_of(ssa, rs2, self.op)?)?))
     }
 
@@ -124,10 +108,7 @@ impl Form {
 
     pub(super) fn mc_print(&self, rs1: ValueId, rs2: ValueId, rd: Gpr, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (rd, rs1, rs2) = self.nums(rs1, rs2, rd, ssa)?;
-        match rvc::choose(out, &self.cands(rd, rs1, rs2)) {
-            Some(h) => out.u16_le(h),
-            None => out.u32_le(self.bits() | u32::from(rs2) << 20 | u32::from(rs1) << 15 | u32::from(rd) << 7),
-        }
+        out.u32_le(self.bits() | rs2 << 20 | rs1 << 15 | rd << 7);
         Ok(())
     }
 }

@@ -8,8 +8,7 @@ use super::*;
         | vminmaxbf16 $dst:zmm1 {k1}{z}, $src1:zmm2, $addr:m512/m16bcst, $imm:imm8",
     mcfmt = "EVEX.128.F2.0F3A.W0(src1) 52 /r(dst, addr) ib(imm) \
         | EVEX.256.F2.0F3A.W0(src1) 52 /r(dst, addr) ib(imm) \
-        | EVEX.512.F2.0F3A.W0(src1) 52 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F2.0F3A.W0(src1) 52 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct Vminmaxbf16Rrmi {

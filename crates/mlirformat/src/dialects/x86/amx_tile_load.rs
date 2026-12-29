@@ -14,8 +14,7 @@ use super::vex::{Class, M0F38, PF2, VForm, VOps, Variant};
 
 #[mlir::op(
     "x86.amx.tile_load",
-    format = "$base `[` $indices `]` (`,` $stride^)? attr-dict `:` type($base) `into` qualified(type($res))",
-    traits(AttrSizedOperandSegments)
+    format = "$base `[` $indices `]` (`,` $stride^)? attr-dict `:` type($base) `into` qualified(type($res))"
 )]
 #[derive(PartialEq)]
 pub struct TileLoadOp {

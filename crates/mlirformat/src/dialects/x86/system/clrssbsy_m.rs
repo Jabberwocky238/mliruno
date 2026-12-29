@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.clrssbsy_m",
     asmfmt = "clrssbsy $addr:m32",
-    mcfmt = "F3 0F AE /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F3 0F AE /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct ClrssbsyM {

@@ -5,7 +5,8 @@ use super::*;
 /// 文本里不写函数体，读入时造出来（同 MLIR 的 `regionBuilder`）
 #[mlir::op(
     "linalg.fill_rng_2d",
-    traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), StructuredOp(inputs, outputs, region), ElementwiseMaps(inputs, outputs))
+    traits(HasRecursiveMemoryEffects, LinalgOp, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), ElementwiseMaps(inputs, outputs)),
+    verify(StructuredOp(inputs, outputs, region))
 )]
 pub struct FillRng2d {
     pub inputs: Vec<ValueId>,

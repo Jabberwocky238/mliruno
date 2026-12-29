@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.cldemote_m",
     asmfmt = "cldemote $addr:m8",
-    mcfmt = "0F 1C /0(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 1C /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct CldemoteM {

@@ -6,10 +6,10 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, Dim, ShapedKind, Type};
 
 use super::{DistributeLayout, LayoutAttr, MemDesc, TensorDesc};
-use crate::{Constraint, SsaCfg, VerifyMsg};
+use crate::{Constraint, VerifyMsg};
 
 /// `!xegpu.tensor_desc<形状x元素, 属性..>` 的信息
 struct TDesc {
@@ -124,7 +124,7 @@ fn hints(l1: &Option<Attribute<'_>>, l2: &Option<Attribute<'_>>, l3: &Option<Att
 }
 
 /// 偏移个数（动态值 + 静态数组）
-fn offsets_len(offsets: &[ValueId], consts: &Attribute<'_>) -> usize {
+fn offsets_len(offsets: &[&Type<'_>], consts: &Attribute<'_>) -> usize {
     let s = consts.ints().unwrap_or_default();
     if s.is_empty() { offsets.len() } else { s.len() }
 }
@@ -132,12 +132,12 @@ fn offsets_len(offsets: &[ValueId], consts: &Attribute<'_>) -> usize {
 /// `xegpu.create_nd_tdesc`：`CreateNdDescOp::verify`
 pub struct CreateNdDesc;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for CreateNdDesc {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, shape, strides, cshape, cstrides, td): (&ValueId, &Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Type<'_>, &[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for CreateNdDesc {
+    fn check((source, shape, strides, cshape, cstrides, td): (&Type<'_>, &[&Type<'_>], &[&Type<'_>], &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(t) = tdesc(td) else { return Ok(()) };
-        let src = ssa.value(*source).ty();
+        let src = source;
         let memref = src.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef);
-        let n = |vs: &Vec<ValueId>, c: &Option<Attribute<'static>>| c.as_ref().and_then(Attribute::ints).map_or(vs.len(), |v| v.len().max(vs.len()));
+        let n = |vs: &[&Type<'_>], c: &Option<Attribute<'static>>| c.as_ref().and_then(Attribute::ints).map_or(vs.len(), |v| v.len().max(vs.len()));
         // 没给大小 / 步长时取 memref 的
         let (sizes, strs) = if memref && n(shape, cshape) == 0 {
             let r = src.dims().unwrap_or_default().len();
@@ -171,9 +171,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<ValueId>, &Option<Attribute<'stat
 /// `xegpu.prefetch_nd`：`PrefetchNdOp::verify`
 pub struct PrefetchNd;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PrefetchNd {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (td, offsets, consts, l1, l2, l3, layout): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        let Some(t) = tdesc(ssa.value(*td).ty()) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for PrefetchNd {
+    fn check((td, offsets, consts, l1, l2, l3, layout): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+        let Some(t) = tdesc(td) else { return Ok(()) };
         hints(l1, l2, l3, true)?;
         if offsets_len(offsets, consts) != t.shape.len() {
             return Err(String::from("Mismatched ranks between offsets and tensor descriptor").into());
@@ -190,14 +190,9 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute
 /// `xegpu.load_nd`：`LoadNdOp::verify`
 pub struct LoadNd;
 
-impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &bool, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for LoadNd {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (td, offsets, consts, packed, transpose, l1, l2, l3, layout, value): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &bool, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>),
-    ) -> Result<(), crate::VerifyMsg> {
-        let ty = ssa.value(*td).ty();
+impl Constraint<(&Type<'_>, &[&Type<'_>], &Attribute<'static>, &bool, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for LoadNd {
+    fn check((td, offsets, consts, packed, transpose, l1, l2, l3, layout, value): (&Type<'_>, &[&Type<'_>], &Attribute<'static>, &bool, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let ty = td;
         let Some(t) = tdesc(ty) else { return Ok(()) };
         if !is_vector(value) {
             return Err(String::from("Invalid result, it should be a VectorType.\n").into());
@@ -252,11 +247,11 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &bool, &Option<At
 /// `xegpu.store_nd`：`StoreNdOp::verify`
 pub struct StoreNd;
 
-impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for StoreNd {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, td, offsets, consts, l1, l2, l3, layout): (&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        let ty = ssa.value(*td).ty();
+impl Constraint<(&Type<'_>, &Type<'_>, &[&Type<'_>], &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for StoreNd {
+    fn check((value, td, offsets, consts, l1, l2, l3, layout): (&Type<'_>, &Type<'_>, &[&Type<'_>], &Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+        let ty = td;
         let Some(t) = tdesc(ty) else { return Ok(()) };
-        let val = ssa.value(*value).ty();
+        let val = value;
         if !is_vector(val) {
             return Err(String::from("Expecting a VectorType result.\n").into());
         }
@@ -294,17 +289,17 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option
 /// `xegpu.prefetch`：`PrefetchOp::verify`
 pub struct Prefetch;
 
-impl Constraint<(&ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Prefetch {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, offsets, l1, l2, l3, align, layout): (&ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Prefetch {
+    fn check((source, offsets, l1, l2, l3, align, layout): (&Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         hints(l1, l2, l3, true)?;
-        let int = ssa.value(*source).ty().int_width().is_some();
+        let int = source.int_width().is_some();
         if int && align.is_none() {
             return Err(String::from("offset_align_byte is required with integer source.").into());
         }
         if align.is_some() && !int {
             return Err(String::from("offset_align_byte only allowed with integer source.").into());
         }
-        let ot = ssa.value(*offsets).ty();
+        let ot = offsets;
         if let Some(l) = layout
             && is_vector(ot)
             && !distributable(l, &shape_of(ot))
@@ -378,10 +373,10 @@ fn gather_scatter(offsets: &Type<'_>, mask: &Type<'_>, value: &Type<'_>, chunk: 
 }
 
 /// `xegpu.load` / `xegpu.store`：`LoadGatherOp::verify` / `StoreScatterOp::verify` 共用
-fn gather(ssa: &SsaCfg<'_>, mem: ValueId, offsets: ValueId, mask: ValueId, value: &Type<'_>, chunk: &Option<Attribute<'_>>, hs: (&Option<Attribute<'_>>, &Option<Attribute<'_>>, &Option<Attribute<'_>>), read: bool, layout: &Option<Attribute<'_>>, cont: &Option<Attribute<'_>>) -> Result<(), crate::VerifyMsg> {
+fn gather(mem: &Type<'_>, offsets: &Type<'_>, mask: &Type<'_>, value: &Type<'_>, chunk: &Option<Attribute<'_>>, hs: (&Option<Attribute<'_>>, &Option<Attribute<'_>>, &Option<Attribute<'_>>), read: bool, layout: &Option<Attribute<'_>>, cont: &Option<Attribute<'_>>) -> Result<(), crate::VerifyMsg> {
     hints(hs.0, hs.1, hs.2, read)?;
     let chunk = chunk.as_ref().and_then(|a| a.as_i64()).map_or(1, |v| v as i64);
-    let m = ssa.value(mem).ty();
+    let m = mem;
     if m.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef) && value.element_type() != m.element_type() {
         return Err(VerifyMsg::plain(String::from("Value should have the same element type as MemRef.")));
     }
@@ -390,37 +385,27 @@ fn gather(ssa: &SsaCfg<'_>, mem: ValueId, offsets: ValueId, mask: ValueId, value
     {
         return Err(String::from("Value shape is not distributable with the layout").into());
     }
-    let ot = ssa.value(offsets).ty();
+    let ot = offsets;
     contiguity(cont, ot)?;
-    gather_scatter(ot, ssa.value(mask).ty(), value, chunk)
+    gather_scatter(ot, mask, value, chunk)
 }
 
 /// `xegpu.load`：`LoadGatherOp::verify`
 pub struct LoadGather;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for LoadGather {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (source, offsets, mask, chunk, l1, l2, l3, layout, cont, value): (&ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>),
-    ) -> Result<(), crate::VerifyMsg> {
-        gather(ssa, *source, *offsets, *mask, value, chunk, (l1, l2, l3), true, layout, cont)
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for LoadGather {
+    fn check((source, offsets, mask, chunk, l1, l2, l3, layout, cont, value): (&Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        gather(source, offsets, mask, value, chunk, (l1, l2, l3), true, layout, cont)
     }
 }
 
 /// `xegpu.store`：`StoreScatterOp::verify`
 pub struct StoreScatter;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for StoreScatter {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (value, dest, offsets, mask, chunk, l1, l2, l3, layout, cont): (&ValueId, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>),
-    ) -> Result<(), crate::VerifyMsg> {
-        let v = ssa.value(*value).ty();
-        gather(ssa, *dest, *offsets, *mask, v, chunk, (l1, l2, l3), false, layout, cont)
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for StoreScatter {
+    fn check((value, dest, offsets, mask, chunk, l1, l2, l3, layout, cont): (&Type<'_>, &Type<'_>, &Type<'_>, &Type<'_>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+        let v = value;
+        gather(dest, offsets, mask, v, chunk, (l1, l2, l3), false, layout, cont)
     }
 }
 
@@ -478,14 +463,14 @@ fn dpas_dims(a: &[i64], b: &[i64], r: &[i64]) -> Result<(), crate::VerifyMsg> {
 /// `xegpu.dpas`：`DpasOp::verify`
 pub struct Dpas;
 
-impl Constraint<(&ValueId, &ValueId, &Option<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Dpas {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, rhs, acc, la, lb, lcd, result): (&ValueId, &ValueId, &Option<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let (a, b, r) = (shape_of(ssa.value(*lhs).ty()), shape_of(ssa.value(*rhs).ty()), shape_of(result));
+impl Constraint<(&Type<'_>, &Type<'_>, Option<&Type<'_>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Dpas {
+    fn check((lhs, rhs, acc, la, lb, lcd, result): (&Type<'_>, &Type<'_>, Option<&Type<'_>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let (a, b, r) = (shape_of(lhs), shape_of(rhs), shape_of(result));
         layout_dist(lcd, &r, "Result")?;
         layout_dist(la, &a, "A")?;
         layout_dist(lb, &b, "B")?;
         if let Some(c) = acc
-            && ssa.value(*c).ty() != result
+            && c != result
         {
             return Err(String::from("Accumulator type must match result type.").into());
         }
@@ -496,14 +481,14 @@ impl Constraint<(&ValueId, &ValueId, &Option<ValueId>, &Option<Attribute<'static
 /// `xegpu.convert_layout`：`ConvertLayoutOp::verify`
 pub struct ConvertLayout;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>)> for ConvertLayout {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, input, target): (&ValueId, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Attribute<'static>)> for ConvertLayout {
+    fn check((source, input, target): (&Type<'_>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         let wg = |a: &Attribute<'_>| DistributeLayout::of(a).is_some_and(|d| d.root().sg_layout.is_some());
         let sg = |a: &Attribute<'_>| !wg(a);
         if (!wg(input) || !wg(target)) && (!sg(input) || !sg(target)) {
             return Err(String::from("expected input layout and target layout be WgLayout or SgLayout at the same time.").into());
         }
-        let ty = ssa.value(*source).ty();
+        let ty = source;
         if is_vector(ty) {
             let s = shape_of(ty);
             if !distributable(input, &s) {
@@ -576,28 +561,28 @@ fn matrix(data: &Type<'_>, md: &Type<'_>, block_io: bool, layout: &Option<Attrib
 /// `xegpu.load_matrix`：`LoadMatrixOp::verify`
 pub struct LoadMatrix;
 
-impl Constraint<(&ValueId, &bool, &Option<Attribute<'static>>, &Type<'static>)> for LoadMatrix {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (md, block_io, layout, res): (&ValueId, &bool, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        matrix(res, ssa.value(*md).ty(), *block_io, layout)
+impl Constraint<(&Type<'_>, &bool, &Option<Attribute<'static>>, &Type<'static>)> for LoadMatrix {
+    fn check((md, block_io, layout, res): (&Type<'_>, &bool, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        matrix(res, md, *block_io, layout)
     }
 }
 
 /// `xegpu.store_matrix`：`StoreMatrixOp::verify`
 pub struct StoreMatrix;
 
-impl Constraint<(&ValueId, &ValueId, &bool, &Option<Attribute<'static>>)> for StoreMatrix {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (data, md, block_io, layout): (&ValueId, &ValueId, &bool, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
-        matrix(ssa.value(*data).ty(), ssa.value(*md).ty(), *block_io, layout)
+impl Constraint<(&Type<'_>, &Type<'_>, &bool, &Option<Attribute<'static>>)> for StoreMatrix {
+    fn check((data, md, block_io, layout): (&Type<'_>, &Type<'_>, &bool, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+        matrix(data, md, *block_io, layout)
     }
 }
 
 /// `xegpu.truncf`：`TruncfOp::verify`
 pub struct Truncf;
 
-impl Constraint<(&ValueId, &Type<'static>)> for Truncf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+impl Constraint<(&Type<'_>, &Type<'static>)> for Truncf {
+    fn check((source, result): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let w = |t: &Type<'_>| t.element_type().bit_width().unwrap_or(0);
-        if w(ssa.value(*source).ty()) <= w(result) {
+        if w(source) <= w(result) {
             return Err(String::from("input type must be wider than result type.").into());
         }
         Ok(())
@@ -607,25 +592,20 @@ impl Constraint<(&ValueId, &Type<'static>)> for Truncf {
 /// `xegpu.dpas_mx`：`DpasMxOp::verify`
 pub struct DpasMx;
 
-impl Constraint<(&ValueId, &ValueId, &Option<ValueId>, &Option<ValueId>, &Option<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for DpasMx {
-    fn check(
-        _: &Context,
-        ssa: &SsaCfg<'_>,
-        _: OpId,
-        (a, b, acc, sa, sb, la, lb, lcd, las, lbs, result): (&ValueId, &ValueId, &Option<ValueId>, &Option<ValueId>, &Option<ValueId>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>),
-    ) -> Result<(), crate::VerifyMsg> {
-        let (ash, bsh, r) = (shape_of(ssa.value(*a).ty()), shape_of(ssa.value(*b).ty()), shape_of(result));
+impl Constraint<(&Type<'_>, &Type<'_>, Option<&Type<'_>>, Option<&Type<'_>>, Option<&Type<'_>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for DpasMx {
+    fn check((a, b, acc, sa, sb, la, lb, lcd, las, lbs, result): (&Type<'_>, &Type<'_>, Option<&Type<'_>>, Option<&Type<'_>>, Option<&Type<'_>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let (ash, bsh, r) = (shape_of(a), shape_of(b), shape_of(result));
         layout_dist(lcd, &r, "Result")?;
         layout_dist(la, &ash, "A")?;
         layout_dist(lb, &bsh, "B")?;
         if let Some(c) = acc
-            && ssa.value(*c).ty() != result
+            && c != result
         {
             return Err(String::from("Accumulator type must match result type.").into());
         }
         dpas_dims(&ash, &bsh, &r)?;
         let batch = ash.len().saturating_sub(2);
-        let vec2 = |v: &Option<ValueId>| v.map(|x| ssa.value(x).ty().clone()).filter(|t| is_vector(t) && shape_of(t).len() > 1).map(|t| shape_of(&t));
+        let vec2 = |v: Option<&Type<'_>>| v.filter(|t| is_vector(t) && shape_of(t).len() > 1).map(shape_of);
         let (sas, sbs) = (vec2(sa), vec2(sb));
         if let Some(s) = &sas {
             layout_dist(las, s, "ScaleA")?;
@@ -660,9 +640,9 @@ fn elem_and_shape(ty: &Type<'_>) -> (Type<'static>, Vec<i64>) {
 /// `xegpu.atomic_rmw`：`AllElementTypesMatch` / `AllShapesMatch<["tensorDesc", "value", "result"]>`
 pub struct AtomicRmw;
 
-impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for AtomicRmw {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (td, value, result): (&ValueId, &ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let all = [elem_and_shape(ssa.value(*td).ty()), elem_and_shape(ssa.value(*value).ty()), elem_and_shape(result)];
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'static>)> for AtomicRmw {
+    fn check((td, value, result): (&Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let all = [elem_and_shape(td), elem_and_shape(value), elem_and_shape(result)];
         if all.iter().any(|(e, _)| *e != all[0].0) {
             return Err(String::from("failed to verify that all of {tensorDesc, value, result} have same element type").into());
         }
@@ -676,9 +656,9 @@ impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for AtomicRmw {
 /// `xegpu.create_mem_desc`：`AllMemSizesMatch<["source", "mem_desc"]>`（位数相同）
 pub struct CreateMemDesc;
 
-impl Constraint<(&ValueId, &Type<'static>)> for CreateMemDesc {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, md): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        let src = ssa.value(*source).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for CreateMemDesc {
+    fn check((source, md): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        let src = source;
         let bits = |shape: &[i64], elem: &Type<'_>| shape.iter().product::<i64>() * i64::from(elem.bit_width().unwrap_or(0));
         let Some(s) = src.dims() else { return Ok(()) };
         let Some(v) = static_mem_desc(md) else { return Ok(()) };
@@ -709,7 +689,7 @@ impl crate::TypeConstraint for XeGPU_Nbarrier {
 pub struct AllocNbarrier;
 
 impl Constraint<(&Attribute<'static>,)> for AllocNbarrier {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (n,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check((n,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         match n {
             Attribute::Int { ty, .. } if ty.as_ref().is_none_or(|t| t.int_width() == Some((64, mlircontext::Signedness::Signless))) => Ok(()),
             _ => Err(String::from("attribute 'nbarrier_num' failed to satisfy constraint: 64-bit signless integer attribute").into()),
@@ -721,7 +701,7 @@ impl Constraint<(&Attribute<'static>,)> for AllocNbarrier {
 pub struct Fence;
 
 impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for Fence {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, scope): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check((kind, scope): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         // 枚举值是文字里最后一个词（`#xegpu.memory_space<global>`、`#xegpu<memory_space global>` 或裸的 `global`）
         let case = |a: &Attribute<'_>| a.to_string().rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').find(|w| !w.is_empty()).unwrap_or("").to_ascii_lowercase();
         if !matches!(case(kind).as_str(), "global" | "slm") {
@@ -765,7 +745,7 @@ fn tdesc_type(ty: &Type<'_>) -> Result<(), crate::VerifyMsg> {
 pub struct TensorDescType;
 
 impl Constraint<(&Type<'static>,)> for TensorDescType {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ty,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check((ty,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
         tdesc_type(ty)
     }
 }
@@ -826,17 +806,17 @@ fn same_elem(data: &Type<'_>, md: &Type<'_>, what: &str) -> Result<(), crate::Ve
 /// `load_matrix`：`AllElementTypesMatch<["mem_desc", "res"]>`
 pub struct LoadMatrixElem;
 
-impl Constraint<(&ValueId, &Type<'static>)> for LoadMatrixElem {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (md, res): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
-        same_elem(res, ssa.value(*md).ty(), "res")
+impl Constraint<(&Type<'_>, &Type<'static>)> for LoadMatrixElem {
+    fn check((md, res): (&Type<'_>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+        same_elem(res, md, "res")
     }
 }
 
 /// `store_matrix`：`AllElementTypesMatch<["mem_desc", "data"]>`
 pub struct StoreMatrixElem;
 
-impl Constraint<(&ValueId, &ValueId)> for StoreMatrixElem {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (data, md): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
-        same_elem(ssa.value(*data).ty(), ssa.value(*md).ty(), "data")
+impl Constraint<(&Type<'_>, &Type<'_>)> for StoreMatrixElem {
+    fn check((data, md): (&Type<'_>, &Type<'_>)) -> Result<(), crate::VerifyMsg> {
+        same_elem(data, md, "data")
     }
 }

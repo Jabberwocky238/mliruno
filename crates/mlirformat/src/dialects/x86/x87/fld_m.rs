@@ -8,8 +8,7 @@ use super::*;
         | fld $addr:m80",
     mcfmt = "D9 /0(addr) \
         | DD /0(addr) \
-        | DB /5(addr)",
-    traits(AttrSizedOperandSegments)
+        | DB /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FldM {

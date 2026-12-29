@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "VEX.LIG.F2.0F.WIG(src1) 10 /r(dst, src2) \
         | EVEX.LIG.F2.0F.W1(src1) 10 /r(dst, src2) \
         | VEX.LIG.F2.0F.WIG(src1) 11 /r(src2, dst) \
-        | EVEX.LIG.F2.0F.W1(src1) 11 /r(src2, dst)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.F2.0F.W1(src1) 11 /r(src2, dst)"
 )]
 #[derive(PartialEq)]
 pub struct VmovsdRrr {

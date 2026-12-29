@@ -8,8 +8,7 @@ use super::*;
         | vpandnd $dst:zmm1 {k1}{z}, $src1:zmm2, $src2:zmm3",
     mcfmt = "EVEX.128.66.0F.W0(src1) DF /r(dst, src2) \
         | EVEX.256.66.0F.W0(src1) DF /r(dst, src2) \
-        | EVEX.512.66.0F.W0(src1) DF /r(dst, src2)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F.W0(src1) DF /r(dst, src2)"
 )]
 #[derive(PartialEq)]
 pub struct VpandndRrr {

@@ -12,8 +12,7 @@ use super::*;
         | VEX.256.66.0F3A.W0 04 /r(dst, src1) ib(imm) \
         | EVEX.128.66.0F3A.W0 04 /r(dst, src1) ib(imm) \
         | EVEX.256.66.0F3A.W0 04 /r(dst, src1) ib(imm) \
-        | EVEX.512.66.0F3A.W0 04 /r(dst, src1) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F3A.W0 04 /r(dst, src1) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VpermilpsRri {

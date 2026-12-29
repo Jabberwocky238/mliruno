@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "lwpval $src1:r32, $addr:m32, $imm:imm32 \
         | lwpval $src1:r64, $addr:m32, $imm:imm32",
     mcfmt = "XOP.128.0A.W0(src1) 12 /1(addr) id(imm) \
-        | XOP.128.0A.W1(src1) 12 /1(addr) id(imm)",
-    traits(AttrSizedOperandSegments)
+        | XOP.128.0A.W1(src1) 12 /1(addr) id(imm)"
 )]
 #[derive(PartialEq)]
 pub struct LwpvalRmi {

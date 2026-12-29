@@ -18,8 +18,7 @@ use super::*;
         | w64: REX.W 09 /r(src1, addr) \
         | w64: F0 REX.W 09 /r(src1, addr) \
         | w8: 08 /r(src1, addr) \
-        | w8: F0 08 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | w8: F0 08 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct OrMr {

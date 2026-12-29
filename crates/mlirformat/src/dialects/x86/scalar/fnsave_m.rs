@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.fnsave_m",
     asmfmt = "fnsave $addr:m",
-    mcfmt = "DD /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "DD /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FnsaveM {

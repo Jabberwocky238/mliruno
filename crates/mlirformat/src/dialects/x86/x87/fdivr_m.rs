@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "fdivr $addr:m32 \
         | fdivr $addr:m64",
     mcfmt = "D8 /7(addr) \
-        | DC /7(addr)",
-    traits(AttrSizedOperandSegments)
+        | DC /7(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FdivrM {

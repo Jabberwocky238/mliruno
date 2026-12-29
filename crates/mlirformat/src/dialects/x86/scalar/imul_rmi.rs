@@ -14,8 +14,7 @@ use super::*;
         | w32: 69 /r(dst, addr) id(imm) o32 \
         | w32: 6B /r(dst, addr) ib(imm) o32 \
         | w64: REX.W 69 /r(dst, addr) id(imm) \
-        | w64: REX.W 6B /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | w64: REX.W 6B /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct ImulRmi {

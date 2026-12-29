@@ -8,8 +8,7 @@ use super::*;
         | vbroadcasti32x2 $dst:zmm1 {k1}{z}, $addr:m64",
     mcfmt = "EVEX.128.66.0F38.W0 59 /r(dst, addr) \
         | EVEX.256.66.0F38.W0 59 /r(dst, addr) \
-        | EVEX.512.66.0F38.W0 59 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0 59 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vbroadcasti32x2Rm {

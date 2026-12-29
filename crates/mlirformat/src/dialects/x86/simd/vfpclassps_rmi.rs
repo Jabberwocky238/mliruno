@@ -8,8 +8,7 @@ use super::*;
         | vfpclassps $dst:k1 {k1}, $addr:m512/m32bcst, $imm:imm8",
     mcfmt = "EVEX.128.66.0F3A.W0 66 /r(dst, addr) ib(imm) \
         | EVEX.256.66.0F3A.W0 66 /r(dst, addr) ib(imm) \
-        | EVEX.512.66.0F3A.W0 66 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F3A.W0 66 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VfpclasspsRmi {

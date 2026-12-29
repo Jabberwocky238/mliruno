@@ -1,6 +1,6 @@
 //! `riscv.sltu`：SLTU，`sltu rd, rs1, rs2`。
 //!
-//! 编码与共用实现见 `rtype.rs`。
+//! 汇编读写见 `rtype.rs`。
 
 use alloc::string::String;
 
@@ -8,12 +8,13 @@ use mlircontext::{Context, ValueId};
 
 use super::reg::Gpr;
 use super::rtype::{Alias, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// SLTU：无符号小于则置 1
 #[mlir::op(
     "riscv.sltu",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    mcfmt = "0000000 rs2:5 rs1:5 011 rd:5 0110011",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -29,7 +30,7 @@ pub struct Sltu {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.sltu", mnemonic: "sltu", aliases: &[Alias { rs1: true, mnemonic: "snez" }], funct7: 0x0, funct3: 3, word: false, rvc: &[] };
+const FORM: Form = Form { op: "riscv.sltu", mnemonic: "sltu", aliases: &[Alias { rs1: true, mnemonic: "snez" }], funct7: 0x0, funct3: 3, word: false };
 
 impl<'a> AsmParse<'a> for Sltu {
     const MNEMONICS: &'static [&'static str] = &["sltu", "snez"];
@@ -42,20 +43,6 @@ impl<'a> AsmParse<'a> for Sltu {
 impl AsmPrint for Sltu {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(self.rs1, self.rs2, self.rd, ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Sltu {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(|(rs1, rs2, rd)| Self { rs1, rs2, rd, ..Self::default() })
-    }
-}
-
-impl MCPrint for Sltu {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(self.rs1, self.rs2, self.rd, ssa, out)
     }
 }
 

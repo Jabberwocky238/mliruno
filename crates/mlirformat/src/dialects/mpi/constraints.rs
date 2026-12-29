@@ -2,16 +2,16 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, MemRefType, OpId, ShapedType as _, ValueId};
+use mlircontext::{MemRefType, ShapedType as _, Type};
 
-use crate::{Constraint, SsaCfg};
+use crate::Constraint;
 
 /// `SameBufferElementType(sendbuf, recvbuf)`：两个缓冲区元素类型相同（`ReduceScatterBlockOp::verify`）
 pub struct SameBufferElementType;
 
-impl Constraint<(&ValueId, &ValueId)> for SameBufferElementType {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (send, recv): (&ValueId, &ValueId)) -> Result<(), String> {
-        let (Ok(a), Ok(b)) = (MemRefType::try_from(ssa.value(*send).ty()), MemRefType::try_from(ssa.value(*recv).ty())) else { return Ok(()) };
+impl Constraint<(&Type<'_>, &Type<'_>)> for SameBufferElementType {
+    fn check((send, recv): (&Type<'_>, &Type<'_>)) -> Result<(), String> {
+        let (Ok(a), Ok(b)) = (MemRefType::try_from(send), MemRefType::try_from(recv)) else { return Ok(()) };
         if a.elem() != b.elem() {
             return Err(String::from("sendbuf and recvbuf must have the same element type"));
         }

@@ -83,13 +83,16 @@ pub struct SatAdd {
 
 ### 约束
 
-约束写在 `traits(..)` 里，名字和报错文字同 MLIR 的 ODS：
+约束的名字和报错文字同 MLIR 的 ODS。只凭 op 结构体和操作数的类型就能判断的写在 `traits(..)` 里：
 
 - 类型：`I32(x)`、`AnyMemRef(m)`、`AnyTypeOf<(I32, F32)>(x)`、`VectorOfLengthAndType<3, I32>(v)`；
 - 属性：`I32Attr(m)`、`ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`；
-- 多个字段：`AllTypesMatch(a, b)`、`SameOperandsAndResultType`、`HasParent(FuncOp)`。
+- 多个字段：`AllTypesMatch(a, b)`、`SameOperandsAndResultType`。
 
-其余的写一个标记结构体实现 `mlirformat::Constraint`。检查只在要求时才跑：代码里调 `dialects.verify(&ctx, &ssa, op)`，
+要看上下文（父 op、region、操作数由谁定义）的写在 `verify(..)` 里，如 `verify(HasParent(FuncOp))`。
+
+其余的写一个标记结构体：`traits(..)` 用的实现 `mlirformat::Constraint`，拿到的是操作数的类型；`verify(..)` 用的实现
+`mlirformat::ContextConstraint`，另有 `ctx`、`ssa`、`op`。检查只在要求时才跑：代码里调 `dialects.verify(&ctx, &ssa, op)`，
 `uno-opt` 用 `--verify`。
 
 ### 枚举属性

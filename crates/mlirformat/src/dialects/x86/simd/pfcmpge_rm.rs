@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pfcmpge_rm",
     asmfmt = "pfcmpge $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r({dst, src1}, addr) 90",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r({dst, src1}, addr) 90"
 )]
 #[derive(PartialEq)]
 pub struct PfcmpgeRm {

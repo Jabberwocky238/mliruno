@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.frstor_m",
     asmfmt = "frstor $addr:m",
-    mcfmt = "DD /4(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "DD /4(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FrstorM {

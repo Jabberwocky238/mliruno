@@ -14,8 +14,7 @@ use super::*;
         | 0F BB /r(src1, addr) o32 \
         | F0 0F BB /r(src1, addr) o32 \
         | REX.W 0F BB /r(src1, addr) \
-        | F0 REX.W 0F BB /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | F0 REX.W 0F BB /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct BtcMr {

@@ -8,8 +8,7 @@ use super::*;
         | vreducebf16 $dst:zmm1 {k1}{z}, $src1:zmm2, $imm:imm8",
     mcfmt = "EVEX.128.F2.0F3A.W0 56 /r(dst, src1) ib(imm) \
         | EVEX.256.F2.0F3A.W0 56 /r(dst, src1) ib(imm) \
-        | EVEX.512.F2.0F3A.W0 56 /r(dst, src1) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.F2.0F3A.W0 56 /r(dst, src1) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct Vreducebf16Rri {

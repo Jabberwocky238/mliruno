@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pf2iw_rm",
     asmfmt = "pf2iw $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r(dst, addr) 1C",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r(dst, addr) 1C"
 )]
 #[derive(PartialEq)]
 pub struct Pf2iwRm {

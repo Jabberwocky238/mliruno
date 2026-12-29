@@ -6,9 +6,10 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_and::CAnd;
+use super::rvc::Rvc;
 use super::reg::Gpr;
 use super::rtype::Form;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// AND：按位与
@@ -30,7 +31,7 @@ pub struct And {
     pub rd: Gpr,
 }
 
-const FORM: Form = Form { op: "riscv.and", mnemonic: "and", aliases: &[], funct7: 0x0, funct3: 7, word: false, rvc: &[Rvc::And] };
+const FORM: Form = Form { op: "riscv.and", mnemonic: "and", aliases: &[], funct7: 0x0, funct3: 7, word: false };
 
 impl<'a> AsmParse<'a> for And {
     const MNEMONICS: &'static [&'static str] = &["and"];
@@ -55,7 +56,14 @@ impl<'a> MCParse<'a> for And {
 }
 
 impl MCPrint for And {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        let (rs1, rs2, rd) = (self.rs1, self.rs2, self.rd.into());
+        if c.put(CAnd { rs1, rs2, rd, ..Default::default() })
+            || c.put(CAnd { rs1: rs2, rs2: rs1, rd, ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(self.rs1, self.rs2, self.rd, ssa, out)
     }
 }

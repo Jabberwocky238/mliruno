@@ -22,7 +22,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, BlockId, ValueId};
+use mlircontext::{BlockId, ValueId};
 
 use super::common::{asm_gpr, gpr_of, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
@@ -96,7 +96,7 @@ fn valid_cond(c: i64) -> Option<u8> {
 pub(super) struct BranchCond;
 
 impl Constraint<(&u8,)> for BranchCond {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+    fn check((cond,): (&u8,)) -> Result<(), VerifyMsg> {
         if valid_cond((*cond).into()).is_some() { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
     }
 }
@@ -105,7 +105,7 @@ impl Constraint<(&u8,)> for BranchCond {
 pub(super) struct ZeroCond;
 
 impl Constraint<(&u8,)> for ZeroCond {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (cond,): (&u8,)) -> Result<(), VerifyMsg> {
+    fn check((cond,): (&u8,)) -> Result<(), VerifyMsg> {
         if *cond < 2 { Ok(()) } else { Err(format!("条件 {cond} 无效").into()) }
     }
 }

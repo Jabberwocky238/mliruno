@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "w8: A2 io(addr) rax=al \
         | w16: 66 A3 io(addr) o16 rax=ax \
         | w32: A3 io(addr) o32 rax=eax \
-        | w64: REX.W A3 io(addr) rax=rax",
-    traits(AttrSizedOperandSegments)
+        | w64: REX.W A3 io(addr) rax=rax"
 )]
 #[derive(PartialEq)]
 pub struct MovabsMf {

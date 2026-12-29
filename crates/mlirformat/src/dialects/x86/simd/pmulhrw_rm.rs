@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pmulhrw_rm",
     asmfmt = "pmulhrw $dst:mm1, $addr:m64",
-    mcfmt = "0F 0F /r({dst, src1}, addr) B7",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 0F /r({dst, src1}, addr) B7"
 )]
 #[derive(PartialEq)]
 pub struct PmulhrwRm {

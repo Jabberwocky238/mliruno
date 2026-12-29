@@ -3,7 +3,8 @@ use super::*;
 #[mlir::op(
     "gpu.dynamic_shared_memory",
     format = "attr-dict `:` type($resultMemref)",
-    traits(Pure, AnyTypeOf<GPU_DynamicSharedMemRef>(result_memref), DynamicSharedMemory(result_memref))
+    traits(Pure, AnyTypeOf<GPU_DynamicSharedMemRef>(result_memref)),
+    verify(DynamicSharedMemory(result_memref))
 )]
 pub struct DynamicSharedMemoryOp {
     #[name = "resultMemref"]

@@ -15,9 +15,9 @@ use alloc::string::String;
 
 use mlircontext::ValueId;
 
-use super::common::{asm_gpr, gpr_of, name, phys, rd_of, rs1_of, rs2_of};
+use super::common::{asm_gpr, gpr_of, name};
 use super::reg::Gpr;
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -51,18 +51,6 @@ impl Form {
 const SUFFIX: [&str; 4] = ["", ".rl", ".aq", ".aqrl"];
 
 impl Form {
-    const fn bits(&self) -> u32 {
-        self.funct5 << 27 | (if self.double { 3 } else { 2 }) << 12 | 0x2F
-    }
-
-    const fn mask(&self) -> u32 {
-        0xF800_707F | if self.lr { 0x01F0_0000 } else { 0 }
-    }
-
-    pub(super) const fn pattern(&self) -> (u64, u64) {
-        (self.mask() as u64, self.bits() as u64)
-    }
-
     /// 读一条，给出（rs2，rs1，rd，aq，rl）；`lr` 的 rs2 为默认值
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, Gpr, bool, bool), ParseError> {
         let m = p.word()?;
@@ -97,24 +85,5 @@ impl Form {
             None => format!("{}{suffix} {rd}, ({base})", self.mnemonic),
             Some(v) => format!("{}{suffix} {rd}, {}, ({base})", self.mnemonic, name(gpr_of(ssa, v, self.op)?, self.op)?),
         })
-    }
-
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<(ValueId, ValueId, Gpr, bool, bool), ParseError> {
-        let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
-        if w & self.mask() != self.bits() {
-            return p.err(format!("不是 {} 的编码", self.mnemonic));
-        }
-        p.advance(4);
-        let (rd, base, data) = (rd_of(w), rs1_of(w), rs2_of(w));
-        let rs2 = if self.lr { ValueId::default() } else { p.read_reg(ssa, data.unit(), data.into()) };
-        let rs1 = p.read_reg(ssa, base.unit(), base.into());
-        p.def_reg(rd.def_unit());
-        Ok((rs2, rs1, rd, w >> 26 & 1 != 0, w >> 25 & 1 != 0))
-    }
-
-    pub(super) fn mc_print(&self, rs2: Option<ValueId>, rs1: ValueId, rd: Gpr, aq: bool, rl: bool, ssa: &SsaCfg<'_>) -> Result<u32, PrintError> {
-        let rs2 = rs2.map_or(Ok(0), |v| phys(gpr_of(ssa, v, self.op)?, self.op))?;
-        let order = u32::from(aq) << 26 | u32::from(rl) << 25;
-        Ok(self.bits() | order | rs2 << 20 | phys(gpr_of(ssa, rs1, self.op)?, self.op)? << 15 | phys(rd, self.op)? << 7)
     }
 }

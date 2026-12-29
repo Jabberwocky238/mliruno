@@ -15,7 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse,
 /// MOV：传送（内存、立即数）
 #[mlir::op(
     "x86.mov_mi",
-    traits(AttrSizedOperandSegments, CustomMemAccess)
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct MovMi {

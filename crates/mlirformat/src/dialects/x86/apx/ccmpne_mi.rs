@@ -16,8 +16,7 @@ use super::*;
         | EVEX.128.MAP4.W0.SC5 83 /7(addr) ib(imm) disp8*1 \
         | EVEX.128.MAP4.W1.SC5 81 /7(addr) id(imm) disp8*1 \
         | EVEX.128.MAP4.W1.SC5 83 /7(addr) ib(imm) disp8*1 \
-        | EVEX.128.MAP4.W0.SC5 80 /7(addr) ib(imm) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.MAP4.W0.SC5 80 /7(addr) ib(imm) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct CcmpneMi {

@@ -15,9 +15,9 @@ use alloc::string::String;
 
 use mlircontext::ValueId;
 
-use super::common::{asm_reg, reg_name, reg_of, reg_phys};
+use super::common::{asm_reg, reg_name, reg_of};
 use super::reg::{Fpr, Reg};
-use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
 
 /// 别名
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,18 +33,10 @@ pub(super) enum Alias {
 pub(super) struct Form {
     pub(super) op: &'static str,
     pub(super) mnemonic: &'static str,
-    /// 固定的位：opcode、funct7、funct3
-    pub(super) bits: u32,
     pub(super) alias: Alias,
 }
 
-const MASK: u32 = 0xFE00_707F;
-
 impl Form {
-    pub(super) const fn pattern(&self) -> (u64, u64) {
-        (MASK as u64, self.bits as u64)
-    }
-
     pub(super) fn asm_parse<'a, D: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<(ValueId, ValueId, D), ParseError> {
         let m = p.word()?;
         let alias = match self.alias {
@@ -76,24 +68,5 @@ impl Form {
             Alias::Same(a) if rs1 == rs2 => format!("{a} {rd}, {rs1}"),
             _ => format!("{} {rd}, {rs1}, {rs2}", self.mnemonic),
         })
-    }
-
-    pub(super) fn mc_parse<'a, D: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<(ValueId, ValueId, D), ParseError> {
-        let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
-        if w & MASK != self.bits {
-            return p.err(format!("不是 {} 的编码", self.mnemonic));
-        }
-        p.advance(4);
-        let num = |lsb: u32| ((w >> lsb) & 31) as u8;
-        let (rs1, rs2, rd) = (Fpr::f(num(15)), Fpr::f(num(20)), D::phys(num(7)));
-        let v1 = p.read_reg(ssa, rs1.unit(), rs1.ty());
-        let v2 = p.read_reg(ssa, rs2.unit(), rs2.ty());
-        p.def_reg(rd.def_unit());
-        Ok((v1, v2, rd))
-    }
-
-    pub(super) fn mc_print<D: Reg>(&self, rs1: ValueId, rs2: ValueId, rd: D, ssa: &SsaCfg<'_>) -> Result<u32, PrintError> {
-        let src = |v| reg_phys(reg_of::<Fpr>(ssa, v, self.op)?, self.op);
-        Ok(self.bits | src(rs2)? << 20 | src(rs1)? << 15 | reg_phys(rd, self.op)? << 7)
     }
 }

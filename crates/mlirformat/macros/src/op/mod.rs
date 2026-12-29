@@ -27,8 +27,10 @@ pub struct Args {
     traits: Vec<Ident>,
     /// 带参数的 trait：`AllTypesMatch(a, b, ..)`（MLIR 的 `AllTypesMatch<["a", "b"]>`），各组字段类型相同
     matches: Vec<Vec<Ident>>,
-    /// traits(..) 里的全部项，按写的次序（生成校验用，见 [`verify`]）
+    /// `traits(..)` 里的全部项，按写的次序：性质、访存事实，与只凭结构体（连同操作数的类型）就能判断的约束
     items: Vec<verify::Item>,
+    /// `verify(..)` 里的项：要上下文（父 op、region、操作数从哪来）才能判断的约束
+    context: Vec<verify::Item>,
     default_dialect: Option<LitStr>,
     /// `terminator = ".."`：MLIR 的 `SingleBlockImplicitTerminator<"..">`，读时补上、写时省掉不带 operand 的终结符
     terminator: Option<LitStr>,
@@ -40,7 +42,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, opcode: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), context: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, opcode: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -63,44 +65,62 @@ impl Parse for Args {
                     a.asm_names = Some(input.parse()?);
                 }
                 "traits" => {
-                    let c;
-                    syn::parenthesized!(c in input);
-                    // `Name`、`Name(a, b, ..)` 或 `Name<参数>(a, b, ..)`
-                    while !c.is_empty() {
-                        let t: Ident = c.parse()?;
-                        let generics: Option<syn::AngleBracketedGenericArguments> = if c.peek(Token![<]) { Some(c.parse()?) } else { None };
-                        if c.peek(syn::token::Paren) {
-                            let inner;
-                            syn::parenthesized!(inner in c);
-                            let list: Vec<Ident> = Punctuated::<Ident, Token![,]>::parse_terminated(&inner)?.into_iter().collect();
-                            if t == "AllTypesMatch" {
-                                a.matches.push(list.clone());
+                    for (t, generics, list) in items(input)? {
+                        match list {
+                            Some(list) => {
+                                if t == "AllTypesMatch" {
+                                    a.matches.push(list.clone());
+                                }
+                                a.items.push((t, generics, Some(list)));
                             }
-                            a.items.push((t, generics, Some(list)));
-                        } else {
-                            if let Some(g) = generics {
-                                return Err(Error::new_spanned(g, "带参数的项要写字段：`名字<参数>(字段, ..)`"));
-                            }
-                            // `Pure`：总能推测执行、不碰内存（MLIR 的 `Pure`），展开成这两个位
-                            let names = if t == "Pure" { vec![Ident::new("AlwaysSpeculatableImplTrait", t.span()), Ident::new("NoMemoryEffect", t.span())] } else { vec![t] };
-                            for t in names {
-                                a.items.push((t.clone(), None, None));
-                                // 无参数的访存项（`ReadsAny`、`CustomMemAccess` 等）不是 trait 位
-                                if !mem_access::NAMES.iter().any(|n| t == n) {
-                                    a.traits.push(t);
+                            None => {
+                                // `Pure`：总能推测执行、不碰内存（MLIR 的 `Pure`），展开成这两个位
+                                let names = if t == "Pure" { vec![Ident::new("AlwaysSpeculatableImplTrait", t.span()), Ident::new("NoMemoryEffect", t.span())] } else { vec![t] };
+                                for t in names {
+                                    if t == "AttrSizedOperandSegments" || t == "AttrSizedResultSegments" {
+                                        return Err(Error::new(t.span(), "分段属性由宏按可变组的个数自动加，不用写"));
+                                    }
+                                    a.items.push((t.clone(), None, None));
+                                    // 无参数的访存项（`ReadsAny`、`CustomMemAccess` 等）不是 trait 位
+                                    if !mem_access::NAMES.iter().any(|n| t == n) {
+                                        a.traits.push(t);
+                                    }
                                 }
                             }
                         }
-                        if c.parse::<Option<Token![,]>>()?.is_none() {
-                            break;
-                        }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `opcode`")),
+                "verify" => a.context = items(input)?,
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `verify(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `opcode`")),
             }
         }
         Ok(a)
     }
+}
+
+/// 括号里的各项：`Name`、`Name(a, b, ..)` 或 `Name<参数>(a, b, ..)`
+fn items(input: ParseStream) -> syn::Result<Vec<verify::Item>> {
+    let (c, mut out) = (parenthesized(input)?, Vec::new());
+    let c = &c;
+    while !c.is_empty() {
+        let t: Ident = c.parse()?;
+        let generics: Option<syn::AngleBracketedGenericArguments> = if c.peek(Token![<]) { Some(c.parse()?) } else { None };
+        let list = if c.peek(syn::token::Paren) { Some(Punctuated::<Ident, Token![,]>::parse_terminated(&parenthesized(c)?)?.into_iter().collect()) } else { None };
+        if let (Some(g), None) = (&generics, &list) {
+            return Err(Error::new_spanned(g, "带参数的项要写字段：`名字<参数>(字段, ..)`"));
+        }
+        out.push((t, generics, list));
+        if c.parse::<Option<Token![,]>>()?.is_none() {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn parenthesized<'a>(input: &syn::parse::ParseBuffer<'a>) -> syn::Result<syn::parse::ParseBuffer<'a>> {
+    let c;
+    syn::parenthesized!(c in input);
+    Ok(c)
 }
 
 /// 一组值的个数
@@ -594,7 +614,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
     };
     let names = result_names(&schema, &args);
-    let check = verify::body(&schema, &args.items)?;
+    let segs = segments(&schema, &args);
+    let check = verify::body(&schema, &args.items, &args.context, segs)?;
     let props = verify::props(&schema, &args.items);
     let mem = mem_access::expand(&schema, &args.items)?;
     let ident = &schema.ident;
@@ -857,13 +878,24 @@ fn generic_ir(s: &Schema) -> TokenStream {
     }
 }
 
+/// 有没有 operand / 结果分段属性：可变组有两个以上，且不是 `SameVariadicOperandSize` / `SameVariadicResultSize`（各组平分，不存分段）
+fn segments(s: &Schema, args: &Args) -> [bool; 2] {
+    let has = |same: &str, pred: fn(&Role) -> bool| !args.traits.iter().any(|x| x == same) && s.fields.iter().filter(|f| pred(&f.role) && f.arity != Arity::One).count() >= 2;
+    [has("SameVariadicOperandSize", |r| matches!(r, Role::Operand { .. })), has("SameVariadicResultSize", |r| matches!(r, Role::Result { .. }))]
+}
+
 /// `Op`：名字、特性常量与写回 `state()`
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenStream) -> TokenStream {
     let root = &s.root;
     let ident = &s.ident;
     let isolated = args.traits.iter().any(|t| t == "IsIsolatedFromAbove");
     // trait 名引用 mlircontext::Traits 的常量：写错名字直接编译不过
-    let traits: Vec<Ident> = args.traits.iter().map(|t| Ident::new(&screaming(&t.to_string()), t.span())).collect();
+    let mut traits: Vec<Ident> = args.traits.iter().map(|t| Ident::new(&screaming(&t.to_string()), t.span())).collect();
+    for (has, name) in segments(s, args).into_iter().zip(["ATTR_SIZED_OPERAND_SEGMENTS", "ATTR_SIZED_RESULT_SEGMENTS"]) {
+        if has {
+            traits.push(Ident::new(name, Span::call_site()));
+        }
+    }
     let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
     let push = |kind: &str, f: &Field| -> TokenStream {
         let id = &f.ident;
@@ -898,16 +930,10 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
     let results: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).map(|f| push("results", f)).collect();
     let regions: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| push("regions", f)).collect();
     let successors: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Successor)).map(|f| push("successors", f)).collect();
-    // `SameVariadicOperandSize` / `SameVariadicResultSize`：可变组平分，不存分段属性
-    let same = |t: &str| args.traits.iter().any(|x| x == t);
-    let has_segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> bool {
+    let seg_flags = segments(s, args);
+    let segs = |has: bool, pred: &dyn Fn(&Role) -> bool| -> TokenStream {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
-        let even = if name == "operandSegmentSizes" { same("SameVariadicOperandSize") } else { same("SameVariadicResultSize") };
-        !even && fs.iter().filter(|f| f.arity != Arity::One).count() >= 2
-    };
-    let segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> TokenStream {
-        let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
-        if !has_segs(pred, name) {
+        if !has {
             return quote!();
         }
         let sizes = fs.iter().map(|f| {
@@ -919,10 +945,9 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
         });
         quote!(s.push_prop(itn, ::core::option::Option::Some(&#root::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
     };
-    let op_segs = segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
-    let seg_flags = [has_segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes"), has_segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes")];
+    let op_segs = segs(seg_flags[0], &|r| matches!(r, Role::Operand { .. }));
     let [op_has, res_has] = seg_flags;
-    let res_segs = segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes");
+    let res_segs = segs(seg_flags[1], &|r| matches!(r, Role::Result { .. }));
     let props: Vec<TokenStream> = s
         .props()
         .map(|f| {

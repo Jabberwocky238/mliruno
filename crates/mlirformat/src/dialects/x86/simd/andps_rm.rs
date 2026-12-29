@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.andps_rm",
     asmfmt = "andps $dst:xmm1, $addr:m128",
-    mcfmt = "0F 54 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 54 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct AndpsRm {

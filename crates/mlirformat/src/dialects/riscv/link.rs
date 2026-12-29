@@ -30,7 +30,8 @@ use mlircontext::ValueId;
 use super::common::{asm_gpr, enc_i, gpr_of, imm_i, name, phys, rd_of, rs1_of};
 use super::fixups::{CALL, JAL, RVC_JUMP, check_offset, dec_j, enc_j};
 use super::reg::{AnyReg, Gpr};
-use super::rvc::{self, L_J, Ops, Rvc};
+use super::c_jal::CJal;
+use super::rvc::{self, L_J};
 use super::symbol::{Lo12, PcRel, Symbol};
 use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
@@ -50,8 +51,6 @@ pub(super) enum Kind {
 pub(super) struct Form {
     pub(super) op: &'static str,
     pub(super) kind: Kind,
-    /// 压缩形式
-    pub(super) rvc: &'static [Rvc],
 }
 
 /// 各成员共有的字段（不用的为默认值）
@@ -83,8 +82,6 @@ const AUIPC_T1: u32 = 0x0000_0317;
 const JR_T1: u32 = 0x0003_0067;
 /// `c.jal` 的固定位（掩码，值）
 const C_JAL: (u16, u16) = (0xE003, 0x2001);
-/// `c.jal` 的 op 名
-const C_JAL_OP: &str = "riscv.c_jal";
 
 /// `c.jal` 的位移放得进（±2KB，偶数）
 fn c_jal_fits(off: i64) -> bool {
@@ -117,16 +114,6 @@ impl Form {
     /// `call` / `tail`：两条指令的伪 op，目标只能是符号
     const fn pseudo(&self) -> bool {
         matches!(self.kind, Kind::Call | Kind::Tail)
-    }
-
-    /// 压缩候选（`jalr` / `jr`）
-    fn cands(&self, rd: u8, rs1: u8, offset: &Lo12) -> Vec<(Rvc, Ops)> {
-        let Lo12::Imm(imm) = *offset else { return Vec::new() };
-        self.rvc.iter().map(|&r| (r, Ops { rd, rs1, rs2: 0, imm })).collect()
-    }
-
-    fn rd_num(&self, f: &Fields) -> Result<u8, PrintError> {
-        if self.links() { phys(f.rd, self.op).map(|n| n as u8) } else { Ok(0) }
     }
 
     const fn links(&self) -> bool {
@@ -347,7 +334,7 @@ impl Form {
                     return Err(PrintError::new(format!("{}: rd 不能是 x0", self.op)));
                 }
                 // 注册了 c.jal（RV32 的 C 扩展）：链接寄存器为 ra、偏移放得进或是符号就压
-                if f.rd == Gpr::RA && out.has_op(C_JAL_OP) && !matches!(f.target, PcRel::Offset(o) if !c_jal_fits(o)) {
+                if f.rd == Gpr::RA && out.has::<CJal>() && !matches!(f.target, PcRel::Offset(o) if !c_jal_fits(o)) {
                     return self.c_jal(f, out);
                 }
                 match &f.target {
@@ -362,11 +349,6 @@ impl Form {
                 }
             }
             Kind::Jalr | Kind::Jr => {
-                let rs1 = phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
-                if let Some(h) = rvc::choose(out, &self.cands(self.rd_num(f)?, rs1 as u8, &f.offset)) {
-                    out.u16_le(h);
-                    return Ok(());
-                }
                 let rd = if self.links() { phys(f.rd, self.op)? } else { 0 };
                 if self.links() && rd == 0 {
                     return Err(PrintError::new(format!("{}: rd 不能是 x0", self.op)));

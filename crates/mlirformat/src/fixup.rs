@@ -7,7 +7,7 @@ use alloc::sync::Arc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId};
+use mlircontext::{BlockId, Op, OpId};
 
 use crate::sdm_table::SdmTable;
 use crate::PrintError;
@@ -79,7 +79,7 @@ pub struct McOut<'d> {
 }
 
 impl<'d> McOut<'d> {
-    /// 不知道方言集合：[`McOut::has_op`] 一律为 `false`
+    /// 不知道方言集合：[`McOut::has`] 一律为 `false`
     pub fn new() -> Self {
         Self::default()
     }
@@ -105,9 +105,9 @@ impl<'d> McOut<'d> {
         self.dialects.map_or(0, |d| d.mode(ns))
     }
 
-    /// 完整名为 `name` 的 op 已注册（扩展是否启用就看它的 op 有没有注册）
-    pub fn has_op(&self, name: &str) -> bool {
-        self.dialects.is_some_and(|d| d.has_op(name))
+    /// op 类型 `T` 已注册（扩展是否启用就看它的 op 有没有注册）
+    pub fn has<T: for<'a> Op<'a>>(&self) -> bool {
+        self.dialects.is_some_and(|d| d.has::<T>())
     }
 
     /// 写字节

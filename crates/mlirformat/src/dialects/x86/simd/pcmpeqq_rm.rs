@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.pcmpeqq_rm",
     asmfmt = "pcmpeqq $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F 38 29 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 38 29 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PcmpeqqRm {

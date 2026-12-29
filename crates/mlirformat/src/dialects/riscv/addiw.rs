@@ -6,10 +6,12 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
+use super::c_addiw::CAddiw;
+use super::cimm::CImm;
+use super::rvc::Rvc;
 use super::itype::{Fields, Form, Alias};
 use super::reg::Gpr;
 use super::symbol::Lo12;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// ADDIW：低 32 位加立即数，结果符号扩展
@@ -33,7 +35,7 @@ pub struct Addiw {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.addiw", mnemonic: "addiw", aliases: &[Alias::Imm("sext.w", 0)], funct3: 0, word: true, rvc: &[Rvc::Addiw] };
+const FORM: Form = Form { op: "riscv.addiw", mnemonic: "addiw", aliases: &[Alias::Imm("sext.w", 0)], funct3: 0, word: true };
 
 impl From<Fields> for Addiw {
     fn from(f: Fields) -> Self {
@@ -70,7 +72,13 @@ impl<'a> MCParse<'a> for Addiw {
 }
 
 impl MCPrint for Addiw {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if let Lo12::Imm(v) = self.imm
+            && c.put(CAddiw { rs1: self.rs1, rd: self.rd.into(), imm: CImm(v), ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }

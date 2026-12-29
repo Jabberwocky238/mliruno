@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.sqrtpd_rm",
     asmfmt = "sqrtpd $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F 51 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F 51 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct SqrtpdRm {

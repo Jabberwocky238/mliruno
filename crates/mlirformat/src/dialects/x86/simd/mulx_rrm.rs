@@ -10,8 +10,7 @@ use super::*;
     mcfmt = "w32: VEX.128.F2.0F38.W0(dst2) F6 /r(dst, addr) disp8*1 rdx=edx \
         | w32: EVEX.128.F2.0F38.W0(dst2) F6 /r(dst, addr) disp8*1 rdx=edx \
         | w64: VEX.128.F2.0F38.W1(dst2) F6 /r(dst, addr) disp8*1 rdx=rdx \
-        | w64: EVEX.128.F2.0F38.W1(dst2) F6 /r(dst, addr) disp8*1 rdx=rdx",
-    traits(AttrSizedOperandSegments)
+        | w64: EVEX.128.F2.0F38.W1(dst2) F6 /r(dst, addr) disp8*1 rdx=rdx"
 )]
 #[derive(PartialEq)]
 pub struct MulxRrm {

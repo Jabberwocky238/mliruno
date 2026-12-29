@@ -6,11 +6,13 @@ use alloc::string::String;
 
 use mlircontext::Context;
 
+use super::c_lui::CLui;
+use super::cimm::CImm;
+use super::rvc::Rvc;
 use super::upper::{Fields, Form};
 use super::fixups::HI20;
 use super::reg::Gpr;
 use super::symbol::Hi20;
-use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// LUI：装入高 20 位
@@ -28,7 +30,7 @@ pub struct Lui {
     pub imm: Hi20,
 }
 
-const FORM: Form = Form { op: "riscv.lui", mnemonic: "lui", modifier: "hi", fixup: HI20, opcode: 0x37, rvc: &[Rvc::Lui] };
+const FORM: Form = Form { op: "riscv.lui", mnemonic: "lui", modifier: "hi", fixup: HI20, opcode: 0x37 };
 
 impl From<Fields> for Lui {
     fn from(f: Fields) -> Self {
@@ -65,7 +67,13 @@ impl<'a> MCParse<'a> for Lui {
 }
 
 impl MCPrint for Lui {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        let mut c = Rvc::new(ctx, ssa, out);
+        if let Hi20::Imm(v) = self.imm
+            && c.put(CLui { rd: self.rd.into(), imm: CImm(if v >= 0x8_0000 { v - 0x10_0000 } else { v }), ..Default::default() })
+        {
+            return Ok(());
+        }
         FORM.mc_print(&self.fields(), out)
     }
 }

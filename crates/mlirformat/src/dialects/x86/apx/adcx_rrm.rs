@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "adcx $dst:r32, $src1:r32, $addr:m32 \
         | adcx $dst:r64, $src1:r64, $addr:m64",
     mcfmt = "EVEX.128.66.MAP4.W0.ND(dst) 66 /r(src1, addr) disp8*1 \
-        | EVEX.128.66.MAP4.W1.ND(dst) 66 /r(src1, addr) disp8*1",
-    traits(AttrSizedOperandSegments)
+        | EVEX.128.66.MAP4.W1.ND(dst) 66 /r(src1, addr) disp8*1"
 )]
 #[derive(PartialEq)]
 pub struct AdcxRrm {

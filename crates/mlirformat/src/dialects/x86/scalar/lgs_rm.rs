@@ -8,8 +8,7 @@ use super::*;
         | lgs $dst:r64, $addr:m",
     mcfmt = "w16: 66 0F B5 /r({dst, src1}, addr) o16 \
         | w32: 0F B5 /r(dst, addr) o32 \
-        | w64: REX.W 0F B5 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | w64: REX.W 0F B5 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct LgsRm {

@@ -8,8 +8,7 @@ use super::*;
         | shld $addr:m64, $src1:r64, <cl>",
     mcfmt = "66 0F A5 /r(src1, addr) o16 \
         | 0F A5 /r(src1, addr) o32 \
-        | REX.W 0F A5 /r(src1, addr)",
-    traits(AttrSizedOperandSegments)
+        | REX.W 0F A5 /r(src1, addr)"
 )]
 #[derive(PartialEq)]
 pub struct ShldMrf {

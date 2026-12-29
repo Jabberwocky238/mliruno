@@ -8,8 +8,7 @@ use super::*;
         | mov $addr:m32, <eax>",
     mcfmt = "w8: A2 id(addr) N.E. rax=al \
         | w16: 66 A3 id(addr) o16 N.E. rax=ax \
-        | w32: A3 id(addr) o32 N.E. rax=eax",
-    traits(AttrSizedOperandSegments)
+        | w32: A3 id(addr) o32 N.E. rax=eax"
 )]
 #[derive(PartialEq)]
 pub struct MovMf {

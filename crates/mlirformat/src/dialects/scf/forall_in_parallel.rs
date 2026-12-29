@@ -3,7 +3,8 @@ use super::*;
 /// `scf.forall.in_parallel { .. } {attrs}`：没有终结符
 #[mlir::op(
     "scf.forall.in_parallel",
-    traits(Pure, HasOnlyGraphRegion, IsTerminator, NoTerminator, ReturnLike, SingleBlock, InParallelBody(region))
+    traits(Pure, HasOnlyGraphRegion, IsTerminator, NoTerminator, ReturnLike, SingleBlock),
+    verify(InParallelBody(region))
 )]
 pub struct InParallelOp {
     pub region: RegionId,

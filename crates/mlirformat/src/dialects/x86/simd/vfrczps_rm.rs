@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vfrczps $dst:xmm1, $addr:m128 \
         | vfrczps $dst:ymm1, $addr:m256",
     mcfmt = "XOP.128.09.W0 80 /r(dst, addr) \
-        | XOP.256.09.W0 80 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | XOP.256.09.W0 80 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VfrczpsRm {

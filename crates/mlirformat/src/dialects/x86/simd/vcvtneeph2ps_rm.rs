@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vcvtneeph2ps $dst:xmm1, $addr:m128 \
         | vcvtneeph2ps $dst:ymm1, $addr:m256",
     mcfmt = "VEX.128.66.0F38.W0 B0 /r(dst, addr) \
-        | VEX.256.66.0F38.W0 B0 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | VEX.256.66.0F38.W0 B0 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vcvtneeph2psRm {

@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vbmacor16x16x16 $dst:ymm1 {k1}{z}, $src2:ymm2, $src3:ymm3 \
         | vbmacor16x16x16 $dst:zmm1 {k1}{z}, $src2:zmm2, $src3:zmm3",
     mcfmt = "EVEX.256.MAP6.W0(src2) 80 /r({dst, src1}, src3) \
-        | EVEX.512.MAP6.W0(src2) 80 /r({dst, src1}, src3)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.MAP6.W0(src2) 80 /r({dst, src1}, src3)"
 )]
 #[derive(PartialEq)]
 pub struct Vbmacor16x16x16Rrr {

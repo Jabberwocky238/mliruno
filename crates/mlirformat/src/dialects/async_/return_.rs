@@ -4,7 +4,8 @@ use super::*;
 #[mlir::op(
     "async.return",
     format = "attr-dict ($operands^ `:` type($operands))?",
-    traits(Pure, IsTerminator, ReturnLike, HasParent(FuncOp), AsyncReturn(operands))
+    traits(Pure, IsTerminator, ReturnLike),
+    verify(HasParent(FuncOp), AsyncReturn(operands))
 )]
 pub struct ReturnOp {
     pub operands: Vec<ValueId>,

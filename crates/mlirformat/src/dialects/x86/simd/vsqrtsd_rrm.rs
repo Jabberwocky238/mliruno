@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vsqrtsd $dst:xmm1, $src1:xmm2, $addr:m64 \
         | vsqrtsd $dst:xmm1 {k1}{z}, $src1:xmm2, $addr:m64",
     mcfmt = "VEX.LIG.F2.0F.WIG(src1) 51 /r(dst, addr) \
-        | EVEX.LIG.F2.0F.W1(src1) 51 /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.LIG.F2.0F.W1(src1) 51 /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct VsqrtsdRrm {

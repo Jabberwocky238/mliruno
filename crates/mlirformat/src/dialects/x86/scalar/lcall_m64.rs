@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.lcall_m64",
     asmfmt = "lcall $addr:m",
-    mcfmt = "REX.W FF /3(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "REX.W FF /3(addr)"
 )]
 #[derive(PartialEq)]
 pub struct LcallM64 {

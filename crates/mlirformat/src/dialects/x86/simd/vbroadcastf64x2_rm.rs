@@ -6,8 +6,7 @@ use super::*;
     asmfmt = "vbroadcastf64x2 $dst:ymm1 {k1}{z}, $addr:m128 \
         | vbroadcastf64x2 $dst:zmm1 {k1}{z}, $addr:m128",
     mcfmt = "EVEX.256.66.0F38.W1 1A /r(dst, addr) \
-        | EVEX.512.66.0F38.W1 1A /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W1 1A /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vbroadcastf64x2Rm {

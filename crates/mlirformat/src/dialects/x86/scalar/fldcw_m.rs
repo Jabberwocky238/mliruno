@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.fldcw_m",
     asmfmt = "fldcw $addr:m16",
-    mcfmt = "D9 /5(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "D9 /5(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FldcwM {

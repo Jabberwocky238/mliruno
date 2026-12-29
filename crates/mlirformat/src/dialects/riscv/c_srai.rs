@@ -1,82 +1,29 @@
 //! `riscv.c_srai`：C.SRAI（C 扩展），`c.srai a1, 2`。注册了它，C 扩展里这种形式就算启用。
-//!
-//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, ValueId};
-
-use super::cform::{Fields, Form};
-use super::reg::{AnyReg, Gpr};
-use super::rvc::Rvc;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
+use super::cimm::CImm;
+use super::regin::GprC;
+use crate::mlir;
 
 /// C.SRAI：算术右移，`srai rd', rd', shamt`
 #[mlir::op(
     "riscv.c_srai",
     format = "$rs1 ` ` `[` `imm` `=` $imm `]` attr-dict `:` type($rs1) `->` type($rd)",
+    asmfmt = "`c.srai` $rd `,` $imm",
+    mcfmt = "100 imm[5] 01 {rd, rs1}:3 imm[4:0] 01",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct CSrai {
     /// 源寄存器 rs1
-    #[dtype(reg = Gpr)]
+    #[dtype(reg = GprC)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
     #[dtype]
-    pub rd: Gpr,
+    pub rd: GprC,
     /// 立即数
-    pub imm: i64,
-}
-
-const FORM: Form = Form { op: "riscv.c_srai", rvc: Rvc::Srai };
-
-/// 结果寄存器（通用）
-fn gpr(r: Option<AnyReg>) -> Gpr {
-    match r {
-        Some(AnyReg::X(g)) => g,
-        _ => Gpr::default(),
-    }
-}
-
-impl From<Fields> for CSrai {
-    fn from(f: Fields) -> Self {
-        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: gpr(f.rd), imm: f.imm, ..Self::default() }
-    }
-}
-
-impl CSrai {
-    fn fields(&self) -> Fields {
-        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(self.rd)), imm: self.imm }
-    }
-}
-
-impl<'a> AsmParse<'a> for CSrai {
-    const MNEMONICS: &'static [&'static str] = &["c.srai"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for CSrai {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for CSrai {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for CSrai {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
-    }
+    pub imm: CImm<0, 63, 1, true>,
 }
 
 #[cfg(test)]

@@ -18,8 +18,7 @@ use super::*;
         | REX.W FF /0(addr) \
         | F0 REX.W FF /0(addr) \
         | FE /0(addr) \
-        | F0 FE /0(addr)",
-    traits(AttrSizedOperandSegments)
+        | F0 FE /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct IncM {

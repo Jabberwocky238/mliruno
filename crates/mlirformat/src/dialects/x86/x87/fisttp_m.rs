@@ -8,8 +8,7 @@ use super::*;
         | fisttp $addr:m64",
     mcfmt = "DF /1(addr) \
         | DB /1(addr) \
-        | DD /1(addr)",
-    traits(AttrSizedOperandSegments)
+        | DD /1(addr)"
 )]
 #[derive(PartialEq)]
 pub struct FisttpM {

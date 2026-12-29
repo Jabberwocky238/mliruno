@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vcmpsd_rrmi",
     asmfmt = "vcmpsd $dst:xmm1, $src1:xmm2, $addr:m64, $imm:imm8",
-    mcfmt = "VEX.LIG.F2.0F.WIG(src1) C2 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "VEX.LIG.F2.0F.WIG(src1) C2 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VcmpsdRrmi {

@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.lkgs_m",
     asmfmt = "lkgs $addr:m16",
-    mcfmt = "F2 0F 00 /6(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "F2 0F 00 /6(addr)"
 )]
 #[derive(PartialEq)]
 pub struct LkgsM {

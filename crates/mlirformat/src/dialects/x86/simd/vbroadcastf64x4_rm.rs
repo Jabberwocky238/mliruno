@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.vbroadcastf64x4_rm",
     asmfmt = "vbroadcastf64x4 $dst:zmm1 {k1}{z}, $addr:m256",
-    mcfmt = "EVEX.512.66.0F38.W1 1B /r(dst, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "EVEX.512.66.0F38.W1 1B /r(dst, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vbroadcastf64x4Rm {

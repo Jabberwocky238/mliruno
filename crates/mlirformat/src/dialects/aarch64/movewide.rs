@@ -15,7 +15,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
 use super::common::{asm_gpr, asm_imm_width, gpr_read, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, R31};
@@ -54,7 +54,7 @@ impl HwRange {
 }
 
 impl Constraint<(&u8, &Gpr)> for HwRange {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (hw, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
+    fn check((hw, rd): (&u8, &Gpr)) -> Result<(), VerifyMsg> {
         Self::ok(*hw, *rd).map_err(|e| String::from(e).into())
     }
 }

@@ -8,8 +8,7 @@ use super::*;
         | vcmpph $dst:k1 {k1}, $src1:zmm2, $addr:m512/m16bcst, $imm:imm8",
     mcfmt = "EVEX.128.0F3A.W0(src1) C2 /r(dst, addr) ib(imm) \
         | EVEX.256.0F3A.W0(src1) C2 /r(dst, addr) ib(imm) \
-        | EVEX.512.0F3A.W0(src1) C2 /r(dst, addr) ib(imm)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.0F3A.W0(src1) C2 /r(dst, addr) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct VcmpphRrmi {

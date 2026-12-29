@@ -32,7 +32,7 @@ pub struct Slti {
     pub pair: Option<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.slti", mnemonic: "slti", aliases: &[], funct3: 2, word: false, rvc: &[] };
+const FORM: Form = Form { op: "riscv.slti", mnemonic: "slti", aliases: &[], funct3: 2, word: false };
 
 impl From<Fields> for Slti {
     fn from(f: Fields) -> Self {

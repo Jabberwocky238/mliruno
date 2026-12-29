@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.psignb_xm",
     asmfmt = "psignb $dst:mm1, $addr:m64",
-    mcfmt = "0F 38 08 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 38 08 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PsignbXm {

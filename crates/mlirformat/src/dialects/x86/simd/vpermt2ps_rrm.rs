@@ -8,8 +8,7 @@ use super::*;
         | vpermt2ps $dst:zmm1 {k1}{z}, $src2:zmm2, $addr:m512/m32bcst",
     mcfmt = "EVEX.128.66.0F38.W0(src2) 7F /r({dst, src1}, addr) \
         | EVEX.256.66.0F38.W0(src2) 7F /r({dst, src1}, addr) \
-        | EVEX.512.66.0F38.W0(src2) 7F /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+        | EVEX.512.66.0F38.W0(src2) 7F /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct Vpermt2psRrm {

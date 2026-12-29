@@ -25,7 +25,7 @@ pub struct Tail {
     pub implicit_uses: Vec<ValueId>,
 }
 
-const FORM: Form = Form { op: "riscv.tail", kind: Kind::Tail, rvc: &[] };
+const FORM: Form = Form { op: "riscv.tail", kind: Kind::Tail };
 
 impl From<Fields> for Tail {
     fn from(f: Fields) -> Self {

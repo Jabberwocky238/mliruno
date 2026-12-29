@@ -169,7 +169,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, ValueId};
 
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, ContextConstraint, SsaCfg};
 
 /// 张量类型的（秩，各维；无秩为 `None`）
 fn tensor_dims(t: &Type<'_>) -> Option<Option<Vec<Dim>>> {
@@ -227,13 +227,13 @@ fn same_elem(a: &Type<'_>, b: &Type<'_>, an: &str, bn: &str) -> Result<(), Strin
 /// `ReduceAxis(input, axis, output)`：上游 `verifyReduceOp`（reduce_all / any / max / min / product / sum）
 pub struct ReduceAxis;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ReduceAxis {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, axis, output): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for ReduceAxis {
+    fn check((input, axis, output): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Some(axis) = axis.as_i64() else { return Ok(()) };
         if axis < 0 {
             return Err(String::from("reduce axis must not be negative"));
         }
-        let in_rank = tensor_dims(ssa.value(*input).ty()).flatten().map(|d| d.len() as i64);
+        let in_rank = tensor_dims(input).flatten().map(|d| d.len() as i64);
         if let Some(r) = in_rank
             && axis >= r
             && (axis != 0 || r != 0)
@@ -263,7 +263,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ReduceAxis 
 pub struct ConstShape;
 
 impl Constraint<(&Attribute<'static>, &Type<'static>)> for ConstShape {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (values, output): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check((values, output): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Attribute::Builtin { ty: Some(t), .. } = values else { return Ok(()) };
         let Some(Some(dims)) = tensor_dims(t) else { return Ok(()) };
         if dims.len() != 1 {
@@ -281,12 +281,12 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for ConstShape {
 /// `DimAxis(input1, axis, output)`（`DimOp::verify`）
 pub struct DimAxis;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for DimAxis {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, axis, output): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for DimAxis {
+    fn check((input, axis, output): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         if shape_rank(output) != Some(1) {
             return Err(format!("expect output shape type to contain one element, got {output}"));
         }
-        if let Some(Some(d)) = tensor_dims(ssa.value(*input).ty())
+        if let Some(Some(d)) = tensor_dims(input)
             && let Some(a) = axis.as_i64()
             && (a < 0 || a >= d.len() as i64)
         {
@@ -299,13 +299,13 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for DimAxis {
 /// `ReverseAxis(input1, axis)`（`ReverseOp::verify`）
 pub struct ReverseAxis;
 
-impl Constraint<(&ValueId, &Attribute<'static>)> for ReverseAxis {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, axis): (&ValueId, &Attribute<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>)> for ReverseAxis {
+    fn check((input, axis): (&Type<'_>, &Attribute<'static>)) -> Result<(), String> {
         let Some(a) = axis.as_i64() else { return Ok(()) };
         if a < 0 {
             return Err(String::from("expected non-negative reverse axis"));
         }
-        if let Some(Some(d)) = tensor_dims(ssa.value(*input).ty()) {
+        if let Some(Some(d)) = tensor_dims(input) {
             let r = d.len() as i64;
             if a >= r && (a != 0 || r != 0) {
                 return Err(format!("expect input tensor rank ({r}) to be larger than reverse axis ({a})"));
@@ -318,9 +318,9 @@ impl Constraint<(&ValueId, &Attribute<'static>)> for ReverseAxis {
 /// `TableShape(input1, output)`（`TableOp::verify`）
 pub struct TableShape;
 
-impl Constraint<(&ValueId, &Type<'static>)> for TableShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, output): (&ValueId, &Type<'static>)) -> Result<(), String> {
-        let it = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Type<'static>)> for TableShape {
+    fn check((input, output): (&Type<'_>, &Type<'static>)) -> Result<(), String> {
+        let it = input;
         let (Some(Some(i)), Some(Some(o))) = (tensor_dims(it), tensor_dims(output)) else { return Ok(()) };
         ranks_match(it, output, "input", "result")?;
         for (k, (a, b)) in i.iter().zip(&o).enumerate() {
@@ -337,11 +337,11 @@ impl Constraint<(&ValueId, &Type<'static>)> for TableShape {
 /// `SelectTypes(input1, input2, input3, output)`（`SelectOp::verify`）
 pub struct SelectTypes;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for SelectTypes {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (pred, on_true, on_false, output): (&ValueId, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
-        same_elem(ssa.value(*on_true).ty(), output, "input", "output")?;
-        same_elem(ssa.value(*on_false).ty(), output, "input", "output")?;
-        let pt = ssa.value(*pred).ty();
+impl Constraint<(&Type<'_>, &Type<'_>, &Type<'_>, &Type<'static>)> for SelectTypes {
+    fn check((pred, on_true, on_false, output): (&Type<'_>, &Type<'_>, &Type<'_>, &Type<'static>)) -> Result<(), String> {
+        same_elem(on_true, output, "input", "output")?;
+        same_elem(on_false, output, "input", "output")?;
+        let pt = pred;
         let Some(e) = elem_of(pt) else { return Err(format!("expect shaped tensor for input1, got {pt}")) };
         if !int_w(e, 1) {
             return Err(format!("expect element type of bool for input1, got {e}"));
@@ -353,12 +353,12 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for SelectTypes 
 /// `ConcatShapeRanks(input, output)`（`ConcatShapeOp::verify`）
 pub struct ConcatShapeRanks;
 
-impl Constraint<(&Vec<ValueId>, &Type<'static>)> for ConcatShapeRanks {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inputs, output): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&[&Type<'_>], &Type<'static>)> for ConcatShapeRanks {
+    fn check((inputs, output): (&[&Type<'_>], &Type<'static>)) -> Result<(), String> {
         if inputs.is_empty() {
             return Err(String::from("requires at least one input shape"));
         }
-        let ranks: Vec<usize> = inputs.iter().filter_map(|&v| shape_rank(ssa.value(v).ty())).collect();
+        let ranks: Vec<usize> = inputs.iter().filter_map(|&v| shape_rank(v)).collect();
         if ranks.contains(&0) {
             return Err(String::from("requires all inputs shapes have a rank greater than 0"));
         }
@@ -375,12 +375,12 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for ConcatShapeRanks {
 /// `ArgMaxAxis(input, axis, output)`（`ArgMaxOp::verify`）
 pub struct ArgMaxAxis;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ArgMaxAxis {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, axis, output): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for ArgMaxAxis {
+    fn check((input, axis, output): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         if !elem_of(output).is_some_and(|e| matches!(e, Type::Integer { .. } | Type::Index)) {
             return Err(String::from("result tensor is not of integer type"));
         }
-        let Some(Some(i)) = tensor_dims(ssa.value(*input).ty()) else { return Ok(()) };
+        let Some(Some(i)) = tensor_dims(input) else { return Ok(()) };
         let Some(a) = axis.as_i64() else { return Ok(()) };
         if a < 0 || a >= i.len() as i64 {
             return Err(String::from("specified axis is outside the rank of the tensor"));
@@ -408,7 +408,7 @@ fn const_shape_values(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Vec<i64>> {
 /// `TileMultiples(input1, multiples, output)`（`TileOp::verify`）
 pub struct TileMultiples;
 
-impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for TileMultiples {
+impl ContextConstraint<(&ValueId, &ValueId, &Type<'static>)> for TileMultiples {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, multiples, output): (&ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
         let it = ssa.value(*input).ty();
         same_elem(it, output, "input", "output")?;
@@ -472,7 +472,7 @@ fn compatible_shapes(a: &Type<'_>, b: &Type<'_>) -> bool {
 /// `NegateOperands(input1, input1_zp, output_zp, output)`（`NegateOp::verify`）
 pub struct NegateOperands;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for NegateOperands {
+impl ContextConstraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for NegateOperands {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, izp, ozp, output): (&ValueId, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
         let it = ssa.value(*input).ty();
         same_elem(it, output, "input", "output")?;
@@ -496,9 +496,9 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for NegateOperan
 /// `TransposePerms(input1, perms, output)`（`TransposeOp::verify`）
 pub struct TransposePerms;
 
-impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for TransposePerms {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, perms, output): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
-        let it = ssa.value(*input).ty();
+impl Constraint<(&Type<'_>, &Attribute<'static>, &Type<'static>)> for TransposePerms {
+    fn check((input, perms, output): (&Type<'_>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let it = input;
         same_elem(it, output, "input", "output")?;
         let Some(p) = perms.ints() else { return Ok(()) };
         let (i, o) = (tensor_dims(it).flatten(), tensor_dims(output).flatten());
@@ -544,7 +544,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for TransposePe
 /// `PadShape(input1, padding, pad_const, output)`（`PadOp::verify`）
 pub struct PadShape;
 
-impl Constraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for PadShape {
+impl ContextConstraint<(&ValueId, &ValueId, &ValueId, &Type<'static>)> for PadShape {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, padding, pad_const, output): (&ValueId, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
         let it = ssa.value(*input).ty();
         same_elem(it, output, "input", "output")?;

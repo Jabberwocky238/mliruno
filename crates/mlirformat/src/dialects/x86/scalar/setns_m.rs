@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.setns_m",
     asmfmt = "setns $addr:m8",
-    mcfmt = "0F 99 /0(addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "0F 99 /0(addr)"
 )]
 #[derive(PartialEq)]
 pub struct SetnsM {

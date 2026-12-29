@@ -4,8 +4,7 @@ use super::*;
 #[mlir::op(
     "x86.psllq_rm",
     asmfmt = "psllq $dst:xmm1, $addr:m128",
-    mcfmt = "66 0F F3 /r({dst, src1}, addr)",
-    traits(AttrSizedOperandSegments)
+    mcfmt = "66 0F F3 /r({dst, src1}, addr)"
 )]
 #[derive(PartialEq)]
 pub struct PsllqRm {
