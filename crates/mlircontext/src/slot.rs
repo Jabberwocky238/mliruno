@@ -5,9 +5,10 @@
 //! 属性字段的读写按它取写法（mlirformat 的 `PropValue`）；不必为每个 op 手写读写，就能按槽通用地编解码（如 CalVX 的
 //! `.cvx` / `.cvxo`）。
 
+use alloc::boxed::Box;
 use core::hash::{Hash, Hasher};
 
-use crate::{Interners, Part, Signedness, Ty, TypeData};
+use crate::{Interners, Part, Signedness, Sym, Ty, TypeData};
 
 /// 槽里有几个
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +47,7 @@ pub struct Slot {
 
 impl Slot {
     /// properties 的名字，按存的次序：槽位表 `slots` 里的各属性槽，再是分段属性（`segs`：有没有 operand / 结果分段）
-    pub fn prop_names(slots: &'static [Slot], segs: [bool; 2]) -> impl Iterator<Item = &'static str> {
+    pub fn prop_names(slots: &[Slot], segs: [bool; 2]) -> impl Iterator<Item = &'static str> {
         slots
             .iter()
             .filter(|s| s.part.is_none())
@@ -56,7 +57,7 @@ impl Slot {
     }
 
     /// 名为 `name` 的 property 在存储里的序号（同 [`Self::prop_names`] 的次序）
-    pub fn prop_index(slots: &'static [Slot], segs: [bool; 2], name: &str) -> Option<usize> {
+    pub fn prop_index(slots: &[Slot], segs: [bool; 2], name: &str) -> Option<usize> {
         Self::prop_names(slots, segs).position(|n| n == name)
     }
 
@@ -82,12 +83,12 @@ impl Slot {
     }
 }
 
-/// 一种 op 的槽位表，按注册编号登记（[`Interners::declare_slots`]）：properties 按槽位次序只存值，名字从这里取
+/// 一种 op 的 property 名，按注册编号登记（[`Interners::declare_slots`]）：properties 按槽位次序只存值，名字从这里取
 #[derive(Debug)]
 pub struct KindSlots {
     kind: u32,
-    slots: &'static [Slot],
-    segs: [bool; 2],
+    /// 按存的次序（[`Slot::prop_names`]）
+    names: Box<[Sym]>,
 }
 
 /// 只按编号比较、入哈希（与按编号查的键 `u32` 同哈希）
@@ -106,22 +107,18 @@ impl PartialEq for KindSlots {
 impl Eq for KindSlots {}
 
 impl KindSlots {
-    pub(crate) fn new(kind: u32, slots: &'static [Slot], segs: [bool; 2]) -> Self {
-        Self { kind, slots, segs }
+    pub(crate) fn new(kind: u32, names: Box<[Sym]>) -> Self {
+        Self { kind, names }
     }
 
     pub(crate) fn kind(&self) -> u32 {
         self.kind
     }
 
-    /// 槽位表
-    pub fn slots(&self) -> &'static [Slot] {
-        self.slots
-    }
-
     /// properties 的名字，按存的次序：各 property 槽，再是分段属性（有的话）
-    pub fn prop_names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        Slot::prop_names(self.slots, self.segs)
+    #[inline]
+    pub fn prop_names(&self) -> &[Sym] {
+        &self.names
     }
 }
 
