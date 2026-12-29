@@ -1,12 +1,12 @@
 //! 数组长优化（MLIR `XeGPUArrayLengthOptimization.cpp`）：最内维是子组宽的整数倍且更宽的 2D 描述符，改成按子组宽
 //! 分块、数组长 = 倍数；`load_nd` 的结果改成各块沿非最内维堆起来，`extract_strided_slice` 的偏移跟着换算。
 
+use crate::analysis::LayoutOps;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, MemRefType, OpId, Type};
 use mlirformat::dialects::xegpu::TensorDesc;
 
-use super::layout::LayoutOps;
 use mlirformat::dialects::{vector, xegpu};
 
 use crate::{Rewriter, Rule};

@@ -4,16 +4,15 @@
 //! - 循环由内到外处理，内层提出来的 op 还能被外层再提。
 //! - 有副作用的 op 只在循环静态地至少执行一次时才提；仿射读写在同一循环里有对同一 memref 的写（读写时还有读）就不提。
 
-mod invariance;
 
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use invariance::Invariance;
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
 use mlirformat::{At, SsaCfg};
 
+use crate::analysis::AffineInvariance;
 use crate::passes::affine_apply::{AffineForLoop, MapComposer};
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -36,7 +35,7 @@ impl AffineLoopInvariantCodeMotion {
     fn hoistable(&self, cx: PassCx<'_>, ssa: &SsaCfg<'_>, lp: OpId, f: affine::ForOp) -> Vec<OpId> {
         let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
         let guaranteed = AffineForLoop::new(composer, f.clone()).static_trip_count().is_some_and(|n| n > 0);
-        let mut inv = Invariance::new(cx.ctx(), cx.dialects(), ssa, lp, f.region);
+        let mut inv = AffineInvariance::new(cx.ctx(), cx.dialects(), ssa, lp, f.region);
         let Some(&body) = ssa.region(f.region).blocks().first() else { return Vec::new() };
         let mut out = Vec::new();
         for o in ssa.block(body).ops() {

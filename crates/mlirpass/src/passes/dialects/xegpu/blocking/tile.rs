@@ -1,20 +1,18 @@
 //! 每个 op 的块形状与要不要展开（MLIR `XeGPUBlockingPass::getTileShape` / `needsUnroll`）。
 
+use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims};
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{vector, xegpu};
 
-use crate::passes::dialects::xegpu::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use crate::passes::dialects::xegpu::layout::LayoutOps;
-use crate::passes::dialects::xegpu::recover::Layouts;
 use crate::PassCx;
 
 /// 值（向量或描述符）的形状
 pub(super) fn shape_of(ty: &Type<'_>) -> Option<Vec<i64>> {
-    fixed_dims(ty).or_else(|| Some(TensorDesc::of(ty)?.shape))
+    fixed_vector_dims(ty).or_else(|| Some(TensorDesc::of(ty)?.shape))
 }
 
 /// 布局给出的块形状：子组级布局的 `inst_data`，没有就是整个形状
@@ -29,14 +27,14 @@ fn ty(ssa: &SsaCfg<'_>, v: ValueId) -> Type<'static> {
 }
 
 /// 第 `idx` 个操作数的块形状
-pub(super) fn operand_tile(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId, idx: usize) -> Option<Vec<i64>> {
+pub(super) fn operand_tile(ssa: &SsaCfg<'_>, ls: &mut XeGpuLayouts, op: OpId, idx: usize) -> Option<Vec<i64>> {
     let v = ssa.op(op).operand(idx);
     let l = ls.operand(ssa, op, idx);
     tile_of(l.as_ref(), &ty(ssa, v))
 }
 
 /// 结果的块形状
-pub(super) fn result_tile(ssa: &SsaCfg<'_>, ls: &mut Layouts, v: ValueId) -> Option<Vec<i64>> {
+pub(super) fn result_tile(ssa: &SsaCfg<'_>, ls: &mut XeGpuLayouts, v: ValueId) -> Option<Vec<i64>> {
     let l = ls.value(ssa, v);
     tile_of(l.as_ref(), &ty(ssa, v))
 }
@@ -48,7 +46,7 @@ pub(super) fn elementwise(cx: PassCx<'_>, ssa: &SsaCfg<'_>, op: OpId) -> bool {
 }
 
 /// op 的目标块形状（`dpas` 为 `[批.., M, K, N]`）
-pub(super) fn op_tile(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> Option<Vec<i64>> {
+pub(super) fn op_tile(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ls: &mut XeGpuLayouts, op: OpId) -> Option<Vec<i64>> {
     let r = ssa.op(op);
     if r.is::<xegpu::CreateNdDescOp>() {
         return result_tile(ssa, ls, r.result(0));
@@ -146,7 +144,7 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ls: &mut Layouts, op: Op
 }
 
 /// 是否要展开：有工作组级布局的不展开；有操作数或结果的块形状与本身形状不同（描述符则是布局带 `inst_data`）才展开
-pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> bool {
+pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut XeGpuLayouts, op: OpId) -> bool {
     let r = ssa.op(op);
     let n = r.operands().len();
     let results: Vec<ValueId> = r.results().to_vec();
@@ -159,11 +157,11 @@ pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> bool
         if let Some(td) = TensorDesc::of(&t) {
             return td.layout.is_some_and(|l| !l.inst_data().is_empty());
         }
-        fixed_dims(&t).is_some_and(|d| d != tile)
+        fixed_vector_dims(&t).is_some_and(|d| d != tile)
     };
     let operands = (0..n).any(|i| operand_tile(ssa, ls, op, i).is_some_and(|t| unrollable(r.operand(i), &t)));
     let res = results.iter().any(|&v| result_tile(ssa, ls, v).is_some_and(|t| unrollable(v, &t)));
     // 带 `inst_data` 的 `convert_layout` 要去掉它；标量的直接用源（上游的展开规则也会处理）
-    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_dims(ssa.interners().legacy_type(c.result)).is_none() || Layout::of(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
+    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_vector_dims(ssa.interners().legacy_type(c.result)).is_none() || Layout::of(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
     operands || res || convert
 }

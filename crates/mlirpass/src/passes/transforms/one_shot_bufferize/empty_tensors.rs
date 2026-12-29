@@ -14,10 +14,9 @@ use mlircontext::OpId;
 use mlirformat::dialects::{builtin, tensor};
 use mlirformat::{At, Def, SsaCfg};
 
+use crate::analysis::{OneShotAnalyzer, OneShotModule};
 use crate::analysis::BlockDominance;
 use crate::passes::transforms::move_definitions::DefinitionMover;
-use super::analyzer::Analyzer;
-use super::module::ModuleAnalysis;
 use super::OneShotBufferize;
 use crate::{BufferAnalysis, BufferizeOptions, Bufferizer, Pass, PassCx, PassError, Rewriter, Traversal};
 
@@ -40,9 +39,9 @@ impl Pass for EliminateEmptyTensors {
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
         let state = if module {
-            ModuleAnalysis::new(ssa, &pass, cx.ctx()).run(op).map_err(|f| f.pass_error(self.name()))?.0
+            OneShotModule::new(ssa, pass.config(), cx.ctx()).run(op).map_err(|f| f.pass_error(self.name()))?.0
         } else {
-            let mut an = Analyzer::new(ssa, &pass, cx.ctx());
+            let mut an = OneShotAnalyzer::new(ssa, pass.config(), cx.ctx());
             an.run(op).map_err(|f| f.pass_error(self.name()))?;
             an.into_state()
         };

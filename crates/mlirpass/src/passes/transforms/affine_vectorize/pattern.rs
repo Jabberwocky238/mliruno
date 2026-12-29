@@ -6,11 +6,11 @@ use alloc::vec::Vec;
 use mlircontext::OpId;
 use mlirformat::dialects::affine;
 
-use super::{Analysis, Match};
+use super::{AffineLoops, Match};
 
 /// `For(filter, For(filter, ..))`
 pub(super) struct Pattern<'p, 'r, 's, 'a> {
-    pub(super) an: &'p Analysis<'r, 's, 'a>,
+    pub(super) an: &'p AffineLoops<'r, 's, 'a>,
     pub(super) parallel: &'p BTreeSet<OpId>,
     pub(super) fastest: &'p dyn Fn(usize) -> i64,
     pub(super) depth: usize,

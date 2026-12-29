@@ -4,6 +4,7 @@
 //! 上游用 `createOrFold` 建这些 index 运算：能折的当场折掉（`x + 0`、`x * 1`、`x % 1`、两个常量等），折成常量的
 //! 在原地新建一个常量；这里照做，保证输出的 op 序列与上游一致。
 
+use crate::analysis::{tile_offsets, LayoutOps};
 use mlircontext::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
@@ -11,9 +12,8 @@ use alloc::vec::Vec;
 use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
-use crate::passes::dialects::xegpu::common::{Ofr, index, tile_offsets};
+use crate::passes::dialects::xegpu::common::{Ofr, index};
 use mlirformat::dialects::xegpu::DistributeLayout as Layout;
-use crate::passes::dialects::xegpu::layout::LayoutOps;
 use crate::Rewriter;
 
 /// 常量值转成静态的（MLIR `getAsOpFoldResult`）

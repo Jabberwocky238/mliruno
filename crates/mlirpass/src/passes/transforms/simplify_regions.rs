@@ -13,11 +13,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, Part, RegionId, Traits, ValueId};
-use mlirformat::{Def, Dialects, SsaCfg};
-use smallvec::{SmallVec, smallvec};
+use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, RegionId, ValueId};
+use mlirformat::{Dialects, SsaCfg};
+use smallvec::SmallVec;
 
-use crate::behaviors::MemEffects;
+use crate::analysis::{ops_equivalent, post_order, BlockNumbering, RegionLive};
 use crate::{Behaviors, BranchTable};
 
 /// 区域化简做到哪一步（MLIR 的 `GreedySimplifyRegionLevel`，不含 `Disabled`）
@@ -51,31 +51,6 @@ fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>) -> Vec<RegionId> {
         return Vec::new();
     }
     ssa.op(o).regions().to_vec()
-}
-
-/// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）。多数 region 只有一个块，不分配
-fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> SmallVec<[BlockId; 2]> {
-    // 各块的后继取一次、放在栈里（原来每看一个后继都重取块与末尾 op 的节点）
-    let succs = |b: BlockId| -> &[BlockId] { ssa.block(b).last_op().map_or(&[], |t| ssa.op(t).successors()) };
-    let first = succs(entry);
-    if first.is_empty() {
-        return smallvec![entry];
-    }
-    let mut seen = IdSet::from_iter([entry]);
-    let mut out = SmallVec::new();
-    let mut stack = vec![(entry, 0usize, first)];
-    while let Some(&mut (b, ref mut i, ss)) = stack.last_mut() {
-        if let Some(&s) = ss.get(*i) {
-            *i += 1;
-            if seen.insert(s) {
-                stack.push((s, 0, succs(s)));
-            }
-        } else {
-            out.push(b);
-            stack.pop();
-        }
-    }
-    out
 }
 
 /// 值有不直接在块 `b` 里的使用者（嵌在 `b` 里 op 的 region 中的也算；同 MLIR 的 `isUsedOutsideOfBlock`）
@@ -136,22 +111,6 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
     erased
 }
 
-/// 已证明活着的值与 op（结果按 op 算）
-#[derive(Default)]
-struct Live {
-    values: IdSet<ValueId>,
-    ops: IdSet<OpId>,
-}
-
-impl Live {
-    fn has(&self, ssa: &SsaCfg<'_>, v: ValueId) -> bool {
-        match ssa.value(v).def() {
-            Def::Result(o, _) => self.ops.contains(&o),
-            _ => self.values.contains(&v),
-        }
-    }
-}
-
 impl Simplifier<'_> {
     /// 一次完整的区域化简（删不可达块、区域 DCE，`merge` 时再合并相同块、删冗余块参数）；有改动返回 `true`
     pub(super) fn simplify(&self, ssa: &mut SsaCfg<'_>, regions: &[RegionId], merge: bool) -> bool {
@@ -169,7 +128,7 @@ impl Simplifier<'_> {
 
     /// 删了 op 返回 `true`（只删块参数、后继操作数不算，同 MLIR）
     fn region_dce(&self, ssa: &mut SsaCfg<'_>, regions: &[RegionId]) -> bool {
-        let live = self.liveness(ssa, regions);
+        let live = RegionLive::solve(self.ctx, self.dialects, self.behaviors, self.skip, ssa, regions);
         let mut dead = Vec::new();
         let mut visited = Vec::new();
         for &r in regions {
@@ -194,105 +153,8 @@ impl Simplifier<'_> {
         !dead.is_empty()
     }
 
-    /// 活性（同 MLIR `runRegionDCE` 的 `propagateLiveness`，求同一个最小不动点）：先假定一切都死；终结符、有副作用的 op 活；
-    /// 活 op 的操作数活（结果活即定义它的 op 活）；分支传给后继的操作数，只在对应的块参数活时才算；不知道传什么的终结符的
-    /// 后继块参数都活。只看各 region 从入口走得到的块（不进 `skip` 里 op 的 region）。
-    /// 编译速度：原来整遍扫各 region、直到一遍下来没有新活的为止，遍数随沿回边往回传的深度涨，每遍每个 op 都再看一次；
-    /// 这里用工作表，每个 op / 值只在变活时处理一次。规则单调，最小不动点唯一，活性与原来一样
-    fn liveness(&self, ssa: &SsaCfg<'_>, regions: &[RegionId]) -> Live {
-        let mut live = Live::default();
-        // 块参数 → 前驱分支传给它的值（块参数活了，这些值才算被活着用到）
-        let mut incoming: HashMap<ValueId, Vec<ValueId>> = HashMap::new();
-        let mut work: Vec<OpId> = Vec::new();
-        // 活的值：结果则定义它的 op 入表；块参数则记下并把传给它的值也标活
-        fn mark(ssa: &SsaCfg<'_>, live: &mut Live, incoming: &HashMap<ValueId, Vec<ValueId>>, work: &mut Vec<OpId>, v: ValueId) {
-            // 多数值是 op 的结果，一步就完：先看 `v` 自己，要顺着块参数往回走时才用栈（空 `Vec` 不分配；次序同原来先压 `v` 再弹）
-            let mut stack: Vec<ValueId> = Vec::new();
-            let mut first = Some(v);
-            while let Some(v) = first.take().or_else(|| stack.pop()) {
-                match ssa.value(v).def() {
-                    Def::Result(o, _) => {
-                        if live.ops.insert(o) {
-                            work.push(o);
-                        }
-                    }
-                    _ => {
-                        if live.values.insert(v) {
-                            stack.extend(incoming.get(&v).into_iter().flatten().copied());
-                        }
-                    }
-                }
-            }
-        }
-        // 一遍：登记要看的 op，定下一开始就活的，记下分支往后继传的值
-        let mut initial: Vec<ValueId> = Vec::new();
-        let mut regions_todo: Vec<RegionId> = regions.to_vec();
-        while let Some(r) = regions_todo.pop() {
-            let Some(&entry) = ssa.region(r).blocks().first() else { continue };
-            for b in post_order(ssa, entry) {
-                for (o, d) in ssa.block(b).op_data() {
-                    if !self.skip.contains(&o) {
-                        regions_todo.extend(d.regions().iter().copied());
-                    }
-                    if self.ctx.has_trait(d, Traits::IS_TERMINATOR) {
-                        live.ops.insert(o);
-                        let operands = d.operands();
-                        let branch = self.behaviors.branch();
-                        let passed = if branch.is_branch(ssa, o) { branch.all_operands(ssa, o) } else { None };
-                        match passed {
-                            // 分支：传给后继的那几处等块参数活了再算，其余用处现在就活
-                            Some(all_vs) => {
-                                let mut via: HashMap<ValueId, usize> = HashMap::new();
-                                for (&s, vs) in d.successors().iter().zip(&all_vs) {
-                                    let args = ssa.block(s).args();
-                                    for (k, &x) in vs.iter().enumerate() {
-                                        if let Some(&a) = args.get(k) {
-                                            *via.entry(x).or_default() += 1;
-                                            incoming.entry(a).or_default().push(x);
-                                        }
-                                    }
-                                }
-                                for &x in operands {
-                                    let n = operands.iter().filter(|&&y| y == x).count();
-                                    if n > via.get(&x).copied().unwrap_or(0) {
-                                        initial.push(x);
-                                    }
-                                }
-                            }
-                            None => {
-                                initial.extend(operands.iter().copied());
-                                // 不知道传给后继什么（不是分支）：后继的块参数都活
-                                if !branch.is_branch(ssa, o) {
-                                    for &s in d.successors() {
-                                        initial.extend(ssa.block(s).args().iter().copied());
-                                    }
-                                }
-                            }
-                        }
-                    } else if !self.dialects.would_be_trivially_dead(self.ctx, ssa, o) {
-                        live.ops.insert(o);
-                        work.push(o);
-                    }
-                }
-            }
-        }
-        for v in initial {
-            mark(ssa, &mut live, &incoming, &mut work, v);
-        }
-        // 活 op 的操作数都活（终结符的操作数上面已按规则处理过，不进表）
-        while let Some(o) = work.pop() {
-            if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
-                continue;
-            }
-            for &v in ssa.op(o).operands() {
-                mark(ssa, &mut live, &incoming, &mut work, v);
-            }
-        }
-        live
-    }
-
     /// 收集 region `r` 里死的 op（活的 op 往里递归），并删掉前驱传给死块参数的操作数
-    fn collect_dead(&self, ssa: &mut SsaCfg<'_>, r: RegionId, live: &Live, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, SmallVec<[BlockId; 2]>)>) {
+    fn collect_dead(&self, ssa: &mut SsaCfg<'_>, r: RegionId, live: &RegionLive, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, SmallVec<[BlockId; 2]>)>) {
         let Some(&entry) = ssa.region(r).blocks().first() else { return };
         let single = ssa.region(r).blocks().len() == 1;
         let order = post_order(ssa, entry);
@@ -319,7 +181,7 @@ impl Simplifier<'_> {
         }
     }
 
-    fn erase_successor_operands(&self, ssa: &mut SsaCfg<'_>, t: OpId, live: &Live) {
+    fn erase_successor_operands(&self, ssa: &mut SsaCfg<'_>, t: OpId, live: &RegionLive) {
         if !self.behaviors.branch().is_branch(ssa, t) {
             return;
         }
@@ -389,7 +251,7 @@ impl Simplifier<'_> {
                 if landing || ssa.block(b).preds().iter().any(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::InvokeOp>()) {
                     continue;
                 }
-                let data = Equivalence::new(ssa, b);
+                let data = BlockNumbering::new(ssa, b);
                 if !clusters.iter_mut().any(|c| c.add(ssa, &data)) {
                     clusters.push(Cluster::new(data));
                 }
@@ -465,68 +327,16 @@ impl Simplifier<'_> {
     }
 }
 
-/// 比较两块是否相同所需的数据（MLIR 的 `BlockEquivalenceData`）
-struct Equivalence {
-    block: BlockId,
-    /// 有结果的 op → 它第一个结果的序号（块参数在前）
-    order: IdMap<OpId, usize>,
-}
-
-impl Equivalence {
-    fn new(ssa: &SsaCfg<'_>, block: BlockId) -> Self {
-        let mut at = ssa.block(block).args().len();
-        let mut order = IdMap::default();
-        for (o, d) in ssa.block(block).op_data() {
-            let n = d.results().len();
-            if n > 0 {
-                order.insert(o, at);
-                at += n;
-            }
-        }
-        Self { block, order }
-    }
-
-    fn order_of(&self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
-        match ssa.value(v).def() {
-            Def::Arg(_, i) => Some(i as usize),
-            Def::Result(o, k) => Some(self.order.get(&o)? + k as usize),
-            Def::Forward => None,
-        }
-    }
-}
-
-/// 不看操作数的值，两个 op 等价（MLIR `OperationEquivalence::isEquivalentTo` 配 `ignoreValueEquivalence`、
-/// 忽略位置）
-fn equivalent(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
-    let (a, b) = (ssa.op(l).data(), ssa.op(r).data());
-    let parts = [Part::Operands, Part::Results, Part::Successors, Part::Regions];
-    if a.name() != b.name()
-        || a.attrs() != b.attrs()
-        || a.props() != b.props()
-        || parts.iter().any(|&p| a.group_sizes(p) != b.group_sizes(p))
-        || a.operands().len() != b.operands().len()
-        || a.results().len() != b.results().len()
-        || a.successors().len() != b.successors().len()
-        || a.regions().len() != b.regions().len()
-    {
-        return false;
-    }
-    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value(x).ty_id() != ssa.value(y).ty_id()) {
-        return false;
-    }
-    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value(x).ty_id() == ssa.value(y).ty_id())
-}
-
 /// 要并进同一个块的一组块（MLIR 的 `BlockMergeCluster`）
 struct Cluster {
-    leader: Equivalence,
+    leader: BlockNumbering,
     blocks: Vec<BlockId>,
     /// 要换成新块参数的操作数：（op 在块里的序号，操作数序号）
     operands: BTreeSet<(usize, usize)>,
 }
 
 impl Cluster {
-    fn new(leader: Equivalence) -> Self {
+    fn new(leader: BlockNumbering) -> Self {
         Self {
             leader,
             blocks: Vec::new(),
@@ -535,7 +345,7 @@ impl Cluster {
     }
 
     /// 块 `data` 与领头块相同就加进来
-    fn add(&mut self, ssa: &SsaCfg<'_>, data: &Equivalence) -> bool {
+    fn add(&mut self, ssa: &SsaCfg<'_>, data: &BlockNumbering) -> bool {
         let (lb, rb) = (self.leader.block, data.block);
         let types = |b: BlockId| ssa.block(b).args().iter().map(|&a| ssa.value(a).ty().clone()).collect::<Vec<_>>();
         if types(lb) != types(rb) {
@@ -557,7 +367,7 @@ impl Cluster {
         };
         let mut mismatched = Vec::new();
         for (i, (&l, &r)) in lops.iter().zip(&rops).enumerate() {
-            if !equivalent(ssa, l, r) {
+            if !ops_equivalent(ssa, l, r) {
                 return false;
             }
             for (k, (&x, &y)) in ssa.op(l).operands().iter().zip(ssa.op(r).operands()).enumerate() {

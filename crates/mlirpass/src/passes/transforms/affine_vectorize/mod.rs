@@ -2,7 +2,7 @@
 //!
 //! 同上游的做法：
 //! - 先找"可并行"的 `affine.for`：没有迭代参数（或开了 `vectorize-reductions` 且迭代参数都是受支持的归约），
-//!   体内只有 affine 读写 / 无副作用的 op / 分配，读写之间没有跨这一层的依赖（保守判定，见 [`Deps`]）。
+//!   体内只有 affine 读写 / 无副作用的 op / 分配，读写之间没有跨这一层的依赖（保守判定）。
 //! - 按向量维数 n 匹配 n 层嵌套的模式 `For(For(..))`：每层要求循环可并行、体可向量化（无 `affine.if`、
 //!   元素类型合法、只有 for/if 带 region、无 transfer、读写沿该层下标连续），并与 `test-fastest-varying` 对上。
 //! - 匹配按相交分桶，每桶依次尝试（后序：内层先），第一个成功的就停。
@@ -10,22 +10,17 @@
 //!   变成 `vector.transfer_read` / `transfer_write`，常量变 splat，循环外的标量广播，其余 op 加宽成向量；
 //!   归约循环的结果做 `vector.reduction`；失败时删掉新建的嵌套、原样保留。
 
-mod analysis;
 mod cursor;
-mod deps;
 mod matched;
 mod pattern;
-mod reduction;
 mod vectorizer;
 
 use functable::MultiThreadExecutor;
-use analysis::Analysis;
+use crate::analysis::{AffineLoops, Reduction};
 use cursor::Cursor;
-use deps::Deps;
 use crate::behaviors::Combiner as Kind;
 use matched::Match;
 use pattern::Pattern;
-use reduction::Reduction;
 use vectorizer::Vectorizer;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -97,7 +92,7 @@ impl Pass for AffineVectorize {
 
 impl AffineVectorize {
     fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId) {
-        let an = Analysis { cx, ssa, combine: self.behaviors.combine() };
+        let an = AffineLoops { cx, ssa, combine: self.behaviors.combine() };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
         for l in ssa.op(func).postorder() {

@@ -12,6 +12,7 @@ mod combine;
 mod effects;
 mod fold;
 mod int_range;
+mod machine;
 mod partition;
 mod promote;
 mod region_branch;
@@ -23,6 +24,7 @@ mod widen;
 
 pub use branch::{Branch, BranchTable};
 pub(crate) use bits::BitsTable;
+pub(crate) use machine::{fixed_register, same_kind, MachineOp, Roles};
 pub(crate) use effects::MemEffects;
 pub(crate) use bufferize::{ArgAttrs, MemRefCast, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};

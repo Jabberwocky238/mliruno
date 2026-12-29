@@ -10,7 +10,7 @@ use mlirformat::dialects::affine;
 use crate::behaviors::MemEffects;
 use mlirformat::AccessKind;
 
-pub(super) struct Invariance<'c, 's, 'a> {
+pub(crate) struct AffineInvariance<'c, 's, 'a> {
     ctx: &'c Context,
     dialects: &'c mlirformat::Dialects,
     ssa: &'s SsaCfg<'a>,
@@ -19,12 +19,12 @@ pub(super) struct Invariance<'c, 's, 'a> {
     iv: ValueId,
     iter_args: Vec<ValueId>,
     /// 有使用者（或是仿射读写）的 op
-    pub(super) with_users: BTreeSet<OpId>,
-    pub(super) to_hoist: BTreeSet<OpId>,
+    pub(crate) with_users: BTreeSet<OpId>,
+    pub(crate) to_hoist: BTreeSet<OpId>,
 }
 
-impl<'c, 's, 'a> Invariance<'c, 's, 'a> {
-    pub(super) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, lp: OpId, body: RegionId) -> Self {
+impl<'c, 's, 'a> AffineInvariance<'c, 's, 'a> {
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, lp: OpId, body: RegionId) -> Self {
         let args = ssa.region(body).blocks().first().map(|&b| ssa.block(b).args().to_vec()).unwrap_or_default();
         let (iv, iter_args) = match args.split_first() {
             Some((&iv, rest)) => (iv, rest.to_vec()),
@@ -57,7 +57,7 @@ impl<'c, 's, 'a> Invariance<'c, 's, 'a> {
     }
 
     /// 上游 `isOpLoopInvariant`
-    pub(super) fn op_invariant(&mut self, o: OpId) -> bool {
+    pub(crate) fn op_invariant(&mut self, o: OpId) -> bool {
         let ssa = self.ssa;
         let op = ssa.op(o);
         if let Some(x) = op.get::<affine::IfOp>() {

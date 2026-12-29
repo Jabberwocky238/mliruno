@@ -217,7 +217,7 @@ impl Walk<'_> {
             return;
         }
         // 结果在定死的寄存器里（条件标志、物理寄存器）：之间可能被别的 op 改写，不能合并
-        if ssa.op(o).results().iter().any(|&r| super::fixed_register(ssa.value(r).ty())) {
+        if ssa.op(o).results().iter().any(|&r| crate::behaviors::fixed_register(ssa.value(r).ty())) {
             return;
         }
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）

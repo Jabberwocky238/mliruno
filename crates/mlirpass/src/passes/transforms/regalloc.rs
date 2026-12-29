@@ -35,8 +35,8 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
-use crate::analysis::{Cfg, loops};
-use super::machine::Roles;
+use crate::analysis::natural_loops;
+use crate::behaviors::Roles;
 use super::regalloc_prog::{Prog, Slot};
 use super::simplify_regions::erase_unreachable_blocks;
 use crate::{BranchTable, PassCx};
@@ -228,7 +228,7 @@ pub(super) trait Isa {
     fn branch_scratch(&self) -> &[(RegClass, u8)] {
         &[]
     }
-    /// 只写低几个字节、其余位清零的寄存器类型：（写的字节数，寄存器全宽字节数），见 [`super::machine::redundant_slot_stores`]
+    /// 只写低几个字节、其余位清零的寄存器类型：（写的字节数，寄存器全宽字节数），见 [`redundant_slot_stores`](super::machine::redundant_slot_stores)
     fn narrow(&self, _t: &Type<'_>) -> Option<(u64, u64)> {
         None
     }
@@ -1725,18 +1725,6 @@ fn class_of(c: u8) -> RegClass {
 /// 函数里的 op，按块的次序
 pub(super) fn ops(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<OpId> {
     ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect()
-}
-
-/// 各自然循环的（头，块）：同一个头的每条回边各算一个（`Loop::latch_body`，循环识别与 llvm 层共用 [`loops`]）
-pub(super) fn natural_loops(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<(BlockId, BTreeSet<BlockId>)> {
-    let Some(cfg) = Cfg::new(ssa, region) else { return Vec::new() };
-    let mut out = Vec::new();
-    for l in loops(&cfg) {
-        for &b in &l.latches {
-            out.push((cfg.blocks[l.header], l.latch_body(&cfg, b).into_iter().map(|k| cfg.blocks[k]).collect()));
-        }
-    }
-    out
 }
 
 /// 第 2 步：多后继的跳转里，带实参的边与通往多前驱块（入口块算多一个前驱）的边拆出一个块

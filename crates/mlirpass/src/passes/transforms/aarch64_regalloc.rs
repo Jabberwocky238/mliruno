@@ -19,7 +19,7 @@ use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, F
 use mlirformat::SsaCfg;
 use unoalloc::{Bits, RegClass};
 
-use super::machine::{MachineOp, Roles};
+use crate::behaviors::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
 use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile, Tuple, TupleOp};
 use super::target_pass::{DeadSlotElimStep, Step};
@@ -1280,7 +1280,7 @@ impl Isa for Aarch64 {
             return false;
         }
         let src = x.rn;
-        let wide_src = super::machine::same_kind(ssa.value(src).ty(), ssa.value(s.rn).ty());
+        let wide_src = crate::behaviors::same_kind(ssa.value(src).ty(), ssa.value(s.rn).ty());
         if wide_src {
             return false;
         }

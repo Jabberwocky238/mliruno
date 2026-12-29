@@ -12,13 +12,13 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use std::collections::HashMap;
 
 use functable::MultiThreadExecutor;
 use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
 use mlirformat::{At, SsaCfg};
 
+use crate::analysis::{BlockSccs, DfsDom};
 use crate::passes::conversions::Build;
 use crate::behaviors::{CfCase, cf_case_bits, cf_cases, make_cf_switch};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -92,50 +92,6 @@ struct Lift<'s, 'b, 'a> {
     switch: Vec<Option<ValueId>>,
     /// 各种返回 op（代表）与它的出口块
     exits: Vec<(OpId, BlockId)>,
-}
-
-/// 支配树（LLVM 的编号：先序 DFS，后继逆序入栈；子节点按编号）
-struct Dom {
-    blocks: Vec<BlockId>,
-    /// 块 → 在 `blocks` 里的下标（建树时的快照）
-    at: HashMap<BlockId, usize>,
-    idom: Vec<Option<usize>>,
-    children: Vec<Vec<usize>>,
-}
-
-impl Dom {
-    fn index(&self, b: BlockId) -> Option<usize> {
-        self.at.get(&b).copied()
-    }
-
-    /// `a` 支配 `b`（`b` 不可达时算被支配，同 LLVM）
-    fn dominates(&self, a: BlockId, b: BlockId) -> bool {
-        if a == b {
-            return true;
-        }
-        let Some(bi) = self.index(b).filter(|&i| self.idom[i].is_some()) else { return true };
-        let Some(ai) = self.index(a).filter(|&i| self.idom[i].is_some()) else { return false };
-        let mut cur = bi;
-        while let Some(p) = self.idom[cur].filter(|&p| p != cur) {
-            if p == ai {
-                return true;
-            }
-            cur = p;
-        }
-        false
-    }
-
-    /// `b` 支配的块，支配树先序
-    fn subtree(&self, b: BlockId) -> Vec<BlockId> {
-        let Some(i) = self.index(b).filter(|&i| self.idom[i].is_some()) else { return Vec::new() };
-        let mut out = Vec::new();
-        let mut stack = vec![i];
-        while let Some(v) = stack.pop() {
-            out.push(self.blocks[v]);
-            stack.extend(self.children[v].iter().rev());
-        }
-        out
-    }
 }
 
 impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
@@ -370,98 +326,20 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
     // ------------------------------------------------------------ 分析
 
-    /// `entry` 所在 region 的支配树
-    fn dom(&self, entry: BlockId) -> Dom {
-        let r = self.ssa().block(entry).parent().expect("块在 region 里");
-        let blocks = self.ssa().region(r).blocks().to_vec();
-        let pos: HashMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        let at = |b: BlockId| pos.get(&b).copied();
-        let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| self.succs(b).into_iter().filter_map(at).collect()).collect();
-        let n = blocks.len();
-        let mut num = vec![usize::MAX; n];
-        let mut order = Vec::new();
-        let mut stack = vec![0usize];
-        while let Some(v) = stack.pop() {
-            if num[v] != usize::MAX {
-                continue;
-            }
-            num[v] = order.len();
-            order.push(v);
-            stack.extend(succs[v].iter().rev().filter(|&&s| num[s] == usize::MAX));
-        }
-        let d = moremath::DomTree::new(&succs[..], 0);
-        // 直接支配者按原来的约定：入口指向自己，不可达的为 None
-        let idom: Vec<Option<usize>> = (0..n).map(|v| d.reachable(v).then(|| d.idom(v).unwrap_or(v))).collect();
-        let mut children = vec![Vec::new(); n];
-        for &v in order.iter().skip(1) {
-            if let Some(p) = idom[v] {
-                children[p].push(v);
-            }
-        }
-        Dom { blocks, at: pos, idom, children }
-    }
-
-    /// 从 `entry` 起的强连通分量，按 LLVM `scc_iterator` 的次序逐个给出；图在两次之间可以变（后继现读）
-    fn scc_next(&self, st: &mut Scc) -> Option<Vec<BlockId>> {
-        'outer: while let Some(top) = st.visit.len().checked_sub(1) {
-            // 走完栈顶的后继
-            loop {
-                let (n, next) = (st.visit[top].0, st.visit[top].1);
-                let succs = self.succs(n);
-                if next >= succs.len() {
-                    break;
-                }
-                st.visit[top].1 += 1;
-                let c = succs[next];
-                match st.number(c) {
-                    None => {
-                        st.visit_one(c);
-                        continue 'outer;
-                    }
-                    Some(k) => {
-                        if st.visit[top].2 > k {
-                            st.visit[top].2 = k;
-                        }
-                    }
-                }
-            }
-            let (n, _, min) = st.visit.pop().expect("非空");
-            if let Some(last) = st.visit.last_mut()
-                && last.2 > min
-            {
-                last.2 = min;
-            }
-            if Some(min) != st.number(n) {
-                continue;
-            }
-            let mut scc = Vec::new();
-            loop {
-                let x = st.nodes.pop().expect("栈里有");
-                st.done(x);
-                scc.push(x);
-                if x == n {
-                    break;
-                }
-            }
-            return Some(scc);
-        }
-        None
-    }
-
     // ------------------------------------------------------------ 环 → 循环
 
     fn cycles_to_loops(&mut self, entry: BlockId) -> Result<Vec<BlockId>, String> {
         let mut out = Vec::new();
-        let mut st = Scc::new(entry);
-        let mut cur = self.scc_next(&mut st);
+        let mut st = BlockSccs::new(entry);
+        let mut cur = st.next(self.ssa());
         while let Some(scc) = cur {
             let cyclic = scc.len() > 1 || self.succs(scc[0]).contains(&scc[0]);
             if !cyclic {
-                cur = self.scc_next(&mut st);
+                cur = st.next(self.ssa());
                 continue;
             }
             let mut set = scc;
-            cur = self.scc_next(&mut st);
+            cur = st.next(self.ssa());
 
             // 入口边、出口边、回边
             let mut entries = Vec::new();
@@ -610,7 +488,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         }
         let latch_prior = self.args(latch);
         let header_prior = self.args(header);
-        let dom = self.dom(header);
+        let dom = DfsDom::new(self.ssa(), header);
         for &lb in blocks {
             let mut values = if lb == latch {
                 latch_prior.clone()
@@ -706,7 +584,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             self.b.ssa.block_mut(s).erase();
             return Ok(vec![entry]);
         }
-        let dom = self.dom(entry);
+        let dom = DfsDom::new(self.ssa(), entry);
         let mut not_cont = vec![entry];
         let mut regions: Vec<Vec<BlockId>> = vec![Vec::new(); succs.len()];
         for (list, &s) in regions.iter_mut().zip(&succs) {
@@ -926,40 +804,5 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             work.extend(new);
         }
         Ok(true)
-    }
-}
-
-/// LLVM `scc_iterator` 的状态
-struct Scc {
-    count: u32,
-    /// 已访问的块与编号（`u32::MAX`：所在分量已给出）
-    numbers: Vec<(BlockId, u32)>,
-    nodes: Vec<BlockId>,
-    /// （块，下一个后继，能到的最小编号）
-    visit: Vec<(BlockId, usize, u32)>,
-}
-
-impl Scc {
-    fn new(entry: BlockId) -> Self {
-        let mut s = Self { count: 0, numbers: Vec::new(), nodes: Vec::new(), visit: Vec::new() };
-        s.visit_one(entry);
-        s
-    }
-
-    fn number(&self, b: BlockId) -> Option<u32> {
-        self.numbers.iter().find(|(x, _)| *x == b).map(|(_, k)| *k)
-    }
-
-    fn visit_one(&mut self, b: BlockId) {
-        self.count += 1;
-        self.numbers.push((b, self.count));
-        self.nodes.push(b);
-        self.visit.push((b, 0, self.count));
-    }
-
-    fn done(&mut self, b: BlockId) {
-        if let Some(e) = self.numbers.iter_mut().find(|(x, _)| *x == b) {
-            e.1 = u32::MAX;
-        }
     }
 }

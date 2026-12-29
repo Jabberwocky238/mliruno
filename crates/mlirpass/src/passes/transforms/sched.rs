@@ -25,14 +25,15 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use unoalloc::RegClass;
 
+use crate::analysis::live_through;
 use crate::analysis::{AliasResult, FuncAlias, MemLoc};
 use crate::behaviors::MemEffects;
 use crate::layout::P64;
-use super::machine::Roles;
+use crate::behaviors::Roles;
 use crate::PassCx;
 
 /// op 的类别
@@ -194,7 +195,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
-        let through = live_through(ssa, t, region);
+        let through = live_through(ssa, region, |ty| vclass(t, ty));
         let fa = FuncAlias::<P64>::new(ssa, f, region);
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -215,33 +216,6 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
 struct Edge {
     from: usize,
     lat: u32,
-}
-
-/// 一个块里 op 的新次序
-/// 每个块里穿过而不用的虚拟寄存器各类的个数（块进口活跃、块内没有使用）：占着寄存器，算进压力的底数
-fn live_through(ssa: &SsaCfg<'_>, t: &dyn Target, region: RegionId) -> IdMap<BlockId, [usize; 2]> {
-    let mut count: IdMap<BlockId, [usize; 2]> = IdMap::default();
-    let block_of = |o: OpId| ssa.op(o).parent_block();
-    for &b in ssa.region(region).blocks() {
-        let defs = ssa.block(b).args().iter().copied().chain(ssa.block(b).ops().flat_map(|o| ssa.op(o).results().iter().copied()));
-        for v in defs.collect::<Vec<ValueId>>() {
-            let Some(c) = vclass(t, ssa.value(v).ty()) else { continue };
-            let used: IdSet<BlockId> = ssa.value(v).uses().iter().filter_map(|u| block_of(u.op)).collect();
-            // 从使用的块往前驱回溯到定义块：途经的块进口都活跃
-            let mut seen: IdSet<BlockId> = IdSet::default();
-            let mut work: Vec<BlockId> = used.iter().copied().filter(|&u| u != b).collect();
-            while let Some(x) = work.pop() {
-                if x == b || !seen.insert(x) {
-                    continue;
-                }
-                if !used.contains(&x) {
-                    count.entry(x).or_default()[c] += 1;
-                }
-                work.extend(ssa.block(x).preds().iter().filter_map(|u| block_of(u.op)));
-            }
-        }
-    }
-    count
 }
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数

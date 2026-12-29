@@ -8,6 +8,7 @@
 mod coords;
 mod ops;
 
+use crate::analysis::{LayoutOps, LayoutSnapshot, fixed_vector_dims};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -16,10 +17,7 @@ use mlircontext::{BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{builtin, scf};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use super::layout::LayoutOps;
-use super::recover::Layouts;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
 /// xegpu 工作组到子组分发
@@ -36,53 +34,6 @@ impl Default for XeGPUWgToSgDistribute {
 impl XeGPUWgToSgDistribute {
     pub fn new() -> Self {
         Self { behaviors: Behaviors::upstream() }
-    }
-}
-
-/// 改写前反推好的布局：各值（结果、块参数）与各操作数
-#[derive(Default)]
-pub(super) struct Info {
-    vals: BTreeMap<ValueId, Layout>,
-    opnds: BTreeMap<(OpId, usize), Layout>,
-}
-
-impl Info {
-    fn collect(ssa: &SsaCfg<'_>, ops: &[OpId]) -> Self {
-        let mut ls = Layouts::default();
-        let mut info = Self::default();
-        for &o in ops {
-            let r = ssa.op(o);
-            let mut vals: Vec<ValueId> = r.results().to_vec();
-            for &reg in r.regions() {
-                for &b in ssa.region(reg).blocks() {
-                    vals.extend_from_slice(ssa.block(b).args());
-                }
-            }
-            for v in vals {
-                if let Some(l) = ls.value(ssa, v) {
-                    info.vals.insert(v, l);
-                }
-            }
-            for i in 0..r.operands().len() {
-                if let Some(l) = ls.operand(ssa, o, i) {
-                    info.opnds.insert((o, i), l);
-                }
-            }
-        }
-        info
-    }
-
-    pub(super) fn val(&self, v: ValueId) -> Option<&Layout> {
-        self.vals.get(&v)
-    }
-
-    pub(super) fn opnd(&self, o: OpId, i: usize) -> Option<&Layout> {
-        self.opnds.get(&(o, i))
-    }
-
-    /// 工作组级的值布局
-    pub(super) fn wg(&self, v: ValueId) -> Option<&Layout> {
-        self.val(v).filter(|l| l.for_workgroup())
     }
 }
 
@@ -121,13 +72,13 @@ pub(super) struct Cx<'c, 'r, 'a> {
     pub(super) pass: PassCx<'c>,
     pub(super) rw: &'c mut Rewriter<'r, 'a>,
     pub(super) st: &'c mut St,
-    pub(super) info: &'c Info,
+    pub(super) info: &'c LayoutSnapshot,
 }
 
 /// 携带值按布局转换后的类型与块数（MLIR 上下文相关的类型转换）；不变时为 `None`
 pub(super) fn split_type(ty: &Type<'_>, layout: Option<&Layout>) -> Option<(Type<'static>, usize)> {
     let l = layout.filter(|l| l.for_workgroup())?;
-    if let Some(dims) = fixed_dims(ty) {
+    if let Some(dims) = fixed_vector_dims(ty) {
         let (sub, n) = l.sg_shape_and_count(&dims);
         return Some((Type::vector(&sub, &[], ty.element_type().owned()), n));
     }
@@ -359,7 +310,7 @@ impl Pass for XeGPUWgToSgDistribute {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &MultiThreadExecutor) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
-        let info = Info::collect(ssa, &ops);
+        let info = LayoutSnapshot::collect(ssa, &ops);
         let mut st = St::default();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         {

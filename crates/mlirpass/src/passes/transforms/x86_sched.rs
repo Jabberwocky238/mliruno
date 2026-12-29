@@ -55,7 +55,7 @@ impl Target for X86Sched {
         super::x86_regalloc::reg_of(t)
     }
 
-    fn copy_roles(&self) -> super::machine::Roles {
+    fn copy_roles(&self) -> crate::behaviors::Roles {
         super::x86_regalloc::roles()
     }
 }

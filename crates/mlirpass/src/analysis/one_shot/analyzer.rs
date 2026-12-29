@@ -9,38 +9,38 @@ use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
 use crate::analysis::BlockDominance;
-use super::OneShotBufferize;
+use super::OneShotConfig;
 use crate::{BufferAnalysis, Heuristic, OneShotState, Traversal};
 
 /// 一次原地分析
-pub(super) struct Analyzer<'r, 'a> {
+pub(crate) struct OneShotAnalyzer<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
-    pass: &'r OneShotBufferize,
+    pass: OneShotConfig<'r>,
     ctx: &'r Context,
     state: OneShotState,
 }
 
-impl<'r, 'a> Analyzer<'r, 'a> {
-    pub(super) fn new(ssa: &'r SsaCfg<'a>, pass: &'r OneShotBufferize, ctx: &'r Context) -> Self {
+impl<'r, 'a> OneShotAnalyzer<'r, 'a> {
+    pub(crate) fn new(ssa: &'r SsaCfg<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
         Self { ssa, pass, ctx, state: OneShotState::new() }
     }
 
     /// 接着已有的分析结果分析（缓冲化函数边界时逐个函数分析）
-    pub(super) fn with_state(mut self, state: OneShotState) -> Self {
+    pub(crate) fn with_state(mut self, state: OneShotState) -> Self {
         self.state = state;
         self
     }
 
     fn a(&self) -> BufferAnalysis<'_, 'a> {
-        BufferAnalysis::new(self.ssa, &self.pass.options, &self.pass.table, &self.pass.behaviors).with_state(&self.state)
+        BufferAnalysis::new(self.ssa, self.pass.options, self.pass.table, self.pass.behaviors).with_state(&self.state)
     }
 
-    pub(super) fn into_state(self) -> OneShotState {
+    pub(crate) fn into_state(self) -> OneShotState {
         self.state
     }
 
     /// 上游 `bufferization::analyzeOp`：先把必须原地的定下，检查前提，再逐 op 分析、求等价类、找内容未定义的使用
-    pub(super) fn run(&mut self, root: OpId) -> Result<(), Failure> {
+    pub(crate) fn run(&mut self, root: OpId) -> Result<(), Failure> {
         let all = self.ssa.op(root).preorder().collect::<Vec<_>>();
         for &o in &all {
             let n = self.ssa.op(o).operands().len();

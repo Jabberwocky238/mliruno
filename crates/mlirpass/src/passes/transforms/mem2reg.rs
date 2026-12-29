@@ -21,7 +21,7 @@ use functable::MultiThreadExecutor;
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
 use mlirformat::{At, SsaCfg};
 
-use crate::analysis::RegionDom;
+use crate::analysis::Frontiers;
 use crate::behaviors::Access;
 use crate::{BranchTable, Pass, PassCx, PassError, PromoteTable};
 
@@ -81,39 +81,9 @@ impl Pass for Mem2Reg {
     }
 }
 
-/// 一个 region 的控制流：块、块的序号、后继、支配树的子节点、支配边界（同 LLVM PromoteMemToReg：每个 region 只算一次，
-/// 一次运行里各槽共用；原来每提升一个槽都重算一遍、再扫一遍整个 region，代价是槽数 × 函数大小）
-struct RegionCfg {
-    blocks: Vec<BlockId>,
-    /// 块 → 在 `blocks` 里的序号
-    index: IdMap<BlockId, usize>,
-    /// 各块的前驱（块序号）
-    preds: Vec<Vec<usize>>,
-    /// 各块的直接支配者（入口指向自己，不可达的为 `None`）
-    idom: Vec<Option<usize>>,
-    /// 支配树的子节点
-    children: Vec<Vec<usize>>,
-    /// 支配边界
-    df: Vec<Vec<usize>>,
-}
-
-impl RegionCfg {
-    fn new(ssa: &SsaCfg<'_>, region: RegionId) -> Self {
-        let g = RegionDom::new(ssa, region);
-        let dom = &g.tree;
-        // 直接支配者按原来的约定：入口指向自己，不可达的为 None
-        let idom: Vec<Option<usize>> = (0..g.blocks.len()).map(|i| dom.reachable(i).then(|| dom.idom(i).unwrap_or(i))).collect();
-        let children: Vec<Vec<usize>> = (0..g.blocks.len()).map(|i| dom.children(i).to_vec()).collect();
-        let df = dom.frontiers(&g.succs[..]);
-        let preds = g.preds();
-        let RegionDom { blocks, index, .. } = g;
-        Self { blocks, index, preds, idom, children, df }
-    }
-}
-
 /// 各 region 的控制流（第一次用到时算；块的个数或入口变了时重算），以及块里 op 的次序（[`in_block_order`]）
 #[derive(Default)]
-struct Cfgs(BTreeMap<RegionId, RegionCfg>, IdMap<OpId, u32>);
+struct Cfgs(BTreeMap<RegionId, Frontiers>, IdMap<OpId, u32>);
 
 /// `ops`（都在块 `b` 里）按块里的次序排好、去重。次序一次运行里每块只编一次、各槽共用（op 的 id 不复用，提升只删 op、
 /// 不挪 op，已编的次序一直对）；有缓存里没有的（新建的）op 时重编这一块。编译速度：原来每个槽都把它出现的块从头扫到尾，
@@ -133,11 +103,11 @@ impl Cfgs {
         Self::default()
     }
 
-    fn get(&mut self, ssa: &SsaCfg<'_>, region: RegionId) -> &RegionCfg {
+    fn get(&mut self, ssa: &SsaCfg<'_>, region: RegionId) -> &Frontiers {
         let blocks = ssa.region(region).blocks();
         let stale = self.0.get(&region).is_none_or(|c| c.blocks.len() != blocks.len() || c.blocks.first() != blocks.first());
         if stale {
-            self.0.insert(region, RegionCfg::new(ssa, region));
+            self.0.insert(region, Frontiers::new(ssa, region));
         }
         &self.0[&region]
     }
@@ -372,7 +342,7 @@ impl Mem2Reg {
     /// 一个 region 的合流点（剪枝的 SSA）。只扫有槽的读写、分配或要处理的区域 op 的块（由槽的使用者等找出），其余块不看
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
-    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &RegionCfg, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
+    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &Frontiers, order: &mut IdMap<OpId, u32>, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
         let blocks = &cfg.blocks;
         let n = blocks.len();
         // 要扫的块：槽的使用者、分配、持有要处理的子 region 的 op 所在的（本 region 的）块；连同块里这些 op 本身
@@ -593,7 +563,7 @@ impl Mem2Reg {
 
     /// 删掉没用的合流参数（MLIR `MemorySlotPromoter::removeUnusedItems`）：参数只被传给别的同样没用的合流参数
     /// （前驱分支的最后一个实参）、或根本没人用时，连同各前驱传来的实参一起删；"没用"沿分支传播，取最大不动点
-    fn prune(&self, ssa: &mut SsaCfg<'_>, plan: &RegionCfg, args: &[Option<ValueId>]) {
+    fn prune(&self, ssa: &mut SsaCfg<'_>, plan: &Frontiers, args: &[Option<ValueId>]) {
         let n = plan.blocks.len();
         let mut dead: Vec<bool> = args.iter().map(Option::is_some).collect();
         // 块 `i` 的终结符传给各个加了参数的后继的最后一个实参：（后继序号，实参）

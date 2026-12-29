@@ -5,19 +5,19 @@ use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, OpId, ValueId};
 
-use super::Analysis;
+use super::AffineLoops;
 
 /// 两次读写之间跨循环 `l` 的依赖（保守：判不了就当有）
 ///
 /// 下标展开成叶子值上的仿射式。定义在 `l` 之外的叶子两边共用；`l` 及其内层的归纳变量等两边各一份。
 /// 某一维的差恒为非零常数、或 GCD 判定无整数解时无依赖；某一维的差恰为 `c·(iv_src − iv_dst)` 时依赖不跨 `l` 的迭代。
-pub(super) struct Deps<'q, 'r, 's, 'a> {
-    pub(super) an: &'q Analysis<'r, 's, 'a>,
-    pub(super) l: OpId,
+pub(crate) struct Deps<'q, 'r, 's, 'a> {
+    pub(crate) an: &'q AffineLoops<'r, 's, 'a>,
+    pub(crate) l: OpId,
 }
 
 impl Deps<'_, '_, '_, '_> {
-    pub(super) fn may_depend(&self, a: OpId, b: OpId) -> bool {
+    pub(crate) fn may_depend(&self, a: OpId, b: OpId) -> bool {
         let an = self.an;
         let (Some((ma, map_a, ops_a, wa)), Some((mb, map_b, ops_b, wb))) = (an.access(a), an.access(b)) else { return true };
         if ma != mb || (!wa && !wb) {

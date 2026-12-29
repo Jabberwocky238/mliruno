@@ -14,11 +14,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Extended, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{cf, llvm};
 use mlirformat::{At, SsaCfg};
 
 use super::{Build, LlvmTypes, Split};
+use crate::analysis::Reachable;
 use crate::{Pass, PassCx, PassError};
 
 /// cf → llvm
@@ -304,34 +305,4 @@ fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: 
         },
         at,
     );
-}
-
-/// 各 region 里从入口块走得到的块（按 region 算一次、记下）
-#[derive(Default)]
-struct Reachable {
-    done: alloc::collections::BTreeSet<RegionId>,
-    blocks: alloc::collections::BTreeSet<BlockId>,
-}
-
-impl Reachable {
-    /// `op` 所在的块走得到
-    fn has(&mut self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        let Some(blk) = ssa.op(op).parent_block() else { return true };
-        let Some(r) = ssa.block(blk).parent() else { return true };
-        if self.done.insert(r)
-            && let Some(&entry) = ssa.region(r).blocks().first()
-        {
-            let mut work = alloc::vec![entry];
-            self.blocks.insert(entry);
-            while let Some(b) = work.pop() {
-                let Some(t) = ssa.block(b).last_op() else { continue };
-                for &s in ssa.op(t).successors() {
-                    if self.blocks.insert(s) {
-                        work.push(s);
-                    }
-                }
-            }
-        }
-        self.blocks.contains(&blk)
-    }
 }

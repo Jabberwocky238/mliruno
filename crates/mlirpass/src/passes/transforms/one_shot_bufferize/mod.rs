@@ -8,9 +8,7 @@
 //! - 不带 `copy-before-write` 时先做原地分析（`analyzer`），只给不原地的操作数插拷贝；`test-analysis-only` 只标注结果。
 //! - `bufferize-function-boundaries`：先按调用关系逐个函数分析（`module`），再逐个函数缓冲化、改签名。
 
-mod analyzer;
 mod empty_tensors;
-mod module;
 
 pub use empty_tensors::EliminateEmptyTensors;
 
@@ -26,9 +24,8 @@ use mlirformat::SsaCfg;
 
 use crate::behaviors::Change;
 use crate::behaviors::ArgAttrs;
-use crate::{BufferAnalysis, Behaviors, LayoutMap, BufferizeError, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
-use analyzer::Analyzer;
-use module::ModuleAnalysis;
+use crate::{BufferAnalysis, Behaviors, LayoutMap, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
+use crate::analysis::{Failure, OneShotAnalyzer, OneShotConfig, OneShotModule};
 
 /// one-shot-bufferize
 pub struct OneShotBufferize {
@@ -44,6 +41,11 @@ impl Default for OneShotBufferize {
 }
 
 impl OneShotBufferize {
+    /// 分析用的那部分
+    fn config(&self) -> OneShotConfig<'_> {
+        OneShotConfig { options: &self.options, table: &self.table, behaviors: &self.behaviors }
+    }
+
     pub fn new(options: BufferizeOptions) -> Self {
         Self { options, table: BufferizeTable::upstream(), behaviors: Behaviors::upstream() }
     }
@@ -72,58 +74,6 @@ impl Pass for OneShotBufferize {
             return Err(fail(String::from("Invalid option: 'dump-alias-sets' requires 'test-analysis-only'")));
         }
         Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op, exec).map_err(|f| f.pass_error(self.name()))
-    }
-}
-
-/// 分析或缓冲化失败：报出的各条错误（出错的 op，知道时报错指向它；原因），同 MLIR 可以有几条
-struct Failure {
-    errors: Vec<(Option<OpId>, String)>,
-}
-
-impl Failure {
-    fn at(op: OpId, message: String) -> Self {
-        Self { errors: alloc::vec![(Some(op), message)] }
-    }
-
-    /// op `op` 的行为报的错：原因出在别的 op 上时指向那个 op
-    fn caused(op: OpId, cause: BufferizeError) -> Self {
-        let (at, message) = cause.into_parts();
-        Self::at(at.unwrap_or(op), message)
-    }
-
-    /// 上游 `bufferizeOp` 的失败：先是原因（有的话；出在别的 op 上时指向那个 op），再在 op 上报 "failed to bufferize op"
-    fn bufferize(op: OpId, name: &str, cause: BufferizeError) -> Self {
-        let (at, cause) = cause.into_parts();
-        if cause.is_empty() {
-            return Self::at(op, format!("'{name}' failed to bufferize op"));
-        }
-        Self { errors: alloc::vec![(Some(at.unwrap_or(op)), cause), (Some(op), String::from("failed to bufferize op"))] }
-    }
-
-    /// pass `pass` 的错误
-    fn pass_error(self, pass: &str) -> PassError {
-        let mut errors = self.errors.into_iter();
-        let (op, first) = errors.next().unwrap_or((None, String::new()));
-        let e = PassError::new(pass, first);
-        let e = match op {
-            Some(o) => e.at(o),
-            None => e,
-        };
-        errors.fold(e, |e, (op, m)| e.also(op, m))
-    }
-}
-
-/// 缓冲化行为报的错：指向原因所在的 op（知道时）
-impl From<BufferizeError> for Failure {
-    fn from(e: BufferizeError) -> Self {
-        Self { errors: alloc::vec![e.into_parts()] }
-    }
-}
-
-/// 分析等不指向具体 op 的失败
-impl From<String> for Failure {
-    fn from(message: String) -> Self {
-        Self { errors: alloc::vec![(None, message)] }
     }
 }
 
@@ -171,9 +121,9 @@ impl<'p, 'c> Run<'p, 'c> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
-                ModuleAnalysis::new(ssa, self.pass, self.cx.ctx()).run(root)?
+                OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).run(root)?
             } else {
-                let mut an = Analyzer::new(ssa, self.pass, self.cx.ctx());
+                let mut an = OneShotAnalyzer::new(ssa, self.pass.config(), self.cx.ctx());
                 an.run(root)?;
                 (an.into_state(), alloc::vec![root])
             };
@@ -207,7 +157,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 上游 `bufferizeModuleOp`：按调用顺序逐个缓冲化函数（不分析的函数每次写都先拷贝），
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
     fn bufferize_module(&mut self, ssa: &mut SsaCfg<'_>, module: OpId) -> Result<(), Failure> {
-        let (mut funcs, remaining) = ModuleAnalysis::new(ssa, self.pass, self.cx.ctx()).ordered(module)?;
+        let (mut funcs, remaining) = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).ordered(module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
         for f in funcs {
@@ -230,7 +180,7 @@ impl<'p, 'c> Run<'p, 'c> {
             }
             self.bufferize_op(ssa, o)?;
         }
-        for f in ModuleAnalysis::new(ssa, self.pass, self.cx.ctx()).funcs(module) {
+        for f in OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).funcs(module) {
             let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
             let mut attrs = ArgAttrs::new(&mut fo);
             let removed = attrs.remove("bufferization.buffer_layout") | attrs.remove("bufferization.writable");
@@ -247,7 +197,7 @@ impl<'p, 'c> Run<'p, 'c> {
         if ssa.region(fo.body).blocks().is_empty() {
             return;
         }
-        let returns = ModuleAnalysis::new(ssa, self.pass, self.cx.ctx()).returns(f);
+        let returns = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx()).returns(f);
         let Some(&first) = returns.first() else { return };
         // 上游 `unpackCast`：不从无秩转成有秩的转换
         let unpack = |v: ValueId| match ssa.value(v).defining::<memref::CastOp>() {
@@ -287,7 +237,7 @@ impl<'p, 'c> Run<'p, 'c> {
     /// 参数上 `bufferization.access = "read" | "write" | "read-write" | "none"`，
     /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
     fn annotate_funcs(&mut self, ssa: &mut SsaCfg<'_>, module: OpId, state: &OneShotState) {
-        let m = ModuleAnalysis::new(ssa, self.pass, self.cx.ctx());
+        let m = OneShotModule::new(ssa, self.pass.config(), self.cx.ctx());
         let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
         let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
         for f in m.funcs(module) {

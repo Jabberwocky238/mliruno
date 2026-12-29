@@ -18,15 +18,15 @@ use mlircontext::{ApInt, Attribute, Const, IdSet, OpId, Scalar, Traits, Type, Va
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::{At, Mapping, SsaCfg};
 
-use super::{Canonicalize, Sccp};
-use crate::analysis::IntRanges;
+use super::Canonicalize;
+use crate::analysis::{IntRanges, Reach};
 use crate::behaviors::{ConstantIntRanges, IntRangeTable};
 use crate::behaviors::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError, RegionSimplify, Rewriter, RuleTable};
 
 /// 可达性 + 范围
 fn analyze(b: &Behaviors, table: &IntRangeTable, cx: PassCx<'_>, ssa: &SsaCfg<'_>, root: OpId) -> IntRanges {
-    let reach = Sccp::default().reach(cx.ctx(), ssa, root);
+    let reach = Reach::solve(cx.ctx(), &Behaviors::upstream(), ssa, root);
     IntRanges::solve(b, table, ssa, root, Some(&reach.live))
 }
 

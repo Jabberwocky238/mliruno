@@ -23,6 +23,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use functable::MultiThreadExecutor;
+use crate::analysis::{Backedges, BlockLiveness};
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, OpId, RegionId, ShapedKind, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
@@ -136,100 +137,6 @@ impl Ownership {
     }
 }
 
-/// 块级活跃性（上游 `Liveness`）：值在块入口 / 出口是否活着；嵌套 region 里的使用算在外层块里
-struct Liveness {
-    live_in: BTreeMap<BlockId, BTreeSet<ValueId>>,
-    live_out: BTreeMap<BlockId, BTreeSet<ValueId>>,
-}
-
-impl Liveness {
-    fn new(ssa: &SsaCfg<'_>, root: OpId) -> Self {
-        let blocks: Vec<BlockId> = ssa.op(root).preorder().flat_map(|o| ssa.op(o).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied()).collect::<Vec<_>>()).collect();
-        let mut defs: BTreeMap<BlockId, BTreeSet<ValueId>> = BTreeMap::new();
-        let mut uses: BTreeMap<BlockId, BTreeSet<ValueId>> = BTreeMap::new();
-        let mut live_in: BTreeMap<BlockId, BTreeSet<ValueId>> = BTreeMap::new();
-        let mut live_out: BTreeMap<BlockId, BTreeSet<ValueId>> = BTreeMap::new();
-        for &b in &blocks {
-            let region = ssa.block(b).parent();
-            let mut def: BTreeSet<ValueId> = ssa.block(b).args().iter().copied().collect();
-            let mut used = BTreeSet::new();
-            let mut out = BTreeSet::new();
-            // 本块定义、在本 region 别的块里用到的值活出本块
-            let top: Vec<ValueId> = ssa.block(b).args().iter().copied().chain(ssa.block(b).ops().flat_map(|o| ssa.op(o).results().to_vec())).collect();
-            for v in top {
-                let elsewhere = ssa.value(v).uses().iter().any(|u| Self::ancestor_block(ssa, u.op, region) != Some(b));
-                if elsewhere {
-                    out.insert(v);
-                }
-            }
-            for o in ssa.block(b).ops() {
-                for x in ssa.op(o).preorder() {
-                    def.extend(ssa.op(x).results().iter().copied());
-                    used.extend(ssa.op(x).operands().iter().copied());
-                    for &r in ssa.op(x).regions() {
-                        for &c in ssa.region(r).blocks() {
-                            def.extend(ssa.block(c).args().iter().copied());
-                        }
-                    }
-                }
-            }
-            let used: BTreeSet<ValueId> = used.difference(&def).copied().collect();
-            defs.insert(b, def);
-            uses.insert(b, used);
-            live_out.insert(b, out);
-            live_in.insert(b, BTreeSet::new());
-        }
-        let update_in = |b: BlockId, live_in: &mut BTreeMap<BlockId, BTreeSet<ValueId>>, live_out: &BTreeMap<BlockId, BTreeSet<ValueId>>| -> bool {
-            let mut n: BTreeSet<ValueId> = uses[&b].union(&live_out[&b]).copied().collect();
-            n.retain(|v| !defs[&b].contains(v));
-            let changed = n.len() != live_in[&b].len();
-            if changed {
-                live_in.insert(b, n);
-            }
-            changed
-        };
-        let preds = |b: BlockId| -> Vec<BlockId> { ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect() };
-        let mut work: Vec<BlockId> = Vec::new();
-        let push = |work: &mut Vec<BlockId>, ps: Vec<BlockId>| {
-            for p in ps {
-                if !work.contains(&p) {
-                    work.push(p);
-                }
-            }
-        };
-        for &b in &blocks {
-            if update_in(b, &mut live_in, &live_out) {
-                push(&mut work, preds(b));
-            }
-        }
-        while let Some(b) = work.pop() {
-            let succs: Vec<BlockId> = ssa.block(b).last_op().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default();
-            for s in succs {
-                let add: Vec<ValueId> = live_in.get(&s).map(|x| x.iter().copied().collect()).unwrap_or_default();
-                if let Some(out) = live_out.get_mut(&b) {
-                    out.extend(add);
-                }
-            }
-            if update_in(b, &mut live_in, &live_out) {
-                push(&mut work, preds(b));
-            }
-        }
-        Self { live_in, live_out }
-    }
-
-    /// `op` 在 `region` 里的祖先块
-    fn ancestor_block(ssa: &SsaCfg<'_>, op: OpId, region: Option<RegionId>) -> Option<BlockId> {
-        let mut x = op;
-        loop {
-            let b = ssa.op(x).parent_block()?;
-            if ssa.block(b).parent() == region {
-                return Some(b);
-            }
-            x = ssa.block(b).parent_op()?;
-        }
-    }
-}
-
 /// region 的序号（在父 op 里第几个）与它的外层 region
 fn region_number(ssa: &SsaCfg<'_>, r: RegionId) -> usize {
     ssa.region(r).parent().and_then(|o| ssa.op(o).regions().iter().position(|&x| x == r)).unwrap_or(0)
@@ -314,7 +221,7 @@ fn sort_values(ssa: &SsaCfg<'_>, vs: &mut [ValueId]) {
 
 /// 释放状态（上游 `DeallocationState`）
 struct State {
-    liveness: Liveness,
+    liveness: BlockLiveness,
     ownership: BTreeMap<(ValueId, BlockId), Ownership>,
     to_dealloc: BTreeMap<BlockId, Vec<ValueId>>,
     /// 重建 op 后旧结果 → 新结果（活跃性是按旧 IR 算的）
@@ -323,7 +230,7 @@ struct State {
 
 impl State {
     fn new(ssa: &SsaCfg<'_>, func: OpId) -> Self {
-        Self { liveness: Liveness::new(ssa, func), ownership: BTreeMap::new(), to_dealloc: BTreeMap::new(), mapping: BTreeMap::new() }
+        Self { liveness: BlockLiveness::new(ssa, func), ownership: BTreeMap::new(), to_dealloc: BTreeMap::new(), mapping: BTreeMap::new() }
     }
 
     fn get(&self, v: ValueId, b: BlockId) -> Ownership {
@@ -983,44 +890,6 @@ impl Dealloc<'_, '_, '_> {
         self.update(r, Ownership::Unique(t), None);
         self.add_dealloc(r, None);
         r
-    }
-}
-
-/// 块间回边（上游 `Backedges`）
-struct Backedges<'s, 'a> {
-    ssa: &'s SsaCfg<'a>,
-    visited: BTreeSet<BlockId>,
-    edges: BTreeSet<(BlockId, BlockId)>,
-}
-
-impl<'s, 'a> Backedges<'s, 'a> {
-    fn count(ssa: &'s SsaCfg<'a>, op: OpId) -> usize {
-        let mut b = Self { ssa, visited: BTreeSet::new(), edges: BTreeSet::new() };
-        b.op(op);
-        b.edges.len()
-    }
-
-    fn op(&mut self, o: OpId) {
-        let cur = self.ssa.op(o).parent_block().unwrap_or_else(|| self.ssa.top());
-        for &s in self.ssa.op(o).successors() {
-            self.block(s, cur);
-        }
-        for &r in self.ssa.op(o).regions() {
-            if let Some(&e) = self.ssa.region(r).blocks().first() {
-                self.block(e, cur);
-            }
-        }
-    }
-
-    fn block(&mut self, b: BlockId, pred: BlockId) {
-        if !self.visited.insert(b) {
-            self.edges.insert((pred, b));
-            return;
-        }
-        for o in self.ssa.block(b).ops().collect::<Vec<_>>() {
-            self.op(o);
-        }
-        self.visited.remove(&b);
     }
 }
 

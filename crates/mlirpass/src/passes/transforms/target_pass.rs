@@ -10,7 +10,8 @@ use functable::MultiThreadExecutor;
 use mlircontext::{OpId, Type};
 use mlirformat::SsaCfg;
 
-use super::machine::{Accesses, copy_prop, dead_slot_stores, drop_outgoing_args, redundant_slot_loads, redundant_slot_stores};
+use crate::analysis::Accesses;
+use super::machine::{copy_prop, dead_slot_stores, drop_outgoing_args, redundant_slot_loads, redundant_slot_stores};
 use super::regalloc::{Config, Isa, bodies, sp_class};
 use crate::{Pass, PassCx, PassError};
 

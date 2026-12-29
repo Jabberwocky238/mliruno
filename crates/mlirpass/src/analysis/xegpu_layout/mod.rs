@@ -7,13 +7,17 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{Dim, OpId, ShapedType, Type, ValueId, VectorType};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{Def, SsaCfg};
 
-use super::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use super::layout::LayoutOps;
+
+mod ops;
+mod snapshot;
+
+pub(crate) use ops::{tile_offsets, LayoutOps};
+pub(crate) use snapshot::LayoutSnapshot;
 
 fn of(a: Option<&mlircontext::Attribute<'_>>) -> Option<Layout> {
     a.and_then(Layout::of)
@@ -47,7 +51,7 @@ fn anchor_result(ssa: &SsaCfg<'_>, op: OpId) -> Option<Option<Layout>> {
 }
 
 /// 锚点 op（自带布局，MLIR `AnchorLayoutInterface`）
-pub(super) fn is_anchor(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+pub(crate) fn is_layout_anchor(ssa: &SsaCfg<'_>, op: OpId) -> bool {
     anchor_result(ssa, op).is_some()
 }
 
@@ -98,11 +102,11 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
     }
     if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
         let layout = of(l.layout.as_ref());
-        return Some(if idx >= 1 && chunk(l.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
+        return Some(if idx >= 1 && chunk_size(l.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
     }
     if let Some(s) = r.get::<xegpu::StoreScatterOp>() {
         let layout = of(s.layout.as_ref());
-        return Some(if idx >= 2 && chunk(s.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
+        return Some(if idx >= 2 && chunk_size(s.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
     }
     if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
         return Some(if idx == 0 { of(l.layout.as_ref()) } else { None });
@@ -114,7 +118,7 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
 }
 
 /// `chunk_size`（缺省 1）
-pub(super) fn chunk(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
+pub(crate) fn chunk_size(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
     a.and_then(|a| a.as_i64()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
 }
 
@@ -124,19 +128,19 @@ fn tdesc_layout(ty: &Type<'_>) -> Option<Layout> {
 }
 
 fn is_vector(ty: &Type<'_>) -> bool {
-    fixed_dims(ty).is_some()
+    fixed_vector_dims(ty).is_some()
 }
 
 /// 各值、各操作数的布局（算过的记下来）
 #[derive(Default)]
-pub(super) struct Layouts {
+pub(crate) struct XeGpuLayouts {
     values: BTreeMap<ValueId, Option<Layout>>,
     busy: Vec<ValueId>,
 }
 
-impl Layouts {
+impl XeGpuLayouts {
     /// 值的布局（MLIR `getDistributeLayoutAttr(Value)`）
-    pub(super) fn value(&mut self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Layout> {
+    pub(crate) fn value(&mut self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Layout> {
         if let Some(l) = self.values.get(&v) {
             return l.clone();
         }
@@ -179,7 +183,7 @@ impl Layouts {
     }
 
     /// 操作数的布局（MLIR `getDistributeLayoutAttr(OpOperand)`，含反推出来的临时布局）
-    pub(super) fn operand(&mut self, ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Layout> {
+    pub(crate) fn operand(&mut self, ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Layout> {
         if let Some(l) = anchor_operand(ssa, op, idx) {
             return l;
         }
@@ -275,7 +279,7 @@ fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Ty
     }
     if r.is::<vector::BroadcastOp>() {
         // MLIR `inferBroadcastSourceLayout`
-        let (rs, ss) = (fixed_dims(res_ty)?, fixed_dims(src_ty)?);
+        let (rs, ss) = (fixed_vector_dims(res_ty)?, fixed_vector_dims(src_ty)?);
         let diff = rs.len().checked_sub(ss.len())?;
         let bcast: Vec<i64> = (diff..rs.len()).filter(|&i| ss[i - diff] == 1 && rs[i] != 1).map(|i| i as i64).collect();
         let mut l = if bcast.is_empty() { res } else { res.set_unit_dim_data(&bcast)? };
@@ -291,7 +295,7 @@ fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Ty
     }
     if r.is::<vector::ShapeCastOp>() {
         // 只是添了大小 1 的维：切掉这些维（MLIR `inferShapeCastSourceLayout` 用例 1）
-        let (rs, ss) = (fixed_dims(res_ty)?, fixed_dims(src_ty)?);
+        let (rs, ss) = (fixed_vector_dims(res_ty)?, fixed_vector_dims(src_ty)?);
         if rs == ss {
             return Some(res);
         }
@@ -319,5 +323,15 @@ fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Ty
         return res.map_last_data(|x| x * 2);
     }
     // 逐元素 op 等：形状相同即同一布局
-    (fixed_dims(res_ty) == fixed_dims(src_ty)).then_some(res)
+    (fixed_vector_dims(res_ty) == fixed_vector_dims(src_ty)).then_some(res)
+}
+
+/// 定长向量的各维；有可伸缩维时为 `None`
+pub(crate) fn fixed_vector_dims(ty: &Type<'_>) -> Option<Vec<i64>> {
+    let s = VectorType::try_from(ty).ok()?.shaped();
+    let dims = s.shape.as_ref()?;
+    if dims.iter().any(|d| matches!(d, Dim::Scalable(_))) {
+        return None;
+    }
+    Some(dims.iter().map(i64::from).collect())
 }

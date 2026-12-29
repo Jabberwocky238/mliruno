@@ -91,7 +91,7 @@ impl Target for RiscvSched {
         super::riscv_regalloc::reg_of(t)
     }
 
-    fn copy_roles(&self) -> super::machine::Roles {
+    fn copy_roles(&self) -> crate::behaviors::Roles {
         super::riscv_regalloc::copy_roles()
     }
 }

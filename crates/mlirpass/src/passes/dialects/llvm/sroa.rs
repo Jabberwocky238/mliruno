@@ -27,7 +27,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
 use crate::passes::conversions::Build;
-use crate::analysis::{ordered, plain_store_of, uses_of, UseKind};
+use crate::analysis::{SlotUses, ordered, plain_store_of, uses_of, UseKind};
 use crate::layout::{LlvmLayout, LlvmTy, P64, PtrWidth};
 use crate::{Pass, PassCx, PassError};
 
@@ -118,62 +118,6 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
         let new = llvm::LoadOp { res: h_res, ..l };
         ssa.op_mut(lo).update(&new).expect("同一个 op");
-    }
-}
-
-/// 槽上的一次读写：相对槽的偏移、类型、字节数
-type SlotUse = (Option<i64>, Type<'static>, Option<u64>);
-
-/// 槽 → 它上面的读写，按 `uses_of` 的次序。读写变了的槽由改的人从 `slots` 里删掉
-#[derive(Default)]
-struct SlotUses {
-    slots: mlircontext::IdMap<OpId, Vec<SlotUse>>,
-}
-
-impl SlotUses {
-    fn of<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, slot: OpId) -> &[SlotUse] {
-        self.slots.entry(slot).or_insert_with(|| {
-            let l = LlvmLayout::<P>::new();
-            uses_of(ssa, ssa.op(slot).result(0), &l)
-                .into_iter()
-                .filter_map(|u| match u.kind {
-                    UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => {
-                        let n = crate::layout::size_of(&l, &ty);
-                        Some((u.off, ty, n))
-                    }
-                    _ => None,
-                })
-                .collect()
-        })
-    }
-
-    /// 地址 `p` 处 `size` 字节的向量读写用的类型
-    fn vector_at<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
-        let (base, off) = crate::analysis::decompose(ssa, p);
-        let root = crate::analysis::root_alloca(ssa, base)?;
-        self.of::<P>(ssa, root).iter().find(|(o, t, n)| *o == Some(off) && *n == Some(size) && crate::layout::fixed_vector(t).is_some()).map(|(_, t, _)| t.clone())
-    }
-
-    /// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
-    fn narrower_within(&mut self, ssa: &SsaCfg<'_>, p: ValueId, bits: u32) -> bool {
-        let Some(root) = crate::analysis::root_alloca(ssa, p) else { return false };
-        let (_, off) = crate::analysis::decompose(ssa, p);
-        let end = off + i64::from(bits / 8);
-        self.of::<P64>(ssa, root).iter().any(|(at, _, n)| matches!((at, n), (Some(at), Some(n)) if n * 8 < u64::from(bits) && *at >= off && at + *n as i64 <= end))
-    }
-
-    /// 槽 `slot` 上的读写都是整数（没有向量 / 浮点 / 指针）
-    fn int_only(&mut self, ssa: &SsaCfg<'_>, slot: OpId) -> bool {
-        self.of::<P64>(ssa, slot).iter().all(|(_, t, _)| matches!(t, Type::Integer { .. }))
-    }
-
-    /// 槽 `slot` 上有没有比 `bits` 位窄的读写
-    fn has_narrower(&mut self, ssa: &SsaCfg<'_>, slot: OpId, bits: u32) -> bool {
-        self.of::<P64>(ssa, slot).iter().any(|(_, t, _)| match t {
-            Type::Integer { width, .. } => *width < bits,
-            Type::Float(_) => 64 < bits,
-            _ => false,
-        })
     }
 }
 

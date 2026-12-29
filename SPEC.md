@@ -592,10 +592,10 @@ mlirpass/src/
 
 ### 7.3 分析（用户 2026-12-28 定）
 
-- `analysis/` 给出各种分析结构体：`RegionDom`、`BlockDominance`、`Cfg` / `Loop`、`BlockFreq`、`IntRanges`、`FuncAlias` 等。只读 IR，不改 IR。
+- `analysis/` 给出各种分析结构体，只读 IR，不改 IR。**一个分析一个文件夹**（`analysis/<分析>/mod.rs`，大的再拆文件），清单见 `analysis/mod.rs` 开头。
 - **依赖单向**：`behaviors` ← `analysis` ← `passes`。`behaviors` 不引用 `analysis`，`analysis` 不引用 `passes`；按 op 不同的部分写成行为，分析只查行为表。
-- 几个 pass 都要的事实放这里，不各算一份；只有一个 pass 用、离开它没有意义的状态留在那个 pass 里。
-- 行为自己要用的留在 `behaviors`：副作用查询 `MemEffects`、改写驱动的支配缓存 `DomFacts`、缓冲化分析 `BufferAnalysis`、已知位 `KnownMap`。
+- 从 IR 算出事实的都放这里，只有一个 pass 用的也一样；"打算怎么改"的计划、改写过程中的状态留在那个 pass 里。
+- 行为自己要用的留在 `behaviors`：副作用查询 `MemEffects`、改写驱动的支配缓存 `DomFacts`、缓冲化分析 `BufferAnalysis`、已知位 `KnownMap`、机器指令的角色 `MachineOp` / `Roles`。
 
 ## 8. mlirtarget
 

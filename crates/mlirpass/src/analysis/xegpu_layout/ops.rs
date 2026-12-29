@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr};
 
 /// 布局的变换（MLIR `DistributeLayoutAttr` 的成员函数），实现在 [`Layout`] 上
-pub(super) trait LayoutOps: Sized {
+pub(crate) trait LayoutOps: Sized {
     /// 只有 `lane_layout`、`lane_data`（与可选的 `order`）的布局
     fn lanes(lane_layout: &[i64], lane_data: &[i64], order: Option<Vec<i64>>) -> Self;
     /// 切掉 `dims` 的切片布局
@@ -292,7 +292,7 @@ impl LayoutOps for Layout {
         let (layout, sub) = (self.sg_layout(), self.sg_data());
         let ids = self.static_ids(id);
         let unit: Vec<i64> = shape.iter().enumerate().map(|(i, &s)| s.min(layout[i] * sub[i])).collect();
-        super::common::tile_offsets(shape, &unit).into_iter().map(|u| (0..shape.len()).map(|i| (u[i] + ids[i] * sub[i]) % shape[i]).collect()).collect()
+        tile_offsets(shape, &unit).into_iter().map(|u| (0..shape.len()).map(|i| (u[i] + ids[i] * sub[i]) % shape[i]).collect()).collect()
     }
 
     /// 两个布局在子组级上分法相同（MLIR `isCompatibleWith(.., Subgroup)`）
@@ -311,4 +311,20 @@ impl LayoutOps for Layout {
     fn num_subgroups(&self) -> i64 {
         self.flatten().0.sg_layout().iter().product()
     }
+}
+
+/// 各块的起点（行主序，MLIR `StaticTileOffsetRange`）
+pub(crate) fn tile_offsets(shape: &[i64], tile: &[i64]) -> Vec<Vec<i64>> {
+    let counts: Vec<i64> = shape.iter().zip(tile).map(|(s, t)| s / t).collect();
+    let total: i64 = counts.iter().product();
+    (0..total)
+        .map(|mut k| {
+            let mut off = vec![0; shape.len()];
+            for d in (0..shape.len()).rev() {
+                off[d] = (k % counts[d]) * tile[d];
+                k /= counts[d];
+            }
+            off
+        })
+        .collect()
 }

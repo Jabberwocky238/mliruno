@@ -18,7 +18,7 @@ use mlircontext::{OpId, ShapedKind, Traits, Type, ValueId};
 use mlirformat::dialects::{memref, scf};
 use mlirformat::SsaCfg;
 
-use super::buffer_loop_hoisting::Hoisting;
+use crate::analysis::BufferAliases;
 use crate::passes::LlvmTypes;
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -93,7 +93,7 @@ impl Pass for PromoteBuffersToStack {
             if !self.small(ssa, a, &alloc) {
                 continue;
             }
-            let h = Hoisting::new(ssa, &self.behaviors, cx.ctx());
+            let h = BufferAliases::new(ssa, &self.behaviors, cx.ctx());
             let v = ssa.op(a).result(0);
             if ssa.value(v).uses().iter().any(|u| ssa.op(u.op).is::<memref::DeallocOp>()) || !self.has_scope(ssa, cx.ctx(), &h, a, v) {
                 continue;
@@ -118,7 +118,7 @@ impl Pass for PromoteBuffersToStack {
 
 impl PromoteBuffersToStack {
     /// 上游 `hasAllocationScope`
-    fn has_scope(&self, ssa: &SsaCfg<'_>, ctx: &mlircontext::Context, h: &Hoisting<'_, '_>, a: OpId, v: ValueId) -> bool {
+    fn has_scope(&self, ssa: &SsaCfg<'_>, ctx: &mlircontext::Context, h: &BufferAliases<'_, '_>, a: OpId, v: ValueId) -> bool {
         let aliases = h.aliases(v);
         let mut block = ssa.op(a).parent_block();
         while let Some(b) = block {

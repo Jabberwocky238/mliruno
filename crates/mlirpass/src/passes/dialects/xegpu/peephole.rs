@@ -9,6 +9,7 @@
 //!
 //! 最后折叠一遍并去掉临时布局属性（值为布局的可丢弃属性，MLIR `removeTemporaryLayoutAttrs`）。
 
+use crate::analysis::LayoutOps;
 use alloc::format;
 use alloc::vec::Vec;
 
@@ -20,7 +21,6 @@ use mlirformat::{Def, SsaCfg};
 use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use super::layout::LayoutOps;
 use super::{block_io, chip};
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};

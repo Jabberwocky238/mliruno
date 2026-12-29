@@ -22,6 +22,7 @@ use mlircontext::{Attribute, BlockId, FunctionType, IdMap, IdSet, IntoStatic, Na
 use mlirformat::dialects::{arith, async_, cf, func};
 use mlirformat::{At, Cursor, Mapping, SsaCfg, SymbolOp, Table};
 
+use crate::analysis::{region_postorder, used_values_defined_above};
 use crate::passes::conversions::{Build, ScfToCf};
 use crate::{Pass, PassCx, PassError};
 
@@ -317,32 +318,6 @@ fn value_inner(t: &Type<'_>) -> Option<Type<'static>> {
     }
     let body = e.body.as_deref()?.trim();
     Some(Cursor::fixed_type(body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body)))
-}
-
-/// region 里（含嵌套）的 op，后序（上游 `Region::walk` 的缺省次序）
-fn region_postorder(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<OpId> {
-    let mut out = Vec::new();
-    for &b in ssa.region(region).blocks() {
-        for o in ssa.block(b).ops() {
-            out.extend(ssa.op(o).postorder());
-        }
-    }
-    out
-}
-
-/// 上游 `getUsedValuesDefinedAbove`：region 里用到、在它外面（外层 region）定义的值，按后序遍历时第一次用到的次序
-pub(super) fn used_values_defined_above(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<ValueId> {
-    let inside: IdSet<RegionId> = region_postorder(ssa, region).iter().flat_map(|&o| ssa.op(o).regions().to_vec()).chain(core::iter::once(region)).collect();
-    let mut out = Vec::new();
-    for o in region_postorder(ssa, region) {
-        for &v in ssa.op(o).operands() {
-            let defined_in = ssa.value(v).block().and_then(|b| ssa.block(b).parent());
-            if defined_in.is_some_and(|r| !inside.contains(&r)) && !out.contains(&v) {
-                out.push(v);
-            }
-        }
-    }
-    out
 }
 
 /// 上游 `cloneConstantsIntoTheRegion`：region 外定义、里面用到的常量复制到入口块开头，region 里的使用换成副本

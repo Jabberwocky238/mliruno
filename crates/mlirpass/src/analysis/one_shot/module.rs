@@ -10,25 +10,25 @@ use mlircontext::{Attribute, Context, OpId};
 use mlirformat::dialects::func;
 use mlirformat::SsaCfg;
 
-use super::analyzer::Analyzer;
-use super::{Failure, OneShotBufferize};
+use super::OneShotAnalyzer;
+use super::{Failure, OneShotConfig};
 use crate::behaviors::ArgAttrs;
 use crate::{BufferAnalysis, OneShotState};
 
 /// 模块级分析
-pub(super) struct ModuleAnalysis<'r, 'a> {
+pub(crate) struct OneShotModule<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
-    pass: &'r OneShotBufferize,
+    pass: OneShotConfig<'r>,
     ctx: &'r Context,
 }
 
-impl<'r, 'a> ModuleAnalysis<'r, 'a> {
-    pub(super) fn new(ssa: &'r SsaCfg<'a>, pass: &'r OneShotBufferize, ctx: &'r Context) -> Self {
+impl<'r, 'a> OneShotModule<'r, 'a> {
+    pub(crate) fn new(ssa: &'r SsaCfg<'a>, pass: OneShotConfig<'r>, ctx: &'r Context) -> Self {
         Self { ssa, pass, ctx }
     }
 
     fn a<'s>(&'s self, state: Option<&'s OneShotState>) -> BufferAnalysis<'s, 'a> {
-        let a = BufferAnalysis::new(self.ssa, &self.pass.options, &self.pass.table, &self.pass.behaviors);
+        let a = BufferAnalysis::new(self.ssa, self.pass.options, self.pass.table, self.pass.behaviors);
         match state {
             Some(s) => a.with_state(s),
             None => a,
@@ -36,7 +36,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
     }
 
     /// 模块顶层的 `func.func`
-    pub(super) fn funcs(&self, module: OpId) -> Vec<OpId> {
+    pub(crate) fn funcs(&self, module: OpId) -> Vec<OpId> {
         let mut out = Vec::new();
         for &r in self.ssa.op(module).regions() {
             for &b in self.ssa.region(r).blocks() {
@@ -53,7 +53,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
 
     /// 按调用关系排序（上游 `getFuncOpsOrderedByCalls`）：不调用（签名带张量的）其他函数的在前；
     /// 第二项是互相递归、排不出来的函数
-    pub(super) fn ordered(&self, module: OpId) -> Result<(Vec<OpId>, Vec<OpId>), Failure> {
+    pub(crate) fn ordered(&self, module: OpId) -> Result<(Vec<OpId>, Vec<OpId>), Failure> {
         let a = self.a(None);
         // 函数 → 调用它的函数（按首次出现）；函数 → 它调用的、尚未排好的函数个数（按函数出现顺序）
         let mut called_by: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
@@ -91,7 +91,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
     }
 
     /// 上游 `analyzeModuleOp`：返回分析结果与分析过函数体的函数
-    pub(super) fn run(&self, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
+    pub(crate) fn run(&self, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
         let (ordered, remaining) = self.ordered(module)?;
         let mut state = OneShotState::new();
         let mut analyzed = Vec::new();
@@ -100,7 +100,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
                 continue;
             }
             state.funcs_mut().start(f);
-            let mut an = Analyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
+            let mut an = OneShotAnalyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
             an.run(f)?;
             state = an.into_state();
             self.aliasing_args(f, &mut state)?;
@@ -112,7 +112,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
             if !self.a(Some(&state)).allowed(f) {
                 continue;
             }
-            let mut an = Analyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
+            let mut an = OneShotAnalyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
             an.run(f)?;
             state = an.into_state();
             analyzed.push(f);
@@ -121,13 +121,13 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
     }
 
     /// 函数 `f` 各块末尾的 `func.return`
-    pub(super) fn returns(&self, f: OpId) -> Vec<OpId> {
+    pub(crate) fn returns(&self, f: OpId) -> Vec<OpId> {
         let Some(&r) = self.ssa.op(f).regions().first() else { return Vec::new() };
         self.ssa.region(r).blocks().iter().filter_map(|&b| self.ssa.block(b).last_op()).filter(|&o| self.ssa.op(o).is::<func::Return>()).collect()
     }
 
     /// 与返回值 `(ret, i)` 等价的入口块参数（上游 `findEquivalentBlockArgIdx`）
-    pub(super) fn equivalent_arg(&self, state: &OneShotState, f: OpId, ret: OpId, i: usize) -> Option<usize> {
+    pub(crate) fn equivalent_arg(&self, state: &OneShotState, f: OpId, ret: OpId, i: usize) -> Option<usize> {
         let v = self.ssa.op(ret).operand(i);
         if !BufferAnalysis::is_tensor(self.ssa.value(v).ty()) {
             return None;

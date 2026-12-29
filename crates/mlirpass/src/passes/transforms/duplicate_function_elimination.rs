@@ -10,10 +10,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, BlockId, Context, IdMap, OpId, Str, Traits, ValueId};
+use mlircontext::{Attribute, Context, OpId, Str};
 use mlirformat::dialects::func;
 use mlirformat::SsaCfg;
 
+use crate::analysis::RegionEquivalence;
 use crate::{Pass, PassCx, PassError};
 
 /// `duplicate-function-elimination`
@@ -115,76 +116,5 @@ fn equal_funcs(ctx: &Context, ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
     if ssa.op(l).data().attrs() != ssa.op(r).data().attrs() {
         return false;
     }
-    Equiv { ctx, ssa, values: IdMap::default(), blocks: IdMap::default() }.regions(a.body, b.body)
-}
-
-/// 结构等价的比较，记着左右值、块的对应
-struct Equiv<'r, 'a> {
-    ctx: &'r Context,
-    ssa: &'r SsaCfg<'a>,
-    values: IdMap<ValueId, ValueId>,
-    blocks: IdMap<BlockId, BlockId>,
-}
-
-impl Equiv<'_, '_> {
-    fn regions(&mut self, l: mlircontext::RegionId, r: mlircontext::RegionId) -> bool {
-        let (lb, rb) = (self.ssa.region(l).blocks().to_vec(), self.ssa.region(r).blocks().to_vec());
-        if lb.len() != rb.len() {
-            return false;
-        }
-        // 先对上块与块参数（后继可能指向后面的块）
-        for (&x, &y) in lb.iter().zip(&rb) {
-            let (xa, ya) = (self.ssa.block(x).args(), self.ssa.block(y).args());
-            if xa.len() != ya.len() || xa.iter().zip(ya).any(|(&p, &q)| self.ssa.value(p).ty_id() != self.ssa.value(q).ty_id()) {
-                return false;
-            }
-            self.blocks.insert(x, y);
-            for (&p, &q) in xa.iter().zip(ya) {
-                self.values.insert(p, q);
-            }
-        }
-        for (&x, &y) in lb.iter().zip(&rb) {
-            let (xo, yo): (Vec<OpId>, Vec<OpId>) = (self.ssa.block(x).ops().collect(), self.ssa.block(y).ops().collect());
-            if xo.len() != yo.len() || !xo.iter().zip(&yo).all(|(&p, &q)| self.ops(p, q)) {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn ops(&mut self, l: OpId, r: OpId) -> bool {
-        let (a, b) = (self.ssa.op(l).data(), self.ssa.op(r).data());
-        if a.name() != b.name() || !a.same_attrs(b) {
-            return false;
-        }
-        let (lr, rr) = (self.ssa.op(l).results(), self.ssa.op(r).results());
-        if lr.len() != rr.len() || lr.iter().zip(rr).any(|(&p, &q)| self.ssa.value(p).ty_id() != self.ssa.value(q).ty_id()) {
-            return false;
-        }
-        let (lo, ro) = (self.ssa.op(l).operands(), self.ssa.op(r).operands());
-        if lo.len() != ro.len() {
-            return false;
-        }
-        let mut mapped: Vec<ValueId> = lo.iter().map(|v| self.values.get(v).copied().unwrap_or(*v)).collect();
-        let mut rhs: Vec<ValueId> = ro.to_vec();
-        if self.ctx.has_trait(a, Traits::IS_COMMUTATIVE) {
-            mapped.sort();
-            rhs.sort();
-        }
-        if mapped != rhs {
-            return false;
-        }
-        let (ls, rs) = (self.ssa.op(l).successors(), self.ssa.op(r).successors());
-        if ls.len() != rs.len() || ls.iter().zip(rs).any(|(p, q)| self.blocks.get(p) != Some(q)) {
-            return false;
-        }
-        let (lg, rg) = (self.ssa.op(l).regions().to_vec(), self.ssa.op(r).regions().to_vec());
-        if lg.len() != rg.len() || !lg.iter().zip(&rg).all(|(&p, &q)| self.regions(p, q)) {
-            return false;
-        }
-        for (&p, &q) in lr.iter().zip(rr) {
-            self.values.insert(p, q);
-        }
-        true
-    }
+    RegionEquivalence::new(ctx, ssa).regions(a.body, b.body)
 }

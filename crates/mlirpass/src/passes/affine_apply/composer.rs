@@ -10,7 +10,8 @@ use mlircontext::{AffineExpr, AffineMap, Context, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::affine;
 
-use super::{AffineValidity, Ofr};
+use super::Ofr;
+use crate::analysis::AffineValidity;
 use crate::Behaviors;
 
 /// 只读：借用 IR 算出合并、规范化后的（映射，操作数）

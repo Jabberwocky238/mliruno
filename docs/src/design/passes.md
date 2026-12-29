@@ -89,7 +89,7 @@ escape analysis, used by GVN, LICM, the scheduler and the vectorizers. Passes th
 ## Analyses
 
 `mlirpass/src/analysis/` holds the structs that compute facts from the IR for passes to query: dominator trees, natural
-loops, block frequency, integer ranges, aliasing. They only read the IR. Dependencies go one way:
+loops, liveness, the call graph, integer ranges, aliasing and so on, one folder each. They only read the IR. Dependencies go one way:
 `behaviors` ← `analysis` ← `passes`. Whatever differs per op is a behavior, which an analysis looks up in a table instead of
 branching on the op.
 

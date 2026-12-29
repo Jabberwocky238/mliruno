@@ -9,7 +9,7 @@ use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Ty, Type, 
 use mlirformat::dialects::{affine, arith, ub, vector};
 use mlirformat::{Def, Mapping, SsaCfg};
 
-use super::{Analysis, Cursor, Kind, Reduction};
+use super::{AffineLoops, Cursor, Kind, Reduction};
 use crate::{Behaviors, PassCx, Rewriter};
 
 pub(super) struct Vectorizer<'v, 's, 'a> {
@@ -57,8 +57,8 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         self.rw.ssa()
     }
 
-    pub(super) fn an(&self) -> Analysis<'v, '_, 'a> {
-        Analysis { cx: self.cx, ssa: self.rw.ssa(), combine: self.rw.behaviors().combine() }
+    pub(super) fn an(&self) -> AffineLoops<'v, '_, 'a> {
+        AffineLoops { cx: self.cx, ssa: self.rw.ssa(), combine: self.rw.behaviors().combine() }
     }
 
     fn vec_type(&self, elem: &Type<'_>) -> Type<'static> {
@@ -128,7 +128,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     /// 标量常量 → splat 向量常量，建在最内层的向量循环开头（MLIR `vectorizeConstant`）
     fn constant(&mut self, o: OpId) -> Option<ValueId> {
         let c = self.ssa().op(o).get::<arith::Constant>()?;
-        if !Analysis::valid_elem(self.rw.ssa().interners().legacy_type(c.result)) {
+        if !AffineLoops::valid_elem(self.rw.ssa().interners().legacy_type(c.result)) {
             return None;
         }
         let vty = self.vec_type(self.rw.ssa().interners().legacy_type(c.result));
@@ -406,7 +406,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         } else {
             for (r, &v) in reds.iter().zip(&f.inits) {
                 let ty = self.ssa().value(v).ty();
-                if !Analysis::valid_elem(ty) {
+                if !AffineLoops::valid_elem(ty) {
                     return false;
                 }
                 let vty = self.vec_type(ty);

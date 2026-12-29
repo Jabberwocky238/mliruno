@@ -12,12 +12,12 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{BlockId, OpId, Traits, ValueId};
+use mlircontext::{BlockId, OpId};
 use mlirformat::dialects::memref;
 use mlirformat::{At, SsaCfg};
 
-use crate::analysis::BlockDominance;
-use crate::{Behaviors, BranchCx, Pass, PassCx, PassError};
+use crate::analysis::{BlockDominance, BufferAliases};
+use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// 把分配提出循环
 pub struct BufferLoopHoisting {
@@ -80,7 +80,7 @@ fn hoist(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, behaviors: &Behaviors, 
         v
     };
     for a in allocs {
-        let target = Hoisting { ssa: &*ssa, behaviors, ctx: cx.ctx() }.placement(a, mode);
+        let target = placement(&BufferAliases::new(ssa, behaviors, cx.ctx()), a, mode);
         if let Some(before) = target {
             ssa.op_mut(a).move_to(At::Before(before));
         }
@@ -99,148 +99,68 @@ impl Pass for BufferLoopHoisting {
     }
 }
 
-/// 一个分配的落脚点计算（别名分析 [`aliases`](Self::aliases) 也给 `promote-buffers-to-stack` 用）
-pub(super) struct Hoisting<'r, 'a> {
-    ssa: &'r SsaCfg<'a>,
-    behaviors: &'r Behaviors,
-    ctx: &'r mlircontext::Context,
-}
-
-impl<'r, 'a> Hoisting<'r, 'a> {
-    pub(super) fn new(ssa: &'r SsaCfg<'a>, behaviors: &'r Behaviors, ctx: &'r mlircontext::Context) -> Self {
-        Self { ssa, behaviors, ctx }
+/// 分配 `a` 要挪到哪个 op 之前；不挪为 `None`
+fn placement(h: &BufferAliases<'_, '_>, a: OpId, mode: Mode) -> Option<OpId> {
+    let ssa = h.ssa;
+    let dom = BlockDominance::new(h.ssa);
+    let home = ssa.op(a).parent_block()?;
+    if !dom.reachable(home) {
+        return None;
     }
-
-    fn dom(&self) -> BlockDominance<'r, 'a> {
-        BlockDominance::new(self.ssa)
+    let v = ssa.op(a).result(0);
+    // 别名用处的公共支配块
+    let mut blocks = alloc::vec![home];
+    for x in h.aliases(v) {
+        blocks.extend(ssa.value(x).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()));
+        blocks.extend(ssa.value(x).block());
     }
-
-    /// 已知的控制流 op（region 分支）
-    pub(super) fn known_control_flow(&self, op: OpId) -> bool {
-        self.behaviors.region().is_branch_op(self.ssa, op)
+    let alias_dominator = dom.nearest_common(&blocks);
+    // 动态大小等操作数所在块：取最里层的
+    let mut dependency: Option<BlockId> = None;
+    for &o in ssa.op(a).operands() {
+        let Some(b) = ssa.value(o).block() else { continue };
+        if dependency.is_none_or(|d| dom.dominates(d, b)) {
+            dependency = Some(b);
+        }
     }
-
-    /// 顺序循环：region 能绕回自身，且没有并行 region
-    pub(super) fn sequential_loop(&self, op: OpId) -> bool {
-        !self.ctx.has_trait(self.ssa.op(op).data(), Traits::HAS_PARALLEL_REGION) && self.behaviors.region().has_loop(self.ssa, op)
-    }
-
-    /// 循环（上游 `isLoop`：`LoopLikeOpInterface` 或 region 能绕回自身）
-    fn is_loop(&self, op: OpId) -> bool {
-        // 实现 `LoopLikeOpInterface` 但 region 不绕回的并行循环按名字补上
-        self.behaviors.region().has_loop(self.ssa, op) || matches!(self.ssa.op(op).name(), "scf.parallel" | "scf.forall" | "affine.parallel" | "affine.for" | "scf.for" | "scf.while")
-    }
-
-    /// 与 `v` 别名的值（含自身）
-    pub(super) fn aliases(&self, v: ValueId) -> Vec<ValueId> {
-        let ssa = self.ssa;
-        let none = |_: ValueId| None;
-        let cx = BranchCx::new(ssa, &none, false);
-        let table = self.behaviors.region();
-        let mut out = alloc::vec![v];
-        let mut i = 0;
-        while i < out.len() {
-            let x = out[i];
-            i += 1;
-            for u in ssa.value(x).uses().to_vec() {
-                let user = ssa.op(u.op);
-                let view = user.is::<memref::SubViewOp>()
-                    || user.is::<memref::CastOp>()
-                    || user.is::<memref::ExpandShapeOp>()
-                    || user.is::<memref::CollapseShapeOp>()
-                    || user.is::<memref::ReinterpretCastOp>()
-                    || user.is::<memref::ViewOp>()
-                    || user.is::<memref::TransposeOp>()
-                    || user.is::<memref::MemorySpaceCastOp>()
-                    || user.is::<memref::ReshapeOp>()
-                    || user.is::<memref::AssumeAlignmentOp>();
-                let mut next: Vec<ValueId> = Vec::new();
-                if view && u.index == 0 {
-                    next.extend(user.results().iter().copied());
-                }
-                // region 分支：用处是分支 op 自己（入口操作数）或它某个 region 的终结符
-                let owners = core::iter::once(u.op).chain(user.parent_op());
-                for p in owners {
-                    let Some(map) = table.operand_inputs(&cx, p) else { continue };
-                    for ((o, k), inputs) in map {
-                        if o == u.op && k == u.index as usize {
-                            next.extend(inputs);
-                        }
-                    }
-                }
-                for n in next {
-                    if !out.contains(&n) {
-                        out.push(n);
-                    }
-                }
+    // 上界（上游 `computeUpperBound`）
+    let upper = match mode {
+        Mode::Loop => dependency,
+        Mode::Dominate => match (alias_dominator, dependency) {
+            (Some(d), Some(dep)) if dom.properly_dominates(d, dep) => Some(dep),
+            (d, None) => d,
+            (d, _) => d,
+        },
+    };
+    let mut current = home;
+    let mut placement = home;
+    loop {
+        let Some(parent) = ssa.block(current).parent_op() else { break };
+        let Some(parent_block) = ssa.op(parent).parent_block() else { break };
+        if upper.is_some_and(|d| !dom.properly_dominates(d, current)) {
+            break;
+        }
+        let idom = dom.idom(current);
+        if let Some(i) = idom.filter(|&i| dom.properly_dominates(parent_block, i)) {
+            current = i;
+            if mode == Mode::Dominate {
+                placement = i;
             }
+            continue;
         }
-        out
-    }
-
-    /// 分配 `a` 要挪到哪个 op 之前；不挪为 `None`
-    fn placement(&self, a: OpId, mode: Mode) -> Option<OpId> {
-        let ssa = self.ssa;
-        let dom = self.dom();
-        let home = ssa.op(a).parent_block()?;
-        if !dom.reachable(home) {
-            return None;
-        }
-        let v = ssa.op(a).result(0);
-        // 别名用处的公共支配块
-        let mut blocks = alloc::vec![home];
-        for x in self.aliases(v) {
-            blocks.extend(ssa.value(x).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()));
-            blocks.extend(ssa.value(x).block());
-        }
-        let alias_dominator = dom.nearest_common(&blocks);
-        // 动态大小等操作数所在块：取最里层的
-        let mut dependency: Option<BlockId> = None;
-        for &o in ssa.op(a).operands() {
-            let Some(b) = ssa.value(o).block() else { continue };
-            if dependency.is_none_or(|d| dom.dominates(d, b)) {
-                dependency = Some(b);
-            }
-        }
-        // 上界（上游 `computeUpperBound`）
-        let upper = match mode {
-            Mode::Loop => dependency,
-            Mode::Dominate => match (alias_dominator, dependency) {
-                (Some(d), Some(dep)) if dom.properly_dominates(d, dep) => Some(dep),
-                (d, None) => d,
-                (d, _) => d,
-            },
+        let legal = match mode {
+            Mode::Loop => h.sequential_loop(parent) && !alias_dominator.is_some_and(|d| dom.dominates(d, parent_block)),
+            Mode::Dominate => !h.is_loop(parent),
         };
-        let mut current = home;
-        let mut placement = home;
-        loop {
-            let Some(parent) = ssa.block(current).parent_op() else { break };
-            let Some(parent_block) = ssa.op(parent).parent_block() else { break };
-            if upper.is_some_and(|d| !dom.properly_dominates(d, current)) {
-                break;
-            }
-            let idom = dom.idom(current);
-            if let Some(i) = idom.filter(|&i| dom.properly_dominates(parent_block, i)) {
-                current = i;
-                if mode == Mode::Dominate {
-                    placement = i;
-                }
-                continue;
-            }
-            let legal = match mode {
-                Mode::Loop => self.sequential_loop(parent) && !alias_dominator.is_some_and(|d| dom.dominates(d, parent_block)),
-                Mode::Dominate => !self.is_loop(parent),
-            };
-            if !self.known_control_flow(parent) || !legal {
-                break;
-            }
-            current = parent_block;
-            placement = parent_block;
+        if !h.known_control_flow(parent) || !legal {
+            break;
         }
-        if placement == home {
-            return None;
-        }
-        // 落脚块里包住原位置的 op
-        core::iter::once(a).chain(ssa.op(a).ancestors()).find(|&o| ssa.op(o).parent_block() == Some(placement)).or_else(|| ssa.block(placement).last_op())
+        current = parent_block;
+        placement = parent_block;
     }
+    if placement == home {
+        return None;
+    }
+    // 落脚块里包住原位置的 op
+    core::iter::once(a).chain(ssa.op(a).ancestors()).find(|&o| ssa.op(o).parent_block() == Some(placement)).or_else(|| ssa.block(placement).last_op())
 }

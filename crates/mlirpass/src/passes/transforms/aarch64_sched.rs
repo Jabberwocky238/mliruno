@@ -54,7 +54,7 @@ impl Target for Aarch64Sched {
         super::aarch64_regalloc::reg_of(t)
     }
 
-    fn copy_roles(&self) -> super::machine::Roles {
+    fn copy_roles(&self) -> crate::behaviors::Roles {
         super::aarch64_regalloc::roles()
     }
 }

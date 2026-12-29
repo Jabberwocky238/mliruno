@@ -57,7 +57,6 @@ mod sccp;
 mod mem2reg;
 mod sroa;
 mod machine;
-pub(crate) use machine::fixed_register;
 mod pre_regalloc;
 mod target_pass;
 mod regalloc;

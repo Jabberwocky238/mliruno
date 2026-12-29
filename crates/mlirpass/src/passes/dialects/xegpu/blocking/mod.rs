@@ -9,6 +9,7 @@
 mod tile;
 mod unroll;
 
+use crate::analysis::{LayoutOps, XeGpuLayouts, fixed_vector_dims, is_layout_anchor};
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
@@ -16,12 +17,9 @@ use mlircontext::{BlockId, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::common::fixed_dims;
 use mlirformat::dialects::xegpu::{DistributeLayout as Layout, TensorDesc};
-use super::layout::LayoutOps;
 use crate::passes::Canonicalize;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
-use super::recover::{self, Layouts};
 use unroll::State;
 
 /// xegpu 按指令块展开
@@ -62,7 +60,7 @@ enum Split {
 }
 
 /// 循环迭代参数的拆法
-fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> Option<Split> {
+fn split_of(ssa: &SsaCfg<'_>, ls: &mut XeGpuLayouts, arg: ValueId, res: ValueId) -> Option<Split> {
     let ty = ssa.value(arg).ty();
     let layout = ls.value(ssa, arg).or_else(|| ls.value(ssa, res));
     if let Some(td) = TensorDesc::of(ty) {
@@ -76,7 +74,7 @@ fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> O
         d.layout = l.drop_inst_data();
         return Some(Split::Desc(d.ty()));
     }
-    let dims = fixed_dims(ty)?;
+    let dims = fixed_vector_dims(ty)?;
     let l = layout.filter(Layout::for_subgroup)?;
     let inst = l.inst_data();
     (!inst.is_empty() && inst != dims && inst.len() == dims.len() && dims.iter().zip(&inst).all(|(d, t)| *t > 0 && d % t == 0)).then_some(Split::Vector(inst))
@@ -84,14 +82,14 @@ fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> O
 
 #[inline(never)]
 fn plan(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ops: &[OpId], results: &mut Vec<(OpId, usize, Layout)>) -> Vec<(OpId, Plan)> {
-    let mut ls = Layouts::default();
+    let mut ls = XeGpuLayouts::default();
     let mut out = Vec::new();
     for &o in ops {
         let r = ssa.op(o);
         // 非锚点 op 的结果布局（MLIR 反推时写成临时属性，最后去掉 `inst_data` 留下）
-        if r.regions().is_empty() && !recover::is_anchor(ssa, o) && (r.results().len() == 1 || r.is::<vector::MultiDimReductionOp>()) {
+        if r.regions().is_empty() && !is_layout_anchor(ssa, o) && (r.results().len() == 1 || r.is::<vector::MultiDimReductionOp>()) {
             let v = r.result(0);
-            if (fixed_dims(ssa.value(v).ty()).is_some() || r.is::<vector::MultiDimReductionOp>())
+            if (fixed_vector_dims(ssa.value(v).ty()).is_some() || r.is::<vector::MultiDimReductionOp>())
                 && let Some(l) = ls.value(ssa, v)
             {
                 results.push((o, 0, l));
@@ -142,9 +140,9 @@ fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]
             match s {
                 None => alloc::vec![ty],
                 Some(Split::Vector(t)) => {
-                    let full = fixed_dims(&ty).unwrap_or_default();
+                    let full = fixed_vector_dims(&ty).unwrap_or_default();
                     let piece = Type::vector(t, &[], ty.element_type().owned());
-                    alloc::vec![piece; super::common::tile_offsets(&full, t).len()]
+                    alloc::vec![piece; crate::analysis::tile_offsets(&full, t).len()]
                 }
                 Some(Split::Desc(d)) => alloc::vec![d.clone()],
             }
@@ -220,8 +218,8 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
     for (i, s) in splits.iter().enumerate() {
         let count = match s {
             Some(Split::Vector(t)) => {
-                let full = fixed_dims(rw.ssa().value(old_results[i]).ty()).unwrap_or_default();
-                super::common::tile_offsets(&full, t).len()
+                let full = fixed_vector_dims(rw.ssa().value(old_results[i]).ty()).unwrap_or_default();
+                crate::analysis::tile_offsets(&full, t).len()
             }
             _ => 1,
         };

@@ -20,7 +20,7 @@ use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlirformat::{Reg, SsaCfg};
 use unoalloc::{Bits, RegClass};
 
-use super::machine::{MachineOp, Roles};
+use crate::behaviors::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
 use super::regalloc::{ClassRegs, Config, Cursor, Cx, Isa, RegFile, bodies, ops};
 use super::target_pass::{DeadSlotElimStep, PostRaForwardStep, Step, finish};

@@ -9,9 +9,10 @@
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{Attribute, Context, IdSet, OpId, Traits};
-use mlirformat::{SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlircontext::{IdSet, OpId, Traits};
+use mlirformat::{SsaCfg, SymbolVisibility};
 
+use crate::analysis::SymbolLiveness;
 use crate::{Pass, PassCx, PassError};
 
 /// 删掉没人引用的可丢弃符号
@@ -38,7 +39,7 @@ impl Pass for SymbolDce {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), format!("{} 不是符号表，不能跑 symbol-dce", ssa.op(op).data().name())).at(op));
         }
-        let mut dce = Dce { ctx, symbols: Table::symbols(), tables: SymbolTables::new() };
+        let mut dce = SymbolLiveness::new(ctx);
         // 顶层的符号表对外不可见；自己是符号且在别的 op 里时看它是不是 private
         let hidden = match ssa.op(op).parent_op() {
             Some(_) if dce.is_symbol(ssa, op) => dce.visibility(ssa, op) == SymbolVisibility::Private,
@@ -62,109 +63,6 @@ impl Pass for SymbolDce {
             }
         }
         Ok(())
-    }
-}
-
-/// 一次 symbol-dce：带符号的 op 的表，以及按符号表 op 缓存的"名字 → 符号"
-struct Dce<'c> {
-    ctx: &'c Context,
-    symbols: Table<dyn SymbolOp>,
-    tables: SymbolTables,
-}
-
-impl Dce<'_> {
-    /// `o` 是符号 op
-    fn is_symbol(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        self.symbols.symbol_name(ssa.op(o)).is_some()
-    }
-
-    /// 符号 `o` 的可见性（不是符号时按 `public`）
-    fn visibility(&self, ssa: &SsaCfg<'_>, o: OpId) -> SymbolVisibility {
-        self.symbols.symbol_visibility(ssa.op(o)).unwrap_or_default()
-    }
-
-    /// 计算符号表 `table` 里存活的符号（MLIR `SymbolDCE::computeLiveness`）；`hidden`：表对外不可见
-    fn liveness(&mut self, ssa: &SsaCfg<'_>, table: OpId, hidden: bool, live: &mut IdSet<OpId>) {
-        let mut work: Vec<OpId> = Vec::new();
-        for &r in ssa.op(table).regions().iter().take(1) {
-            for &b in ssa.region(r).blocks() {
-                for o in ssa.block(b).ops() {
-                    if !self.is_symbol(ssa, o) {
-                        work.push(o);
-                        continue;
-                    }
-                    let vis = self.visibility(ssa, o);
-                    let discardable = (hidden || vis == SymbolVisibility::Private) && vis != SymbolVisibility::Public;
-                    if !discardable && live.insert(o) {
-                        work.push(o);
-                    }
-                }
-            }
-        }
-        while let Some(o) = work.pop() {
-            if self.ctx.has_trait(ssa.op(o).data(), Traits::SYMBOL_TABLE) {
-                let inner_hidden = hidden || !self.is_symbol(ssa, o) || self.visibility(ssa, o) == SymbolVisibility::Private;
-                self.liveness(ssa, o, inner_hidden, live);
-            } else {
-                // 不是符号表：内部带 region 的 op 也要看（其中可能有嵌套的符号表）
-                for &r in ssa.op(o).regions() {
-                    for &b in ssa.region(r).blocks() {
-                        work.extend(ssa.block(b).ops().filter(|&x| !ssa.op(x).regions().is_empty()));
-                    }
-                }
-            }
-            let Some(parent) = ssa.op(o).parent_op() else { continue };
-            if !self.ctx.has_trait(ssa.op(parent).data(), Traits::SYMBOL_TABLE) {
-                continue;
-            }
-            let mut refs = Vec::new();
-            symbol_uses(self.ctx, ssa, o, &mut refs);
-            for path in refs {
-                for s in self.resolve(ssa, parent, &path) {
-                    if live.insert(s) {
-                        work.push(s);
-                    }
-                }
-            }
-        }
-    }
-
-    /// 在符号表 `table` 里按路径 `@a::@b` 找符号：返回沿途找到的各个符号（找不到的那一段之后停止）
-    fn resolve(&mut self, ssa: &SsaCfg<'_>, table: OpId, path: &[alloc::string::String]) -> Vec<OpId> {
-        let mut out = Vec::new();
-        let mut scope = table;
-        for name in path {
-            let Some(s) = self.tables.get(&self.symbols, ssa, scope).and_then(|t| t.lookup(name)) else { break };
-            out.push(s);
-            scope = s;
-        }
-        out
-    }
-}
-
-/// `o` 及其内部（不进入嵌套符号表）的属性里引用的符号路径（MLIR `SymbolTable::getSymbolUses`）
-fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<alloc::string::String>>) {
-    let mut walk = ssa.op(o).preorder();
-    while let Some(x) = walk.next() {
-        let op = ssa.op(x).data();
-        for (_, v) in op.prop_list(ssa.interners()).chain(op.attr_list(ssa.interners())) {
-            attr_refs(v, out);
-        }
-        // 嵌套符号表本身的属性算，里面的不算
-        if x != o && ctx.has_trait(op, Traits::SYMBOL_TABLE) {
-            walk.skip_regions();
-        }
-    }
-}
-
-/// 属性（递归进数组、字典、方言属性的参数）里的符号引用
-pub(super) fn attr_refs(a: &Attribute<'_>, out: &mut Vec<Vec<alloc::string::String>>) {
-    match a {
-        Attribute::SymbolRef(path) => out.push(path.iter().map(|s| alloc::string::String::from(&**s)).collect()),
-        Attribute::Array(xs) => xs.iter().for_each(|x| attr_refs(x, out)),
-        Attribute::Dict(xs) => xs.iter().filter_map(|n| n.value.as_ref()).for_each(|x| attr_refs(x, out)),
-        Attribute::Extended { ext, .. } => ext.params.iter().for_each(|x| attr_refs(x, out)),
-        _ => {}
     }
 }
 

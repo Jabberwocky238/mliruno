@@ -23,11 +23,11 @@ use mlircontext::{Attr, Attribute, Context, IdMap, IdSet, NamedAttr, OpId, Regio
 use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::StructParams;
-use mlirformat::{At, Def, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlirformat::{At, Def, Linkage, Mapping, SsaCfg, SymbolVisibility};
 
+use crate::analysis::{callable_body, callee_name, is_node, own_refs, refs_in, CallGraph};
 use crate::passes::conversions::Build;
 use crate::layout::{size_align, MlirDefaultLayout};
-use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};
 
 /// 方言里的 op 能内联到哪里（MLIR 各方言 `DialectInlinerInterface::isLegalToInline(Operation*, Region*)`）
@@ -202,10 +202,10 @@ impl Pass for Inline {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
         }
-        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default(), sizes: IdMap::default(), callees: IdMap::default() };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), graph: CallGraph::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default(), sizes: IdMap::default() };
         st.find_discardable(ctx, ssa);
         let nodes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| is_node(ssa, o)).collect();
-        let all = sccs(&mut st, ctx, ssa, &nodes);
+        let all = st.graph.sccs(ctx, ssa, &nodes);
         for scc in all.iter().filter(|c| c.len() > 1) {
             st.cyclic.extend(scc.iter().copied());
         }
@@ -235,22 +235,6 @@ impl Pass for Inline {
     }
 }
 
-/// 可调用 op（`func.func` / `llvm.func`）的函数体
-/// （只按名字认 op、取它唯一的 region，不 `get` 出整个结构体：`llvm.func` 属性多，原来每次都克隆一遍——统筹采样 regex_lite
-/// release 的 inline 里 callable_body 累计 7.7%、LLVMFuncOp::from_op 10.5%）
-fn callable_body(ssa: &SsaCfg<'_>, o: OpId) -> Option<RegionId> {
-    let op = ssa.op(o);
-    if op.is::<func::FuncOp>() || op.is::<llvm::LLVMFuncOp>() {
-        return op.regions().first().copied();
-    }
-    None
-}
-
-/// 调用图的节点：有函数体的 `func.func` / `llvm.func`
-fn is_node(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    callable_body(ssa, o).is_some_and(|b| !ssa.region(b).blocks().is_empty())
-}
-
 /// 函数的返回：`func.return` / `llvm.return`
 fn is_return(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     ssa.op(o).is::<func::Return>() || ssa.op(o).is::<llvm::ReturnOp>()
@@ -263,10 +247,8 @@ struct State {
     discardable: IdSet<OpId>,
     /// 已死、最后删掉的函数
     dead: IdSet<OpId>,
-    /// 带符号的 op
-    symbols: Table<dyn SymbolOp>,
-    /// 按符号表 op 缓存的"名字 → 符号"（内联只改函数体，不增删符号；死函数最后才删）
-    tables: SymbolTables,
+    /// 调用图（内联只改函数体，不增删符号；死函数最后才删）
+    graph: CallGraph,
     /// 下一个可用的 distinct 编号（第一次要用时扫一遍模块，之后递增；每次内联都扫是平方的）
     distinct_next: Option<i64>,
     /// 符号名 → 活着的 op（不在死函数里）对它的引用数：第一次要用时扫一遍模块，之后随内联、判死增量更新
@@ -278,8 +260,6 @@ struct State {
     /// 函数的 op 数（[`count_ops`]）缓存：should_inline 每个调用点都要调用者 / 被调者的大小，每次现数是
     /// 调用点数 × 函数大小（hir-ty 单 crate inline 2832 s，op 数过 2 万的 80 次占 2408 s）。往函数里内联后作废
     sizes: IdMap<OpId, usize>,
-    /// 函数体里调到的节点（[`calls_in`] 的被调者）缓存：判递归每个调用点都要扫一遍被调者。往函数里内联后作废
-    callees: IdMap<OpId, Vec<OpId>>,
 }
 
 /// 调用者的增长预算（同 LLVM 内联器对调用者的增长上限）：一次 inline pass 里内联进同一个调用者的总量不超过
@@ -302,8 +282,8 @@ impl State {
                 for &b in ssa.region(r).blocks() {
                     for o in ssa.block(b).ops() {
                         if is_node(ssa, o) {
-                            let local = ssa.op(o).is::<llvm::LLVMFuncOp>() && matches!(self.symbols.symbol_linkage(ssa.op(o)), Some(Linkage::Private | Linkage::Internal));
-                            if local || self.symbols.symbol_visibility(ssa.op(o)) == Some(SymbolVisibility::Private) {
+                            let local = ssa.op(o).is::<llvm::LLVMFuncOp>() && matches!(self.graph.symbols.symbol_linkage(ssa.op(o)), Some(Linkage::Private | Linkage::Internal));
+                            if local || self.graph.symbols.symbol_visibility(ssa.op(o)) == Some(SymbolVisibility::Private) {
                                 self.discardable.insert(o);
                             }
                         } else if callable_body(ssa, o).is_none() {
@@ -317,7 +297,7 @@ impl State {
                 }
             }
         }
-        let symbols = &self.symbols;
+        let symbols = &self.graph.symbols;
         self.discardable.retain(|&f| symbols.symbol_name(ssa.op(f)).is_none_or(|n| !live.contains(&n)));
     }
 
@@ -326,7 +306,7 @@ impl State {
         if !self.discardable.contains(&f) {
             return None;
         }
-        let name = self.symbols.symbol_name(ssa.op(f))?;
+        let name = self.graph.symbols.symbol_name(ssa.op(f))?;
         if self.refs.is_none() {
             let mut m: BTreeMap<String, usize> = BTreeMap::new();
             for o in ssa.op(self.root).preorder() {
@@ -370,44 +350,12 @@ impl State {
         *self.sizes.entry(f).or_insert_with(|| count_ops(ssa, f))
     }
 
-    /// 函数 `f` 体里调到的节点（按函数缓存，见 [`State::callees`]）
-    fn callees_of(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, f: OpId) -> Vec<OpId> {
-        if let Some(v) = self.callees.get(&f) {
-            return v.clone();
-        }
-        let v: Vec<OpId> = calls_in(self, ctx, ssa, f).into_iter().map(|(_, t)| t).collect();
-        self.callees.insert(f, v.clone());
-        v
-    }
-
     /// 往函数 `f` 里内联过：它的大小、调到谁都变了
     fn changed(&mut self, f: OpId) {
         self.sizes.remove(&f);
-        self.callees.remove(&f);
+        self.graph.changed(f);
     }
 
-    /// 在离 `at` 最近的符号表里找函数 `name`（按符号表缓存）
-    fn resolve(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, at: OpId, name: &str) -> Option<OpId> {
-        self.tables.lookup_near(ctx, &self.symbols, ssa, at, name)
-    }
-}
-
-/// `o` 自己（不含内部 op）的属性里的符号引用
-fn own_refs(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
-    let op = ssa.op(o).data();
-    let mut out = Vec::new();
-    for (_, v) in op.prop_list(ssa.interners()) {
-        attr_refs(v, &mut out);
-    }
-    for (_, v) in op.attr_list(ssa.interners()) {
-        attr_refs(v, &mut out);
-    }
-    out
-}
-
-/// `o` 及其内部的 op 的属性里的符号引用
-fn refs_in(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
-    ssa.op(o).preorder().flat_map(|x| own_refs(ssa, x)).collect()
 }
 
 /// 调用（`func.call` / 直接的 `llvm.call`）的被调者名（只认扁平的 `@f`）
@@ -419,113 +367,6 @@ fn callable_name(ssa: &SsaCfg<'_>, f: OpId) -> String {
         Some(a) => alloc::format!("{a:?}"),
         None => String::new(),
     }
-}
-
-fn callee_name(ssa: &SsaCfg<'_>, o: OpId) -> Option<String> {
-    let op = ssa.op(o);
-    if !(op.is::<func::Call>() || op.is::<llvm::CallOp>()) {
-        return None;
-    }
-    let d = op.data();
-    match d.prop_or_attr(ssa.interners(), "callee")? {
-        Attribute::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
-        _ => None,
-    }
-}
-
-/// `node` 函数体里（不进入嵌套的函数）的调用：（调用，被调的节点）
-fn calls_in(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, node: OpId) -> Vec<(OpId, OpId)> {
-    let mut out = Vec::new();
-    let mut work: Vec<OpId> = Vec::new();
-    for &r in ssa.op(node).regions() {
-        for &b in ssa.region(r).blocks() {
-            work.extend(ssa.block(b).ops());
-        }
-    }
-    // 按程序顺序：栈里倒着放
-    work.reverse();
-    while let Some(o) = work.pop() {
-        if let Some(n) = callee_name(ssa, o) {
-            if let Some(t) = st.resolve(ctx, ssa, o, &n) {
-                if is_node(ssa, t) {
-                    out.push((o, t));
-                }
-            }
-            continue;
-        }
-        if callable_body(ssa, o).is_some() {
-            continue;
-        }
-        let mut inner = Vec::new();
-        for &r in ssa.op(o).regions() {
-            for &b in ssa.region(r).blocks() {
-                inner.extend(ssa.block(b).ops());
-            }
-        }
-        work.extend(inner.into_iter().rev());
-    }
-    out
-}
-
-/// 强连通分量，按被调者在前的顺序（Tarjan；节点按出现顺序出发）
-fn sccs(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<Vec<OpId>> {
-    let edges: IdMap<OpId, Vec<OpId>> = nodes.iter().map(|&n| (n, calls_in(st, ctx, ssa, n).into_iter().map(|(_, t)| t).collect())).collect();
-    let mut index: IdMap<OpId, (usize, usize)> = IdMap::default();
-    let mut on_stack: IdSet<OpId> = IdSet::default();
-    let mut stack: Vec<OpId> = Vec::new();
-    let mut out = Vec::new();
-    let mut next = 0;
-    // 迭代式 Tarjan：（节点，下一条边）
-    for &start in nodes {
-        if index.contains_key(&start) {
-            continue;
-        }
-        let mut frames: Vec<(OpId, usize)> = vec![(start, 0)];
-        index.insert(start, (next, next));
-        next += 1;
-        stack.push(start);
-        on_stack.insert(start);
-        while let Some(&(v, e)) = frames.last() {
-            let succ = edges.get(&v).map_or(&[][..], Vec::as_slice);
-            if e < succ.len() {
-                let w = succ[e];
-                if let Some(top) = frames.last_mut() {
-                    top.1 += 1;
-                }
-                if !index.contains_key(&w) {
-                    index.insert(w, (next, next));
-                    next += 1;
-                    stack.push(w);
-                    on_stack.insert(w);
-                    frames.push((w, 0));
-                } else if on_stack.contains(&w) {
-                    let wi = index[&w].0;
-                    let l = &mut index.get_mut(&v).expect("visited").1;
-                    *l = (*l).min(wi);
-                }
-                continue;
-            }
-            frames.pop();
-            let (vi, vl) = index[&v];
-            if let Some(&(p, _)) = frames.last() {
-                let l = &mut index.get_mut(&p).expect("visited").1;
-                *l = (*l).min(vl);
-            }
-            if vi == vl {
-                let mut scc = Vec::new();
-                while let Some(w) = stack.pop() {
-                    on_stack.remove(&w);
-                    scc.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                scc.reverse();
-                out.push(scc);
-            }
-        }
-    }
-    out
 }
 
 /// `op` 内部 op 的个数（不含它自己）
@@ -737,7 +578,7 @@ impl Inline {
                 st.mark_dead(ssa, f);
                 continue;
             }
-            calls.extend(calls_in(st, ctx, ssa, f).into_iter().map(|(c, t)| (c, f, t, None)));
+            calls.extend(st.graph.calls_in(ctx, ssa, f).into_iter().map(|(c, t)| (c, f, t, None)));
         }
         let mut history: Vec<(OpId, Option<usize>)> = Vec::new();
         let mut any = false;
@@ -826,7 +667,7 @@ impl Inline {
             // 内联进来的 op 里的调用接着处理（记下来自 target）
             for o in new_ops {
                 if let Some(n) = callee_name(ssa, o) {
-                    if let Some(t) = st.resolve(ctx, ssa, o, &n) {
+                    if let Some(t) = st.graph.resolve(ctx, ssa, o, &n) {
                         if is_node(ssa, t) {
                             calls.push((o, source, t, Some(id)));
                         }
@@ -854,7 +695,7 @@ impl Inline {
             }
         }
         // 被调者调用自己或调用者：递归
-        if st.callees_of(ctx, ssa, target).iter().any(|&t| t == target || t == source) {
+        if st.graph.callees_of(ctx, ssa, target).iter().any(|&t| t == target || t == source) {
             return false;
         }
         // 被调者在互递归的环里（mliruno 扩展，有被调者上限时）：内联一次就把环往外展开一层，下一个调用又是环里的函数，

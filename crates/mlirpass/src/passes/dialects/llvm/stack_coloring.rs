@@ -11,7 +11,6 @@
 //! 最后删掉函数里所有 lifetime 标记（合并后它们已不对应单个对象；选指令本来也不要它们）。
 
 use core::marker::PhantomData;
-use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -20,6 +19,7 @@ use mlircontext::{Attribute, BlockId, IdMap, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, ConstQuery, SsaCfg};
 
+use crate::analysis::{slot_lifetimes, LiveSpan};
 use crate::layout::{is_llvm_ptr, LlvmLayout, PtrWidth, P64};
 use crate::{Pass, PassCx, PassError};
 
@@ -65,7 +65,7 @@ struct Slot {
     size: u64,
     align: u64,
     /// 活着的区间：（块，从第几个 op 起，到第几个 op 止（含））
-    live: Vec<(BlockId, usize, usize)>,
+    live: Vec<LiveSpan>,
 }
 
 fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
@@ -114,59 +114,9 @@ fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
             mark.insert(o, (i, start));
         }
     }
-    // 前向数据流：块出口活着的
-    let block_ix: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-    let preds: Vec<Vec<usize>> = blocks
-        .iter()
-        .map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| block_ix.get(&p).copied())).collect())
-        .collect();
     let ops: Vec<Vec<OpId>> = blocks.iter().map(|&b| ssa.block(b).ops().collect()).collect();
-    let mut out: Vec<Vec<bool>> = vec![vec![false; k]; blocks.len()];
-    let mut inn: Vec<Vec<bool>> = vec![vec![false; k]; blocks.len()];
-    loop {
-        let mut changed = false;
-        for bi in 0..blocks.len() {
-            let mut live = vec![false; k];
-            for &p in &preds[bi] {
-                for i in 0..k {
-                    live[i] |= out[p][i];
-                }
-            }
-            inn[bi].clone_from(&live);
-            for o in &ops[bi] {
-                if let Some(&(i, start)) = mark.get(o) {
-                    live[i] = start;
-                }
-            }
-            if live != out[bi] {
-                out[bi] = live;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    // 各块里的活着区间
-    for bi in 0..blocks.len() {
-        let mut from: Vec<Option<usize>> = (0..k).map(|i| inn[bi][i].then_some(0)).collect();
-        for (j, o) in ops[bi].iter().enumerate() {
-            if let Some(&(i, start)) = mark.get(o) {
-                if start {
-                    if from[i].is_none() {
-                        from[i] = Some(j);
-                    }
-                } else if let Some(s) = from[i].take() {
-                    slots[i].live.push((blocks[bi], s, j));
-                }
-            }
-        }
-        let last = ops[bi].len().saturating_sub(1);
-        for (i, s) in from.into_iter().enumerate() {
-            if let Some(s) = s {
-                slots[i].live.push((blocks[bi], s, last));
-            }
-        }
+    for (s, live) in slots.iter_mut().zip(slot_lifetimes(ssa, &blocks, &ops, &mark, k)) {
+        s.live = live;
     }
     // 每个对象的使用者都在它活着的位置上，地址只经 gep 派生
     let pos: IdMap<OpId, (BlockId, usize)> = blocks.iter().zip(&ops).flat_map(|(&b, os)| os.iter().enumerate().map(move |(j, &o)| (o, (b, j)))).collect();

@@ -3,10 +3,8 @@
 mod array_length;
 mod blocking;
 mod common;
-mod layout;
 mod linearize;
 mod peephole;
-mod recover;
 mod wg_to_sg;
 
 use alloc::string::String;

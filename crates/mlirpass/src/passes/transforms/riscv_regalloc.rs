@@ -30,7 +30,7 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlirformat::{At, SsaCfg};
 use unoalloc::RegClass;
 
-use super::machine::{MachineOp, Roles};
+use crate::behaviors::{MachineOp, Roles};
 use super::pre_regalloc::PreRegAllocStep;
 use super::regalloc::{self, ClassRegs, Config, Cursor, Cx, Isa, RegFile};
 use super::riscv_pool;

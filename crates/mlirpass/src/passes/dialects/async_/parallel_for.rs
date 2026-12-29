@@ -12,6 +12,7 @@
 
 use functable::MultiThreadExecutor;
 use mlircontext::ApInt;
+use crate::analysis::used_values_defined_above;
 use crate::consts::ConstQuery;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -21,7 +22,7 @@ use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, OpId, RegionId, S
 use mlirformat::dialects::{arith, async_, func, scf};
 use mlirformat::{At, Cursor, Mapping, SsaCfg};
 
-use super::to_runtime::{clone_constants_into, module_body, token_ty, used_values_defined_above, Names};
+use super::to_runtime::{clone_constants_into, module_body, token_ty, Names};
 use crate::passes::conversions::Build;
 use crate::passes::transforms::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};

@@ -6,19 +6,19 @@
 //! 虚拟的由分配器挑；读改写 op 的结果复用绑定的 operand；调用破坏可分配的调用者保存寄存器（它自己固定定义的除外）。
 //! 跳转传给后继的实参（行为"分支"）不当 operand，走 unoalloc 的块参数。
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
 
-use crate::analysis::BlockFreq;
-use super::machine::Roles;
+use crate::analysis::{rpo_order, AcrossCall, BlockFreq};
+use crate::behaviors::Roles;
 use super::regalloc::{Isa, RegFile, TupleOp};
 use crate::BranchTable;
 
@@ -60,33 +60,6 @@ struct BlockInfo {
     args: Vec<Vec<VReg>>,
 }
 
-/// 块按逆后序编号（入口块第一个）：Fastalloc 按编号倒着处理块，在定义处才写溢出槽，要求用到值的块编号在定义它的块之后
-/// （布局次序做不到：后端常把循环体放在条件块之前）。入口到不了的块放在最后（分配前已删掉）
-fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
-    let succs = |b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
-    let Some(&entry) = blocks.first() else { return Vec::new() };
-    let mut seen: BTreeSet<BlockId> = BTreeSet::new();
-    let mut post = Vec::with_capacity(blocks.len());
-    // （块，它的后继，下一个要看的后继）
-    let mut stack = vec![(entry, succs(entry), 0usize)];
-    seen.insert(entry);
-    while let Some((b, ss, k)) = stack.last_mut() {
-        if let Some(&s) = ss.get(*k) {
-            *k += 1;
-            if seen.insert(s) {
-                let next = succs(s);
-                stack.push((s, next, 0));
-            }
-        } else {
-            post.push(*b);
-            stack.pop();
-        }
-    }
-    post.reverse();
-    post.extend(blocks.iter().filter(|b| !seen.contains(b)));
-    post
-}
-
 
 fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
@@ -98,7 +71,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
             let [r] = ssa.op(c).results() else { continue };
             let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
             let (Some((cs, None)), Some((cr, Some(n)))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
-            if cs != cr || !regs.allocatable(cr, n) || !super::machine::same_kind(st, rt) || ssa.value(s).uses().len() != 1 || hints.contains_key(&s) {
+            if cs != cr || !regs.allocatable(cr, n) || !crate::behaviors::same_kind(st, rt) || ssa.value(s).uses().len() != 1 || hints.contains_key(&s) {
                 continue;
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
@@ -145,7 +118,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 }
                 let (vt, rt) = (ssa.value(v).ty(), ssa.value(*r).ty());
                 let (Some((cv, None)), Some((cr, Some(n)))) = (isa.reg_of(vt), isa.reg_of(rt)) else { continue };
-                if cv != cr || !regs.allocatable(cr, n) || !super::machine::same_kind(vt, rt) {
+                if cv != cr || !regs.allocatable(cr, n) || !crate::behaviors::same_kind(vt, rt) {
                     continue;
                 }
                 let touches = |x: OpId| {
@@ -207,7 +180,7 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
                 (Some((a, None)), Some((b, Some(n)))) if a == b => (s, a, n),
                 _ => continue,
             };
-            if !regs.allocatable(class, n) || !super::machine::same_kind(st, rt) {
+            if !regs.allocatable(class, n) || !crate::behaviors::same_kind(st, rt) {
                 continue;
             }
             let pr = PReg::new(usize::from(n), class);
@@ -236,100 +209,6 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
             from_def.get(&v).map(|&d| (v, d))
         })
         .collect()
-}
-
-/// 各 op 在自己块里的次序、各块里调用的次序。之后只插、只删不是调用的 op 时照样能用（原有的 op 先后不变）
-pub(super) struct CallSites {
-    /// 从 1 起（0 是块入口，块参数在那里定义）
-    at: IdMap<OpId, u32>,
-    /// 由小到大；没有调用的块不在里面
-    calls: IdMap<BlockId, Vec<u32>>,
-}
-
-impl CallSites {
-    pub(super) fn new(ssa: &SsaCfg<'_>, blocks: &[BlockId], roles: &Roles) -> Self {
-        let mut x = Self { at: IdMap::default(), calls: IdMap::default() };
-        for &b in blocks {
-            for (k, o) in (1..).zip(ssa.block(b).ops()) {
-                x.at.insert(o, k);
-                if roles.is_call(ssa, o) {
-                    x.calls.entry(b).or_default().push(k);
-                }
-            }
-        }
-        x
-    }
-
-    pub(super) fn at(&self, o: OpId) -> u32 {
-        self.at[&o]
-    }
-
-    /// 一个调用都没有
-    pub(super) fn is_empty(&self) -> bool {
-        self.calls.is_empty()
-    }
-
-    /// 块 `b` 里有调用
-    pub(super) fn any_in(&self, b: BlockId) -> bool {
-        self.calls.contains_key(&b)
-    }
-
-    /// 块 `b` 里次序在 `from` 与 `to` 之间（两头都不含）有调用
-    pub(super) fn between(&self, b: BlockId, from: u32, to: u32) -> bool {
-        self.calls.get(&b).is_some_and(|c| c.get(c.partition_point(|&k| k <= from)).is_some_and(|&k| k < to))
-    }
-}
-
-/// 问一个值是否活过某次调用（调用之后还要用、不是调用自己的结果）：从各使用处沿前驱往回走到定义，看路上有没有调用。
-/// 只走问到的值活跃的块；对整个函数求活跃集合要反复扫到不动点，长的直线代码里块数、集合大小、轮数一起涨，是立方级
-struct AcrossCall<'s, 'a> {
-    ssa: &'s SsaCfg<'a>,
-    sites: CallSites,
-    /// 各块最近一次是为第几个值走到的
-    seen: IdMap<BlockId, u32>,
-    round: u32,
-    todo: Vec<BlockId>,
-}
-
-impl<'s, 'a> AcrossCall<'s, 'a> {
-    fn new(ssa: &'s SsaCfg<'a>, region: RegionId, roles: &Roles) -> Self {
-        Self { ssa, sites: CallSites::new(ssa, ssa.region(region).blocks(), roles), seen: IdMap::default(), round: 0, todo: Vec::new() }
-    }
-
-    fn contains(&mut self, v: ValueId) -> bool {
-        if self.sites.calls.is_empty() {
-            return false;
-        }
-        let ssa = self.ssa;
-        let v = ssa.value(v);
-        let (home, def) = (v.block(), v.defining_op().map_or(0, |o| self.sites.at(o)));
-        self.round += 1;
-        self.todo.clear();
-        for u in v.uses() {
-            let Some(b) = ssa.op(u.op).parent_block() else { continue };
-            let here = home == Some(b);
-            if self.sites.between(b, if here { def } else { 0 }, self.sites.at(u.op)) {
-                return true;
-            }
-            if !here {
-                self.todo.extend(ssa.block(b).preds().iter().filter_map(|p| ssa.op(p.op).parent_block()));
-            }
-        }
-        // 走到的块：值在它的出口还活着
-        while let Some(b) = self.todo.pop() {
-            if self.seen.insert(b, self.round) == Some(self.round) {
-                continue;
-            }
-            let here = home == Some(b);
-            if self.sites.between(b, if here { def } else { 0 }, u32::MAX) {
-                return true;
-            }
-            if !here {
-                self.todo.extend(ssa.block(b).preds().iter().filter_map(|p| ssa.op(p.op).parent_block()));
-            }
-        }
-        false
-    }
 }
 
 /// 交给 unoalloc 的函数

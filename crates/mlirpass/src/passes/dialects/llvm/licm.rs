@@ -18,15 +18,16 @@ use core::marker::PhantomData;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
-use mlircontext::{ApInt, Context, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{ApInt, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
+use crate::analysis::LoopMemory;
 use crate::passes::conversions::Build;
 
 use crate::analysis::{block_in, loops, Cfg, Loop};
-use crate::analysis::{AliasResult, FuncAlias};
+use crate::analysis::FuncAlias;
 use crate::layout::{PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -75,7 +76,7 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
             let fa = FuncAlias::<P>::new(ssa, op, r);
-            let mem = Mem { ctx, fa: &fa, dialects: cx.dialects() };
+            let mem = LoopMemory { ctx, fa: &fa, dialects: cx.dialects() };
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
             }
@@ -153,13 +154,13 @@ fn feeds_vector(_: &SsaCfg<'_>, _: ValueId, _: u32) -> bool {
 }
 
 /// `o` 能提：单个结果、没有 region、声明了不碰内存、不会出错
-fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
+fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &LoopMemory<'_, P>, o: OpId) -> bool {
     let op = ssa.op(o);
     if !op.regions().is_empty() || op.results().len() != 1 {
         return false;
     }
     // 结果在定死的寄存器里（条件标志、物理寄存器）的不挪：循环里别的 op 会改写它
-    if op.results().iter().any(|&r| crate::passes::transforms::fixed_register(ssa.value(r).ty())) {
+    if op.results().iter().any(|&r| crate::behaviors::fixed_register(ssa.value(r).ty())) {
         return false;
     }
     let pure = mem.dialects.mem_access(mem.ctx, ssa, o).is_some_and(|a| a.is_empty());
@@ -202,81 +203,6 @@ fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
     }
 }
 
-/// 判断读能不能提要用的
-struct Mem<'m, P> {
-    ctx: &'m Context,
-    fa: &'m FuncAlias<P>,
-    dialects: &'m Dialects,
-}
-
-/// 循环里的写
-struct Writes {
-    /// 声明了访存事实的写
-    known: Vec<Access>,
-    /// 有访存不明的 op
-    unknown: bool,
-    /// 有不指明地址的写（调用、屏障等改写任意内存的 op）
-    blind: bool,
-    /// 有 volatile / 原子的访存
-    ordered: bool,
-}
-
-impl<P: PtrWidth> Mem<'_, P> {
-    fn writes(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Writes {
-        let mut w = Writes { known: Vec::new(), unknown: false, blind: false, ordered: false };
-        for &b in &l.body {
-            for o in ssa.block(cfg.blocks[b]).ops() {
-                for x in ssa.op(o).preorder() {
-                    // 机器方言的普通跳转（条件 / 无条件 / 落空）只声明了终结符、没声明访存，但不读写内存；不算访存不明
-                    // （尾调用等会调函数的终结符照旧算）
-                    if plain_branch(self.ctx, ssa, x) {
-                        continue;
-                    }
-                    match self.dialects.mem_access(self.ctx, ssa, x) {
-                        Some(acc) => {
-                            w.ordered |= acc.iter().any(|a| a.ordered);
-                            w.blind |= acc.iter().any(|a| a.kind == AccessKind::Write && a.resource == AccessResource::Memory && a.addr.is_none());
-                            // 易变状态的读写不碰内存；释放算写
-                            w.known.extend(acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory));
-                        }
-                        None => w.unknown = true,
-                    }
-                }
-            }
-        }
-        w
-    }
-
-    /// 读 `o` 提到循环外后读到的值不变、提前读不会出错。`always`：`o` 每次进循环都一定执行（见 [`always_runs`]），
-    /// 地址证不出一定能访问也能提——原本就要读，只是提前到前置块
-    fn load_hoistable(&self, ssa: &SsaCfg<'_>, o: OpId, w: &Writes, always: bool) -> bool {
-        if w.ordered {
-            return false;
-        }
-        let Some(acc) = self.dialects.mem_access(self.ctx, ssa, o) else { return false };
-        let [a] = acc.as_slice() else { return false };
-        if a.kind != AccessKind::Read || a.ordered || ssa.op(o).results().len() != 1 {
-            return false;
-        }
-        let loc = self.fa.loc(ssa, a);
-        if !(self.fa.dereferenceable(&loc) || always && !w.unknown) || (w.unknown && self.fa.unknown_clobbers(&loc)) {
-            return false;
-        }
-        w.known.iter().all(|x| self.fa.alias(ssa, x, a) == AliasResult::No)
-    }
-}
-
-/// 机器方言里不调用、不读写内存的跳转类终结符（`b` / `b.cond` / `cbz` / `cbnz` / `tbz` / `tbnz` / `fallthrough`，riscv
-/// 的条件跳转 / `j` 同理）：终结符、没有 region、名字不是调用 / 返回 / 跳转表一类
-fn plain_branch(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    let op = ssa.op(o);
-    let name = op.name();
-    op.data().dialect() != "llvm"
-        && ctx.has_trait(op.data(), Traits::IS_TERMINATOR)
-        && op.regions().is_empty()
-        && !["tail", "ret", "invoke", "call", "table", "svc", "brk", "ecall", "ebreak", "trap", "unreachable"].iter().any(|k| name.contains(k))
-}
-
 fn is_cmp(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     op.is::<llvm::ICmpOp>() || op.is::<llvm::FCmpOp>()
@@ -285,7 +211,7 @@ fn is_cmp(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 比较留在循环里：有用处留在循环里（条件分支、操作数随循环变的 select 等）。提出去只会把 0 / 1 物化在前置块、
 /// 整个循环占一个寄存器（多半溢出），用处还得重新比较一次（同 LLVM CodeGenPrepare 把比较沉回分支旁边）；
 /// 用处自己也是能提的循环不变量（其余操作数都在循环外）时照常提
-fn cmp_stays<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
+fn cmp_stays<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &LoopMemory<'_, P>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
     let outside = |v: ValueId| {
         let def = match ssa.value(v).defining_op() {
             Some(d) => block_in(ssa, d, r),
@@ -321,7 +247,7 @@ fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
 /// 字符的慢路径才用的 `ptr + len`
 /// 沉到的块里就有它的用处时放在第一个用处前（不是块首）：json BTreeMap::insert 的
 /// memcmp 搜索环，"下一个游标" p + 24、"下一个下标" k + 1 一路沉到回边块，放在块首仍在 memcmp 调用前、跨着调用活着
-fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>) -> bool {
+fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
     let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
     if machine {
         return false;
@@ -419,7 +345,7 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
 /// 至多执行一次）时，挪到 U 的开头。每个块倒着扫，链上的运算一轮里接连沉下去。只做 llvm 方言（机器方言的常量物化
 /// 是有意放的）。json 转义扫描环：迭代器的"剩余长度""下一个地址"只在找到要转义的字节、出环之后才用，原来每个字节都算。
 /// LLVM 也沉读（块里读之后没有写时），这里先只做纯运算
-fn sink_to_user_block<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, mem: &Mem<'_, P>) -> bool {
+fn sink_to_user_block<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, mem: &LoopMemory<'_, P>) -> bool {
     let mut moved = false;
     for b in 0..cfg.blocks.len() {
         let bb = cfg.blocks[b];
@@ -496,7 +422,7 @@ fn split_into_succs(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, b: u
 }
 
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
-fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>) -> bool {
+fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &LoopMemory<'_, P>) -> bool {
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
     let writes = mem.writes(ssa, cfg, l);

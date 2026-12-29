@@ -73,7 +73,7 @@ trait 位回答"op 有没有 X"。op **怎么**做某件事是*行为*，在 `ml
 
 ## 分析
 
-`mlirpass/src/analysis/` 放从 IR 算出来、供 pass 查询的结构体：支配树、自然循环、块频率、整数范围、别名。它们只读 IR。
+`mlirpass/src/analysis/` 放从 IR 算出来、供 pass 查询的结构体：支配树、自然循环、活跃性、调用图、整数范围、别名等，一个分析一个文件夹。它们只读 IR。
 依赖是单向的：`behaviors` ← `analysis` ← `passes`。随 op 不同的部分是行为，分析去查行为表，不按 op 分支。
 
 ## 优化与代码生成

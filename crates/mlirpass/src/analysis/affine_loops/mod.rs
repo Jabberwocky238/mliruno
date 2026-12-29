@@ -1,5 +1,9 @@
 //! 只读的分析：可并行、可向量化、连续访问、归约识别（MLIR `LoopAnalysis` / `AffineAnalysis` 中用到的部分）。
 
+mod deps;
+
+use deps::Deps;
+
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
@@ -7,41 +11,47 @@ use mlircontext::{AffineExpr, AffineMap, BlockId, MemRefType, OpId, ShapedType, 
 use mlirformat::dialects::{affine, arith};
 use mlirformat::{Def, SsaCfg};
 
-use super::{Deps, Kind, Reduction};
+use crate::behaviors::Combiner as Kind;
 use crate::behaviors::MemEffects;
 use crate::PassCx;
 use mlirformat::AccessKind;
 
-/// 只读的分析
-pub(super) struct Analysis<'r, 's, 'a> {
-    pub(super) cx: PassCx<'r>,
-    pub(super) ssa: &'s SsaCfg<'a>,
-    /// 认组合运算用的行为表
-    pub(super) combine: &'s crate::behaviors::CombineTable,
+/// 一个归约：迭代参数的序号与种类
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Reduction {
+    pub(crate) kind: Kind,
 }
 
-impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
+/// 仿射循环的查询
+pub(crate) struct AffineLoops<'r, 's, 'a> {
+    pub(crate) cx: PassCx<'r>,
+    pub(crate) ssa: &'s SsaCfg<'a>,
+    /// 认组合运算用的行为表
+    pub(crate) combine: &'s crate::behaviors::CombineTable,
+}
+
+impl<'r, 's, 'a> AffineLoops<'r, 's, 'a> {
     /// 向量元素类型合法（整数、`index`、浮点）
-    pub(super) fn valid_elem(ty: &Type<'_>) -> bool {
+    pub(crate) fn valid_elem(ty: &Type<'_>) -> bool {
         matches!(ty, Type::Integer { .. } | Type::Index | Type::Float(_))
     }
 
-    pub(super) fn ssa(&self) -> &'s SsaCfg<'a> {
+    pub(crate) fn ssa(&self) -> &'s SsaCfg<'a> {
         self.ssa
     }
 
     /// 循环体（唯一的块）
-    pub(super) fn body(&self, l: OpId) -> BlockId {
+    pub(crate) fn body(&self, l: OpId) -> BlockId {
         self.ssa.region(self.ssa.op(l).region(0)).blocks()[0]
     }
 
     /// 循环的归纳变量
-    pub(super) fn iv(&self, l: OpId) -> ValueId {
+    pub(crate) fn iv(&self, l: OpId) -> ValueId {
         self.ssa.block(self.body(l)).args()[0]
     }
 
     /// `v` 是某个 `affine.for` 的归纳变量时给出那个循环
-    pub(super) fn iv_owner(&self, v: ValueId) -> Option<OpId> {
+    pub(crate) fn iv_owner(&self, v: ValueId) -> Option<OpId> {
         let Def::Arg(b, 0) = self.ssa.value(v).def() else { return None };
         let o = self.ssa.block(b).parent_op()?;
         self.ssa.op(o).is::<affine::ForOp>().then_some(o)
@@ -53,7 +63,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 值定义在 op `l` 之内
-    pub(super) fn defined_inside(&self, v: ValueId, l: OpId) -> bool {
+    pub(crate) fn defined_inside(&self, v: ValueId, l: OpId) -> bool {
         let at = match self.ssa.value(v).def() {
             Def::Result(o, _) => o,
             Def::Arg(b, _) => match self.ssa.block(b).parent_op() {
@@ -67,7 +77,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 把下标值经 `affine.apply` 链展开成叶子值上的表达式（叶子记在 `leaves`，表达式里写成 `d<叶子序号>`）
-    pub(super) fn compose(&self, v: ValueId, leaves: &mut Vec<ValueId>) -> AffineExpr {
+    pub(crate) fn compose(&self, v: ValueId, leaves: &mut Vec<ValueId>) -> AffineExpr {
         if let Some(d) = self.ssa.value(v).defining_op() {
             if let Some(c) = self.ssa.op(d).get::<arith::Constant>()
                 && c.result == Ty::INDEX
@@ -95,7 +105,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 下标 `index` 不随归纳变量 `iv` 变（MLIR `isAccessIndexInvariant`）
-    pub(super) fn invariant(&self, iv: ValueId, index: ValueId) -> bool {
+    pub(crate) fn invariant(&self, iv: ValueId, index: ValueId) -> bool {
         let mut leaves = Vec::new();
         let e = self.compose(index, &mut leaves);
         let Some(p) = leaves.iter().position(|&x| x == iv) else { return true };
@@ -103,7 +113,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 读写的（memref, map, map 操作数）
-    pub(super) fn access(&self, o: OpId) -> Option<(ValueId, AffineMap, Vec<ValueId>, bool)> {
+    pub(crate) fn access(&self, o: OpId) -> Option<(ValueId, AffineMap, Vec<ValueId>, bool)> {
         if let Some(l) = self.ssa.op(o).get::<affine::LoadOp>() {
             return Some((l.memref, AffineMap::try_from(&l.map).ok()?, l.indices, false));
         }
@@ -145,7 +155,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 循环体可向量化（MLIR `isVectorizableLoopBody`）；`dim` 给出时还要求读写连续，并记下随循环变的 memref 维
-    pub(super) fn vectorizable(&self, l: OpId, mut dim: Option<&mut i64>) -> bool {
+    pub(crate) fn vectorizable(&self, l: OpId, mut dim: Option<&mut i64>) -> bool {
         let ssa = self.ssa;
         let iv = self.iv(l);
         for o in ssa.op(l).preorder() {
@@ -156,11 +166,11 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
             let bad_operand = ssa.op(o).operands().iter().any(|&v| {
                 let t = ssa.value(v).ty();
                 match MemRefType::try_from(t) {
-                    Ok(m) => !Analysis::valid_elem(m.elem()),
-                    Err(()) => !Analysis::valid_elem(t),
+                    Ok(m) => !AffineLoops::valid_elem(m.elem()),
+                    Err(()) => !AffineLoops::valid_elem(t),
                 }
             });
-            if bad_operand || ssa.op(o).results().iter().any(|&v| !Analysis::valid_elem(ssa.value(v).ty())) {
+            if bad_operand || ssa.op(o).results().iter().any(|&v| !AffineLoops::valid_elem(ssa.value(v).ty())) {
                 return false;
             }
             if !ssa.op(o).regions().is_empty() && name != "affine.for" {
@@ -189,7 +199,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 迭代参数 `pos` 是受支持的归约时给出（归约值, 合并 op, 种类）（MLIR `matchReduction` + `getSupportedReduction`）
-    pub(super) fn reduction(&self, l: OpId, pos: usize) -> Option<(ValueId, OpId, Kind)> {
+    pub(crate) fn reduction(&self, l: OpId, pos: usize) -> Option<(ValueId, OpId, Kind)> {
         let ssa = self.ssa;
         let body = self.body(l);
         let args = &ssa.block(body).args()[1..];
@@ -235,7 +245,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     }
 
     /// 循环可并行时给出各迭代参数的归约（MLIR `isLoopParallel`）
-    pub(super) fn parallel(&self, l: OpId, reductions: bool) -> Option<Vec<Reduction>> {
+    pub(crate) fn parallel(&self, l: OpId, reductions: bool) -> Option<Vec<Reduction>> {
         let f = self.ssa.op(l).get::<affine::ForOp>()?;
         let n = f.inits.len();
         if n > 0 && !reductions {

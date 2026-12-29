@@ -20,7 +20,6 @@
 //! 删 op 时还在用的结果先换成 `ub.poison`。选项 `canonicalize`（缺省开）：之后对各 region 分支 op 跑规范化规则（上游
 //! `applyOpPatternsGreedily`，只处理这些 op 与规则新建 / 挪进来的 op）。最后删掉本 pass 建的、没人用的 `ub.poison`。
 
-use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 use functable::MultiThreadExecutor;
@@ -28,10 +27,10 @@ use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type,
 use mlirformat::dialects::{func, ub};
 use mlirformat::{Dialects, SsaCfg};
 
-use super::sccp::Reach;
 use super::Sccp;
+use crate::analysis::{LiveValues, Reach};
 use crate::behaviors::MemEffects;
-use crate::{Behaviors, BranchCx, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 按活性分析删掉没用的值
 pub struct RemoveDeadValues {
@@ -70,9 +69,9 @@ impl Pass for RemoveDeadValues {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &MultiThreadExecutor) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        let reach = self.sccp.reach(ctx, ssa, root);
+        let reach = Reach::solve(ctx, self.sccp.behaviors(), ssa, root);
         let list = {
-            let mut l = Liveness { ctx, dialects: cx.dialects(), b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
+            let mut l = LiveValues { ctx, dialects: cx.dialects(), b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
             l.solve(root);
             let mut c = Collect { l: &l, dead: IdSet::default(), list: Cleanup::default() };
             // 不含 root 自身
@@ -94,183 +93,6 @@ impl Pass for RemoveDeadValues {
             }
         }
         Ok(())
-    }
-}
-
-/// 活性分析
-struct Liveness<'s, 'a> {
-    ctx: &'s Context,
-    dialects: &'s Dialects,
-    b: &'s Behaviors,
-    ssa: &'s SsaCfg<'a>,
-    reach: &'s Reach,
-    live: IdSet<ValueId>,
-}
-
-impl<'s, 'a> Liveness<'s, 'a> {
-    fn is_live(&self, v: ValueId) -> bool {
-        self.live.contains(&v)
-    }
-
-    fn mark(&mut self, v: ValueId) -> bool {
-        self.live.insert(v)
-    }
-
-    fn any_live(&self, vs: &[ValueId]) -> bool {
-        vs.iter().any(|&v| self.is_live(v))
-    }
-
-    /// op 不会被当作死代码删掉（有副作用，或是终结符）
-    fn effectful(&self, op: OpId) -> bool {
-        !self.dialects.would_be_trivially_dead(self.ctx, self.ssa, op)
-    }
-
-    fn in_live_block(&self, op: OpId) -> bool {
-        self.ssa.op(op).parent_block().is_some_and(|b| self.reach.live.contains(&b))
-    }
-
-    fn cx(&self) -> BranchCx<'_, 'a> {
-        BranchCx::new(self.ssa, &|_| None::<Cow<'_, Attribute<'a>>>, false)
-    }
-
-    /// 不动点：活块里的 op 反复从后往前看，直到没有值再变活
-    fn solve(&mut self, root: OpId) {
-        let ops: Vec<OpId> = self.ssa.op(root).preorder().skip(1).filter(|&o| self.in_live_block(o)).collect();
-        loop {
-            let mut changed = false;
-            for &o in ops.iter().rev() {
-                changed |= self.visit(o);
-            }
-            if !changed {
-                break;
-            }
-        }
-    }
-
-    fn mark_all(&mut self, vs: &[ValueId]) -> bool {
-        let mut changed = false;
-        for &v in vs {
-            changed |= self.mark(v);
-        }
-        changed
-    }
-
-    /// 带后继的终结符：转发的操作数随块参数；不转发的是活的
-    fn visit_branch(&mut self, o: OpId) -> bool {
-        let ssa = self.ssa;
-        let operands = ssa.op(o).operands().to_vec();
-        if !self.b.branch().is_branch(ssa, o) {
-            return self.mark_all(&operands);
-        }
-        let mut changed = false;
-        let mut forwarded = 0;
-        for (i, &dest) in ssa.op(o).successors().iter().enumerate() {
-            let Some(vs) = self.b.branch().operands(ssa, o, i) else { return self.mark_all(&operands) };
-            forwarded += vs.len();
-            for (&a, &v) in ssa.block(dest).args().iter().zip(&vs) {
-                if self.is_live(a) {
-                    changed |= self.mark(v);
-                }
-            }
-        }
-        // 不转发的操作数在前面（条件、开关值）
-        let fixed = operands.len().saturating_sub(forwarded);
-        changed | self.mark_all(&operands[..fixed])
-    }
-
-    fn visit(&mut self, o: OpId) -> bool {
-        let ssa = self.ssa;
-        if !ssa.op(o).successors().is_empty() {
-            return self.visit_branch(o);
-        }
-        let operands = ssa.op(o).operands().to_vec();
-        // region 分支的终结符：转发的操作数在所属 op 处处理；不转发的看所属 op
-        if let Some(parent) = ssa.op(o).parent_op()
-            && self.b.region().is_terminator(ssa, o)
-            && let Some(map) = self.b.region().operand_inputs(&self.cx(), parent)
-        {
-            let parent_needed = self.effectful(parent) || self.any_live(ssa.op(parent).results());
-            let mut changed = false;
-            for (k, &v) in operands.iter().enumerate() {
-                if parent_needed && !map.iter().any(|((owner, i), _)| *owner == o && *i == k) {
-                    changed |= self.mark(v);
-                }
-            }
-            return changed;
-        }
-        // 函数的 return：调用点都已知时随各活调用点的结果，否则都是活的
-        if ssa.op(o).is::<func::Return>()
-            && let Some(f) = ssa.op(o).parent_op()
-            && ssa.op(f).is::<func::FuncOp>()
-        {
-            if !self.reach.known.contains(&f) {
-                return self.mark_all(&operands);
-            }
-            let mut changed = false;
-            let callers: Vec<OpId> = self.reach.calls.iter().filter(|(c, callee)| **callee == f && self.in_live_block(**c)).map(|(c, _)| *c).collect();
-            for c in callers {
-                for (k, &r) in ssa.op(c).results().iter().enumerate() {
-                    if self.is_live(r)
-                        && let Some(&v) = operands.get(k)
-                    {
-                        changed |= self.mark(v);
-                    }
-                }
-            }
-            return changed;
-        }
-        if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
-            return self.mark_all(&operands);
-        }
-        // region 分支 op
-        if let Some(map) = self.b.region().operand_inputs(&self.cx(), o) {
-            let needed = self.effectful(o) || self.any_live(ssa.op(o).results());
-            let mut changed = false;
-            let mut inputs: IdSet<ValueId> = IdSet::default();
-            for ((owner, k), to) in &map {
-                inputs.extend(to.iter().copied());
-                if self.any_live(to)
-                    && let Some(&v) = ssa.op(*owner).operands().get(*k)
-                {
-                    changed |= self.mark(v);
-                }
-            }
-            for (k, &v) in operands.iter().enumerate() {
-                if needed && !map.iter().any(|((owner, i), _)| *owner == o && *i == k) {
-                    changed |= self.mark(v);
-                }
-            }
-            // 入口块里不是后继输入的参数（归纳变量）
-            if needed {
-                for &r in ssa.op(o).regions() {
-                    if let Some(&entry) = ssa.region(r).blocks().first() {
-                        for &a in ssa.block(entry).args() {
-                            if !inputs.contains(&a) {
-                                changed |= self.mark(a);
-                            }
-                        }
-                    }
-                }
-            }
-            return changed;
-        }
-        // 调用：实参随被调函数的入口块参数
-        if ssa.op(o).is::<func::Call>() {
-            let Some(&f) = self.reach.calls.get(&o) else { return self.mark_all(&operands) };
-            let Some(&entry) = ssa.op(f).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return self.mark_all(&operands) };
-            let args = ssa.block(entry).args().to_vec();
-            let mut changed = false;
-            for (&a, &v) in args.iter().zip(&operands) {
-                if self.is_live(a) {
-                    changed |= self.mark(v);
-                }
-            }
-            return changed;
-        }
-        if self.effectful(o) || self.any_live(ssa.op(o).results()) {
-            return self.mark_all(&operands);
-        }
-        false
     }
 }
 
@@ -297,7 +119,7 @@ struct Cleanup {
 
 /// 分析完逐个 op 决定改什么（上游 `process*`）
 struct Collect<'l, 's, 'a> {
-    l: &'l Liveness<'s, 'a>,
+    l: &'l LiveValues<'s, 'a>,
     /// 已定要删的值
     dead: IdSet<ValueId>,
     list: Cleanup,
