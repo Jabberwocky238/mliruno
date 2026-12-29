@@ -137,6 +137,15 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "functable"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ede3a9b0f27a361871c023ea0fbd25c58dcd4f75a94011cba7cc37abc9c4423"
+dependencies = [
+ "functable-macros",
+]
+
+[[package]]
+name = "functable"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83a90ca6e9f6aed94368758df2c3d2a8424670ea001d281ffee1dd156279fb65"
@@ -227,16 +236,41 @@ dependencies = [
 [[package]]
 name = "mlirformat"
 version = "0.16.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f465d38c6653f91354b1f4f2b3df55df8153e6c1a448f95c40110588fd067fe"
 dependencies = [
- "functable",
+ "functable 0.3.2",
+ "mlircontext 0.4.13",
+ "mlirformat-macros 0.16.13",
+ "moremath",
+ "smallvec",
+]
+
+[[package]]
+name = "mlirformat"
+version = "0.17.0-stage.1"
+dependencies = [
+ "functable 0.4.0",
  "mlircontext 0.6.0-stage.3",
- "mlirformat-macros",
+ "mlirformat-macros 0.17.0-stage.1",
  "smallvec",
 ]
 
 [[package]]
 name = "mlirformat-macros"
 version = "0.16.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84c2a997093d05874c8aa0254aae85bb5852f824b60e0da3cabbf6938d509eeb"
+dependencies = [
+ "mlircontext 0.4.13",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "mlirformat-macros"
+version = "0.17.0-stage.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -247,10 +281,10 @@ dependencies = [
 name = "mlirpass"
 version = "0.20.26"
 dependencies = [
- "functable",
+ "functable 0.4.0",
  "libm",
  "mlircontext 0.4.13",
- "mlirformat",
+ "mlirformat 0.16.20",
  "moremath",
  "smallvec",
  "unoalloc",
@@ -260,9 +294,9 @@ dependencies = [
 name = "mlirtarget"
 version = "0.4.21"
 dependencies = [
- "functable",
+ "functable 0.4.0",
  "mlircontext 0.4.13",
- "mlirformat",
+ "mlirformat 0.16.20",
 ]
 
 [[package]]
@@ -270,10 +304,10 @@ name = "mliruno"
 version = "0.3.26"
 dependencies = [
  "clap",
- "functable",
+ "functable 0.4.0",
  "mimalloc",
  "mlircontext 0.4.13",
- "mlirformat",
+ "mlirformat 0.16.20",
  "mlirpass",
  "mlirtarget",
 ]

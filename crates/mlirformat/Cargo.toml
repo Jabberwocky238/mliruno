@@ -1,8 +1,8 @@
 [package]
 name = "mlirformat"
-version = "0.16.20"
+version = "0.17.0-stage.1"
 edition = "2024"
-description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 SsaCfg"
+description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，全部方言与约束"
 license = "Apache-2.0"
 
 [features]
@@ -14,6 +14,6 @@ dialect-riscv = []
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 mlircontext = "=0.6.0-stage.3"
-mlirformat-macros = "=0.16.13"
+mlirformat-macros = "=0.17.0-stage.1"
 functable = { version = "=0.4.0", features = ["std"] }
 
