@@ -78,7 +78,7 @@ fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &m
 
 fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
     let f = <T as IRPrint>::PRINT?;
-    T::from_op(op, ssa.interners()).ok().filter(|t| t.custom(ssa)).map(|t| f(&t, ctx, ssa, p))
+    T::from_op(op, ssa.interners()).ok().map(|t| f(&t, ctx, ssa, p))
 }
 
 fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
@@ -292,7 +292,7 @@ impl OpRecord {
         self.ir.props.map_or(Ok(()), |f| f(op, itn))
     }
 
-    /// custom 形式的打印（[`IRPrint::PRINT`]）；没有钩子、`op` 转不成结构体或不能写成 custom 形式时为 `None`（写通用格式）
+    /// custom 形式的打印（[`IRPrint::PRINT`]）；没有钩子或 `op` 转不成结构体时为 `None`（写通用格式）
     pub fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
         self.ir.print.and_then(|f| f(op, ctx, ssa, p))
     }
@@ -331,7 +331,7 @@ struct Entry {
 #[derive(Default)]
 pub struct OpTable {
     table: FnTable<&'static str, Entry>,
-    /// x86 SDM 形式 op 的编码串（`X86::register_sdm` 登记），按 op 名
+    /// 不定长编码的 op 的编码串（[`MCParse::VARLEN`]），按 op 名
     sdm: HashMap<&'static str, SdmSrc>,
 }
 
@@ -364,12 +364,6 @@ impl OpTable {
         self.sdm.retain(|k, _| keep(k));
     }
 
-    /// 登记已注册的 `name` 的 x86 编码串
-    #[cfg(feature = "dialect-x86")]
-    pub(crate) fn set_sdm(&mut self, name: &'static str, s: SdmSrc) {
-        self.sdm.insert(name, s);
-    }
-
     /// 改已注册的 `name` 的记录（位置不变）
     fn update(&mut self, name: &'static str, f: impl FnOnce(&mut Entry)) {
         assert!(self.table.update(name, f), "op `{name}` 须先 register_op 再登记汇编 / 机器码");
@@ -381,6 +375,9 @@ impl core::fmt::Debug for OpTable {
         f.debug_set().entries(self.table.iter().map(|(_, k, _)| k)).finish()
     }
 }
+
+/// [`Dialect::GENERIC`] 钩子
+pub type GenericFn = fn(&Operation<'_>, &SsaCfg<'_>) -> bool;
 
 /// 方言：命名空间与它的 op 注册表。op 只能注册到方言里：`dialect.register_op::<AddOp>()`；
 /// 注册后按完整 op 名（`dialect.op`）匹配前缀查找。
@@ -413,6 +410,10 @@ pub trait Dialect {
     {
         &[]
     }
+
+    /// 哪些 op 此刻写不成 custom 形式、custom 输出里要改写通用格式（双重身份的 op 分配寄存器之后，custom 格式写不出各值的寄存器）。
+    /// 默认没有
+    const GENERIC: Option<GenericFn> = None;
 
     /// 本方言的 fixup 回填（SPEC 6.9）。默认没有：本方言的 op 不引用块地址。
     fn fixups(&self) -> Option<Box<dyn Fixups>> {
@@ -487,6 +488,9 @@ pub trait Dialect {
         T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint,
     {
         self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.mc = Some(<McFns as FnSetOf<T>>::VTABLE));
+        if let Some(src) = <T as MCParse<'_>>::VARLEN {
+            self.ops_mut().sdm.insert(<T as Op<'_>>::NAME, src);
+        }
     }
 
     /// 完整 op 名是否带本方言前缀；带则返回去掉前缀后的 op 名。
@@ -655,7 +659,9 @@ pub struct Dialects {
     machines: HashMap<&'static str, Machine>,
     /// 插件方言 ⇒ 宿主机器（[`Dialect::machine`]；不在表里的方言自成一台）
     homes: HashMap<&'static str, &'static str>,
-    /// x86 SDM 形式 op 的编码串与第一次用到时解析好的编码表，按编号（读写时设到游标 / 打印器上）
+    /// 有 [`Dialect::GENERIC`] 钩子的方言
+    generic: HashMap<&'static str, GenericFn>,
+    /// 不定长编码的 op 的编码串与第一次用到时解析好的编码表，按编号（读写时设到游标 / 打印器上）
     sdm: IdMap<u32, (SdmSrc, Lazy<Arc<SdmTable>>)>,
 }
 
@@ -679,6 +685,9 @@ impl Dialects {
     pub fn add<D: Dialect>(&mut self, mut d: D) {
         self.aliases.extend_from_slice(D::aliases());
         self.buffers.extend_from_slice(D::buffer_types());
+        if let Some(f) = D::GENERIC {
+            self.generic.insert(D::NAMESPACE, f);
+        }
         let mut table = core::mem::take(d.ops_mut());
         let fixups = d.fixups();
         let home = D::machine();
@@ -829,6 +838,11 @@ impl Dialects {
                 ssa.op_mut(o).set_kind(k);
             }
         }
+    }
+
+    /// `op` 此刻是否写不成 custom 形式（[`Dialect::GENERIC`]）
+    pub(crate) fn writes_generic(&self, r: &OpRecord, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> bool {
+        !self.generic.is_empty() && self.generic.get(r.dialect).is_some_and(|f| f(op, ssa))
     }
 
     /// `op` 的记录

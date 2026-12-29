@@ -21,6 +21,9 @@ use crate::{At, Dialects, ParseError, PrintError, SsaCfg};
 pub trait MCParse<'a> {
     /// 匹配模式 `(掩码, 固定位)`：对开头至多 8 字节按小端读成的 `u64`。整段读入时按它分桶查出候选，再逐个试
     const MATCH: &'static [(u64, u64)];
+    /// 不定长编码（x86）的编码串：判定模式、助记符在它解析出的编码表里（第一次用到时解析，读写时设到游标 / 打印器上）；
+    /// 定长编码的为 `None`
+    const VARLEN: Option<crate::SdmSrc> = None;
 
     fn mc_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError>
     where

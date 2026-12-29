@@ -13,7 +13,6 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// 落空
 #[mlir::op(
     "x86.fallthrough",
-    generic_only,
     traits(IsTerminator)
 )]
 #[derive(PartialEq)]
@@ -22,6 +21,13 @@ pub struct Fallthrough {
     pub dest: BlockId,
     /// 跳转目标的块参数
     pub dest_args: Vec<ValueId>,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for Fallthrough {}
+
+impl crate::IRPrint for Fallthrough {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl JumpInsn for Fallthrough {

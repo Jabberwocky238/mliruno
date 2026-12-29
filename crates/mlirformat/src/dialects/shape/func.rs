@@ -2,10 +2,9 @@ use super::*;
 
 /// Shape function
 ///
-/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式（generic_only）
+/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
 #[mlir::op(
     "shape.func",
-    generic_only,
     traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove, DictArrayAttr(arg_attrs, res_attrs))
 )]
 pub struct FuncOp {
@@ -16,4 +15,11 @@ pub struct FuncOp {
     pub res_attrs: Option<Attribute<'static>>,
     pub sym_visibility: Option<String>,
     pub body: RegionId,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for FuncOp {}
+
+impl crate::IRPrint for FuncOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

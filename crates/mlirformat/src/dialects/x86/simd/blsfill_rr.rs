@@ -1,51 +1,19 @@
-//! `x86.blsfill_rr`：`blsfill`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::reg::{Eflags, Gpr};
-use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `blsfill`
+/// `blsfill`（寄存器、寄存器）
 #[mlir::op(
     "x86.blsfill_rr",
-    generic_only,
-    mcfmt = "XOP.128.09.W0 01 /2 | XOP.128.09.W1 01 /2",
-    asmfmt = "blsfill r32, r32 | blsfill r64, r64",
-    op_en = "VM"
+    asmfmt = "blsfill $dst:r32, $src1:r32 \
+        | blsfill $dst:r64, $src1:r64",
+    mcfmt = "XOP.128.09.W0(dst) 01 /2(src1) \
+        | XOP.128.09.W1(dst) 01 /2(src1)"
 )]
 #[derive(PartialEq)]
 pub struct BlsfillRr {
-    /// 第 2 个操作数（读）
     pub src1: ValueId,
-    /// 编码变体（0：最短）
-    #[attr]
     pub enc: EncVariant,
-    /// 结果寄存器
     #[dtype]
     pub dst: Gpr,
-    /// 条件标志结果
     #[dtype]
     pub eflags: Eflags,
-}
-
-const ROLES: &[Role] = &[Role::Def, Role::Use];
-
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb: false };
-
-impl<'a> SdmInsn<'a> for BlsfillRr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type(), self.eflags.to_type()], uses: vec![self.src1], enc: self.enc, ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.blsfill_rr")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.blsfill_rr")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })
-    }
 }

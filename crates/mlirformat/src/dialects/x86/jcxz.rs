@@ -10,15 +10,12 @@ use mlircontext::{BlockId, Context, ValueId};
 use super::jump::{Form, JumpInsn, Kind};
 #[allow(unused_imports)]
 use super::reg::{Gpr, Size};
-use super::sdm::{Args, Decoded, SdmOp};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use super::sdm;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// JCXZ：cx 为 0 时跳转（16 位地址）
 #[mlir::op(
     "x86.jcxz",
-    generic_only,
-    mcfmt = "E3 cb N.E. a16",
-    op_en = "D",
     traits(IsTerminator)
 )]
 #[derive(PartialEq)]
@@ -34,6 +31,13 @@ pub struct Jcxz {
     pub fall: BlockId,
     /// 落空目标的块参数
     pub fall_args: Vec<ValueId>,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for Jcxz {}
+
+impl crate::IRPrint for Jcxz {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl JumpInsn for Jcxz {
@@ -56,12 +60,18 @@ impl JumpInsn for Jcxz {
     }
 }
 
-impl<'a> SdmOp<'a> for Jcxz {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        self.jump_args(ssa)
+impl MCPrint for Jcxz {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        sdm::write_mc(&self.jump_args(ssa)?, out)
     }
+}
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+impl<'a> MCParse<'a> for Jcxz {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.jcxz", "E3 cb N.E. a16 (D)", None));
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         Self::jump_from_sdm(d, ssa, p)
     }
 }

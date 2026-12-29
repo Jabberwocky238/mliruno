@@ -7,18 +7,18 @@ use core::marker::PhantomData;
 
 use mlircontext::{Context, Op};
 
-use super::sdm::{Bits64, SdmSource};
+use super::sdm::Bits64;
 use super::{SdmTable, X86};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, At, Dialect, Dialects, MCParse, MCPrint, McCursor, McOut, OpTable, OpUNO, PrintError, SsaCfg};
 
 /// 只注册 `T` 的 x86 方言（64 位模式）里 `T` 的编码表
 pub(super) fn table<T>() -> Arc<SdmTable>
 where
-    T: for<'a> OpUNO<'a> + for<'a> MCParse<'a> + MCPrint + SdmSource,
+    T: for<'a> OpUNO<'a> + for<'a> MCParse<'a> + MCPrint,
 {
     let mut d = X86::<Bits64> { ops: OpTable::new(), mode: PhantomData, codec: true };
     d.register_op::<T>();
-    d.register_sdm::<T>();
+    d.register_mc::<T>();
     let mut ds = Dialects::new();
     ds.add(d);
     let kind = ds.kind_of(&alloc::format!("{}.{}", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME)).expect("刚注册");
@@ -38,7 +38,7 @@ pub(super) fn mc<T: MCPrint>(t: &T, ctx: &Context, ssa: &SsaCfg<'_>, sdm: Option
 /// SDM 形式的 op
 pub(super) fn check_asm_mc<T>(cases: &[(&str, &[u8])])
 where
-    T: for<'a> OpUNO<'a> + for<'a> AsmParse<'a> + AsmPrint + for<'a> MCParse<'a> + MCPrint + SdmSource + PartialEq + Debug,
+    T: for<'a> OpUNO<'a> + for<'a> AsmParse<'a> + AsmPrint + for<'a> MCParse<'a> + MCPrint + PartialEq + Debug,
 {
     round_trip::<T>(cases, Some(table::<T>()));
 }
@@ -83,7 +83,7 @@ where
 /// 每条汇编都读不进来（SDM 形式的 op）
 pub(super) fn rejects_asm<T>(cases: &[&str])
 where
-    T: for<'a> OpUNO<'a> + for<'a> AsmParse<'a> + for<'a> MCParse<'a> + MCPrint + SdmSource,
+    T: for<'a> OpUNO<'a> + for<'a> AsmParse<'a> + for<'a> MCParse<'a> + MCPrint,
 {
     rejects::<T>(cases, Some(table::<T>()));
 }

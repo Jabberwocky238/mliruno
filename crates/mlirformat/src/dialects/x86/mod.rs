@@ -67,9 +67,9 @@ mod reg;
 mod sdm;
 mod sdm_parse;
 mod simd;
-// 生成的机器 op 按类分的其余子模块与它们的注册（scripts/x86/gen_simd.py）
+// 机器 op 按类分的其余子模块与它们的注册
 mod apx;
-mod generated;
+mod register;
 mod scalar;
 mod system;
 mod x87;
@@ -94,6 +94,14 @@ use core::marker::PhantomData;
 use mlircontext::{Dim, Type};
 
 use crate::{Dialect, OpTable};
+
+/// 上游向量 op 分配寄存器之后（操作数或结果是向量 / 掩码 / tile 寄存器）写不成 custom 形式。`x86.asm_blob` 的 custom 形式
+/// 本来就写寄存器类型，照写
+fn reg_form(op: &mlircontext::Operation<'_>, ssa: &crate::SsaCfg<'_>) -> bool {
+    let itn = ssa.interners();
+    let reg = op.result_types().iter().any(|&t| vreg::is_reg(itn.legacy_type(t))) || op.operands().iter().any(|&v| vreg::is_reg(ssa.value(v).ty()));
+    reg && <AsmBlob as mlircontext::Op<'_>>::from_op(op, itn).is_err()
+}
 
 /// 位数等于向量 `t` 首维长度的整数（`vector<16xf32>` → `i16`），上游 x86 方言掩码 / 立即数的类型
 fn lane_bits(t: &Type<'_>) -> Type<'static> {
@@ -182,6 +190,7 @@ pub struct X86<M: X86Mode = Bits64> {
 
 impl<M: X86Mode> Dialect for X86<M> {
     const NAMESPACE: &str = "x86";
+    const GENERIC: Option<crate::GenericFn> = Some(reg_form);
 
     fn ops(&self) -> &OpTable {
         &self.ops
@@ -205,26 +214,21 @@ impl<M: X86Mode> Dialect for X86<M> {
     }
 }
 
-pub(crate) use sdm_parse::{SdmSrc, SdmTable};
+pub use sdm_parse::SdmSrc;
+pub(crate) use sdm_parse::SdmTable;
 
 impl<M: X86Mode> X86<M> {
-    /// 给已注册的、SDM 形式编码的 op `T` 加上机器码读写，并记下它的编码串（[`sdm::SdmSource`]）。第一次读写 `T` 时才解析
-    /// 成编码表（两千多个 op 全解析要几十毫秒，编一个小函数只用到几十个），存在 [`Dialects`](crate::Dialects) 里，由分派
-    /// 设到游标 / 打印器上。编码串写错时在那时报错退出。
-    ///
-    /// # Panics
-    ///
-    /// `T` 尚未注册时。
-    fn register_sdm<T>(&mut self) -> &mut Self
+    /// 注册机器 op `T`：IR 文字、汇编，带编解码时再加机器码。编码串（[`MCParse::VARLEN`](crate::MCParse::VARLEN)）第一次读写
+    /// `T` 时才解析成编码表（四千多个 op 全解析要几十毫秒，编一个小函数只用到几十个），写错时在那时报错退出
+    fn insn<T>(&mut self)
     where
-        T: for<'a> mlircontext::Op<'a> + for<'a> crate::MCParse<'a> + crate::MCPrint + sdm::SdmSource,
+        T: for<'a> crate::OpUNO<'a> + for<'a> crate::AsmParse<'a> + crate::AsmPrint + for<'a> crate::MCParse<'a> + crate::MCPrint,
     {
-        if !self.codec {
-            return self;
+        self.register_op::<T>();
+        self.register_asm::<T>();
+        if self.codec {
+            self.register_mc::<T>();
         }
-        self.register_mc::<T>();
-        self.ops.set_sdm(<T as mlircontext::Op<'_>>::NAME, T::SDM_SRC);
-        self
     }
 
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
@@ -325,23 +329,13 @@ impl<M: X86Mode> X86<M> {
     fn with_codec(codec: bool) -> Self {
         let mut d = Self { ops: OpTable::new(), mode: PhantomData, codec };
         d.register_vector();
-        generated::register(&mut d);
+        register::register(&mut d);
         M::mode_ops(&mut d);
-        d.register_op::<MovRr>();
-        d.register_asm::<MovRr>();
-        d.register_sdm::<MovRr>();
-        d.register_op::<MovRi>();
-        d.register_asm::<MovRi>();
-        d.register_sdm::<MovRi>();
-        d.register_op::<MovRm>();
-        d.register_asm::<MovRm>();
-        d.register_sdm::<MovRm>();
-        d.register_op::<MovMr>();
-        d.register_asm::<MovMr>();
-        d.register_sdm::<MovMr>();
-        d.register_op::<MovMi>();
-        d.register_asm::<MovMi>();
-        d.register_sdm::<MovMi>();
+        d.insn::<MovRr>();
+        d.insn::<MovRi>();
+        d.insn::<MovRm>();
+        d.insn::<MovMr>();
+        d.insn::<MovMi>();
         d.register_op::<AsmBlob>();
         d.register_asm::<AsmBlob>();
         d.register_mc::<AsmBlob>();
@@ -360,57 +354,25 @@ impl<M: X86Mode> X86<M> {
         d.register_mc::<LandingPad>();
         d.register_asm::<Fallthrough>();
         d.register_mc::<Fallthrough>();
-        d.register_op::<JmpRel8>();
-        d.register_asm::<JmpRel8>();
-        d.register_sdm::<JmpRel8>();
-        d.register_op::<JccRel8>();
-        d.register_asm::<JccRel8>();
-        d.register_sdm::<JccRel8>();
-        d.register_op::<Jcxz>();
-        d.register_asm::<Jcxz>();
-        d.register_sdm::<Jcxz>();
-        d.register_op::<Jecxz>();
-        d.register_asm::<Jecxz>();
-        d.register_sdm::<Jecxz>();
-        d.register_op::<Jrcxz>();
-        d.register_asm::<Jrcxz>();
-        d.register_sdm::<Jrcxz>();
-        d.register_op::<Xbegin>();
-        d.register_asm::<Xbegin>();
-        d.register_sdm::<Xbegin>();
+        d.insn::<JmpRel8>();
+        d.insn::<JccRel8>();
+        d.insn::<Jcxz>();
+        d.insn::<Jecxz>();
+        d.insn::<Jrcxz>();
+        d.insn::<Xbegin>();
         d.register_op::<Prefix>();
         d.register_asm::<Prefix>();
         d.register_mc::<Prefix>();
-        d.register_op::<JmpRel32>();
-        d.register_asm::<JmpRel32>();
-        d.register_sdm::<JmpRel32>();
-        d.register_op::<JccRel32>();
-        d.register_asm::<JccRel32>();
-        d.register_sdm::<JccRel32>();
-        d.register_op::<Call>();
-        d.register_asm::<Call>();
-        d.register_sdm::<Call>();
-        d.register_op::<Push>();
-        d.register_asm::<Push>();
-        d.register_sdm::<Push>();
-        d.register_op::<Pop>();
-        d.register_asm::<Pop>();
-        d.register_sdm::<Pop>();
-        d.register_op::<Nop>();
-        d.register_asm::<Nop>();
-        d.register_sdm::<Nop>();
-        d.register_op::<Int3>();
-        d.register_asm::<Int3>();
-        d.register_sdm::<Int3>();
-        d.register_op::<Ud2>();
-        d.register_asm::<Ud2>();
-        d.register_sdm::<Ud2>();
-        d.register_op::<Hlt>();
-        d.register_asm::<Hlt>();
-        d.register_sdm::<Hlt>();
-        d.register_op::<Syscall>();
-        d.register_asm::<Syscall>();
-        d.register_sdm::<Syscall>();
+        d.insn::<JmpRel32>();
+        d.insn::<JccRel32>();
+        d.insn::<Call>();
+        d.insn::<Push>();
+        d.insn::<Pop>();
+        d.insn::<Nop>();
+        d.insn::<Int3>();
+        d.insn::<Ud2>();
+        d.insn::<Hlt>();
+        d.insn::<Syscall>();
         d
     }
 }

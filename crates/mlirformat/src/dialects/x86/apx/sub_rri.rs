@@ -1,83 +1,32 @@
-//! `x86.sub_rri`：`sub`（寄存器、寄存器、立即数；8 / 16 / 32 / 64 位）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::format;
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::reg::{Eflags, Gpr};
-use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `sub`
+/// `sub`（寄存器、寄存器、立即数）
 #[mlir::op(
     "x86.sub_rri",
-    generic_only,
-    mcfmt = "w8: EVEX.128.MAP4.W0.ND 80 /5 ib | w16: EVEX.128.66.MAP4.W0.ND 83 /5 ib | w16: EVEX.128.66.MAP4.W0.ND 81 /5 iw | w32: EVEX.128.MAP4.W0.ND 83 /5 ib | w32: EVEX.128.MAP4.W0.ND 81 /5 id | w64: EVEX.128.MAP4.W1.ND 81 /5 id | w64: EVEX.128.MAP4.W1.ND 83 /5 ib",
-    asmfmt = "sub r8, r8, imm8 | sub r16, r16, imm16 | sub r16, r16, imm16 | sub r32, r32, imm32 | sub r32, r32, imm32 | sub r64, r64, imm64 | sub r64, r64, imm64",
-    op_en = "VMI"
+    asmfmt = "sub $dst:r8, $src2:r8, $imm:imm8 \
+        | sub $dst:r16, $src2:r16, $imm:imm16 \
+        | sub $dst:r16, $src2:r16, $imm:imm16 \
+        | sub $dst:r32, $src2:r32, $imm:imm32 \
+        | sub $dst:r32, $src2:r32, $imm:imm32 \
+        | sub $dst:r64, $src2:r64, $imm:imm64 \
+        | sub $dst:r64, $src2:r64, $imm:imm64",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND({dst, src1}) 80 /5(src2) ib(imm) \
+        | w16: EVEX.128.66.MAP4.W0.ND({dst, src1}) 83 /5(src2) ib(imm) \
+        | w16: EVEX.128.66.MAP4.W0.ND({dst, src1}) 81 /5(src2) iw(imm) \
+        | w32: EVEX.128.MAP4.W0.ND(dst) 83 /5(src2) ib(imm) \
+        | w32: EVEX.128.MAP4.W0.ND(dst) 81 /5(src2) id(imm) \
+        | w64: EVEX.128.MAP4.W1.ND(dst) 81 /5(src2) id(imm) \
+        | w64: EVEX.128.MAP4.W1.ND(dst) 83 /5(src2) ib(imm)"
 )]
 #[derive(PartialEq)]
 pub struct SubRri {
-    /// 第 1 个操作数（读；只在部分写的宽度读旧值）
     pub src1: Option<ValueId>,
-    /// 第 2 个操作数（读）
     pub src2: ValueId,
-    /// 立即数
-    #[attr]
     pub imm: i64,
-    /// 编码变体（0：最短）
-    #[attr]
     pub enc: EncVariant,
-    /// 操作宽度（8 / 16 / 32 / 64 位）
-    #[attr]
     pub width: OpWidth,
-    /// 结果寄存器
     #[dtype]
     pub dst: Gpr,
-    /// 条件标志结果
     #[dtype]
     pub eflags: Eflags,
-}
-
-/// 各宽度的角色与隐式读写
-fn spec(w: OpWidth) -> Option<(&'static [Role], Flags)> {
-    match w {
-        OpWidth::W8 => Some((&[Role::Tied, Role::Use, Role::Imm], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-        OpWidth::W16 => Some((&[Role::Tied, Role::Use, Role::Imm], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-        OpWidth::W32 => Some((&[Role::Def, Role::Use, Role::Imm], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-        OpWidth::W64 => Some((&[Role::Def, Role::Use, Role::Imm], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-    }
-}
-
-/// 各行（`mcfmt` 的次序）的宽度
-const ROW_WIDTH: &[OpWidth] = &[OpWidth::W8, OpWidth::W16, OpWidth::W16, OpWidth::W32, OpWidth::W32, OpWidth::W64, OpWidth::W64];
-
-impl<'a> SdmInsn<'a> for SubRri {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let Some((roles, flags)) = spec(self.width) else { return Err(PrintError::new(format!("x86.sub_rri：没有 {} 位的形式", self.width.bits()))) };
-        let (defs, uses) = match self.width {
-            OpWidth::W8 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src1.unwrap_or_default(), self.src2]),
-            OpWidth::W16 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src1.unwrap_or_default(), self.src2]),
-            OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
-            OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
-        };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
-        args(roles, flags, &v, ssa, "x86.sub_rri")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let w = ROW_WIDTH.get(d.row).copied().unwrap_or_default();
-        let Some((roles, flags)) = spec(w) else { return Err(ParseError::new(0, format!("x86.sub_rri：没有 {} 位的形式", w.bits()))) };
-        let v = bind(&p.sdm_rows(), roles, flags, d, ssa, p, "x86.sub_rri")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(match w {
-            OpWidth::W8 => Self { src1: u.next(), src2: u.next().unwrap_or_default(), imm: v.imm, enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-            OpWidth::W16 => Self { src1: u.next(), src2: u.next().unwrap_or_default(), imm: v.imm, enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-            OpWidth::W32 => Self { src2: u.next().unwrap_or_default(), imm: v.imm, enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-            OpWidth::W64 => Self { src2: u.next().unwrap_or_default(), imm: v.imm, enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-        })
-    }
 }

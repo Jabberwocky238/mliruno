@@ -1,8 +1,16 @@
-//! x86 的x87 机器 op：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+//! x86 的x87 机器 op。
 //!
 //! x87 浮点（`st(i)` 栈与 m32 / m64 / m80 浮点内存）。
-//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；编码与汇编都由宏按 SDM 写法生成
-//! （`sdm.rs`），字段转换见 `vinsn.rs`。注册在 `generated.rs`（全部生成的 op 按名字排一个次序）。
+//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；汇编与机器码的读写由宏按 `asmfmt` / `mcfmt`
+//! 生成（写法见宏的 `varlen.rs`），各字段的意思见 `vinsn.rs`。注册在 `register.rs`（这几类 op 按名字排一个次序）。
+
+// 各 op 文件共用
+use mlircontext::ValueId;
+
+use super::mem::Addr;
+use super::reg::{Eflags, X87};
+use super::sdm::EncVariant;
+use crate::mlir;
 
 mod fadd_fs;
 mod fadd_m;
@@ -135,6 +143,3 @@ pub use fucomi_fs::FucomiFs;
 pub use fucomp_s::FucompS;
 pub use fucompi_fs::FucompiFs;
 pub use fxch_s::FxchS;
-
-// 宏生成的代码经 `super::sdm` 找方言共用编码器
-use super::sdm;

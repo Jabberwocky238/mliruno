@@ -2,10 +2,9 @@ use super::*;
 
 /// Do-while operation
 ///
-/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式（generic_only）
+/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
 #[mlir::op(
     "emitc.do",
-    generic_only,
     traits(HasRecursiveMemoryEffects, NoTerminator)
 )]
 pub struct DoOp {
@@ -13,4 +12,11 @@ pub struct DoOp {
     pub body_region: RegionId,
     #[name = "conditionRegion"]
     pub condition_region: RegionId,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for DoOp {}
+
+impl crate::IRPrint for DoOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

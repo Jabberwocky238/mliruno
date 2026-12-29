@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.memcpy",
-    generic_only,
     traits(WritesBytes(dst, len), ReadsBytes(src, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(dst), LLVM_AnyPointer(src), AnySignlessInteger(len), I1Attr(is_volatile))
 )]
 pub struct MemcpyOp {
@@ -18,4 +17,11 @@ pub struct MemcpyOp {
     pub tbaa: Option<Attribute<'static>>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for MemcpyOp {}
+
+impl crate::IRPrint for MemcpyOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

@@ -27,14 +27,20 @@ const NAMES: &[(&str, u8)] = &[
 
 /// 落单的前缀字节
 #[mlir::op(
-    "x86.prefix",
-    generic_only
+    "x86.prefix"
 )]
 #[derive(PartialEq)]
 pub struct Prefix {
     /// 前缀字节
     #[attr]
     pub byte: u8,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for Prefix {}
+
+impl crate::IRPrint for Prefix {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl<'a> AsmParse<'a> for Prefix {

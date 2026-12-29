@@ -9,15 +9,12 @@ use mlircontext::{Context, ValueId};
 use super::mem::Mem;
 use super::mov::{Form, MovInsn, Shape};
 use super::reg::{Gpr, Size};
-use super::sdm::{Decoded, EncVariant, SdmOp};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use super::sdm::{self, EncVariant};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// MOV：传送（寄存器、立即数）
 #[mlir::op(
     "x86.mov_ri",
-    generic_only,
-    mcfmt = "8: B0+rb ib (OI) | 16: 66 B8+rw iw (OI) | 32: B8+rd id (OI) | 64: REX.W B8+ro io (OI) | 8: C6 /0 ib | 16: 66 C7 /0 iw | 32: C7 /0 id | 64: REX.W C7 /0 id",
-    op_en = "MI",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -33,6 +30,13 @@ pub struct MovRi {
     /// 结果寄存器（位宽即操作宽度）
     #[dtype]
     pub rd: Gpr,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for MovRi {}
+
+impl crate::IRPrint for MovRi {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl MovInsn for MovRi {
@@ -59,12 +63,18 @@ impl MovInsn for MovRi {
     }
 }
 
-impl<'a> SdmOp<'a> for MovRi {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
-        self.mov_args(ssa)
+impl MCPrint for MovRi {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        sdm::write_mc(&self.mov_args(ssa)?, out)
     }
+}
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+impl<'a> MCParse<'a> for MovRi {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.mov_ri", "8: B0+rb ib (OI) | 16: 66 B8+rw iw (OI) | 32: B8+rd id (OI) | 64: REX.W B8+ro io (OI) | 8: C6 /0 ib (MI) | 16: 66 C7 /0 iw (MI) | 32: C7 /0 id (MI) | 64: REX.W C7 /0 id (MI)", None));
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         Self::mov_from_sdm(d, ssa, p)
     }
 }

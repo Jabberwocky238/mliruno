@@ -23,7 +23,6 @@ use super::lane_bits;
 
 #[mlir::op(
     "x86.avx512.mask.scalef",
-    generic_when = Self::reg_form,
     format = "$src `,` $a `,` $b `,` $k `,` $rounding attr-dict `:` type($dst)",
     traits(Pure, AllTypesMatch(src, a, b, dst))
 )]
@@ -57,11 +56,6 @@ const CUR_DIRECTION: i64 = 4;
 const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl MaskScaleFOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
-    }
-
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str), PrintError> {
         let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {

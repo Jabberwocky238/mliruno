@@ -2,29 +2,16 @@
 //!
 //! 编码与汇编都写在宏参数里。
 
-use super::sdm::{Args, Decoded, SdmOp};
-use crate::{McCursor, ParseError, PrintError, SsaCfg, mlir};
+use crate::mlir;
 
 /// INT3：断点
 #[mlir::op(
     "x86.int3",
-    generic_only,
-    asmfmt = "`int3`",
-    mcfmt = "CC",
-    op_en = "ZO"
+    asmfmt = "int3",
+    mcfmt = "CC"
 )]
 #[derive(PartialEq)]
 pub struct Int3 {}
-
-impl<'a> SdmOp<'a> for Int3 {
-    fn sdm_args(&self, _: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        Ok(Args::default())
-    }
-
-    fn from_sdm(_: Decoded, _: &mut SsaCfg<'a>, _: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        Ok(Self::default())
-    }
-}
 
 #[cfg(test)]
 mod tests {

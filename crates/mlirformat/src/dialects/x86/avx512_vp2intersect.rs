@@ -18,7 +18,6 @@ use super::vreg::{Elem, Kreg, VecWidth, Vreg};
 
 #[mlir::op(
     "x86.avx512.vp2intersect",
-    generic_when = Self::reg_form,
     format = "$a `,` $b attr-dict `:` type($a)",
     traits(Pure, AllTypesMatch(a, b))
 )]
@@ -45,11 +44,6 @@ const FORMS: [(Elem, &str, bool); 2] = [(Elem::I32, "vp2intersectd", false), (El
 const WIDTHS: [VecWidth; 3] = [VecWidth::X, VecWidth::Y, VecWidth::Z];
 
 impl Vp2IntersectOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.k1))
-    }
-
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str, VecWidth), PrintError> {
         let ((a, an), (b, bn)) = (vreg_of(ssa, self.a, OP)?, vreg_of(ssa, self.b, OP)?);
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == a.elem) else {

@@ -17,7 +17,6 @@ use super::vreg::Tmm;
 #[mlir::op(
     "x86.amx.tile_store",
     format = "$base `[` $indices `]` `,` $val (`,` $stride^)? attr-dict `:` type($base) `,` qualified(type($val))",
-    generic_when = Self::reg_form,
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
@@ -38,11 +37,6 @@ pub struct TileStoreOp {
 const OP: &str = "x86.amx.tile_store";
 
 impl TileStoreOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式。本 op 没有结果，看存的 tile
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.value(self.val).ty())
-    }
-
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<Raw, PrintError> {
         let (true, Some(stride)) = (self.indices.is_empty(), self.stride) else {
             return Err(PrintError::new(format!("{OP}: 寄存器形式须没有下标、带步长（地址已算好）")));

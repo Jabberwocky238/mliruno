@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vp.trunc",
-    generic_only,
     traits(Pure, LLVM_VectorOf<AnySignlessInteger>(src), LLVM_VectorOf<I1>(mask), I32(evl), LLVM_Type(res))
 )]
 pub struct VPTruncOp {
@@ -11,4 +10,11 @@ pub struct VPTruncOp {
     #[dtype(is = i32)]
     pub evl: ValueId,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for VPTruncOp {}
+
+impl crate::IRPrint for VPTruncOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

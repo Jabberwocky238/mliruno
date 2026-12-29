@@ -7,18 +7,22 @@ use crate::{Cursor, ParseError, Printer, SsaCfg, VerifyMsg};
 
 /// IR 文字模式的解析：从游标读出本结构体（op 读的是名字之后的 custom 形式）。
 ///
-/// 读到的值、region、块参数通过 `ssa` 建立；名字作用域与文本位置在游标里。
+/// 读到的值、region、块参数通过 `ssa` 建立；名字作用域与文本位置在游标里。没有 custom 形式的 op 用缺省实现（一律报错）。
 pub trait IRParse<'a> {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError>
     where
-        Self: Sized;
+        Self: Sized,
+    {
+        let _ = (ctx, ssa);
+        p.err("the op has no custom assembly form")
+    }
 }
 
 /// IR 文字模式的打印。可做成 `dyn`。
 ///
 /// op 打印的是名字之后的 custom 形式（含开头的空格，没有内容则为空串）；值的名字、region 由打印器给出。
 pub trait IRPrint {
-    /// 打印 custom 形式（[`IRPrint::ir_print`]）；`#[mlir::op(.., generic_only)]` 为 `None`：一律写通用格式，注册表不为打印物化结构体
+    /// 打印 custom 形式（[`IRPrint::ir_print`]）；没有 custom 形式的为 `None`：一律写通用格式，注册表不为打印物化结构体
     const PRINT: Option<PrintFn<Self>> = Some(Self::ir_print);
     /// custom 形式下结果的名字（MLIR 的 `getAsmResultNames`）：每个结果一项，`None` 用编号。不起名字的 op 为 `None`
     const RESULT_NAMES: Option<ResultNamesFn<Self>> = None;
@@ -28,12 +32,10 @@ pub trait IRPrint {
     /// 不去重）；空表为不遮蔽。读入时对应的 region 须隔离（`IsIsolatedFromAbove`），才能重新定义同名的值
     const SHADOW_ARGS: Option<ShadowArgsFn<Self>> = None;
 
-    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
-
-    /// 这个 op 能不能写成 custom 形式；不能时（`generic_when = f` 为真）custom 输出里也写通用格式
-    fn custom(&self, ssa: &SsaCfg<'_>) -> bool {
-        let _ = ssa;
-        true
+    /// 没有 custom 形式的（[`Self::PRINT`] 为 `None`）用缺省实现
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let _ = (ctx, ssa, p);
+        String::new()
     }
 }
 

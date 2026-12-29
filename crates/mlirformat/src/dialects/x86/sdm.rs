@@ -1,9 +1,7 @@
-//! 按 Intel SDM 写法（Opcode 列 + Op/En）编码 / 解码一条传统（非 VEX）指令：`#[mlir::op]` 的 SDM 形式 `mcfmt`
-//! 生成的代码调这里。不是 op。
+//! 按 Intel SDM 写法（Opcode 列 + Op/En）编码 / 解码一条 x86 指令。不是 op。
 //!
-//! - 宏在编译期把 `mcfmt = "8: 10 /r | 16: 66 11 /r | 32: 11 /r | 64: REX.W 11 /r", op_en = "MR"` 解析成 [`Row`] 表
-//!   （op 的关联常量 `SDM`）与 `MATCH`，生成的 `MCPrint` / `MCParse` 调 [`encode`] / [`decode`]；
-//!   op 的字段与按 Op/En 排好的操作数之间的转换由 op 实现 [`SdmOp`]（各族共用的辅助函数）。
+//! - op 的编码串（[`MCParse::VARLEN`](crate::MCParse::VARLEN)）第一次用到时解析成 [`Row`] 表（`sdm_parse.rs`）；op 的读写 trait
+//!   经 [`read_mc`] / [`write_mc`] / [`read_asm`] / [`write_asm`] 用它，字段与按 Op/En 排好的操作数之间的转换由宏生成或手写。
 //! - 一个 op 可以有多行（不同位宽、不同编码）：编码时在合用的行里取最短的（一样长取先写的，同 llvm-mc），
 //!   [`Args::row`] 可强制某一行（op 的 `enc` 属性），机器码逐字节读回。
 //! - 只做 64 位模式、64 位寻址（不出 67 前缀）；多余的 REX 不接受（读回要逐字节一致）。
@@ -28,10 +26,9 @@ use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::vex::{Raw, decode as vex_decode};
 use super::vreg::{Kreg, Mmx, Tmm, Vreg};
-use mlircontext::Context;
 
-pub(super) use super::sdm_parse::{SdmSrc, SdmTable};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
+pub(super) use super::sdm_parse::SdmTable;
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
 /// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,7 +405,7 @@ pub(crate) struct Row {
     pub(super) deco: u16,
     /// 操作数宽度属性：16 / 32（16 位模式里 `66` 的有无据此翻转：16 不出、32 出）；0：与宽度无关
     pub(super) osz: u8,
-    /// EVEX disp8*N 的 N（0：按内存宽度 / 广播元素定，见 [`disp_n`]；宏参数 `disp8n`）
+    /// EVEX disp8*N 的 N（0：按内存宽度 / 广播元素定，见 [`disp_n`]；行里写 `disp8*N`）
     pub(super) n: u8,
     /// 立即数是比较谓词、可写进助记符（宏按助记符定）
     pub(super) cc: Cc,
@@ -438,7 +435,7 @@ pub(super) enum Arg {
     Rel(Rel),
 }
 
-/// 编码一条指令所需的全部（op 经 [`SdmOp::sdm_args`] 给出）
+/// 编码一条指令所需的全部（由 op 的字段换成）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Args {
     /// 操作位宽（0：不分位宽）
@@ -523,7 +520,7 @@ impl X86Mode for Bits16 {
     const BITS: u32 = 16;
 
     fn mode_ops(d: &mut super::X86<Self>) {
-        super::generated::register_mode32(d);
+        super::register::register_mode32(d);
     }
 }
 
@@ -531,7 +528,7 @@ impl X86Mode for Bits32 {
     const BITS: u32 = 32;
 
     fn mode_ops(d: &mut super::X86<Self>) {
-        super::generated::register_mode32(d);
+        super::register::register_mode32(d);
     }
 }
 
@@ -539,7 +536,7 @@ impl X86Mode for Bits64 {
     const BITS: u32 = 64;
 
     fn mode_ops(d: &mut super::X86<Self>) {
-        super::generated::register_mode64(d);
+        super::register::register_mode64(d);
     }
 }
 
@@ -639,22 +636,6 @@ impl Track for McCursor<'_> {
     fn fail<T>(&self, msg: String) -> Result<T, ParseError> {
         self.err(msg)
     }
-}
-
-/// 行带 Instruction 列的 op（汇编也由宏生成）：字段与按 Op/En 排好的物理操作数之间的转换，汇编与机器码共用
-pub(super) trait SdmInsn<'a>: Sized {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError>;
-
-    /// 由读到的操作数建 op：读寄存器、登记写入
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError>;
-}
-
-/// op 的字段与按 Op/En 排好的操作数之间的转换（各族共用的辅助函数实现）
-pub(super) trait SdmOp<'a>: Sized {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError>;
-
-    /// 由解码结果建 op：读寄存器、登记写入（`p` 已越过这条指令）
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError>;
 }
 
 /// op 的编码变体属性 `enc`：0（缺省，不写）为取最短的一行，`k` 为强制用第 `k` 行（从 1 数，按 `mcfmt` 里写的顺序）。
@@ -1984,11 +1965,6 @@ mod tests {
     }
 }
 
-/// 带 `op_en` 的 op 的编码串：op 宏原样给出（不在编译期解析），[`X86::register_sdm`](super::X86::register_sdm) 登记，第一次用到时解析
-pub(super) trait SdmSource {
-    const SDM_SRC: SdmSrc;
-}
-
 const NO_TABLE: &str = "x86 编码表没有设上：SDM 形式的 op 须经注册的方言读写（分派时设表），且方言要带编解码（X86::default()，不是 X86::ir()）";
 
 impl AsmPrinter {
@@ -2019,52 +1995,30 @@ impl McOut<'_> {
     }
 }
 
-// 带 Instruction 列的 op（SdmInsn）同时是 SdmOp：机器码读写对两种一样
-impl<'a, T: SdmInsn<'a>> SdmOp<'a> for T {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        <T as SdmInsn<'a>>::sdm_args(self, ssa)
-    }
+// op 的四个读写 trait 用的入口：编码表在游标 / 打印器上，字段与操作数之间的转换由 op 自己做
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        <T as SdmInsn<'a>>::from_sdm(d, ssa, p)
-    }
+/// 按编码表解码一条机器码，游标越过它
+pub(super) fn read_mc(p: &mut McCursor<'_>) -> Result<Decoded, ParseError> {
+    let t = p.sdm_rows();
+    let d = decode(&t, p, t.op)?;
+    p.advance(d.len);
+    Ok(d)
 }
 
-// 机器码读写：按编码表解码 / 编码，字段转换由 op 的 SdmOp 给出。判定模式在编码表里，常量为空
-impl<'a, T: SdmOp<'a>> MCParse<'a> for T {
-    const MATCH: &'static [(u64, u64)] = &[];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        let t = p.sdm_rows();
-        let d = decode(&t, p, t.op)?;
-        p.advance(d.len);
-        <T as SdmOp<'a>>::from_sdm(d, ssa, p)
-    }
+/// 按编码表编码
+pub(super) fn write_mc(a: &Args, out: &mut McOut) -> Result<(), PrintError> {
+    let t = out.sdm_rows();
+    encode(&t, a, out, t.op)
 }
 
-impl<T: for<'a> SdmOp<'a>> MCPrint for T {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        let a = <T as SdmOp<'_>>::sdm_args(self, ssa)?;
-        let t = out.sdm_rows();
-        encode(&t, &a, out, t.op)
-    }
+/// 按编码表（带 Instruction 列的）读一条汇编
+pub(super) fn read_asm(p: &mut AsmCursor<'_>) -> Result<Decoded, ParseError> {
+    let t = p.sdm_rows();
+    asm_parse(&t, p, t.op)
 }
 
-// 汇编读写（带 Instruction 列的 op）：助记符在编码表里，常量为空
-impl<'a, T: SdmInsn<'a>> AsmParse<'a> for T {
-    const MNEMONICS: &'static [&'static str] = &[];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        let t = p.sdm_rows();
-        let d = asm_parse(&t, p, t.op)?;
-        <T as SdmInsn<'a>>::from_sdm(d, ssa, p)
-    }
-}
-
-impl<T: for<'a> SdmInsn<'a>> AsmPrint for T {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        let a = <T as SdmInsn<'_>>::sdm_args(self, ssa)?;
-        let t = p.sdm_rows();
-        asm_print(&t, &a, p, t.op)
-    }
+/// 按编码表（带 Instruction 列的）写汇编
+pub(super) fn write_asm(a: &Args, p: &AsmPrinter) -> Result<String, PrintError> {
+    let t = p.sdm_rows();
+    asm_print(&t, a, p, t.op)
 }

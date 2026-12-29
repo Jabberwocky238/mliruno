@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vector.reduce.fadd",
-    generic_only,
     traits(Pure, SameOperandsAndResultElementType)
 )]
 pub struct VectorReduceFAddOp {
@@ -12,4 +11,11 @@ pub struct VectorReduceFAddOp {
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for VectorReduceFAddOp {}
+
+impl crate::IRPrint for VectorReduceFAddOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

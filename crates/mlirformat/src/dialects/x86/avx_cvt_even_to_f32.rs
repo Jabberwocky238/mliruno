@@ -16,7 +16,6 @@ use super::vreg::{Elem, VecWidth, ptr_elem};
 
 #[mlir::op(
     "x86.avx.cvt.packed.even.indexed_to_f32",
-    generic_when = Self::reg_form,
     format = "$a attr-dict `:` type($a) `->` type($dst)"
 )]
 #[derive(PartialEq)]
@@ -52,11 +51,6 @@ const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
 }
 
 impl CvtPackedEvenIndexedToF32Op {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
-    }
-
     /// 按地址寄存器带的元素类型选指令
     fn form(&self, ssa: &SsaCfg<'_>) -> Result<&'static VForm, PrintError> {
         match ptr_elem(ssa.value(self.a).ty()) {

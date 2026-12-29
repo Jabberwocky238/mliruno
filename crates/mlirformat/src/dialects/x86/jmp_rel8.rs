@@ -8,15 +8,12 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, Context, ValueId};
 
 use super::jump::{Form, JumpInsn, Kind};
-use super::sdm::{Args, Decoded, SdmOp};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use super::sdm;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// JMP：无条件跳到块（rel8）
 #[mlir::op(
     "x86.jmp_rel8",
-    generic_only,
-    mcfmt = "EB cb",
-    op_en = "D",
     traits(IsTerminator)
 )]
 #[derive(PartialEq)]
@@ -25,6 +22,13 @@ pub struct JmpRel8 {
     pub dest: BlockId,
     /// 跳转目标的块参数
     pub dest_args: Vec<ValueId>,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for JmpRel8 {}
+
+impl crate::IRPrint for JmpRel8 {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl JumpInsn for JmpRel8 {
@@ -39,12 +43,18 @@ impl JumpInsn for JmpRel8 {
     }
 }
 
-impl<'a> SdmOp<'a> for JmpRel8 {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        self.jump_args(ssa)
+impl MCPrint for JmpRel8 {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        sdm::write_mc(&self.jump_args(ssa)?, out)
     }
+}
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+impl<'a> MCParse<'a> for JmpRel8 {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.jmp_rel8", "EB cb (D)", None));
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         Self::jump_from_sdm(d, ssa, p)
     }
 }

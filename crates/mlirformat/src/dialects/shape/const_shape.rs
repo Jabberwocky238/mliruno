@@ -2,13 +2,19 @@ use super::*;
 
 /// Creates a constant shape or extent tensor
 ///
-/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式（generic_only）
+/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
 #[mlir::op(
     "shape.const_shape",
-    generic_only,
     traits(Pure, ConstantLike, AnyAttrOf<(IndexElementsAttr,)>(shape), AnyTypeOf<Shape_ShapeOrExtentTensorType>(result))
 )]
 pub struct ConstShapeOp {
     pub shape: Attribute<'static>,
     pub result: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for ConstShapeOp {}
+
+impl crate::IRPrint for ConstShapeOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

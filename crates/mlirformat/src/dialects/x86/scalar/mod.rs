@@ -1,8 +1,18 @@
-//! x86 的标量机器 op：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+//! x86 的标量机器 op。
 //!
 //! 通用寄存器的整数、位操作、串指令等（不含向量寄存器、x87、系统指令）。
-//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；编码与汇编都由宏按 SDM 写法生成
-//! （`sdm.rs`），字段转换见 `vinsn.rs`。注册在 `generated.rs`（全部生成的 op 按名字排一个次序）。
+//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；汇编与机器码的读写由宏按 `asmfmt` / `mcfmt`
+//! 生成（写法见宏的 `varlen.rs`），各字段的意思见 `vinsn.rs`。注册在 `register.rs`（这几类 op 按名字排一个次序）。
+
+// 各 op 文件共用
+use mlircontext::{Ty, ValueId};
+
+use super::mem::Addr;
+use super::reg::{Eflags, Gpr, X87};
+use super::sdm::EncVariant;
+use super::vinsn::OpWidth;
+use super::vreg::Mmx;
+use crate::mlir;
 
 mod aaa;
 mod aad;
@@ -863,6 +873,3 @@ pub use xsha1::Xsha1;
 pub use xsha256::Xsha256;
 pub use xstore::Xstore;
 pub use xtest::Xtest;
-
-// 宏生成的代码经 `super::sdm` 找方言共用编码器
-use super::sdm;

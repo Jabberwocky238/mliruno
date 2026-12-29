@@ -1,6 +1,6 @@
 //! 行带 SDM Instruction 列的 op（VEX / EVEX / SSE 等向量指令）共用的字段转换。不是 op。
 //!
-//! 这类 op 的编码、汇编都由宏按 `mcfmt` / `asmfmt` 生成（见 `sdm.rs`），op 只实现 [`SdmInsn`]：
+//! 这类 op 的汇编、机器码读写由宏按 `asmfmt` / `mcfmt` 里的字段名生成（宏的 `varlen.rs`）：
 //! 把字段收拢成 [`Vals`] 交给 [`args`]，读入时由 [`bind`] 给出 [`Vals`] 再拆回字段。
 //!
 //! - Op/En 的每个位置有一个角色（[`Role`]）：结果寄存器、读的寄存器、又读又写的寄存器（FMA 与 SSE 的目的）、内存、立即数。

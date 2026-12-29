@@ -116,6 +116,5 @@ For the `asmfmt` / `mcfmt` languages see [Machine Ops](../extending/machine-ops.
 
 - All dialects, including target dialects, live in `mlirformat`.
 - One dialect per folder, one op per file. Upstream-style dialects use the macro; each op invocation
-  is written out by hand (no `macro_rules!` wrapping the attribute macro). Most x86 instructions are written by a script,
-  `scripts/x86/gen_simd.py`.
+  is written out by hand (no `macro_rules!` wrapping the attribute macro). The x86 instructions are no exception.
 - Exported path: `mlirformat::dialects::<dialect>::<Op>`, e.g. `mlirformat::dialects::aarch64::AddImm`.

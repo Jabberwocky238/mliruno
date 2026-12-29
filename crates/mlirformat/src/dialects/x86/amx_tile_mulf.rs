@@ -16,7 +16,6 @@ use super::vreg::{Elem, Tmm};
 
 #[mlir::op(
     "x86.amx.tile_mulf",
-    generic_when = Self::reg_form,
     format = "$lhs `,` $rhs `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))",
     traits(Pure, AllTypesMatch(acc, res))
 )]
@@ -56,11 +55,6 @@ const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
 }
 
 impl TileMulFOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
-    }
-
     /// 按 `lhs` 的元素类型选指令
     fn form(&self, ssa: &SsaCfg<'_>) -> Result<&'static VForm, PrintError> {
         match Tmm::from_type(ssa.value(self.lhs).ty()).ok().and_then(|t| t.elem) {

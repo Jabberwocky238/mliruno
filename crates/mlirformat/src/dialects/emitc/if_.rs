@@ -2,10 +2,9 @@ use super::*;
 
 /// If-then-else operation
 ///
-/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式（generic_only）
+/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
 #[mlir::op(
     "emitc.if",
-    generic_only,
     traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock)
 )]
 pub struct IfOp {
@@ -15,4 +14,11 @@ pub struct IfOp {
     pub then_region: RegionId,
     #[name = "elseRegion"]
     pub else_region: RegionId,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for IfOp {}
+
+impl crate::IRPrint for IfOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

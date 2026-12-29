@@ -15,7 +15,6 @@ use super::vreg::Elem;
 
 #[mlir::op(
     "x86.amx.tile_muli",
-    generic_when = Self::reg_form,
     format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))",
     traits(Pure, AllTypesMatch(acc, res))
 )]
@@ -56,11 +55,6 @@ const fn form(mnemonic: &'static str, pp: u8) -> VForm {
 }
 
 impl TileMulIOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
-    }
-
     fn form(&self) -> &'static VForm {
         &FORMS[usize::from(self.is_zext_lhs) << 1 | usize::from(self.is_zext_rhs)]
     }

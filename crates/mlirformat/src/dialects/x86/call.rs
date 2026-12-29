@@ -11,15 +11,12 @@ use mlircontext::{Context, Ty, ValueId};
 
 use super::symbol::PcRel;
 use super::common::at_gpr;
-use super::sdm::{Arg, Args, Decoded, Rel, SdmOp};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use super::sdm::{self, Arg, Args, Rel};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// CALL：直接调用
 #[mlir::op(
-    "x86.call",
-    generic_only,
-    mcfmt = "E8 cd o32",
-    op_en = "D"
+    "x86.call"
 )]
 #[derive(PartialEq)]
 pub struct Call {
@@ -33,17 +30,30 @@ pub struct Call {
     pub implicit_defs: Vec<Ty>,
 }
 
-impl<'a> SdmOp<'a> for Call {
-    fn sdm_args(&self, _ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+// 没有 custom 形式
+impl crate::IRParse<'_> for Call {}
+
+impl crate::IRPrint for Call {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
+}
+
+impl MCPrint for Call {
+    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let target = match &self.target {
             PcRel::Symbol(s) => Rel::Symbol(s.clone()),
             PcRel::Offset(o) => Rel::Offset(*o),
         };
-        Ok(Args { size: 0, ops: vec![Arg::Rel(target)], ..Args::default() })
+        sdm::write_mc(&Args { size: 0, ops: vec![Arg::Rel(target)], ..Args::default() }, out)
     }
+}
+
+impl<'a> MCParse<'a> for Call {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.call", "E8 cd o32 (D)", None));
 
     /// 由解码结果建：目标是已知位移
-    fn from_sdm(d: Decoded, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         match d.ops.as_slice() {
             [Arg::Rel(Rel::Offset(o))] => Ok(Self { target: PcRel::Offset(*o), ..Self::default() }),
             _ => p.err(format!("不是 x86.call 的编码")),

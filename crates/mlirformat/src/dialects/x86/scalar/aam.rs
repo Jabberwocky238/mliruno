@@ -1,48 +1,16 @@
-//! `x86.aam`：`aam`（无操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::reg::{Eflags, Gpr};
-use crate::dialects::x86::sdm::{Args, Decoded, Opnd, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `aam`
+/// `aam`（无操作数）
 #[mlir::op(
     "x86.aam",
-    generic_only,
-    mcfmt = "D4 0A N.E.",
-    asmfmt = "aam ",
-    op_en = "ZO"
+    asmfmt = "aam",
+    mcfmt = "D4 0A N.E."
 )]
 #[derive(PartialEq)]
 pub struct Aam {
-    /// 隐式读的 `al`
     pub al: ValueId,
-    /// 隐式写的 `ax`
     #[dtype]
     pub ax_out: Gpr,
-    /// 条件标志结果
     #[dtype]
     pub eflags: Eflags,
-}
-
-const ROLES: &[Role] = &[];
-
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(16), 0)], kwb: false };
-
-impl<'a> SdmInsn<'a> for Aam {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.ax_out.to_type(), self.eflags.to_type()], uses: vec![self.al], ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.aam")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.aam")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { al: u.next().unwrap_or_default(), ax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })
-    }
 }

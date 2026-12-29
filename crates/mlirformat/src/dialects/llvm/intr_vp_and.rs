@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vp.and",
-    generic_only,
     traits(Pure, LLVM_VectorOf<AnySignlessInteger>(lhs), LLVM_VectorOf<AnySignlessInteger>(rhs), LLVM_VectorOf<I1>(mask), I32(evl), LLVM_Type(res))
 )]
 pub struct VPAndOp {
@@ -12,4 +11,11 @@ pub struct VPAndOp {
     #[dtype(is = i32)]
     pub evl: ValueId,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for VPAndOp {}
+
+impl crate::IRPrint for VPAndOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

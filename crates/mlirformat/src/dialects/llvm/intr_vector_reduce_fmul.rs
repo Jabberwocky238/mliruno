@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vector.reduce.fmul",
-    generic_only,
     traits(Pure, SameOperandsAndResultElementType)
 )]
 pub struct VectorReduceFMulOp {
@@ -12,4 +11,11 @@ pub struct VectorReduceFMulOp {
     #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for VectorReduceFMulOp {}
+
+impl crate::IRPrint for VectorReduceFMulOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

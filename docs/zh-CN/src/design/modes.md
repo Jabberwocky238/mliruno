@@ -100,6 +100,5 @@ pub struct AddI {
 ## 方言的代码组织
 
 - 所有方言（包括目标方言）都在 `mlirformat`。
-- 一个方言一个文件夹，一个 op 一个文件。上游风格的方言用宏；每个 op 的宏调用逐个手写（不用 `macro_rules!` 包装属性宏）。
-  x86 的指令大多由脚本 `scripts/x86/gen_simd.py` 写出。
+- 一个方言一个文件夹，一个 op 一个文件。上游风格的方言用宏；每个 op 的宏调用逐个手写（不用 `macro_rules!` 包装属性宏），x86 的指令也一样。
 - 导出路径：`mlirformat::dialects::<方言>::<Op>`，例如 `mlirformat::dialects::aarch64::AddImm`。

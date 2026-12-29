@@ -9,15 +9,12 @@ use mlircontext::{Context, ValueId};
 use super::mem::Mem;
 use super::mov::{Form, MovInsn, Shape};
 use super::reg::{Gpr, Size};
-use super::sdm::{Decoded, EncVariant, SdmOp};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use super::sdm::{self, EncVariant};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// MOV：传送（寄存器、寄存器）
 #[mlir::op(
     "x86.mov_rr",
-    generic_only,
-    mcfmt = "8: 88 /r | 16: 66 89 /r | 32: 89 /r | 64: REX.W 89 /r | 8: 8A /r (RM) | 16: 66 8B /r (RM) | 32: 8B /r (RM) | 64: REX.W 8B /r (RM)",
-    op_en = "MR",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -33,6 +30,13 @@ pub struct MovRr {
     /// 结果寄存器（位宽即操作宽度）
     #[dtype]
     pub rd: Gpr,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for MovRr {}
+
+impl crate::IRPrint for MovRr {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl MovInsn for MovRr {
@@ -59,12 +63,18 @@ impl MovInsn for MovRr {
     }
 }
 
-impl<'a> SdmOp<'a> for MovRr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
-        self.mov_args(ssa)
+impl MCPrint for MovRr {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        sdm::write_mc(&self.mov_args(ssa)?, out)
     }
+}
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+impl<'a> MCParse<'a> for MovRr {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.mov_rr", "8: 88 /r (MR) | 16: 66 89 /r (MR) | 32: 89 /r (MR) | 64: REX.W 89 /r (MR) | 8: 8A /r (RM) | 16: 66 8B /r (RM) | 32: 8B /r (RM) | 64: REX.W 8B /r (RM)", None));
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         Self::mov_from_sdm(d, ssa, p)
     }
 }

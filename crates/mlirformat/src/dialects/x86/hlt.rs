@@ -2,29 +2,16 @@
 //!
 //! 编码与汇编都写在宏参数里。
 
-use super::sdm::{Args, Decoded, SdmOp};
-use crate::{McCursor, ParseError, PrintError, SsaCfg, mlir};
+use crate::mlir;
 
 /// HLT：停机
 #[mlir::op(
     "x86.hlt",
-    generic_only,
-    asmfmt = "`hlt`",
-    mcfmt = "F4",
-    op_en = "ZO"
+    asmfmt = "hlt",
+    mcfmt = "F4"
 )]
 #[derive(PartialEq)]
 pub struct Hlt {}
-
-impl<'a> SdmOp<'a> for Hlt {
-    fn sdm_args(&self, _: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        Ok(Args::default())
-    }
-
-    fn from_sdm(_: Decoded, _: &mut SsaCfg<'a>, _: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        Ok(Self::default())
-    }
-}
 
 #[cfg(test)]
 mod tests {

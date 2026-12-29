@@ -1,8 +1,18 @@
-//! x86 的向量机器 op：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+//! x86 的向量机器 op。
 //!
 //! SSE / AVX / AVX-512 / MMX / AMX 等：读写 xmm / ymm / zmm / k / mm / tmm，或 VEX / EVEX / XOP 编码。
-//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；编码与汇编都由宏按 SDM 写法生成
-//! （`sdm.rs`），字段转换见 `vinsn.rs`。注册在 `generated.rs`（全部生成的 op 按名字排一个次序）。
+//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；汇编与机器码的读写由宏按 `asmfmt` / `mcfmt`
+//! 生成（写法见宏的 `varlen.rs`），各字段的意思见 `vinsn.rs`。注册在 `register.rs`（这几类 op 按名字排一个次序）。
+
+// 各 op 文件共用
+use mlircontext::ValueId;
+
+use super::mem::Addr;
+use super::reg::{Eflags, Gpr};
+use super::sdm::{EncVariant, Rc};
+use super::vinsn::OpWidth;
+use super::vreg::{Kreg, Mmx, Tmm, Vreg};
+use crate::mlir;
 
 mod addpd_rm;
 mod addpd_rr;
@@ -5625,6 +5635,3 @@ pub use xorpd_rm::XorpdRm;
 pub use xorpd_rr::XorpdRr;
 pub use xorps_rm::XorpsRm;
 pub use xorps_rr::XorpsRr;
-
-// 宏生成的代码经 `super::sdm` 找方言共用编码器
-use super::sdm;

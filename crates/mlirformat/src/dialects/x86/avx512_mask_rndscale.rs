@@ -24,7 +24,6 @@ use super::lane_bits;
 
 #[mlir::op(
     "x86.avx512.mask.rndscale",
-    generic_when = Self::reg_form,
     format = "$src `,` $k `,` $a `,` $imm `,` $rounding attr-dict `:` type($dst)",
     traits(Pure, AllTypesMatch(src, a, dst))
 )]
@@ -57,11 +56,6 @@ const CUR_DIRECTION: i64 = 4;
 const NO_EXC: i64 = 8;
 
 impl MaskRndScaleOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
-    }
-
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str), PrintError> {
         let (d, dn) = vreg_ty(ssa.interners().legacy_type(self.dst), OP)?;
         let Some(&(_, m, w, opcode)) = FORMS.iter().find(|f| Some(f.0) == d.elem) else {

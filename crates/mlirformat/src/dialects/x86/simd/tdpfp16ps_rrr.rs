@@ -1,49 +1,16 @@
-//! `x86.tdpfp16ps_rrr`：`tdpfp16ps`（寄存器、寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::vreg::Tmm;
-use crate::dialects::x86::sdm::{Args, Decoded, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `tdpfp16ps`
+/// `tdpfp16ps`（寄存器、寄存器、寄存器）
 #[mlir::op(
     "x86.tdpfp16ps_rrr",
-    generic_only,
-    mcfmt = "VEX.128.F2.0F38.W0 5C /r",
-    asmfmt = "tdpfp16ps tmm1, tmm2, tmm3",
-    op_en = "RMV"
+    asmfmt = "tdpfp16ps $dst:tmm1, $src2:tmm2, $src3:tmm3",
+    mcfmt = "VEX.128.F2.0F38.W0(src3) 5C /r({dst, src1}, src2)"
 )]
 #[derive(PartialEq)]
 pub struct Tdpfp16psRrr {
-    /// 第 1 个操作数（读）
     pub src1: ValueId,
-    /// 第 2 个操作数（读）
     pub src2: ValueId,
-    /// 第 3 个操作数（读）
     pub src3: ValueId,
-    /// 结果寄存器
     #[dtype]
     pub dst: Tmm,
-}
-
-const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Use];
-
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
-
-impl<'a> SdmInsn<'a> for Tdpfp16psRrr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.src3], ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.tdpfp16ps_rrr")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.tdpfp16ps_rrr")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Tmm::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
-    }
 }

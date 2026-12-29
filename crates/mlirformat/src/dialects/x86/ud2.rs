@@ -2,29 +2,16 @@
 //!
 //! 编码与汇编都写在宏参数里。
 
-use super::sdm::{Args, Decoded, SdmOp};
-use crate::{McCursor, ParseError, PrintError, SsaCfg, mlir};
+use crate::mlir;
 
 /// UD2：未定义指令（陷阱）
 #[mlir::op(
     "x86.ud2",
-    generic_only,
-    asmfmt = "`ud2`",
-    mcfmt = "0F 0B",
-    op_en = "ZO"
+    asmfmt = "ud2",
+    mcfmt = "0F 0B"
 )]
 #[derive(PartialEq)]
 pub struct Ud2 {}
-
-impl<'a> SdmOp<'a> for Ud2 {
-    fn sdm_args(&self, _: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        Ok(Args::default())
-    }
-
-    fn from_sdm(_: Decoded, _: &mut SsaCfg<'a>, _: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        Ok(Self::default())
-    }
-}
 
 #[cfg(test)]
 mod tests {

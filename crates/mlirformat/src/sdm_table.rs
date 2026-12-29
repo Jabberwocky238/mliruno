@@ -2,10 +2,14 @@
 //! 没开 `dialect-x86` 时换成造不出来的空类型，公共部分照旧编译。
 
 #[cfg(feature = "dialect-x86")]
-pub(crate) use crate::dialects::x86::{SdmSrc, SdmTable};
+pub use crate::dialects::x86::SdmSrc;
+#[cfg(feature = "dialect-x86")]
+pub(crate) use crate::dialects::x86::SdmTable;
 
 #[cfg(not(feature = "dialect-x86"))]
-pub(crate) use absent::{SdmSrc, SdmTable};
+pub use absent::SdmSrc;
+#[cfg(not(feature = "dialect-x86"))]
+pub(crate) use absent::SdmTable;
 
 #[cfg(not(feature = "dialect-x86"))]
 mod absent {
@@ -23,7 +27,7 @@ mod absent {
 
     /// 造不出来
     #[derive(Debug, Clone, Copy)]
-    pub(crate) enum SdmSrc {}
+    pub enum SdmSrc {}
 
     impl SdmSrc {
         pub(crate) fn parse(&self) -> Result<SdmTable, String> {

@@ -16,7 +16,6 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 /// `lea dst, [base + sym@TPOFF]`
 #[mlir::op(
     "x86.lea_tpoff",
-    generic_only,
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -29,6 +28,13 @@ pub struct LeaTpoff {
     /// 结果寄存器（64 位）
     #[dtype]
     pub dst: Gpr,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for LeaTpoff {}
+
+impl crate::IRPrint for LeaTpoff {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 const OP: &str = "x86.lea_tpoff";

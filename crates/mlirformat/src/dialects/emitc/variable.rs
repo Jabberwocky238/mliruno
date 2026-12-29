@@ -2,12 +2,18 @@ use super::*;
 
 /// Variable operation
 ///
-/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式（generic_only）
+/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式
 #[mlir::op(
-    "emitc.variable",
-    generic_only
+    "emitc.variable"
 )]
 pub struct VariableOp {
     pub value: Attribute<'static>,
     pub result: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for VariableOp {}
+
+impl crate::IRPrint for VariableOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

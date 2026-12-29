@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vp.merge",
-    generic_only,
     traits(Pure, LLVM_VectorOf<I1>(cond), LLVM_AnyVector(true_val), LLVM_AnyVector(false_val), I32(evl), LLVM_Type(res))
 )]
 pub struct VPMergeMinOp {
@@ -12,4 +11,11 @@ pub struct VPMergeMinOp {
     #[dtype(is = i32)]
     pub evl: ValueId,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for VPMergeMinOp {}
+
+impl crate::IRPrint for VPMergeMinOp {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

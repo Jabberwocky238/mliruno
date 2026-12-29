@@ -1,82 +1,34 @@
-//! `x86.and_rrr`：`and`（寄存器、寄存器、寄存器；8 / 16 / 32 / 64 位）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::format;
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::reg::{Eflags, Gpr};
-use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `and`
+/// `and`（寄存器、寄存器、寄存器）
 #[mlir::op(
     "x86.and_rrr",
-    generic_only,
-    mcfmt = "w8: EVEX.128.MAP4.W0.ND 20 /r | w8: EVEX.128.MAP4.W0.ND 22 /r (VRM) | w16: EVEX.128.66.MAP4.W0.ND 21 /r | w16: EVEX.128.66.MAP4.W0.ND 23 /r (VRM) | w32: EVEX.128.MAP4.W0.ND 21 /r | w32: EVEX.128.MAP4.W0.ND 23 /r (VRM) | w64: EVEX.128.MAP4.W1.ND 21 /r | w64: EVEX.128.MAP4.W1.ND 23 /r (VRM)",
-    asmfmt = "and r8, r8, r8 | and r8, r8, r8 | and r16, r16, r16 | and r16, r16, r16 | and r32, r32, r32 | and r32, r32, r32 | and r64, r64, r64 | and r64, r64, r64",
-    op_en = "VMR"
+    asmfmt = "and $dst:r8, $src2:r8, $src3:r8 \
+        | and $dst:r8, $src2:r8, $src3:r8 \
+        | and $dst:r16, $src2:r16, $src3:r16 \
+        | and $dst:r16, $src2:r16, $src3:r16 \
+        | and $dst:r32, $src2:r32, $src3:r32 \
+        | and $dst:r32, $src2:r32, $src3:r32 \
+        | and $dst:r64, $src2:r64, $src3:r64 \
+        | and $dst:r64, $src2:r64, $src3:r64",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND({dst, src1}) 20 /r(src3, src2) \
+        | w8: EVEX.128.MAP4.W0.ND({dst, src1}) 22 /r(src2, src3) \
+        | w16: EVEX.128.66.MAP4.W0.ND({dst, src1}) 21 /r(src3, src2) \
+        | w16: EVEX.128.66.MAP4.W0.ND({dst, src1}) 23 /r(src2, src3) \
+        | w32: EVEX.128.MAP4.W0.ND(dst) 21 /r(src3, src2) \
+        | w32: EVEX.128.MAP4.W0.ND(dst) 23 /r(src2, src3) \
+        | w64: EVEX.128.MAP4.W1.ND(dst) 21 /r(src3, src2) \
+        | w64: EVEX.128.MAP4.W1.ND(dst) 23 /r(src2, src3)"
 )]
 #[derive(PartialEq)]
 pub struct AndRrr {
-    /// 第 1 个操作数（读；只在部分写的宽度读旧值）
     pub src1: Option<ValueId>,
-    /// 第 2 个操作数（读）
     pub src2: ValueId,
-    /// 第 3 个操作数（读）
     pub src3: ValueId,
-    /// 编码变体（0：最短）
-    #[attr]
     pub enc: EncVariant,
-    /// 操作宽度（8 / 16 / 32 / 64 位）
-    #[attr]
     pub width: OpWidth,
-    /// 结果寄存器
     #[dtype]
     pub dst: Gpr,
-    /// 条件标志结果
     #[dtype]
     pub eflags: Eflags,
-}
-
-/// 各宽度的角色与隐式读写
-fn spec(w: OpWidth) -> Option<(&'static [Role], Flags)> {
-    match w {
-        OpWidth::W8 => Some((&[Role::Tied, Role::Use, Role::Use], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-        OpWidth::W16 => Some((&[Role::Tied, Role::Use, Role::Use], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-        OpWidth::W32 => Some((&[Role::Def, Role::Use, Role::Use], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-        OpWidth::W64 => Some((&[Role::Def, Role::Use, Role::Use], Flags { read: false, write: true, uses: &[], defs: &[], kwb: false })),
-    }
-}
-
-/// 各行（`mcfmt` 的次序）的宽度
-const ROW_WIDTH: &[OpWidth] = &[OpWidth::W8, OpWidth::W8, OpWidth::W16, OpWidth::W16, OpWidth::W32, OpWidth::W32, OpWidth::W64, OpWidth::W64];
-
-impl<'a> SdmInsn<'a> for AndRrr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let Some((roles, flags)) = spec(self.width) else { return Err(PrintError::new(format!("x86.and_rrr：没有 {} 位的形式", self.width.bits()))) };
-        let (defs, uses) = match self.width {
-            OpWidth::W8 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src1.unwrap_or_default(), self.src2, self.src3]),
-            OpWidth::W16 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src1.unwrap_or_default(), self.src2, self.src3]),
-            OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.src3]),
-            OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.src3]),
-        };
-        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
-        args(roles, flags, &v, ssa, "x86.and_rrr")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let w = ROW_WIDTH.get(d.row).copied().unwrap_or_default();
-        let Some((roles, flags)) = spec(w) else { return Err(ParseError::new(0, format!("x86.and_rrr：没有 {} 位的形式", w.bits()))) };
-        let v = bind(&p.sdm_rows(), roles, flags, d, ssa, p, "x86.and_rrr")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(match w {
-            OpWidth::W8 => Self { src1: u.next(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-            OpWidth::W16 => Self { src1: u.next(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-            OpWidth::W32 => Self { src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-            OpWidth::W64 => Self { src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), enc: v.enc, width: w, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() },
-        })
-    }
 }

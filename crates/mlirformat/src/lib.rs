@@ -59,7 +59,9 @@ pub use generated::{OperandField, attr_field, attr_slot, field_groups, flag_fiel
 pub use prop::{Cases, OverflowFlags, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, PairOff, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
-pub use registry::{AsmFns, Dialect, Dialects, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
+pub use registry::{AsmFns, Dialect, Dialects, GenericFn, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
+#[doc(hidden)]
+pub use sdm_table::SdmSrc;
 pub use struct_params::StructParams;
 pub use ssacfg::{At, BlockOps, BlockRef, Def, LendPlan, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
 pub use symbol::{Linkage, Symbol, SymbolVisibility};

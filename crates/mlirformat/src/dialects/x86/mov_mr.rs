@@ -11,15 +11,12 @@ use super::mem::{Addr, Mem};
 use super::reg::Size;
 #[allow(unused_imports)]
 use super::reg::Gpr;
-use super::sdm::{Decoded, EncVariant, SdmOp};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use super::sdm::{self, EncVariant};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// MOV：传送（内存、寄存器）
 #[mlir::op(
     "x86.mov_mr",
-    generic_only,
-    mcfmt = "8: 88 /r | 16: 66 89 /r | 32: 89 /r | 64: REX.W 89 /r",
-    op_en = "MR",
     traits(AttrSizedOperandSegments, CustomMemAccess)
 )]
 #[derive(PartialEq)]
@@ -40,6 +37,13 @@ pub struct MovMr {
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for MovMr {}
+
+impl crate::IRPrint for MovMr {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 impl MovInsn for MovMr {
@@ -66,12 +70,18 @@ impl MovInsn for MovMr {
     }
 }
 
-impl<'a> SdmOp<'a> for MovMr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
-        self.mov_args(ssa)
+impl MCPrint for MovMr {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        sdm::write_mc(&self.mov_args(ssa)?, out)
     }
+}
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+impl<'a> MCParse<'a> for MovMr {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.mov_mr", "8: 88 /r (MR) | 16: 66 89 /r (MR) | 32: 89 /r (MR) | 64: REX.W 89 /r (MR)", None));
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         Self::mov_from_sdm(d, ssa, p)
     }
 }

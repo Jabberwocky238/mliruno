@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.is.fpclass",
-    generic_only,
     traits(Pure, LLVM_ScalarOrVectorOf<LLVM_AnyFloat>(in_), LLVM_Type(res), I32Attr(bit))
 )]
 pub struct IsFPClass {
@@ -11,4 +10,11 @@ pub struct IsFPClass {
     #[attr(int = "i32")]
     pub bit: Attribute<'static>,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for IsFPClass {}
+
+impl crate::IRPrint for IsFPClass {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

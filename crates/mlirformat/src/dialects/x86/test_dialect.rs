@@ -117,7 +117,7 @@ fn registered_twice() {
     let n = d.ops().len();
     d.register_op::<scalar::Leave64>();
     d.register_asm::<scalar::Leave64>();
-    d.register_sdm::<scalar::Leave64>();
+    d.register_mc::<scalar::Leave64>();
     assert_eq!(d.ops().len(), n);
     let mut ds = Dialects::new();
     ds.add(d);

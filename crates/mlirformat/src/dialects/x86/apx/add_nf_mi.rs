@@ -1,54 +1,30 @@
-//! `x86.add_nf_mi`：`add`（内存、立即数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use mlircontext::ValueId;
-
-use crate::dialects::x86::mem::{Addr, Mem};
-use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, SsaCfg, mlir};
-
-/// `add`
+/// `add`（内存、立即数）
 #[mlir::op(
     "x86.add_nf_mi",
-    generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0.NF 83 /0 ib | EVEX.128.66.MAP4.W0.NF 81 /0 iw | EVEX.128.MAP4.W0.NF 83 /0 ib | EVEX.128.MAP4.W0.NF 81 /0 id | EVEX.128.MAP4.W1.NF 81 /0 id | EVEX.128.MAP4.W1.NF 83 /0 ib | EVEX.128.MAP4.W0.NF 80 /0 ib",
-    asmfmt = "{nf} add m16, imm16 | {nf} add m16, imm16 | {nf} add m32, imm32 | {nf} add m32, imm32 | {nf} add m64, imm64 | {nf} add m64, imm64 | {nf} add m8, imm8",
-    op_en = "MI",
-    disp8n = "1",
+    asmfmt = "{nf} add $addr:m16, $imm:imm16 \
+        | {nf} add $addr:m16, $imm:imm16 \
+        | {nf} add $addr:m32, $imm:imm32 \
+        | {nf} add $addr:m32, $imm:imm32 \
+        | {nf} add $addr:m64, $imm:imm64 \
+        | {nf} add $addr:m64, $imm:imm64 \
+        | {nf} add $addr:m8, $imm:imm8",
+    mcfmt = "EVEX.128.66.MAP4.W0.NF 83 /0(addr) ib(imm) disp8*1 \
+        | EVEX.128.66.MAP4.W0.NF 81 /0(addr) iw(imm) disp8*1 \
+        | EVEX.128.MAP4.W0.NF 83 /0(addr) ib(imm) disp8*1 \
+        | EVEX.128.MAP4.W0.NF 81 /0(addr) id(imm) disp8*1 \
+        | EVEX.128.MAP4.W1.NF 81 /0(addr) id(imm) disp8*1 \
+        | EVEX.128.MAP4.W1.NF 83 /0(addr) ib(imm) disp8*1 \
+        | EVEX.128.MAP4.W0.NF 80 /0(addr) ib(imm) disp8*1",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
 pub struct AddNfMi {
-    /// 内存操作数的基址
     pub base: Option<ValueId>,
-    /// 内存操作数的变址
     pub index: Option<ValueId>,
-    /// 内存操作数的倍数、位移等
-    #[attr]
     pub addr: Addr,
-    /// 内存宽度（字节；0：由寄存器定）
-    #[attr]
     pub msize: u16,
-    /// 立即数
-    #[attr]
     pub imm: i64,
-    /// 编码变体（0：最短）
-    #[attr]
     pub enc: EncVariant,
-}
-
-const ROLES: &[Role] = &[Role::Mem, Role::Imm];
-
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
-
-impl<'a> SdmInsn<'a> for AddNfMi {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, imm: self.imm, enc: self.enc, ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.add_nf_mi")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.add_nf_mi")?;
-        Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), msize: v.msize, imm: v.imm, enc: v.enc, ..Self::default() })
-    }
 }

@@ -9,17 +9,14 @@ use mlircontext::{Context, ValueId};
 
 use super::common::gpr_read;
 use super::reg::{Gpr, Size};
-use super::sdm::{Args, Decoded, SdmOp, Track};
+use super::sdm::{self, Track};
 use super::common::name;
 use super::stack::{SP, args, asm_reg, check_rsp, decoded_reg};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, McOut, MCParse, MCPrint, mlir, ParseError, PrintError, SdmSrc, SsaCfg};
 
 /// PUSH：压栈
 #[mlir::op(
     "x86.push",
-    generic_only,
-    mcfmt = "64: 50+rd",
-    op_en = "O",
     traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
@@ -33,6 +30,13 @@ pub struct Push {
     /// 新的 rsp
     #[dtype]
     pub sp: Gpr,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for Push {}
+
+impl crate::IRPrint for Push {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }
 
 const OP: &str = "x86.push";
@@ -53,12 +57,18 @@ impl Push {
     }
 }
 
-impl<'a> SdmOp<'a> for Push {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        args(self.reg(ssa)?, OP)
+impl MCPrint for Push {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        sdm::write_mc(&args(self.reg(ssa)?, OP)?, out)
     }
+}
 
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+impl<'a> MCParse<'a> for Push {
+    const MATCH: &'static [(u64, u64)] = &[];
+    const VARLEN: Option<SdmSrc> = Some(SdmSrc::new("x86.push", "64: 50+rd (O)", None));
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        let d = sdm::read_mc(p)?;
         let r = decoded_reg(&d, p, OP, false)?;
         Ok(Self::read(r, ssa, p))
     }

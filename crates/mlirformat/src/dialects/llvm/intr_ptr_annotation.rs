@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.ptr.annotation",
-    generic_only,
     traits(AllTypesMatch(annotation, file_name, attr), AllTypesMatch(ptr, res))
 )]
 pub struct PtrAnnotation {
@@ -14,4 +13,11 @@ pub struct PtrAnnotation {
     pub line: ValueId,
     pub attr: ValueId,
     pub res: Ty,
+}
+
+// 没有 custom 形式
+impl crate::IRParse<'_> for PtrAnnotation {}
+
+impl crate::IRPrint for PtrAnnotation {
+    const PRINT: Option<crate::PrintFn<Self>> = None;
 }

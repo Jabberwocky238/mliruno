@@ -1,56 +1,19 @@
-//! `x86.vfmaddss_rrrm`：`vfmaddss`（寄存器、寄存器、寄存器、内存）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::vreg::Vreg;
-use crate::dialects::x86::mem::{Addr, Mem};
-use crate::dialects::x86::sdm::{Args, Decoded, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `vfmaddss`
+/// `vfmaddss`（寄存器、寄存器、寄存器、内存）
 #[mlir::op(
     "x86.vfmaddss_rrrm",
-    generic_only,
-    mcfmt = "VEX.LIG.66.0F3A.W1 6A /r /is4",
-    asmfmt = "vfmaddss xmm1, xmm2, xmm3, m32",
-    op_en = "RVLM",
+    asmfmt = "vfmaddss $dst:xmm1, $src1:xmm2, $src2:xmm3, $addr:m32",
+    mcfmt = "VEX.LIG.66.0F3A.W1(src1) 6A /r(dst, addr) /is4(src2)",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
 pub struct VfmaddssRrrm {
-    /// 第 2 个操作数（读）
     pub src1: ValueId,
-    /// 第 3 个操作数（读）
     pub src2: ValueId,
-    /// 内存操作数的基址
     pub base: Option<ValueId>,
-    /// 内存操作数的变址
     pub index: Option<ValueId>,
-    /// 内存操作数的倍数、位移等
-    #[attr]
     pub addr: Addr,
-    /// 结果寄存器
     #[dtype]
     pub dst: Vreg,
-}
-
-const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use, Role::Mem];
-
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
-
-impl<'a> SdmInsn<'a> for VfmaddssRrrm {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], mem: Mem::of(self.base, self.index, &self.addr), ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.vfmaddss_rrrm")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.vfmaddss_rrrm")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
-    }
 }

@@ -1,45 +1,14 @@
-//! `x86.pi2fd_rr`：`pi2fd`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::vreg::Mmx;
-use crate::dialects::x86::sdm::{Args, Decoded, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `pi2fd`
+/// `pi2fd`（寄存器、寄存器）
 #[mlir::op(
     "x86.pi2fd_rr",
-    generic_only,
-    mcfmt = "0F 0F /r 0D",
-    asmfmt = "pi2fd mm1, mm2",
-    op_en = "RM"
+    asmfmt = "pi2fd $dst:mm1, $src1:mm2",
+    mcfmt = "0F 0F /r(dst, src1) 0D"
 )]
 #[derive(PartialEq)]
 pub struct Pi2fdRr {
-    /// 第 2 个操作数（读）
     pub src1: ValueId,
-    /// 结果寄存器
     #[dtype]
     pub dst: Mmx,
-}
-
-const ROLES: &[Role] = &[Role::Def, Role::Use];
-
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
-
-impl<'a> SdmInsn<'a> for Pi2fdRr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.pi2fd_rr")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.pi2fd_rr")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Mmx::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
-    }
 }

@@ -1,20 +1,21 @@
 //! SDM 形式编码串（op 的 [`SdmSrc`]：Intel SDM 的 Opcode 列、Op/En、Instruction 列）的解析：注册 x86 方言时对每个 op
 //! 解析一次，得出编码表（[`SdmTable`]）、机器码匹配模式与汇编助记符（含比较谓词别名）。
 //!
-//! `mcfmt` 是 `|` 分隔的若干行，每行：`[位宽:] Opcode 列 [(Op/En)]`，例如
-//! `"8: 10 /r | 16: 66 11 /r | 32: 11 /r | 64: REX.W 11 /r | 8: 12 /r (RM)"`。
+//! 编码串由 op 宏从 `mcfmt` / `asmfmt` 得出（字段名换成行末的 Op/En，见宏的 `varlen.rs`），或由手写的 op 直接给。
+//! Opcode 列是 `|` 分隔的若干行，每行：`[位宽:] Opcode 列 (Op/En)`，例如
+//! `"8: 88 /r (MR) | 16: 66 89 /r (MR) | 32: 89 /r (MR) | 64: REX.W 89 /r (MR) | 8: 8A /r (RM)"`。
 //!
 //! - 位宽 `8` / `16` / `32` / `64`：这一行编码哪个位宽的操作（不写：不分位宽）。
 //! - Opcode 列：前缀 `66` / `F2` / `F3`（后面还有 opcode 字节时）、`REX.W`、opcode 字节（两位十六进制，
 //!   最后一个可带 `+rb` / `+rw` / `+rd` / `+ro` / `+cc`）、`/r` 或 `/0`..`/7`、`ib` / `iw` / `id` / `io` / `cb` / `cd`。
-//! - Op/En（行末括号里的覆盖 `op_en`）：`I`（ALU 表的 AL/AX/EAX/RAX + 立即数）、`O` `OI` `D` `ZO`，
+//! - Op/En：`I`（ALU 表的 AL/AX/EAX/RAX + 立即数）、`O` `OI` `D` `ZO`，
 //!   或由 `R`（ModRM.reg）`M`（ModRM.r/m）`V`（VEX.vvvv）`I`（立即数）`L`（imm8 高 4 位的寄存器，`/is4`）
 //!   拼成的串（`MR` `RVM` `RVMI` `VMI` …），各字母依次是汇编里各操作数的位置。
 //! - VEX / EVEX 的 Opcode 列：`VEX.256.66.0F.WIG 58 /r`、`EVEX.512.0F38.W1 2C /r`、`VEX.LIG.F3.0F.WIG 58 /r`、
 //!   `VEX.128.66.0F3A.W0 4A /r /is4`：长度 `128` `256` `512` `L0` `L1` `LZ` `LIG`，隐含前缀 `66` `F2` `F3`（不写为无），
 //!   表 `0F` `0F38` `0F3A` `MAP5` `MAP6`，`W0` `W1` `WIG`；之后一个 opcode 字节、`/r` 或 `/digit`、`ib` / `/is4`。
 //!
-//! `asmfmt` 不带反引号时是 SDM 的 Instruction 列，`|` 分隔、与 `mcfmt` 的行一一对应：
+//! Instruction 列 `|` 分隔、与 Opcode 列的行一一对应：
 //! `"vaddps xmm1, xmm2, xmm3 | vaddps zmm1 {k1}{z}, zmm2, zmm3 {er}"`。操作数 `xmm` `ymm` `zmm` `k` `r8` `r16`
 //! `r32` `r64` `m8`..`m512` `m`（不定宽度）`m512/m32bcst`（可广播）`vm32x` .. `vm64z`（VSIB）`imm8`（后面的编号不论），
 //! 修饰 `{k1}` `{z}` `{er}` `{sae}`；行首的 `{vex}`（SDM 的写法，如 AVX-IFMA）表示这行只在汇编写了 `{vex}` 前缀时用。
@@ -56,6 +57,8 @@ struct Line {
     rex2: bool,
     /// 操作数宽度属性（16 位模式里 `66` 的有无据此翻转）：宽度前缀 `16:` / `32:`，或 `o16` / `o32`；0：与宽度无关
     osz: u8,
+    /// `disp8*N`：EVEX 位移压缩的倍数（Tuple1 Scalar 这类按元素压缩、与内存宽度不同的）；0：按内存宽度 / 广播元素定
+    n: u8,
     /// ModRM 之后的 opcode 后缀字节（3DNow! 的 `0F 0F /r BF`）
     suffix: Option<u8>,
     /// 宽度组（`w8:` / `w16:` / `w32:` / `w64:`，按宽度合并的 op 用）：只限定编码时可选的行，不影响编码本身；0：不分组
@@ -254,9 +257,9 @@ fn hex(t: &str) -> Option<u8> {
     (t.len() == 2 && t.bytes().all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))).then(|| u8::from_str_radix(t, 16).ok()).flatten()
 }
 
-fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Line, String> {
+fn row(src: &str) -> Result<Line, String> {
     let mut s = src.trim();
-    let mut en = default_en.clone();
+    let mut en = None;
     if let Some(open) = s.rfind('(') {
         let close = s[open..].find(')').ok_or_else(|| format!("mcfmt: `{src}` 的 `(` 没有闭合"))? + open;
         en = Some(op_en(&s[open + 1..close])?);
@@ -289,7 +292,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Line, String> {
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
     let legacy = LEGACY;
-    let mut r = Line { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: ImmKind::None, en, vx: legacy, is4: false, ne64: false, a16: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 }, group };
+    let mut r = Line { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: ImmKind::None, en, vx: legacy, is4: false, ne64: false, a16: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 }, n: 0, group };
     let mut i = 0;
     // `67 EVEX....`：地址宽度由寄存器定（APX 的 `enqcmd` / `movdir64b`）；`67` 由内存操作数的 32 位寻址带出
     if toks.first() == Some(&"67") && toks.get(1).is_some_and(|t| t.starts_with("EVEX.")) {
@@ -343,6 +346,10 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Line, String> {
         match *t {
             "/r" if r.reg == RegField::None => r.reg = RegField::R,
             "N.E." => r.ne64 = true,
+            t if t.starts_with("disp8*") => match t[6..].parse::<u8>() {
+                Ok(n) if n.is_power_of_two() && n <= 64 => r.n = n,
+                _ => return Err(format!("mcfmt: `{t}` 的倍数应为 1 / 2 / 4 / 8 / 16 / 32 / 64")),
+            },
             "a16" => r.a16 = true,
             "o16" => r.osz = 16,
             "o32" => r.osz = 32,
@@ -530,19 +537,15 @@ fn cc_alias(r: &Line, mnemonic: &str) -> Option<(Cc, &'static str, Vec<&'static 
 }
 
 
-/// 一个 op 的 SDM 编码串（op 宏原样给出的常量 `SDM_SRC`）
+/// 一个 op 的 SDM 编码串（[`MCParse::VARLEN`](crate::MCParse::VARLEN)）
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SdmSrc {
+pub struct SdmSrc {
     /// op 全名（报错用）
-    pub(super) op: &'static str,
-    /// `mcfmt`：`|` 分隔的 Opcode 列
-    pub(super) mcfmt: &'static str,
-    /// `op_en`：各行缺省的 Op/En
-    pub(super) op_en: &'static str,
-    /// 不带反引号的 `asmfmt`（Instruction 列）；没有时汇编由 op 自己读写
-    pub(super) asm: Option<&'static str>,
-    /// `disp8n`
-    pub(super) disp8n: Option<&'static str>,
+    op: &'static str,
+    /// `|` 分隔的 Opcode 列，每行末尾 `(Op/En)`
+    mc: &'static str,
+    /// Instruction 列；没有时汇编由 op 自己读写
+    asm: Option<&'static str>,
 }
 
 /// 解析好的编码表（第一次用到这个 op 时解析，存在 [`Dialects`](crate::Dialects) 里、读写时经游标 / 打印器取用）：op 名、各行、
@@ -563,7 +566,7 @@ impl core::ops::Deref for SdmTable {
     }
 }
 
-fn row_buf(r: &Line, asm: Option<&AsmRow>, n: u8) -> Row {
+fn row_buf(r: &Line, asm: Option<&AsmRow>) -> Row {
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
     let deco = deco | if r.ne64 { NE64 } else { 0 } | if r.rex2 { REX2 } else { 0 } | if r.a16 { A16 } else { 0 };
     let cc = cc_alias(r, &mnemonic).map_or(Cc::None, |c| c.0);
@@ -581,7 +584,7 @@ fn row_buf(r: &Line, asm: Option<&AsmRow>, n: u8) -> Row {
         ops: asm.map(|a| a.ops.clone()).unwrap_or_default(),
         deco,
         osz: r.osz,
-        n,
+        n: r.n,
         cc,
         suffix: r.suffix,
         group: r.group,
@@ -589,15 +592,15 @@ fn row_buf(r: &Line, asm: Option<&AsmRow>, n: u8) -> Row {
 }
 
 impl SdmSrc {
+    /// op `op` 的 Opcode 列 `mc` 与 Instruction 列 `asm`（写法见 `sdm_parse.rs`）
+    pub const fn new(op: &'static str, mc: &'static str, asm: Option<&'static str>) -> Self {
+        Self { op, mc, asm }
+    }
+
     /// 解析（第一次用到时一次）；报错带 op 名
     pub(crate) fn parse(&self) -> Result<SdmTable, String> {
         let op = self.op;
-        let n: u8 = match self.disp8n {
-            Some(l) => l.parse().ok().filter(|n: &u8| n.is_power_of_two() && *n <= 64).ok_or_else(|| format!("{op}: disp8n 应为 1 / 2 / 4 / 8 / 16 / 32 / 64"))?,
-            None => 0,
-        };
-        let default_en = Some(op_en(self.op_en)?);
-        let mut lines = self.mcfmt.split('|').map(|r| row(r, &default_en)).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
+        let mut lines = self.mc.split('|').map(row).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
         let asm_rows = match self.asm {
             Some(a) => {
                 let v = a.split('|').map(asm_row).collect::<Result<Vec<_>, _>>().map_err(|m| format!("{op}: {m}"))?;
@@ -642,7 +645,7 @@ impl SdmSrc {
                 }
             }
         }
-        let rows = lines.iter().enumerate().map(|(i, r)| row_buf(r, asm_of(i), n)).collect();
+        let rows = lines.iter().enumerate().map(|(i, r)| row_buf(r, asm_of(i))).collect();
         Ok(SdmTable { op, rows, patterns: pats, mnemonics })
     }
 }

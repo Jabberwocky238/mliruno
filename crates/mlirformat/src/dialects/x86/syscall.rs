@@ -2,29 +2,16 @@
 //!
 //! 编码与汇编都写在宏参数里。
 
-use super::sdm::{Args, Decoded, SdmOp};
-use crate::{McCursor, ParseError, PrintError, SsaCfg, mlir};
+use crate::mlir;
 
 /// SYSCALL：系统调用
 #[mlir::op(
     "x86.syscall",
-    generic_only,
-    asmfmt = "`syscall`",
-    mcfmt = "0F 05",
-    op_en = "ZO"
+    asmfmt = "syscall",
+    mcfmt = "0F 05"
 )]
 #[derive(PartialEq)]
 pub struct Syscall {}
-
-impl<'a> SdmOp<'a> for Syscall {
-    fn sdm_args(&self, _: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        Ok(Args::default())
-    }
-
-    fn from_sdm(_: Decoded, _: &mut SsaCfg<'a>, _: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        Ok(Self::default())
-    }
-}
 
 #[cfg(test)]
 mod tests {

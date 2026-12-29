@@ -1236,7 +1236,7 @@ impl<'p> Printer<'p> {
     /// 同 [`op_inline`](Self::op_inline)，直接写进 `out`
     fn op_inline_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
         let o = ssa.op(op).data();
-        let entry = if self.generic { None } else { self.dialects.entry(o) };
+        let entry = if self.generic { None } else { self.dialects.entry(o).filter(|e| !self.dialects.writes_generic(e, o, ssa)) };
         let custom = entry.and_then(|e| {
             let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))

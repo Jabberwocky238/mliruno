@@ -9,7 +9,7 @@ mod format;
 mod mc;
 mod mem_access;
 mod readers;
-mod sdm;
+mod varlen;
 mod verify;
 
 use proc_macro2::{Span, TokenStream};
@@ -24,10 +24,6 @@ pub struct Args {
     format: Option<LitStr>,
     asmfmt: Option<LitStr>,
     mcfmt: Option<LitStr>,
-    /// `op_en = ".."`：`mcfmt` 是 Intel SDM 写法（x86 这类不定长编码，见 [`sdm`]），这是各行缺省的 Op/En
-    op_en: Option<LitStr>,
-    /// `disp8n = "4"`：SDM 形式里 EVEX disp8*N 的 N 固定为此值（Tuple1 Scalar 这类按元素压缩、与内存宽度不同的）
-    disp8n: Option<LitStr>,
     traits: Vec<Ident>,
     /// 带参数的 trait：`AllTypesMatch(a, b, ..)`（MLIR 的 `AllTypesMatch<["a", "b"]>`），各组字段类型相同
     matches: Vec<Vec<Ident>>,
@@ -38,18 +34,13 @@ pub struct Args {
     terminator: Option<LitStr>,
     asm_name: Option<LitStr>,
     asm_names: Option<syn::Path>,
-    /// `generic_only`：没有 custom 形式（MLIR 里没有 assembly format 的 op），custom 输出里也写通用格式
-    generic_only: bool,
-    /// `generic_when = f`（`fn f(&self, ssa: &SsaCfg) -> bool`）：为真时 custom 输出里改写通用格式。
-    /// 双重身份的 op（上游向量 op 分配寄存器之后）custom 格式写不出寄存器结果时用。
-    generic_when: Option<syn::Path>,
     /// `opcode = N`：字节码里的指令编号（`Op::OPCODE`）
     opcode: Option<syn::LitInt>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, disp8n: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None, opcode: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, opcode: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -60,12 +51,9 @@ impl Parse for Args {
                 "format" => a.format = Some(lit(input)?),
                 "asmfmt" => a.asmfmt = Some(lit(input)?),
                 "mcfmt" => a.mcfmt = Some(lit(input)?),
-                "op_en" => a.op_en = Some(lit(input)?),
-                "disp8n" => a.disp8n = Some(lit(input)?),
                 "default_dialect" => a.default_dialect = Some(lit(input)?),
                 "terminator" => a.terminator = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
-                "generic_only" => a.generic_only = true,
                 "opcode" => {
                     input.parse::<Token![=]>()?;
                     a.opcode = Some(input.parse()?);
@@ -73,10 +61,6 @@ impl Parse for Args {
                 "asm_names" => {
                     input.parse::<Token![=]>()?;
                     a.asm_names = Some(input.parse()?);
-                }
-                "generic_when" => {
-                    input.parse::<Token![=]>()?;
-                    a.generic_when = Some(input.parse()?);
                 }
                 "traits" => {
                     let c;
@@ -112,7 +96,7 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `op_en`, `disp8n`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only`, `generic_when` or `opcode`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `opcode`")),
             }
         }
         Ok(a)
@@ -219,8 +203,6 @@ pub struct Schema {
     pub single_block: bool,
     /// 隐式终结符（`terminator = ".."`）
     pub terminator: Option<String>,
-    /// `generic_when = f`：生成的 IRPrint 的 `custom` 为 `!f(self, ssa)`
-    pub generic_when: Option<syn::Path>,
     /// 生成代码里 mlirformat 的根路径（[`crate::root::root`]）
     pub root: TokenStream,
 }
@@ -590,35 +572,26 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let has_names = args.asm_name.is_some() || args.asm_names.is_some() || fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).count() >= 2;
     let single_block = args.traits.iter().any(|t| t == "SingleBlock" || t == "NoTerminator" || t == "SingleBlockImplicitTerminator");
     let terminator = args.terminator.as_ref().map(LitStr::value);
-    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator, generic_when: args.generic_when.clone(), root: root.clone() };
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator, root: root.clone() };
 
     let from_op = from_op(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short, from_op);
     let readers = readers::field_readers(&schema);
-    let ir = match (&args.format, args.generic_only) {
-        (Some(f), false) => format::expand(&schema, f)?,
-        (Some(f), true) => return Err(Error::new(f.span(), "`generic_only` 的 op 没有 format")),
-        (None, true) => generic_only(&schema),
-        // 机器指令（只有 asmfmt / mcfmt）不读写 IR 的 custom 形式，不生成
-        (None, false) if args.asmfmt.is_none() && args.mcfmt.is_none() => hand_written(&schema),
-        (None, false) => quote!(),
+    let ir = match &args.format {
+        Some(f) => format::expand(&schema, f)?,
+        // 机器指令不写 `format` 就没有 custom 形式：一律读写通用格式
+        None if args.asmfmt.is_some() || args.mcfmt.is_some() => generic_ir(&schema),
+        None => hand_written(&schema),
     };
-    let ties = match (&args.mcfmt, &args.op_en) {
-        (Some(f), None) => mc::ties(f)?,
-        _ => Vec::new(),
-    };
-    // 有 `op_en` 时不带反引号的 `asmfmt` 是 SDM 的 Instruction 列，由 sdm 一起生成
-    let sdm_asm = args.asmfmt.as_ref().filter(|f| args.op_en.is_some() && !f.value().contains('`'));
-    let asm = match &args.asmfmt {
-        Some(_) if sdm_asm.is_some() => quote!(),
-        Some(f) => asmfmt::expand(&schema, f, &ties)?,
-        None => quote!(),
-    };
-    let mc = match (&args.mcfmt, &args.op_en) {
-        (Some(f), Some(en)) => sdm::expand(&schema, f, en, sdm_asm, args.disp8n.as_ref())?,
-        (Some(f), None) => mc::expand(&schema, f)?,
-        (None, Some(en)) => return Err(Error::new(en.span(), "`op_en` 要与 SDM 形式的 `mcfmt` 一起写")),
-        (None, None) => quote!(),
+    // 不定长编码（x86）的两串一起生成；定长的各生成各的
+    let (asm, mc) = match &args.mcfmt {
+        Some(f) if varlen::is_varlen(&f.value()) => (varlen::expand(&schema, f, args.asmfmt.as_ref())?, quote!()),
+        mcfmt => {
+            let ties = mcfmt.as_ref().map(mc::ties).transpose()?.unwrap_or_default();
+            let asm = args.asmfmt.as_ref().map(|f| asmfmt::expand(&schema, f, &ties)).transpose()?;
+            let mc = mcfmt.as_ref().map(|f| mc::expand(&schema, f)).transpose()?;
+            (asm.unwrap_or_default(), mc.unwrap_or_default())
+        }
     };
     let names = result_names(&schema, &args);
     let check = verify::body(&schema, &args.items)?;
@@ -801,7 +774,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
     })
 }
 
-/// 手写 custom 形式（既没有 `format` 也不是 `generic_only`）用的 attr-dict 读写：property 与 attr-dict 之间的换算由宏生成，
+/// 手写 custom 形式（既没有 `format` 也不是机器指令）用的 attr-dict 读写：property 与 attr-dict 之间的换算由宏生成，
 /// 手写代码只管自己格式里单独写出的部分
 fn hand_written(s: &Schema) -> TokenStream {
     let root = &s.root;
@@ -852,8 +825,8 @@ fn hand_written(s: &Schema) -> TokenStream {
     }
 }
 
-/// `generic_only`：custom 形式不可读；打印时让打印器改写通用格式
-fn generic_only(s: &Schema) -> TokenStream {
+/// 没有 custom 形式：读入时报错；打印时让打印器写通用格式
+fn generic_ir(s: &Schema) -> TokenStream {
     let root = &s.root;
     let (ident, op) = (&s.ident, &s.op);
     let msg = format!("`{op}` has no custom assembly form");

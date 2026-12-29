@@ -14,7 +14,6 @@ use super::vex::{Class, M0F38, PF2, VForm, VOps, Variant};
 
 #[mlir::op(
     "x86.amx.tile_load",
-    generic_when = Self::reg_form,
     format = "$base `[` $indices `]` (`,` $stride^)? attr-dict `:` type($base) `into` qualified(type($res))",
     traits(AttrSizedOperandSegments)
 )]
@@ -48,11 +47,6 @@ const FORM: VForm = VForm {
 };
 
 impl TileLoadOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.res))
-    }
-
     fn vops(&self) -> Result<VOps, PrintError> {
         match (self.indices.is_empty(), self.stride) {
             (true, Some(stride)) => Ok(VOps { rm: self.base, idx: stride, dst: self.res, ..VOps::default() }),

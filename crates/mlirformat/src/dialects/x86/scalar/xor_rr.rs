@@ -1,53 +1,40 @@
-//! `x86.xor_rr`：`xor`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+use super::*;
 
-use alloc::vec;
-
-use mlircontext::ValueId;
-
-use crate::dialects::x86::reg::{Eflags, Gpr};
-use crate::dialects::x86::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use crate::dialects::x86::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
-
-/// `xor`
+/// `xor`（寄存器、寄存器）
 #[mlir::op(
     "x86.xor_rr",
-    generic_only,
-    mcfmt = "66 31 /r o16 | F0 66 31 /r o16 | 31 /r o32 | F0 31 /r o32 | REX.W 31 /r | F0 REX.W 31 /r | 30 /r | F0 30 /r | 66 33 /r o16 (RM) | 33 /r o32 (RM) | REX.W 33 /r (RM) | 32 /r (RM)",
-    asmfmt = "xor r16, r16 | lock xor r16, r16 | xor r32, r32 | lock xor r32, r32 | xor r64, r64 | lock xor r64, r64 | xor r8, r8 | lock xor r8, r8 | xor r16, r16 | xor r32, r32 | xor r64, r64 | xor r8, r8",
-    op_en = "MR"
+    asmfmt = "xor $dst:r16, $src2:r16 \
+        | lock xor $dst:r16, $src2:r16 \
+        | xor $dst:r32, $src2:r32 \
+        | lock xor $dst:r32, $src2:r32 \
+        | xor $dst:r64, $src2:r64 \
+        | lock xor $dst:r64, $src2:r64 \
+        | xor $dst:r8, $src2:r8 \
+        | lock xor $dst:r8, $src2:r8 \
+        | xor $dst:r16, $src2:r16 \
+        | xor $dst:r32, $src2:r32 \
+        | xor $dst:r64, $src2:r64 \
+        | xor $dst:r8, $src2:r8",
+    mcfmt = "66 31 /r(src2, {dst, src1}) o16 \
+        | F0 66 31 /r(src2, {dst, src1}) o16 \
+        | 31 /r(src2, {dst, src1}) o32 \
+        | F0 31 /r(src2, {dst, src1}) o32 \
+        | REX.W 31 /r(src2, {dst, src1}) \
+        | F0 REX.W 31 /r(src2, {dst, src1}) \
+        | 30 /r(src2, {dst, src1}) \
+        | F0 30 /r(src2, {dst, src1}) \
+        | 66 33 /r({dst, src1}, src2) o16 \
+        | 33 /r({dst, src1}, src2) o32 \
+        | REX.W 33 /r({dst, src1}, src2) \
+        | 32 /r({dst, src1}, src2)"
 )]
 #[derive(PartialEq)]
 pub struct XorRr {
-    /// 第 1 个操作数（读）
     pub src1: ValueId,
-    /// 第 2 个操作数（读）
     pub src2: ValueId,
-    /// 编码变体（0：最短）
-    #[attr]
     pub enc: EncVariant,
-    /// 结果寄存器
     #[dtype]
     pub dst: Gpr,
-    /// 条件标志结果
     #[dtype]
     pub eflags: Eflags,
-}
-
-const ROLES: &[Role] = &[Role::Tied, Role::Use];
-
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb: false };
-
-impl<'a> SdmInsn<'a> for XorRr {
-    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type(), self.eflags.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.xor_rr")
-    }
-
-    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.xor_rr")?;
-        let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })
-    }
 }

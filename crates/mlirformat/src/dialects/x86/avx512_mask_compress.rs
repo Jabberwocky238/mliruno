@@ -18,7 +18,6 @@ use super::vreg::{Elem, Kreg, Vreg};
 
 #[mlir::op(
     "x86.avx512.mask.compress",
-    generic_when = Self::reg_form,
     format = "$k `,` $a (`,` $src^)? attr-dict `:` type($dst) (`,` type($src)^)?",
     traits(Pure, AllTypesMatch(a, dst))
 )]
@@ -44,11 +43,6 @@ const OP: &str = "x86.avx512.mask.compress";
 const FORMS: [(Elem, &str, bool, u8); 4] = [(Elem::F32, "vcompressps", false, 0x8A), (Elem::F64, "vcompresspd", true, 0x8A), (Elem::I32, "vpcompressd", false, 0x8B), (Elem::I64, "vpcompressq", true, 0x8B)];
 
 impl MaskCompressOp {
-    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式
-    fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.interners().legacy_type(self.dst))
-    }
-
     /// 编码字段与助记符
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str), PrintError> {
         if self.constant_src.is_some() {
